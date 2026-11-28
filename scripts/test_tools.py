@@ -149,6 +149,8 @@ class ToolProcessChecks(unittest.TestCase):
         self.environment.update(
             GO=str(self.canonical), PATH=str(fallback.parent),
             GOENV="off", GOWORK="off", GOPROXY="off", GOSUMDB="off", GOTOOLCHAIN="local",
+            # Exercise non-UTF-8 Python diagnostics even on UTF-8 hosts.
+            PYTHONIOENCODING="cp1252",
             GOPLSD_TEST_SDK=str(self.sdk), GOPLSD_TEST_MARKERS=str(self.markers),
         )
         self.environment.pop("GOPLSD_TEST_BAD_SDK", None)
@@ -160,15 +162,17 @@ class ToolProcessChecks(unittest.TestCase):
         return target
 
     def invoke(self):
+        # Preserve bytes across the launcher: text mode rewrites LF on Windows
+        # and assumes that Python diagnostics and Go JSON use one encoding.
         return subprocess.run(
             [sys.executable, str(self.root / "scripts/tools.py"), "run", "qtlint", *self.arguments],
-            cwd=self.root, env=self.environment, input="forwarded input\n",
-            capture_output=True, text=True, encoding="utf-8", timeout=20, check=False,
+            cwd=self.root, env=self.environment, input=b"forwarded input\n",
+            capture_output=True, timeout=20, check=False,
         )
 
     def assert_compiler_forwarded(self, result):
         self.assertEqual(result.returncode, 23, result.stderr)
-        self.assertEqual(result.stderr, "fixture compiler stderr\n")
+        self.assertEqual(result.stderr, b"fixture compiler stderr\n")
         reported = json.loads(result.stdout)
         self.assertTrue(os.path.samefile(reported["executable"], self.canonical))
         self.assertEqual(reported["args"], ["probe", *self.arguments])
@@ -188,9 +192,9 @@ class ToolProcessChecks(unittest.TestCase):
         self.environment.update(GO=str(self.renamed), GOTOOLCHAIN="auto", GOPLSD_TEST_BAD_SDK="1")
         result = self.invoke()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("selected Go SDK", result.stderr)
-        self.assertIn("GOVERSION", result.stderr)
-        self.assertEqual(result.stdout, "")
+        self.assertIn(b"selected Go SDK", result.stderr)
+        self.assertIn(b"GOVERSION", result.stderr)
+        self.assertEqual(result.stdout, b"")
         self.assertEqual(list(self.markers.iterdir()), [])
 
     def test_missing_sdk_compiler_is_rejected_before_install_or_analyzer(self):
@@ -198,8 +202,8 @@ class ToolProcessChecks(unittest.TestCase):
         self.canonical.unlink()
         result = self.invoke()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("selected Go SDK", result.stderr)
-        self.assertEqual(result.stdout, "")
+        self.assertIn(b"selected Go SDK", result.stderr)
+        self.assertEqual(result.stdout, b"")
         self.assertEqual(list(self.markers.iterdir()), [])
 
 
