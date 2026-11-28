@@ -1,0 +1,4 @@
+# Repository policy parsers; installed outside the application module.
+markdown-it-py==4.0.0
+mdurl==0.1.2
+PyYAML==6.0.3

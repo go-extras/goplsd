@@ -1,0 +1,211 @@
+# Development
+
+This is the canonical inventory of implemented behavior and developer commands.
+The [architecture](architecture.md) describes the intended service; the
+[roadmap](roadmap.md) and linked issues define its acceptance criteria.
+
+## Implemented scope
+
+The development foundation contains a buildable Go executable, isolated command
+dispatch, build identity, unit tests, a native executable smoke check, and the
+repository tooling described below. `goplsd --help` and `goplsd version` work.
+`--version`, `help`, and `-h` are also accepted. Invalid arguments and the reserved
+commands `serve`, `project`, `mcp`, `lsp`, `status`, and `doctor` return exit code
+2, put their explanation on stderr, and leave stdout empty. Output failures
+return exit code 1.
+
+There is no running daemon, registry, gopls adapter, MCP/LSP bridge, service
+installer, or installable product release yet. No worktree isolation, freshness,
+memory saving, or backend compatibility has been demonstrated by these tests.
+[S02](https://github.com/go-extras/goplsd/issues/3) remains the executable
+feasibility gate. In particular, a CLI smoke check is not that experiment.
+
+`cmd/goplsd` owns process exit. `internal/cli` accepts arguments and writers and
+does not access a live service or user configuration. `internal/version` obtains
+Go build metadata. Its `source` timestamp describes the source revision, not the
+wall-clock time of compilation. Release packaging may later set its `version`,
+`commit`, and source `date` string variables using linker flags; no release
+workflow is enabled now.
+
+## Toolchain and first run
+
+[go.mod](../go.mod) is the source of truth for the minimum supported Go version
+and preferred toolchain. This foundation uses Go 1.26.11 as the compatibility
+floor and Go 1.27.4 for development and analysis. CI disables automatic toolchain
+switching so the minimum-version job actually exercises that compiler.
+
+Local automation requires GNU Make, Bash, Python 3.10 or newer with pip,
+Git, and Go.
+The first installation of tools and Go dependencies requires network access.
+On Windows, Git for Windows provides Bash; the native Go checks can run directly
+without installing Make. The race detector also requires a supported C compiler.
+
+```sh
+go mod download
+make tools
+make check
+./bin/goplsd --help
+./bin/goplsd version
+```
+
+For a compiler outside `PATH`, use `make GO=/absolute/path/to/go check`.
+The analyzer launcher also accepts a versioned or renamed Go entry point. It
+asks that executable for its effective `GOROOT` and compiler identity, verifies
+the SDK's `bin/go` (`bin/go.exe` on Windows) with automatic switching disabled,
+and uses that SDK for tool installation and analyzer subprocesses. A missing
+or mismatched SDK fails before either operation. A custom wrapper may select
+an SDK; its other per-command rewrites or side effects are not replayed.
+Configure shared flags through the Go environment, such as `GOFLAGS`.
+Use `PYTHON=python` if that is the local Python 3 executable. Native Windows
+commands are `bash scripts/check-go.sh test` and
+`bash scripts/check-go.sh smoke`; the resulting executable is `bin/goplsd.exe`.
+The CI matrix tests these commands on the Windows runner itself.
+
+CI downloads module dependencies in a separate setup step, then runs native
+unit, smoke, and race checks with `GOPROXY=off`, `GOSUMDB=off`, and
+`GOTOOLCHAIN=local`. To reproduce that distinction locally after
+`go mod download`, use `GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local make test smoke`.
+Dependency setup needs network access; the fixture execution itself does not.
+These Go environment settings prevent implicit module downloads; they are not
+an operating-system network sandbox.
+
+## Check commands
+
+| Command | Purpose |
+| --- | --- |
+| `make build` | Build the local executable with trimmed filesystem paths |
+| `make test` | Unit tests with a two-minute per-package test timeout |
+| `make test-race` | Internal package tests under the race detector, with a three-minute timeout |
+| `make smoke` | Build and run help, version, and the explicit refusal of unimplemented `serve` |
+| `make fmt` | Apply gofmt and gci import formatting |
+| `make fmt-check` | Report formatting differences and fail without changing source files |
+| `make lint` | Run golangci-lint, qtlint, and nolintguard |
+| `make mod-check` | Require tidy module files using `go mod tidy -diff` |
+| `make security` | Run govulncheck against reachable Go vulnerabilities |
+| `make check-repo` | Validate instruction structure, local documentation links, action pins, and repository-tooling regression fixtures |
+| `make check` | Sequential local gate: repository policy, formatting, lint, modules, unit tests, and CLI smoke |
+| `make tools` | Install the exact development-tool versions below into ignored `.tools/` paths |
+| `make tool-versions` | Print the currently configured Go analyzer versions |
+
+The local aggregate deliberately leaves race and vulnerability checks explicit;
+CI includes both. The test timeout does not bound downloads or compilation.
+Use a wall-time budget for a whole check and retain its exit status if output is
+redirected. Run focused checks while iterating, then the applicable final gate.
+Reuse unchanged results; force an uncached run when testing external state or
+demonstrating a regression, not on every ordinary invocation.
+
+Tests must use owned temporary paths and child processes. Future worktree and
+protocol tests must not read a contributor's project registry, attach to a live
+daemon, or terminate an unverified PID. See
+[goplsd-verification](../.agents/skills/goplsd-verification/SKILL.md).
+
+## Pinned development tools
+
+[tools/versions.env](../tools/versions.env) is the sole configuration source for
+Go analyzer versions. The local Make targets and CI use the same installer and
+commands. Runtime module dependencies do not include development analyzers.
+
+| Tool | Initial pin | Role |
+| --- | --- | --- |
+| golangci-lint | v2.15.0 | Go analysis and formatting |
+| qtlint | v1.15.0 | Quicktest conventions, data tables, and subtest usage |
+| nolintguard | v0.4.2 | Justified suppression directives |
+| govulncheck | v1.10.0 | Reachable known vulnerability analysis |
+
+The installer verifies the golangci-lint archive against its published SHA-256
+checksum and installs the other tools at exact Go module versions. Installation
+uses temporary output followed by replacement; generated tools are kept out of
+Git. Quicktest is a test dependency pinned through `go.mod` and `go.sum`.
+
+Repository-policy parsers are pinned separately in
+[tools/requirements.txt](../tools/requirements.txt): `markdown-it-py` 4.0.0,
+its `mdurl` 0.1.2 dependency, and PyYAML 6.0.3. `make tools` and
+`make check-repo` prepare an isolated package cache under `.tools/` using
+[scripts/policy.py](../scripts/policy.py). Its cache key includes the Python
+runtime, platform, and requirements content; unchanged checks reuse it without
+installing packages again. A fresh environment needs network access for setup.
+Installation uses a temporary directory followed by atomic publication, so
+concurrent first runs do not modify each other's installed packages. Checks
+run with Python's user/system site packages disabled and only the pinned cache
+added to the module path.
+Run `python3 scripts/policy.py test` for the Python regression fixtures directly.
+The installed check itself performs no network access.
+
+Renovate is the single configured dependency updater. Its configuration covers
+Go modules, action digests, Python requirements, and the tool-version file, with
+bounded PR volume and no automerge. Changing the minimum Go version is a deliberate compatibility
+decision, so automated updates to the `go` directive are disabled. Bot execution
+requires the GitHub App to have access to this repository; a configuration file
+alone does not establish that access. Weekly vulnerability scanning is a
+separate read-only GitHub Actions workflow.
+
+## Linter adaptation from Ptah
+
+The baseline is [stokaro/ptah at
+0b573d7](https://github.com/stokaro/ptah/tree/0b573d72b54cba9f6d11ab1a67c7202e602901a4).
+The adapted [.golangci.yml](../.golangci.yml) enables 17 linters: `asciicheck`,
+`copyloopvar`, `depguard`, `errcheck`, `gochecknoinits`, `gocritic`, `gosec`,
+`govet`, `importas`, `ineffassign`, `modernize`, `nakedret`, `nolintlint`,
+`revive`, `staticcheck`, `unused`, and `whitespace`. Sixteen come from Ptah's
+25 enabled checks; `errcheck` is added for explicit handling of I/O failures.
+
+| Ptah check omitted | Reason for this repository |
+| --- | --- |
+| `dupl` | Similar table-driven test cases can be useful independent examples |
+| `funlen`, `gocognit`, `gocyclo`, `nestif` | Review behavior and ownership before enforcing arbitrary size/complexity thresholds |
+| `lll` | Avoid a hard line-length gate for source and test data |
+| `goprintffuncname` | Naming convention does not justify another initial blocking gate |
+| `forbidigo` | A global printing ban needs package-aware protocol policy; the CLI legitimately writes output |
+| `rowserrcheck` | No SQL implementation or dependency exists |
+
+The adaptation retains exact import aliases, Quicktest conventions, justified
+suppressions, obsolete-dependency restrictions, concurrency-related checks,
+and security analysis. It has no broad legacy, test, or path exclusions.
+`gci` uses this repository's module prefix. The original MIT notice for adapted
+configuration is preserved in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+## CI contract
+
+[CI](../.github/workflows/ci.yml) runs on pull requests, pushes to `master`,
+merge groups, and manual dispatch. All third-party actions are pinned to full
+commit SHAs. Permissions are read-only, checkout does not retain credentials,
+and obsolete runs for the same ref are cancelled.
+
+| Gate | Environment and coverage |
+| --- | --- |
+| Repository policy | Ubuntu, preferred Go; skill metadata, size budgets, routing, local links, action pins, and tooling fixtures |
+| Lint and dependencies | Ubuntu, preferred Go; formatting, all analyzers, module tidiness, and govulncheck |
+| Native tests and CLI smoke | Ubuntu on minimum and preferred Go; macOS and Windows on preferred Go; Python tooling fixtures on each platform |
+| Race detector | Ubuntu on preferred Go; internal packages |
+| `CI` | Aggregate check that succeeds only when every prerequisite job succeeded |
+
+Policy has a five-minute job deadline, lint and each test job have fifteen
+minutes, and the aggregate has three. A failed or skipped prerequisite cannot
+turn the aggregate green. Native CLI validation does not establish future
+platform-service or IPC correctness. Those gates belong to the corresponding
+implementation stories. Required branch checks are hosted repository settings;
+the workflow provides the stable check name `CI` for that configuration.
+See [hosted repository settings](repository-settings.md) for the merge policy,
+private reporting, and dependency-bot setup.
+
+## Repository instructions and skills
+
+[AGENTS.md](../AGENTS.md) is the short entry point and routing table.
+[CLAUDE.md](../CLAUDE.md) imports it. Six narrow skills cover Go implementation,
+protocols, lifecycle, workspace identity, verification, and debugging.
+Their canonical location is `.agents/skills`; no global hooks or personal
+installations are needed. Follow links only when their trigger matches the task.
+
+The policy checker enforces a 5 KiB budget for each instruction file, a 4 KiB
+total skill-description budget, complete routing, and valid local links. Its
+small frontmatter parser intentionally accepts this repository's convention:
+exactly `name` and a JSON-quoted `description`; it is not a general YAML parser.
+Markdown links are read from CommonMark tokens, so code spans, fenced examples,
+and literal escaped backticks retain their proper meaning. Workflow mappings
+are parsed with PyYAML, rejecting duplicate keys and unsupported merge keys.
+Quoted keys and aliases receive the same pin checks as ordinary mappings;
+`run` strings and environment variables are not action references. Remote step
+actions and reusable workflows require commit SHAs; local references are allowed.
+Structural validation does not prove skill selection, client discovery, or
+lower token use. The [research and evaluation plan](skills-research.md) and
+[source register](../.agents/SOURCES.md) record those distinctions.

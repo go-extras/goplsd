@@ -1,6 +1,6 @@
 # Delivery roadmap
 
-**Status: planned; no implementation or runtime validation is claimed.** The live [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1) tracks all 34 stories. Individual issues are the source of truth for acceptance criteria, current progress, and implementation evidence. Story identifiers remain stable even though GitHub issue numbers are different.
+The live [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1) tracks all 34 stories. Individual issues are the source of truth for acceptance criteria, current progress, and implementation evidence. The [development guide](development.md) records the implemented foundation; the semantic service remains planned and S02 has not been executed. Story identifiers remain stable even though GitHub issue numbers are different.
 
 ## Milestones
 

@@ -1,0 +1,29 @@
+name: Feature request
+description: Describe an unmet use case or a concrete change to the roadmap.
+title: "feature: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case and current limitation
+      description: Who needs this behavior, and what task is blocked?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Proposed outcome and acceptance criteria
+      description: Describe observable behavior and how it could be verified.
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Alternatives and boundaries
+      description: Include isolation, freshness, resource, platform, or native-protocol constraints when relevant.
+  - type: input
+    id: roadmap
+    attributes:
+      label: Related roadmap stories
+      description: Link existing Sxx issues before proposing duplicate work.

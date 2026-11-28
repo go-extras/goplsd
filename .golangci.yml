@@ -1,0 +1,107 @@
+version: "2"
+
+# Adapted from stokaro/ptah at 0b573d72b54cba9f6d11ab1a67c7202e602901a4.
+# The supported Go version is read from go.mod, not duplicated here.
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - asciicheck
+    - copyloopvar
+    - depguard
+    - errcheck
+    - gochecknoinits
+    - gocritic
+    - gosec
+    - govet
+    - importas
+    - ineffassign
+    - modernize
+    - nakedret
+    - nolintlint
+    - revive
+    - staticcheck
+    - unused
+    - whitespace
+  settings:
+    depguard:
+      rules:
+        main:
+          deny:
+            - pkg: io/ioutil
+              desc: Use io or os; io/ioutil is deprecated.
+            - pkg: github.com/stretchr/testify
+              desc: Use quicktest as qt, standard testing, or an existing project helper.
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+    gocritic:
+      enabled-checks:
+        - badLock
+        - badRegexp
+        - badSorting
+        - badSyncOnceFunc
+        - deferInLoop
+        - dynamicFmtString
+        - emptyDecl
+        - filepathJoin
+    importas:
+      no-unaliased: true
+      alias:
+        - pkg: github.com/frankban/quicktest
+          alias: qt
+    nakedret:
+      max-func-lines: 2
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      severity: error
+      rules:
+        - name: atomic
+        - name: blank-imports
+        - name: context-keys-type
+        - name: datarace
+        - name: dot-imports
+        - name: duplicated-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: import-shadowing
+        - name: indent-error-flow
+          arguments: [preserveScope]
+        - name: modifies-value-receiver
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: redundant-import-alias
+        - name: string-of-int
+        - name: struct-tag
+        - name: superfluous-else
+        - name: time-equal
+        - name: unconditional-recursion
+        - name: unreachable-code
+        - name: use-any
+        - name: var-naming
+        - name: waitgroup-by-value
+    staticcheck:
+      checks: [all]
+  exclusions:
+    generated: strict
+    # No legacy, comments, test-file, or project-path exclusion presets.
+    presets: []
+
+formatters:
+  enable: [gci, gofmt]
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/go-extras/goplsd)
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
