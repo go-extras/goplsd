@@ -126,10 +126,41 @@ jobs:
           GOSUMDB: "off"
         run: bash scripts/check-go.sh race
 
+  feasibility:
+    name: Stock gopls worktree feasibility
+    needs: policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: ${{ needs.policy.outputs.current }}
+          cache-dependency-path: |
+            go.sum
+            tools/versions.env
+      - name: Download pinned test dependencies
+        run: go mod download
+      - name: Install the unmodified pinned backend
+        run: make backend-tools
+      - name: Exercise two real worktrees and native MCP three times
+        run: make feasibility
+      - name: Preserve feasibility evidence and failure transcripts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stock-gopls-feasibility
+          path: .artifacts/feasibility/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+
   required:
     name: CI
     if: always()
-    needs: [policy, lint, test]
+    needs: [policy, lint, test, feasibility]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

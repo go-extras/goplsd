@@ -1,6 +1,6 @@
 # Upstream evidence and open assumptions
 
-**Research baseline:** source inspection of the `golang/tools` tag `gopls/v0.24.0`, checked on 2026-11-28. This identifies a candidate backend, not a runtime support promise. The version compatibility matrix begins with [S03](https://github.com/go-extras/goplsd/issues/4); executable feasibility belongs to [S02](https://github.com/go-extras/goplsd/issues/3).
+**Source baseline:** released `gopls/v0.24.0` at `1f9922d1dcc5836d5c5bcb552c8fed230f885372`, checked on 2026-11-28. The [S02 execution record](feasibility.md) now demonstrates the two-worktree keeper/native-MCP construction on Linux. It records the earlier research-snapshot mismatch and the exact module/toolchain identity. A broader version compatibility matrix remains [S03](https://github.com/go-extras/goplsd/issues/4).
 
 ## What upstream already provides
 
@@ -13,6 +13,10 @@
 
 The LSP extensions `gopls/handshake` and `gopls/sessions` expose the current connection's session identity. These are gopls-specific interfaces; their compatibility must be tested. The debug address is not the MCP address, and the inspected handshake does not return an MCP listener address.
 
+The executed fixture obtains each ID on its actual keeper connection and
+records it with a fresh backend epoch. Native tool schemas/results, reconnect,
+and retired-endpoint refusal are checked by the required S02 CI job.
+
 ## Distinctions that shape the design
 
 **Worktree support is not a single capability.** A separately initialized checkout, several same-module-path checkouts in one client, a nested checkout, and a detached MCP server started in the wrong directory are different cases. The project must reproduce each supported topology instead of declaring all worktrees supported or unsupported. [Gopls workspace documentation](https://github.com/golang/tools/blob/gopls/v0.24.0/gopls/doc/workspace.md) describes the relevant workspace model.
@@ -22,6 +26,13 @@ The LSP extensions `gopls/handshake` and `gopls/sessions` expose the current con
 **Shared process is not unlimited deduplication.** Gopls has session-specific state and a persistent cache that already enables reuse across processes. The [implementation overview](https://go.dev/gopls/design/implementation) explains these layers. Savings between worktrees must be measured, including the cost of paths, build variants, metadata, and retained sessions.
 
 ## Known integration gaps
+
+Initial-workspace progress marks the end of an attempt, not a complete success
+or freshness guarantee. The executed fixture combines it with known positive
+API/symbol sentinels before accepting clean diagnostics. The
+[shared readiness contract](contracts.md) requires the production adapter to
+establish load and freshness evidence explicitly; it does not invent an
+upstream readiness or flush method.
 
 The inspected MCP listener binds TCP and reports its address through logging. Structured endpoint discovery and effective private backend access require explicit work. Its session-exit callback also contains a TODO about closing SSE handlers/transports. The broker must close owned MCP connections before keeper teardown and test failure paths; that ordering alone is not evidence that every upstream leak is fixed.
 

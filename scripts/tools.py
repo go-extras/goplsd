@@ -17,7 +17,7 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-TOOLS = {
+ANALYZERS = {
     "golangci-lint": ("GOLANGCI_LINT_VERSION", None),
     "qtlint": ("QTLINT_VERSION", "github.com/go-extras/qtlint/cmd/qtlint"),
     "nolintguard": (
@@ -26,6 +26,7 @@ TOOLS = {
     ),
     "govulncheck": ("GOVULNCHECK_VERSION", "golang.org/x/vuln/cmd/govulncheck"),
 }
+TOOLS = {**ANALYZERS, "gopls": ("GOPLS_VERSION", "golang.org/x/tools/gopls")}
 
 
 def versions():
@@ -208,7 +209,7 @@ def main():
         if unknown:
             parser.error(f"unknown tools: {', '.join(sorted(unknown))}")
         go, metadata = selected_go()
-        for name in arguments.tools or TOOLS:
+        for name in arguments.tools or ANALYZERS:
             ensure_tool(name, pins, go, metadata)
         return 0
     go, metadata = selected_go()

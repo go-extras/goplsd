@@ -1,6 +1,7 @@
 /bin/
 /dist/
 /.tools/
+/.artifacts/
 /coverage*.out
 *.prof
 __pycache__/

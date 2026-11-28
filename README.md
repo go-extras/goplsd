@@ -2,7 +2,7 @@
 
 A planned local service for sharing Go code intelligence across projects, Git worktrees, editors, and AI agents.
 
-**Status: development foundation.** A small CLI, tests, repository skills, and pinned developer/CI tooling are available. The daemon is still proposed; there is no installable product release. See the [development guide](docs/development.md) for the exact implemented scope and commands. The executable feasibility gate, **[S02](https://github.com/go-extras/goplsd/issues/3)**, remains open. Track delivery in [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1) and the [roadmap](docs/roadmap.md).
+**Status: M0 evidence and contracts.** The repository contains the CLI foundation, pinned tooling, an executable Linux experiment with two real worktrees and one stock gopls backend, and tested readiness/error/request policy. The [feasibility record](docs/feasibility.md) documents the observed native MCP behavior; the [contract](docs/contracts.md) defines the next implementation boundaries. The production daemon remains M1 work. See the [development guide](docs/development.md) for implemented scope and commands, [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1), and the [roadmap](docs/roadmap.md).
 
 ## Purpose
 
@@ -28,7 +28,7 @@ The preferred backend is stock gopls: one shared backend per compatible profile 
 
 | Milestone | Delivery gate |
 | --- | --- |
-| [M0](https://github.com/go-extras/goplsd/milestone/1) | Reproducible foundation and executed feasibility evidence |
+| [M0](https://github.com/go-extras/goplsd/milestone/1) | Foundation, executed stock-backend feasibility, and tested shared contracts |
 | [M1](https://github.com/go-extras/goplsd/milestone/2) | Correct, isolated, usable headless service |
 | [M2](https://github.com/go-extras/goplsd/milestone/3) | Editor integration, platform services, and portable release validation |
 | [M3](https://github.com/go-extras/goplsd/milestone/4) | Measured scaling and justified optimizations |
@@ -38,8 +38,16 @@ Read the [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), and [
 ## Development
 
 ```sh
+go mod download
 make tools
 make check
+```
+
+On Linux, run the architecture experiment with the preferred Go toolchain:
+
+```sh
+make backend-tools
+make feasibility
 ```
 
 The [development guide](docs/development.md) lists prerequisites, supported Go

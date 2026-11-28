@@ -1,6 +1,6 @@
 # Proposed architecture
 
-This is a design proposal, not a description of a tested implementation. **[S02](https://github.com/go-extras/goplsd/issues/3)** must execute the stock-backend construction before it becomes an implementation assumption. Story IDs refer to the [roadmap](roadmap.md) and [umbrella #1](https://github.com/go-extras/goplsd/issues/1).
+This is the production-service design. The [S02 experiment](feasibility.md) has established its stock-backend construction for two static worktrees on Linux; the remaining runtime behavior is planned work. The [shared contract](contracts.md) is executable reference policy for that work. Story IDs refer to the [roadmap](roadmap.md) and [umbrella #1](https://github.com/go-extras/goplsd/issues/1).
 
 ## Process and session model
 
@@ -19,7 +19,7 @@ flowchart TD
 
 For each loaded headless context, the broker maintains an initialized LSP connection: a **keeper**. Stock gopls creates a separate session for each connection. Its attached MCP handler serves native tools through `/sessions/<id>`, using that session's server and analysis state. The broker bridges each agent's MCP connection to the selected endpoint. It does not replace native tools with a newly implemented semantic API. Policy may reject unsupported or out-of-scope requests before dispatch. Admitted calls preserve native schemas and semantics; the bridge must not silently rewrite or partially filter their output.
 
-This construction follows the inspected [serve](https://github.com/golang/tools/blob/gopls/v0.24.0/gopls/internal/cmd/serve.go), [LSP](https://github.com/golang/tools/blob/gopls/v0.24.0/gopls/internal/lsprpc/lsprpc.go), and [MCP](https://github.com/golang/tools/blob/gopls/v0.24.0/gopls/internal/mcp/mcp.go) code. Its runtime behavior still needs [S02](https://github.com/go-extras/goplsd/issues/3) validation.
+This construction follows the inspected [serve](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/cmd/serve.go), [LSP](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/lsprpc/lsprpc.go), and [MCP](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/mcp/mcp.go) code. The [S02 experiment](feasibility.md) demonstrates two same-module-path worktrees, native semantic queries, MCP reconnection, and keeper retirement on one stock backend on Linux. The [shared contract](contracts.md) defines readiness and failure policy; production supervision and routing remain separate implementation work.
 
 ## Context identity and routing
 
