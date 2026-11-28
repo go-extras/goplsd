@@ -85,13 +85,70 @@ def install_golangci(version, host_os, host_arch, target):
     target.write_bytes(binary)
 
 
-def ensure_tool(name, pins):
+def selected_go():
+    """Resolve a versioned Go entry point to its effective, validated SDK."""
+    requested = os.environ.get("GO", "go")
+    selected = shutil.which(requested)
+    if selected is None:
+        raise FileNotFoundError(f"cannot find the selected Go executable: {requested}")
+    fields = ("GOHOSTOS", "GOHOSTARCH", "GOVERSION", "GOROOT")
+    metadata = json.loads(subprocess.check_output(
+        [str(Path(selected).absolute()), "env", "-json", *fields],
+        text=True, encoding="utf-8", cwd=ROOT,
+    ))
+    if not isinstance(metadata, dict) or any(
+        not isinstance(metadata.get(field), str) or not metadata[field] for field in fields
+    ):
+        raise ValueError("selected Go must report GOROOT, GOVERSION, GOHOSTOS, and GOHOSTARCH")
+
+    root = Path(metadata["GOROOT"])
+    if not root.is_absolute():
+        root = ROOT / root
+    root = root.resolve()
+    executable = root / "bin" / ("go.exe" if metadata["GOHOSTOS"] == "windows" else "go")
+    # GOTOOLCHAIN=auto may have switched the selected entry point to another SDK.
+    # Verify this SDK's own binary without allowing another switch to mask a
+    # mismatched executable. Do not copy Go: its location participates in GOROOT.
+    verification_environment = os.environ.copy()
+    verification_environment.update(GOROOT=str(root), GOTOOLCHAIN="local")
+    try:
+        actual = json.loads(subprocess.check_output(
+            [str(executable), "env", "-json", *fields], text=True, encoding="utf-8",
+            cwd=ROOT, env=verification_environment,
+        ))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise ValueError(f"selected Go SDK has no usable {executable}: {error}") from error
+    for field in fields[:-1]:
+        if not isinstance(actual, dict) or actual.get(field) != metadata[field]:
+            raise ValueError(f"selected Go SDK {executable} does not match reported {field}={metadata[field]}")
+    actual_root = actual.get("GOROOT")
+    if not isinstance(actual_root, str) or not actual_root:
+        raise ValueError(f"selected Go SDK {executable} does not match reported GOROOT={root}")
+    actual_root = Path(actual_root)
+    if not actual_root.is_absolute():
+        actual_root = ROOT / actual_root
+    try:
+        matches_root = root.samefile(actual_root)
+    except OSError as error:
+        raise ValueError(f"selected Go SDK {executable} reports an unusable GOROOT={actual_root}") from error
+    if not matches_root:
+        raise ValueError(f"selected Go SDK {executable} does not match reported GOROOT={root}")
+    metadata["GOROOT"] = str(root)
+    return executable, metadata
+
+
+def analyzer_environment(go, metadata):
+    # GO is a compiler-selection entry point. Analyzer subprocesses use the
+    # effective SDK, not arbitrary per-command behavior of a custom wrapper.
+    environment = os.environ.copy()
+    environment["GOROOT"] = metadata["GOROOT"]
+    environment["PATH"] = str(go.parent) + os.pathsep + environment.get("PATH", "")
+    return environment
+
+
+def ensure_tool(name, pins, go, go_environment):
     key, module = TOOLS[name]
     version = pins[key]
-    go = os.environ.get("GO", "go")
-    go_environment = json.loads(subprocess.check_output(
-        [go, "env", "-json", "GOHOSTOS", "GOHOSTARCH", "GOVERSION"], text=True, cwd=ROOT
-    ))
     host_os = go_environment["GOHOSTOS"]
     host_arch = go_environment["GOHOSTARCH"]
     binary_name = name + (".exe" if host_os == "windows" else "")
@@ -111,7 +168,7 @@ def ensure_tool(name, pins):
             install_golangci(version, host_os, host_arch, staged)
         else:
             print(f"Installing {module}@{version}", file=sys.stderr)
-            environment = os.environ.copy()
+            environment = analyzer_environment(go, go_environment)
             environment.update(
                 GOBIN=str(Path(temporary).resolve()),
                 GOWORK="off",
@@ -119,7 +176,7 @@ def ensure_tool(name, pins):
                 GOARCH=host_arch,
             )
             subprocess.run(
-                [go, "install", "-trimpath", f"{module}@{version}"],
+                [str(go), "install", "-trimpath", f"{module}@{version}"],
                 check=True,
                 cwd=ROOT,
                 env=environment,
@@ -150,21 +207,18 @@ def main():
         unknown = set(arguments.tools) - set(TOOLS)
         if unknown:
             parser.error(f"unknown tools: {', '.join(sorted(unknown))}")
+        go, metadata = selected_go()
         for name in arguments.tools or TOOLS:
-            ensure_tool(name, pins)
+            ensure_tool(name, pins, go, metadata)
         return 0
-    executable = ensure_tool(arguments.tool, pins)
+    go, metadata = selected_go()
+    executable = ensure_tool(arguments.tool, pins, go, metadata)
     if arguments.command == "path":
         print(executable)
         return 0
-    # Analyzers invoke `go` themselves. Honor Make's GO override for those child
-    # commands as well as for installation, even if another Go is on PATH.
-    go = shutil.which(os.environ.get("GO", "go"))
-    if go is None:
-        raise FileNotFoundError("cannot find the selected Go executable")
-    environment = os.environ.copy()
-    environment["PATH"] = str(Path(go).resolve().parent) + os.pathsep + environment.get("PATH", "")
-    return subprocess.call([str(executable), *arguments.args], cwd=ROOT, env=environment)
+    return subprocess.call(
+        [str(executable), *arguments.args], cwd=ROOT, env=analyzer_environment(go, metadata)
+    )
 
 
 if __name__ == "__main__":

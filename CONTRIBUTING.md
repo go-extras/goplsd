@@ -22,8 +22,9 @@ Explain the problem, resulting behavior, validation, and remaining limits. Inclu
 
 Use a focused branch and a pull request. Do not commit generated binaries, local
 tool installations, private configuration, or dependency caches. Update the
-development guide when implemented scope changes. Keep tool pins in
-`tools/versions.env`, Go compatibility in `go.mod`, and action pins at full commit
+development guide when implemented scope changes. Keep Go analyzer pins in
+`tools/versions.env`, Python policy dependencies in `tools/requirements.txt`,
+Go compatibility in `go.mod`, and action pins at full commit
 SHAs. The aggregate CI check must succeed before merge; maintainers review
 dependency and automation changes without bot automerge.
 

@@ -12,7 +12,7 @@ help:
 	@printf '%s\n' \
 	  'make check         Check repository policy, formatting, lint, modules, tests, and CLI smoke' \
 	  'make tools         Install the pinned development tools into .tools/' \
-	  'make tool-versions Show the single-source tool pins' \
+	  'make tool-versions Show the configured Go analyzer pins' \
 	  'make build         Build bin/goplsd (bin/goplsd.exe on Windows)' \
 	  'make test          Run Go unit tests' \
 	  'make test-race     Run the internal package tests with the race detector' \
@@ -25,6 +25,7 @@ help:
 	  'make check-repo    Check repository documentation, policy, and skill structure'
 
 tools:
+	$(PYTHON) scripts/policy.py install
 	$(PYTHON) scripts/tools.py install
 
 tool-versions:
@@ -58,8 +59,8 @@ security:
 	$(PYTHON) scripts/tools.py run govulncheck ./...
 
 check-repo:
-	$(PYTHON) scripts/check_repo.py
-	$(PYTHON) -m unittest discover -s scripts -p 'test_*.py'
+	$(PYTHON) scripts/policy.py check
+	$(PYTHON) scripts/policy.py test
 
 # Keep the complete local gate non-mutating and sequential, including under -j.
 check:

@@ -34,7 +34,8 @@ and preferred toolchain. This foundation uses Go 1.26.11 as the compatibility
 floor and Go 1.27.4 for development and analysis. CI disables automatic toolchain
 switching so the minimum-version job actually exercises that compiler.
 
-Local automation requires GNU Make, Bash, Python 3.10 or newer, Git, and Go.
+Local automation requires GNU Make, Bash, Python 3.10 or newer with pip,
+Git, and Go.
 The first installation of tools and Go dependencies requires network access.
 On Windows, Git for Windows provides Bash; the native Go checks can run directly
 without installing Make. The race detector also requires a supported C compiler.
@@ -48,6 +49,13 @@ make check
 ```
 
 For a compiler outside `PATH`, use `make GO=/absolute/path/to/go check`.
+The analyzer launcher also accepts a versioned or renamed Go entry point. It
+asks that executable for its effective `GOROOT` and compiler identity, verifies
+the SDK's `bin/go` (`bin/go.exe` on Windows) with automatic switching disabled,
+and uses that SDK for tool installation and analyzer subprocesses. A missing
+or mismatched SDK fails before either operation. A custom wrapper may select
+an SDK; its other per-command rewrites or side effects are not replayed.
+Configure shared flags through the Go environment, such as `GOFLAGS`.
 Use `PYTHON=python` if that is the local Python 3 executable. Native Windows
 commands are `bash scripts/check-go.sh test` and
 `bash scripts/check-go.sh smoke`; the resulting executable is `bin/goplsd.exe`.
@@ -74,10 +82,10 @@ an operating-system network sandbox.
 | `make lint` | Run golangci-lint, qtlint, and nolintguard |
 | `make mod-check` | Require tidy module files using `go mod tidy -diff` |
 | `make security` | Run govulncheck against reachable Go vulnerabilities |
-| `make check-repo` | Validate instruction structure, local documentation links, action pins, and the validator's fixture tests |
+| `make check-repo` | Validate instruction structure, local documentation links, action pins, and repository-tooling regression fixtures |
 | `make check` | Sequential local gate: repository policy, formatting, lint, modules, unit tests, and CLI smoke |
 | `make tools` | Install the exact development-tool versions below into ignored `.tools/` paths |
-| `make tool-versions` | Print the currently configured tool versions |
+| `make tool-versions` | Print the currently configured Go analyzer versions |
 
 The local aggregate deliberately leaves race and vulnerability checks explicit;
 CI includes both. The test timeout does not bound downloads or compilation.
@@ -94,7 +102,7 @@ daemon, or terminate an unverified PID. See
 ## Pinned development tools
 
 [tools/versions.env](../tools/versions.env) is the sole configuration source for
-analyzer versions. The local Make targets and CI use the same installer and
+Go analyzer versions. The local Make targets and CI use the same installer and
 commands. Runtime module dependencies do not include development analyzers.
 
 | Tool | Initial pin | Role |
@@ -109,9 +117,23 @@ checksum and installs the other tools at exact Go module versions. Installation
 uses temporary output followed by replacement; generated tools are kept out of
 Git. Quicktest is a test dependency pinned through `go.mod` and `go.sum`.
 
+Repository-policy parsers are pinned separately in
+[tools/requirements.txt](../tools/requirements.txt): `markdown-it-py` 4.0.0,
+its `mdurl` 0.1.2 dependency, and PyYAML 6.0.3. `make tools` and
+`make check-repo` prepare an isolated package cache under `.tools/` using
+[scripts/policy.py](../scripts/policy.py). Its cache key includes the Python
+runtime, platform, and requirements content; unchanged checks reuse it without
+installing packages again. A fresh environment needs network access for setup.
+Installation uses a temporary directory followed by atomic publication, so
+concurrent first runs do not modify each other's installed packages. Checks
+run with Python's user/system site packages disabled and only the pinned cache
+added to the module path.
+Run `python3 scripts/policy.py test` for the Python regression fixtures directly.
+The installed check itself performs no network access.
+
 Renovate is the single configured dependency updater. Its configuration covers
-Go modules, action digests, and the tool-version file, with bounded PR volume
-and no automerge. Changing the minimum Go version is a deliberate compatibility
+Go modules, action digests, Python requirements, and the tool-version file, with
+bounded PR volume and no automerge. Changing the minimum Go version is a deliberate compatibility
 decision, so automated updates to the `go` directive are disabled. Bot execution
 requires the GitHub App to have access to this repository; a configuration file
 alone does not establish that access. Weekly vulnerability scanning is a
@@ -151,9 +173,9 @@ and obsolete runs for the same ref are cancelled.
 
 | Gate | Environment and coverage |
 | --- | --- |
-| Repository policy | Ubuntu; skill metadata, size budgets, routing, local links, action pins, and validator fixtures |
+| Repository policy | Ubuntu, preferred Go; skill metadata, size budgets, routing, local links, action pins, and tooling fixtures |
 | Lint and dependencies | Ubuntu, preferred Go; formatting, all analyzers, module tidiness, and govulncheck |
-| Native tests and CLI smoke | Ubuntu on minimum and preferred Go; macOS and Windows on preferred Go |
+| Native tests and CLI smoke | Ubuntu on minimum and preferred Go; macOS and Windows on preferred Go; Python tooling fixtures on each platform |
 | Race detector | Ubuntu on preferred Go; internal packages |
 | `CI` | Aggregate check that succeeds only when every prerequisite job succeeded |
 
@@ -178,6 +200,12 @@ The policy checker enforces a 5 KiB budget for each instruction file, a 4 KiB
 total skill-description budget, complete routing, and valid local links. Its
 small frontmatter parser intentionally accepts this repository's convention:
 exactly `name` and a JSON-quoted `description`; it is not a general YAML parser.
+Markdown links are read from CommonMark tokens, so code spans, fenced examples,
+and literal escaped backticks retain their proper meaning. Workflow mappings
+are parsed with PyYAML, rejecting duplicate keys and unsupported merge keys.
+Quoted keys and aliases receive the same pin checks as ordinary mappings;
+`run` strings and environment variables are not action references. Remote step
+actions and reusable workflows require commit SHAs; local references are allowed.
 Structural validation does not prove skill selection, client discovery, or
 lower token use. The [research and evaluation plan](skills-research.md) and
 [source register](../.agents/SOURCES.md) record those distinctions.

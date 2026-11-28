@@ -30,6 +30,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
       - name: Check documentation, policies, and skills
         run: make check-repo
       - name: Read supported Go versions from go.mod
@@ -78,12 +82,16 @@ jobs:
         include:
           - os: ubuntu-24.04
             go: ${{ needs.policy.outputs.minimum }}
+            python: python3
           - os: ubuntu-24.04
             go: ${{ needs.policy.outputs.current }}
+            python: python3
           - os: macos-15
             go: ${{ needs.policy.outputs.current }}
+            python: python3
           - os: windows-2025
             go: ${{ needs.policy.outputs.current }}
+            python: python
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -99,6 +107,8 @@ jobs:
           cache-dependency-path: go.sum
       - name: Download pinned Go modules
         run: go mod download
+      - name: Test repository tooling on the native platform
+        run: ${{ matrix.python }} scripts/policy.py test
       - name: Run native unit tests
         env:
           GOPROXY: "off"

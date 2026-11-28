@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Validate local agent guidance and repository links without network access.
 
-This repository deliberately uses a small YAML subset for skill frontmatter:
-an unquoted name and a JSON-quoted description. This keeps the check dependency
-free; it is a repository convention, not a general Agent Skills YAML parser.
+Skill frontmatter uses a repository-specific two-field convention. Markdown
+links and GitHub workflow mappings are inspected through their syntax parsers.
 """
 
 from __future__ import annotations
@@ -15,40 +14,92 @@ import re
 import sys
 from urllib.parse import unquote, urlsplit
 
+from markdown_it import MarkdownIt
+import yaml
+
 
 SKILL_LIMIT = 5 * 1024
 ENTRY_LIMIT = 5 * 1024
 CATALOG_LIMIT = 4 * 1024
 IGNORED_DIRS = {".git", ".cache", ".tools", "bin", "dist", "__pycache__", ".venv"}
-LINK = re.compile(r"\[[^\]\n]*\]\(([^\s)]+)(?:\s+\"[^\"]*\")?\)")
+MARKDOWN = MarkdownIt("commonmark")
 
 
-def markdown_text(text: str) -> str:
-    """Remove fenced and inline examples before checking Markdown links."""
-    result = []
-    fence = None
-    for line in text.splitlines():
-        if fence is not None:
-            marker, length = fence
-            if re.fullmatch(r" {0,3}" + re.escape(marker) + "{" + str(length) + r",}[ \t]*", line):
-                fence = None
+def markdown_links(text: str, *, images: bool = True):
+    """Yield actual Markdown destinations, excluding inline and block code."""
+    for block in MARKDOWN.parse(text):
+        for token in block.children or ():
+            if token.type == "link_open":
+                yield token.attrGet("href")
+            elif images and token.type == "image":
+                yield token.attrGet("src")
+
+
+class WorkflowLoader(yaml.BaseLoader):
+    """Read only strings/containers, preserving keys such as YAML 1.2's on."""
+
+    def construct_mapping(self, node, deep=False):
+        result = {}
+        for key_node, value_node in node.value:
+            if not isinstance(key_node, yaml.ScalarNode):
+                raise yaml.constructor.ConstructorError(
+                    None, None, "workflow keys must be scalars", key_node.start_mark
+                )
+            key = self.construct_object(key_node, deep=deep)
+            if key in result:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"duplicate workflow key: {key}", key_node.start_mark
+                )
+            if key == "<<":
+                raise yaml.constructor.ConstructorError(
+                    None, None, "YAML merge keys are not supported in workflows", key_node.start_mark
+                )
+            result[key] = self.construct_object(value_node, deep=deep)
+        return result
+
+
+def check_workflow(root: Path, path: Path) -> list[str]:
+    label = path.relative_to(root)
+    try:
+        workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=WorkflowLoader)
+    except yaml.YAMLError as error:
+        return [f"{label}: invalid workflow YAML: {error}"]
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+        return [f"{label}: workflow jobs must be a mapping"]
+
+    errors = []
+
+    def check_reference(mapping, location):
+        if "uses" not in mapping:
+            return
+        reference = mapping["uses"]
+        if isinstance(reference, str) and reference.startswith("./"):
+            return
+        if not isinstance(reference, str) or not re.fullmatch(r"[^@]+@[a-f0-9]{40}", reference):
+            errors.append(f"{label}:{location}: action must use a full commit SHA")
+
+    for name, job in workflow["jobs"].items():
+        if not isinstance(job, dict):
+            errors.append(f"{label}:jobs.{name}: job must be a mapping")
             continue
-        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
-        if match:
-            marker = match.group(1)
-            if marker[0] != "`" or "`" not in match.group(2):
-                fence = (marker[0], len(marker))
+        check_reference(job, f"jobs.{name}")
+        steps = job.get("steps", [])
+        if not isinstance(steps, list):
+            errors.append(f"{label}:jobs.{name}: steps must be a sequence")
+            continue
+        for index, step in enumerate(steps):
+            if not isinstance(step, dict):
+                errors.append(f"{label}:jobs.{name}.steps[{index}]: step must be a mapping")
                 continue
-        result.append(re.sub(r"`[^`]*`", "", line))
-    return "\n".join(result)
+            check_reference(step, f"jobs.{name}.steps[{index}]")
+    return errors
 
 
 def check_links(root: Path, path: Path, text: str) -> list[str]:
     errors = []
-    for match in LINK.finditer(markdown_text(text)):
-        target = match.group(1)
+    for target in markdown_links(text):
         url = urlsplit(target)
-        if url.scheme or target.startswith("#"):
+        if url.scheme or url.netloc or target.startswith("#"):
             continue
         destination = (path.parent / unquote(url.path)).resolve()
         if not destination.is_relative_to(root):
@@ -96,8 +147,8 @@ def validate(root: Path) -> list[str]:
     names = set()
     entry_text = entry.read_text(encoding="utf-8") if entry.is_file() else ""
     routes = set()
-    for match in LINK.finditer(markdown_text(entry_text)):
-        target = urlsplit(match.group(1))
+    for destination in markdown_links(entry_text, images=False):
+        target = urlsplit(destination)
         if not target.scheme and not target.netloc:
             routes.add((root / unquote(target.path)).resolve())
     for path in skills:
@@ -125,11 +176,7 @@ def validate(root: Path) -> list[str]:
 
     for pattern in ("*.yml", "*.yaml"):
         for path in (root / ".github" / "workflows").glob(pattern):
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                match = re.match(r"^\s*(?:-\s*)?uses:\s*[\"']?([^\s\"'#]+)", line)
-                if match and not match.group(1).startswith("./"):
-                    if not re.fullmatch(r"[^@]+@[a-f0-9]{40}", match.group(1)):
-                        errors.append(f"{path.relative_to(root)}:{number}: action must use a full commit SHA")
+            errors.extend(check_workflow(root, path))
     return errors
 
 

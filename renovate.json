@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
-  "enabledManagers": ["gomod", "github-actions", "custom.regex"],
+  "enabledManagers": ["gomod", "github-actions", "pip_requirements", "custom.regex"],
   "automerge": false,
   "schedule": ["before 6am on monday"],
   "timezone": "Etc/UTC",
