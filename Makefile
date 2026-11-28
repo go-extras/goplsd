@@ -4,15 +4,18 @@ SHELL := bash
 
 GO ?= go
 PYTHON ?= python3
+FEASIBILITY_ARTIFACTS ?= .artifacts/feasibility
 export GO
 
-.PHONY: help tools tool-versions build test test-race smoke fmt fmt-check lint lint-go lint-qtlint lint-nolintguard mod-check security check-repo check clean
+.PHONY: help tools backend-tools tool-versions feasibility build test test-race smoke fmt fmt-check lint lint-go lint-qtlint lint-nolintguard mod-check security check-repo check clean
 
 help:
 	@printf '%s\n' \
 	  'make check         Check repository policy, formatting, lint, modules, tests, and CLI smoke' \
 	  'make tools         Install the pinned development tools into .tools/' \
-	  'make tool-versions Show the configured Go analyzer pins' \
+	  'make backend-tools Install the pinned stock gopls feasibility backend' \
+	  'make tool-versions Show the configured Go tool pins' \
+	  'make feasibility   Run the real-worktree stock-gopls experiment three times' \
 	  'make build         Build bin/goplsd (bin/goplsd.exe on Windows)' \
 	  'make test          Run Go unit tests' \
 	  'make test-race     Run the internal package tests with the race detector' \
@@ -27,6 +30,20 @@ help:
 tools:
 	$(PYTHON) scripts/policy.py install
 	$(PYTHON) scripts/tools.py install
+
+backend-tools:
+	$(PYTHON) scripts/tools.py install gopls
+
+feasibility:
+	@backend="$$($(PYTHON) scripts/tools.py path gopls)"; \
+	  version="$$($(PYTHON) scripts/tools.py pin gopls)"; \
+	  sdk="$$('$(GO)' env GOROOT)"; \
+	  PATH="$$sdk/bin:$$PATH" GOROOT="$$sdk" \
+	  GOPLSD_TEST_GOPLS="$$backend" \
+	  GOPLSD_TEST_GOPLS_VERSION="$$version" \
+	  GOPLSD_TEST_ARTIFACTS="$(abspath $(FEASIBILITY_ARTIFACTS))" \
+	  GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local \
+	  "$(GO)" test -v -count=3 -timeout=10m -run '^TestStockGoplsWorktrees$$' ./internal/feasibility
 
 tool-versions:
 	$(PYTHON) scripts/tools.py versions

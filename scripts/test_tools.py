@@ -206,6 +206,24 @@ class ToolProcessChecks(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertEqual(list(self.markers.iterdir()), [])
 
+    def test_pin_reads_changed_configuration_without_running_go(self):
+        pins = self.root / "tools/versions.env"
+        lines = pins.read_text(encoding="utf-8").splitlines()
+        pins.write_text("\n".join(
+            "GOPLS_VERSION=v9.8.7" if line.startswith("GOPLS_VERSION=") else line
+            for line in lines
+        ) + "\n", encoding="utf-8")
+        self.environment["GO"] = str(self.root / "no compiler")
+        result = subprocess.run(
+            [sys.executable, str(self.root / "scripts/tools.py"), "pin", "gopls"],
+            cwd=self.root, env=self.environment, capture_output=True,
+            timeout=20, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.decode("utf-8").splitlines(), ["v9.8.7"])
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(list(self.markers.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

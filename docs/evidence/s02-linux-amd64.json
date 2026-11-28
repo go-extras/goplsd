@@ -1,0 +1,378 @@
+{
+  "schema_version": 1,
+  "recorded_date": "2026-11-28",
+  "scope": "Linux static-worktree feasibility; external stock gopls is not race-instrumented",
+  "module_path": "example.com/feasibility",
+  "mcp_sdk": "github.com/modelcontextprotocol/go-sdk v1.8.0",
+  "mcp_protocol": "2025-11-25",
+  "reproduction_commands": {
+    "repeated": "make GO=/path/to/go1.27.4 FEASIBILITY_ARTIFACTS=/owned/evidence/repeated feasibility",
+    "race": "GOPLSD_TEST_GOPLS=/path/to/pinned/gopls GOPLSD_TEST_GOPLS_VERSION=$(python3 scripts/tools.py pin gopls) GOPLSD_TEST_ARTIFACTS=/owned/evidence/race go test -race -count=1 -timeout=4m -run ^TestStockGoplsWorktrees$ ./internal/feasibility"
+  },
+  "observed_prerequisite_failures": [
+    {
+      "stage": "initial transport trial",
+      "result": "failed",
+      "reason": "This local executor refused Unix sockets with operation not permitted. The fixture now uses stock loopback TCP listeners with ephemeral ports identified through the owned process socket inodes."
+    },
+    {
+      "stage": "first semantic completion",
+      "result": "failed cleanup classification",
+      "reason": "Stock idle shutdown exits with status 2 and terminal message gopls: timed out waiting for new connections. The final fixture records the raw exit and accepts only that exact known idle outcome; forced and other nonzero exits fail."
+    }
+  ],
+  "runs": [
+    {
+      "kind": "repeated",
+      "backend_epoch": "37P5UYEUZT7SOGVJTMSYUMTCC2",
+      "backend_version": "v0.24.0",
+      "backend_source_commit": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "backend_sha256": "62ac66acc385051b2350bd6309a6c6be8745b4639bb2f587da637d5846b9a8a8",
+      "platform": "linux/amd64",
+      "go_version": "go1.27.4",
+      "report_sha256": "5e63dfb9fba7c03e189e0a988aff52e7a7d4b863f7f49523b7b620f913630eaf",
+      "failed": false,
+      "truncated": false,
+      "keeper_sessions": {
+        "a": "1",
+        "b": "2",
+        "epoch": "37P5UYEUZT7SOGVJTMSYUMTCC2",
+        "origin": "gopls/handshake on the actual keeper connections"
+      },
+      "process_checkpoints": [
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            139
+          ],
+          "stage": "keepers initialized"
+        },
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            139
+          ],
+          "stage": "both native MCP clients attached"
+        },
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            139
+          ],
+          "stage": "all semantic calls completed"
+        }
+      ],
+      "semantic_readiness": [
+        {
+          "freshness_scope": "static saved fixture files present before initialize",
+          "initial_load_attempt_completed": true,
+          "peer": "mcp-a",
+          "positive_package_api_sentinel": true,
+          "positive_search_sentinel": true
+        },
+        {
+          "freshness_scope": "static saved fixture files present before initialize",
+          "initial_load_attempt_completed": true,
+          "peer": "mcp-b",
+          "positive_package_api_sentinel": true,
+          "positive_search_sentinel": true
+        }
+      ],
+      "native_tool_calls": 15,
+      "successful_tool_calls": 14,
+      "retired_endpoint": {
+        "endpoint": "http://127.0.0.1:33457/sessions/1",
+        "mcp_client_still_open": true,
+        "status": 404
+      },
+      "retired_existing_client": {
+        "error": "calling \"tools/call\": failed to write: 404 Not Found",
+        "fallback_to_b": false,
+        "result": null
+      },
+      "backend_exit": {
+        "error": "exit status 2",
+        "expected_stock_idle_exit": true,
+        "forced": false,
+        "pid": 139
+      },
+      "cleanup": {
+        "backend_waited": true,
+        "debug_listener_closed": true,
+        "lsp_listener_closed": true,
+        "mcp_listener_closed": true,
+        "remaining_owned_processes": null
+      }
+    },
+    {
+      "kind": "repeated",
+      "backend_epoch": "MJHOPR2OR5D44BA35LQJC44OTJ",
+      "backend_version": "v0.24.0",
+      "backend_source_commit": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "backend_sha256": "62ac66acc385051b2350bd6309a6c6be8745b4639bb2f587da637d5846b9a8a8",
+      "platform": "linux/amd64",
+      "go_version": "go1.27.4",
+      "report_sha256": "888cd5505e78f0155459e67d8a6c1105e1a5b327c3e12f119a9e5edf567c82a9",
+      "failed": false,
+      "truncated": false,
+      "keeper_sessions": {
+        "a": "1",
+        "b": "2",
+        "epoch": "MJHOPR2OR5D44BA35LQJC44OTJ",
+        "origin": "gopls/handshake on the actual keeper connections"
+      },
+      "process_checkpoints": [
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            280
+          ],
+          "stage": "keepers initialized"
+        },
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            280
+          ],
+          "stage": "both native MCP clients attached"
+        },
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            280
+          ],
+          "stage": "all semantic calls completed"
+        }
+      ],
+      "semantic_readiness": [
+        {
+          "freshness_scope": "static saved fixture files present before initialize",
+          "initial_load_attempt_completed": true,
+          "peer": "mcp-a",
+          "positive_package_api_sentinel": true,
+          "positive_search_sentinel": true
+        },
+        {
+          "freshness_scope": "static saved fixture files present before initialize",
+          "initial_load_attempt_completed": true,
+          "peer": "mcp-b",
+          "positive_package_api_sentinel": true,
+          "positive_search_sentinel": true
+        }
+      ],
+      "native_tool_calls": 15,
+      "successful_tool_calls": 14,
+      "retired_endpoint": {
+        "endpoint": "http://127.0.0.1:42255/sessions/1",
+        "mcp_client_still_open": true,
+        "status": 404
+      },
+      "retired_existing_client": {
+        "error": "calling \"tools/call\": failed to write: 404 Not Found",
+        "fallback_to_b": false,
+        "result": null
+      },
+      "backend_exit": {
+        "error": "exit status 2",
+        "expected_stock_idle_exit": true,
+        "forced": false,
+        "pid": 280
+      },
+      "cleanup": {
+        "backend_waited": true,
+        "debug_listener_closed": true,
+        "lsp_listener_closed": true,
+        "mcp_listener_closed": true,
+        "remaining_owned_processes": null
+      }
+    },
+    {
+      "kind": "repeated",
+      "backend_epoch": "O2YUY7JWFZVSLGJS5P3ZOE2P4G",
+      "backend_version": "v0.24.0",
+      "backend_source_commit": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "backend_sha256": "62ac66acc385051b2350bd6309a6c6be8745b4639bb2f587da637d5846b9a8a8",
+      "platform": "linux/amd64",
+      "go_version": "go1.27.4",
+      "report_sha256": "e092361fe9161a18c4693eb4bd3de91d65763bc25138203a7c43644aae2c7d95",
+      "failed": false,
+      "truncated": false,
+      "keeper_sessions": {
+        "a": "1",
+        "b": "2",
+        "epoch": "O2YUY7JWFZVSLGJS5P3ZOE2P4G",
+        "origin": "gopls/handshake on the actual keeper connections"
+      },
+      "process_checkpoints": [
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            416
+          ],
+          "stage": "keepers initialized"
+        },
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            416
+          ],
+          "stage": "both native MCP clients attached"
+        },
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            416
+          ],
+          "stage": "all semantic calls completed"
+        }
+      ],
+      "semantic_readiness": [
+        {
+          "freshness_scope": "static saved fixture files present before initialize",
+          "initial_load_attempt_completed": true,
+          "peer": "mcp-a",
+          "positive_package_api_sentinel": true,
+          "positive_search_sentinel": true
+        },
+        {
+          "freshness_scope": "static saved fixture files present before initialize",
+          "initial_load_attempt_completed": true,
+          "peer": "mcp-b",
+          "positive_package_api_sentinel": true,
+          "positive_search_sentinel": true
+        }
+      ],
+      "native_tool_calls": 15,
+      "successful_tool_calls": 14,
+      "retired_endpoint": {
+        "endpoint": "http://127.0.0.1:37185/sessions/1",
+        "mcp_client_still_open": true,
+        "status": 404
+      },
+      "retired_existing_client": {
+        "error": "calling \"tools/call\": failed to write: 404 Not Found",
+        "fallback_to_b": false,
+        "result": null
+      },
+      "backend_exit": {
+        "error": "exit status 2",
+        "expected_stock_idle_exit": true,
+        "forced": false,
+        "pid": 416
+      },
+      "cleanup": {
+        "backend_waited": true,
+        "debug_listener_closed": true,
+        "lsp_listener_closed": true,
+        "mcp_listener_closed": true,
+        "remaining_owned_processes": null
+      }
+    },
+    {
+      "kind": "race",
+      "backend_epoch": "VJMVN3NGZHVA6NBJUBLQX5GPSY",
+      "backend_version": "v0.24.0",
+      "backend_source_commit": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "backend_sha256": "62ac66acc385051b2350bd6309a6c6be8745b4639bb2f587da637d5846b9a8a8",
+      "platform": "linux/amd64",
+      "go_version": "go1.27.4",
+      "report_sha256": "006f89529c4abbfa9b44232cf1cb8fed1ec1f72dc5d87c86cfb2b19c501ac2f5",
+      "failed": false,
+      "truncated": false,
+      "keeper_sessions": {
+        "a": "1",
+        "b": "2",
+        "epoch": "VJMVN3NGZHVA6NBJUBLQX5GPSY",
+        "origin": "gopls/handshake on the actual keeper connections"
+      },
+      "process_checkpoints": [
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            1814
+          ],
+          "stage": "keepers initialized"
+        },
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            1814
+          ],
+          "stage": "both native MCP clients attached"
+        },
+        {
+          "count": 1,
+          "error": "<nil>",
+          "method": "isolated owned Linux process group and /proc executable identity",
+          "processes": [
+            1814
+          ],
+          "stage": "all semantic calls completed"
+        }
+      ],
+      "semantic_readiness": [
+        {
+          "freshness_scope": "static saved fixture files present before initialize",
+          "initial_load_attempt_completed": true,
+          "peer": "mcp-a",
+          "positive_package_api_sentinel": true,
+          "positive_search_sentinel": true
+        },
+        {
+          "freshness_scope": "static saved fixture files present before initialize",
+          "initial_load_attempt_completed": true,
+          "peer": "mcp-b",
+          "positive_package_api_sentinel": true,
+          "positive_search_sentinel": true
+        }
+      ],
+      "native_tool_calls": 15,
+      "successful_tool_calls": 14,
+      "retired_endpoint": {
+        "endpoint": "http://127.0.0.1:46423/sessions/1",
+        "mcp_client_still_open": true,
+        "status": 404
+      },
+      "retired_existing_client": {
+        "error": "calling \"tools/call\": failed to write: 404 Not Found",
+        "fallback_to_b": false,
+        "result": null
+      },
+      "backend_exit": {
+        "error": "exit status 2",
+        "expected_stock_idle_exit": true,
+        "forced": false,
+        "pid": 1814
+      },
+      "cleanup": {
+        "backend_waited": true,
+        "debug_listener_closed": true,
+        "lsp_listener_closed": true,
+        "mcp_listener_closed": true,
+        "remaining_owned_processes": null
+      }
+    }
+  ]
+}

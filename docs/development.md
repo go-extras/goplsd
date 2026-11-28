@@ -14,11 +14,19 @@ commands `serve`, `project`, `mcp`, `lsp`, `status`, and `doctor` return exit co
 2, put their explanation on stderr, and leave stdout empty. Output failures
 return exit code 1.
 
-There is no running daemon, registry, gopls adapter, MCP/LSP bridge, service
-installer, or installable product release yet. No worktree isolation, freshness,
-memory saving, or backend compatibility has been demonstrated by these tests.
-[S02](https://github.com/go-extras/goplsd/issues/3) remains the executable
-feasibility gate. In particular, a CLI smoke check is not that experiment.
+M0 also includes [internal/contract](../internal/contract), an executable shared
+state/request/error policy with scripted transport-contract tests, and the
+opt-in [stock-gopls experiment](feasibility.md). The latter demonstrates isolated
+native semantic results for two real same-module-path worktrees on Linux, with
+one backend process, independent keepers, MCP reconnection, and endpoint
+retirement. The [contract guide](contracts.md) describes precisely what its
+policy layer enforces and what the future adapters must supply.
+
+The CLI still has no running daemon, registry, production gopls adapter,
+MCP/LSP bridge, service installer, or installable product release. General
+freshness, memory savings, a backend-version compatibility matrix, and portable
+service lifecycle remain subsequent stories. An ordinary unit or CLI smoke
+check does not execute the opt-in real-backend experiment.
 
 `cmd/goplsd` owns process exit. `internal/cli` accepts arguments and writers and
 does not access a live service or user configuration. `internal/version` obtains
@@ -33,6 +41,19 @@ workflow is enabled now.
 and preferred toolchain. This foundation uses Go 1.26.11 as the compatibility
 floor and Go 1.27.4 for development and analysis. CI disables automatic toolchain
 switching so the minimum-version job actually exercises that compiler.
+
+The external feasibility backend is stock gopls v0.24.0, whose own build
+requires Go 1.27 or newer. Use the preferred compiler for `make backend-tools`
+and `make feasibility`. The experiment is Linux-only and locates its ephemeral
+LSP listener through sockets owned by its child PID in `/proc`; MCP and debug
+listeners are discovered separately from owned startup logs. Its scope is not
+a claim of portable production endpoint discovery or access control.
+
+The Make target passes `GOPLS_VERSION` from `tools/versions.env` into the fixture
+as `GOPLSD_TEST_GOPLS_VERSION`. Read a configured pin without installing a tool
+using `python3 scripts/tools.py pin gopls`. A backend upgrade must also revalidate
+the audited module checksum, source revision, and native protocol expectations
+documented in the [feasibility record](feasibility.md).
 
 Local automation requires GNU Make, Bash, Python 3.10 or newer with pip,
 Git, and Go.
@@ -85,10 +106,13 @@ an operating-system network sandbox.
 | `make check-repo` | Validate instruction structure, local documentation links, action pins, and repository-tooling regression fixtures |
 | `make check` | Sequential local gate: repository policy, formatting, lint, modules, unit tests, and CLI smoke |
 | `make tools` | Install the exact development-tool versions below into ignored `.tools/` paths |
-| `make tool-versions` | Print the currently configured Go analyzer versions |
+| `make backend-tools` | Install the explicitly pinned stock gopls used only by the feasibility experiment |
+| `make feasibility` | On Linux, run the real-worktree/native-MCP experiment three times and retain evidence |
+| `make tool-versions` | Print the currently configured Go tool versions |
 
-The local aggregate deliberately leaves race and vulnerability checks explicit;
-CI includes both. The test timeout does not bound downloads or compilation.
+The local aggregate deliberately leaves race, vulnerability, and real-backend
+feasibility checks explicit; CI requires all three. The test timeout does not
+bound downloads or compilation.
 Use a wall-time budget for a whole check and retain its exit status if output is
 redirected. Run focused checks while iterating, then the applicable final gate.
 Reuse unchanged results; force an uncached run when testing external state or
@@ -102,8 +126,10 @@ daemon, or terminate an unverified PID. See
 ## Pinned development tools
 
 [tools/versions.env](../tools/versions.env) is the sole configuration source for
-Go analyzer versions. The local Make targets and CI use the same installer and
-commands. Runtime module dependencies do not include development analyzers.
+Go development-tool versions. The local Make targets and CI use the same
+installer and commands. Runtime module dependencies do not include development
+analyzers or the gopls backend. `make tools` installs analyzers and Python policy
+parsers; backend installation is an explicit separate target.
 
 | Tool | Initial pin | Role |
 | --- | --- | --- |
@@ -111,6 +137,7 @@ commands. Runtime module dependencies do not include development analyzers.
 | qtlint | v1.15.0 | Quicktest conventions, data tables, and subtest usage |
 | nolintguard | v0.4.2 | Justified suppression directives |
 | govulncheck | v1.10.0 | Reachable known vulnerability analysis |
+| gopls | v0.24.0 | Unmodified backend for the opt-in S02 experiment |
 
 The installer verifies the golangci-lint archive against its published SHA-256
 checksum and installs the other tools at exact Go module versions. Installation
@@ -177,10 +204,11 @@ and obsolete runs for the same ref are cancelled.
 | Lint and dependencies | Ubuntu, preferred Go; formatting, all analyzers, module tidiness, and govulncheck |
 | Native tests and CLI smoke | Ubuntu on minimum and preferred Go; macOS and Windows on preferred Go; Python tooling fixtures on each platform |
 | Race detector | Ubuntu on preferred Go; internal packages |
+| Stock gopls worktree feasibility | Ubuntu on preferred Go; three real executions with two same-module-path worktrees, one backend, native MCP tools, retention/retirement, and cleanup assertions |
 | `CI` | Aggregate check that succeeds only when every prerequisite job succeeded |
 
-Policy has a five-minute job deadline, lint and each test job have fifteen
-minutes, and the aggregate has three. A failed or skipped prerequisite cannot
+Policy has a five-minute job deadline, lint, native test, and feasibility jobs
+have fifteen minutes, and the aggregate has three. A failed or skipped prerequisite cannot
 turn the aggregate green. Native CLI validation does not establish future
 platform-service or IPC correctness. Those gates belong to the corresponding
 implementation stories. Required branch checks are hosted repository settings;
