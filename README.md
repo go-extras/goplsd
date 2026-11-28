@@ -2,7 +2,7 @@
 
 A planned local service for sharing Go code intelligence across projects, Git worktrees, editors, and AI agents.
 
-**Status: planning.** This repository contains a proposed architecture and an implementation backlog. There is no tested goplsd implementation or installable release. Source inspection supports the design, but the executable feasibility gate, **[S02](https://github.com/go-extras/goplsd/issues/3)**, remains open. Track delivery in [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1) and the [roadmap](docs/roadmap.md).
+**Status: development foundation.** A small CLI, tests, repository skills, and pinned developer/CI tooling are available. The daemon is still proposed; there is no installable product release. See the [development guide](docs/development.md) for the exact implemented scope and commands. The executable feasibility gate, **[S02](https://github.com/go-extras/goplsd/issues/3)**, remains open. Track delivery in [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1) and the [roadmap](docs/roadmap.md).
 
 ## Purpose
 
@@ -35,6 +35,18 @@ The preferred backend is stock gopls: one shared backend per compatible profile 
 
 Read the [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), and [contribution guide](CONTRIBUTING.md). Implementation should follow the linked stories and their automated acceptance criteria.
 
+## Development
+
+```sh
+make tools
+make check
+```
+
+The [development guide](docs/development.md) lists prerequisites, supported Go
+versions, individual checks, and CI coverage. [AGENTS.md](AGENTS.md) routes coding
+agents to the relevant repository skills; their [research report](docs/skills-research.md)
+records the Stokaro and external sources and adaptation decisions.
+
 ## License
 
-Original goplsd material is licensed under [MIT](LICENSE). Running gopls as an external backend does not relicense it. Any future copied upstream Go code must retain its applicable BSD license and attribution; see [upstream evidence](docs/upstream-evidence.md#fork-and-attribution-policy).
+Original goplsd material is licensed under [MIT](LICENSE). Adapted development configuration retains its [third-party notices](THIRD_PARTY_NOTICES.md). Running gopls as an external backend does not relicense it. Any future copied upstream Go code must retain its applicable BSD license and attribution; see [upstream evidence](docs/upstream-evidence.md#fork-and-attribution-policy).

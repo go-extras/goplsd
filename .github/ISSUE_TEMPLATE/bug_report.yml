@@ -1,0 +1,49 @@
+name: Bug report
+description: Report a reproducible failure in implemented behavior.
+title: "bug: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the README for the current implementation status. Planned daemon features are tracked in the roadmap.
+        Report security vulnerabilities through private reporting, not a public issue. Remove credentials and private paths from logs.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: goplsd commit/version, Go version, and gopls version if involved.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS/architecture and the editor or agent client/transport, if involved.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Commands and a small repository/worktree layout. Include build profiles and go.work/go.mod relationships if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and evidence
+      description: Include exit codes and redacted output. State whether the problem is repeatable.
+    validations:
+      required: true
+  - type: input
+    id: story
+    attributes:
+      label: Related story or regression
+      description: Link an Sxx issue or the last known working commit, if known.

@@ -1,0 +1,9 @@
+/bin/
+/dist/
+/.tools/
+/coverage*.out
+*.prof
+__pycache__/
+/go.work
+/go.work.sum
+.DS_Store
