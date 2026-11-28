@@ -36,9 +36,11 @@ backend-tools:
 
 feasibility:
 	@backend="$$($(PYTHON) scripts/tools.py path gopls)"; \
+	  version="$$($(PYTHON) scripts/tools.py pin gopls)"; \
 	  sdk="$$('$(GO)' env GOROOT)"; \
 	  PATH="$$sdk/bin:$$PATH" GOROOT="$$sdk" \
 	  GOPLSD_TEST_GOPLS="$$backend" \
+	  GOPLSD_TEST_GOPLS_VERSION="$$version" \
 	  GOPLSD_TEST_ARTIFACTS="$(abspath $(FEASIBILITY_ARTIFACTS))" \
 	  GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local \
 	  "$(GO)" test -v -count=3 -timeout=10m -run '^TestStockGoplsWorktrees$$' ./internal/feasibility

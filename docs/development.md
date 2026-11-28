@@ -49,6 +49,12 @@ LSP listener through sockets owned by its child PID in `/proc`; MCP and debug
 listeners are discovered separately from owned startup logs. Its scope is not
 a claim of portable production endpoint discovery or access control.
 
+The Make target passes `GOPLS_VERSION` from `tools/versions.env` into the fixture
+as `GOPLSD_TEST_GOPLS_VERSION`. Read a configured pin without installing a tool
+using `python3 scripts/tools.py pin gopls`. A backend upgrade must also revalidate
+the audited module checksum, source revision, and native protocol expectations
+documented in the [feasibility record](feasibility.md).
+
 Local automation requires GNU Make, Bash, Python 3.10 or newer with pip,
 Git, and Go.
 The first installation of tools and Go dependencies requires network access.

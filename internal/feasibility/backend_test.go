@@ -26,9 +26,8 @@ import (
 )
 
 const (
-	backendVersion = "v0.24.0"
-	backendSource  = "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
-	evidenceLimit  = 4 << 20
+	backendSource = "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
+	evidenceLimit = 4 << 20
 )
 
 type evidenceEvent struct {
@@ -42,6 +41,8 @@ type evidence struct {
 	start     time.Time
 	epoch     string
 	root      string
+	version   string
+	source    string
 	events    []evidenceEvent
 	size      int
 	truncated bool
@@ -66,12 +67,19 @@ func (e *evidence) record(name string, value any) {
 }
 
 func (e *evidence) sanitize(data []byte) []byte {
-	quoted, err := json.Marshal(e.root)
-	if err != nil {
-		panic(err)
+	text := string(data)
+	for _, replacement := range []struct{ root, redacted string }{
+		{keeperFileURI(e.root), "file://<ROOT>"},
+		{e.root, "<ROOT>"},
+		{filepath.ToSlash(e.root), "<ROOT>"},
+	} {
+		quoted, err := json.Marshal(replacement.root)
+		if err != nil {
+			panic(err)
+		}
+		text = strings.ReplaceAll(text, string(quoted[1:len(quoted)-1]), replacement.redacted)
+		text = strings.ReplaceAll(text, replacement.root, replacement.redacted)
 	}
-	text := strings.ReplaceAll(string(data), string(quoted[1:len(quoted)-1]), "<ROOT>")
-	text = strings.ReplaceAll(text, filepath.ToSlash(e.root), "<ROOT>")
 	return []byte(text)
 }
 
@@ -104,14 +112,20 @@ func (e *evidence) save(t *testing.T, logs map[string]*boundedLog) {
 	}
 	e.mu.Lock()
 	report := struct {
-		BackendEpoch string          `json:"backend_epoch"`
-		Version      string          `json:"gopls_version"`
-		Source       string          `json:"release_source_commit"`
-		Platform     string          `json:"executed_platform"`
-		Failed       bool            `json:"failed"`
-		Truncated    bool            `json:"truncated"`
-		Events       []evidenceEvent `json:"events"`
-	}{e.epoch, backendVersion, backendSource, runtime.GOOS + "/" + runtime.GOARCH, t.Failed(), e.truncated, e.events}
+		BackendEpoch      string          `json:"backend_epoch"`
+		ConfiguredVersion string          `json:"configured_gopls_version"`
+		Version           string          `json:"gopls_version"`
+		Source            string          `json:"release_source_commit"`
+		Platform          string          `json:"executed_platform"`
+		Failed            bool            `json:"failed"`
+		Truncated         bool            `json:"truncated"`
+		Events            []evidenceEvent `json:"events"`
+	}{
+		BackendEpoch: e.epoch, ConfiguredVersion: os.Getenv("GOPLSD_TEST_GOPLS_VERSION"),
+		Version: e.version, Source: e.source,
+		Platform: runtime.GOOS + "/" + runtime.GOARCH, Failed: t.Failed(),
+		Truncated: e.truncated, Events: e.events,
+	}
 	data, marshalErr := json.MarshalIndent(report, "", "  ")
 	e.mu.Unlock()
 	if marshalErr != nil {
@@ -180,7 +194,7 @@ func fixture(t *testing.T, ctx context.Context, e *evidence) workspaceFixture {
 	}
 	f.goEnv = map[string]string{
 		"GOENV": "off", "GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off",
-		"GOFLAGS": "", "CGO_ENABLED": "0", "GOTELEMETRY": "off",
+		"GOFLAGS": "", "CGO_ENABLED": "0", "GOTELEMETRY": "off", "GOPACKAGESDRIVER": "off",
 		"GOCACHE": filepath.Join(e.root, "go-cache"), "GOPATH": filepath.Join(e.root, "go-path"),
 		"GOMODCACHE": filepath.Join(e.root, "go-modules"), "GOPLSCACHE": filepath.Join(e.root, "gopls-cache"),
 		"XDG_CONFIG_HOME": filepath.Join(e.root, "config"), "XDG_CACHE_HOME": filepath.Join(e.root, "cache"),
@@ -330,8 +344,42 @@ type backend struct {
 	evidence *evidence
 }
 
-var mcpAddressPattern = regexp.MustCompile(`Gopls MCP daemon: listening on ([^\s]+)`)
-var debugAddressPattern = regexp.MustCompile(`debug server listening at http://localhost:([0-9]+)`)
+var mcpAddressPattern = regexp.MustCompile(`Gopls MCP daemon: listening on (127\.0\.0\.1:[0-9]+)\r?\n`)
+var debugAddressPattern = regexp.MustCompile(`debug server listening at http://localhost:([0-9]+)\r?\n`)
+
+func (b *backend) discoverEndpoints(listeners []string) (bool, error) {
+	logs := b.log.String()
+	mcpMatch, debugMatch := mcpAddressPattern.FindStringSubmatch(logs), debugAddressPattern.FindStringSubmatch(logs)
+	if len(mcpMatch) != 2 || len(debugMatch) != 2 {
+		return false, nil
+	}
+	mcp, debug := mcpMatch[1], "127.0.0.1:"+debugMatch[1]
+	if mcp == debug {
+		return false, errors.New("MCP discovery accidentally selected the debug address")
+	}
+	// Log writes and socket enumeration are independent startup observations.
+	// Wait for both complete records to name owned listeners before treating
+	// a third listener as LSP.
+	if !slices.Contains(listeners, mcp) || !slices.Contains(listeners, debug) {
+		return false, nil
+	}
+	var candidates []string
+	for _, address := range listeners {
+		if address != mcp && address != debug {
+			candidates = append(candidates, address)
+		}
+	}
+	if len(candidates) > 1 {
+		return false, fmt.Errorf("ambiguous owned LSP listeners: %v", candidates)
+	}
+	if len(candidates) == 0 {
+		return false, nil
+	}
+	b.lsp = candidates[0]
+	b.mcp = "http://" + mcp
+	b.debug = debug
+	return true, nil
+}
 
 func startBackend(t *testing.T, ctx context.Context, executable string, f workspaceFixture, e *evidence) (*backend, error) {
 	t.Helper()
@@ -339,9 +387,12 @@ func startBackend(t *testing.T, ctx context.Context, executable string, f worksp
 	if err != nil {
 		return nil, fmt.Errorf("read pinned gopls build identity: %w", err)
 	}
-	if info.Main.Path != "golang.org/x/tools/gopls" || info.Main.Version != backendVersion {
-		return nil, fmt.Errorf("expected stock gopls %s, got %+v", backendVersion, info.Main)
+	if err := validateBackendBuild(info, os.Getenv("GOPLSD_TEST_GOPLS_VERSION")); err != nil {
+		return nil, err
 	}
+	e.mu.Lock()
+	e.version, e.source = info.Main.Version, backendSource
+	e.mu.Unlock()
 	// #nosec G304 G703 -- The explicitly selected stock executable is read to record its digest.
 	data, err := os.ReadFile(executable)
 	if err != nil {
@@ -387,32 +438,17 @@ func startBackend(t *testing.T, ctx context.Context, executable string, f worksp
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		logs := b.log.String()
-		mcpMatch, debugMatch := mcpAddressPattern.FindStringSubmatch(logs), debugAddressPattern.FindStringSubmatch(logs)
-		if len(mcpMatch) == 2 && len(debugMatch) == 2 {
-			b.mcp = "http://" + mcpMatch[1]
-			b.debug = "127.0.0.1:" + debugMatch[1]
-			if mcpMatch[1] == b.debug {
-				return b, errors.New("MCP discovery accidentally selected the debug address")
-			}
-			listeners, err := ownedTCPListeners(b.cmd.Process.Pid)
-			if err != nil {
-				return b, fmt.Errorf("discover owned LSP listener: %w", err)
-			}
-			var candidates []string
-			for _, address := range listeners {
-				if address != mcpMatch[1] && address != b.debug {
-					candidates = append(candidates, address)
-				}
-			}
-			if len(candidates) > 1 {
-				return b, fmt.Errorf("ambiguous owned LSP listeners: %v", candidates)
-			}
-			if len(candidates) == 1 {
-				b.lsp = candidates[0]
-				e.record("endpoint_discovery", map[string]any{"lsp": b.lsp, "mcp": b.mcp, "debug": b.debug, "owned_listeners": listeners, "mcp_method": "exact owned startup log prefix", "lsp_method": "owned PID socket inode in Linux procfs; other two listeners excluded"})
-				return b, nil
-			}
+		listeners, err := ownedTCPListeners(b.cmd.Process.Pid)
+		if err != nil {
+			return b, fmt.Errorf("discover owned LSP listener: %w", err)
+		}
+		ready, err := b.discoverEndpoints(listeners)
+		if err != nil {
+			return b, err
+		}
+		if ready {
+			e.record("endpoint_discovery", map[string]any{"lsp": b.lsp, "mcp": b.mcp, "debug": b.debug, "owned_listeners": listeners, "mcp_method": "exact owned startup log prefix", "lsp_method": "owned PID socket inode in Linux procfs; other two listeners excluded"})
+			return b, nil
 		}
 		select {
 		case <-ctx.Done():

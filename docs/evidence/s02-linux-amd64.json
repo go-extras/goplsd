@@ -7,7 +7,7 @@
   "mcp_protocol": "2025-11-25",
   "reproduction_commands": {
     "repeated": "make GO=/path/to/go1.27.4 FEASIBILITY_ARTIFACTS=/owned/evidence/repeated feasibility",
-    "race": "GOPLSD_TEST_GOPLS=/path/to/pinned/gopls GOPLSD_TEST_ARTIFACTS=/owned/evidence/race go test -race -count=1 -timeout=4m -run ^TestStockGoplsWorktrees$ ./internal/feasibility"
+    "race": "GOPLSD_TEST_GOPLS=/path/to/pinned/gopls GOPLSD_TEST_GOPLS_VERSION=$(python3 scripts/tools.py pin gopls) GOPLSD_TEST_ARTIFACTS=/owned/evidence/race go test -race -count=1 -timeout=4m -run ^TestStockGoplsWorktrees$ ./internal/feasibility"
   },
   "observed_prerequisite_failures": [
     {

@@ -197,7 +197,11 @@ func (c *Coordinator) failLocked(code Code, cause error) {
 
 func (c *Coordinator) abortAllLocked(failure *Error) {
 	for request := range c.pending {
-		request.finishLocked(failure.at(request.stage))
+		// Expiry takes precedence even if its AfterFunc callback has not yet
+		// acquired the coordinator lock.
+		if !request.expireLocked() {
+			request.finishLocked(failure.at(request.stage))
+		}
 	}
 }
 

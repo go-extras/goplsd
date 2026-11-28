@@ -218,6 +218,9 @@ func (k *keeper) call(ctx context.Context, method string, params, result any) er
 	}
 	select {
 	case response := <-reply:
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if response.Error != nil {
 			return fmt.Errorf("%s: %w", method, response.Error)
 		}
@@ -508,7 +511,8 @@ func (k *keeper) close(ctx context.Context) error {
 	k.closed = true
 	select {
 	case <-k.done:
-		return nil
+		k.closeErr = k.readerError()
+		return k.closeErr
 	default:
 	}
 	shutdownCtx, cancel := context.WithTimeout(ctx, keeperCloseTimeout)

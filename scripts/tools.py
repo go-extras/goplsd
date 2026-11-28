@@ -197,9 +197,14 @@ def main():
     run.add_argument("args", nargs=argparse.REMAINDER)
     path = commands.add_parser("path", help="install if needed and print its executable path")
     path.add_argument("tool", choices=list(TOOLS))
+    pin = commands.add_parser("pin", help="print one configured version without installing tools")
+    pin.add_argument("tool", choices=list(TOOLS))
     commands.add_parser("versions", help="print the pinned tool versions")
     arguments = parser.parse_args()
     pins = versions()
+    if arguments.command == "pin":
+        print(pins[TOOLS[arguments.tool][0]])
+        return 0
     if arguments.command == "versions":
         for name, (key, _) in TOOLS.items():
             print(f"{name} {pins[key]}")

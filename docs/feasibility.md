@@ -23,8 +23,10 @@ job and retains its evidence and failure transcripts for 14 days. A failing
 assertion remains a failed gate.
 
 The test is opt-in. Normal unit tests do not start gopls; the real experiment
-requires `GOPLSD_TEST_GOPLS` to identify the selected backend executable.
-`make feasibility` supplies that path from the pinned installer. Runtime Go
+requires `GOPLSD_TEST_GOPLS` to identify the selected backend executable and
+`GOPLSD_TEST_GOPLS_VERSION` to identify its configured version. `make feasibility`
+supplies both through the pinned installer and `scripts/tools.py pin gopls`,
+which reads the single version configuration in `tools/versions.env`. Runtime Go
 module downloads are disabled with `GOPROXY=off` and `GOSUMDB=off`.
 
 ## Exact backend baseline
@@ -43,6 +45,14 @@ module download's origin metadata. The earlier issue source links used
 `68c23e03d41e70b3bf6a0f43cf8f5047097a8c3b`, a different research snapshot.
 Runtime evidence in this document applies to the release revision above.
 The native MCP `serverInfo.version` is not the gopls release version.
+
+The executable's build version must match the configured pin exactly. Its main
+module checksum must also match the audited source baseline in the fixture;
+replacement modules are rejected. That checksum is qualification evidence for
+the source and native protocol assertions, not a second version setting.
+Changing only the configured pin cannot silently reuse the old source claim.
+Reports distinguish the configured version from the verified executable and
+populate the release source only after its build identity is accepted.
 
 ## What the experiment must establish
 
