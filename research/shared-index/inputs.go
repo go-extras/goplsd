@@ -67,9 +67,12 @@ func (m *metrics) elapsed(stage string, start time.Time) {
 }
 
 func (m *metrics) digest(data []byte) string {
+	start := time.Now()
 	m.BytesHashed += int64(len(data))
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	key := hex.EncodeToString(sum[:])
+	m.elapsed("sha256-and-encoding", start)
+	return key
 }
 
 func logical(root, path string) string {
@@ -86,10 +89,14 @@ func packageOrder(ctx context.Context, goPath, root string, tags []string, stats
 	stats.MetadataJobs++
 	command := exec.CommandContext(ctx, goPath, "list", "-deps", "-json=Name,ImportPath,Dir,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors", "-tags="+strings.Join(tags, ","), "./...")
 	command.Dir = root
+	commandStart := time.Now()
 	output, err := command.Output()
+	stats.elapsed("go-list-command", commandStart)
 	if err != nil {
 		return nil, err
 	}
+	decodeStart := time.Now()
+	defer stats.elapsed("metadata-decode", decodeStart)
 	decoder := json.NewDecoder(bytes.NewReader(output))
 	var packages []packageInput
 	for {
@@ -123,7 +130,9 @@ type keyBuilder struct {
 }
 
 func (b *keyBuilder) read(path string) ([]byte, error) {
+	start := time.Now()
 	data, err := os.ReadFile(path)
+	b.stats.elapsed("verified-input-read", start)
 	b.stats.LogicalBytesRead += int64(len(data))
 	return data, err
 }

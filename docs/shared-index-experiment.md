@@ -213,3 +213,20 @@ descendants. It records OOM or failed admissions and reports the complete
 worktree count. Use a separate output with
 `scripts/scale_shared_index.py --arms independent-gopls`. The frozen
 shared-gopls gates and the candidate on/off comparison remain applicable.
+
+### Snapshot retention and admission attribution
+
+Run `scripts/shared_index_retention.py ptah` with the same Go, native backend,
+and prepared repository as the main study. Supply the measurement build of
+the prototype separately. The driver releases the original base owner,
+removes a package, shifts definitions, replaces the workspace configuration
+generation, and admits a new checkout. It checks current and historical
+answers and compares the final live worktrees with a fresh process on the
+same inputs. It reports unique reachable artifacts, old retained base
+artifacts, export byte counts, and natural PSS samples.
+
+For granular admission attribution, run the identical-worktree cell with
+the measurement build in a separate output. It records the subprocess
+duration for `go list`, metadata decoding, source reads, and SHA-256.
+The measurement adds timers to the same read and hash operations. The
+frozen paired timing series uses its previously pinned executable.

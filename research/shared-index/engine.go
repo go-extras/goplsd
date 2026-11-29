@@ -355,14 +355,24 @@ func (e *engine) stats() any {
 			postings += int64(facts.postingBytes())
 		}
 	}
+	liveKeys := make(map[string]struct{})
 	for _, checkout := range e.checkouts {
 		for _, generation := range checkout.versions {
 			generations++
 			deltas += int64(len(generation.delta))
-			generation.each(func(_ binding) bool {
+			generation.each(func(pkg binding) bool {
+				liveKeys[pkg.artifact.key] = struct{}{}
 				referenced++
 				return true
 			})
+		}
+	}
+	var unreferencedBase int
+	var unreferencedBaseExports int64
+	for _, pkg := range e.base {
+		if _, live := liveKeys[pkg.artifact.key]; !live {
+			unreferencedBase++
+			unreferencedBaseExports += int64(len(pkg.artifact.exports))
 		}
 	}
 	total := e.totals
@@ -372,7 +382,9 @@ func (e *engine) stats() any {
 	runtime.ReadMemStats(&memory)
 	return map[string]any{"work": total, "builds": e.builds, "liveCheckouts": len(e.checkouts),
 		"generations": generations, "basePackages": len(e.base), "deltaEntries": deltas,
-		"referencedPayloads": referenced, "uniquePayloads": len(e.artifacts), "exportPayloadBytes": payloadBytes,
+		"liveUniquePayloads": len(liveKeys), "unreferencedBasePayloads": unreferencedBase,
+		"unreferencedBaseExportBytes": unreferencedBaseExports,
+		"referencedPayloads":          referenced, "uniquePayloads": len(e.artifacts), "exportPayloadBytes": payloadBytes,
 		"postingsBytes": postings, "occurrences": occurrences, "declarations": declarations, "references": refs,
 		"heapAllocBytes": memory.HeapAlloc, "heapInuseBytes": memory.HeapInuse,
 		"totalAllocBytes": memory.TotalAlloc}
