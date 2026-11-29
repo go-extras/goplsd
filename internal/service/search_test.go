@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 func TestSearchRejectsUnscopedAndEffectfulRequests(t *testing.T) {
@@ -70,6 +73,116 @@ func TestSearchReportsSkippedAndPendingContexts(t *testing.T) {
 	c.Assert(pending.Contexts[0].State, qt.Equals, "pending")
 	c.Assert(pending.Contexts[0].Failure.Code, qt.Equals, contract.CodeCancelled)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+}
+
+type slowSearchCloseFactory struct {
+	closing chan struct{}
+	unblock chan struct{}
+}
+
+func (f *slowSearchCloseFactory) Open(_ context.Context, spec manager.Spec, generation uint64, _ *watch.Set) (manager.Session, error) {
+	return &slowSearchCloseSession{
+		closeErrorSession: closeErrorSession{
+			identity: contract.Identity{ContextID: spec.ContextID, Generation: generation, BackendEpoch: 1},
+			done:     make(chan struct{}),
+		},
+		client: &slowSearchCloseClient{closing: f.closing, unblock: f.unblock},
+	}, nil
+}
+
+type slowSearchCloseSession struct {
+	closeErrorSession
+	client *slowSearchCloseClient
+}
+
+func (s *slowSearchCloseSession) Connect(context.Context) (manager.Client, error) {
+	return s.client, nil
+}
+
+func (s *slowSearchCloseSession) Close(context.Context) error {
+	s.once.Do(func() { close(s.done) })
+	return nil
+}
+
+type slowSearchCloseClient struct {
+	closeErrorClient
+	closing chan struct{}
+	unblock chan struct{}
+}
+
+func (*slowSearchCloseClient) CallTool(context.Context, *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Marker"}}}, nil
+}
+
+func (c *slowSearchCloseClient) Close() error {
+	close(c.closing)
+	<-c.unblock
+	return errors.New("fixture native close failure")
+}
+
+func TestSearchPublishesPartialReportDuringSlowBindingCleanup(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	factory := &slowSearchCloseFactory{closing: make(chan struct{}), unblock: make(chan struct{})}
+	var unblockOnce sync.Once
+	unblock := func() { unblockOnce.Do(func() { close(factory.unblock) }) }
+	root := t.TempDir()
+	s, err := New(Config{
+		RuntimeDir: filepath.Join(root, "run"), ConfigDir: filepath.Join(root, "config"),
+		Go: testGo(t), Environment: os.Environ(), BackendIdentity: "fixture", Limits: manager.DefaultOptions(),
+	}, factory)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() {
+		unblock()
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), time.Second)
+		defer closeCancel()
+		c.Check(s.Close(closeCtx), qt.IsNil)
+	})
+	projectRoot := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(projectRoot, "go.mod"), []byte("module example.com/search\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	added := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: projectRoot, Discovery: "none"}})
+	c.Assert(added.Error, qt.IsNil)
+	choices, err := s.Choices(ctx)
+	c.Assert(err, qt.IsNil)
+	c.Assert(choices, qt.HasLen, 1)
+
+	type observation struct {
+		report bridge.SearchReport
+		err    error
+	}
+	completed := make(chan observation, 1)
+	go func() {
+		report, err := s.Search(ctx, bridge.SearchParams{
+			Operation: bridge.SearchOperation, ContextIDs: []string{choices[0].ContextID, "unknown"}, Query: "Marker",
+		}, "test")
+		completed <- observation{report: report, err: err}
+	}()
+	select {
+	case <-factory.closing:
+	case <-ctx.Done():
+		t.Fatal("search did not reach native close")
+	}
+	select {
+	case actual := <-completed:
+		c.Assert(actual.err, qt.IsNil)
+		c.Assert(actual.report.Complete, qt.IsFalse)
+		c.Assert(actual.report.Contexts, qt.HasLen, 2)
+		entry := actual.report.Contexts[0]
+		c.Assert(entry.State, qt.Equals, "completed")
+		c.Assert(entry.Failure, qt.IsNil)
+		c.Assert(string(entry.NativeResult), qt.Contains, "Marker")
+		c.Assert(actual.report.Contexts[1].Failure.Code, qt.Equals, contract.CodeUnknownContext)
+		c.Assert(s.searchSlots, qt.HasLen, 1)
+	case <-ctx.Done():
+		t.Fatal("partial report waited for native close")
+	}
+	unblock()
+	resume, err := s.pauseAdmission(ctx)
+	c.Assert(err, qt.IsNil)
+	defer resume()
+	c.Assert(s.searchSlots, qt.HasLen, 0)
 }
 
 func TestNativeCrossProjectSearch(t *testing.T) {

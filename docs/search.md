@@ -28,7 +28,11 @@ Identical names and repeated dependency locations remain separate entries.
 
 Each group records its own freshness-checked observation. Concurrent writes
 can move one checkout forward before another finishes. The response reports
-these separate observations, including when a later context fails.
+these separate observations, including when a later context fails. After a
+validated observation is ready, the service publishes it while closing the
+temporary native connection. The connection still counts against search
+capacity until cleanup finishes. Cleanup failures are logged by the service
+and the successful observation stays completed.
 
 | State | Meaning |
 | --- | --- |
@@ -41,9 +45,10 @@ these separate observations, including when a later context fails.
 `complete` is true when every context completed. Inspect each unsuccessful
 entry's `failure.code` to decide whether to refresh the context list, restore
 the checkout, or retry a smaller selection. Client cancellation follows normal
-MCP cancellation and can end delivery of the entire response. No pending
-context continues after the call. A selected context may load cold under the
-usual manager limits. Each request uses at most two workers, with a separate
+MCP cancellation and can end delivery of the entire response. Pending contexts
+have no dispatched work. Started work receives cancellation when its budget
+ends and retains its slot until cleanup finishes. A selected context may load
+cold under the usual manager limits. Each request uses at most two workers, with a separate
 process-wide bound and a 128 KiB native result limit per context. Oversized
 groups are reported as skipped with a reason.
 

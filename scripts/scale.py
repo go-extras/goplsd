@@ -428,12 +428,20 @@ def session_mode(args, env, mode, runtime, roots, sampler):
             wait_for_socket(runtime / "stock.sock", proc, args.timeout)
         if mode == "broker":
             config = runtime / "config"
-            cmd = [str(args.broker), "serve", "--runtime-dir", str(runtime), "--config-dir", str(config), "--backend", str(args.backend), "--backend-manifest", str(args.manifest), "--go", str(args.go), "--max-contexts", "2", "--request-timeout", f"{args.timeout}s"]
+            cmd = [str(args.broker), "serve", "--runtime-dir", str(runtime), "--config-dir", str(config), "--backend", str(args.backend), "--backend-manifest", str(args.manifest.absolute()), "--go", str(args.go), "--max-contexts", "2", "--request-timeout", f"{args.timeout}s"]
             proc = stack.enter_context(process(cmd, env, runtime, "manager", sampler))
             wait_for_socket(runtime / "broker.sock", proc, args.timeout)
             for root in roots:
                 register(args, env, runtime, root)
         yield
+
+
+MEASUREMENT_ERRORS = (OSError, ValueError, RuntimeError, EOFError, subprocess.SubprocessError)
+
+
+def observation_failure(exc):
+    return {"state": "timeout" if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) else "failed",
+            "reason": str(exc)}
 
 
 def one_operation(args, env, mode, root, runtime, sampler, query, expected):
@@ -448,8 +456,8 @@ def one_operation(args, env, mode, root, runtime, sampler, query, expected):
             prove(symbols, expected)
             row["semanticDigest"] = semantic_digest(symbols)
         row["state"] = "complete"
-    except (OSError, ValueError, RuntimeError, EOFError, subprocess.SubprocessError) as exc:
-        row.update(state="timeout" if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) else "failed", reason=str(exc))
+    except MEASUREMENT_ERRORS as exc:
+        row.update(observation_failure(exc))
     row["cycleMs"] = (time.monotonic_ns() - start) / 1e6
     return row
 
@@ -459,28 +467,40 @@ def measure_trial(args, env, root, fixture, mode, cache, runtime):
     # GOPLSCACHE/XDG overrides. Use the same home-derived cache in every mode.
     online = dict(env, HOME=str(runtime / "home"), GOPLSCACHE=str(cache))
     online.pop("XDG_CACHE_HOME", None)
+    rows = []
+    trial_failure = None
+    phase = "trial_setup"
     with Samples() as sampler:
-        with session_mode(args, online, mode, runtime, [root], sampler):
-            rows = []
-            if mode == "retained":
-                with lsp(args, online, root, mode, runtime, sampler) as peer:
-                    initialized, ready = peer.initialize(root, profile(root))
+        try:
+            with session_mode(args, online, mode, runtime, [root], sampler):
+                if mode == "retained":
+                    with lsp(args, online, root, mode, runtime, sampler) as peer:
+                        initialized, ready = peer.initialize(root, profile(root))
+                        for index in range(args.operations):
+                            phase = "cold_cache" if index == 0 else "retained_warm_session"
+                            start = time.monotonic_ns()
+                            symbols = search(peer, root, fixture["query"])
+                            prove(symbols, fixture["expected"])
+                            rows.append({
+                                "state": "complete", "cacheState": phase,
+                                "initializeMs": initialized if index == 0 else None, "readinessMs": ready if index == 0 else None,
+                                "semanticMs": (time.monotonic_ns() - start) / 1e6, "semanticDigest": semantic_digest(symbols),
+                            })
+                else:
+                    fresh = len(list(cache.iterdir())) == 0
                     for index in range(args.operations):
-                        start = time.monotonic_ns()
-                        symbols = search(peer, root, fixture["query"])
-                        prove(symbols, fixture["expected"])
-                        rows.append({
-                            "state": "complete", "cacheState": "cold_cache" if index == 0 else "retained_warm_session",
-                            "initializeMs": initialized if index == 0 else None, "readinessMs": ready if index == 0 else None,
-                            "semanticMs": (time.monotonic_ns() - start) / 1e6, "semanticDigest": semantic_digest(symbols),
-                        })
+                        warm = "warm_disk_cache" if mode == "independent" else "warm_disk_and_process"
+                        ordinal_cache = "cold_cache" if fresh and index == 0 else warm
+                        rows.append(dict(one_operation(args, online, mode, root, runtime, sampler, fixture["query"], fixture["expected"]), cacheState=ordinal_cache))
+        except MEASUREMENT_ERRORS as exc:
+            if len(rows) < args.operations:
+                rows.append(dict(observation_failure(exc), cacheState=phase))
             else:
-                fresh = len(list(cache.iterdir())) == 0
-                for index in range(args.operations):
-                    warm = "warm_disk_cache" if mode == "independent" else "warm_disk_and_process"
-                    ordinal_cache = "cold_cache" if fresh and index == 0 else warm
-                    rows.append(dict(one_operation(args, online, mode, root, runtime, sampler, fixture["query"], fixture["expected"]), cacheState=ordinal_cache))
-    return rows, sampler.result()
+                trial_failure = dict(observation_failure(exc), phase="trial_cleanup")
+    usage = sampler.result()
+    if trial_failure:
+        usage["failure"] = trial_failure
+    return rows, usage
 
 
 def cache_home(home):
@@ -517,7 +537,7 @@ def summarize(rows):
         groups.setdefault(key, []).append(row)
     return {
         key: {
-            "outcomes": {state: sum(row["state"] == state for row in group) for state in ("complete", "failed", "timeout", "mismatch")},
+            "outcomes": {state: sum(row["state"] == state for row in group) for state in ("complete", "failed", "timeout", "mismatch", "unexecuted")},
             **{field: stats([row[field] for row in group if row["state"] == "complete" and row.get(field) is not None])
                for field in ("initializeMs", "readinessMs", "semanticMs", "cycleMs")},
         } for key, group in sorted(groups.items())
@@ -567,14 +587,11 @@ def measure(args):
                     runtime = Path(scratch).resolve()
                     cache = cache_home(runtime / "home")
                     cache.mkdir(parents=True)
-                    try:
-                        samples, usage = measure_trial(args, env, root, fixture, mode, cache, runtime)
-                    except (OSError, ValueError, RuntimeError, EOFError, subprocess.SubprocessError) as exc:
-                        samples = [{"state": "timeout" if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) else "failed", "reason": str(exc), "cacheState": "trial_setup"}]
-                        usage = {}
+                    samples, usage = measure_trial(args, env, root, fixture, mode, cache, runtime)
                     resources.append(dict(usage, fixture=name, mode=mode, trial=repeat, cacheBytes=cache_bytes(cache)))
-                    if len(samples) < args.operations:
-                        samples.extend({"state": "failed", "reason": "not executed after trial setup failed", "cacheState": "trial_setup"} for _ in range(args.operations - len(samples)))
+                    for _ in range(len(samples), args.operations):
+                        cache_state = "retained_warm_session" if mode == "retained" and samples[0]["cacheState"] != "trial_setup" else "trial_setup"
+                        samples.append({"state": "unexecuted", "reason": "previous operation stopped the trial", "cacheState": cache_state})
                     for ordinal, row in enumerate(samples):
                         if row["state"] == "complete" and row.get("semanticDigest") != expected[name]:
                             row["state"] = "mismatch"
@@ -582,7 +599,7 @@ def measure(args):
                     dump(output / "operations.json", rows)
                     dump(output / "resources.json", resources)
     dump(output / "summary.json", summarize(rows))
-    if not rows or any(row["state"] != "complete" for row in rows):
+    if not rows or any(row["state"] != "complete" for row in rows) or any("failure" in row for row in resources):
         raise SystemExit("One or more operations failed. Inspect the retained evidence.")
 
 

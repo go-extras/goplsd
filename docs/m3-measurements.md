@@ -115,21 +115,26 @@ python3 scripts/scale_warm.py --directory /tmp/goplsd-scale-corpus \
 
 The fixture warms one process, restarts it against the same persistent cache,
 and compares normalized definition positions with a fresh isolated baseline.
-Both executables agreed with the oracle after recent and equal-size old-mtime
-edits, deletion/recreation, module and workspace replacement, Go sum changes,
-tags, generated sources, symlinked vendor entries, unsaved overlays, and an
-actual Go 1.27.4 to 1.26.11 switch. Missing records and truncated payloads
-recomputed the definition. Corrupting the executable identity marker instead
-caused both versions to refuse the namespace. A fresh isolated cache recovered
-the expected definition. The report retains that refusal as its own outcome.
+Baseline and candidate alternate the first measurement position, and the
+isolated reference probes run after both measured implementations.
 
-The separate same-root and new-root observations do not establish transfer
-of persistent startup metadata to a different checkout path. There are
-three samples per comparison cell and no tail-latency estimate. Defer the
-backport. The candidate adds persistent metadata, validation, and diagnostics
-invariants to the already patched backend. A released upstream version can
-be evaluated under the existing backend upgrade and rollback gates. No
-production cache flag or migration is introduced by this investigation.
+The 96 observations contain 87 matches, six explicit namespace refusals,
+and three saved-file mismatches. On the equal-size old-mtime mutation, the
+unmodified candidate's definition request failed before `didOpen` in all
+three trials. The baseline and the isolated reference resolved the new
+dependency. The candidate resolved it after opening the document. The
+report preserves the separate saved-file error and open-document result.
+This case exposes a correctness risk in the proposed stat-only shortcut.
+
+Both versions matched the reference after the other tested workspace and
+dependency changes. Missing records and truncated payloads recomputed the
+definition. Both versions refused a cache with a corrupted executable
+identity marker. A fresh isolated cache recovered the expected definition.
+
+The same-root and new-root timings have three samples per cell. Treat them
+as exploratory. A backport requires the saved-file mismatch to be addressed
+and measured on a representative corpus. Production keeps its qualified
+v0.24.0 backend during that evaluation.
 
 ## Cross-worktree lexical artifact
 

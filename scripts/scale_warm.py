@@ -2,6 +2,7 @@
 """Differentially exercise persistent gopls workspace caches on owned fixtures."""
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -126,12 +127,20 @@ def definition(peer, root, overlay=None, *, open_document=True):
     return sorted(locations)
 
 
-def probe(binary, env, root, cache, timeout, overlay=None, tags=()):
+def probe(binary, env, root, cache, timeout, overlay=None, tags=(), *, check_saved=False):
     args = SimpleNamespace(backend=binary, timeout=timeout)
     started = time.monotonic_ns()
     launch = dict(env, GOPLSCACHE=str(cache), GOFLAGS=" ".join(tags))
+    saved = {}
     with scale.lsp(args, launch, root, "independent", root, None) as peer:
         initialize, readiness = peer.initialize(root, scale.profile(root))
+        if check_saved:
+            saved_start = time.monotonic_ns()
+            try:
+                saved["savedLocations"] = definition(peer, root, open_document=False)
+            except ValueError as exc:
+                saved["savedFailure"] = str(exc)
+            saved["savedSemanticMs"] = (time.monotonic_ns() - saved_start) / 1e6
         query = time.monotonic_ns()
         locations = definition(peer, root, overlay)
         semantic = (time.monotonic_ns() - query) / 1e6
@@ -141,7 +150,7 @@ def probe(binary, env, root, cache, timeout, overlay=None, tags=()):
         if retained != locations:
             raise ValueError("retained-session definition differs")
     return {"state": "complete", "initializeMs": initialize, "readinessMs": readiness, "semanticMs": semantic,
-            "retainedSemanticMs": retained_ms, "cycleMs": (time.monotonic_ns() - started) / 1e6, "locations": locations}
+            "retainedSemanticMs": retained_ms, "cycleMs": (time.monotonic_ns() - started) / 1e6, "locations": locations, **saved}
 
 
 def checked_probe(*args, **kwargs):
@@ -153,24 +162,45 @@ def checked_probe(*args, **kwargs):
         return {"state": "timeout" if isinstance(exc, TimeoutError) else "failed", "reason": reason[:160]}
 
 
+def compare_case(row, wanted, check_saved):
+    fields = ("locations", "savedLocations") if check_saved else ("locations",)
+    oracle = row["oracle"]
+    for field in fields:
+        if not any(path.endswith(wanted) for path, _ in oracle.get(field, [])):
+            return "oracle_failed"
+    warm = row["warm"]
+    if row["case"] == "corrupt_namespace" and warm.get("reason") == "namespace_identity_mismatch":
+        return "safe_refusal"
+    for field in fields:
+        if warm.get(field) != oracle.get(field):
+            return "mismatch"
+    return "complete"
+
+
 def evaluate(args):
     prepared = args.directory.resolve()
     env = scale.environment(prepared, args.go, offline=True)
+    backends = (("baseline", args.baseline), ("candidate", args.candidate))
     report = {
         "format": 1, "host": scale.host_info(),
         "goVersion": scale.run(args.go, "version", env=env),
-        "toolchain": {kind: {"sha256": scale.digest(binary), "version": scale.run(binary, "version", env=env)} for kind, binary in (("baseline", args.baseline), ("candidate", args.candidate))},
+        "orderPolicy": "Alternate first implementation by case and trial. Run the reference probes after both measured implementations.",
+        "toolchain": {kind: {"sha256": scale.digest(binary), "version": scale.run(binary, "version", env=env)} for kind, binary in backends},
         "operations": [],
     }
-    for case in (args.case or CASES):
+    for case_index, case in enumerate(args.case or CASES):
+        check_saved = case == "same_size_old_mtime"
         for trial in range(args.trials):
-            for name, binary in (("baseline", args.baseline), ("candidate", args.candidate)):
-                with tempfile.TemporaryDirectory(prefix="gdwarm-") as directory:
+            ordered = backends[::-1] if (case_index + trial) % 2 else backends
+            oracles = []
+            with ExitStack() as fixtures:
+                for position, (name, binary) in enumerate(ordered, start=1):
+                    directory = fixtures.enter_context(tempfile.TemporaryDirectory(prefix="gdwarm-"))
                     base = Path(directory).resolve()
                     root, cache = base / "main", base / "cache"
                     fixture(root, case)
-                    cold = checked_probe(binary, env, root, cache, args.timeout)
-                    row = {"case": case, "trial": trial, "backend": name, "cold": cold}
+                    cold = checked_probe(binary, env, root, cache, args.timeout, check_saved=check_saved)
+                    row = {"case": case, "trial": trial, "backend": name, "executionOrder": position, "cold": cold}
                     report["operations"].append(row)
                     if cold["state"] != "complete":
                         row["state"] = "setup_failed"
@@ -183,17 +213,11 @@ def evaluate(args):
                             continue
                         after = dict(env, PATH=str(args.previous_go.parent) + os.pathsep + env["PATH"])
                     row["expectedPathSuffix"] = want
-                    row["warm"] = checked_probe(binary, after, current, cache, args.timeout, overlay, tags)
-                    row["oracle"] = checked_probe(args.baseline, after, current, base / "oracle-cache", args.timeout, overlay, tags)
-                    expected = row["oracle"].get("locations", [])
-                    if not any(path.endswith(want) for path, _ in expected):
-                        row["state"] = "oracle_failed"
-                    elif case == "corrupt_namespace" and row["warm"].get("reason") == "namespace_identity_mismatch":
-                        row["state"] = "safe_refusal"
-                    elif row["warm"].get("locations") != expected:
-                        row["state"] = "mismatch"
-                    else:
-                        row["state"] = "complete"
+                    row["warm"] = checked_probe(binary, after, current, cache, args.timeout, overlay, tags, check_saved=check_saved)
+                    oracles.append((row, after, current, base / "oracle-cache", overlay, tags, want))
+                for row, after, current, cache, overlay, tags, want in oracles:
+                    row["oracle"] = checked_probe(args.baseline, after, current, cache, args.timeout, overlay, tags, check_saved=check_saved)
+                    row["state"] = compare_case(row, want, check_saved)
             scale.dump(args.output, report)
 
 

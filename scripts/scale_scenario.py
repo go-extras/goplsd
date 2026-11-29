@@ -61,7 +61,8 @@ def compare(peer, ids, variant):
         result = tool(peer, "goplsd_search", {"contextIds": ids, "operation": "workspace_symbols", "query": "Marker"})
         report = result["structuredContent"]
         if not report["complete"] or [entry["contextId"] for entry in report["contexts"]] != ids:
-            raise ValueError("fanout missed a selected context")
+            outcomes = [(entry["state"], entry.get("failure", {}).get("code")) for entry in report["contexts"]]
+            raise ValueError(f"fanout missed a selected context: {outcomes}")
         return [text(entry["nativeResult"]) for entry in report["contexts"]]
     return [text(tool(peer, "goplsd_dispatch", {"contextId": context, "tool": "go_search", "arguments": {"query": "Marker"}})) for context in ids]
 
@@ -79,31 +80,41 @@ def isolated_return(results):
     return ["ScaleMarker", "SiblingMarker"]
 
 
-def compare_modes(args, env, main, child, generator, trials):
-    rows = []
+def compare_modes(args, env, main, child, generator, trials, record):
     for trial in range(trials):
         variants = ["sequential", "fanout"]
         generator.shuffle(variants)
+        snapshots = {}
         for variant in variants:
-            with tempfile.TemporaryDirectory(prefix="gdcompare-") as directory:
-                runtime = Path(directory).resolve()
-                launch = dict(env, HOME=str(runtime / "home"))
-                with scale.session_mode(args, launch, "broker", runtime, [main, child], None):
-                    ids = select_ids(args, launch, runtime, [main, child])
-                    with agent(args, launch, runtime, multi=True) as peer:
-                        for cache_state in ("cold_contexts", "retained_warm_contexts"):
-                            started = time.monotonic_ns()
-                            results = compare(peer, ids, variant)
-                            elapsed = (time.monotonic_ns() - started) / 1e6
-                            rows.append({"trial": trial, "mode": variant, "cacheState": cache_state, "ms": elapsed,
-                                         "semantic": isolated_return(results), "snapshot": [scale.semantic_digest(value) for value in results]})
-        oracle = {(row["cacheState"], tuple(row["snapshot"])) for row in rows if row["trial"] == trial}
-        if len(oracle) != 2:
-            raise ValueError("fanout results differ from explicit sequential results")
-    return rows
+            phase = "setup"
+            try:
+                with tempfile.TemporaryDirectory(prefix="gdcompare-") as directory:
+                    runtime = Path(directory).resolve()
+                    home = runtime / "home"
+                    home.mkdir()
+                    launch = dict(env, HOME=str(home))
+                    with scale.session_mode(args, launch, "broker", runtime, [main, child], None):
+                        ids = select_ids(args, launch, runtime, [main, child])
+                        with agent(args, launch, runtime, multi=True) as peer:
+                            for phase in ("cold_contexts", "retained_warm_contexts"):
+                                started = time.monotonic_ns()
+                                results = compare(peer, ids, variant)
+                                elapsed = (time.monotonic_ns() - started) / 1e6
+                                snapshots[variant, phase] = [scale.semantic_digest(value) for value in results]
+                                record({"trial": trial, "mode": variant, "cacheState": phase, "ms": elapsed, "state": "complete",
+                                        "semantic": isolated_return(results), "snapshot": snapshots[variant, phase]})
+                            phase = "cleanup"
+            except Exception as exc:
+                record(dict(scale.observation_failure(exc), trial=trial, mode=variant, cacheState=phase))
+                raise
+        for phase in ("cold_contexts", "retained_warm_contexts"):
+            if snapshots["fanout", phase] != snapshots["sequential", phase]:
+                message = "fanout results differ from explicit sequential results"
+                record({"trial": trial, "cacheState": phase, "state": "mismatch", "reason": message})
+                raise ValueError(message)
 
 
-def churn(args, env, origin, sandbox):
+def churn(args, env, origin, sandbox, record):
     runtime = sandbox / "run"
     runtime.mkdir(mode=0o700)
     origins = [origin]
@@ -113,10 +124,13 @@ def churn(args, env, origin, sandbox):
         (idle / "scale.go").write_text(source("IdleMarker"), encoding="utf-8")
         (idle / "go.mod").write_text(f"module example.com/idle{index}\n\ngo 1.26.11\n", encoding="utf-8")
         origins.append(idle)
-    launch = dict(env, HOME=str(runtime / "home"))
-    results = []
-    with scale.session_mode(args, launch, "broker", runtime, origins, None):
+    home = runtime / "home"
+    home.mkdir()
+    launch = dict(env, HOME=str(home))
+    phase, index = "setup", None
+    with record_churn_failures(record, lambda: (phase, index)), scale.session_mode(args, launch, "broker", runtime, origins, None):
         for index in range(2):
+            phase = "worktree_churn"
             child = sandbox / f"churn{index}"
             started = time.monotonic_ns()
             worktree(origin, child, f"churn{index}", launch)
@@ -125,6 +139,7 @@ def churn(args, env, origin, sandbox):
                 editor.initialize(origin)
                 uri = (origin / "scale.go").as_uri()
                 editor.send(method="textDocument/didOpen", params={"textDocument": {"uri": uri, "languageId": "go", "version": 1, "text": source("OverlayMarker")}})
+                phase = "concurrent_editor_and_agents"
                 seen = time.monotonic_ns()
                 with ThreadPoolExecutor(max_workers=3) as group:
                     users = [
@@ -133,49 +148,66 @@ def churn(args, env, origin, sandbox):
                         group.submit(scale.search, editor, origin, "OverlayMarker"),
                     ]
                     saved, sibling, overlay = [item.result() for item in users]
+                    elapsed = (time.monotonic_ns() - seen) / 1e6
                 if "OverlayMarker" in saved or "SiblingMarker" in saved or "ScaleMarker" in sibling:
                     raise ValueError("concurrent actor crossed its context")
                 scale.prove(overlay, ["OverlayMarker", "scale.go"])
                 status = json.loads(scale.run(args.broker, "status", "--json", "--runtime-dir", runtime, env=launch))["result"]
                 if len(status["projects"]) <= status["manager"]["limits"]["maxContexts"] or len(status["manager"]["contexts"]) != 2:
                     raise ValueError("idle registrations or simultaneous context policy not exercised")
+                record({"cacheState": phase, "cycle": index, "state": "complete", "ms": elapsed,
+                        "registered": len(status["projects"]), "activeBudget": status["manager"]["limits"]["maxContexts"]})
                 if index == 0:
+                    phase = "changed_file"
                     current = origin / "scale.go"
                     before = current.stat()
                     current.write_text(source("OtherMarker"), encoding="utf-8")
                     os.utime(current, ns=(before.st_atime_ns, before.st_mtime_ns))
                     changed = time.monotonic_ns()
                     marker(main_agent, "Marker", "OtherMarker")
-                    results.append({"cacheState": "changed_file", "ms": (time.monotonic_ns() - changed) / 1e6,
-                                    "sameMtime": current.stat().st_mtime_ns == before.st_mtime_ns})
-                results.append({"cacheState": "concurrent_editor_and_agents", "ms": (time.monotonic_ns() - seen) / 1e6,
-                                "registered": len(status["projects"]), "activeBudget": status["manager"]["limits"]["maxContexts"]})
+                    record({"cacheState": phase, "cycle": index, "state": "complete", "ms": (time.monotonic_ns() - changed) / 1e6,
+                            "sameMtime": current.stat().st_mtime_ns == before.st_mtime_ns})
+                phase = "worktree_churn"
             status = json.loads(scale.run(args.broker, "project", "list", "--json", "--runtime-dir", runtime, env=launch))["result"]
             child_reg = next(item for item in status if item["root"] == str(child))
             scale.run(args.broker, "project", "remove", "--runtime-dir", runtime, "--id", child_reg["id"], "--revision", str(child_reg["revision"]), env=launch)
             scale.git(origin, "worktree", "remove", "--force", str(child), env=launch)
             (origin / "scale.go").write_text(scale.SMALL_SOURCE, encoding="utf-8")
-            results.append({"cacheState": "worktree_churn", "cycle": index, "ms": (time.monotonic_ns() - started) / 1e6})
-    return results
+            record({"cacheState": phase, "cycle": index, "state": "complete", "ms": (time.monotonic_ns() - started) / 1e6})
+        phase = "cleanup"
+
+
+@contextmanager
+def record_churn_failures(record, current):
+    try:
+        yield
+    except Exception as exc:
+        phase, index = current()
+        record(dict(scale.observation_failure(exc), cacheState=phase, cycle=index))
+        raise
 
 
 def evaluate(args):
     root = args.directory.resolve()
     env = scale.environment(root, args.go, offline=True)
     generator = random.Random(args.seed)
+    report = {"format": 1, "host": scale.host_info(), "seed": args.seed, "backendSHA256": scale.digest(args.backend),
+              "managerSHA256": scale.digest(args.broker), "goVersion": scale.run(args.go, "version", env=env),
+              "fanout": [], "churn": []}
+    scale.dump(args.output, report)
+
+    def record(series, observation):
+        report[series].append(observation)
+        scale.dump(args.output, report)
+
     with tempfile.TemporaryDirectory(prefix="gds-") as directory:
         sandbox = Path(directory).resolve()
         origin = Path(shutil.copytree(root / "small", sandbox / "primary"))
         child = sandbox / "other"
         worktree(origin, child, "representative", env)
-        rows = compare_modes(args, env, origin, child, generator, args.trials)
+        compare_modes(args, env, origin, child, generator, args.trials, lambda row: record("fanout", row))
         scale.git(origin, "worktree", "remove", "--force", str(child), env=env)
-        report = {"format": 1, "host": scale.host_info(), "seed": args.seed, "backendSHA256": scale.digest(args.backend),
-                  "managerSHA256": scale.digest(args.broker), "goVersion": scale.run(args.go, "version", env=env),
-                  "fanout": rows, "churn": []}
-        scale.dump(args.output, report)
-        report["churn"] = churn(args, env, origin, sandbox)
-        scale.dump(args.output, report)
+        churn(args, env, origin, sandbox, lambda row: record("churn", row))
 
 
 def main():
