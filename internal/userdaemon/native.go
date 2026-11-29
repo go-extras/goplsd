@@ -211,13 +211,15 @@ func (m *Manager) checkTask(data []byte, state installation) error {
 		Command     string `xml:"Actions>Exec>Command"`
 		Arguments   string `xml:"Actions>Exec>Arguments"`
 	}
-	// schtasks can return UTF-16; the command runner's Windows conversion is
-	// deliberately bounded and converts only the known Unicode BOM encoding.
+	// The command runner normalizes the XML encoding before decoding.
 	if err := xml.Unmarshal(data, &task); err != nil {
 		return err
 	}
 	wantArgs := strings.Join([]string{windowsQuote("daemon"), windowsQuote("run"), windowsQuote("--install-dir"), windowsQuote(m.options.InstallDir)}, " ")
-	if task.Description != "goplsd owned installation "+m.label() || task.Command != m.binary(state.Active, "goplsd") || task.Arguments != wantArgs || task.User != state.Owner || task.Logon != "InteractiveToken" || task.Level != "LeastPrivilege" {
+	// Task Scheduler omits its default least-privilege run level on export.
+	// The generated definition still specifies it explicitly.
+	limited := task.Level == "" || task.Level == "LeastPrivilege"
+	if task.Description != "goplsd owned installation "+m.label() || task.Command != m.binary(state.Active, "goplsd") || task.Arguments != wantArgs || task.User != state.Owner || task.Logon != "InteractiveToken" || !limited {
 		return errors.New("scheduled task differs from the owned installation")
 	}
 	return nil

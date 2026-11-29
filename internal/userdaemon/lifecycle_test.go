@@ -288,6 +288,11 @@ func TestDefinitionPreservesArgumentsAndConstrainedLifecycle(t *testing.T) {
 		c.Assert(xml.Unmarshal(definition, &document), qt.IsNil)
 		if runtime.GOOS == "windows" {
 			c.Assert(f.manager.checkTask(definition, state), qt.IsNil)
+			const explicitDefault = "<RunLevel>LeastPrivilege</RunLevel>"
+			exported := strings.Replace(string(definition), explicitDefault, "", 1)
+			c.Assert(f.manager.checkTask([]byte(exported), state), qt.IsNil)
+			elevated := strings.Replace(string(definition), explicitDefault, "<RunLevel>HighestAvailable</RunLevel>", 1)
+			c.Assert(f.manager.checkTask([]byte(elevated), state), qt.ErrorMatches, "scheduled task differs.*")
 		}
 	}
 	c.Assert(unitQuote(`a\b"$%`), qt.Equals, `"a\\b\"$$%%"`)
