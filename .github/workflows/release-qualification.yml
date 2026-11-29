@@ -67,7 +67,7 @@ jobs:
       version: ${{ inputs.version || format('v1.0.0-rc.{0}', github.run_number) }}
       qualification: true
       soak-seconds: ${{ inputs.soak-seconds || 900 }}
-      seed: ${{ inputs.seed || github.run_id }}
+      seed: ${{ inputs.seed || fromJSON(github.run_id) }}
 
   acceptance:
     name: Require every immutable candidate gate
