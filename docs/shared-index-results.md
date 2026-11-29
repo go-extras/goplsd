@@ -69,6 +69,13 @@ trial. Admission with reuse still ran one metadata job and read 125,072,396
 bytes of inputs. Metadata discovery took 1.20 seconds of the 1.45-second
 user-visible cycle.
 
+Building the first cold prototype snapshot took 14.22 seconds to readiness.
+The first shared-gopls workspace took 5.58 seconds. Across the ten paced
+admissions, the prototype with reuse used 39.77 CPU seconds, the same
+prototype without reuse used 167.61 seconds, and shared gopls used 300.62
+seconds. The initial full index has an upfront cost even when the subsequent
+checkouts avoid repeating it.
+
 The reuse-on PSS change from ten to eleven was minus 9 MiB in this sample.
 The artifact and parse counters show avoided allocation and work directly.
 The full series will show the range of the physical-memory change. This

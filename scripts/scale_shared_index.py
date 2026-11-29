@@ -19,6 +19,8 @@ import scale
 import scale_worktrees
 import shared_index_oracle as oracle
 
+INDEPENDENT = "independent-gopls"
+
 
 @dataclass(frozen=True)
 class Probe:
@@ -36,8 +38,9 @@ class Probe:
 class ProductTree:
     """Sample only the owned product root and descendants, never the harness."""
 
-    def __init__(self, pid):
-        self.pid = pid
+    def __init__(self, pid=None):
+        self.roots = {pid} if pid is not None else set()
+        self.lock = threading.Lock()
         self.ticks = os.sysconf("SC_CLK_TCK")
         self.peak = None
         self.stop = threading.Event()
@@ -51,6 +54,14 @@ class ProductTree:
         self.stop.set()
         self.worker.join()
 
+    def add(self, pid, _role):
+        with self.lock:
+            self.roots.add(pid)
+
+    def exited(self, pid, _role):
+        with self.lock:
+            self.roots.discard(pid)
+
     def poll(self):
         while not self.stop.is_set():
             sample = self.sample(memory=True)
@@ -60,9 +71,14 @@ class ProductTree:
 
     def sample(self, *, memory=False):
         if not Path("/proc/self/stat").exists():
-            return {"cpuSeconds": None, "pssBytes": None, "processCount": None, "descriptors": None}
+            return {"cpuSeconds": None, "pssBytes": None, "processCount": None, "rootProcessCount": None, "descriptors": None}
         visited = set()
-        pending = [self.pid]
+        with self.lock:
+            pending = list(self.roots)
+        roots = len(pending)
+        if not roots:
+            return {"cpuSeconds": 0.0, "pssBytes": 0 if memory else None, "processCount": 0,
+                    "rootProcessCount": 0, "descriptors": 0 if memory else None}
         ticks = pss = descriptors = count = 0
         missing = False
         while pending:
@@ -89,7 +105,7 @@ class ProductTree:
                 missing = True
         return {"cpuSeconds": ticks / self.ticks if count and not missing else None,
                 "pssBytes": pss if memory and count and not missing else None, "processCount": count,
-                "descriptors": descriptors if memory and not missing else None}
+                "rootProcessCount": roots, "descriptors": descriptors if memory and not missing else None}
 
 
 class Candidate:
@@ -138,9 +154,11 @@ class Candidate:
 
 
 @contextmanager
-def connect(args, env, runtime, arm, root, context):
-    if arm == "shared-gopls":
-        with scale.lsp(args, env, root, "retained", runtime, None) as peer:
+def connect(args, env, runtime, arm, root, context, tree=None):
+    if arm in ("shared-gopls", INDEPENDENT):
+        mode = "independent" if arm == INDEPENDENT else "retained"
+        sampler = tree if arm == INDEPENDENT else None
+        with scale.lsp(args, env, root, mode, runtime, sampler) as peer:
             yield oracle.Native(peer, root, ())
     else:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
@@ -157,6 +175,12 @@ def connect(args, env, runtime, arm, root, context):
 
 @contextmanager
 def product(args, env, runtime, arm, row=None):
+    if arm == INDEPENDENT:
+        if row is not None:
+            row["workerStartupMs"] = None  # Each measured attach starts its own native server.
+        with ProductTree() as tree:
+            yield tree
+        return
     if arm == "shared-gopls":
         endpoint = runtime / "stock.sock"
         command = [args.backend, "serve", f"-listen=unix;{endpoint}", "-listen.timeout=10m"]
@@ -202,9 +226,9 @@ def verified_latency(probe, answer, elapsed):
     return row
 
 
-def admitted(stack, args, env, runtime, arm, root, context):
+def admitted(stack, args, env, runtime, arm, root, context, tree):
     started = time.monotonic_ns()
-    client = stack.enter_context(connect(args, env, runtime, arm, root, context))
+    client = stack.enter_context(connect(args, env, runtime, arm, root, context, tree))
     connected = scale_worktrees.ms(started)
     handshake, ready = client.initialize()
     row = {"checkout": context, "connectedMs": connected,
@@ -222,7 +246,7 @@ def initial_cell(stack, args, env, runtime, arm, initial, protocol, row, tree):
         scheduled = number * spacing
         time.sleep(max(0, started + scheduled - time.monotonic()))
         offset = time.monotonic() - started
-        client, readiness = admitted(stack, args, env, runtime, arm, target[0].root, f"w{number + 1:02}")
+        client, readiness = admitted(stack, args, env, runtime, arm, target[0].root, f"w{number + 1:02}", tree)
         readiness["firstQueries"] = [verified_request(client, probe) for probe in target]
         readiness["scheduledOffsetMs"] = scheduled * 1000
         readiness["actualStartOffsetMs"] = offset * 1000
@@ -245,7 +269,7 @@ def boundary(stack, args, env, runtime, arm, initial, clients, added, tree, work
     def load():
         begin.wait()
         started = time.monotonic_ns()
-        client, readiness = admitted(stack, args, env, runtime, arm, added[0].root, "w11")
+        client, readiness = admitted(stack, args, env, runtime, arm, added[0].root, "w11", tree)
         replies = [request(client, probe) for probe in added]
         return readiness, replies, scale_worktrees.ms(started)
 
@@ -325,7 +349,7 @@ def baseline_cell(args, arm, initial, added, runtime, protocol, row):
                 row["addedSteady"], row["addedPSSBytes"] = steady(args, tree)
                 if row["addedPSSBytes"] is not None and row["steadyPSSBytes"] is not None:
                     row["deltaPSSBytes"] = row["addedPSSBytes"] - row["steadyPSSBytes"]
-            if arm != "shared-gopls":
+            if arm in ("prototype-reuse-on", "prototype-reuse-off"):
                 row["candidateStats"] = candidate_stats(runtime, args.timeout)
                 if args.wire:
                     row["layoutWire"] = candidate_stats(runtime, args.timeout, "measureLayoutWire")
@@ -376,7 +400,7 @@ def measure(args):
     if not args.smoke:
         header["cgroup"] = protocol["platform"]
     arms = args.arms or comparison["arms"]
-    if any(arm != "shared-gopls" for arm in arms) and not args.candidate:
+    if any(arm in ("prototype-reuse-on", "prototype-reuse-off") for arm in arms) and not args.candidate:
         raise ValueError("candidate arm requires --candidate")
     fixture = oracle.query_fixture(args.corpus, args.layout_study)
     count = 2 if args.smoke else comparison["initialWorktrees"]
@@ -392,7 +416,7 @@ def measure(args):
     for repeat, order in enumerate(comparison["order"][:1] if qualification(args) else comparison["order"]):
         if args.repeat is not None and repeat != args.repeat:
             continue
-        for arm in (item for item in order if item in arms):
+        for arm in (item for item in (*order, INDEPENDENT) if item in arms):
             for scenario in [*fixture["variants"], "ten-only"]:
                 if (args.scenarios and scenario not in args.scenarios) or (repeat, scenario, arm) in recorded:
                     continue
@@ -434,7 +458,7 @@ def cli():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--candidate", type=scale.absolute_program)
     parser.add_argument("--layout", default="plain", choices=("plain", "dense", "postings"))
-    parser.add_argument("--arms", choices=oracle.manifest()["comparison"]["arms"], nargs="+")
+    parser.add_argument("--arms", choices=(*oracle.manifest()["comparison"]["arms"], INDEPENDENT), nargs="+")
     parser.add_argument("--scenarios", choices=("identical", "body", "api", "ten-only"), nargs="+")
     parser.add_argument("--repeat", type=int, choices=range(oracle.manifest()["comparison"]["repetitions"]))
     parser.add_argument("--timeout", type=int, default=600)

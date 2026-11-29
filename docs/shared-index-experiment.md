@@ -202,3 +202,14 @@ encodes sorted reference positions and decodes lists on demand. The
 kernel measurements include temporary construction allocations, and both
 layouts discard the plain construction tables before publishing an
 artifact.
+
+### Independent native gopls comparison
+
+The extra `independent-gopls` arm starts one direct stdio gopls process per
+checkout and retains all connections. It uses the same frozen binary,
+worktrees, non-test query scope, admission schedule, warm concurrency, and
+independent oracle. CPU and PSS sum the owned native processes and their Go
+descendants. It records OOM or failed admissions and reports the complete
+worktree count. Use a separate output with
+`scripts/scale_shared_index.py --arms independent-gopls`. The frozen
+shared-gopls gates and the candidate on/off comparison remain applicable.
