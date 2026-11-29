@@ -1,0 +1,518 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/watch"
+	"github.com/go-extras/goplsd/internal/workspace"
+)
+
+func bytesReader(data []byte) io.Reader { return bytes.NewReader(data) }
+
+func (s *Service) Attach(ctx context.Context, selection bridge.Selection, clientID string) (bridge.Binding, error) {
+	finish, err := s.admitOperation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	resolved, err := s.resolve(ctx, selection)
+	if err != nil || resolved == nil {
+		return nil, err
+	}
+	key := resolutionScope(*resolved)
+	unlock, err := s.lockScope(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	// A concurrent attach may have published a newer context while this one
+	// waited. Resolve again inside the scope gate before retiring anything.
+	resolved, err = s.resolve(ctx, selection)
+	if err != nil || resolved == nil {
+		return nil, err
+	}
+	if resolutionScope(*resolved) != key {
+		return nil, failure(contract.CodeStaleGeneration, nil)
+	}
+	release, err := s.holdResolution(*resolved)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if err := s.retireSuperseded(ctx, *resolved); err != nil {
+		return nil, err
+	}
+	spec, err := contextSpec(*resolved)
+	if err != nil {
+		return nil, err
+	}
+	lease, err := s.manager.Acquire(ctx, spec, clientID, 0)
+	if err != nil {
+		return nil, err
+	}
+	binding := &checkedBinding{service: s, resolved: *resolved, lease: lease}
+	if err := binding.check(ctx); err != nil {
+		return nil, errors.Join(err, lease.Release(), s.manager.Remove(ctx, spec.Key))
+	}
+	return binding, nil
+}
+
+func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Context) error {
+	if err := s.checkResolution(ctx, resolved); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	var ids []string
+	for id, record := range s.contexts {
+		old := record.Context
+		if id != resolved.ID && old.ProjectID == resolved.ProjectID && old.Root == resolved.Root && old.Profile.Name == resolved.Profile.Name {
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
+		if err := s.manager.Remove(ctx, id); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		delete(s.contexts, id)
+		s.mu.Unlock()
+	}
+	return nil
+}
+
+func resolutionScope(resolved workspace.Context) string {
+	return resolved.ProjectID + "\x00" + resolved.Root + "\x00" + resolved.Profile.Name
+}
+
+// Only competing attaches to the same project/root/profile serialize. The
+// entry exists only while an attach owns or waits for it.
+func (s *Service) lockScope(ctx context.Context, key string) (func(), error) {
+	s.mu.Lock()
+	if s.scopeGates == nil {
+		s.scopeGates = make(map[string]*scopeGate)
+	}
+	gate := s.scopeGates[key]
+	if gate == nil {
+		gate = &scopeGate{ready: make(chan struct{}, 1)}
+		gate.ready <- struct{}{}
+		s.scopeGates[key] = gate
+	}
+	gate.users++
+	s.mu.Unlock()
+	forget := func() {
+		s.mu.Lock()
+		gate.users--
+		if gate.users == 0 {
+			delete(s.scopeGates, key)
+		}
+		s.mu.Unlock()
+	}
+	select {
+	case <-ctx.Done():
+		forget()
+		return nil, ctx.Err()
+	case <-gate.ready:
+		var once sync.Once
+		return func() { once.Do(func() { gate.ready <- struct{}{}; forget() }) }, nil
+	}
+}
+
+func contextSpec(resolved workspace.Context) (manager.Spec, error) {
+	settings := make(map[string]any)
+	for key, value := range resolved.Profile.Settings {
+		var decoded any
+		if err := json.Unmarshal(value, &decoded); err != nil {
+			return manager.Spec{}, failure(contract.CodeInvalidConfiguration, err)
+		}
+		settings[key] = decoded
+	}
+	if len(resolved.Profile.BuildFlags) > 0 {
+		settings["buildFlags"] = slices.Clone(resolved.Profile.BuildFlags)
+	}
+	var filters []string
+	var moduleRoots []string
+	var declarationFiles []string
+	for _, module := range resolved.Modules {
+		moduleRoots = append(moduleRoots, module.Directory)
+	}
+	for _, path := range resolved.ConfigurationFiles {
+		if path == resolved.WorkspaceFile || filepath.Base(path) == "go.mod" {
+			declarationFiles = append(declarationFiles, path)
+		}
+	}
+	if raw := resolved.Profile.Settings["directoryFilters"]; raw != nil {
+		if err := json.Unmarshal(raw, &filters); err != nil {
+			return manager.Spec{}, failure(contract.CodeInvalidConfiguration, err)
+		}
+	}
+	return manager.Spec{Key: resolved.ID, ContextID: resolved.ID, ProjectID: resolved.ProjectID, Root: resolved.Root, ReadRoots: resolved.SourceRoots, ModuleRoots: moduleRoots, EditRoots: resolved.EditRoots, ExcludedRoots: resolved.ExcludedRoots, ConfigurationFiles: resolved.ConfigurationFiles, DeclarationFiles: declarationFiles, Filters: filters, ProfileKey: resolved.Profile.Fingerprint, ShardKey: resolved.Profile.ShardKey, Environment: resolved.Profile.Environment, LaunchEnvironment: resolved.Profile.LaunchEnvironment, GoExecutable: resolved.Profile.GoPath, Configuration: settings}, nil
+}
+
+func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*workspace.Context, error) {
+	if selection.ContextID != "" {
+		if selection.Root != "" || selection.Profile != "" || len(selection.Roots) > 0 {
+			return nil, failure(contract.CodeInvalidConfiguration, nil)
+		}
+		s.mu.Lock()
+		record, ok := s.contexts[selection.ContextID]
+		s.mu.Unlock()
+		if !ok {
+			return nil, failure(contract.CodeUnknownContext, nil)
+		}
+		p, err := s.registry.Get(ctx, record.Context.ProjectID)
+		if err != nil {
+			return nil, failure(contract.CodeUnknownContext, err)
+		}
+		resolved, err := s.resolver.Resolve(ctx, p, record.Context.Root, record.Context.Profile.Name, s.identity())
+		if err != nil {
+			return nil, err
+		}
+		if resolved.ID != selection.ContextID || resolved.ProjectRevision != record.Context.ProjectRevision {
+			return nil, failure(contract.CodeStaleGeneration, nil)
+		}
+		if err := s.remember(resolved); err != nil {
+			return nil, err
+		}
+		return &resolved, nil
+	}
+	root := selection.Root
+	explicit := root != ""
+	if root == "" && len(selection.Roots) > 0 {
+		roots := map[string]bool{}
+		for _, uri := range selection.Roots {
+			path, err := watch.URIPath(uri)
+			if err != nil {
+				return nil, err
+			}
+			canonical, err := project.CanonicalPath(path)
+			if err != nil {
+				return nil, failure(contract.CodeUnavailableRoot, err)
+			}
+			roots[canonical] = true
+		}
+		if len(roots) > 1 {
+			choices, err := s.Choices(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return nil, &bridge.SelectionError{Failure: failure(contract.CodeAmbiguousContext, nil), Available: choices}
+		}
+		for path := range roots {
+			root = path
+		}
+		explicit = true
+	}
+	if root == "" {
+		root = selection.CWD
+	}
+	if root == "" || !filepath.IsAbs(root) {
+		return nil, failure(contract.CodeInvalidConfiguration, nil)
+	}
+	canonical, err := project.CanonicalPath(root)
+	if err != nil {
+		return nil, failure(contract.CodeUnavailableRoot, err)
+	}
+	info, err := os.Stat(canonical)
+	if err != nil || !info.IsDir() {
+		return nil, failure(contract.CodeUnavailableRoot, err)
+	}
+	projects, err := s.registry.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type candidate struct {
+		project project.Project
+		root    string
+	}
+	var candidates []candidate
+	for _, p := range projects {
+		checkouts, err := s.resolver.Discover(ctx, p)
+		if err != nil {
+			if workspace.Contains(p.ResolvedRoot, canonical) {
+				return nil, err
+			}
+			continue
+		}
+		for _, checkout := range checkouts {
+			if checkout.Available && !checkout.Bare && workspace.Contains(checkout.Root, canonical) {
+				candidates = append(candidates, candidate{p, checkout.Root})
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		if !goMarker(canonical) {
+			if !explicit {
+				return nil, nil
+			}
+			return nil, failure(contract.CodeUnavailableRoot, nil)
+		}
+		return nil, failure(contract.CodeUnknownContext, nil)
+	}
+	sort.Slice(candidates, func(i, j int) bool { return len(candidates[i].root) > len(candidates[j].root) })
+	if len(candidates) > 1 && candidates[0].root == candidates[1].root && candidates[0].project.ID != candidates[1].project.ID {
+		return nil, failure(contract.CodeAmbiguousContext, nil)
+	}
+	resolved, err := s.resolver.Resolve(ctx, candidates[0].project, canonical, selection.Profile, s.identity())
+	if err != nil {
+		if !explicit {
+			if typed, ok := errors.AsType[*contract.Error](err); ok && typed.Data().Code == contract.CodeUnavailableRoot && !goMarker(canonical) {
+				return nil, nil
+			}
+		}
+		return nil, err
+	}
+	if err := s.remember(resolved); err != nil {
+		return nil, err
+	}
+	return &resolved, nil
+}
+
+func goMarker(path string) bool {
+	for {
+		for _, name := range []string{"go.work", "go.mod"} {
+			if _, err := os.Stat(filepath.Join(path, name)); err == nil {
+				return true
+			}
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
+}
+
+const maxContextRecords = 4096
+
+func (s *Service) remember(resolved workspace.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rememberLocked(resolved)
+}
+
+// holdResolution protects a record between resolution and manager admission.
+// Resident and retiring entries are protected by manager status thereafter.
+func (s *Service) holdResolution(resolved workspace.Context) (func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.rememberLocked(resolved); err != nil {
+		return nil, err
+	}
+	record := s.contexts[resolved.ID]
+	record.Pins++
+	s.contexts[resolved.ID] = record
+	token := record.token
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if record, ok := s.contexts[resolved.ID]; ok && record.token == token {
+				record.Pins--
+				s.contexts[resolved.ID] = record
+			}
+		})
+	}, nil
+}
+
+func (s *Service) rememberLocked(resolved workspace.Context) error {
+	record, present := s.contexts[resolved.ID]
+	if !present && len(s.contexts) >= maxContextRecords {
+		resident := make(map[string]bool)
+		for _, status := range s.manager.Status().Contexts {
+			resident[status.ContextID] = true
+		}
+		var oldest string
+		var when time.Time
+		for id, record := range s.contexts {
+			if record.Pins > 0 || resident[id] {
+				continue
+			}
+			if oldest == "" || record.Used.Before(when) {
+				oldest, when = id, record.Used
+			}
+		}
+		if oldest == "" {
+			return failure(contract.CodeResourceExhausted, nil)
+		}
+		delete(s.contexts, oldest)
+	}
+	record.Context, record.Used = resolved, time.Now()
+	if record.token == nil {
+		record.token = &recordToken{}
+	}
+	s.contexts[resolved.ID] = record
+	return nil
+}
+
+func (s *Service) Choices(ctx context.Context) ([]bridge.Choice, error) {
+	projects, err := s.registry.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	choices := []bridge.Choice{}
+	for _, p := range projects {
+		checkouts, err := s.resolver.Discover(ctx, p)
+		if err != nil {
+			continue
+		}
+		for _, checkout := range checkouts {
+			if !checkout.Available || checkout.Bare {
+				continue
+			}
+			for name := range p.Profiles {
+				if len(choices) >= 1024 {
+					return nil, failure(contract.CodeResourceExhausted, nil)
+				}
+				resolved, err := s.resolver.Resolve(ctx, p, checkout.Root, name, s.identity())
+				if err != nil {
+					continue
+				}
+				if err := s.remember(resolved); err != nil {
+					return nil, err
+				}
+				choices = append(choices, bridge.Choice{ContextID: resolved.ID, ProjectID: p.ID, Root: resolved.Root, Profile: name})
+			}
+		}
+	}
+	sort.Slice(choices, func(i, j int) bool { return choices[i].ContextID < choices[j].ContextID })
+	return choices, nil
+}
+
+type checkedBinding struct {
+	service  *Service
+	resolved workspace.Context
+	lease    *manager.Lease
+}
+
+func (b *checkedBinding) check(ctx context.Context) error {
+	return b.service.checkResolution(ctx, b.resolved)
+}
+
+func (s *Service) checkResolution(ctx context.Context, previous workspace.Context) error {
+	p, err := s.registry.Get(ctx, previous.ProjectID)
+	if err != nil {
+		return failure(contract.CodeUnknownContext, err)
+	}
+	if p.Revision != previous.ProjectRevision {
+		return failure(contract.CodeStaleGeneration, nil)
+	}
+	resolved, err := s.resolver.Resolve(ctx, p, previous.Root, previous.Profile.Name, s.identity())
+	if err != nil {
+		return err
+	}
+	if resolved.ID != previous.ID {
+		return failure(contract.CodeStaleGeneration, nil)
+	}
+	return nil
+}
+
+func (b *checkedBinding) InitializeResult(ctx context.Context) (*mcp.InitializeResult, manager.Metadata, error) {
+	finish, err := b.service.admitOperation(ctx)
+	if err != nil {
+		return nil, manager.Metadata{}, err
+	}
+	defer finish()
+	return b.lease.InitializeResult(ctx)
+}
+func (b *checkedBinding) ListTools(ctx context.Context, params *mcp.ListToolsParams, sequence uint64) (*mcp.ListToolsResult, manager.Metadata, error) {
+	finish, err := b.service.admitOperation(ctx)
+	if err != nil {
+		return nil, manager.Metadata{}, err
+	}
+	defer finish()
+	if err := b.check(ctx); err != nil {
+		return nil, manager.Metadata{}, err
+	}
+	return b.lease.ListTools(ctx, params, sequence)
+}
+func (b *checkedBinding) CallTool(ctx context.Context, params *mcp.CallToolParams, sequence uint64) (*mcp.CallToolResult, manager.Metadata, error) {
+	finish, err := b.service.admitOperation(ctx)
+	if err != nil {
+		return nil, manager.Metadata{}, err
+	}
+	defer finish()
+	if err := b.check(ctx); err != nil {
+		return nil, manager.Metadata{}, err
+	}
+	return b.lease.CallTool(ctx, params, sequence)
+}
+func (b *checkedBinding) Release() error { return b.lease.Release() }
+func (b *checkedBinding) PinDelivery(ctx context.Context, metadata manager.Metadata) (context.Context, func(), error) {
+	return b.lease.PinDelivery(ctx, metadata)
+}
+
+func (s *Service) detach(ctx context.Context, projectID, reason string) (int, error) {
+	s.mu.Lock()
+	var ids []string
+	for id, record := range s.contexts {
+		if record.Context.ProjectID == projectID {
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	leases := 0
+	for _, status := range s.manager.Status().Contexts {
+		if status.ProjectID == projectID || slices.Contains(ids, status.ContextID) {
+			leases += status.Clients
+			if !slices.Contains(ids, status.ContextID) {
+				ids = append(ids, status.ContextID)
+			}
+		}
+	}
+	var result error
+	for _, id := range ids {
+		removeErr := s.manager.Remove(ctx, id)
+		result = errors.Join(result, removeErr)
+		state := "removed"
+		if removeErr != nil {
+			state = "retiring"
+		}
+		s.mu.Lock()
+		delete(s.contexts, id)
+		s.removed = append(s.removed, RemovedContext{ContextID: id, State: state, Reason: reason})
+		if len(s.removed) > 64 {
+			s.removed = s.removed[len(s.removed)-64:]
+		}
+		s.mu.Unlock()
+	}
+	return leases, result
+}
+
+func safeOperation(operation string) string {
+	switch operation {
+	case "tools/list", "tools/call":
+		return operation
+	default:
+		return "management"
+	}
+}
+func profileNames(p project.Project) []string {
+	names := make([]string, 0, len(p.Profiles))
+	for name := range p.Profiles {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+func pathRequested(selection bridge.Selection) bool {
+	return selection.Root != "" || selection.ContextID != "" || strings.TrimSpace(selection.CWD) != ""
+}

@@ -9,13 +9,15 @@ FEASIBILITY_BACKEND ?=
 FEASIBILITY_VERSION ?=
 export GO FEASIBILITY_BACKEND FEASIBILITY_VERSION
 
-.PHONY: help tools backend-tools tool-versions feasibility build test test-race smoke fmt fmt-check lint lint-go lint-qtlint lint-nolintguard mod-check security check-repo check clean
+.PHONY: help tools backend-tools private-backend private-service tool-versions feasibility build test test-race smoke fmt fmt-check lint lint-go lint-qtlint lint-nolintguard mod-check security check-repo check clean
 
 help:
 	@printf '%s\n' \
 	  'make check         Check repository policy, formatting, lint, modules, tests, and CLI smoke' \
 	  'make tools         Install the pinned development tools into .tools/' \
 	  'make backend-tools Install the pinned stock gopls feasibility backend' \
+	  'make private-backend Build and qualify the pinned private service backend' \
+	  'make private-service Exercise the real private shared-service release gate' \
 	  'make tool-versions Show the configured Go tool pins' \
 	  'make feasibility   Run the real-worktree stock-gopls experiment three times' \
 	  'make build         Build bin/goplsd (bin/goplsd.exe on Windows)' \
@@ -35,6 +37,15 @@ tools:
 
 backend-tools:
 	$(PYTHON) scripts/tools.py install gopls
+
+private-backend:
+	$(PYTHON) scripts/build-backend.py --output ".tools/private-gopls/gopls$$('$(GO)' env GOEXE)"
+
+private-service: private-backend
+	GOPLSD_TEST_PRIVATE_GOPLS="$$($(PYTHON) -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve())' ".tools/private-gopls/gopls$$('$(GO)' env GOEXE)")" \
+	GOPLSD_REQUIRE_PRIVATE_IPC=1 GOPROXY=off GOSUMDB=off \
+	GO="$$($(PYTHON) -c 'import pathlib, shutil, sys; path = shutil.which(sys.argv[1]); assert path, "Go executable not found"; print(pathlib.Path(path).resolve())' '$(GO)')" \
+	"$(GO)" test -v -count=2 -timeout=10m ./internal/backend ./internal/localipc ./internal/project ./internal/keeper ./internal/supervisor ./internal/service ./internal/cli
 
 feasibility:
 	@backend="$${FEASIBILITY_BACKEND}"; \

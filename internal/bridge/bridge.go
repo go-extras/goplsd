@@ -1,0 +1,526 @@
+package bridge
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"maps"
+	"net"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/manager"
+)
+
+const MetadataKey = "go-extras.github.io/goplsd/context"
+const MinimumSequenceKey = "go-extras.github.io/goplsd/minSequence"
+
+// Selection is immutable launcher intent. Client roots are consulted only when
+// no explicit root/context was selected. CWD is captured by the launcher once.
+type Selection struct {
+	ContextID string   `json:"contextId,omitempty"`
+	Root      string   `json:"root,omitempty"`
+	Profile   string   `json:"profile,omitempty"`
+	CWD       string   `json:"cwd"`
+	Multi     bool     `json:"multi,omitempty"`
+	Roots     []string `json:"-"`
+}
+
+type Binding interface {
+	InitializeResult(context.Context) (*mcp.InitializeResult, manager.Metadata, error)
+	ListTools(context.Context, *mcp.ListToolsParams, uint64) (*mcp.ListToolsResult, manager.Metadata, error)
+	CallTool(context.Context, *mcp.CallToolParams, uint64) (*mcp.CallToolResult, manager.Metadata, error)
+	Release() error
+	PinDelivery(context.Context, manager.Metadata) (context.Context, func(), error)
+}
+
+type Choice struct {
+	ContextID string `json:"contextId"`
+	ProjectID string `json:"projectId"`
+	Root      string `json:"root"`
+	Profile   string `json:"profile"`
+}
+
+// SelectionError includes explicit choices without choosing an arbitrary root.
+type SelectionError struct {
+	Failure   *contract.Error
+	Available []Choice
+}
+
+func (e *SelectionError) Error() string { return e.Failure.Error() }
+func (e *SelectionError) Unwrap() error { return e.Failure }
+
+type Router interface {
+	Attach(context.Context, Selection, string) (Binding, error)
+	Choices(context.Context) ([]Choice, error)
+}
+
+// Observer receives only generated IDs, fixed operation names and safe codes.
+type Observer interface {
+	Request(string, string, string, manager.Metadata, time.Duration, error)
+}
+
+type connection struct {
+	router    Router
+	selection Selection
+	clientID  string
+	observer  Observer
+	lifetime  context.Context
+	mu        sync.Mutex
+	binding   Binding
+	err       error
+	ready     chan struct{}
+	readyOnce sync.Once
+	deferred  bool
+	changed   bool
+	wire      *Transport
+}
+
+// Run serves exactly one downstream MCP connection. The pinned backend exposes
+// tools only and does not request client sampling/elicitation. Those capabilities
+// are deliberately not advertised upstream; unexpected requests fail explicitly.
+func Run(ctx context.Context, wire *Transport, router Router, selection Selection, observer Observer) error {
+	return RunWithLimits(ctx, wire, router, selection, observer, 30*time.Second, 2*time.Minute)
+}
+
+// RunWithLimits applies the same absolute deadline to queued routing, loading,
+// reconciliation and native execution. The arrival stamp is transport-owned.
+func RunWithLimits(ctx context.Context, wire *Transport, router Router, selection Selection, observer Observer, requestTimeout, initializationTimeout time.Duration) (runErr error) {
+	if requestTimeout <= 0 || initializationTimeout <= 0 {
+		return contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+	}
+	lifetime, cancel := context.WithCancel(ctx)
+	defer cancel()
+	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire}
+	defer func() { runErr = errors.Join(runErr, c.release()) }()
+	server := mcp.NewServer(&mcp.Implementation{Name: "goplsd", Version: "m1"}, &mcp.ServerOptions{
+		SupportedProtocolVersions: []string{"2025-11-25"},
+		Capabilities:              &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		Logger:                    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		InitializedHandler:        c.initialized,
+		RootsListChangedHandler:   c.rootsChanged, //nolint:staticcheck // The qualified backend intentionally uses MCP 2025-11-25, whose roots feature remains supported.
+	})
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(callCtx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+			defer wire.finishNotification(request)
+			arrived := time.Now()
+			if extra := request.GetExtra(); extra != nil {
+				if stamp, err := strconv.ParseInt(extra.Header.Get(receivedHeader), 10, 64); err == nil {
+					arrived = time.Unix(0, stamp)
+				}
+			}
+			budget := requestTimeout
+			if method == "initialize" {
+				budget = initializationTimeout
+			}
+			callCtx, stop := context.WithDeadline(callCtx, arrived.Add(budget))
+			defer stop()
+			stopLifetime := context.AfterFunc(lifetime, stop)
+			defer stopLifetime()
+			switch method {
+			case "initialize":
+				return c.initialize(callCtx, next, request)
+			case "tools/list", "tools/call":
+				return c.tools(callCtx, method, request)
+			default:
+				return next(callCtx, method, request)
+			}
+		}
+	})
+	stop := context.AfterFunc(lifetime, func() {
+		if err := wire.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			c.setFailure(err)
+		}
+	})
+	defer stop()
+	session, err := server.Connect(lifetime, wire, nil)
+	if err != nil {
+		return err
+	}
+	err = session.Wait()
+	cancel()
+	if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
+}
+
+func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, request mcp.Request) (mcp.Result, error) {
+	result, err := next(ctx, "initialize", request)
+	if err != nil {
+		return result, err
+	}
+	params, ok := request.GetParams().(*mcp.InitializeParams)
+	if !ok {
+		return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
+	}
+	initialized, ok := result.(*mcp.InitializeResult)
+	if !ok {
+		return nil, rpcError(contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil))
+	}
+	if c.selection.Multi && c.selection.Root == "" && c.selection.ContextID == "" {
+		c.readyOnce.Do(func() { close(c.ready) })
+		return initialized, nil
+	}
+	if c.selection.ContextID == "" && c.selection.Root == "" && params.Capabilities != nil && params.Capabilities.RootsV2 != nil { //nolint:staticcheck // Roots capability presence is required by the pinned MCP 2025-11-25 routing contract.
+		// MCP allows roots/list only after initialized. The qualified v0.24.0
+		// endpoint omits Instructions, so deferring attachment loses no text.
+		c.mu.Lock()
+		c.deferred = true
+		c.mu.Unlock()
+		return initialized, nil
+	}
+	if err := c.attach(ctx, c.selection); err != nil {
+		return nil, rpcError(err)
+	}
+	c.mu.Lock()
+	binding := c.binding
+	c.mu.Unlock()
+	if binding == nil {
+		return initialized, nil
+	}
+	native, _, err := binding.InitializeResult(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	initialized.Instructions = native.Instructions
+	return initialized, nil
+}
+
+func (c *connection) attach(ctx context.Context, selection Selection) error {
+	binding, err := c.router.Attach(ctx, selection, c.clientID)
+	c.mu.Lock()
+	if c.changed {
+		c.mu.Unlock()
+		stale := contract.NewError(contract.CodeStaleGeneration, contract.Identity{}, nil)
+		if binding != nil {
+			return errors.Join(stale, binding.Release())
+		}
+		return stale
+	}
+	c.binding, c.err = binding, err
+	c.mu.Unlock()
+	c.readyOnce.Do(func() { close(c.ready) })
+	return err
+}
+
+func (c *connection) initialized(ctx context.Context, request *mcp.InitializedRequest) {
+	c.mu.Lock()
+	deferred := c.deferred
+	c.mu.Unlock()
+	if !deferred {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	roots, err := request.Session.ListRoots(ctx, &mcp.ListRootsParams{}) //nolint:staticcheck // Query roots after initialized as required by the pinned MCP 2025-11-25 lifecycle.
+	selection := c.selection
+	if err == nil {
+		for _, root := range roots.Roots {
+			selection.Roots = append(selection.Roots, root.URI)
+		}
+		err = c.attach(ctx, selection)
+	}
+	if err != nil {
+		c.mu.Lock()
+		c.err = err
+		c.mu.Unlock()
+		c.readyOnce.Do(func() { close(c.ready) })
+	}
+}
+
+func (c *connection) rootsChanged(_ context.Context, _ *mcp.RootsListChangedRequest) {
+	if c.selection.Root != "" || c.selection.ContextID != "" {
+		return
+	}
+	if c.selection.Multi {
+		return
+	}
+	c.mu.Lock()
+	c.changed = true
+	c.err = contract.NewError(contract.CodeStaleGeneration, contract.Identity{}, nil)
+	binding := c.binding
+	c.binding = nil
+	c.mu.Unlock()
+	c.readyOnce.Do(func() { close(c.ready) })
+	if binding != nil {
+		if err := binding.Release(); err != nil {
+			c.setFailure(err)
+		}
+	}
+}
+
+func (c *connection) release() error {
+	c.mu.Lock()
+	c.changed = true
+	binding := c.binding
+	c.binding = nil
+	c.mu.Unlock()
+	if binding != nil {
+		return binding.Release()
+	}
+	return nil
+}
+
+func (c *connection) setFailure(err error) {
+	c.mu.Lock()
+	c.err = contract.NewError(contract.CodeBackendFailure, contract.Identity{}, err)
+	c.mu.Unlock()
+}
+
+func (c *connection) get(ctx context.Context) (Binding, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.ready:
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.binding, c.err
+}
+
+func (c *connection) tools(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+	started := time.Now()
+	requestID := opaqueID()
+	var meta manager.Metadata
+	var result mcp.Result
+	var err error
+	var temporary Binding
+	defer func() {
+		if temporary != nil {
+			if releaseErr := temporary.Release(); releaseErr != nil {
+				c.setFailure(releaseErr)
+			}
+		}
+	}()
+	defer func() {
+		if c.observer != nil {
+			c.observer.Request(requestID, c.clientID, method, meta, time.Since(started), err)
+		}
+	}()
+	binding, err := c.get(ctx)
+	if err != nil {
+		return toolFailure(method, err)
+	}
+	minimum, err := requestMinimumSequence(request)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if method == "tools/list" {
+		params, ok := request.GetParams().(*mcp.ListToolsParams)
+		if !ok {
+			return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
+		}
+		listed := &mcp.ListToolsResult{Tools: []*mcp.Tool{}}
+		if binding != nil {
+			listed, meta, err = binding.ListTools(ctx, params, minimum)
+		}
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		if c.selection.Multi && listed.NextCursor == "" {
+			listed.Tools = append(listed.Tools, multiTools()...)
+		}
+		result = listed
+	} else {
+		params, ok := request.GetParams().(*mcp.CallToolParamsRaw)
+		if !ok || params == nil {
+			return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
+		}
+		switch {
+		case c.selection.Multi && (params.Name == "goplsd_contexts" || params.Name == "goplsd_dispatch"):
+			result, meta, temporary, err = c.multi(ctx, params)
+		case binding == nil:
+			err = &jsonrpc.Error{Code: -32602, Message: "unknown tool in inactive workspace"}
+		default:
+			result, meta, err = binding.CallTool(ctx, &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: params.Meta, InputResponses: params.InputResponses, RequestState: params.RequestState}, minimum)
+		}
+		if err != nil {
+			return toolFailure(method, err)
+		}
+	}
+	if result != nil && meta.Identity.ContextID != "" {
+		values := maps.Clone(result.GetMeta())
+		if values == nil {
+			values = mcp.Meta{}
+		}
+		values[MetadataKey] = meta
+		result.SetMeta(values)
+		selected := binding
+		if temporary != nil {
+			selected = temporary
+		}
+		deliveryCtx, stopDelivery := context.WithCancel(context.WithoutCancel(ctx))
+		if deadline, ok := ctx.Deadline(); ok {
+			stopDelivery()
+			deliveryCtx, stopDelivery = context.WithDeadline(context.WithoutCancel(ctx), deadline)
+		}
+		deliveryCtx, release, pinErr := selected.PinDelivery(deliveryCtx, meta)
+		if pinErr != nil {
+			err = pinErr
+			stopDelivery()
+			return toolFailure(method, err)
+		}
+		leased := temporary
+		finish := func() {
+			release()
+			stopDelivery()
+			if leased != nil {
+				if releaseErr := leased.Release(); releaseErr != nil {
+					c.setFailure(releaseErr)
+				}
+			}
+		}
+		if err = c.wire.pin(request, deliveryCtx, finish); err != nil {
+			release()
+			stopDelivery()
+			return toolFailure(method, err)
+		}
+		temporary = nil
+	}
+	return result, nil
+}
+
+func requestMeta(request mcp.Request) mcp.Meta {
+	switch params := request.GetParams().(type) {
+	case *mcp.ListToolsParams:
+		if params != nil {
+			return params.Meta
+		}
+	case *mcp.CallToolParamsRaw:
+		if params != nil {
+			return params.Meta
+		}
+	}
+	return nil
+}
+
+func requestMinimumSequence(request mcp.Request) (uint64, error) {
+	if extra := request.GetExtra(); extra != nil {
+		if value := extra.Header.Get(sequenceHeader); value != "" {
+			sequence, err := strconv.ParseUint(value, 10, 64)
+			if err != nil {
+				return 0, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
+			}
+			return sequence, nil
+		}
+	}
+	return minimumSequence(requestMeta(request))
+}
+
+func rpcError(err error) error {
+	if selection, ok := errors.AsType[*SelectionError](err); ok {
+		data, marshalErr := json.Marshal(map[string]any{"failure": selection.Failure.Data(), "choices": selection.Available})
+		if marshalErr == nil {
+			return &jsonrpc.Error{Code: -32602, Message: selection.Failure.Data().Message, Data: data}
+		}
+	}
+	if failure, ok := errors.AsType[*contract.Error](err); ok {
+		wire := failure.LSPError()
+		data, marshalErr := json.Marshal(wire.Data)
+		if marshalErr != nil {
+			return &jsonrpc.Error{Code: -32603, Message: "internal failure"}
+		}
+		return &jsonrpc.Error{Code: int64(wire.Code), Message: wire.Message, Data: data}
+	}
+	if native, ok := errors.AsType[*jsonrpc.Error](err); ok {
+		return native
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return rpcError(contract.NewError(contract.CodeTimeout, contract.Identity{}, err))
+	}
+	if errors.Is(err, context.Canceled) {
+		return rpcError(contract.NewError(contract.CodeCancelled, contract.Identity{}, err))
+	}
+	return &jsonrpc.Error{Code: -32603, Message: "backend operation failed"}
+}
+
+func toolFailure(method string, err error) (mcp.Result, error) {
+	if _, ok := errors.AsType[*contract.Error](err); !ok {
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = contract.NewError(contract.CodeTimeout, contract.Identity{}, err)
+		} else if errors.Is(err, context.Canceled) {
+			err = contract.NewError(contract.CodeCancelled, contract.Identity{}, err)
+		}
+	}
+	if failure, ok := errors.AsType[*contract.Error](err); ok && method == "tools/call" && failure.Data().Code != contract.CodeCancelled {
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: failure.Data().Message}}, Meta: mcp.Meta{contract.ErrorMetadataKey: failure.Data()}}, nil
+	}
+	return nil, rpcError(err)
+}
+
+func opaqueID() string {
+	var data [16]byte
+	_, _ = rand.Read(data[:])
+	return hex.EncodeToString(data[:])
+}
+
+func multiTools() []*mcp.Tool {
+	return []*mcp.Tool{
+		{Name: "goplsd_contexts", Description: "List registered contexts without starting backends.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}},
+		{Name: "goplsd_dispatch", Description: "Call a native gopls tool in an explicitly selected context.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"contextId": map[string]any{"type": "string"}, "tool": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object"}}, "required": []string{"contextId", "tool"}, "additionalProperties": false}},
+	}
+}
+
+func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (mcp.Result, manager.Metadata, Binding, error) {
+	if params.Name == "goplsd_contexts" {
+		choices, err := c.router.Choices(ctx)
+		if err != nil {
+			return nil, manager.Metadata{}, nil, err
+		}
+		data, err := json.Marshal(choices)
+		if err != nil {
+			return nil, manager.Metadata{}, nil, err
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}, manager.Metadata{}, nil, nil
+	}
+	var arguments struct {
+		ContextID string          `json:"contextId"`
+		Tool      string          `json:"tool"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(params.Arguments, &arguments); err != nil || arguments.ContextID == "" || arguments.Tool == "" || arguments.Tool == "goplsd_dispatch" || arguments.Tool == "goplsd_contexts" {
+		return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
+	}
+	binding, err := c.router.Attach(ctx, Selection{ContextID: arguments.ContextID}, c.clientID)
+	if err != nil {
+		return nil, manager.Metadata{}, nil, err
+	}
+	if binding == nil {
+		return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeUnknownContext, contract.Identity{}, nil)
+	}
+	minimum, err := minimumSequence(params.Meta)
+	if err != nil {
+		return nil, manager.Metadata{}, binding, err
+	}
+	result, metadata, err := binding.CallTool(ctx, &mcp.CallToolParams{Name: arguments.Tool, Arguments: arguments.Arguments, Meta: params.Meta}, minimum)
+	return result, metadata, binding, err
+}
+
+func minimumSequence(meta mcp.Meta) (uint64, error) {
+	value, ok := meta[MinimumSequenceKey]
+	if !ok {
+		return 0, nil
+	}
+	if value == nil {
+		return 0, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return 0, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
+	}
+	var sequence uint64
+	if err := json.Unmarshal(data, &sequence); err != nil || string(data) == "null" || sequence > 1<<53-1 {
+		return 0, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
+	}
+	return sequence, nil
+}

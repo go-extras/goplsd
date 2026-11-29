@@ -1,0 +1,323 @@
+# Headless shared service
+
+The M1 service registers projects, discovers worktrees, resolves Go workspaces
+and build profiles, retains disk-only LSP keeper sessions, and exposes the
+qualified native gopls tools over MCP stdio. The [development guide](development.md)
+is the implementation inventory. [Compatibility](compatibility.md) and the
+[patch ledger](backend-patch.md) define exactly which backend is accepted.
+
+## Build and run
+
+Use the preferred Go compiler from `go.mod`. Dependency installation is an
+explicit setup operation; ordinary workspace resolution does not download a
+toolchain or install packages.
+
+```sh
+go mod download
+make build private-backend
+./bin/goplsd serve \
+  --backend "$PWD/.tools/private-gopls/gopls" \
+  --backend-manifest "$PWD/.tools/private-gopls/gopls.manifest.json" \
+  --go /absolute/path/to/go
+```
+
+On Windows, use `goplsd.exe` and build with
+`python scripts/build-backend.py --output .tools/private-gopls/gopls.exe`.
+The matching manifest is `gopls.exe.manifest.json`. Native Windows requires
+pathname AF_UNIX support and verified owner ACLs; startup refuses unsupported
+or insecure environments. Linux and macOS use owner-only Unix permissions and
+peer credentials. Platform service installers are M2; M1 runs in the foreground
+and handles interrupt/termination signals.
+
+The default configuration directory is `os.UserConfigDir()/goplsd`; transient
+state is `os.UserCacheDir()/goplsd/run`. Override them using `--config-dir` and
+`--runtime-dir`. Every client must use the same runtime directory. Keep its path
+short enough for pathname sockets: the generated backend socket must fit 100
+bytes. The service creates private leaf directories and refuses insecure or
+substituted paths; it never repairs permissions on unrelated directories.
+
+In another terminal, register a repository:
+
+```sh
+./bin/goplsd project add --root /absolute/path/to/repo --name example --json
+./bin/goplsd project list --json
+./bin/goplsd context list --json
+./bin/goplsd doctor --root /absolute/path/to/repo --json
+./bin/goplsd status --json
+```
+
+Registration and discovery create no gopls process. `--discovery git` is the
+default and reads `git worktree list --porcelain -z`; `--discovery none` registers
+one directory without Git discovery. Branches with identical module paths stay
+independent. Missing or temporarily unmounted registrations remain in the
+registry. Refreshing discovery never creates, moves, repairs or prunes a worktree.
+
+```sh
+./bin/goplsd project get --id PROJECT_ID --json
+./bin/goplsd project refresh --id PROJECT_ID --json
+./bin/goplsd project update --id PROJECT_ID --revision 1 --config project.json --json
+./bin/goplsd project remove --id PROJECT_ID --revision 2 --json
+```
+
+Updates and removals use the returned registration revision as a compare-and-swap
+precondition. A conflict leaves the accepted configuration unchanged. Removal
+reports how many leases were detached and drains their contexts; repository
+files are never deleted. Inspection redacts arbitrary environment, settings and
+flag values. Keep the original explicit configuration file for editing.
+
+Atomic publication and retirement are reported separately. If an update or
+removal has committed but retirement fails, the response retains the project and
+revision with `committed: true`, `affectedLeases`, `action: "retiring"` and a safe
+`drainError`. `detachedLeases` is confirmed only after retirement completes.
+A failure after registry replacement also retains the published result;
+`durability: "unconfirmed"` means directory sync or post-publication cleanup
+failed. Do not retry that operation using its old revision: read current state
+first. These outcomes are visible in both JSON and human-readable CLI output.
+
+## MCP launcher
+
+Configure an MCP client with a command and arguments:
+
+```json
+{
+  "command": "/absolute/path/to/goplsd",
+  "args": ["mcp", "--root", "/absolute/path/to/repo/.worktrees/task"]
+}
+```
+
+The launcher speaks newline-delimited MCP JSON on stdout only. Lifecycle
+diagnostics use stderr. It does not expose backend addresses, bearer credentials
+or native session IDs. Each downstream connection gets its own upstream MCP
+connection while compatible clients share the retained keeper.
+
+Selection precedence is an explicit `--context`, an explicit `--root` and
+optional `--profile`, negotiated MCP client roots, then the launch process's
+captured cwd. A subsequent shell `cd` cannot change it. Equivalent symlink roots
+canonicalize to one choice; multiple distinct roots return `ambiguous_context`
+with choices. Register a Go project before attaching. Automatic invocation from
+a non-Go directory initializes an inactive session with an empty tools list and
+does not launch gopls. An explicitly selected non-Go root is `unavailable_root`.
+Relative `--root` values are made absolute by the launcher before IPC, using its
+own cwd rather than the daemon's working directory.
+
+MCP roots are queried only after `initialized`. The qualified backend omits
+`InitializeResult.instructions`; the bridge does not invent that field. An
+explicit attachment forwards native instructions exactly when supplied. When
+client roots change, an implicitly selected connection rejects further work
+with `stale_generation` and releases its old lease. Reconnect to select the new
+roots. Explicit launcher selection remains authoritative.
+
+The protocol version is `2025-11-25`, matching the qualified native endpoint.
+The SDK is restricted to that version; requests selecting newer sessionless
+protocol semantics are rejected before tool dispatch.
+Native tools, descriptions, schemas, content, structured content and protocol
+errors are preserved. The broker advertises only its supported capability
+surface. It does not advertise client sampling/elicitation upstream or pretend
+to support arbitrary server-initiated features. The qualified attached endpoint
+does not use them; unsupported requests fail explicitly.
+
+### Several contexts in one client
+
+Opt in with `mcp --multi`. This adds two namespaced tools while keeping all
+ordinary native tool schemas unchanged:
+
+Without an explicit `--root` or `--context`, this mode starts as a broker-only
+connection and advertises the two dispatch tools. It works from an unregistered
+cwd and does not pick a default from client roots. With an explicit selection it
+also advertises that context's native tools.
+
+- `goplsd_contexts` lists registered context choices without activating them.
+- `goplsd_dispatch` takes `contextId`, a native `tool` name and its `arguments`.
+
+```json
+{
+  "name": "goplsd_dispatch",
+  "arguments": {
+    "contextId": "c-REPLACE_WITH_RETURNED_ID",
+    "tool": "go_search",
+    "arguments": {"query": "Handler"}
+  }
+}
+```
+
+Each call captures its own context and epoch. There is no global current project
+and no implicit cross-branch search. Context listing is bounded at 1,024 resolved
+choices; registry status is separately paginated. Context IDs must be obtained
+from the running broker; a removed or no-longer-indexed ID is `unknown_context`,
+and a changed checkout/configuration incarnation is `stale_generation`.
+
+## Profiles and dependency scope
+
+A project file can define several profiles:
+
+```json
+{
+  "name": "example",
+  "root": "/absolute/path/to/repo",
+  "discovery": "git",
+  "defaultProfile": "linux",
+  "profiles": {
+    "linux": {"go": "/absolute/path/to/go", "goos": "linux", "goarch": "amd64", "cgo": "0"},
+    "darwin": {"go": "/absolute/path/to/go", "goos": "darwin", "goarch": "arm64", "cgo": "0"}
+  },
+  "directoryFilters": ["-generated"],
+  "permittedEditRoots": []
+}
+```
+
+An explicit profile overrides captured service inputs. Its explicit target,
+workspace, build flags and analysis settings belong to the keeper. Verified Go
+executable identity and incompatible launcher/cache inputs belong to the process
+shard key. `doctor` reports the fingerprint, selected Go version and reason for
+sharing or sharding. Root paths and module names are not substitutes for these
+identities. `GOWORK=off`, explicit workspace files and ordinary ancestor discovery
+are distinct modes. Local replacement and `go.work use` directories become
+read dependencies with explicit provenance, even when outside the checkout.
+
+The resolver forces local/offline Go resolution: `GOTOOLCHAIN=local`, `GOENV=off`,
+`GOPROXY=off`, `GOSUMDB=off`, `GONOPROXY=none` and `GOVCS=*:off`. It reads workspace/module JSON and validates
+the installed toolchain. Missing dependencies require a separate user operation;
+`doctor` does not fetch them or modify the checkout. These settings are a Go
+execution policy, not an OS network sandbox.
+
+Package loads use a validated readonly/vendor module mode. Write-enabling flags,
+alternate module files, arbitrary overlays and tool executors are rejected. A
+private-backend guard overlays `go.work.sum` with its current contents because
+Go may otherwise update it even in readonly module mode. When required workspace
+sums are missing, loading fails explicitly and leaves the checkout unchanged.
+
+The managed runtime uses `fileWatcher: off`; the broker owns watch registrations
+and disk observation. Explicitly enabling gopls's server-side watcher is rejected
+by the qualified policy. See the reproduced lifecycle findings in the patch
+ledger. Parent contexts exclude discovered nested checkouts before initialization;
+a child remains independently selectable despite the parent's filters.
+
+## Freshness and edit proposals
+
+Every admitted semantic operation reconciles a bounded content-hash inventory
+before dispatch and checks it again before accepting the result. A detected
+change rebuilds the keeper, waits for initial load, validates package metadata,
+and reconnects that client's native MCP transport. The private backend's
+filesystem-cache generation patch prevents unchanged inode/mtime from defeating
+this reconstruction. Polling also discovers package additions, atomic file
+replacement, embedded resources, local dependencies and bulk Git changes.
+
+A delivered LSP notification is not a flush acknowledgement. Freshness means
+the broker accepted matching bounded disk observations around the operation.
+It does not claim an atomic snapshot against arbitrary concurrent filesystem
+writers. A racing observed change rejects the result. Invalid or changing
+configuration, overflow, load failure and expired refresh remain explicit errors;
+they do not become a ready context. Changing workspace membership or profile
+identity requires a new connection rather than silently retaining old roots.
+
+Optional `_meta["go-extras.github.io/goplsd/context"]` records context identity,
+backend epoch, generation, observed sequence, disk revision, profile and client
+provenance. A client can request an integer minimum sequence using:
+
+```json
+{
+  "name": "go_search",
+  "arguments": {"query": "Handler"},
+  "_meta": {"go-extras.github.io/goplsd/minSequence": 4}
+}
+```
+
+The minimum is a nonnegative JSON integer no greater than `2^53-1`. If it has
+not been observed within policy, the request fails explicitly; the broker does
+not invent a sequence. Native content is not rewritten to add provenance.
+Omitting the minimum and sending zero are valid; an explicit JSON `null` is
+rejected.
+
+Audited file, directory and location selectors are validated against the
+physical context scope, then sent to native tools using canonical filesystem
+paths. This makes aliases such as macOS `/var` and Windows short directory names
+select the same files as the keeper. Other arguments, native schemas and result
+content retain their native form.
+
+Rename and diagnostics quick fixes return proposed edits. The broker never
+applies them and the keeper denies `workspace/applyEdit`. The whole proposal is
+validated against context edit roots, canonical paths, nested checkout exclusions
+and file content/existence preconditions. An external dependency is read-only
+unless `permittedEditRoots` explicitly grants an appropriate subdirectory of
+that already-resolved dependency. An out-of-scope proposal is rejected as a whole.
+
+The qualified mutation audit denies `go_vulncheck`: it starts a separate process
+and has cache/network effects outside this release's bounded execution contract.
+Its native catalog entry is preserved and invocation returns a broker policy
+error. Unknown future tools also require an audit before execution. Other admitted
+native tools retain their semantics. Unsaved editor overlays and file application
+are outside the headless M1 interface.
+
+## Limits and recovery
+
+Defaults are eight warm contexts, two simultaneous initializations, eight active
+operations, 64 pending operations, eight pending per client, 8 MiB queued request
+bytes, 1 MiB input frames and 4 MiB results. A slow socket writer has five seconds
+to accept a result. Connection admission is bounded at 64. Notification queues
+are bounded independently. Inventory defaults are 100,000 files and 512 MiB of
+scanned data per context; the broker stores fingerprints, not all file contents.
+Idle unleased keepers expire after five minutes. Shards also have a cumulative
+session-creation budget and are drained to release process-global caches.
+
+Tune explicit startup limits, for example:
+
+```sh
+goplsd serve --backend /path/to/gopls --backend-manifest /path/to/gopls.manifest.json \
+  --max-contexts 16 --max-initializing 2 --max-concurrent 8 \
+  --max-pending 128 --max-backends 4 --idle-ttl 3m --request-timeout 45s
+```
+
+Registrations may greatly outnumber resident contexts. When all contexts are
+pinned or another budget is exhausted, the service returns a typed overload or
+resource error. It does not claim a per-context RSS estimate. Polling cost grows
+with watched source size; benchmark-driven optimization belongs to M3.
+
+Backend failure invalidates its epoch. Recovery is bounded and reconstructs
+from saved files and explicit profiles. Requests are not automatically replayed.
+Ordinary client disconnect releases its MCP transport, not another client's
+keeper. Retirement closes native transports before keeper teardown. Process
+ownership uses an inherited lifetime pipe/handle; persisted PIDs never authorize
+attachment or signalling. Abrupt broker death closes the owned backend's lifeline.
+
+```sh
+goplsd context close --id CONTEXT_ID --json
+goplsd context refresh --id CONTEXT_ID --json
+goplsd backend restart --id SHARD_KEY --json
+goplsd backend upgrade --backend /new/gopls --backend-manifest /new/gopls.manifest.json --json
+```
+
+Replacement preparation copies the binary and manifest into a private owned
+snapshot and qualifies that pair before pausing admission or draining leases.
+The pair is inspected again before and after drain. Changes to the installer
+paths cannot replace this prepared candidate. Failed preparation preserves the
+accepted executable and active leases; a failure after drain keeps the previous
+executable selected but cannot restore already-closed leases. A later failure
+does not publish an unverified replacement.
+The private variant is pinned; arbitrary newer gopls versions are not accepted.
+
+## Diagnostics and access boundary
+
+`status --json` has `version: 1` and a result with `schemaVersion: 1`. Use
+`--offset` and `--limit` to page registrations, and `--id` to inspect one context.
+Context state, generation, epoch, lease/request counts, freshness, queues,
+watch registrations, configured budgets and recent removal events are distinct
+from process state. A live PID alone never means ready.
+
+`doctor` resolves a selected workspace and reports a concrete remediation on
+failure. `support --json` emits a local support bundle with project names and
+paths omitted by default; `--include-paths` explicitly includes them. Neither
+command uploads anything. Environment values, source text, credentials and
+arbitrary backend exception strings are excluded. Opaque IDs and fixed failure
+categories remain for correlation. Structured logs include generated request
+and client IDs, context generation, epoch and latency. Metrics use fixed latency
+buckets and scalar counters, without per-project/request label cardinality.
+
+Broker and LSP use private owner-checked pathname sockets. Raw native MCP is
+still loopback TCP but requires a random per-epoch bearer, read from a private
+owned credential file. Every route authenticates before serving SSE or POST.
+No token is placed in a URL or ordinary log. Debug listeners are disabled.
+Same-user authentication does not sandbox code against a compromised process
+running as that user, and this is not a remote multi-tenant service.
+
+CLI exit codes are 0 for success, 1 for an operational/diagnostic failure and
+2 for invalid invocation. MCP stdout remains protocol-only on every path.

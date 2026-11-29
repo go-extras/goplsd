@@ -12,6 +12,7 @@ type Code string
 
 const (
 	CodeInvalidConfiguration Code = "invalid_configuration"
+	CodeConflict             Code = "conflict"
 	CodeUnsupportedBackend   Code = "unsupported_backend"
 	CodeUnavailableRoot      Code = "unavailable_root"
 	CodeUnknownContext       Code = "unknown_context"
@@ -88,6 +89,8 @@ func description(code Code) (string, bool) {
 	switch code {
 	case CodeInvalidConfiguration:
 		return "configuration is invalid", false
+	case CodeConflict:
+		return "registration or configuration revision conflicts with current state", false
 	case CodeUnsupportedBackend:
 		return "backend version or capability is unsupported", false
 	case CodeUnavailableRoot:
@@ -163,7 +166,7 @@ func (e *Error) LSPError() RPCError {
 	switch e.failure.Code {
 	case CodeCancelled:
 		code = -32800 // RequestCancelled.
-	case CodeInvalidConfiguration, CodeUnavailableRoot, CodeUnknownContext, CodeAmbiguousContext:
+	case CodeInvalidConfiguration, CodeConflict, CodeUnavailableRoot, CodeUnknownContext, CodeAmbiguousContext:
 		code = -32602 // InvalidParams.
 	}
 	data := e.Data()

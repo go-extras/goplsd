@@ -1,0 +1,984 @@
+package manager
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+type entry struct {
+	spec             Spec
+	ctx              context.Context
+	cancel           context.CancelFunc
+	ready            chan struct{}
+	op               chan struct{}
+	session          Session
+	subscriptions    *watch.Set
+	inventory        watch.Snapshot
+	identity         contract.Identity
+	sequence         uint64
+	state            string
+	watchOptions     watch.Options
+	declarations     map[string]declaration
+	fresh            bool
+	failure          error
+	active           int
+	leases           map[*Lease]struct{}
+	lastUsed         time.Time
+	recoveryAttempts int
+	deliveries       map[*deliveryPin]struct{}
+	deliveryChanged  chan struct{}
+	retired          chan struct{}
+	retireOnce       sync.Once
+	retireErr        error
+	cleanupFinished  bool
+}
+
+type Manager struct {
+	mu                sync.Mutex
+	factory           Factory
+	options           Options
+	ctx               context.Context
+	cancel            context.CancelFunc
+	entries           map[string]*entry
+	initializing      chan struct{}
+	workers           sync.WaitGroup
+	closed            bool
+	closing           int
+	nextGeneration    uint64
+	shardUses         map[string]int
+	draining          map[string]bool
+	retiring          map[*entry]struct{}
+	lastEviction      string
+	lastDrain         string
+	pending           int
+	active            int
+	queuedBytes       int64
+	clientPending     map[string]int
+	queues            map[string][]*admission
+	laneQueues        map[*entry][]*admission
+	order             []string
+	restarts          uint64
+	freshnessFailures uint64
+	watcherFailures   uint64
+	joined            chan struct{}
+	shutdownOnce      sync.Once
+	now               func() time.Time
+	deliveries        int
+	clientDeliveries  map[string]int
+}
+
+func New(factory Factory, options Options) (*Manager, error) {
+	if factory == nil || options.MaxContexts < 1 || options.MaxInitializations < 1 || options.MaxInitializations > options.MaxContexts ||
+		options.MaxPending < 1 || options.MaxPendingPerClient < 1 || options.MaxPendingPerClient > options.MaxPending ||
+		options.MaxConcurrent < 1 || options.MaxConcurrent > options.MaxPending || options.MaxQueuedBytes < 1 || options.MaxResultBytes < 1 ||
+		options.MaxFiles < 1 || options.MaxInventoryBytes < 1 || options.MaxRegistrations < 1 || options.MaxSessionsPerShard < 1 ||
+		options.IdleTTL <= 0 || options.RequestTimeout <= 0 || options.InitializationTimeout <= 0 || options.CloseTimeout <= 0 ||
+		options.PollInterval <= 0 || options.MaxRecoveryAttempts < 1 || options.MaxRecoveryAttempts > 10 || options.RecoveryBackoff <= 0 {
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), laneQueues: make(map[*entry][]*admission), joined: make(chan struct{}), now: time.Now}
+	m.workers.Go(m.maintain)
+	return m, nil
+}
+
+func copySpec(spec Spec) (Spec, error) {
+	if spec.Key == "" || len(spec.Key) > 256 || spec.ContextID == "" || len(spec.ContextID) > 128 || strings.ContainsAny(spec.ContextID, "/\\\x00\n\r") || !filepath.IsAbs(spec.Root) || spec.ShardKey == "" {
+		return Spec{}, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+	}
+	spec.ReadRoots = slices.Clone(spec.ReadRoots)
+	spec.ModuleRoots = slices.Clone(spec.ModuleRoots)
+	if !slices.Contains(spec.ReadRoots, spec.Root) {
+		spec.ReadRoots = append([]string{spec.Root}, spec.ReadRoots...)
+	}
+	spec.EditRoots = slices.Clone(spec.EditRoots)
+	if len(spec.EditRoots) == 0 {
+		spec.EditRoots = []string{spec.Root}
+	}
+	spec.ExcludedRoots = slices.Clone(spec.ExcludedRoots)
+	spec.ConfigurationFiles = slices.Clone(spec.ConfigurationFiles)
+	spec.DeclarationFiles = slices.Clone(spec.DeclarationFiles)
+	spec.Filters = slices.Clone(spec.Filters)
+	spec.Environment = slices.Clone(spec.Environment)
+	spec.LaunchEnvironment = slices.Clone(spec.LaunchEnvironment)
+	data, err := json.Marshal(spec.Configuration)
+	if err != nil {
+		return Spec{}, err
+	}
+	if len(data) > 1<<20 {
+		return Spec{}, contract.NewError(contract.CodeResourceExhausted, contract.Identity{}, nil)
+	}
+	var configuration map[string]any
+	if err := json.Unmarshal(data, &configuration); err != nil {
+		return Spec{}, err
+	}
+	spec.Configuration = configuration
+	return spec, nil
+}
+
+// Acquire lazily retains a keeper. Concurrent acquisitions deduplicate on the
+// complete supplied key; registry discovery alone never calls this method.
+func (m *Manager) Acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
+	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
+	defer cancel()
+	permit, err := m.admit(ctx, clientID, queuedBytes)
+	if err != nil {
+		return nil, err
+	}
+	defer permit.release()
+	spec, err = copySpec(spec)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return nil, requestError(ctx, contract.Identity{}, contract.CodeStaleGeneration, nil)
+		}
+		if m.draining[spec.ShardKey] {
+			m.mu.Unlock()
+			return nil, requestError(ctx, contract.Identity{}, contract.CodeOverloaded, nil)
+		}
+		e := m.entries[spec.Key]
+		retryStartup := e != nil && e.state == "failed" && transientStartupFailure(e.failure)
+		if e != nil && !reflect.DeepEqual(e.spec, spec) {
+			m.mu.Unlock()
+			return nil, requestError(ctx, contract.Identity{}, contract.CodeConflict, nil)
+		}
+		if e == nil {
+			if len(m.entries)+m.closing >= m.options.MaxContexts {
+				victim := m.victimLocked()
+				if victim == nil {
+					m.mu.Unlock()
+					return nil, requestError(ctx, contract.Identity{}, contract.CodeOverloaded, nil)
+				}
+				m.removeLocked(victim, "capacity")
+				m.mu.Unlock()
+				if err := m.closeEntry(ctx, victim); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			lifetime, stop := context.WithCancel(m.ctx)
+			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), state: "creating", leases: make(map[*Lease]struct{}), lastUsed: m.now()}
+			m.entries[spec.Key] = e
+			m.workers.Go(func() { m.initialize(e) })
+		}
+		ready := e.ready
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, requestError(ctx, contract.Identity{}, contract.CodeCancelled, ctx.Err())
+		case <-m.ctx.Done():
+			return nil, requestError(ctx, contract.Identity{}, contract.CodeStaleGeneration, nil)
+		case <-ready:
+		}
+		m.mu.Lock()
+		if m.entries[spec.Key] != e {
+			m.mu.Unlock()
+			continue
+		}
+		if ctx.Err() != nil || e.ctx.Err() != nil || m.draining[spec.ShardKey] {
+			identity := e.identity
+			m.mu.Unlock()
+			return nil, requestError(ctx, identity, contract.CodeStaleGeneration, nil)
+		}
+		if e.failure != nil && (e.session == nil || e.state == "failed") {
+			err, revision, retained := e.failure, e.inventory.Revision, e.session
+			m.mu.Unlock()
+			if retained != nil {
+				select {
+				case <-retained.Done():
+				default:
+					// Failed startup owns this keeper only for cleanup. It cannot
+					// become an acquired binding while the failed keeper remains live.
+					return nil, err
+				}
+			}
+			if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeStaleGeneration {
+				return nil, err
+			}
+			if retryStartup {
+				m.mu.Lock()
+				m.removeLocked(e, "startup_retry")
+				m.mu.Unlock()
+				if closeErr := m.closeEntry(ctx, e); closeErr != nil {
+					return nil, closeErr
+				}
+				continue
+			}
+			// A repaired disk workspace may recover, but unchanged permanent
+			// failures do not launch a new restart loop on every acquisition.
+			if revision != "" {
+				snapshot, scanErr := watch.Scan(ctx, e.watchOptions)
+				if scanErr != nil {
+					return nil, scanErr
+				}
+				if snapshot.Revision != revision {
+					m.mu.Lock()
+					m.removeLocked(e, "disk_repaired")
+					m.mu.Unlock()
+					if closeErr := m.closeEntry(ctx, e); closeErr != nil {
+						return nil, closeErr
+					}
+					continue
+				}
+			}
+			return nil, err
+		}
+		lifetime, stop := context.WithCancel(e.ctx)
+		lease := &Lease{manager: m, entry: e, clientID: clientID, ctx: lifetime, cancel: stop}
+		e.leases[lease] = struct{}{}
+		e.lastUsed = m.now()
+		if e.state == "idle" {
+			e.state = "ready"
+		}
+		m.mu.Unlock()
+		return lease, nil
+	}
+}
+
+func (m *Manager) watchOptions(spec Spec) watch.Options {
+	return watch.Options{Roots: spec.ReadRoots, IdentityRoots: spec.EditRoots, Files: spec.ConfigurationFiles, ExcludedRoots: spec.ExcludedRoots, Filters: spec.Filters, FilterRoot: spec.Root, MaxFiles: m.options.MaxFiles, MaxBytes: m.options.MaxInventoryBytes, MaxRegistrations: m.options.MaxRegistrations}
+}
+
+func transientStartupFailure(err error) bool {
+	failure, ok := errors.AsType[*contract.Error](err)
+	if !ok {
+		return false
+	}
+	switch failure.Data().Code {
+	case contract.CodeTimeout, contract.CodeCancelled, contract.CodeOverloaded, contract.CodeNotReady, contract.CodeUnavailableRoot:
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *Manager) initialize(e *entry) {
+	e.op <- struct{}{}
+	defer func() { m.releaseLane(e); close(e.ready) }()
+	ctx, cancel := context.WithTimeout(e.ctx, m.options.InitializationTimeout)
+	defer cancel()
+	options, err := watch.Pin(m.watchOptions(e.spec))
+	if err == nil {
+		e.watchOptions = options
+		err = m.build(ctx, e)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		e.failure = err
+		e.fresh = false
+		e.state = "failed"
+	} else if len(e.leases) == 0 {
+		e.state = "idle"
+	}
+	if m.entries[e.spec.Key] != e || m.closed {
+		e.cancel()
+	}
+}
+
+func (m *Manager) build(ctx context.Context, e *entry) error {
+	select {
+	case m.initializing <- struct{}{}:
+		defer func() { <-m.initializing }()
+	case <-ctx.Done():
+		return requestError(ctx, e.identity, contract.CodeCancelled, ctx.Err())
+	}
+	m.mu.Lock()
+	e.state = "initializing"
+	e.fresh = false
+	m.mu.Unlock()
+	for attempt := 0; attempt < m.options.MaxRecoveryAttempts; attempt++ {
+		if attempt > 0 {
+			// Jitter avoids synchronized reconstruction storms across shards.
+			base := m.options.RecoveryBackoff * time.Duration(1<<attempt)
+			jitter, err := rand.Int(rand.Reader, big.NewInt(int64(base/2)+1))
+			if err != nil {
+				return requestError(ctx, e.identity, contract.CodeBackendFailure, err)
+			}
+			delay := base/2 + time.Duration(jitter.Int64())
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return requestError(ctx, e.identity, contract.CodeCancelled, ctx.Err())
+			case <-timer.C:
+			}
+		}
+		before, err := watch.Scan(ctx, e.watchOptions)
+		if err != nil {
+			return err
+		}
+		if e.declarations == nil {
+			e.declarations = declarations(e.spec.DeclarationFiles, before)
+		}
+		if !declarationsMatch(e, before) {
+			return requestError(ctx, e.identity, contract.CodeStaleGeneration, nil)
+		}
+		m.mu.Lock()
+		e.inventory = before
+		m.mu.Unlock()
+		subscriptions, err := watch.New(e.watchOptions)
+		if err != nil {
+			return err
+		}
+		m.mu.Lock()
+		if m.shardUses[e.spec.ShardKey] >= m.options.MaxSessionsPerShard {
+			m.mu.Unlock()
+			subscriptions.Close()
+			return requestError(ctx, e.identity, contract.CodeResourceExhausted, nil)
+		}
+		m.nextGeneration++
+		generation := m.nextGeneration
+		e.recoveryAttempts = attempt
+		// Only attempted keeper opens can allocate process-wide caches. A scan
+		// or watcher setup failure before this boundary consumes no session slot.
+		m.shardUses[e.spec.ShardKey]++
+		if attempt > 0 {
+			m.restarts++
+		}
+		m.mu.Unlock()
+		session, err := m.factory.Open(ctx, e.spec, generation, subscriptions)
+		if err == nil && session == nil {
+			err = requestError(ctx, e.identity, contract.CodeBackendFailure, nil)
+		}
+		if err == nil {
+			identity := session.Identity()
+			if identity.ContextID != e.spec.ContextID || identity.Generation != generation || identity.BackendEpoch == 0 {
+				err = requestError(ctx, identity, contract.CodeStaleGeneration, nil)
+			} else {
+				err = session.Barrier(ctx)
+			}
+			if _, _, degraded := subscriptions.Status(); err == nil && degraded {
+				err = requestError(ctx, identity, contract.CodeResourceExhausted, nil)
+			}
+		}
+		var after watch.Snapshot
+		if err == nil {
+			after, err = watch.Scan(ctx, e.watchOptions)
+			if err == nil && !declarationsMatch(e, after) {
+				err = requestError(ctx, session.Identity(), contract.CodeStaleGeneration, nil)
+			} else if err == nil && before.Revision != after.Revision {
+				err = requestError(ctx, session.Identity(), contract.CodeNotReady, nil)
+			}
+		}
+		if err == nil && ctx.Err() == nil {
+			select {
+			case <-session.Done():
+				err = requestError(ctx, session.Identity(), contract.CodeBackendFailure, session.Err())
+			default:
+			}
+		}
+		if err == nil && ctx.Err() == nil {
+			m.mu.Lock()
+			e.session = session
+			e.subscriptions = subscriptions
+			e.inventory = after
+			e.identity = session.Identity()
+			if e.sequence == 0 {
+				e.sequence = 1
+			}
+			e.failure = nil
+			e.fresh = true
+			e.state = "ready"
+			e.lastUsed = m.now()
+			m.mu.Unlock()
+			return nil
+		}
+		subscriptions.Close()
+		if session != nil {
+			closeCtx, stop := context.WithTimeout(context.Background(), m.options.CloseTimeout)
+			closeErr := session.Close(closeCtx)
+			stop()
+			err = errors.Join(err, closeErr)
+			select {
+			case <-session.Done():
+			default:
+				// Keep ownership when failed startup cleanup outlives its caller.
+				// Neither recovery nor shard rotation may open over this keeper.
+				m.mu.Lock()
+				e.session = session
+				e.identity = session.Identity()
+				m.mu.Unlock()
+				if _, typed := errors.AsType[*contract.Error](err); typed && ctx.Err() == nil {
+					return err
+				}
+				return requestError(ctx, e.identity, contract.CodeBackendFailure, err)
+			}
+		}
+		if ctx.Err() != nil {
+			return requestError(ctx, e.identity, contract.CodeCancelled, ctx.Err())
+		}
+		if !retryableBuild(err) || attempt+1 == m.options.MaxRecoveryAttempts {
+			if _, typed := errors.AsType[*contract.Error](err); typed {
+				return err
+			}
+			return requestError(ctx, e.identity, contract.CodeBackendFailure, err)
+		}
+	}
+	return requestError(ctx, e.identity, contract.CodeBackendFailure, nil)
+}
+
+func retryableBuild(err error) bool {
+	if failure, ok := errors.AsType[*contract.Error](err); ok {
+		return failure.Data().Code == contract.CodeBackendFailure
+	}
+	return err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+func (m *Manager) victimLocked() *entry {
+	var victim *entry
+	for _, e := range m.entries {
+		if len(e.leases) != 0 || e.active != 0 || e.state == "creating" || e.state == "initializing" || e.state == "closing" {
+			continue
+		}
+		if victim == nil || e.lastUsed.Before(victim.lastUsed) || (e.lastUsed.Equal(victim.lastUsed) && e.spec.Key < victim.spec.Key) {
+			victim = e
+		}
+	}
+	return victim
+}
+
+func (m *Manager) removeLocked(e *entry, reason string) {
+	if m.entries[e.spec.Key] != e {
+		return
+	}
+	delete(m.entries, e.spec.Key)
+	e.state = "closing"
+	e.fresh = false
+	e.cancel()
+	m.closing++
+	m.retiring[e] = struct{}{}
+	m.lastEviction = reason
+}
+
+func (m *Manager) closeEntry(parent context.Context, e *entry) error {
+	m.startRetirement(e)
+	select {
+	case <-e.retired:
+		if e.retireErr != nil {
+			return e.retireErr
+		}
+		return m.rotateIdleShard(parent, e.spec.ShardKey)
+	case <-parent.Done():
+		m.mu.Lock()
+		identity := e.identity
+		m.mu.Unlock()
+		return requestError(parent, identity, contract.CodeTimeout, parent.Err())
+	}
+}
+
+func (m *Manager) startRetirement(e *entry) {
+	e.retireOnce.Do(func() { m.workers.Go(func() { m.retire(e) }) })
+}
+
+// Retirement remains manager-owned after a caller times out. The context stays
+// charged to the resident budget until its keeper and client resources close.
+func (m *Manager) retire(e *entry) {
+	m.mu.Lock()
+	pins := make([]*deliveryPin, 0, len(e.deliveries))
+	for pin := range e.deliveries {
+		pins = append(pins, pin)
+	}
+	m.mu.Unlock()
+	for _, pin := range pins {
+		pin.cancel()
+	}
+	var failures []error
+	timer := time.NewTimer(m.options.CloseTimeout)
+	select {
+	case e.op <- struct{}{}:
+		timer.Stop()
+	case <-timer.C:
+		// Force the owned keeper closed to interrupt an unresponsive native call.
+		m.mu.Lock()
+		session := e.session
+		m.mu.Unlock()
+		forceCtx, stop := context.WithTimeout(context.Background(), m.options.CloseTimeout)
+		if session != nil {
+			// This is an interruption attempt, not completion evidence. The final
+			// close below reports terminal errors after joining Session.Done.
+			if err := session.Close(forceCtx); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				failures = append(failures, err)
+			}
+		}
+		stop()
+		// A caller timeout never abandons the one charged retirement worker.
+		// An operation that returns later must still release all owned resources.
+		e.op <- struct{}{}
+	}
+	m.mu.Lock()
+	leases := make([]*Lease, 0, len(e.leases))
+	for lease := range e.leases {
+		leases = append(leases, lease)
+	}
+	session, subscriptions := e.session, e.subscriptions
+	m.mu.Unlock()
+	for _, lease := range leases {
+		lease.cancel()
+		if err := lease.closeClient(); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if subscriptions != nil {
+		subscriptions.Close()
+	}
+	if session != nil {
+		closeCtx, stop := context.WithTimeout(context.Background(), m.options.CloseTimeout)
+		err := session.Close(closeCtx)
+		stop()
+		// Done is the supervisor's proof that keeper callbacks have joined.
+		// A cached caller timeout is not a permanent cleanup failure once this
+		// continuation observes actual completion.
+		<-session.Done()
+		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			failures = append(failures, err)
+		}
+	}
+	if err := m.waitDeliveries(context.Background(), e); err != nil {
+		failures = append(failures, err)
+	}
+	m.releaseLane(e)
+	m.mu.Lock()
+	e.session = nil
+	e.subscriptions = nil
+	e.cleanupFinished = true
+	e.retireErr = errors.Join(failures...)
+	m.finishRetirementLocked(e)
+	close(e.retired)
+	m.mu.Unlock()
+}
+
+func (m *Manager) finishRetirementLocked(e *entry) {
+	if _, retiring := m.retiring[e]; !retiring || !e.cleanupFinished || len(e.deliveries) != 0 {
+		return
+	}
+	e.state = "closed"
+	m.closing--
+	delete(m.retiring, e)
+}
+
+func (m *Manager) maintain() {
+	timer := time.NewTicker(m.options.PollInterval)
+	defer timer.Stop()
+	for {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-timer.C:
+			m.sweep()
+		}
+	}
+}
+
+func (m *Manager) sweep() {
+	m.mu.Lock()
+	var expired []*entry
+	for _, e := range m.entries {
+		if len(e.leases) == 0 && e.active == 0 && e.state != "creating" && e.state != "initializing" && m.now().Sub(e.lastUsed) >= m.options.IdleTTL {
+			m.removeLocked(e, "idle_ttl")
+			expired = append(expired, e)
+		}
+	}
+	entries := make([]*entry, 0, len(m.entries))
+	for _, e := range m.entries {
+		entries = append(entries, e)
+	}
+	m.mu.Unlock()
+	for _, e := range expired {
+		// Retirement remains charged and manager-owned. Maintenance must keep
+		// polling other contexts even when a keeper's cleanup is still blocked.
+		m.startRetirement(e)
+	}
+	for _, e := range entries {
+		select {
+		case e.op <- struct{}{}:
+		default:
+			continue
+		}
+		m.mu.Lock()
+		session, subscriptions := e.session, e.subscriptions
+		state := e.state
+		m.mu.Unlock()
+		if session != nil && subscriptions != nil && state != "closing" && state != "closed" {
+			ctx, cancel := context.WithTimeout(e.ctx, m.options.RequestTimeout)
+			err := subscriptions.Poll(ctx, session.NotifyChanges)
+			if err != nil {
+				m.countWatchFailure()
+			}
+			var snapshot watch.Snapshot
+			if err == nil {
+				snapshot, err = watch.Scan(ctx, e.watchOptions)
+			}
+			select {
+			case <-session.Done():
+				err = requestError(ctx, e.identity, contract.CodeBackendFailure, session.Err())
+			default:
+			}
+			cancel()
+			m.mu.Lock()
+			if err != nil {
+				m.freshnessFailures++
+				e.fresh = false
+				e.state = "degraded"
+				e.failure = err
+			} else if snapshot.Revision != e.inventory.Revision {
+				e.fresh = false
+				e.state = "degraded"
+			}
+			m.mu.Unlock()
+		}
+		m.releaseLane(e)
+	}
+	m.drainIdleShards()
+}
+
+func (m *Manager) drainIdleShards() {
+	if _, ok := m.factory.(ShardDrainer); !ok {
+		return
+	}
+	m.mu.Lock()
+	var shards []string
+	for shard, uses := range m.shardUses {
+		busy, resident := false, false
+		for _, e := range m.entries {
+			if e.spec.ShardKey != shard {
+				continue
+			}
+			resident = true
+			if e.active > 0 || e.state == "creating" || e.state == "initializing" {
+				busy = true
+				break
+			}
+		}
+		if !busy && (!resident || uses >= m.options.MaxSessionsPerShard) {
+			shards = append(shards, shard)
+		}
+	}
+	m.mu.Unlock()
+	for _, shard := range shards {
+		ctx, cancel := context.WithTimeout(m.ctx, m.options.CloseTimeout)
+		if err := m.rotateIdleShard(ctx, shard); err != nil {
+			m.mu.Lock()
+			m.lastDrain = "failed"
+			m.mu.Unlock()
+		}
+		cancel()
+	}
+}
+
+// rotateIdleShard reclaims process-global caches without revoking idle client
+// leases. Dispatch resumes on a new epoch only after all old keepers have closed.
+func (m *Manager) rotateIdleShard(ctx context.Context, shard string) error {
+	m.mu.Lock()
+	if m.draining[shard] || m.closed {
+		m.mu.Unlock()
+		return nil
+	}
+	uses, known := m.shardUses[shard]
+	if !known {
+		m.mu.Unlock()
+		return nil
+	}
+	var entries []*entry
+	for _, e := range m.entries {
+		if e.spec.ShardKey != shard {
+			continue
+		}
+		if e.active > 0 || e.state == "creating" || e.state == "initializing" {
+			m.mu.Unlock()
+			return nil
+		}
+		entries = append(entries, e)
+	}
+	for e := range m.retiring {
+		if e.spec.ShardKey == shard {
+			m.mu.Unlock()
+			return nil
+		}
+	}
+	if len(entries) > 0 && uses < m.options.MaxSessionsPerShard {
+		m.mu.Unlock()
+		return nil
+	}
+	m.draining[shard] = true
+	m.lastDrain = "idle_or_session_budget"
+	for _, e := range entries {
+		e.state = "draining"
+		e.fresh = false
+	}
+	m.mu.Unlock()
+	defer func() { m.mu.Lock(); delete(m.draining, shard); m.mu.Unlock() }()
+	var failures []error
+	for _, e := range entries {
+		select {
+		case e.op <- struct{}{}:
+		case <-ctx.Done():
+			return requestError(ctx, contract.Identity{}, contract.CodeTimeout, ctx.Err())
+		}
+		m.mu.Lock()
+		leases := make([]*Lease, 0, len(e.leases))
+		for lease := range e.leases {
+			leases = append(leases, lease)
+		}
+		session, subscriptions := e.session, e.subscriptions
+		m.mu.Unlock()
+		for _, lease := range leases {
+			if err := lease.closeClient(); err != nil {
+				failures = append(failures, err)
+			}
+		}
+		if subscriptions != nil {
+			subscriptions.Close()
+		}
+		closed := session == nil
+		if session != nil {
+			select {
+			case <-session.Done():
+				closed = true
+			default:
+				if err := session.Close(ctx); err != nil {
+					failures = append(failures, err)
+				}
+				select {
+				case <-session.Done():
+					closed = true
+				default:
+				}
+			}
+		}
+		if !closed {
+			failures = append(failures, requestError(ctx, e.identity, contract.CodeNotReady, nil))
+		}
+		m.mu.Lock()
+		e.subscriptions = nil
+		if closed {
+			e.session = nil
+		}
+		e.state = "recovering"
+		m.mu.Unlock()
+		m.releaseLane(e)
+	}
+	if len(failures) == 0 {
+		if drainer, ok := m.factory.(ShardDrainer); ok {
+			if err := drainer.DrainShard(ctx, shard); err != nil {
+				failures = append(failures, err)
+			}
+		}
+	}
+	if len(failures) != 0 {
+		err := requestError(ctx, contract.Identity{}, contract.CodeBackendFailure, errors.Join(failures...))
+		for _, e := range entries {
+			m.markDegraded(e, err)
+		}
+		return err
+	}
+	m.mu.Lock()
+	delete(m.shardUses, shard)
+	if len(entries) > 0 {
+		m.restarts++
+	}
+	m.mu.Unlock()
+	return nil
+}
+
+// Remove invalidates existing leases after registry removal or path reuse.
+func (m *Manager) Remove(ctx context.Context, key string) error {
+	m.mu.Lock()
+	if e := m.entries[key]; e != nil {
+		m.removeLocked(e, "removed")
+	}
+	var entries []*entry
+	for e := range m.retiring {
+		if e.spec.Key == key {
+			entries = append(entries, e)
+		}
+	}
+	m.mu.Unlock()
+	var failures []error
+	for _, e := range entries {
+		if err := m.closeEntry(ctx, e); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// Drain stops admission, lets dispatched operations finish until the deadline,
+// then retires all keepers and the owned shard. Operations are never replayed.
+func (m *Manager) Drain(ctx context.Context, shard, reason string) error {
+	return m.drain(ctx, shard, reason, false)
+}
+
+func (m *Manager) drain(ctx context.Context, shard, reason string, idleOnly bool) error {
+	m.mu.Lock()
+	if m.draining[shard] {
+		m.mu.Unlock()
+		return requestError(ctx, contract.Identity{}, contract.CodeOverloaded, nil)
+	}
+	var entries, retiring []*entry
+	for _, e := range m.entries {
+		if e.spec.ShardKey == shard {
+			if idleOnly && (len(e.leases) > 0 || e.active > 0 || e.state == "creating" || e.state == "initializing") {
+				m.mu.Unlock()
+				return nil
+			}
+			entries = append(entries, e)
+		}
+	}
+	for e := range m.retiring {
+		if e.spec.ShardKey == shard {
+			retiring = append(retiring, e)
+		}
+	}
+	m.draining[shard] = true
+	for _, e := range entries {
+		e.state = "draining"
+	}
+	m.lastDrain = reason
+	m.mu.Unlock()
+	defer func() { m.mu.Lock(); delete(m.draining, shard); m.mu.Unlock() }()
+	var failures []error
+	for _, e := range entries {
+		select {
+		case e.op <- struct{}{}:
+			if err := m.waitDeliveries(ctx, e); err != nil {
+				failures = append(failures, err)
+			}
+			m.mu.Lock()
+			m.removeLocked(e, "drain")
+			m.mu.Unlock()
+			m.releaseLane(e)
+		case <-ctx.Done():
+			m.mu.Lock()
+			m.removeLocked(e, "drain_deadline")
+			m.mu.Unlock()
+		}
+		if err := m.closeEntry(ctx, e); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	// A previous removal may have timed out while its transport still owned a
+	// delivery pin. Those contexts remain charged and must join this drain too.
+	for _, e := range retiring {
+		if err := m.closeEntry(ctx, e); err != nil {
+			failures = append(failures, err)
+		}
+		if err := m.waitDeliveries(ctx, e); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if len(failures) == 0 {
+		if drainer, ok := m.factory.(ShardDrainer); ok {
+			if err := drainer.DrainShard(ctx, shard); err != nil {
+				failures = append(failures, err)
+			}
+		}
+	}
+	if len(failures) == 0 {
+		m.mu.Lock()
+		delete(m.shardUses, shard)
+		m.mu.Unlock()
+	}
+	return errors.Join(failures...)
+}
+
+func (m *Manager) Close(ctx context.Context) error {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		select {
+		case <-m.joined:
+			return nil
+		case <-ctx.Done():
+			return requestError(ctx, contract.Identity{}, contract.CodeTimeout, ctx.Err())
+		}
+	}
+	m.closed = true
+	m.cancel()
+	var entries []*entry
+	for _, e := range m.entries {
+		m.removeLocked(e, "shutdown")
+	}
+	for e := range m.retiring {
+		entries = append(entries, e)
+	}
+	m.mu.Unlock()
+	var failures []error
+	for _, e := range entries {
+		if err := m.closeEntry(ctx, e); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	m.shutdownOnce.Do(func() { go func() { m.workers.Wait(); close(m.joined) }() })
+	select {
+	case <-m.joined:
+	case <-ctx.Done():
+		failures = append(failures, requestError(ctx, contract.Identity{}, contract.CodeTimeout, ctx.Err()))
+	}
+	return errors.Join(failures...)
+}
+
+func (m *Manager) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	status := Status{Limits: m.options, Pending: m.pending, Active: m.active, Queued: m.pending - m.active, Closing: m.closing, Deliveries: m.deliveries, QueuedBytes: m.queuedBytes, Initializations: len(m.initializing), LastEviction: m.lastEviction, LastDrain: m.lastDrain, Restarts: m.restarts, FreshnessFailures: m.freshnessFailures, WatcherFailures: m.watcherFailures}
+	entries := make([]*entry, 0, len(m.entries)+len(m.retiring))
+	for _, e := range m.entries {
+		entries = append(entries, e)
+	}
+	for e := range m.retiring {
+		entries = append(entries, e)
+	}
+	for _, e := range entries {
+		s := ContextStatus{ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
+		if _, retiring := m.retiring[e]; retiring {
+			s.State = "closing"
+		}
+		if e.subscriptions != nil {
+			s.Registrations, s.PhysicalWatches, _ = e.subscriptions.Status()
+		}
+		if failure, ok := errors.AsType[*contract.Error](e.failure); ok {
+			data := failure.Data()
+			s.Failure = &data
+		}
+		status.Contexts = append(status.Contexts, s)
+	}
+	slices.SortFunc(status.Contexts, func(a, b ContextStatus) int {
+		if byID := strings.Compare(a.ContextID, b.ContextID); byID != 0 {
+			return byID
+		}
+		return cmp.Compare(a.Identity.Generation, b.Identity.Generation)
+	})
+	return status
+}
+
+func (m *Manager) countWatchFailure() { m.mu.Lock(); m.watcherFailures++; m.mu.Unlock() }
+
+func requestError(ctx context.Context, identity contract.Identity, code contract.Code, cause error) error {
+	if err := ctx.Err(); err != nil {
+		cause = err
+	}
+	if errors.Is(cause, context.DeadlineExceeded) {
+		code = contract.CodeTimeout
+	} else if errors.Is(cause, context.Canceled) {
+		code = contract.CodeCancelled
+	}
+	return contract.NewError(code, identity, cause)
+}

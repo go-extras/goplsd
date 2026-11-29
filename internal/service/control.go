@@ -1,0 +1,249 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/workspace"
+)
+
+type ProjectStatus struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name,omitempty"`
+	Root      string   `json:"root,omitempty"`
+	Revision  uint64   `json:"revision"`
+	Available bool     `json:"available"`
+	State     string   `json:"state"`
+	Profiles  []string `json:"profiles,omitempty"`
+}
+type Status struct {
+	SchemaVersion    int              `json:"schemaVersion"`
+	Backend          string           `json:"backend"`
+	BackendProcesses any              `json:"backendProcesses,omitempty"`
+	Projects         []ProjectStatus  `json:"projects"`
+	NextOffset       int              `json:"nextOffset,omitempty"`
+	Manager          manager.Status   `json:"manager"`
+	Removed          []RemovedContext `json:"removed"`
+	Metrics          Metrics          `json:"metrics"`
+}
+type Doctor struct {
+	SchemaVersion int                `json:"schemaVersion"`
+	Healthy       bool               `json:"healthy"`
+	Backend       string             `json:"backend"`
+	Context       *workspace.Context `json:"context,omitempty"`
+	Error         *contract.Failure  `json:"error,omitempty"`
+	Remediation   string             `json:"remediation,omitempty"`
+	Policy        string             `json:"policy"`
+}
+type Detachment struct {
+	Project        *project.Project  `json:"project,omitempty"`
+	Committed      bool              `json:"committed"`
+	Durability     string            `json:"durability"`
+	AffectedLeases int               `json:"affectedLeases"`
+	DetachedLeases int               `json:"detachedLeases"`
+	Action         string            `json:"action"`
+	DrainError     *contract.Failure `json:"drainError,omitempty"`
+}
+
+func (s *Service) Control(ctx context.Context, request Request) Response {
+	response := Response{Version: ProtocolVersion}
+	if request.Version != ProtocolVersion {
+		response.Error = failureData(failure(contract.CodeInvalidConfiguration, nil))
+		return response
+	}
+	result, err := s.control(ctx, request)
+	if err != nil {
+		response.Error = failureData(err)
+		// A published mutation cannot be reported as an ordinary failed CAS.
+		// Keep its new revision and the independent retirement outcome visible.
+		if _, committed := errors.AsType[*project.CommittedError](err); committed {
+			response.Result = result
+		}
+		if outcome, ok := result.(Detachment); ok && outcome.Committed {
+			response.Result = outcome
+		}
+		if conflict, ok := errors.AsType[*project.ConflictError](err); ok {
+			details := conflict.Details()
+			response.Conflict = &details
+		}
+		if selection, ok := errors.AsType[*bridge.SelectionError](err); ok {
+			response.Choices = selection.Available
+		}
+		return response
+	}
+	response.Result = result
+	return response
+}
+
+func (s *Service) control(ctx context.Context, request Request) (any, error) {
+	switch request.Operation {
+	case "project.add":
+		if request.Config == nil {
+			return nil, failure(contract.CodeInvalidConfiguration, nil)
+		}
+		p, err := s.registry.Add(ctx, *request.Config)
+		return p.Redacted(), err
+	case "project.list":
+		projects, err := s.registry.List(ctx)
+		for i := range projects {
+			projects[i] = projects[i].Redacted()
+		}
+		return projects, err
+	case "project.get":
+		p, err := s.registry.Get(ctx, request.ID)
+		return p.Redacted(), err
+	case "project.update":
+		if request.Config == nil {
+			return nil, failure(contract.CodeInvalidConfiguration, nil)
+		}
+		p, err := s.registry.Update(ctx, request.ID, request.Revision, *request.Config)
+		if _, committed := errors.AsType[*project.CommittedError](err); err != nil && !committed {
+			return nil, err
+		}
+		return s.finishMutation(ctx, p, err, "configuration_changed")
+	case "project.remove":
+		p, err := s.registry.Remove(ctx, request.ID, request.Revision)
+		if _, committed := errors.AsType[*project.CommittedError](err); err != nil && !committed {
+			return nil, err
+		}
+		return s.finishMutation(ctx, p, err, "registration_removed")
+	case "project.refresh":
+		p, err := s.registry.Get(ctx, request.ID)
+		if err != nil {
+			return nil, err
+		}
+		checkouts, err := s.resolver.Discover(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		_, err = s.detach(ctx, p.ID, "discovery_refreshed")
+		return checkouts, err
+	case "context.list":
+		return s.Choices(ctx)
+	case "context.close":
+		return map[string]string{"action": "drained"}, s.manager.Remove(ctx, request.ID)
+	case "context.refresh":
+		binding, err := s.Attach(ctx, bridge.Selection{ContextID: request.ID}, "management")
+		if err != nil {
+			return nil, err
+		}
+		lease, ok := binding.(*checkedBinding)
+		if !ok {
+			return nil, failure(contract.CodeUnknownContext, nil)
+		}
+		metadata, refreshErr := lease.lease.Refresh(ctx)
+		return metadata, errors.Join(refreshErr, lease.Release())
+	case "backend.restart":
+		return map[string]string{"action": "drained"}, s.manager.Drain(ctx, request.ID, "operator_restart")
+	case "backend.upgrade":
+		if s.upgrade == nil {
+			return nil, failure(contract.CodeUnsupportedBackend, nil)
+		}
+		return map[string]string{"action": "replaced"}, s.upgrade(ctx, request.Executable, request.Manifest)
+	case "status":
+		return s.status(ctx, request, false)
+	case "support":
+		return s.status(ctx, request, !request.IncludePaths)
+	case "doctor":
+		return s.doctor(ctx, request.Selection), nil
+	default:
+		return nil, failure(contract.CodeInvalidConfiguration, nil)
+	}
+}
+
+func (s *Service) finishMutation(ctx context.Context, p project.Project, commitErr error, reason string) (Detachment, error) {
+	leases, drainErr := s.detach(ctx, p.ID, reason)
+	p = p.Redacted()
+	outcome := Detachment{Project: &p, Committed: true, Durability: "confirmed", AffectedLeases: leases, Action: "drained"}
+	if commitErr != nil {
+		outcome.Durability = "unconfirmed"
+	}
+	if drainErr != nil {
+		outcome.Action = "retiring"
+		outcome.DrainError = failureData(drainErr)
+	} else {
+		outcome.DetachedLeases = leases
+	}
+	return outcome, errors.Join(commitErr, drainErr)
+}
+
+func (s *Service) status(ctx context.Context, request Request, redacted bool) (Status, error) {
+	projects, err := s.registry.List(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	limit := request.Limit
+	if limit == 0 {
+		limit = 100
+	}
+	if request.Offset < 0 || limit < 1 || limit > 1000 || request.Offset > len(projects) {
+		return Status{}, failure(contract.CodeInvalidConfiguration, nil)
+	}
+	result := Status{SchemaVersion: ProtocolVersion, Backend: s.identity(), Manager: s.manager.Status(), Metrics: s.observer.Snapshot(), Projects: []ProjectStatus{}, Removed: []RemovedContext{}}
+	if s.backendStatus != nil {
+		result.BackendProcesses = s.backendStatus()
+	}
+	end := min(request.Offset+limit, len(projects))
+	for _, p := range projects[request.Offset:end] {
+		state := "registered"
+		if !p.Available {
+			state = "unavailable"
+		}
+		entry := ProjectStatus{ID: p.ID, Revision: p.Revision, Available: p.Available, State: state}
+		if !redacted {
+			entry.Name = p.Name
+			entry.Root = p.ResolvedRoot
+			entry.Profiles = profileNames(p)
+		}
+		result.Projects = append(result.Projects, entry)
+	}
+	if end < len(projects) {
+		result.NextOffset = end
+	}
+	s.mu.Lock()
+	result.Removed = slices.Clone(s.removed)
+	s.mu.Unlock()
+	if request.ID != "" {
+		result.Manager.Contexts = slices.DeleteFunc(result.Manager.Contexts, func(c manager.ContextStatus) bool { return c.ContextID != request.ID })
+		result.Removed = slices.DeleteFunc(result.Removed, func(c RemovedContext) bool { return c.ContextID != request.ID })
+		if len(result.Manager.Contexts) == 0 && len(result.Removed) == 0 {
+			s.mu.Lock()
+			_, known := s.contexts[request.ID]
+			s.mu.Unlock()
+			if !known {
+				return Status{}, failure(contract.CodeUnknownContext, nil)
+			}
+			result.Manager.Contexts = append(result.Manager.Contexts, manager.ContextStatus{ContextID: request.ID, State: "registered"})
+		}
+	}
+	return result, nil
+}
+
+func (s *Service) doctor(ctx context.Context, selection bridge.Selection) Doctor {
+	result := Doctor{SchemaVersion: ProtocolVersion, Backend: s.identity(), Policy: "Read-only resolution: GOTOOLCHAIN=local, GOENV=off, GOPROXY=off, GOSUMDB=off; no package installation or backend activation."}
+	if !pathRequested(selection) {
+		result.Error = failureData(failure(contract.CodeInvalidConfiguration, nil))
+		result.Remediation = "Select --root or --context to inspect a workspace."
+		return result
+	}
+	resolved, err := s.resolve(ctx, selection)
+	if err != nil {
+		result.Error = failureData(err)
+		result.Remediation = remediation(err)
+		return result
+	}
+	result.Healthy = true
+	if resolved != nil {
+		inspection := resolved.Inspection()
+		result.Context = &inspection
+	}
+	if resolved == nil {
+		result.Policy += " Inactive: the automatic launch directory is not a Go workspace."
+	}
+	return result
+}

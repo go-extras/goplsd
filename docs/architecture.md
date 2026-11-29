@@ -1,6 +1,6 @@
-# Proposed architecture
+# Architecture
 
-This is the production-service design. The [S02 experiment](feasibility.md) established its stock-backend construction for two static worktrees on Linux. The [S03 adapter](compatibility.md) implements its qualified compatibility boundary; the [shared contract](contracts.md) supplies executable readiness/request policy. Production supervision, registry, bridging, and freshness remain subsequent work. Story IDs refer to the [roadmap](roadmap.md) and [umbrella #1](https://github.com/go-extras/goplsd/issues/1).
+The M1 headless service implements the broker/keeper construction below; editor forwarding remains M2. The [S02 experiment](feasibility.md) established its stock-backend construction, and the [S03 adapter](compatibility.md) preserves that qualification path. The [runtime guide](runtime.md), [private-backend patch ledger](backend-patch.md) and [acceptance map](m1-acceptance.md) describe the implemented boundaries and required native tests. Story IDs refer to the [roadmap](roadmap.md).
 
 ## Process and session model
 
@@ -19,7 +19,7 @@ flowchart TD
 
 For each loaded headless context, the broker maintains an initialized LSP connection: a **keeper**. Stock gopls creates a separate session for each connection. Its attached MCP handler serves native tools through `/sessions/<id>`, using that session's server and analysis state. The broker bridges each agent's MCP connection to the selected endpoint. It does not replace native tools with a newly implemented semantic API. Policy may reject unsupported or out-of-scope requests before dispatch. Admitted calls preserve native schemas and semantics; the bridge must not silently rewrite or partially filter their output.
 
-This construction follows the inspected [serve](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/cmd/serve.go), [LSP](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/lsprpc/lsprpc.go), and [MCP](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/mcp/mcp.go) code. The [S02 experiment](feasibility.md) demonstrates two same-module-path worktrees, native semantic queries, MCP reconnection, and keeper retirement on one stock backend on Linux. The [shared contract](contracts.md) defines readiness and failure policy; production supervision and routing remain separate implementation work.
+This construction follows the inspected [serve](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/cmd/serve.go), [LSP](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/lsprpc/lsprpc.go), and [MCP](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/mcp/mcp.go) code. The [S02 experiment](feasibility.md) preserves stock feasibility evidence. The M1 private-runtime matrix adds production supervision, routing, disk freshness and endpoint access checks.
 
 ## Context identity and routing
 
@@ -33,7 +33,7 @@ An ordinary MCP connection binds to one context. Fileless operations, including 
 
 The keeper obtains its session ID on its own LSP connection using the version-tested gopls handshake/session extension. A handle includes a backend epoch because numeric session IDs can be reused after restart. A separate inspection connection cannot provide the keeper's identity.
 
-The MCP listener address is distinct from the debug address. The inspected backend logs an ephemeral MCP address but does not include it in the handshake response. The [S03 adapter](compatibility.md) implements a bounded version-tested parser, executable identity checks, epoch-scoped handles, and native MCP initialization checks. No arbitrary HTTP response proves that an endpoint belongs to the expected backend. The process owner supplies owned-log provenance; effective local endpoint authorization remains S05.
+The stock MCP listener address is distinct from its debug address. The [S03 adapter](compatibility.md) preserves bounded version-tested stock discovery. Managed service mode instead requires a versioned authenticated-readiness record, disables debug, and verifies the owned process, executable, epoch and native initialization before admission. Arbitrary HTTP responses never establish endpoint ownership.
 
 Each context captures its effective toolchain, environment, build flags, platform, cgo settings, and workspace configuration. Direct LSP clients must supply this deliberately; they cannot assume the daemon's startup environment matches every caller. Configuration changes invalidate or replace incompatible contexts. [S10](https://github.com/go-extras/goplsd/issues/11) decides when backend sharding is necessary.
 
@@ -55,6 +55,6 @@ Contexts load lazily, deduplicate concurrent creation, and hold leases for clien
 
 The service runs under the current user's identity. Broker IPC requires private runtime paths and platform-appropriate ownership controls. The raw backend endpoints are part of the same boundary.
 
-The inspected attached MCP server listens on TCP. An outer protected Unix socket does **not** stop direct access to that TCP listener. [S05](https://github.com/go-extras/goplsd/issues/6) must provide effective endpoint protection, potentially through a small supported upstream change, before a release claims private per-user access. This is a specific integration requirement, not a remote multi-tenant design.
+The private variant authenticates every native MCP TCP route with a random per-epoch bearer read from an owner-only file. Broker and LSP sockets have owner permissions/ACLs and peer checks; debug is disabled. The stock experiment deliberately remains a separate qualification path. See [S05](https://github.com/go-extras/goplsd/issues/6) and the patch ledger for the complete access boundary and tests.
 
 Failures invalidate the affected backend epoch and handles. Recovery rebuilds eligible disk contexts; pending requests receive explicit outcomes rather than silently executing against another session. A backend failure can affect all contexts in its shard. [S20](https://github.com/go-extras/goplsd/issues/21) and [S26](https://github.com/go-extras/goplsd/issues/27) cover recovery and fault injection.

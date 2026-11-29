@@ -1,0 +1,360 @@
+// Package watch implements bounded, client-owned polling subscriptions. It
+// intentionally does not depend on server-side fsnotify or repository ignores.
+package watch
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"io/fs"
+	"maps"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/safefs"
+)
+
+type Options struct {
+	Roots              []string
+	IdentityRoots      []string
+	Files              []string
+	ExcludedRoots      []string
+	Filters            []string
+	FilterRoot         string
+	MaxFiles           int
+	MaxBytes           int64
+	MaxRegistrations   int
+	bindings           map[string]rootBinding
+	configurationBases map[string]string
+	excludedPhysical   []string
+}
+
+type rootBinding struct {
+	physical string
+	info     fs.FileInfo
+}
+
+// Pin binds an inventory to the current physical root incarnations. A later
+// root replacement or symlink retarget is an unavailable context, not a new
+// implicitly authorized read scope. Existing logical aliases remain usable.
+func Pin(options Options) (Options, error) {
+	if err := validateOptions(options); err != nil {
+		return Options{}, err
+	}
+	options = cloneOptions(options)
+	if options.bindings != nil {
+		return options, nil
+	}
+	options.bindings = make(map[string]rootBinding, len(options.Roots))
+	options.configurationBases = make(map[string]string, len(options.Files))
+	bind := func(root string) error {
+		physical, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return failure(contract.CodeUnavailableRoot, err)
+		}
+		info, err := rootInfo(physical)
+		if err != nil || !info.IsDir() || !os.SameFile(info, info) {
+			return failure(contract.CodeUnavailableRoot, err)
+		}
+		options.bindings[filepath.Clean(root)] = rootBinding{physical: physical, info: info}
+		return nil
+	}
+	for _, root := range options.Roots {
+		if err := bind(root); err != nil {
+			return Options{}, err
+		}
+	}
+	for _, root := range options.IdentityRoots {
+		if err := bind(root); err != nil {
+			return Options{}, err
+		}
+	}
+	for _, file := range options.Files {
+		base := ""
+		for _, root := range options.Roots {
+			if Within(root, file) && len(root) > len(base) {
+				base = root
+			}
+		}
+		if base == "" {
+			base = filepath.Dir(file)
+			for {
+				_, err := rootInfo(base)
+				if err == nil {
+					break
+				}
+				parent := filepath.Dir(base)
+				if !errors.Is(err, os.ErrNotExist) || parent == base {
+					return Options{}, failure(contract.CodeUnavailableRoot, err)
+				}
+				base = parent
+			}
+			if err := bind(base); err != nil {
+				return Options{}, err
+			}
+		}
+		options.configurationBases[filepath.Clean(file)] = filepath.Clean(base)
+	}
+	for _, excluded := range options.ExcludedRoots {
+		physical, err := physicalExclusion(excluded)
+		if err != nil {
+			return Options{}, failure(contract.CodeUnavailableRoot, err)
+		}
+		options.excludedPhysical = append(options.excludedPhysical, physical)
+	}
+	return options, nil
+}
+
+// Exclusions need both their original spelling and a pinned physical spelling:
+// traversal and symlink authorities use physical paths, while selected paths
+// retain logical aliases. Preserve absent exclusions by resolving their nearest
+// existing ancestor; later creation must not silently grant that scope.
+func physicalExclusion(path string) (string, error) {
+	ancestor := filepath.Clean(path)
+	var suffix []string
+	for {
+		physical, err := filepath.EvalSymlinks(ancestor)
+		if err == nil {
+			for _, component := range slices.Backward(suffix) {
+				physical = filepath.Join(physical, component)
+			}
+			return physical, nil
+		}
+		parent := filepath.Dir(ancestor)
+		if !errors.Is(err, os.ErrNotExist) || parent == ancestor {
+			return "", err
+		}
+		suffix = append(suffix, filepath.Base(ancestor))
+		ancestor = parent
+	}
+}
+
+// File.Stat materializes identity while the shared handle is open. On Windows,
+// os.Stat defers identity lookup to SameFile, which opens a share-denying handle
+// and may fail simply because another process is using this directory as cwd.
+func rootInfo(path string) (fs.FileInfo, error) {
+	directory, err := safefs.OpenRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	info, statErr := directory.Stat(".")
+	return info, errors.Join(statErr, directory.Close())
+}
+
+type Fingerprint struct {
+	Digest            [sha256.Size]byte
+	Size              int64
+	Mode              fs.FileMode
+	Modified          time.Time
+	DirectoryIdentity string
+}
+
+type Snapshot struct {
+	Entries  map[string]Fingerprint
+	Revision string
+	Bytes    int64
+	Roots    map[string]RootIdentity
+}
+
+// RootIdentity is an in-memory observation used by proposal validation. It is
+// neither persisted nor exposed in protocol metadata.
+type RootIdentity struct {
+	Physical string
+	Info     fs.FileInfo
+}
+
+type Event struct {
+	URI  string `json:"uri"`
+	Type int    `json:"type"`
+}
+
+const (
+	Created = 1
+	Changed = 2
+	Deleted = 3
+)
+
+func PathURI(path string) string {
+	path = filepath.ToSlash(path)
+	if runtime.GOOS == "windows" && !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
+}
+
+func URIPath(value string) (string, error) {
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "file" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || (u.Host != "" && u.Host != "localhost") {
+		return "", failure(contract.CodeInvalidConfiguration, err)
+	}
+	path := filepath.FromSlash(u.Path)
+	if runtime.GOOS == "windows" && len(path) > 2 && path[0] == '\\' && path[2] == ':' {
+		path = path[1:]
+	}
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+		return "", failure(contract.CodeInvalidConfiguration, nil)
+	}
+	return filepath.Clean(path), nil
+}
+
+// Within compares path components, never string prefixes. Inputs must already
+// be canonical when it is used for an access decision.
+func Within(root, path string) bool {
+	if runtime.GOOS == "windows" {
+		root, path = strings.ToLower(root), strings.ToLower(path)
+	}
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func cloneOptions(o Options) Options {
+	o.Roots = slices.Clone(o.Roots)
+	o.IdentityRoots = slices.Clone(o.IdentityRoots)
+	o.Files = slices.Clone(o.Files)
+	o.ExcludedRoots = slices.Clone(o.ExcludedRoots)
+	o.excludedPhysical = slices.Clone(o.excludedPhysical)
+	o.Filters = slices.Clone(o.Filters)
+	o.bindings = maps.Clone(o.bindings)
+	o.configurationBases = maps.Clone(o.configurationBases)
+	return o
+}
+
+func validateOptions(o Options) error {
+	if len(o.Roots) == 0 || o.MaxFiles <= 0 || o.MaxBytes <= 0 || o.MaxRegistrations <= 0 {
+		return failure(contract.CodeInvalidConfiguration, nil)
+	}
+	paths := append(append(slices.Clone(o.Roots), o.Files...), o.ExcludedRoots...)
+	paths = append(paths, o.IdentityRoots...)
+	if o.FilterRoot != "" {
+		paths = append(paths, o.FilterRoot)
+	}
+	for _, p := range paths {
+		if !filepath.IsAbs(p) || strings.ContainsRune(p, 0) {
+			return failure(contract.CodeInvalidConfiguration, nil)
+		}
+	}
+	return nil
+}
+
+func excludedRoot(o Options, path string) bool {
+	for _, root := range o.ExcludedRoots {
+		if Within(root, path) {
+			return true
+		}
+	}
+	for _, root := range o.excludedPhysical {
+		if Within(root, path) {
+			return true
+		}
+	}
+	return false
+}
+
+type directoryFilter struct {
+	include    bool
+	pattern    string
+	expression *regexp.Regexp
+}
+
+func parseFilters(values []string) ([]directoryFilter, error) {
+	filters := make([]directoryFilter, 0, len(values))
+	for _, value := range values {
+		if len(value) == 0 || (value[0] != '+' && value[0] != '-') {
+			return nil, failure(contract.CodeInvalidConfiguration, nil)
+		}
+		pattern := strings.TrimSuffix(filepath.ToSlash(value[1:]), "/")
+		if pattern == "" {
+			pattern = "**"
+		}
+		expression, err := compileGlob(pattern)
+		if err != nil {
+			return nil, failure(contract.CodeInvalidConfiguration, err)
+		}
+		filters = append(filters, directoryFilter{include: value[0] == '+', pattern: pattern, expression: expression})
+	}
+	return filters, nil
+}
+
+// Exclusions prune subtrees unless a later inclusion may select a descendant.
+// Matching ancestors implements gopls' ordered directory-prefix semantics.
+func filterPath(roots []string, filters []directoryFilter, path string) (include, descend bool) {
+	include = true
+	for _, root := range roots {
+		if !Within(root, path) {
+			continue
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			continue
+		}
+		relative = filepath.ToSlash(relative)
+		last := -1
+		for i, filter := range filters {
+			for candidate := relative; ; {
+				if filter.expression.MatchString(candidate) {
+					include, last = filter.include, i
+					break
+				}
+				index := strings.LastIndexByte(candidate, '/')
+				if index < 0 {
+					break
+				}
+				candidate = candidate[:index]
+			}
+		}
+		if include {
+			return true, true
+		}
+		for _, filter := range filters[last+1:] {
+			if !filter.include {
+				continue
+			}
+			prefix := filter.pattern
+			if index := strings.IndexAny(prefix, "*?[{"); index >= 0 {
+				prefix = prefix[:index]
+			}
+			prefix = strings.TrimSuffix(prefix, "/")
+			if prefix == "" || relative == "." || prefix == relative || strings.HasPrefix(prefix, relative+"/") || strings.HasPrefix(relative, prefix+"/") {
+				descend = true
+			}
+		}
+		return include, descend
+	}
+	return include, include
+}
+
+func Diff(before, after Snapshot) []Event {
+	events := make([]Event, 0)
+	for path, now := range after.Entries {
+		old, exists := before.Entries[path]
+		if !exists {
+			events = append(events, Event{URI: PathURI(path), Type: Created})
+		} else if old != now {
+			events = append(events, Event{URI: PathURI(path), Type: Changed})
+		}
+	}
+	for path := range before.Entries {
+		if _, exists := after.Entries[path]; !exists {
+			events = append(events, Event{URI: PathURI(path), Type: Deleted})
+		}
+	}
+	slices.SortFunc(events, func(a, b Event) int { return strings.Compare(a.URI, b.URI) })
+	return events
+}
+
+func failure(code contract.Code, cause error) error {
+	return contract.NewError(code, contract.Identity{}, cause)
+}
+func contextCode(err error) contract.Code {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return contract.CodeTimeout
+	}
+	return contract.CodeCancelled
+}

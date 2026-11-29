@@ -3,9 +3,10 @@
 [S03](https://github.com/go-extras/goplsd/issues/4) implements the narrow stock
 adapter in [internal/backend](../internal/backend). It checks executable
 identity, discovers independently logged listeners, initializes the actual
-keeper connection, and verifies native MCP initialization. Process supervision,
-private IPC, a complete keeper client, and the agent-facing bridge have separate
-stories. The CLI still does not start a production daemon.
+keeper connection, and verifies native MCP initialization. The M1 service uses
+a separately qualified [private variant](backend-patch.md); this document keeps
+stock behavior distinct from the additional authentication, ownership and cache
+guarantees. The [runtime guide](runtime.md) describes the production launch path.
 
 ## Qualified matrix and upgrade policy
 

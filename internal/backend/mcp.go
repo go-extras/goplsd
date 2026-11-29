@@ -251,6 +251,10 @@ func (t *mcpHTTPTransport) RoundTrip(request *http.Request) (*http.Response, err
 		defer stop()
 		request = request.Clone(ctx)
 	}
+	if t.adapter.credential != "" {
+		request = request.Clone(request.Context())
+		request.Header.Set("Authorization", "Bearer "+t.adapter.credential)
+	}
 	response, err := t.base.RoundTrip(request)
 	if err != nil {
 		return nil, err

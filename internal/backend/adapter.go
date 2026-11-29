@@ -71,10 +71,18 @@ type Adapter struct {
 	retired      bool
 	sessions     map[string]*sessionState
 	usedSessions map[string]struct{}
+	credential   string
 }
 
 // New creates an adapter for an inspected executable, before process launch.
 func New(epoch uint64, executable *Executable) (*Adapter, error) {
+	if executable != nil && executable.private {
+		return nil, adapterError(context.Background(), "configuration", contract.Identity{}, contract.CodeInvalidConfiguration, nil)
+	}
+	return newAdapter(epoch, executable)
+}
+
+func newAdapter(epoch uint64, executable *Executable) (*Adapter, error) {
 	if epoch == 0 || executable == nil {
 		return nil, adapterError(context.Background(), "configuration", contract.Identity{}, contract.CodeInvalidConfiguration, nil)
 	}

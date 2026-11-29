@@ -1,11 +1,11 @@
 # Delivery roadmap
 
-The live [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1) tracks all 34 stories. Individual issues are the source of truth for acceptance criteria, current progress, and implementation evidence. M0 now has the CLI/tooling foundation, the [executed S02 experiment](feasibility.md), and [S33's tested contracts](contracts.md). The [development guide](development.md) records the exact implemented scope; the production service remains M1 work. Story identifiers remain stable even though GitHub issue numbers are different.
+The live [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1) tracks all 34 stories. Individual issues are the source of truth for acceptance criteria, current progress, and implementation evidence. M0 has the CLI/tooling foundation, the [executed S02 experiment](feasibility.md), and [S33's tested contracts](contracts.md). The [development guide](development.md) records the implemented scope; M1's runtime and qualification gates are described below. Story identifiers remain stable even though GitHub issue numbers are different.
 
-M1 now includes [S03's qualified backend adapter](compatibility.md). The next
-story in the delivery sequence is [S04 / #5](https://github.com/go-extras/goplsd/issues/5),
-which supplies process supervision and singleton startup. A compatibility
-adapter alone does not provide a running service.
+M1 builds on [S03's qualified backend adapter](compatibility.md) with the
+[headless runtime](runtime.md). The [acceptance map](m1-acceptance.md) records all
+nineteen stories, production packages and required validation gates. Issue closure
+and milestone completion follow the consolidated M1 PR and its CI/review results.
 
 ## Milestones
 
@@ -67,6 +67,11 @@ The prerequisite column defines the implementation dependency graph. Other story
 | [S25 · #26](https://github.com/go-extras/goplsd/issues/26) | P1 | Define upstream compatibility policy and validate targeted lifecycle patches | [S02 · #3](https://github.com/go-extras/goplsd/issues/3), [S03 · #4](https://github.com/go-extras/goplsd/issues/4), [S06 · #7](https://github.com/go-extras/goplsd/issues/7) |
 
 ## M2 — Portable v1 release
+
+M1 S16/#17 establishes saved-file freshness. Its overlay-specific criterion is
+tracked explicitly in S14/#15 and the required gate for disk refresh with two editors in
+S26/#27, as recorded by the dated scope decision in #17. Both remain pending
+M2 obligations; completing M1 does not qualify unsaved editor state.
 
 | Story | Priority | Scope | Prerequisites |
 | --- | --- | --- | --- |

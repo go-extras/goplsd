@@ -37,10 +37,10 @@ case "${1:-}" in
     status=0
     "$binary" serve >"$smoke_dir/stdout.txt" 2>"$smoke_dir/stderr.txt" || status=$?
     if [[ "$status" != 2 || -s "$smoke_dir/stdout.txt" ]]; then
-      printf 'serve must return exit 2 with no stdout until implemented; got exit %s\n' "$status" >&2
+      printf 'serve without an explicit backend must return exit 2 with no stdout; got exit %s\n' "$status" >&2
       exit 1
     fi
-    grep -qi 'not implemented' "$smoke_dir/stderr.txt"
+    grep -qi 'requires --backend' "$smoke_dir/stderr.txt"
     printf 'CLI smoke passed (%s).\n' "$("$go_command" env GOOS GOARCH | tr '\n' ' ')"
     ;;
   *)

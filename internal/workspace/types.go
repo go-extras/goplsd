@@ -1,0 +1,113 @@
+// Package workspace resolves physical checkouts and their explicit Go builds.
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+)
+
+// Runner executes a bounded, read-only tool command with explicit cwd and env.
+type Runner func(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error)
+
+// Checkout keeps repository grouping separate from one physical incarnation.
+type Checkout struct {
+	ID                string `json:"id"`
+	RepositoryID      string `json:"repositoryId,omitempty"`
+	Root              string `json:"root"`
+	OriginalRoot      string `json:"originalRoot"`
+	GitDirectory      string `json:"gitDirectory,omitempty"`
+	Generation        uint64 `json:"generation"`
+	HEAD              string `json:"head,omitempty"`
+	Branch            string `json:"branch,omitempty"`
+	Bare              bool   `json:"bare,omitempty"`
+	Detached          bool   `json:"detached,omitempty"`
+	Locked            bool   `json:"locked,omitempty"`
+	LockReason        string `json:"lockReason,omitempty"`
+	Prunable          bool   `json:"prunable,omitempty"`
+	PruneReason       string `json:"pruneReason,omitempty"`
+	Available         bool   `json:"available"`
+	UnavailableReason string `json:"unavailableReason,omitempty"`
+}
+
+// Module identifies a source module and its selected directory.
+type Module struct {
+	Path      string `json:"path"`
+	Directory string `json:"directory"`
+	GoMod     string `json:"goMod"`
+	External  bool   `json:"external"`
+}
+
+// ResolvedProfile separates inspectable effective values from private inputs.
+type ResolvedProfile struct {
+	Name              string                     `json:"name"`
+	Fingerprint       string                     `json:"fingerprint"`
+	ShardKey          string                     `json:"shardKey"`
+	ShardReason       string                     `json:"shardReason"`
+	GoPath            string                     `json:"goPath"`
+	GoVersion         string                     `json:"goVersion"`
+	GOOS              string                     `json:"goos"`
+	GOARCH            string                     `json:"goarch"`
+	CGO               string                     `json:"cgo"`
+	GOWORK            string                     `json:"gowork"`
+	Downloads         string                     `json:"downloads"`
+	ModuleMode        string                     `json:"moduleMode"`
+	BuildFlags        []string                   `json:"buildFlags,omitempty"`
+	Settings          map[string]json.RawMessage `json:"settings,omitempty"`
+	Environment       []string                   `json:"-"`
+	GoDigest          string                     `json:"goDigest"`
+	Configured        map[string]string          `json:"configured"`
+	EnvironmentKeys   []string                   `json:"environmentKeys"`
+	LaunchEnvironment []string                   `json:"-"`
+}
+
+// Context describes a build, not a loaded session. Ordinary source edits do
+// not alter ID; configuration and physical checkout replacement do.
+type Context struct {
+	ID                 string          `json:"id"`
+	ProjectID          string          `json:"projectId"`
+	ProjectRevision    uint64          `json:"projectRevision"`
+	Checkout           Checkout        `json:"checkout"`
+	Root               string          `json:"root"`
+	WorkspaceFile      string          `json:"workspaceFile,omitempty"`
+	WorkspaceMode      string          `json:"workspaceMode"`
+	Modules            []Module        `json:"modules"`
+	SourceRoots        []string        `json:"sourceRoots"`
+	ExternalRoots      []string        `json:"externalRoots,omitempty"`
+	EditRoots          []string        `json:"editRoots"`
+	ExcludedRoots      []string        `json:"excludedRoots,omitempty"`
+	ConfigurationFiles []string        `json:"configurationFiles"`
+	Revision           string          `json:"revision"`
+	Profile            ResolvedProfile `json:"profile"`
+}
+
+// Inspection returns a detached status view with arbitrary build inputs
+// redacted. The operational profile remains private to the resolver and keeper.
+func (p ResolvedProfile) Inspection() ResolvedProfile {
+	p.Environment, p.LaunchEnvironment = nil, nil
+	p.EnvironmentKeys = slices.Clone(p.EnvironmentKeys)
+	p.Configured = maps.Clone(p.Configured)
+	p.BuildFlags = make([]string, len(p.BuildFlags))
+	for i := range p.BuildFlags {
+		p.BuildFlags[i] = "<redacted>"
+	}
+	settings := make(map[string]json.RawMessage, len(p.Settings))
+	for key := range p.Settings {
+		settings[key] = json.RawMessage(`"<redacted>"`)
+	}
+	p.Settings = settings
+	return p
+}
+
+// Inspection returns a context suitable for management and doctor output.
+func (c Context) Inspection() Context {
+	c.Profile = c.Profile.Inspection()
+	c.Modules = slices.Clone(c.Modules)
+	c.SourceRoots = slices.Clone(c.SourceRoots)
+	c.ExternalRoots = slices.Clone(c.ExternalRoots)
+	c.EditRoots = slices.Clone(c.EditRoots)
+	c.ExcludedRoots = slices.Clone(c.ExcludedRoots)
+	c.ConfigurationFiles = slices.Clone(c.ConfigurationFiles)
+	return c
+}
