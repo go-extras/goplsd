@@ -178,6 +178,7 @@ bash scripts/run_shared_index.sh ptah /tmp/shared-index-ptah \
 python3 scripts/shared_index_report.py /tmp/shared-index-ptah/observations.json \
   --controls /tmp/shared-index-small/controls.json \
   --oracle /tmp/shared-index-ptah/oracle.json \
+  --prepared /tmp/shared-index-ptah/input \
   --summary /tmp/shared-index-ptah/summary.json \
   --chart /tmp/shared-index-ptah/gates.svg
 ```
@@ -202,6 +203,14 @@ The report checks the raw oracle's SHA-256 and replays the expected digest
 sequence for each initial, warm, background, and eleventh-worktree answer.
 It reports whole-product CPU through the end of the incremental boundary,
 the separate initial and incremental phases, and steady PSS sample ranges.
+The cold first-checkout summary adds worker startup, checkout admission, and
+the first verified query pair. This sum of recorded phases excludes gaps
+between the timers. The ten-checkout startup includes the fixed schedule.
+With `--prepared`, the report validates the prepared worktrees and records
+the exact UTF-8 byte offsets, UTF-16 LSP positions, and query parameters as
+checkout-relative data. The first ten use the identical inputs. The
+[materialized coordinates](../research/shared-index/evidence/query-coordinates.json)
+include both primary probes and the frequent-reference layout probe.
 The report accepts the published gzip-compressed inputs directly.
 
 For layout comparisons, run `scripts/scale_shared_index.py` with the same

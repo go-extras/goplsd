@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 
 import scale
+import shared_index_oracle as oracle
 
 
 def read_bytes(path):
@@ -13,6 +14,22 @@ def read_bytes(path):
 
 def read_json(path):
     return json.loads(read_bytes(path))
+
+
+def query_coordinates(prepared, fixture):
+    if oracle.verify_prepared(prepared, fixture["corpus"]) != fixture:
+        raise ValueError("prepared query paths do not match the measured fixture")
+    workload = oracle.query_fixture(fixture["corpus"], layout_study=True)
+    scopes = {}
+    for scenario in workload["variants"]:
+        requests = []
+        for query in workload["queries"]:
+            start, position = oracle.query_point(prepared / scenario, query)
+            requests.append({"file": query["file"], "utf8ByteOffset": start, "lspUTF16Position": position,
+                             "operations": query["operations"], "includeDeclaration": query["includeDeclaration"]})
+        scopes[scenario] = requests
+    return {"revision": fixture["revision"], "manifestSHA256": fixture["manifestSHA256"],
+            "layoutProbeSHA256": scale.digest(oracle.LAYOUT_PROBE), "scenarios": scopes}
 
 
 def verify(raw, oracle_path, comparison, probe_count):

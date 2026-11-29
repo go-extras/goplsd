@@ -1,7 +1,8 @@
 # Shared semantic index results
 
-**Status** — the synthetic qualification and first Ptah comparison passed.
-The full paired timings and decision remain open in [#49](https://github.com/go-extras/goplsd/issues/49).
+**Status** — the synthetic qualification and first corrected Ptah repetition
+are complete. Four paired repetitions, the layout study, and the decision
+remain open in [#49](https://github.com/go-extras/goplsd/issues/49).
 
 The candidate builds immutable Go package artifacts. A worktree binds to a
 common package map and stores its own replacements and removals. The Go
@@ -44,6 +45,46 @@ writer for every representation. The file includes type export bytes. The
 small qualification uses one repetition without the large-suite pacing.
 Natural memory, wall time, and CPU are retained as raw observations. The
 Ptah suite determines the performance gates and layout choice.
+
+## First corrected Ptah repetition
+
+The first of five matched repetitions completed all twelve cells across the
+three primary modes. The oracle verified 1,338 definition/reference pairs,
+including the ten-worktree controls. A separate run verified 112 more pairs
+with one direct gopls process per worktree. All five steady samples observed
+ten gopls processes before the eleventh attach and eleven afterward.
+
+![Physical memory, incremental CPU, and first verified answer across four modes in one trial.](scale-figures/shared-index-identical-corrected.svg)
+
+| Mode | First checkout and answer | PSS with ten | CPU to add an identical checkout | First verified answer on the added checkout |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls processes | 5.32 s | 22.80 GiB | 28.72 s | 4.03 s |
+| Shared gopls | 5.78 s | 10.89 GiB | 30.65 s | 3.96 s |
+| Prototype, reuse off | 14.01 s | 4.42 GiB | 15.66 s | 13.30 s |
+| Prototype, reuse on | 13.75 s | 0.64 GiB | 2.17 s | 1.45 s |
+
+The off/on pair uses the same binary, Go frontend, and saved-file query
+scope. Reuse cut its ten-checkout PSS by 85.6% and incremental CPU by 86.1%.
+The identical attach skipped 9,222 parses and 2,044 type checks. The selected
+function-body and exported-API edits each checked eight packages with reuse
+and 2,044 with reuse off. Both native modes run normal gopls diagnostics.
+
+The prototype's first cold checkout took longer than both native modes.
+For the identical attach with reuse, `go list` took 1.21 seconds and the prototype
+read 125 MB of verified inputs. Metadata, reads, and key construction remain
+part of the reported admission cost. The independent-process mode reached
+25.06 GiB PSS with eleven active checkouts and had zero OOM kills.
+
+The primary binaries and harness for this repetition are reproducible from
+`acb3297e28a0ef49ab95c0cb96d7a14192264516` using the [pinned protocol](shared-index-experiment.md#reproduce-the-experiment).
+The report uses the first definition/reference pair's return time and
+rejects CPU samples that overlap a process reap. The absolute comparison
+above describes one repetition. The decision gates require all five.
+
+[Raw primary observations](../research/shared-index/evidence/ptah/observations.json.gz) ·
+[raw independent-process observations](../research/shared-index/evidence/ptah/independent.json.gz) ·
+[normalized oracle spans](../research/shared-index/evidence/ptah-pilot/oracle.json.gz) ·
+[exact query coordinates](../research/shared-index/evidence/query-coordinates.json)
 
 ## Ptah identical-worktree pilot
 

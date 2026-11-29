@@ -40,8 +40,12 @@ def observations(row, comparison):
 
 
 def resources(row):
+    first = row["initial"][0]
+    cold_ready = (row.get("workerStartupMs") or 0) + first["elapsedMs"]
     return {
         "workerStartupMs": row.get("workerStartupMs"),
+        "firstCheckoutReadyMs": cold_ready,
+        "firstCheckoutReadyAndQueryMs": cold_ready + first["firstQueries"][0]["ms"],
         "cohortStartupMs": row["initialWallMs"],
         "initialCPUSeconds": row["initialCPUSeconds"],
         "cpuThroughBoundarySeconds": row["boundary"].get("cpuAfterSeconds"),
@@ -217,7 +221,10 @@ def chart(summary):
 
 def independent_results(raw, extra, protocol):
     comparison = protocol["comparison"]
-    for key in ("fixture", "tools", "manifestSHA256", "oracleSHA256", "platform", "cgroup"):
+    keys = ("fixture", "tools", "manifestSHA256", "oracleSHA256", "platform", "cgroup")
+    if raw.get("measurementMethod") == MEASUREMENT_METHOD:
+        keys += ("harnessSHA256", "oracleDriverSHA256", "supportScriptsSHA256", "measureWire")
+    for key in keys:
         if raw[key] != extra[key]:
             raise ValueError(f"independent comparison differs in {key}")
     if extra["smoke"] or extra.get("measurementMethod") != raw.get("measurementMethod"):
@@ -348,6 +355,7 @@ def main():
     parser.add_argument("--pilot", action="store_true", help="chart the first exact identical-worktree comparison")
     parser.add_argument("--independent", type=Path, help="additional direct gopls process observations")
     parser.add_argument("--oracle", type=Path, help="matching normalized oracle payloads for the paired run")
+    parser.add_argument("--prepared", type=Path, help="prepared Ptah inputs for materializing exact query coordinates")
     parser.add_argument("--layout", type=Path, nargs=3, help="plain, dense and postings observations")
     parser.add_argument("--layout-oracle", type=Path, help="matching oracle with the frequent-reference probe")
     args = parser.parse_args()
@@ -363,6 +371,8 @@ def main():
     if args.oracle:
         probe_count = len(protocol["corpora"]["ptah"]["queries"])
         result["oracleVerifiedPairs"] = evidence.verify(raw, args.oracle, protocol["comparison"], probe_count)
+    if args.prepared:
+        result["queryCoordinates"] = evidence.query_coordinates(args.prepared.resolve(), raw["fixture"])
     extra = None
     if args.independent:
         independent_raw = evidence.read_json(args.independent)
