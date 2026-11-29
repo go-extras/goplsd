@@ -200,7 +200,11 @@ per `--layout plain`, `--layout dense`, or `--layout postings`. For the layout
 comparison, pass `--layout-study` to both the oracle and measurements to add
 the [fixed frequent-reference probe](../research/shared-index/layout-probe.json).
 Pass `--wire` to serialize each layout into a temporary JSON-lines file after
-the timing gates and measure the file size and encoding allocation. Dense layouts
+the timing gates and measure the file size and encoding allocation. The layout
+driver records separate definition and references RPC latency, with the returned
+reference count. It samples product PSS at 50 ms during warm lookups and
+serialization. This peak can miss shorter transients and includes the live
+index together with RPC and decoder allocations. Dense layouts
 use package-local numeric symbol and file identifiers. The postings layout
 encodes sorted reference positions and decodes lists on demand. The
 kernel measurements include temporary construction allocations, and both

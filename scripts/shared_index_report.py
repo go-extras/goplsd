@@ -142,10 +142,21 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
                 and attach["cacheMisses"] <= limits["allowedIdenticalExtraPayloads"]
                 and stats["deltaEntries"] == 0)
     passes = [test["pass"] for scenario in gates.values() for test in scenario.values()]
+    metadata = [
+        {"scenario": row["scenario"], "run": row["repeat"], "estimateBytes": stats["maxCheckoutMetadataEstimateBytes"],
+         "sharedBaseEstimateBytes": stats["sharedBaseMetadataEstimateBytes"]}
+        for row in raw["observations"] if row["arm"] == "prototype-reuse-on" and row["complete"]
+        for stats in [row["candidateStats"]] if "maxCheckoutMetadataEstimateBytes" in stats
+    ]
+    fixed_metadata_allowance = protocol["resources"]["snapshotFixedBytesPerWorktree"]
+    metadata_pass = len(metadata) == len(scenario_names) * comparison["repetitions"] and all(
+        row["estimateBytes"] <= fixed_metadata_allowance for row in metadata
+    )
     status = "INCOMPLETE"
-    if qualified_method and complete and controls_pass and len(no_duplicate) == comparison["repetitions"] and None not in passes:
+    if qualified_method and complete and controls_pass and metadata_pass and len(no_duplicate) == comparison["repetitions"] and None not in passes:
         status = "MEETS GATES" if all(passes) and all(no_duplicate) else "MISSES GATES"
     return {"status": status, "complete": complete, "controlsPass": controls_pass, "identicalReuse": no_duplicate,
+            "snapshotMetadata": metadata, "snapshotMetadataWithinFixedAllowance": metadata_pass,
             "gates": gates, "prototypeReusePairs": reuse_pairs, "tenOnlyCPUSeconds": ten_only,
             "earlierAttempts": raw.get("earlierAttempts", [])}
 

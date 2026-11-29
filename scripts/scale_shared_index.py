@@ -40,10 +40,11 @@ class Probe:
 class ProductTree:
     """Sample only the owned product root and descendants, never the harness."""
 
-    def __init__(self, pid=None):
+    def __init__(self, pid=None, *, sample_interval=.5):
         self.roots = {pid} if pid is not None else set()
         self.lock = threading.Lock()
         self.ticks = os.sysconf("SC_CLK_TCK")
+        self.sample_interval = sample_interval
         self.peak = None
         self.stop = threading.Event()
         self.worker = threading.Thread(target=self.poll, daemon=True)
@@ -69,7 +70,7 @@ class ProductTree:
             sample = self.sample(memory=True)
             if sample["pssBytes"] is not None:
                 self.peak = max(self.peak or 0, sample["pssBytes"])
-            self.stop.wait(.5)
+            self.stop.wait(self.sample_interval)
 
     def cpu_seconds(self):
         for _ in range(3):
@@ -131,10 +132,11 @@ class ProductTree:
 
 
 class Candidate:
-    def __init__(self, peer, root, context):
+    def __init__(self, peer, root, context, *, layout_study=False):
         self.peer = peer
         self.root = root
         self.context = context
+        self.layout_study = layout_study
         self.generation = None
         self.tags = []
         self.work = None
@@ -175,16 +177,23 @@ class Candidate:
 
     def query(self, query, offset, *, generation=None, history_tags=None):
         answers = {}
+        operation_ms = {}
         number = self.generation if generation is None else generation
         historical = history_tags is not None
         for op in oracle.OPERATIONS:
+            if self.layout_study:
+                started = time.monotonic_ns()
             answer = self.peer.call(op, self.query_params(query, offset, number, historical))
+            if self.layout_study:
+                operation_ms[op] = scale_worktrees.ms(started)
             tags = history_tags if historical else self.tags
             if (answer["checkout"] != self.context or answer["generation"] != number
                     or answer["coverage"] != "complete" or answer["tags"] != tags
                     or answer["historical"] != historical):
                 raise ValueError("candidate returned invalid snapshot provenance")
             answers[op] = [oracle.as_location(self.root, span) for span in answer["locations"]]
+        if operation_ms:
+            answers["operationMs"] = operation_ms
         return answers
 
 
@@ -200,7 +209,7 @@ def connect(args, env, runtime, arm, root, context, tree=None):
             conn.settimeout(args.timeout)
             conn.connect(str(runtime / "index.sock"))
             peer = scale.Peer(conn.fileno(), conn.fileno(), args.timeout, lsp=False)
-            client = Candidate(peer, root, context)
+            client = Candidate(peer, root, context, layout_study=getattr(args, "layout_study", False))
             try:
                 yield client
             finally:
@@ -258,6 +267,9 @@ def verified_latency(probe, answer, elapsed):
     row = {"ms": elapsed, "answerSHA256": scale.semantic_digest(probe.verify(answer))}
     if "excludedNativeReferences" in answer:
         row["excludedNativeTestReferences"] = answer["excludedNativeReferences"]
+    if "operationMs" in answer:
+        row["operationMs"] = answer["operationMs"]
+        row["referenceSpans"] = len(answer["references"])
     return row
 
 
@@ -365,6 +377,26 @@ def steady(args, tree):
     return samples, statistics.median(memory) if len(memory) == len(samples) else None
 
 
+@contextmanager
+def layout_phase(args, tree, row, label):
+    if not args.layout_study or row["arm"] != "prototype-reuse-on":
+        yield
+        return
+    with tree.lock:
+        pid, = tree.roots
+    with ProductTree(pid, sample_interval=.05) as phase:
+        cpu_before = phase.cpu_seconds()
+        yield
+        cpu_after = phase.cpu_seconds()
+        last = phase.sample(memory=True)["pssBytes"]
+    peaks = [item for item in (phase.peak, last) if item is not None]
+    row.setdefault("layoutPhases", {})[label] = {
+        "cpuSeconds": cpu_after - cpu_before if None not in (cpu_before, cpu_after) else None,
+        "sampledPeakPSSBytes": max(peaks) if peaks else None,
+        "sampleIntervalSeconds": phase.sample_interval,
+    }
+
+
 def baseline_cell(args, arm, initial, added, runtime, protocol, row):
     env = oracle.environment(runtime, args.go, runtime)
     seed_caches(args.prepared, runtime)
@@ -383,7 +415,7 @@ def baseline_cell(args, arm, initial, added, runtime, protocol, row):
             row["initialWallMs"] = scale_worktrees.ms(startup)
             row["initialCPUSeconds"] = settled - initialized if None not in (settled, initialized) else None
             rounds = 2 if qualification(args) else protocol["warmRoundsPerWorktree"]
-            with ThreadPoolExecutor(max_workers=workers) as pool:
+            with layout_phase(args, tree, row, "warmLookup"), ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = [pool.submit(warm_burst, client, target, rounds)
                            for client, target in zip(clients, initial, strict=True)]
                 row["warm"] = [result.result() for result in futures]
@@ -397,7 +429,8 @@ def baseline_cell(args, arm, initial, added, runtime, protocol, row):
             if arm in ("prototype-reuse-on", "prototype-reuse-off"):
                 row["candidateStats"] = candidate_stats(runtime, args.timeout)
                 if args.wire:
-                    row["layoutWire"] = candidate_stats(runtime, args.timeout, "measureLayoutWire")
+                    with layout_phase(args, tree, row, "serialize"):
+                        row["layoutWire"] = candidate_stats(runtime, args.timeout, "measureLayoutWire")
         row["peakPSSBytes"] = tree.peak
 
 

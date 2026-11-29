@@ -65,6 +65,22 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(scale.RPCError):
             candidate.reject_stale(request, 7, 1)
 
+    def test_layout_probe_keeps_separate_rpc_measurements(self):
+        root = Path("/fixture")
+        peer = Mock()
+        peer.call.return_value = {"checkout": "check", "generation": 1, "coverage": "complete", "tags": [],
+                                  "historical": False, "locations": [["main.go", 0, 0, 0, 4]]}
+        candidate = measure.Candidate(peer, root, "check", layout_study=True)
+        candidate.generation = 1
+        query = {"file": "main.go", "includeDeclaration": True}
+        with patch.object(measure.scale_worktrees, "ms", side_effect=[3, 18]):
+            answer = candidate.query(query, 7)
+        probe = Mock()
+        probe.verify.return_value = {"definition": [], "references": []}
+        metrics = measure.verified_latency(probe, answer, 23)
+        self.assertEqual(metrics["operationMs"], {"definition": 3, "references": 18})
+        self.assertEqual(metrics["referenceSpans"], 1)
+
     def test_report_requires_active_manifest_digest(self):
         raw = {"manifestSHA256": "recorded", "candidateSHA256": "candidate", "smoke": False, "fixture": {"corpus": "ptah"}}
         controls = {"manifestSHA256": "recorded", "candidateSHA256": "candidate", "smoke": False}
