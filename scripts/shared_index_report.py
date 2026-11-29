@@ -11,6 +11,7 @@ import statistics
 
 import scale
 from scale_shared_index import MEASUREMENT_METHOD
+import shared_index_evidence as evidence
 import shared_index_oracle as oracle
 
 
@@ -35,6 +36,24 @@ def observations(row, comparison):
         "warmP95": percentile(warm, .95),
         "incrementalCPU": boundary["cpuSeconds"],
         "firstCorrect": boundary.get("firstCorrectMs"),
+    }
+
+
+def resources(row):
+    return {
+        "workerStartupMs": row.get("workerStartupMs"),
+        "cohortStartupMs": row["initialWallMs"],
+        "initialCPUSeconds": row["initialCPUSeconds"],
+        "cpuThroughBoundarySeconds": row["boundary"].get("cpuAfterSeconds"),
+        "oneWorktreePSSBytes": row["oneWorktreePSSBytes"],
+        "steadyPSSBytes": row["steadyPSSBytes"],
+        "steadyPSSRangeBytes": bounds(sample["pssBytes"] for sample in row["steady"] if sample["pssBytes"] is not None),
+        "addedPSSBytes": row.get("addedPSSBytes"),
+        "deltaPSSBytes": row.get("deltaPSSBytes"),
+        "peakPSSBytes": row["peakPSSBytes"],
+        "steadyRootProcesses": [sample.get("rootProcessCount") for sample in row["steady"]],
+        "steadyTreeProcesses": [sample["processCount"] for sample in row["steady"]],
+        "admissionLagMs": [item["actualStartOffsetMs"] - item["scheduledOffsetMs"] for item in row["initial"]],
     }
 
 
@@ -155,9 +174,12 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
     status = "INCOMPLETE"
     if qualified_method and complete and controls_pass and metadata_pass and len(no_duplicate) == comparison["repetitions"] and None not in passes:
         status = "MEETS GATES" if all(passes) and all(no_duplicate) else "MISSES GATES"
+    resource_rows = [{"run": row["repeat"], "scenario": row["scenario"], "arm": row["arm"],
+                      **resources(row)} for row in raw["observations"] if row["complete"]]
     return {"status": status, "complete": complete, "controlsPass": controls_pass, "identicalReuse": no_duplicate,
             "snapshotMetadata": metadata, "snapshotMetadataWithinFixedAllowance": metadata_pass,
             "gates": gates, "prototypeReusePairs": reuse_pairs, "tenOnlyCPUSeconds": ten_only,
+            "resources": resource_rows,
             "earlierAttempts": raw.get("earlierAttempts", [])}
 
 
@@ -208,11 +230,62 @@ def independent_results(raw, extra, protocol):
                        "admitted": len(row["initial"]), "complete": row["complete"], "oomKills": row["oomKills"]}
         if row["complete"]:
             observation.update(observations(row, comparison), peakPSS=row["peakPSSBytes"],
-                               nativeRoots=[sample["rootProcessCount"] for sample in row["steady"]])
+                               nativeRoots=[sample["rootProcessCount"] for sample in row["steady"]],
+                               resources=resources(row))
         else:
             observation["failure"] = row.get("failure")
         rows.append(observation)
     return rows
+
+
+def layout_results(raw, layouts, oracle_path, protocol):
+    if len(layouts) != 3 or {item["layout"] for item in layouts} != {"plain", "dense", "postings"}:
+        raise ValueError("layout comparison requires one file per format")
+    oracle_data = evidence.read_json(oracle_path)
+    if oracle_data.get("layoutProbeSHA256") != scale.digest(oracle.LAYOUT_PROBE):
+        raise ValueError("layout oracle does not include the fixed frequent-reference probe")
+    comparison = protocol["comparison"]
+    probe_count = len(protocol["corpora"]["ptah"]["queries"]) + 1
+    stable_keys = ("fixture", "tools", "manifestSHA256", "platform", "cgroup", "candidateSHA256", "measurementMethod")
+    layout_keys = ("harnessSHA256", "oracleDriverSHA256", "supportScriptsSHA256")
+    detail = {}
+    pairs = 0
+    for data in layouts:
+        if (data["smoke"] or not data["measureWire"] or any(data[key] != raw[key] for key in stable_keys)
+                or any(data[key] != layouts[0][key] for key in layout_keys)):
+            raise ValueError("layout inputs differ outside the representation")
+        pairs += evidence.verify(data, oracle_path, comparison, probe_count)
+        rows = data["observations"]
+        if (len(rows) != 2 or {row["scenario"] for row in rows} != {"identical", "body"}
+                or any(not row["complete"] or row["repeat"] != 0 or row["arm"] != "prototype-reuse-on" for row in rows)):
+            raise ValueError("layout file needs complete identical and body cells with reuse on")
+        metrics = {}
+        for row in rows:
+            warm = [sample for client in row["warm"] for sample in client]
+            frequent = [sample for client in row["warm"] for sample in client[probe_count - 1::probe_count]]
+            cold = row["initial"][0]["firstQueries"]
+            stats = row["candidateStats"]
+            metrics[row["scenario"]] = {
+                "measurements": observations(row, comparison),
+                "resources": resources(row),
+                "wire": row["layoutWire"],
+                "phases": row["layoutPhases"],
+                "work": row["boundary"]["added"]["work"],
+                "inputBytesRead": stats["work"]["logicalBytesRead"],
+                "counts": {key: stats[key] for key in ("uniquePayloads", "referencedPayloads", "declarations", "occurrences", "references")},
+                "firstReferencesMs": cold[-1]["operationMs"]["references"],
+                "frequentReferenceSpans": cold[-1]["referenceSpans"],
+                "warmDefinitionP50Ms": percentile([sample["operationMs"]["definition"] for sample in warm], .5),
+                "warmFrequentReferencesP50Ms": percentile([sample["operationMs"]["references"] for sample in frequent], .5),
+                "warmFrequentReferencesP95Ms": percentile([sample["operationMs"]["references"] for sample in frequent], .95),
+                "warmFrequentReferencesSamples": len(frequent),
+            }
+        detail[data["layout"]] = metrics
+    for scenario in ("identical", "body"):
+        expected = detail["plain"][scenario]["counts"]
+        if any(layout[scenario]["counts"] != expected for layout in detail.values()):
+            raise ValueError("layout fact or artifact counts differ")
+    return {"oracleVerifiedPairs": pairs, "rows": detail}
 
 
 def pilot_chart(raw, protocol, independent=None):
@@ -274,16 +347,31 @@ def main():
     parser.add_argument("--chart", type=Path, required=True)
     parser.add_argument("--pilot", action="store_true", help="chart the first exact identical-worktree comparison")
     parser.add_argument("--independent", type=Path, help="additional direct gopls process observations")
+    parser.add_argument("--oracle", type=Path, help="matching normalized oracle payloads for the paired run")
+    parser.add_argument("--layout", type=Path, nargs=3, help="plain, dense and postings observations")
+    parser.add_argument("--layout-oracle", type=Path, help="matching oracle with the frequent-reference probe")
     args = parser.parse_args()
-    raw = json.loads(args.raw.read_text())
+    if not args.pilot and args.oracle is None:
+        parser.error("the decision requires --oracle")
+    if bool(args.layout) != bool(args.layout_oracle):
+        parser.error("--layout and --layout-oracle must be used together")
+    raw = evidence.read_json(args.raw)
     protocol_bytes = oracle.MANIFEST.read_bytes()
     protocol = json.loads(protocol_bytes)
-    result = summarize(raw, json.loads(args.controls.read_text()), protocol,
+    result = summarize(raw, evidence.read_json(args.controls), protocol,
                        sha256(protocol_bytes).hexdigest(), pilot=args.pilot)
+    if args.oracle:
+        probe_count = len(protocol["corpora"]["ptah"]["queries"])
+        result["oracleVerifiedPairs"] = evidence.verify(raw, args.oracle, protocol["comparison"], probe_count)
     extra = None
     if args.independent:
-        extra = independent_results(raw, json.loads(args.independent.read_text()), protocol)
+        independent_raw = evidence.read_json(args.independent)
+        extra = independent_results(raw, independent_raw, protocol)
         result["independentGopls"] = extra
+        if args.oracle:
+            result["independentOracleVerifiedPairs"] = evidence.verify(independent_raw, args.oracle, protocol["comparison"], probe_count)
+    if args.layout:
+        result["layouts"] = layout_results(raw, [evidence.read_json(path) for path in args.layout], args.layout_oracle, protocol)
     scale.dump(args.summary, result)
     drawing = pilot_chart(raw, protocol, extra) if args.pilot else chart(result)
     args.chart.write_text(drawing, encoding="utf-8")

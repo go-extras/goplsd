@@ -162,18 +162,22 @@ before that decision. Work in #50–#53 depends on explicit GO.
 
 Use the frozen Linux profile and an isolated process namespace. Provide the
 pinned Go executable and built private gopls. Build the independent research
-module with the same Go toolchain. Neither module nor executable changes
-production routing.
+module with the same Go toolchain. Download its module dependencies during
+preparation, before isolating the measured process. The executable is a
+standalone research worker.
 
 ```sh
-(cd research/shared-index && /path/to/go build -trimpath -buildvcs=false \
-  -mod=readonly -o /tmp/shared-index .)
+(cd research/shared-index && GOTOOLCHAIN=local /path/to/go mod download)
+(cd research/shared-index && CGO_ENABLED=0 GOPROXY=off GOSUMDB=off \
+  GOTOOLCHAIN=local /path/to/go build -trimpath -buildvcs=false \
+    -mod=readonly -o /tmp/shared-index .)
 bash scripts/run_shared_index.sh small /tmp/shared-index-small \
   /path/to/go /path/to/gopls /tmp/shared-index
 bash scripts/run_shared_index.sh ptah /tmp/shared-index-ptah \
   /path/to/go /path/to/gopls /tmp/shared-index
 python3 scripts/shared_index_report.py /tmp/shared-index-ptah/observations.json \
   --controls /tmp/shared-index-small/controls.json \
+  --oracle /tmp/shared-index-ptah/oracle.json \
   --summary /tmp/shared-index-ptah/summary.json \
   --chart /tmp/shared-index-ptah/gates.svg
 ```
@@ -194,6 +198,12 @@ reference results onto the declared non-test scope and counts excluded
 native test references. Foreign locations and unselected non-test files
 still fail validation.
 
+The report checks the raw oracle's SHA-256 and replays the expected digest
+sequence for each initial, warm, background, and eleventh-worktree answer.
+It reports whole-product CPU through the end of the incremental boundary,
+the separate initial and incremental phases, and steady PSS sample ranges.
+The report accepts the published gzip-compressed inputs directly.
+
 For layout comparisons, run `scripts/scale_shared_index.py` with the same
 prepared and oracle inputs, `--arms prototype-reuse-on`, and a separate output
 per `--layout plain`, `--layout dense`, or `--layout postings`. For the layout
@@ -210,6 +220,12 @@ encodes sorted reference positions and decodes lists on demand. The
 kernel measurements include temporary construction allocations, and both
 layouts discard the plain construction tables before publishing an
 artifact.
+
+Pass `--layout-oracle` and the three observation files to `--layout` on the
+report command to check the matched semantic answers, payload counts and
+input identities. The summary preserves disk bytes, sampled physical memory,
+encode CPU, warm definition latency, and cold and warm full-reference RPCs
+for the fixed frequent-reference declaration.
 
 For allocator attribution after worktree churn, use `--allocator-probe` with
 `scripts/shared_index_retention.py`. It records live heap, idle and released

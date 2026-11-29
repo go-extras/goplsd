@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 import scale
 import scale_shared_index as measure
+import shared_index_evidence as evidence
 import shared_index_report as report
 
 
@@ -86,6 +87,17 @@ class EvidenceTests(unittest.TestCase):
         controls = {"manifestSHA256": "recorded", "candidateSHA256": "candidate", "smoke": False}
         with self.assertRaisesRegex(ValueError, "decision manifest"):
             report.summarize(raw, controls, {}, "changed")
+
+    def test_archived_pilot_rejects_a_wrong_warm_answer(self):
+        pilot = report.oracle.MANIFEST.parent / "evidence" / "ptah-pilot"
+        raw = evidence.read_json(pilot / "observations.json.gz")
+        independent = pilot / "oracle.json.gz"
+        protocol = report.oracle.manifest()
+        query_count = len(protocol["corpora"]["ptah"]["queries"])
+        self.assertEqual(evidence.verify(raw, independent, protocol["comparison"], query_count), 336)
+        raw["observations"][0]["warm"][0][0]["answerSHA256"] = "wrong-checkout"
+        with self.assertRaisesRegex(ValueError, "warm queries differs from the oracle"):
+            evidence.verify(raw, independent, protocol["comparison"], query_count)
 
 
 if __name__ == "__main__":
