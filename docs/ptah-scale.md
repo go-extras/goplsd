@@ -43,6 +43,20 @@ session operation lock used by [request dispatch](../internal/editor/session.go)
 This design makes missed disk updates observable, including changes with
 preserved metadata. Each connected editor adds a polling loop.
 
+One static-checkout [attribution trial](../research/m3-evidence/ptah-poll.json)
+increased `--poll-interval` from one second to one hour. All 80 queries at
+ten active worktrees still matched. The longer interval delays background
+observation of disk edits, so it changes the editor freshness policy.
+
+| Ten broker worktrees | One-second interval | One-hour interval |
+| --- | ---: | ---: |
+| Ready wall time | 93.12 s | 60.42 s |
+| Ready CPU time | 1,052 s | 604 s |
+| Query CPU time | 336 s | 92 s |
+| Query p50 | 1,516 ms | 630 ms |
+| Query p95 | 3,145 ms | 1,202 ms |
+| Steady PSS | 26.00 GiB | 26.51 GiB |
+
 ## Reproduce the cohort comparison
 
 The fixture is public Ptah at
@@ -100,6 +114,28 @@ latency is absent from the complete-cohort series.
 
 ## Startup and cache experiments
 
+![Startup timing by checkout type and new type dependency records created by the sibling checkout.](scale-figures/ptah-cache.svg)
+
+The rehash variant cut the same-checkout median from **1.88 s to 0.35 s**
+(**5.4×**) and CPU time from **7.43 s to 1.42 s**. A sibling checkout
+took about **3.56 s** on both variants. The portable type dependency key
+eliminated **1,770 duplicate records** in the sibling checkout. Its median
+startup moved from **3.59 s to 3.45 s**, and CPU from **27.11 s to 24.75 s**.
+
+| Experiment | Checkout | Baseline | Candidate |
+| --- | --- | ---: | ---: |
+| Warm load with rehash | Cold | 4.63 s | 4.62 s |
+| Warm load with rehash | Same | 1.88 s | 0.35 s |
+| Warm load with rehash | Sibling | 3.56 s | 3.57 s |
+| Portable type dependency keys | Cold | 4.66 s | 4.62 s |
+| Portable type dependency keys | Same | 1.90 s | 1.90 s |
+| Portable type dependency keys | Sibling | 3.59 s | 3.45 s |
+
+All 18 observations in each experiment resolved the same relative file and
+range. The [warm-load data](../research/m3-evidence/ptah-warm.json) and
+[type dependency data](../research/m3-evidence/ptah-typerefs.json) include the
+three observations per cell, CPU totals, and record counts.
+
 The [stat validation patch](../research/gopls-patches/warm-load-rehash.patch)
 applies to the exact upstream candidate listed in the M3 acceptance map. It
 makes the shared validation helper read and verify mutable inputs. The
@@ -148,6 +184,27 @@ python3 scripts/scale_startup.py --worktrees /tmp/ptah-worktrees \
 ```
 
 ## Live-heap and on-demand diagnostics experiment
+
+![Physical memory and verified worktree counts with whole-workspace and open-file diagnostics.](scale-figures/ptah-diagnostics.svg)
+
+At ten worktrees, open-file diagnostics cut readiness from **59.93 s to
+28.16 s** and CPU time from **611 s to 306 s**. Steady PSS fell from
+**27.08 GiB to 23.11 GiB**. The post-GC live heap estimate fell from
+**16.84 GiB to 10.10 GiB**. Parsing allocations account for several of
+the largest live entries in both profiles, followed by input buffers,
+positions, and type-checking structures. [Paired heap samples](../research/m3-evidence/ptah-heap.json)
+
+| Requested, open-file profile | Verified | Steady PSS | Ready wall time |
+| ---: | ---: | ---: | ---: |
+| 25 | 25 | 28.34 GiB | 74.05 s |
+| 50 | 45 | 42.54 GiB | 98.63 s |
+| 100 | 43 | 41.19 GiB | 94.19 s |
+
+The guard refused new admissions in both partial cohorts. No OOM kill
+occurred. The shared stock process illustrates the effect of the
+diagnostics scheduler without the broker's per-editor inventory policy.
+Its comparison is separate from the private-runtime architecture matrix.
+[Large navigation cohorts](../research/m3-evidence/ptah-ondemand.json)
 
 The [on-demand diagnostics patch](../research/gopls-patches/on-demand-diagnostics.patch)
 adds a research-only switch on stock gopls v0.24.0. The default profile

@@ -1,0 +1,2048 @@
+{
+  "backendSHA256": "7017c58561fcb352ca992d3fd3a3c477be136781e1c79868e22b6cb2986434f3",
+  "backendVersion": "v0.24.0-goplsd.2",
+  "cleanup": true,
+  "durationSeconds": 903.745905041,
+  "failures": [],
+  "format": 1,
+  "platform": "darwin/arm64",
+  "policy": {
+    "closeTimeout": 10000000000,
+    "idleTtl": 300000000,
+    "initializationTimeout": 120000000000,
+    "maxConcurrent": 8,
+    "maxContexts": 4,
+    "maxFiles": 100000,
+    "maxInitializations": 2,
+    "maxInventoryBytes": 536870912,
+    "maxPending": 64,
+    "maxPendingPerClient": 8,
+    "maxQueuedBytes": 8388608,
+    "maxRecoveryAttempts": 3,
+    "maxRegistrations": 128,
+    "maxResultBytes": 4194304,
+    "maxSessionsPerShard": 100,
+    "pollInterval": 100000000,
+    "recoveryBackoff": 100000000,
+    "requestTimeout": 30000000000
+  },
+  "resourcePolicy": "Counts and queued bytes must remain within the configured limits; idle contexts must be evicted and every owned process/session joined. managerUsage, goHeapBytes and goroutines describe the combined in-process service and scripted clients; backendUsage describes each child process. RSS and descriptors/handles are observations, compared by backend epoch; no universal RSS ceiling is claimed.",
+  "samples": [
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 1,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 175128576
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 27147472,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 36847616
+      },
+      "seconds": 8.050162791
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 1,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 262062080
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 20945376,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 45678592
+      },
+      "seconds": 12.88266075
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 2,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 260145152
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 24820016,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 49987584
+      },
+      "seconds": 26.5576175
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 3,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 322781184
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 20632800,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 58687488
+      },
+      "seconds": 36.43372375
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 4,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 322568192
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 17772944,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 59867136
+      },
+      "seconds": 45.530880416
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 5,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 322387968
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 30062128,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 61571072
+      },
+      "seconds": 53.4801605
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 6,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 211484672
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 17749400,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 60768256
+      },
+      "seconds": 63.529527666
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 7,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 273596416
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 18943432,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 60080128
+      },
+      "seconds": 72.736613291
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 8,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 321011712
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23081216,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 64225280
+      },
+      "seconds": 82.511774708
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 9,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 322535424
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 21816704,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 64028672
+      },
+      "seconds": 91.468633291
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 10,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 299515904
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 28494440,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 56262656
+      },
+      "seconds": 101.571627791
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 11,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 418627584
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23786688,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62406656
+      },
+      "seconds": 109.537623041
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 12,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 318799872
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23694992,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 60129280
+      },
+      "seconds": 118.486067875
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 13,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 320946176
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23988888,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62177280
+      },
+      "seconds": 127.4444135
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 14,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 292454400
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 30082600,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 57753600
+      },
+      "seconds": 140.510221166
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 15,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 244645888
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 17976528,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 51806208
+      },
+      "seconds": 149.627979208
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 16,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 317587456
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23518072,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 61505536
+      },
+      "seconds": 159.458695958
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 17,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 420462592
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 30625128,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 44,
+        "openHandles": null,
+        "rssBytes": 60866560
+      },
+      "seconds": 168.542905375
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 18,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 319651840
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 26339976,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 60850176
+      },
+      "seconds": 178.555867875
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 19,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 322502656
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 17398584,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62996480
+      },
+      "seconds": 186.562076291
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 20,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 294928384
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23856056,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62013440
+      },
+      "seconds": 199.724049375
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 21,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 259801088
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 19457472,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 49676288
+      },
+      "seconds": 213.781083458
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 22,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 300941312
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 28088096,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 52756480
+      },
+      "seconds": 231.452859791
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 23,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 242073600
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 30494816,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 55394304
+      },
+      "seconds": 245.583823791
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 24,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 322011136
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 26645672,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 61685760
+      },
+      "seconds": 255.486229291
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 25,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 423723008
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 29809144,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 63848448
+      },
+      "seconds": 264.893004875
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 26,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 259932160
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 22878544,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 60047360
+      },
+      "seconds": 275.891346875
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 27,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 305430528
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 31064808,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 60604416
+      },
+      "seconds": 286.455601375
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 28,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 424542208
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23743824,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62324736
+      },
+      "seconds": 296.599424833
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 29,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 421117952
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23455568,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 64503808
+      },
+      "seconds": 306.52471875
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 30,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 319438848
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 27748976,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 64094208
+      },
+      "seconds": 316.717657458
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 31,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 422445056
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 18572968,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 63963136
+      },
+      "seconds": 328.602308791
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 32,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 320372736
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 20271248,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 66191360
+      },
+      "seconds": 339.610579416
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 33,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 418447360
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 26130568,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 66404352
+      },
+      "seconds": 349.531796875
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 34,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 408502272
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 27553112,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 63832064
+      },
+      "seconds": 365.658314333
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 35,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 311099392
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 18852056,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 61227008
+      },
+      "seconds": 382.727229291
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 36,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 250888192
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 19677928,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 52641792
+      },
+      "seconds": 397.603777583
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 37,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 249708544
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 21668128,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 48103424
+      },
+      "seconds": 409.714640208
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 38,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 321601536
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 30351080,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 58966016
+      },
+      "seconds": 420.763926375
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 39,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 269991936
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 21390592,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 51724288
+      },
+      "seconds": 432.566938
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 40,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 323420160
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 32565024,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 60702720
+      },
+      "seconds": 445.863954541
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 41,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 125747200
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 26860616,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 46710784
+      },
+      "seconds": 461.876953
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 42,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 180666368
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 22238344,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 44269568
+      },
+      "seconds": 478.591471791
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 43,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 297091072
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 30439496,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 55296000
+      },
+      "seconds": 490.597343333
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 44,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 318423040
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 28912632,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 59883520
+      },
+      "seconds": 500.648535916
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 45,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 319094784
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23705744,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 61145088
+      },
+      "seconds": 509.468265125
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 46,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 418037760
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 28098840,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62177280
+      },
+      "seconds": 518.47167225
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 47,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 326320128
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 18641152,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 61947904
+      },
+      "seconds": 526.433862
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 48,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 278921216
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 27101624,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 58851328
+      },
+      "seconds": 535.446726666
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 49,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 323092480
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 17748696,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62504960
+      },
+      "seconds": 543.549968458
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 50,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 420298752
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 22782048,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 64602112
+      },
+      "seconds": 552.481292708
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 51,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 321224704
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 20198904,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62832640
+      },
+      "seconds": 560.45584375
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 52,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 319291392
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 27906096,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62980096
+      },
+      "seconds": 569.500129583
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 53,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 321781760
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 32774384,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 63782912
+      },
+      "seconds": 577.51480525
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 54,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 323928064
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 31376096,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 63471616
+      },
+      "seconds": 586.5049175
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 55,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 324812800
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23045240,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 63193088
+      },
+      "seconds": 594.482319
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 56,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 313573376
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 19918016,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 63029248
+      },
+      "seconds": 604.509824708
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 57,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 423510016
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 27861552,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 65142784
+      },
+      "seconds": 613.512911666
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 58,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 321241088
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23541824,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 65175552
+      },
+      "seconds": 622.452658458
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 59,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 323747840
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 19721056,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62128128
+      },
+      "seconds": 630.722665291
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 60,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 421773312
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 27144272,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 44,
+        "openHandles": null,
+        "rssBytes": 62144512
+      },
+      "seconds": 640.546120708
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 61,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 420790272
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 25125632,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 59998208
+      },
+      "seconds": 649.499358791
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 62,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 320552960
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 18810024,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62390272
+      },
+      "seconds": 658.461178916
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 63,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 299352064
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 28564568,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 44,
+        "openHandles": null,
+        "rssBytes": 57933824
+      },
+      "seconds": 667.544847041
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 64,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 321781760
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 25523736,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 60669952
+      },
+      "seconds": 676.641090625
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 65,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 323076096
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 31782736,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62963712
+      },
+      "seconds": 685.49447875
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 66,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 321536000
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 25512704,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 60424192
+      },
+      "seconds": 694.460960083
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 67,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 425000960
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 32376936,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 61587456
+      },
+      "seconds": 703.504283875
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 68,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 320749568
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 26840576,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 61161472
+      },
+      "seconds": 712.522604666
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 69,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 421478400
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 25014680,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 63225856
+      },
+      "seconds": 721.472003708
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 70,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 320323584
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 18014552,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 60915712
+      },
+      "seconds": 730.443012208
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 71,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 318767104
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 22701144,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 65191936
+      },
+      "seconds": 738.513310958
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 72,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 322289664
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 22272624,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 65355776
+      },
+      "seconds": 747.46014825
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 73,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 421888000
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 18475792,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 65323008
+      },
+      "seconds": 755.4423445
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 74,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 255590400
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 33223024,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 65077248
+      },
+      "seconds": 764.592962791
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 75,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 319340544
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 31508760,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 64634880
+      },
+      "seconds": 773.51512575
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 76,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 321339392
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 22643392,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 65077248
+      },
+      "seconds": 782.5172415
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 77,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 322453504
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 26849560,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 62636032
+      },
+      "seconds": 791.484506583
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 78,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 256245760
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 31744336,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 58310656
+      },
+      "seconds": 800.610716666
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 79,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 360857600
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 24653736,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 59392000
+      },
+      "seconds": 809.45194775
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 80,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 394444800
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 18830856,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 59867136
+      },
+      "seconds": 818.540947458
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 81,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 321290240
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 21622416,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 42,
+        "openHandles": null,
+        "rssBytes": 61800448
+      },
+      "seconds": 827.446273375
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 82,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 321437696
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 21984280,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 61063168
+      },
+      "seconds": 836.554382041
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 83,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 421543936
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23700136,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 44,
+        "openHandles": null,
+        "rssBytes": 63864832
+      },
+      "seconds": 845.438302666
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 84,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 320274432
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23349008,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 63455232
+      },
+      "seconds": 854.49457175
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 85,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 322568192
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 17879704,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 65208320
+      },
+      "seconds": 863.517445875
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 86,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 323780608
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 23176352,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 63406080
+      },
+      "seconds": 872.542634875
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 87,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 422379520
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 29421712,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 63569920
+      },
+      "seconds": 880.50720975
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 88,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 320585728
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 29147864,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 65372160
+      },
+      "seconds": 889.541291458
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 89,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 422379520
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 28724872,
+      "goroutines": 76,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 64143360
+      },
+      "seconds": 898.5537175
+    },
+    {
+      "backendUsage": [
+        {
+          "epochOrdinal": 90,
+          "openDescriptors": 25,
+          "openHandles": null,
+          "rssBytes": 255918080
+        }
+      ],
+      "contextStates": {
+        "ready": 3
+      },
+      "editorCount": 2,
+      "goHeapBytes": 27761552,
+      "goroutines": 77,
+      "managerHostUsage": {
+        "openDescriptors": 40,
+        "openHandles": null,
+        "rssBytes": 65191936
+      },
+      "seconds": 903.646407416
+    }
+  ],
+  "seed": 8675309,
+  "sourceRevision": "ea0b7f6b3b63072a1c1d8038d5d0b6c83eb24514",
+  "workload": {
+    "backendRestarts": 44,
+    "externalWrites": 445,
+    "idleEvictions": 89,
+    "iterations": 445,
+    "projects": 2,
+    "reconnects": 90,
+    "semanticRequests": 4005,
+    "simultaneousAgents": 5,
+    "simultaneousEditors": 2,
+    "worktrees": 2
+  }
+}

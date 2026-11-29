@@ -118,6 +118,10 @@ def main():
     if args.output.exists() or not 1 <= args.jobs <= 12:
         parser.error("select a new report and bounded concurrent initialization")
     args.go = scale.resolve_go(args.go)
+    args.worktrees = args.worktrees.resolve()
+    args.prepared = args.prepared.resolve()
+    for number in range(1, max(args.counts) + 1):
+        scale_worktrees.verify_worktree(args.worktrees / f"w{number:03}")
     report = {"format": 1, "revision": scale_worktrees.REVISION, "backendSHA256": scale.digest(args.backend),
               "go": scale.run(args.go, "version"), "observations": []}
     for count in args.counts:

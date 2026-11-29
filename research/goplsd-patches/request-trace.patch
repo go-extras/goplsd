@@ -1,0 +1,458 @@
+diff --git a/cmd/goplsd/main.go b/cmd/goplsd/main.go
+index 45b3b79..fc87ce3 100644
+--- a/cmd/goplsd/main.go
++++ b/cmd/goplsd/main.go
+@@ -3,6 +3,7 @@ package main
+ 
+ import (
+ 	"context"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"os"
+ 	"os/signal"
+ 	"syscall"
+@@ -13,7 +14,9 @@ import (
+ 
+ func main() {
+ 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
++	stopProfiles := perftrace.Profiles()
+ 	code := cli.RunContext(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr, version.Current())
++	stopProfiles()
+ 	cancel()
+ 	os.Exit(code)
+ }
+diff --git a/internal/editor/session.go b/internal/editor/session.go
+index ab832a6..c0a1e1a 100644
+--- a/internal/editor/session.go
++++ b/internal/editor/session.go
+@@ -6,6 +6,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"io"
+ 	"net"
+ 	"strconv"
+@@ -301,6 +302,7 @@ func normalize(err error) error {
+ 	return err
+ }
+ func (s *session) lock(ctx context.Context) error {
++	defer perftrace.Scope("editor.lock")()
+ 	select {
+ 	case s.op <- struct{}{}:
+ 		return nil
+diff --git a/internal/editor/state.go b/internal/editor/state.go
+index 1959ceb..18f1100 100644
+--- a/internal/editor/state.go
++++ b/internal/editor/state.go
+@@ -5,6 +5,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"maps"
+ 	"os"
+ 	"path/filepath"
+@@ -393,6 +394,7 @@ func offset(content []byte, p point) (int, bool) {
+ 	return start, units == p.Character
+ }
+ func (s *session) refresh(ctx context.Context) error {
++	defer perftrace.Scope("editor.refresh")()
+ 	if s.editorRoot != s.spec.Root && !sameRoot(s.editorRoot, s.spec.Root) {
+ 		return s.failure(contract.CodeStaleGeneration, nil)
+ 	}
+diff --git a/internal/manager/admission.go b/internal/manager/admission.go
+index 0f9af71..7b68dfd 100644
+--- a/internal/manager/admission.go
++++ b/internal/manager/admission.go
+@@ -2,6 +2,7 @@ package manager
+ 
+ import (
+ 	"context"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"sync"
+ 
+ 	"github.com/go-extras/goplsd/internal/contract"
+@@ -29,6 +30,7 @@ func (m *Manager) admit(ctx context.Context, client string, bytes int64) (*permi
+ }
+ 
+ func (m *Manager) admitLane(ctx context.Context, client string, bytes int64, lane *entry) (*permit, error) {
++	defer perftrace.Scope("queue.wait")()
+ 	if err := ctx.Err(); err != nil {
+ 		return nil, requestError(ctx, contract.Identity{}, contract.CodeCancelled, err)
+ 	}
+diff --git a/internal/manager/lease.go b/internal/manager/lease.go
+index aade6aa..543cfdc 100644
+--- a/internal/manager/lease.go
++++ b/internal/manager/lease.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"sync"
+ 
+ 	"github.com/modelcontextprotocol/go-sdk/mcp"
+@@ -42,6 +43,7 @@ func (l *Lease) closeClient() error {
+ }
+ 
+ func (l *Lease) Release() error {
++	defer perftrace.Scope("client.release")()
+ 	l.releaseOnce.Do(func() {
+ 		l.cancel()
+ 		l.mu.Lock()
+@@ -90,7 +92,9 @@ func (l *Lease) native(ctx context.Context) (Client, error) {
+ 		}
+ 		l.client = nil
+ 	}
++	endConnect := perftrace.Scope("native.connect")
+ 	client, err := session.Connect(ctx)
++	endConnect()
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -153,6 +157,7 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64) (
+ }
+ 
+ func (m *Manager) refresh(ctx context.Context, e *entry) error {
++	defer perftrace.Scope("keeper.refresh")()
+ 	snapshot, err := watch.Scan(ctx, e.watchOptions)
+ 	if err != nil {
+ 		m.markDegraded(e, err)
+@@ -216,6 +221,7 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
+ 			m.countWatchFailure()
+ 		}
+ 	}
++	endClose := perftrace.Scope("keeper.close")
+ 	var failures []error
+ 	for _, lease := range leases {
+ 		if err := lease.closeClient(); err != nil {
+@@ -247,6 +253,7 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
+ 		e.session = nil
+ 	}
+ 	m.mu.Unlock()
++	endClose()
+ 	if !closed && len(failures) == 0 {
+ 		failures = append(failures, requestError(ctx, e.identity, contract.CodeNotReady, nil))
+ 	}
+@@ -272,6 +279,7 @@ func (m *Manager) markDegraded(e *entry, err error) {
+ }
+ 
+ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error {
++	defer perftrace.Scope("result.accept")()
+ 	m, e := l.manager, l.entry
+ 	if err := ctx.Err(); err != nil {
+ 		return requestError(ctx, metadata.Identity, contract.CodeCancelled, err)
+@@ -370,7 +378,9 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
+ 	}
+ 	prepared := *params
+ 	prepared.Arguments = arguments
++	endNative := perftrace.Scope("native.tool")
+ 	result, err := client.CallTool(ctx, &prepared)
++	endNative()
+ 	if err == nil {
+ 		proposal, checkErr := editguard.ValidateNative(ctx, policy, params.Name, result)
+ 		if checkErr != nil {
+diff --git a/internal/manager/manager.go b/internal/manager/manager.go
+index 2c1853d..0c34ec0 100644
+--- a/internal/manager/manager.go
++++ b/internal/manager/manager.go
+@@ -6,6 +6,7 @@ import (
+ 	"crypto/rand"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"math/big"
+ 	"path/filepath"
+ 	"reflect"
+@@ -294,6 +295,7 @@ func (m *Manager) initialize(e *entry) {
+ }
+ 
+ func (m *Manager) build(ctx context.Context, e *entry) error {
++	defer perftrace.Scope("keeper.build")()
+ 	select {
+ 	case m.initializing <- struct{}{}:
+ 		defer func() { <-m.initializing }()
+@@ -354,7 +356,9 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
+ 			m.restarts++
+ 		}
+ 		m.mu.Unlock()
++		endOpen := perftrace.Scope("keeper.open")
+ 		session, err := m.factory.Open(ctx, e.spec, generation, subscriptions)
++		endOpen()
+ 		if err == nil && session == nil {
+ 			err = requestError(ctx, e.identity, contract.CodeBackendFailure, nil)
+ 		}
+@@ -588,6 +592,7 @@ func (m *Manager) maintain() {
+ }
+ 
+ func (m *Manager) sweep() {
++	defer perftrace.Scope("background.sweep")()
+ 	m.mu.Lock()
+ 	var expired []*entry
+ 	for _, e := range m.entries {
+diff --git a/internal/perftrace/trace.go b/internal/perftrace/trace.go
+new file mode 100644
+index 0000000..c9e3cb1
+--- /dev/null
++++ b/internal/perftrace/trace.go
+@@ -0,0 +1,76 @@
++// Package perftrace provides isolated, opt-in performance research probes.
++package perftrace
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"runtime"
++	"runtime/pprof"
++	"time"
++)
++
++var enabled = os.Getenv("GOPLSD_EXPERIMENT_TRACE") == "1"
++
++func Start(stage string) func(int64, int) {
++	if !enabled {
++		return func(int64, int) {}
++	}
++	start := time.Now()
++	return func(bytes int64, entries int) {
++		fmt.Fprintf(os.Stderr, "goplsd_perf\t%s\t%d\t%d\t%d\t%d\n", stage, start.UnixNano(), time.Since(start).Nanoseconds(), bytes, entries)
++	}
++}
++
++func Scope(stage string) func() {
++	end := Start(stage)
++	return func() { end(0, 0) }
++}
++
++func Command(arguments []string) string {
++	if len(arguments) == 0 {
++		return "resolve.command"
++	}
++	switch arguments[0] {
++	case "env", "version", "list", "mod", "work":
++		return "resolve.command." + arguments[0]
++	default:
++		return "resolve.command"
++	}
++}
++
++// Profiles records a separate, explicitly selected profiling pass. The caller
++// creates the private empty destination before launching the owned broker.
++func Profiles() func() {
++	directory := os.Getenv("GOPLSD_EXPERIMENT_PROFILES")
++	if directory == "" || len(os.Args) < 2 || os.Args[1] != "serve" {
++		return func() {}
++	}
++	cpu, err := os.OpenFile(filepath.Join(directory, "cpu.pb.gz"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
++	if err != nil {
++		panic(err)
++	}
++	if err := pprof.StartCPUProfile(cpu); err != nil {
++		panic(err)
++	}
++	runtime.SetBlockProfileRate(1)
++	runtime.SetMutexProfileFraction(1)
++	return func() {
++		pprof.StopCPUProfile()
++		if err := cpu.Close(); err != nil {
++			panic(err)
++		}
++		for _, kind := range []string{"heap", "allocs", "block", "mutex", "goroutine"} {
++			f, err := os.OpenFile(filepath.Join(directory, kind+".pb.gz"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
++			if err != nil {
++				panic(err)
++			}
++			if err := pprof.Lookup(kind).WriteTo(f, 0); err != nil {
++				panic(err)
++			}
++			if err := f.Close(); err != nil {
++				panic(err)
++			}
++		}
++	}
++}
+diff --git a/internal/service/routing.go b/internal/service/routing.go
+index 640beac..3a10496 100644
+--- a/internal/service/routing.go
++++ b/internal/service/routing.go
+@@ -5,6 +5,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"io"
+ 	"os"
+ 	"path/filepath"
+@@ -27,6 +28,7 @@ import (
+ func bytesReader(data []byte) io.Reader { return bytes.NewReader(data) }
+ 
+ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, clientID string) (bridge.Binding, error) {
++	defer perftrace.Scope("attach")()
+ 	finish, err := s.admitOperation(ctx)
+ 	if err != nil {
+ 		return nil, err
+@@ -411,6 +413,7 @@ func (b *checkedBinding) check(ctx context.Context) error {
+ }
+ 
+ func (s *Service) checkResolution(ctx context.Context, previous workspace.Context) error {
++	defer perftrace.Scope("binding.check")()
+ 	p, err := s.registry.Get(ctx, previous.ProjectID)
+ 	if err != nil {
+ 		return failure(contract.CodeUnknownContext, err)
+diff --git a/internal/supervisor/barrier.go b/internal/supervisor/barrier.go
+index b6b1b50..2dfe00f 100644
+--- a/internal/supervisor/barrier.go
++++ b/internal/supervisor/barrier.go
+@@ -5,6 +5,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"io"
+ 	"os"
+ 	"os/exec"
+@@ -22,7 +23,11 @@ import (
+ // generic LSP notification acknowledgement is a cache-flush primitive.
+ // Ordinary compiler/type diagnostics may exist in a successfully loaded build.
+ func (s *Session) Barrier(ctx context.Context) (resultErr error) {
+-	if err := s.keeper.AwaitInitialLoad(ctx); err != nil {
++	defer perftrace.Scope("keeper.barrier")()
++	endLoad := perftrace.Scope("keeper.initial_load")
++	loadErr := s.keeper.AwaitInitialLoad(ctx)
++	endLoad()
++	if err := loadErr; err != nil {
+ 		return failure(contract.CodeWorkspaceLoadFailed, s.Identity(), err)
+ 	}
+ 	if !filepath.IsAbs(s.spec.GoExecutable) {
+@@ -114,6 +119,7 @@ func validatePackages(parent context.Context, goExecutable, root string, environ
+ 	args = append(args, "./...")
+ 	// #nosec G204 G702 -- The resolved profile selects an absolute Go executable;
+ 	// arguments are passed directly, with no shell or automatic dependency fetch.
++	defer perftrace.Scope("barrier.go_list")()
+ 	cmd := exec.CommandContext(ctx, goExecutable, args...)
+ 	cmd.Dir, cmd.Env = root, slices.Clone(environment)
+ 	output := &boundedOutput{maximum: 16 << 20, cancel: cancel}
+diff --git a/internal/supervisor/pool.go b/internal/supervisor/pool.go
+index 0421120..d59b9f1 100644
+--- a/internal/supervisor/pool.go
++++ b/internal/supervisor/pool.go
+@@ -10,6 +10,7 @@ import (
+ 	"encoding/hex"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"io"
+ 	"net"
+ 	"os"
+@@ -311,6 +312,7 @@ func randomMaterial() (uint64, string, error) {
+ }
+ 
+ func launch(ctx context.Context, options Options, spec SessionSpec, executable *backend.Executable, epoch uint64) (proc *process, resultErr error) {
++	defer perftrace.Scope("backend.launch")()
+ 	if err := executable.Verify(ctx, options.Executable); err != nil {
+ 		return nil, err
+ 	}
+diff --git a/internal/watch/scan.go b/internal/watch/scan.go
+index 5061efc..e1d3c1b 100644
+--- a/internal/watch/scan.go
++++ b/internal/watch/scan.go
+@@ -6,6 +6,7 @@ import (
+ 	"encoding/hex"
+ 	"errors"
+ 	"fmt"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"io"
+ 	"io/fs"
+ 	"os"
+@@ -41,7 +42,9 @@ type scanner struct {
+ // Scan reads through checked directory handles and their relative descendants.
+ // Explicit configuration trees bypass filters, while mandatory exclusions and
+ // the original physical-root authorities remain in force in every pass.
+-func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
++func Scan(ctx context.Context, options Options) (result Snapshot, resultErr error) {
++	measure := perftrace.Start("inventory.scan")
++	defer func() { measure(result.Bytes, len(result.Entries)) }()
+ 	options, err := Pin(options)
+ 	if err != nil {
+ 		return Snapshot{}, err
+diff --git a/internal/watch/subscriptions.go b/internal/watch/subscriptions.go
+index 097a89a..332a914 100644
+--- a/internal/watch/subscriptions.go
++++ b/internal/watch/subscriptions.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"path/filepath"
+ 	"regexp"
+ 	"slices"
+@@ -192,6 +193,7 @@ func (s *Set) Unregister(id string) error {
+ // Poll advances observations only after the owner successfully delivers all
+ // notifications. Failure preserves the old baseline for reconciliation.
+ func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) error) error {
++	defer perftrace.Scope("watch.poll")()
+ 	s.pollMu.Lock()
+ 	defer s.pollMu.Unlock()
+ 	s.mu.Lock()
+diff --git a/internal/workspace/commands.go b/internal/workspace/commands.go
+index 7739cbb..fefc296 100644
+--- a/internal/workspace/commands.go
++++ b/internal/workspace/commands.go
+@@ -7,6 +7,7 @@ import (
+ 	"encoding/hex"
+ 	"errors"
+ 	"fmt"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"os"
+ 	"os/exec"
+ 	"path/filepath"
+@@ -68,6 +69,7 @@ func runCommand(parent context.Context, executable, directory string, environmen
+ }
+ 
+ func (r *Resolver) command(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
++	defer perftrace.Scope(perftrace.Command(arguments))()
+ 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+ 	defer cancel()
+ 	if err := ctx.Err(); err != nil {
+diff --git a/internal/workspace/profile.go b/internal/workspace/profile.go
+index d56167d..ec1266b 100644
+--- a/internal/workspace/profile.go
++++ b/internal/workspace/profile.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"maps"
+ 	"path/filepath"
+ 	"sort"
+@@ -14,6 +15,7 @@ import (
+ )
+ 
+ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdentity string, configured project.Profile) (ResolvedProfile, map[string]string, error) {
++	defer perftrace.Scope("workspace.profile")()
+ 	if err := project.ValidateProfile(configured); err != nil {
+ 		return ResolvedProfile{}, nil, err
+ 	}
+diff --git a/internal/workspace/resolve.go b/internal/workspace/resolve.go
+index 16fd382..ebc70d3 100644
+--- a/internal/workspace/resolve.go
++++ b/internal/workspace/resolve.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"go/version"
+ 	"os"
+ 	"path/filepath"
+@@ -41,6 +42,7 @@ type workFile struct {
+ // Resolve selects a checkout and Go build without creating contexts, downloading
+ // modules/toolchains, changing process globals, or rewriting Go configuration.
+ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profileName, backendIdentity string) (Context, error) {
++	defer perftrace.Scope("workspace.resolve")()
+ 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+ 	defer cancel()
+ 	config, err := project.ValidateStored(p.Config)

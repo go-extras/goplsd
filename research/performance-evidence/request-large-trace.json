@@ -1,0 +1,4695 @@
+{
+  "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+  "brokerSHA256": "b24b2e8139edbb5284b409281851b60255f8e23e65849480314a06f0a34dbee4",
+  "cgroupCPUQuota": "1200000 100000",
+  "cgroupMemoryLimit": "47244640256",
+  "extended": false,
+  "format": 1,
+  "go": "go version go1.27.4 linux/amd64",
+  "goSDKExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+  "mode": "large-trace",
+  "phases": [
+    {
+      "initializeMs": 8904.2422,
+      "phase": "cold_large_checkout",
+      "query": {
+        "generation": 1,
+        "ms": 1935.454982,
+        "sequence": 1
+      },
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 38432.886567,
+        "contextStates": {
+          "ready": 1
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 72572215,
+        "inventoryFiles": 10612,
+        "mcpClients": 1,
+        "nativeSessions": 1,
+        "processes": [
+          {
+            "Threads": 32,
+            "descriptors": 16,
+            "logicalReadBytes": 1156355176,
+            "pssBytes": 3340563456,
+            "readBytes": 1101824,
+            "role": "gopls",
+            "rssBytes": 3351928832
+          },
+          {
+            "Threads": 12,
+            "descriptors": 8,
+            "logicalReadBytes": 9459,
+            "pssBytes": 19140608,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 30416896
+          }
+        ]
+      },
+      "startMs": 621.264733,
+      "wallMs": 10900.307205
+    },
+    {
+      "phase": "warm_large_checkout",
+      "queries": [
+        {
+          "generation": 1,
+          "ms": 1268.273459,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1254.170703,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1267.166285,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1265.462196,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 2021.216911,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1249.895072,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1240.543897,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1262.073439,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1238.433317,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1248.474953,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1266.106516,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1266.656102,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1250.694908,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1280.275249,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1260.018195,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1325.897282,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1280.659628,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1254.856865,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1248.240303,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 1303.617573,
+          "sequence": 1
+        }
+      ],
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 38470.367292,
+        "contextStates": {
+          "ready": 1
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 72572215,
+        "inventoryFiles": 10612,
+        "mcpClients": 1,
+        "nativeSessions": 1,
+        "processes": [
+          {
+            "Threads": 32,
+            "descriptors": 16,
+            "logicalReadBytes": 1497474393,
+            "pssBytes": 3578337280,
+            "readBytes": 1101824,
+            "role": "gopls",
+            "rssBytes": 3589701632
+          },
+          {
+            "Threads": 12,
+            "descriptors": 8,
+            "logicalReadBytes": 9459,
+            "pssBytes": 19140608,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 30416896
+          }
+        ]
+      },
+      "startMs": 11521.760735,
+      "wallMs": 26121.624807
+    },
+    {
+      "generation": 2,
+      "ms": 6257.226393,
+      "phase": "ordinary_save",
+      "preservedSizeAndMtime": false,
+      "saveToCorrectMs": 6257.29364,
+      "sequence": 2,
+      "startMs": 37643.699274,
+      "wallMs": 6257.318056
+    },
+    {
+      "generation": 3,
+      "ms": 5204.946352,
+      "phase": "same_size_mtime_save",
+      "preservedSizeAndMtime": true,
+      "saveToCorrectMs": 5205.027114,
+      "sequence": 3,
+      "startMs": 43901.545898,
+      "wallMs": 5205.053023
+    },
+    {
+      "generation": 4,
+      "ms": 5127.928084,
+      "phase": "same_size_mtime_save",
+      "preservedSizeAndMtime": true,
+      "saveToCorrectMs": 5128.034103,
+      "sequence": 4,
+      "startMs": 49107.147136,
+      "wallMs": 5128.069
+    },
+    {
+      "generation": 5,
+      "ms": 5405.74744,
+      "phase": "ordinary_save",
+      "preservedSizeAndMtime": false,
+      "saveToCorrectMs": 5405.855755,
+      "sequence": 5,
+      "startMs": 54235.91783,
+      "wallMs": 5405.885521
+    },
+    {
+      "generation": 6,
+      "ms": 5182.366908,
+      "phase": "ordinary_save",
+      "preservedSizeAndMtime": false,
+      "saveToCorrectMs": 5182.437822,
+      "sequence": 6,
+      "startMs": 59642.160285,
+      "wallMs": 5182.458942
+    },
+    {
+      "generation": 7,
+      "ms": 5175.085672,
+      "phase": "same_size_mtime_save",
+      "preservedSizeAndMtime": true,
+      "saveToCorrectMs": 5175.152347,
+      "sequence": 7,
+      "startMs": 64824.960522,
+      "wallMs": 5175.172906
+    },
+    {
+      "generation": 8,
+      "ms": 5388.789449,
+      "phase": "same_size_mtime_save",
+      "preservedSizeAndMtime": true,
+      "saveToCorrectMs": 5388.861625,
+      "sequence": 8,
+      "startMs": 70000.512654,
+      "wallMs": 5388.883797
+    },
+    {
+      "generation": 9,
+      "ms": 5201.929464,
+      "phase": "ordinary_save",
+      "preservedSizeAndMtime": false,
+      "saveToCorrectMs": 5202.089216,
+      "sequence": 9,
+      "startMs": 75390.111771,
+      "wallMs": 5202.126476
+    },
+    {
+      "phase": "large_reference",
+      "startMs": 80592.880099,
+      "verified": true,
+      "wallMs": 5957.322796
+    }
+  ],
+  "processMetricScope": "Backend and matching Go processes. The broker executable name exceeded the comm field limit during this pass.",
+  "seed": 8675309,
+  "trace": [
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.773243,
+      "stage": "resolve.command.env",
+      "startMs": 625.474932
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.47482,
+      "stage": "resolve.command.env",
+      "startMs": 629.350158
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 17.636896,
+      "stage": "workspace.profile",
+      "startMs": 625.440016
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.897798,
+      "stage": "resolve.command.mod",
+      "startMs": 643.158246
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.94516,
+      "stage": "workspace.resolve",
+      "startMs": 625.407334
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.32659,
+      "stage": "resolve.command.env",
+      "startMs": 647.69454
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.094072,
+      "stage": "resolve.command.env",
+      "startMs": 651.085501
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.39914,
+      "stage": "workspace.profile",
+      "startMs": 647.637121
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.227842,
+      "stage": "resolve.command.mod",
+      "startMs": 664.10992
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.906449,
+      "stage": "workspace.resolve",
+      "startMs": 647.575936
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.692691,
+      "stage": "resolve.command.env",
+      "startMs": 668.624483
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.526778,
+      "stage": "resolve.command.env",
+      "startMs": 672.351369
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.855802,
+      "stage": "workspace.profile",
+      "startMs": 668.600958
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.2637,
+      "stage": "resolve.command.mod",
+      "startMs": 685.534717
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.47907,
+      "stage": "workspace.resolve",
+      "startMs": 668.570992
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.565142,
+      "stage": "binding.check",
+      "startMs": 668.49052
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003847,
+      "stage": "queue.wait",
+      "startMs": 690.065832
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 435.122269,
+      "stage": "inventory.scan",
+      "startMs": 690.226685
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 58.566337,
+      "stage": "backend.launch",
+      "startMs": 1125.399038
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 87.520418,
+      "stage": "keeper.open",
+      "startMs": 1125.364834
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.010019,
+      "stage": "background.sweep",
+      "startMs": 1584.327279
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.008646,
+      "stage": "background.sweep",
+      "startMs": 2584.601375
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.009217,
+      "stage": "background.sweep",
+      "startMs": 3584.238417
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003647,
+      "stage": "background.sweep",
+      "startMs": 4584.23746
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 800.099908,
+      "stage": "inventory.scan",
+      "startMs": 3864.467554
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.009157,
+      "stage": "background.sweep",
+      "startMs": 5584.183032
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.01588,
+      "stage": "background.sweep",
+      "startMs": 6584.302821
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 5755.330387,
+      "stage": "keeper.initial_load",
+      "startMs": 1212.897505
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.015689,
+      "stage": "background.sweep",
+      "startMs": 7584.998866
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 954.158237,
+      "stage": "barrier.go_list",
+      "startMs": 6968.288467
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 6709.574106,
+      "stage": "keeper.barrier",
+      "startMs": 1212.897275
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 397.636867,
+      "stage": "inventory.scan",
+      "startMs": 7922.475208
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 7629.903234,
+      "stage": "keeper.build",
+      "startMs": 690.225643
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.150476,
+      "stage": "resolve.command.env",
+      "startMs": 8320.436227
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.222254,
+      "stage": "resolve.command.env",
+      "startMs": 8324.66489
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 17.435947,
+      "stage": "workspace.profile",
+      "startMs": 8320.383357
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.488356,
+      "stage": "resolve.command.mod",
+      "startMs": 8337.881882
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.299261,
+      "stage": "workspace.resolve",
+      "startMs": 8320.3161
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.474141,
+      "stage": "binding.check",
+      "startMs": 8320.14666
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 7716.357799,
+      "stage": "attach",
+      "startMs": 625.270546
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004408,
+      "stage": "queue.wait",
+      "startMs": 8341.638314
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004679,
+      "stage": "background.sweep",
+      "startMs": 8584.671188
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 387.66951,
+      "stage": "inventory.scan",
+      "startMs": 8341.648072
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 393.450703,
+      "stage": "inventory.scan",
+      "startMs": 8729.357387
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 395.465116,
+      "stage": "watch.poll",
+      "startMs": 8729.356465
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 783.17948,
+      "stage": "keeper.refresh",
+      "startMs": 8341.647762
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 1.577768,
+      "stage": "native.connect",
+      "startMs": 9124.830158
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 398.815742,
+      "stage": "inventory.scan",
+      "startMs": 9126.442652
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 398.834277,
+      "stage": "result.accept",
+      "startMs": 9126.440037
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.661412,
+      "stage": "resolve.command.env",
+      "startMs": 9526.084343
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.455554,
+      "stage": "resolve.command.env",
+      "startMs": 9529.821939
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 17.514976,
+      "stage": "workspace.profile",
+      "startMs": 9526.02979
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.138172,
+      "stage": "resolve.command.mod",
+      "startMs": 9543.618405
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.087779,
+      "stage": "workspace.resolve",
+      "startMs": 9525.962222
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.297515,
+      "stage": "binding.check",
+      "startMs": 9525.759299
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004759,
+      "stage": "queue.wait",
+      "startMs": 9548.100086
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004398,
+      "stage": "background.sweep",
+      "startMs": 9584.83668
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 391.269595,
+      "stage": "inventory.scan",
+      "startMs": 9548.110255
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 395.604809,
+      "stage": "inventory.scan",
+      "startMs": 9939.400189
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 397.846121,
+      "stage": "watch.poll",
+      "startMs": 9939.398796
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 789.142477,
+      "stage": "keeper.refresh",
+      "startMs": 9548.109914
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.007875,
+      "stage": "background.sweep",
+      "startMs": 10585.011617
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 732.602957,
+      "stage": "native.tool",
+      "startMs": 10337.282147
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 390.471458,
+      "stage": "inventory.scan",
+      "startMs": 11070.152038
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 390.718374,
+      "stage": "result.accept",
+      "startMs": 11069.918597
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.092027,
+      "stage": "resolve.command.env",
+      "startMs": 11522.355598
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.806599,
+      "stage": "resolve.command.env",
+      "startMs": 11525.517697
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.965829,
+      "stage": "workspace.profile",
+      "startMs": 11522.32514
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.080915,
+      "stage": "resolve.command.mod",
+      "startMs": 11539.364588
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.420349,
+      "stage": "workspace.resolve",
+      "startMs": 11522.286076
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.684417,
+      "stage": "binding.check",
+      "startMs": 11522.02827
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004779,
+      "stage": "queue.wait",
+      "startMs": 11543.728427
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004749,
+      "stage": "background.sweep",
+      "startMs": 11584.536567
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 406.828768,
+      "stage": "inventory.scan",
+      "startMs": 11543.739287
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 395.307597,
+      "stage": "inventory.scan",
+      "startMs": 11950.587412
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 397.355174,
+      "stage": "watch.poll",
+      "startMs": 11950.586139
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 804.209459,
+      "stage": "keeper.refresh",
+      "startMs": 11543.737905
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 40.61178,
+      "stage": "native.tool",
+      "startMs": 12347.975547
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004569,
+      "stage": "background.sweep",
+      "startMs": 12584.679041
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 401.032184,
+      "stage": "inventory.scan",
+      "startMs": 12388.691353
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 401.121062,
+      "stage": "result.accept",
+      "startMs": 12388.621601
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.196545,
+      "stage": "resolve.command.env",
+      "startMs": 12790.401417
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.40623,
+      "stage": "resolve.command.env",
+      "startMs": 12793.679626
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 17.557236,
+      "stage": "workspace.profile",
+      "startMs": 12790.372452
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.068381,
+      "stage": "resolve.command.mod",
+      "startMs": 12807.99972
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.015432,
+      "stage": "workspace.resolve",
+      "startMs": 12790.33954
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.16747,
+      "stage": "binding.check",
+      "startMs": 12790.197211
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00503,
+      "stage": "queue.wait",
+      "startMs": 12812.380831
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 394.78989,
+      "stage": "inventory.scan",
+      "startMs": 12812.39089
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003486,
+      "stage": "background.sweep",
+      "startMs": 13584.28432
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 407.67245,
+      "stage": "inventory.scan",
+      "startMs": 13207.19685
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 409.788305,
+      "stage": "watch.poll",
+      "startMs": 13207.195367
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 804.600295,
+      "stage": "keeper.refresh",
+      "startMs": 12812.390549
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 39.546247,
+      "stage": "native.tool",
+      "startMs": 13617.019129
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 387.265073,
+      "stage": "inventory.scan",
+      "startMs": 13656.665776
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 387.352318,
+      "stage": "result.accept",
+      "startMs": 13656.597267
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.335667,
+      "stage": "resolve.command.env",
+      "startMs": 14044.765315
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.498625,
+      "stage": "resolve.command.env",
+      "startMs": 14048.178368
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.679589,
+      "stage": "workspace.profile",
+      "startMs": 14044.705762
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.846,
+      "stage": "resolve.command.mod",
+      "startMs": 14061.449242
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.789918,
+      "stage": "workspace.resolve",
+      "startMs": 14044.631943
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.00818,
+      "stage": "binding.check",
+      "startMs": 14044.416797
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004098,
+      "stage": "queue.wait",
+      "startMs": 14065.436339
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 403.257905,
+      "stage": "inventory.scan",
+      "startMs": 14065.443242
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.002344,
+      "stage": "background.sweep",
+      "startMs": 14584.036805
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 404.218799,
+      "stage": "inventory.scan",
+      "startMs": 14468.720544
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 406.610274,
+      "stage": "watch.poll",
+      "startMs": 14468.718871
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 809.897335,
+      "stage": "keeper.refresh",
+      "startMs": 14065.443031
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 38.941356,
+      "stage": "native.tool",
+      "startMs": 14875.37453
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 396.679576,
+      "stage": "inventory.scan",
+      "startMs": 14914.384866
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 396.742265,
+      "stage": "result.accept",
+      "startMs": 14914.336705
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.039967,
+      "stage": "resolve.command.env",
+      "startMs": 15311.93169
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.018519,
+      "stage": "resolve.command.env",
+      "startMs": 15316.127681
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 18.043984,
+      "stage": "workspace.profile",
+      "startMs": 15311.877277
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.360031,
+      "stage": "resolve.command.mod",
+      "startMs": 15330.007875
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.810123,
+      "stage": "workspace.resolve",
+      "startMs": 15311.813316
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 23.024417,
+      "stage": "binding.check",
+      "startMs": 15311.604642
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004909,
+      "stage": "queue.wait",
+      "startMs": 15334.64517
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004439,
+      "stage": "background.sweep",
+      "startMs": 15584.739362
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 395.096617,
+      "stage": "inventory.scan",
+      "startMs": 15334.655229
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 398.774981,
+      "stage": "inventory.scan",
+      "startMs": 15729.771583
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 401.251506,
+      "stage": "watch.poll",
+      "startMs": 15729.770391
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 796.376277,
+      "stage": "keeper.refresh",
+      "startMs": 15334.654928
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 39.926996,
+      "stage": "native.tool",
+      "startMs": 16131.065359
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 405.506199,
+      "stage": "inventory.scan",
+      "startMs": 16171.070293
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 405.578946,
+      "stage": "result.accept",
+      "startMs": 16171.019267
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.593073,
+      "stage": "resolve.command.env",
+      "startMs": 16577.356184
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.82336,
+      "stage": "resolve.command.env",
+      "startMs": 16580.996827
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 17.831553,
+      "stage": "workspace.profile",
+      "startMs": 16577.326298
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.628448,
+      "stage": "resolve.command.mod",
+      "startMs": 16595.233694
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.752393,
+      "stage": "workspace.resolve",
+      "startMs": 16577.291602
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.969533,
+      "stage": "binding.check",
+      "startMs": 16577.079572
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 392.098517,
+      "stage": "inventory.scan",
+      "startMs": 16584.883304
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 394.509228,
+      "stage": "watch.poll",
+      "startMs": 16584.880759
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 403.419058,
+      "stage": "inventory.scan",
+      "startMs": 16979.401098
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 797.993069,
+      "stage": "background.sweep",
+      "startMs": 16584.84951
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 782.781111,
+      "stage": "queue.wait",
+      "startMs": 16600.067379
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00492,
+      "stage": "background.sweep",
+      "startMs": 17584.292407
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 391.677281,
+      "stage": "inventory.scan",
+      "startMs": 17382.851866
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 386.523682,
+      "stage": "inventory.scan",
+      "startMs": 17774.547832
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 389.066001,
+      "stage": "watch.poll",
+      "startMs": 17774.5467
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 780.769993,
+      "stage": "keeper.refresh",
+      "startMs": 17382.851395
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 37.252949,
+      "stage": "native.tool",
+      "startMs": 18163.658768
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003286,
+      "stage": "background.sweep",
+      "startMs": 18584.123255
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 396.772339,
+      "stage": "inventory.scan",
+      "startMs": 18200.999202
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 396.837452,
+      "stage": "result.accept",
+      "startMs": 18200.944759
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.435266,
+      "stage": "resolve.command.env",
+      "startMs": 18598.669496
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.501373,
+      "stage": "resolve.command.env",
+      "startMs": 18602.144817
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 15.614718,
+      "stage": "workspace.profile",
+      "startMs": 18598.609323
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.599363,
+      "stage": "resolve.command.mod",
+      "startMs": 18614.299904
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.496133,
+      "stage": "workspace.resolve",
+      "startMs": 18598.536676
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.722441,
+      "stage": "binding.check",
+      "startMs": 18598.313645
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003286,
+      "stage": "queue.wait",
+      "startMs": 18619.047186
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 405.231048,
+      "stage": "inventory.scan",
+      "startMs": 18619.053088
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 392.642112,
+      "stage": "inventory.scan",
+      "startMs": 19024.301128
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 394.836434,
+      "stage": "watch.poll",
+      "startMs": 19024.299956
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 800.089825,
+      "stage": "keeper.refresh",
+      "startMs": 18619.052877
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 36.590989,
+      "stage": "native.tool",
+      "startMs": 19419.172468
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.006302,
+      "stage": "background.sweep",
+      "startMs": 19584.806571
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 391.798468,
+      "stage": "inventory.scan",
+      "startMs": 19455.864698
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 391.886255,
+      "stage": "result.accept",
+      "startMs": 19455.792381
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.733439,
+      "stage": "resolve.command.env",
+      "startMs": 19848.579526
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.255937,
+      "stage": "resolve.command.env",
+      "startMs": 19852.355735
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.579519,
+      "stage": "workspace.profile",
+      "startMs": 19848.518211
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.175953,
+      "stage": "resolve.command.mod",
+      "startMs": 19865.167292
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.178502,
+      "stage": "workspace.resolve",
+      "startMs": 19848.445273
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.403026,
+      "stage": "binding.check",
+      "startMs": 19848.227201
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004409,
+      "stage": "queue.wait",
+      "startMs": 19869.646728
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 389.482156,
+      "stage": "inventory.scan",
+      "startMs": 19869.656667
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.0052,
+      "stage": "background.sweep",
+      "startMs": 20584.956589
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 392.794769,
+      "stage": "inventory.scan",
+      "startMs": 20259.153952
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 394.775458,
+      "stage": "watch.poll",
+      "startMs": 20259.152649
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 784.279466,
+      "stage": "keeper.refresh",
+      "startMs": 19869.656256
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 35.289872,
+      "stage": "native.tool",
+      "startMs": 20653.963624
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 398.885989,
+      "stage": "inventory.scan",
+      "startMs": 20689.357733
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 398.972852,
+      "stage": "result.accept",
+      "startMs": 20689.287
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.236019,
+      "stage": "resolve.command.env",
+      "startMs": 21089.017252
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.158773,
+      "stage": "resolve.command.env",
+      "startMs": 21092.300851
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.970768,
+      "stage": "workspace.profile",
+      "startMs": 21088.964472
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.336276,
+      "stage": "resolve.command.mod",
+      "startMs": 21106.004191
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.718041,
+      "stage": "workspace.resolve",
+      "startMs": 21088.902225
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.917157,
+      "stage": "binding.check",
+      "startMs": 21088.70897
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004949,
+      "stage": "queue.wait",
+      "startMs": 21110.642728
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 408.641335,
+      "stage": "inventory.scan",
+      "startMs": 21110.652907
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003987,
+      "stage": "background.sweep",
+      "startMs": 21584.866934
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 395.911713,
+      "stage": "inventory.scan",
+      "startMs": 21519.310152
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 397.882884,
+      "stage": "watch.poll",
+      "startMs": 21519.308709
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 806.544808,
+      "stage": "keeper.refresh",
+      "startMs": 21110.652486
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 38.002554,
+      "stage": "native.tool",
+      "startMs": 21917.234504
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 394.954636,
+      "stage": "inventory.scan",
+      "startMs": 21955.340132
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 395.041851,
+      "stage": "result.accept",
+      "startMs": 21955.270731
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.475662,
+      "stage": "resolve.command.env",
+      "startMs": 22350.996543
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.419065,
+      "stage": "resolve.command.env",
+      "startMs": 22354.554139
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.59563,
+      "stage": "workspace.profile",
+      "startMs": 22350.964763
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.673132,
+      "stage": "resolve.command.mod",
+      "startMs": 22367.629484
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.636035,
+      "stage": "workspace.resolve",
+      "startMs": 22350.932252
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.76031,
+      "stage": "binding.check",
+      "startMs": 22350.813608
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00492,
+      "stage": "queue.wait",
+      "startMs": 22372.589347
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003827,
+      "stage": "background.sweep",
+      "startMs": 22584.561289
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 390.083711,
+      "stage": "inventory.scan",
+      "startMs": 22372.599546
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 391.619169,
+      "stage": "inventory.scan",
+      "startMs": 22762.699457
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 394.371635,
+      "stage": "watch.poll",
+      "startMs": 22762.698215
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 784.483438,
+      "stage": "keeper.refresh",
+      "startMs": 22372.599156
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 38.333709,
+      "stage": "native.tool",
+      "startMs": 23157.11782
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004168,
+      "stage": "background.sweep",
+      "startMs": 23584.93223
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 393.214601,
+      "stage": "inventory.scan",
+      "startMs": 23195.551908
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 393.292778,
+      "stage": "result.accept",
+      "startMs": 23195.483469
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.351816,
+      "stage": "resolve.command.env",
+      "startMs": 23589.711262
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.484849,
+      "stage": "resolve.command.env",
+      "startMs": 23594.156835
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 17.338643,
+      "stage": "workspace.profile",
+      "startMs": 23589.65713
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.226469,
+      "stage": "resolve.command.mod",
+      "startMs": 23607.056347
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.951682,
+      "stage": "workspace.resolve",
+      "startMs": 23589.590053
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.161116,
+      "stage": "binding.check",
+      "startMs": 23589.3868
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004899,
+      "stage": "queue.wait",
+      "startMs": 23611.564377
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 394.908468,
+      "stage": "inventory.scan",
+      "startMs": 23611.574617
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 393.264224,
+      "stage": "inventory.scan",
+      "startMs": 24006.496059
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 395.803407,
+      "stage": "watch.poll",
+      "startMs": 24006.494717
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 790.735641,
+      "stage": "keeper.refresh",
+      "startMs": 23611.574306
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 42.390266,
+      "stage": "native.tool",
+      "startMs": 24402.341737
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004358,
+      "stage": "background.sweep",
+      "startMs": 24584.77324
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 392.427884,
+      "stage": "inventory.scan",
+      "startMs": 24444.837141
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 392.516181,
+      "stage": "result.accept",
+      "startMs": 24444.766468
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.916093,
+      "stage": "resolve.command.env",
+      "startMs": 24838.095734
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.722299,
+      "stage": "resolve.command.env",
+      "startMs": 24842.090245
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 17.699013,
+      "stage": "workspace.profile",
+      "startMs": 24838.036633
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.350493,
+      "stage": "resolve.command.mod",
+      "startMs": 24855.815597
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.488545,
+      "stage": "workspace.resolve",
+      "startMs": 24837.970828
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.705104,
+      "stage": "binding.check",
+      "startMs": 24837.762986
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00521,
+      "stage": "queue.wait",
+      "startMs": 24860.48403
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 394.060236,
+      "stage": "inventory.scan",
+      "startMs": 24860.49464
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.01066,
+      "stage": "background.sweep",
+      "startMs": 25583.986573
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 404.561851,
+      "stage": "inventory.scan",
+      "startMs": 25254.575485
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 406.940722,
+      "stage": "watch.poll",
+      "startMs": 25254.574072
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 801.027318,
+      "stage": "keeper.refresh",
+      "startMs": 24860.494289
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 38.613076,
+      "stage": "native.tool",
+      "startMs": 25661.555501
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 403.066458,
+      "stage": "inventory.scan",
+      "startMs": 25700.324271
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 403.202575,
+      "stage": "result.accept",
+      "startMs": 25700.203533
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.942553,
+      "stage": "resolve.command.env",
+      "startMs": 26104.269488
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.619355,
+      "stage": "resolve.command.env",
+      "startMs": 26108.281963
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.755532,
+      "stage": "workspace.profile",
+      "startMs": 26104.196179
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 5.022282,
+      "stage": "resolve.command.mod",
+      "startMs": 26121.018507
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.182847,
+      "stage": "workspace.resolve",
+      "startMs": 26104.116268
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.421959,
+      "stage": "binding.check",
+      "startMs": 26103.885613
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00515,
+      "stage": "queue.wait",
+      "startMs": 26126.323402
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 401.481505,
+      "stage": "inventory.scan",
+      "startMs": 26126.333762
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003136,
+      "stage": "background.sweep",
+      "startMs": 26584.282729
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 400.078747,
+      "stage": "inventory.scan",
+      "startMs": 26527.833993
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 402.211293,
+      "stage": "watch.poll",
+      "startMs": 26527.832891
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 803.716984,
+      "stage": "keeper.refresh",
+      "startMs": 26126.333431
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 39.519758,
+      "stage": "native.tool",
+      "startMs": 26930.082155
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 400.293572,
+      "stage": "inventory.scan",
+      "startMs": 26969.72751
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 400.402338,
+      "stage": "result.accept",
+      "startMs": 26969.635115
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.502001,
+      "stage": "resolve.command.env",
+      "startMs": 27370.813809
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.190042,
+      "stage": "resolve.command.env",
+      "startMs": 27374.395741
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 17.269673,
+      "stage": "workspace.profile",
+      "startMs": 27370.757242
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.571239,
+      "stage": "resolve.command.mod",
+      "startMs": 27388.144537
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.26871,
+      "stage": "workspace.resolve",
+      "startMs": 27370.691478
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.496871,
+      "stage": "binding.check",
+      "startMs": 27370.478646
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004899,
+      "stage": "queue.wait",
+      "startMs": 27392.99288
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.002705,
+      "stage": "background.sweep",
+      "startMs": 27584.940397
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 394.441845,
+      "stage": "inventory.scan",
+      "startMs": 27393.002718
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 396.088804,
+      "stage": "inventory.scan",
+      "startMs": 27787.463349
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 398.297123,
+      "stage": "watch.poll",
+      "startMs": 27787.462417
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 792.763133,
+      "stage": "keeper.refresh",
+      "startMs": 27393.002367
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 37.768301,
+      "stage": "native.tool",
+      "startMs": 28185.79652
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.007534,
+      "stage": "background.sweep",
+      "startMs": 28584.962904
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 397.04522,
+      "stage": "inventory.scan",
+      "startMs": 28223.640263
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 397.112897,
+      "stage": "result.accept",
+      "startMs": 28223.591511
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.219167,
+      "stage": "resolve.command.env",
+      "startMs": 28621.545246
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.890967,
+      "stage": "resolve.command.env",
+      "startMs": 28624.836359
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.36223,
+      "stage": "workspace.profile",
+      "startMs": 28621.48952
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.961458,
+      "stage": "resolve.command.mod",
+      "startMs": 28637.918957
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.698535,
+      "stage": "workspace.resolve",
+      "startMs": 28621.422975
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.909854,
+      "stage": "binding.check",
+      "startMs": 28621.217337
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004699,
+      "stage": "queue.wait",
+      "startMs": 28642.142099
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 403.61377,
+      "stage": "inventory.scan",
+      "startMs": 28642.151998
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 410.279053,
+      "stage": "inventory.scan",
+      "startMs": 29045.786186
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 413.388443,
+      "stage": "watch.poll",
+      "startMs": 29045.784733
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 817.031658,
+      "stage": "keeper.refresh",
+      "startMs": 28642.151647
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 38.098955,
+      "stage": "native.tool",
+      "startMs": 29459.228811
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004719,
+      "stage": "background.sweep",
+      "startMs": 29584.304655
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 403.59804,
+      "stage": "inventory.scan",
+      "startMs": 29497.404831
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 403.668132,
+      "stage": "result.accept",
+      "startMs": 29497.353615
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.811675,
+      "stage": "resolve.command.env",
+      "startMs": 29901.779247
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.4535,
+      "stage": "resolve.command.env",
+      "startMs": 29905.667016
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 17.177017,
+      "stage": "workspace.profile",
+      "startMs": 29901.72787
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.250564,
+      "stage": "resolve.command.mod",
+      "startMs": 29918.986241
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.70738,
+      "stage": "workspace.resolve",
+      "startMs": 29901.665742
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.904312,
+      "stage": "binding.check",
+      "startMs": 29901.471786
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003206,
+      "stage": "queue.wait",
+      "startMs": 29923.38765
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 401.289321,
+      "stage": "inventory.scan",
+      "startMs": 29923.393761
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00557,
+      "stage": "background.sweep",
+      "startMs": 30584.296842
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 394.475758,
+      "stage": "inventory.scan",
+      "startMs": 30324.706907
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 396.411953,
+      "stage": "watch.poll",
+      "startMs": 30324.705755
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 805.64496,
+      "stage": "keeper.refresh",
+      "startMs": 29923.393491
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 39.146282,
+      "stage": "native.tool",
+      "startMs": 30729.135024
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 392.689084,
+      "stage": "inventory.scan",
+      "startMs": 30768.353472
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 392.750701,
+      "stage": "result.accept",
+      "startMs": 30768.305952
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.040089,
+      "stage": "resolve.command.env",
+      "startMs": 31161.776963
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.639503,
+      "stage": "resolve.command.env",
+      "startMs": 31164.892084
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.672925,
+      "stage": "workspace.profile",
+      "startMs": 31161.724353
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.298615,
+      "stage": "resolve.command.mod",
+      "startMs": 31178.466821
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.341019,
+      "stage": "workspace.resolve",
+      "startMs": 31161.663929
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.535185,
+      "stage": "binding.check",
+      "startMs": 31161.475504
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004067,
+      "stage": "queue.wait",
+      "startMs": 31183.026579
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004178,
+      "stage": "background.sweep",
+      "startMs": 31584.099831
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 450.816008,
+      "stage": "inventory.scan",
+      "startMs": 31183.035505
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 405.577205,
+      "stage": "inventory.scan",
+      "startMs": 31633.870199
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 407.46552,
+      "stage": "watch.poll",
+      "startMs": 31633.869077
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 858.305834,
+      "stage": "keeper.refresh",
+      "startMs": 31183.035205
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 41.357085,
+      "stage": "native.tool",
+      "startMs": 32041.368922
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 404.095958,
+      "stage": "inventory.scan",
+      "startMs": 32082.842197
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 404.195095,
+      "stage": "result.accept",
+      "startMs": 32082.762847
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.641455,
+      "stage": "resolve.command.env",
+      "startMs": 32487.67193
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.773366,
+      "stage": "resolve.command.env",
+      "startMs": 32491.388867
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 15.931145,
+      "stage": "workspace.profile",
+      "startMs": 32487.641914
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.863193,
+      "stage": "resolve.command.mod",
+      "startMs": 32503.648512
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.14464,
+      "stage": "workspace.resolve",
+      "startMs": 32487.595576
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.355698,
+      "stage": "binding.check",
+      "startMs": 32487.392072
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004448,
+      "stage": "queue.wait",
+      "startMs": 32507.764893
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003637,
+      "stage": "background.sweep",
+      "startMs": 32584.066678
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 410.096456,
+      "stage": "inventory.scan",
+      "startMs": 32507.775833
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 402.708419,
+      "stage": "inventory.scan",
+      "startMs": 32917.891365
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 405.693334,
+      "stage": "watch.poll",
+      "startMs": 32917.889812
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 815.81688,
+      "stage": "keeper.refresh",
+      "startMs": 32507.775483
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 38.746707,
+      "stage": "native.tool",
+      "startMs": 33323.628071
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.015108,
+      "stage": "background.sweep",
+      "startMs": 33584.458847
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 405.106606,
+      "stage": "inventory.scan",
+      "startMs": 33362.475488
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 405.195554,
+      "stage": "result.accept",
+      "startMs": 33362.402941
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.583595,
+      "stage": "resolve.command.env",
+      "startMs": 33768.451034
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.491163,
+      "stage": "resolve.command.env",
+      "startMs": 33772.122255
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 15.927839,
+      "stage": "workspace.profile",
+      "startMs": 33768.396722
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.191974,
+      "stage": "resolve.command.mod",
+      "startMs": 33784.390565
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.500141,
+      "stage": "workspace.resolve",
+      "startMs": 33768.331539
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.720457,
+      "stage": "binding.check",
+      "startMs": 33768.119007
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004679,
+      "stage": "queue.wait",
+      "startMs": 33788.856977
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 398.634898,
+      "stage": "inventory.scan",
+      "startMs": 33788.868499
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 396.434363,
+      "stage": "inventory.scan",
+      "startMs": 34187.520259
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.017633,
+      "stage": "background.sweep",
+      "startMs": 34584.36645
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 399.030094,
+      "stage": "watch.poll",
+      "startMs": 34187.518896
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 797.687735,
+      "stage": "keeper.refresh",
+      "startMs": 33788.868168
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 38.89648,
+      "stage": "native.tool",
+      "startMs": 34586.585429
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 396.863283,
+      "stage": "inventory.scan",
+      "startMs": 34625.585875
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 396.949726,
+      "stage": "result.accept",
+      "startMs": 34625.513949
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.710595,
+      "stage": "resolve.command.env",
+      "startMs": 35023.278984
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.310219,
+      "stage": "resolve.command.env",
+      "startMs": 35027.030046
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 18.264831,
+      "stage": "workspace.profile",
+      "startMs": 35023.205265
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.080584,
+      "stage": "resolve.command.mod",
+      "startMs": 35041.542112
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.732155,
+      "stage": "workspace.resolve",
+      "startMs": 35023.136345
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.944766,
+      "stage": "binding.check",
+      "startMs": 35022.931418
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004799,
+      "stage": "queue.wait",
+      "startMs": 35045.893056
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 394.920174,
+      "stage": "inventory.scan",
+      "startMs": 35045.905039
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00539,
+      "stage": "background.sweep",
+      "startMs": 35584.041743
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 397.482621,
+      "stage": "inventory.scan",
+      "startMs": 35440.844971
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 399.476375,
+      "stage": "watch.poll",
+      "startMs": 35440.844109
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 794.430865,
+      "stage": "keeper.refresh",
+      "startMs": 35045.904167
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 38.246844,
+      "stage": "native.tool",
+      "startMs": 35840.364247
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 391.95172,
+      "stage": "inventory.scan",
+      "startMs": 35878.746186
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 392.058332,
+      "stage": "result.accept",
+      "startMs": 35878.653671
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.747204,
+      "stage": "resolve.command.env",
+      "startMs": 36271.306335
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.834872,
+      "stage": "resolve.command.env",
+      "startMs": 36275.12325
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.269844,
+      "stage": "workspace.profile",
+      "startMs": 36271.278202
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.721406,
+      "stage": "resolve.command.mod",
+      "startMs": 36287.612578
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.21391,
+      "stage": "workspace.resolve",
+      "startMs": 36271.247444
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.333276,
+      "stage": "binding.check",
+      "startMs": 36271.130984
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003306,
+      "stage": "queue.wait",
+      "startMs": 36291.475541
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004719,
+      "stage": "background.sweep",
+      "startMs": 36584.679822
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 409.809823,
+      "stage": "inventory.scan",
+      "startMs": 36291.481492
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 430.277342,
+      "stage": "inventory.scan",
+      "startMs": 36701.306844
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 432.313275,
+      "stage": "watch.poll",
+      "startMs": 36701.305412
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 842.143096,
+      "stage": "keeper.refresh",
+      "startMs": 36291.481282
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 39.809394,
+      "stage": "native.tool",
+      "startMs": 37133.654144
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 400.831333,
+      "stage": "inventory.scan",
+      "startMs": 37173.53917
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 400.896375,
+      "stage": "result.accept",
+      "startMs": 37173.489677
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.758706,
+      "stage": "resolve.command.env",
+      "startMs": 37644.156066
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.719884,
+      "stage": "resolve.command.env",
+      "startMs": 37647.971199
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 18.393073,
+      "stage": "workspace.profile",
+      "startMs": 37644.122523
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.639158,
+      "stage": "resolve.command.mod",
+      "startMs": 37662.580509
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 23.505885,
+      "stage": "workspace.resolve",
+      "startMs": 37644.086856
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 23.659665,
+      "stage": "binding.check",
+      "startMs": 37643.943325
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 397.977194,
+      "stage": "inventory.scan",
+      "startMs": 37584.022745
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 399.982631,
+      "stage": "watch.poll",
+      "startMs": 37584.016693
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 397.735278,
+      "stage": "inventory.scan",
+      "startMs": 37984.004323
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 797.779063,
+      "stage": "background.sweep",
+      "startMs": 37583.987378
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 714.08337,
+      "stage": "queue.wait",
+      "startMs": 37667.689213
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003406,
+      "stage": "background.sweep",
+      "startMs": 38584.240999
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 396.452646,
+      "stage": "inventory.scan",
+      "startMs": 38381.77636
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 483.720883,
+      "stage": "inventory.scan",
+      "startMs": 38778.249294
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 485.719797,
+      "stage": "watch.poll",
+      "startMs": 38778.248232
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 1.904576,
+      "stage": "keeper.close",
+      "startMs": 39263.976976
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.002555,
+      "stage": "background.sweep",
+      "startMs": 39584.291856
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 404.63907,
+      "stage": "inventory.scan",
+      "startMs": 39265.898403
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 27.402772,
+      "stage": "keeper.open",
+      "startMs": 39670.556048
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.009898,
+      "stage": "background.sweep",
+      "startMs": 40584.301895
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.006362,
+      "stage": "background.sweep",
+      "startMs": 41584.306111
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 606.726685,
+      "stage": "inventory.scan",
+      "startMs": 41520.774154
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2430.443542,
+      "stage": "keeper.initial_load",
+      "startMs": 39697.989788
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.005901,
+      "stage": "background.sweep",
+      "startMs": 42584.441895
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 942.614443,
+      "stage": "barrier.go_list",
+      "startMs": 42128.469017
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3373.125472,
+      "stage": "keeper.barrier",
+      "startMs": 39697.989257
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 392.193352,
+      "stage": "inventory.scan",
+      "startMs": 43071.121011
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4197.432271,
+      "stage": "keeper.build",
+      "startMs": 39265.897522
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 5081.556909,
+      "stage": "keeper.refresh",
+      "startMs": 38381.775588
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.03945,
+      "stage": "native.connect",
+      "startMs": 43463.335263
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 37.94863,
+      "stage": "native.tool",
+      "startMs": 43465.411753
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00529,
+      "stage": "background.sweep",
+      "startMs": 43584.232085
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 397.1815,
+      "stage": "inventory.scan",
+      "startMs": 43503.42772
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 397.249438,
+      "stage": "result.accept",
+      "startMs": 43503.377856
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.998431,
+      "stage": "resolve.command.env",
+      "startMs": 43902.017929
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.850842,
+      "stage": "resolve.command.env",
+      "startMs": 43905.061575
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 15.649053,
+      "stage": "workspace.profile",
+      "startMs": 43901.980909
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.066647,
+      "stage": "resolve.command.mod",
+      "startMs": 43917.697289
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.104023,
+      "stage": "workspace.resolve",
+      "startMs": 43901.938669
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.262472,
+      "stage": "binding.check",
+      "startMs": 43901.786492
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004929,
+      "stage": "queue.wait",
+      "startMs": 43922.066147
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 396.912762,
+      "stage": "inventory.scan",
+      "startMs": 43922.076646
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004699,
+      "stage": "background.sweep",
+      "startMs": 44584.312351
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 409.493903,
+      "stage": "inventory.scan",
+      "startMs": 44319.010468
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 411.761633,
+      "stage": "watch.poll",
+      "startMs": 44319.009266
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.589556,
+      "stage": "keeper.close",
+      "startMs": 44730.77658
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 406.678277,
+      "stage": "inventory.scan",
+      "startMs": 44734.384832
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 27.297002,
+      "stage": "keeper.open",
+      "startMs": 45141.085371
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.007805,
+      "stage": "background.sweep",
+      "startMs": 45584.753137
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.006302,
+      "stage": "background.sweep",
+      "startMs": 46584.2343
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 480.395401,
+      "stage": "inventory.scan",
+      "startMs": 46863.522687
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2176.482513,
+      "stage": "keeper.initial_load",
+      "startMs": 45168.405476
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.005611,
+      "stage": "background.sweep",
+      "startMs": 47584.412648
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 931.522658,
+      "stage": "barrier.go_list",
+      "startMs": 47344.924527
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3108.076193,
+      "stage": "keeper.barrier",
+      "startMs": 45168.405126
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.005801,
+      "stage": "background.sweep",
+      "startMs": 48584.845776
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 389.627747,
+      "stage": "inventory.scan",
+      "startMs": 48276.487311
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3931.745915,
+      "stage": "keeper.build",
+      "startMs": 44734.38375
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4744.055684,
+      "stage": "keeper.refresh",
+      "startMs": 43922.076336
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.471626,
+      "stage": "native.connect",
+      "startMs": 48666.134574
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 38.392598,
+      "stage": "native.tool",
+      "startMs": 48668.643711
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 399.165182,
+      "stage": "inventory.scan",
+      "startMs": 48707.10545
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 399.229022,
+      "stage": "result.accept",
+      "startMs": 48707.056167
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.02554,
+      "stage": "resolve.command.env",
+      "startMs": 49107.76354
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.671033,
+      "stage": "resolve.command.env",
+      "startMs": 49111.862658
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.169725,
+      "stage": "workspace.profile",
+      "startMs": 49107.710901
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.591641,
+      "stage": "resolve.command.mod",
+      "startMs": 49123.950047
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.188903,
+      "stage": "workspace.resolve",
+      "startMs": 49107.626792
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.39385,
+      "stage": "binding.check",
+      "startMs": 49107.427806
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004979,
+      "stage": "queue.wait",
+      "startMs": 49127.838368
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 394.230605,
+      "stage": "inventory.scan",
+      "startMs": 49127.848998
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003807,
+      "stage": "background.sweep",
+      "startMs": 49584.671816
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 389.173719,
+      "stage": "inventory.scan",
+      "startMs": 49522.094662
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 391.834282,
+      "stage": "watch.poll",
+      "startMs": 49522.09369
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.313776,
+      "stage": "keeper.close",
+      "startMs": 49913.934614
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 394.379146,
+      "stage": "inventory.scan",
+      "startMs": 49917.271985
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 25.767384,
+      "stage": "keeper.open",
+      "startMs": 50311.670778
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.022783,
+      "stage": "background.sweep",
+      "startMs": 50584.10854
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.01053,
+      "stage": "background.sweep",
+      "startMs": 51584.313394
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 482.299593,
+      "stage": "inventory.scan",
+      "startMs": 51962.374613
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2108.092651,
+      "stage": "keeper.initial_load",
+      "startMs": 50337.457198
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.006903,
+      "stage": "background.sweep",
+      "startMs": 52584.228499
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 943.827521,
+      "stage": "barrier.go_list",
+      "startMs": 52445.572692
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3051.976057,
+      "stage": "keeper.barrier",
+      "startMs": 50337.457038
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003777,
+      "stage": "background.sweep",
+      "startMs": 53583.981767
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 395.270176,
+      "stage": "inventory.scan",
+      "startMs": 53389.439888
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3867.458087,
+      "stage": "keeper.build",
+      "startMs": 49917.270482
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4656.882387,
+      "stage": "keeper.refresh",
+      "startMs": 49127.848587
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.120373,
+      "stage": "native.connect",
+      "startMs": 53784.733589
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 39.923448,
+      "stage": "native.tool",
+      "startMs": 53786.907813
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 407.898886,
+      "stage": "inventory.scan",
+      "startMs": 53826.953171
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 407.988356,
+      "stage": "result.accept",
+      "startMs": 53826.880735
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.275213,
+      "stage": "resolve.command.env",
+      "startMs": 54236.604266
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.256889,
+      "stage": "resolve.command.env",
+      "startMs": 54239.925706
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 17.114088,
+      "stage": "workspace.profile",
+      "startMs": 54236.546687
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.387463,
+      "stage": "resolve.command.mod",
+      "startMs": 54253.734815
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.812798,
+      "stage": "workspace.resolve",
+      "startMs": 54236.473289
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.033615,
+      "stage": "binding.check",
+      "startMs": 54236.258013
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003226,
+      "stage": "queue.wait",
+      "startMs": 54258.303731
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.002786,
+      "stage": "background.sweep",
+      "startMs": 54584.134658
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 399.554284,
+      "stage": "inventory.scan",
+      "startMs": 54258.309782
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 394.300245,
+      "stage": "inventory.scan",
+      "startMs": 54657.880677
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 396.3107,
+      "stage": "watch.poll",
+      "startMs": 54657.878994
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.518633,
+      "stage": "keeper.close",
+      "startMs": 55054.196136
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 413.646047,
+      "stage": "inventory.scan",
+      "startMs": 55057.736169
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 32.12162,
+      "stage": "keeper.open",
+      "startMs": 55471.414486
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.006332,
+      "stage": "background.sweep",
+      "startMs": 55584.461478
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.007675,
+      "stage": "background.sweep",
+      "startMs": 56584.402665
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.005641,
+      "stage": "background.sweep",
+      "startMs": 57584.536908
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 460.24222,
+      "stage": "inventory.scan",
+      "startMs": 57396.512133
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2354.000032,
+      "stage": "keeper.initial_load",
+      "startMs": 55503.550403
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.013786,
+      "stage": "background.sweep",
+      "startMs": 58584.526907
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 943.516497,
+      "stage": "barrier.go_list",
+      "startMs": 57857.576985
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3297.5639,
+      "stage": "keeper.barrier",
+      "startMs": 55503.550242
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 395.706278,
+      "stage": "inventory.scan",
+      "startMs": 58801.117979
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4139.107224,
+      "stage": "keeper.build",
+      "startMs": 55057.734706
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4938.534993,
+      "stage": "keeper.refresh",
+      "startMs": 54258.309482
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.281366,
+      "stage": "native.connect",
+      "startMs": 59196.847551
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 40.541965,
+      "stage": "native.tool",
+      "startMs": 59199.155488
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00508,
+      "stage": "background.sweep",
+      "startMs": 59584.729777
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 401.699631,
+      "stage": "inventory.scan",
+      "startMs": 59239.799997
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 401.785854,
+      "stage": "result.accept",
+      "startMs": 59239.731317
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.743547,
+      "stage": "resolve.command.env",
+      "startMs": 59642.576761
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.342861,
+      "stage": "resolve.command.env",
+      "startMs": 59646.364662
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 18.106691,
+      "stage": "workspace.profile",
+      "startMs": 59642.545702
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.290049,
+      "stage": "resolve.command.mod",
+      "startMs": 59660.738126
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.806384,
+      "stage": "workspace.resolve",
+      "startMs": 59642.50219
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.934496,
+      "stage": "binding.check",
+      "startMs": 59642.383005
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.006993,
+      "stage": "queue.wait",
+      "startMs": 59665.339342
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 429.406907,
+      "stage": "inventory.scan",
+      "startMs": 59665.351666
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 401.873098,
+      "stage": "inventory.scan",
+      "startMs": 60094.774132
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 404.234637,
+      "stage": "watch.poll",
+      "startMs": 60094.77311
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.36489,
+      "stage": "keeper.close",
+      "startMs": 60499.013878
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.002765,
+      "stage": "background.sweep",
+      "startMs": 60584.039229
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 410.09547,
+      "stage": "inventory.scan",
+      "startMs": 60503.390991
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 28.908494,
+      "stage": "keeper.open",
+      "startMs": 60913.517069
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00551,
+      "stage": "background.sweep",
+      "startMs": 61584.965693
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.009678,
+      "stage": "background.sweep",
+      "startMs": 62583.995625
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 465.540729,
+      "stage": "inventory.scan",
+      "startMs": 62580.428691
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2104.483021,
+      "stage": "keeper.initial_load",
+      "startMs": 60942.44544
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.006983,
+      "stage": "background.sweep",
+      "startMs": 63584.815976
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 941.750849,
+      "stage": "barrier.go_list",
+      "startMs": 63046.954239
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3046.294043,
+      "stage": "keeper.barrier",
+      "startMs": 60942.44523
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 397.729264,
+      "stage": "inventory.scan",
+      "startMs": 63988.747308
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3883.112601,
+      "stage": "keeper.build",
+      "startMs": 60503.390099
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4721.153781,
+      "stage": "keeper.refresh",
+      "startMs": 59665.351325
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.213198,
+      "stage": "native.connect",
+      "startMs": 64386.508352
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 37.733634,
+      "stage": "native.tool",
+      "startMs": 64388.764691
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00526,
+      "stage": "background.sweep",
+      "startMs": 64584.200365
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 397.601833,
+      "stage": "inventory.scan",
+      "startMs": 64426.740011
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 397.830314,
+      "stage": "result.accept",
+      "startMs": 64426.529003
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.270905,
+      "stage": "resolve.command.env",
+      "startMs": 64825.599408
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.719964,
+      "stage": "resolve.command.env",
+      "startMs": 64828.945534
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 16.356267,
+      "stage": "workspace.profile",
+      "startMs": 64825.535828
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.135537,
+      "stage": "resolve.command.mod",
+      "startMs": 64841.963299
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 20.941884,
+      "stage": "workspace.resolve",
+      "startMs": 64825.460546
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 21.173712,
+      "stage": "binding.check",
+      "startMs": 64825.238777
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.005631,
+      "stage": "queue.wait",
+      "startMs": 64846.42928
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 391.595795,
+      "stage": "inventory.scan",
+      "startMs": 64846.440251
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.002826,
+      "stage": "background.sweep",
+      "startMs": 65584.27238
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 400.541923,
+      "stage": "inventory.scan",
+      "startMs": 65238.056594
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 402.758547,
+      "stage": "watch.poll",
+      "startMs": 65238.055392
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.916915,
+      "stage": "keeper.close",
+      "startMs": 65640.819209
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 405.815217,
+      "stage": "inventory.scan",
+      "startMs": 65644.754198
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 27.005111,
+      "stage": "keeper.open",
+      "startMs": 66050.586888
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.006673,
+      "stage": "background.sweep",
+      "startMs": 66584.47442
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.007324,
+      "stage": "background.sweep",
+      "startMs": 67584.522869
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 486.954351,
+      "stage": "inventory.scan",
+      "startMs": 67744.708237
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2154.770821,
+      "stage": "keeper.initial_load",
+      "startMs": 66077.609872
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.013285,
+      "stage": "background.sweep",
+      "startMs": 68584.965842
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 946.011075,
+      "stage": "barrier.go_list",
+      "startMs": 68232.402114
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3100.836409,
+      "stage": "keeper.barrier",
+      "startMs": 66077.609672
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 390.994427,
+      "stage": "inventory.scan",
+      "startMs": 69178.452764
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3924.711999,
+      "stage": "keeper.build",
+      "startMs": 65644.753016
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4723.027669,
+      "stage": "keeper.refresh",
+      "startMs": 64846.43979
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 1.846656,
+      "stage": "native.connect",
+      "startMs": 69569.470575
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.015308,
+      "stage": "background.sweep",
+      "startMs": 69584.57513
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 36.768451,
+      "stage": "native.tool",
+      "startMs": 69571.34275
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 391.634786,
+      "stage": "inventory.scan",
+      "startMs": 69608.220497
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 391.738321,
+      "stage": "result.accept",
+      "startMs": 69608.134866
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.280283,
+      "stage": "resolve.command.env",
+      "startMs": 70001.09321
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.806248,
+      "stage": "resolve.command.env",
+      "startMs": 70004.422154
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 17.891776,
+      "stage": "workspace.profile",
+      "startMs": 70001.037715
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.123624,
+      "stage": "resolve.command.mod",
+      "startMs": 70018.996558
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.478224,
+      "stage": "workspace.resolve",
+      "startMs": 70000.971921
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 22.690966,
+      "stage": "binding.check",
+      "startMs": 70000.769569
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004849,
+      "stage": "queue.wait",
+      "startMs": 70023.477106
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 401.071039,
+      "stage": "inventory.scan",
+      "startMs": 70023.487546
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004088,
+      "stage": "background.sweep",
+      "startMs": 70584.495253
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 395.015618,
+      "stage": "inventory.scan",
+      "startMs": 70424.575828
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 397.12991,
+      "stage": "watch.poll",
+      "startMs": 70424.574986
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.393716,
+      "stage": "keeper.close",
+      "startMs": 70821.710236
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 405.791029,
+      "stage": "inventory.scan",
+      "startMs": 70825.11892
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 27.297652,
+      "stage": "keeper.open",
+      "startMs": 71230.937372
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.006022,
+      "stage": "background.sweep",
+      "startMs": 71584.301269
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.00516,
+      "stage": "background.sweep",
+      "startMs": 72584.269281
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003998,
+      "stage": "background.sweep",
+      "startMs": 73584.696257
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 477.276398,
+      "stage": "inventory.scan",
+      "startMs": 73113.34233
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2333.277551,
+      "stage": "keeper.initial_load",
+      "startMs": 71258.252577
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 941.107122,
+      "stage": "barrier.go_list",
+      "startMs": 73591.555536
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3274.437513,
+      "stage": "keeper.barrier",
+      "startMs": 71258.252427
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004449,
+      "stage": "background.sweep",
+      "startMs": 74584.229285
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 409.069086,
+      "stage": "inventory.scan",
+      "startMs": 74532.696162
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4116.667807,
+      "stage": "keeper.build",
+      "startMs": 70825.117378
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4918.300465,
+      "stage": "keeper.refresh",
+      "startMs": 70023.487235
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.093802,
+      "stage": "native.connect",
+      "startMs": 74941.791197
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 40.456142,
+      "stage": "native.tool",
+      "startMs": 74943.922751
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 404.525008,
+      "stage": "inventory.scan",
+      "startMs": 74984.511664
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 404.636298,
+      "stage": "result.accept",
+      "startMs": 74984.417566
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.993489,
+      "stage": "resolve.command.env",
+      "startMs": 75390.871094
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.458679,
+      "stage": "resolve.command.env",
+      "startMs": 75394.93728
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 18.671047,
+      "stage": "workspace.profile",
+      "startMs": 75390.816171
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4.399324,
+      "stage": "resolve.command.mod",
+      "startMs": 75409.569213
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 23.493791,
+      "stage": "workspace.resolve",
+      "startMs": 75390.739215
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 23.735538,
+      "stage": "binding.check",
+      "startMs": 75390.506055
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.004649,
+      "stage": "queue.wait",
+      "startMs": 75414.257132
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.038753,
+      "stage": "background.sweep",
+      "startMs": 75584.182365
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 434.712064,
+      "stage": "inventory.scan",
+      "startMs": 75414.26661
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 424.273198,
+      "stage": "inventory.scan",
+      "startMs": 75849.000876
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 427.844319,
+      "stage": "watch.poll",
+      "startMs": 75848.999133
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3.559078,
+      "stage": "keeper.close",
+      "startMs": 76276.85816
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003607,
+      "stage": "background.sweep",
+      "startMs": 76583.984158
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 411.59288,
+      "stage": "inventory.scan",
+      "startMs": 76280.432056
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 27.353177,
+      "stage": "keeper.open",
+      "startMs": 76692.051997
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.011171,
+      "stage": "background.sweep",
+      "startMs": 77584.243794
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.002244,
+      "stage": "background.sweep",
+      "startMs": 78584.052057
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 456.890711,
+      "stage": "inventory.scan",
+      "startMs": 78366.452536
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2104.883899,
+      "stage": "keeper.initial_load",
+      "startMs": 76719.422687
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.005551,
+      "stage": "background.sweep",
+      "startMs": 79584.233543
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 933.42296,
+      "stage": "barrier.go_list",
+      "startMs": 78824.341001
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3038.363116,
+      "stage": "keeper.barrier",
+      "startMs": 76719.422326
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 392.005772,
+      "stage": "inventory.scan",
+      "startMs": 79757.79003
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 3869.384765,
+      "stage": "keeper.build",
+      "startMs": 76280.431265
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 4735.552857,
+      "stage": "keeper.refresh",
+      "startMs": 75414.266239
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 2.372699,
+      "stage": "native.connect",
+      "startMs": 80149.822492
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 37.339469,
+      "stage": "native.tool",
+      "startMs": 80152.246298
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.003667,
+      "stage": "background.sweep",
+      "startMs": 80584.949768
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 402.223391,
+      "stage": "inventory.scan",
+      "startMs": 80189.697888
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 402.309843,
+      "stage": "result.accept",
+      "startMs": 80189.621244
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 572.255683,
+      "stage": "inventory.scan",
+      "startMs": 81584.384011
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 575.382536,
+      "stage": "watch.poll",
+      "startMs": 81584.381486
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 687.18791,
+      "stage": "inventory.scan",
+      "startMs": 82159.780844
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 1262.644495,
+      "stage": "background.sweep",
+      "startMs": 81584.347913
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 689.228992,
+      "stage": "inventory.scan",
+      "startMs": 82847.009791
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 698.434851,
+      "stage": "watch.poll",
+      "startMs": 82847.008258
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 790.381746,
+      "stage": "inventory.scan",
+      "startMs": 83545.480429
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 1488.900715,
+      "stage": "background.sweep",
+      "startMs": 82847.001185
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 747.717173,
+      "stage": "inventory.scan",
+      "startMs": 84335.921477
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 757.883185,
+      "stage": "watch.poll",
+      "startMs": 84335.919393
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 775.140983,
+      "stage": "inventory.scan",
+      "startMs": 85093.83035
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 1533.08866,
+      "stage": "background.sweep",
+      "startMs": 84335.911167
+    },
+    {
+      "bytes": 72572215,
+      "entries": 10612,
+      "ms": 601.018919,
+      "stage": "inventory.scan",
+      "startMs": 85869.017059
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 603.532554,
+      "stage": "watch.poll",
+      "startMs": 85869.015336
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 0.044664,
+      "stage": "client.release",
+      "startMs": 86551.057769
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 79.707711,
+      "stage": "inventory.scan",
+      "startMs": 86472.564992
+    },
+    {
+      "bytes": 0,
+      "entries": 0,
+      "ms": 683.278015,
+      "stage": "background.sweep",
+      "startMs": 85869.008904
+    }
+  ]
+}

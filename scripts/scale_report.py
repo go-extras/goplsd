@@ -129,7 +129,7 @@ def cache_plot(warm, typerefs, destination):
             spread[1].append(max(values) - middle if values else 0)
         bars = axes[0].bar([i + offset for i in range(3)], medians, width=.34, color=color,
                            label=label, yerr=spread, capsize=3)
-        axes[0].bar_label(bars, fmt="%.1f s", padding=3, fontsize=8)
+        axes[0].bar_label(bars, fmt="%.2f s", padding=3, fontsize=8)
         added = []
         for trial in {row["trial"] for row in typerefs["observations"]}:
             observations = {row["stage"]: row["typerefRecords"] for row in typerefs["observations"]
@@ -138,7 +138,7 @@ def cache_plot(warm, typerefs, destination):
                 added.append(observations["sibling_root"] - observations["same_root"])
         bar = axes[1].bar([offset], [med(added) if added else math.nan], width=.34, color=color)
         if added:
-            axes[1].bar_label(bar, fmt="%.0f", padding=4, fontsize=10)
+            axes[1].bar_label(bar, fmt=lambda value: f"{value:,.0f}", padding=4, fontsize=10)
     axes[0].set_title("Workspace ready with a validated definition", loc="left", weight="bold")
     axes[0].set_ylabel("Elapsed time · s")
     axes[0].set_xticks(range(3), ("Cold checkout", "Same checkout", "Sibling checkout"))

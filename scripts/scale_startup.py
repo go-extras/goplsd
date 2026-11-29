@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 import scale
-from scale_worktrees import REVISION, counters, failure, ms
+from scale_worktrees import REVISION, counters, failure, ms, verify_worktree
 
 TARGET = "internal/cli/root/root.go"
 
@@ -52,10 +52,9 @@ def observe(binary, env, root, cache, timeout):
 
 
 def run(args):
-    roots = [args.worktrees / name for name in ("w001", "w002")]
+    roots = [args.worktrees.resolve() / name for name in ("w001", "w002")]
     for root in roots:
-        if scale.git(root, "rev-parse", "HEAD", env=None) != REVISION or scale.git(root, "status", "--porcelain", env=None):
-            raise ValueError("a worktree differs from the pinned Ptah revision")
+        verify_worktree(root)
     env = scale.environment(args.prepared, args.go, offline=True)
     versions = (("baseline", args.baseline), ("candidate", args.candidate))
     report = {"format": 1, "kind": args.kind, "revision": REVISION, "go": scale.run(args.go, "version", env=env),
@@ -88,6 +87,7 @@ def main():
     if args.output.exists() or not 1 <= args.trials <= 5:
         parser.error("select a new output file and 1–5 trials")
     args.go = scale.resolve_go(args.go)
+    args.prepared = args.prepared.resolve()
     run(args)
 
 

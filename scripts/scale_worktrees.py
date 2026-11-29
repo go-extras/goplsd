@@ -81,8 +81,14 @@ def prepare(args):
         root = args.worktrees / f"w{number:03}"
         if not root.exists():
             scale.git(repo, "worktree", "add", "--detach", "--quiet", str(root), REVISION, env=None)
-        if scale.git(root, "rev-parse", "HEAD", env=None) != REVISION or scale.git(root, "status", "--porcelain", env=None):
-            raise ValueError(f"worktree {number} differs from the immutable fixture")
+        verify_worktree(root)
+
+
+def verify_worktree(root):
+    if scale.git(root, "rev-parse", "HEAD", env=None) != REVISION or scale.git(
+        root, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=None
+    ):
+        raise ValueError(f"worktree {root.name} differs from the pinned test fixture")
 
 
 @contextmanager
@@ -177,6 +183,8 @@ def failure(exc):
 
 def cell(args, env, runtime, mode, count, repeat):
     roots = [args.worktrees / f"w{number:03}" for number in range(1, count + 1)]
+    for root in roots:
+        verify_worktree(root)
     home = runtime / "home"
     cache = scale.cache_home(home)
     cache.mkdir(parents=True)
@@ -185,8 +193,9 @@ def cell(args, env, runtime, mode, count, repeat):
     previous_oom = counters("memory.events")["oom_kill"]
     result = {"requested": count, "mode": mode, "repeat": repeat, "admissionJobs": args.jobs,
               "readiness": [], "queries": [], "steadySamples": []}
+    memory = Footprint()
     try:
-        with server(args, launch, runtime, mode, roots), Footprint() as memory:
+        with server(args, launch, runtime, mode, roots), memory:
             started = time.monotonic_ns()
             cpu = counters("cpu.stat")["usage_usec"]
             clients = []
@@ -217,9 +226,10 @@ def cell(args, env, runtime, mode, count, repeat):
                 finally:
                     result["queryCPUSeconds"] = (counters("cpu.stat")["usage_usec"] - query_cpu) / 1e6
                     result["cleanupFailures"] = sum(not closed for closed in executor.map(close_client, clients))
-                result["peakPSSBytes"] = memory.peak
     except scale.MEASUREMENT_ERRORS as exc:
         result.update(failure(exc))
+    result["peakPSSBytes"] = max(memory.peak, result.get("readyPeakPSSBytes", 0),
+                                 *(sample["pssBytes"] for sample in result["steadySamples"]))
     result["oomKills"] = counters("memory.events")["oom_kill"] - previous_oom
     digests = {entry["digest"] for entry in result["readiness"] if "digest" in entry}
     result["semanticDigests"] = sorted(digests)
@@ -237,8 +247,11 @@ def measure(args):
     report = {"format": 1, "fixture": "Ptah", "revision": REVISION, "seed": args.seed,
               "go": scale.run(args.go, "version", env=env), "backendSHA256": scale.digest(args.backend),
               "brokerSHA256": scale.digest(args.broker), "platform": "Linux amd64",
+              "goSDKExecutableSHA256": scale.digest(args.go), "manifestSHA256": scale.digest(args.manifest),
               "memoryLimitBytes": int(limit),
               "cpuQuota": int(quota) / int(period), "rounds": args.rounds,
+              "timeoutSeconds": args.timeout, "admissionJobs": args.jobs,
+              "selection": {"counts": args.counts, "modes": args.modes, "trials": args.trials},
               "semanticProbe": QUERY, "observations": []}
     if args.broker_poll_interval != "1s":
         report["brokerPollInterval"] = args.broker_poll_interval
@@ -303,13 +316,16 @@ def cli():
     run.add_argument("--trials", type=int, default=1)
     run.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args()
+    args.worktrees = args.worktrees.resolve()
     if args.action == "prepare":
+        args.repository = args.repository.resolve()
         prepare(args)
     else:
         if args.output.exists() != args.resume or not 1 <= args.jobs <= 12 or not 1 <= args.rounds <= 30 or not 1 <= args.trials <= 5:
             parser.error("select a new output file and keep the workload budgets bounded")
         args.go = scale.resolve_go(args.go)
         args.manifest = args.manifest.absolute()
+        args.prepared = args.prepared.resolve()
         measure(args)
 
 
