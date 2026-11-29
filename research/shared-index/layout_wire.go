@@ -15,9 +15,10 @@ type wireOccurrence struct {
 }
 
 type plainWire struct {
-	Sites map[string][]wireOccurrence
-	Defs  map[string]span
-	Refs  map[string][]span
+	Sites  map[string][]wireOccurrence
+	Defs   map[string]span
+	Refs   map[string][]span
+	Mapped []string
 }
 
 type denseWire struct {
@@ -28,6 +29,7 @@ type denseWire struct {
 	ReferenceRows  [][2]uint32
 	References     []coordinate
 	Postings       []byte
+	Mapped         []string
 }
 
 func wireRows(rows []row) [][2]uint32 {
@@ -41,7 +43,8 @@ func wireRows(rows []row) [][2]uint32 {
 func wireFacts(facts factIndex) any {
 	switch facts := facts.(type) {
 	case *plainFacts:
-		record := plainWire{make(map[string][]wireOccurrence, len(facts.byFile)), facts.defs, facts.refs}
+		record := plainWire{make(map[string][]wireOccurrence, len(facts.byFile)), facts.defs, facts.refs,
+			slices.Sorted(maps.Keys(facts.mapped))}
 		for file, sites := range facts.byFile {
 			values := make([]wireOccurrence, len(sites))
 			for i, site := range sites {
@@ -55,6 +58,7 @@ func wireFacts(facts factIndex) any {
 			Files: facts.files, Symbols: facts.symbols, Defs: facts.defs,
 			FileRows: wireRows(facts.fileRows), ReferenceRows: wireRows(facts.refRows),
 			References: facts.refs, Postings: facts.postings, Sites: make([][3]uint32, len(facts.sites)),
+			Mapped: slices.Sorted(maps.Keys(facts.mapped)),
 		}
 		for i, site := range facts.sites {
 			record.Sites[i] = [3]uint32{site.symbol, site.start, site.end}

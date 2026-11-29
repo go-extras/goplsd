@@ -129,6 +129,10 @@ control separately. Natural steady and peak PSS, delta PSS, heap and disk
 bytes are separate values. The manifest caps snapshot metadata at 1 MiB
 of fixed state plus 256 bytes per checked package per worktree, with
 changed package payloads and checked source bytes reported separately.
+A structural estimate charges the Go checkout and snapshot objects, the
+length of their strings, and 128 bytes per map header or entry. It charges
+the shared base separately and takes the largest estimate among live
+checkouts. Whole-process PSS remains the measurement of resident memory.
 A shared file string alone does not establish shared semantic payload;
 the parse/check counters establish avoided computation.
 

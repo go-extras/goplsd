@@ -59,7 +59,11 @@ func (e *engine) serve(conn net.Conn) {
 		if err != nil {
 			// Stderr is owned by the caller and excluded from published results.
 			fmt.Fprintln(os.Stderr, err)
-			reply["error"] = map[string]any{"code": -32001, "message": "index request rejected"}
+			code, message := -32001, "index request rejected"
+			if errors.Is(err, errStaleGeneration) {
+				code, message = -32002, "stale generation"
+			}
+			reply["error"] = map[string]any{"code": code, "message": message}
 		} else {
 			reply["result"] = result
 		}

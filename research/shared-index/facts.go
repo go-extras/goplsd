@@ -44,12 +44,14 @@ type factIndex interface {
 	lookup(file string, offset int) (occurrence, bool)
 	definition(symbol string) (span, bool)
 	references(symbol string) []span
+	hasMappedLocation(symbol string) bool
 }
 
 type plainFacts struct {
 	byFile map[string][]occurrence
 	defs   map[string]span
 	refs   map[string][]span
+	mapped map[string]struct{}
 }
 
 type packageBatch struct {
@@ -113,7 +115,10 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 	}
 	var info *types.Info
 	if !version.input.DepOnly || len(version.sources) != 0 && !strings.HasPrefix(version.sources[0].name, "external:") {
-		info = &types.Info{Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object)}
+		info = &types.Info{
+			Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
+			Implicits: make(map[ast.Node]types.Object),
+		}
 	}
 	start = time.Now()
 	b.stats.TypeChecks++
@@ -163,6 +168,9 @@ func symbol(fset *token.FileSet, obj types.Object) string {
 }
 
 func supported(obj types.Object) bool {
+	if obj == nil || obj.Name() == "_" {
+		return false
+	}
 	switch obj := obj.(type) {
 	case *types.Func:
 		return obj.Signature().Recv() == nil
@@ -188,7 +196,27 @@ func utf16Column(line []byte) int {
 	return column
 }
 
+func recordSwitchDeclarations(info *types.Info) {
+	// Go assigns each case binding the header identifier's position. They
+	// have different types but share the declaration and reference group.
+	bindings := make(map[token.Pos]types.Object)
+	for node, object := range info.Implicits {
+		if _, isCase := node.(*ast.CaseClause); isCase && object != nil {
+			bindings[object.Pos()] = object
+		}
+	}
+	if len(bindings) == 0 {
+		return
+	}
+	for ident, object := range info.Defs {
+		if binding := bindings[ident.Pos()]; object == nil && binding != nil {
+			info.Defs[ident] = binding
+		}
+	}
+}
+
 func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.Info) {
+	recordSwitchDeclarations(info)
 	data := make(map[string][]byte, len(sources))
 	for _, src := range sources {
 		data[src.name] = src.data
@@ -202,12 +230,22 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 			identifiers = info.Defs
 		}
 		for ident, obj := range identifiers {
+			if declared && !supported(obj) && supported(info.Uses[ident]) {
+				// An embedded field token doubles as a use of its type.
+				continue
+			}
 			var key string
 			if supported(obj) {
 				key = symbol(fset, obj)
 			}
 			start := fset.PositionFor(ident.Pos(), false)
 			end := fset.PositionFor(ident.End(), false)
+			if key != "" && (start != fset.PositionFor(ident.Pos(), true) || end != fset.PositionFor(ident.End(), true)) {
+				if a.mapped == nil {
+					a.mapped = make(map[string]struct{})
+				}
+				a.mapped[key] = struct{}{}
+			}
 			body := data[start.Filename]
 			location := span{
 				File:        start.Filename,
@@ -257,4 +295,9 @@ func (a *plainFacts) definition(symbol string) (span, bool) {
 
 func (a *plainFacts) references(symbol string) []span {
 	return a.refs[symbol]
+}
+
+func (a *plainFacts) hasMappedLocation(symbol string) bool {
+	_, ok := a.mapped[symbol]
+	return ok
 }

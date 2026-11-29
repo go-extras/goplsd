@@ -124,7 +124,7 @@ def churn(args, scratch, env, independent, roots, fixture):
         if query(survivor, old_queries[0][0])["definition"] == old_queries[0][2]["definition"]:
             raise ValueError("current definition retained its old position")
         release(survivor, initial_version)
-        oracle.reject(lambda: query(survivor, GHOST, generation=initial_version, historical=True, offset=ghost_offset))
+        survivor.reject_stale(GHOST, ghost_offset, initial_version, historical=True)
         stages["prunedHistoricalSibling"] = snapshot(args, scratch, tree)
 
         prior = survivor.generation

@@ -13,7 +13,10 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unsafe"
 )
+
+var errStaleGeneration = errors.New("stale generation")
 
 type binding struct {
 	artifact  *artifact
@@ -37,6 +40,19 @@ func (s packageSnapshot) each(visit func(binding) bool) {
 			return
 		}
 	}
+}
+
+func (s packageSnapshot) materialize() packageSet {
+	packages := make(packageSet, len(s.base)+len(s.delta))
+	maps.Copy(packages, s.base)
+	for name, pkg := range s.delta {
+		if pkg.artifact == nil {
+			delete(packages, name)
+		} else {
+			packages[name] = pkg
+		}
+	}
+	return packages
 }
 
 func deltaFrom(base, current packageSet) packageSet {
@@ -107,7 +123,7 @@ func (e *engine) publish(ctx context.Context, p params, update bool) (any, error
 	if update {
 		if live == nil || live.current == 0 || p.Generation != live.current {
 			e.mu.RUnlock()
-			return nil, errors.New("stale generation")
+			return nil, errStaleGeneration
 		}
 		prior := live.versions[live.current]
 		p.Root = prior.root
@@ -236,11 +252,11 @@ func (e *engine) find(p params) (*snapshot, error) {
 	defer e.mu.RUnlock()
 	live := e.checkouts[p.Checkout]
 	if live == nil || !p.Historical && live.current != p.Generation {
-		return nil, errors.New("stale generation")
+		return nil, errStaleGeneration
 	}
 	snapshot := live.versions[p.Generation]
 	if snapshot == nil {
-		return nil, errors.New("stale generation")
+		return nil, errStaleGeneration
 	}
 	return snapshot, nil
 }
@@ -266,9 +282,14 @@ func (e *engine) query(p params, references bool) (any, error) {
 	}
 	var matches []span
 	var def *span
+	mapped := false
 	snapshot.each(func(pkg binding) bool {
 		if pkg.artifact.facts == nil {
 			return true
+		}
+		if pkg.artifact.facts.hasMappedLocation(selected.symbol) {
+			mapped = true
+			return false
 		}
 		if loc, ok := pkg.artifact.facts.definition(selected.symbol); ok {
 			def = &loc
@@ -278,6 +299,9 @@ func (e *engine) query(p params, references bool) (any, error) {
 		}
 		return true
 	})
+	if mapped {
+		return nil, errors.New("source-mapped symbol is outside indexed scope")
+	}
 	if def == nil {
 		return nil, errors.New("definition is outside indexed scope")
 	}
@@ -297,6 +321,69 @@ func (e *engine) query(p params, references bool) (any, error) {
 		"coverage": "complete", "locations": locations, "historical": p.Historical}, nil
 }
 
+// dropUnusedBase runs under the engine locks. Queries use an immutable
+// snapshot, so publish replacement views and leave existing readers alone.
+func (e *engine) dropUnusedBase() {
+	if len(e.base) == 0 {
+		return
+	}
+	counts := make(map[string]int)
+	total := 0
+	var oldest *snapshot
+	for _, live := range e.checkouts {
+		for _, snap := range live.versions {
+			total++
+			if oldest == nil || snap.number < oldest.number {
+				oldest = snap
+			}
+			for name := range snap.delta {
+				if _, exists := e.base[name]; exists {
+					counts[name]++
+				}
+			}
+		}
+	}
+	var removed []string
+	for name, count := range counts {
+		if count == total {
+			removed = append(removed, name)
+		}
+	}
+	if len(removed) == 0 {
+		return
+	}
+	rebase := len(removed) == len(e.base)
+	if rebase {
+		e.base = oldest.materialize()
+	} else {
+		e.base = maps.Clone(e.base)
+		for _, name := range removed {
+			delete(e.base, name)
+		}
+	}
+	for _, live := range e.checkouts {
+		for generation, snap := range live.versions {
+			updated := *snap
+			updated.base = e.base
+			if rebase {
+				updated.delta = deltaFrom(e.base, snap.materialize())
+			} else {
+				cloned := false
+				for _, name := range removed {
+					if pkg := snap.delta[name]; pkg.artifact == nil {
+						if !cloned {
+							updated.delta = maps.Clone(snap.delta)
+							cloned = true
+						}
+						delete(updated.delta, name)
+					}
+				}
+			}
+			live.versions[generation] = &updated
+		}
+	}
+}
+
 func (e *engine) release(p params) error {
 	e.buildMu.Lock()
 	defer e.buildMu.Unlock()
@@ -304,7 +391,7 @@ func (e *engine) release(p params) error {
 	defer e.mu.Unlock()
 	live := e.checkouts[p.Checkout]
 	if live == nil || live.versions[p.Generation] == nil {
-		return errors.New("stale generation")
+		return errStaleGeneration
 	}
 	delete(live.versions, p.Generation)
 	if live.current == p.Generation {
@@ -315,6 +402,8 @@ func (e *engine) release(p params) error {
 	}
 	if len(e.checkouts) == 0 {
 		e.base = nil
+	} else {
+		e.dropUnusedBase()
 	}
 	retained := make(map[string]*artifact)
 	for _, pkg := range e.base {
@@ -356,16 +445,32 @@ func (e *engine) stats() any {
 		}
 	}
 	liveKeys := make(map[string]struct{})
-	for _, checkout := range e.checkouts {
+	const mapBytes = 128 // Conservative accounting allowance for each map header or entry.
+	var snapshotMetadata, maxCheckoutMetadata int
+	sharedBaseMetadata := mapBytes
+	for name := range e.base {
+		sharedBaseMetadata += mapBytes + len(name)
+	}
+	for name, checkout := range e.checkouts {
+		checkoutMetadata := int(unsafe.Sizeof(*checkout)) + 2*mapBytes + len(name)
 		for _, generation := range checkout.versions {
 			generations++
 			deltas += int64(len(generation.delta))
+			checkoutMetadata += int(unsafe.Sizeof(*generation)) + 2*mapBytes + len(generation.checkout) + len(generation.root)
+			for _, tag := range generation.tags {
+				checkoutMetadata += int(unsafe.Sizeof(tag)) + len(tag)
+			}
+			for name := range generation.delta {
+				checkoutMetadata += mapBytes + len(name)
+			}
 			generation.each(func(pkg binding) bool {
 				liveKeys[pkg.artifact.key] = struct{}{}
 				referenced++
 				return true
 			})
 		}
+		snapshotMetadata += checkoutMetadata
+		maxCheckoutMetadata = max(maxCheckoutMetadata, checkoutMetadata)
 	}
 	var unreferencedBase int
 	var unreferencedBaseExports int64
@@ -382,7 +487,9 @@ func (e *engine) stats() any {
 	runtime.ReadMemStats(&memory)
 	return map[string]any{"work": total, "builds": e.builds, "liveCheckouts": len(e.checkouts),
 		"generations": generations, "basePackages": len(e.base), "deltaEntries": deltas,
-		"liveUniquePayloads": len(liveKeys), "unreferencedBasePayloads": unreferencedBase,
+		"snapshotMetadataEstimateBytes": snapshotMetadata, "maxCheckoutMetadataEstimateBytes": maxCheckoutMetadata,
+		"sharedBaseMetadataEstimateBytes": sharedBaseMetadata,
+		"liveUniquePayloads":              len(liveKeys), "unreferencedBasePayloads": unreferencedBase,
 		"unreferencedBaseExportBytes": unreferencedBaseExports,
 		"referencedPayloads":          referenced, "uniquePayloads": len(e.artifacts), "exportPayloadBytes": payloadBytes,
 		"postingsBytes": postings, "occurrences": occurrences, "declarations": declarations, "references": refs,

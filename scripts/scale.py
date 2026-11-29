@@ -112,6 +112,12 @@ def prepare(args):
     dump(root / "fixtures.json", fixtures)
 
 
+class RPCError(ValueError):
+    def __init__(self, method, code):
+        self.code = code
+        super().__init__(f"{method}: {code}")
+
+
 class Peer:
     """A small synchronous JSON-RPC client. One worker owns each connection."""
 
@@ -195,7 +201,7 @@ class Peer:
             message = self.receive(deadline)
             if message.get("id") == mid and "method" not in message:
                 if "error" in message:
-                    raise ValueError(f"{method}: {message['error'].get('code')}")
+                    raise RPCError(method, message["error"].get("code"))
                 return message.get("result")
             self.observe(message)
 

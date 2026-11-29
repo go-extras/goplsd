@@ -93,7 +93,10 @@ func packageOrder(ctx context.Context, goPath, root string, tags []string, stats
 	output, err := command.Output()
 	stats.elapsed("go-list-command", commandStart)
 	if err != nil {
-		return nil, err
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			return nil, fmt.Errorf("go list: %w: %s", err, bytes.TrimSpace(exit.Stderr))
+		}
+		return nil, fmt.Errorf("go list: %w", err)
 	}
 	decodeStart := time.Now()
 	defer stats.elapsed("metadata-decode", decodeStart)

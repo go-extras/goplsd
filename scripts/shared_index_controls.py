@@ -2,7 +2,6 @@
 
 import argparse
 from pathlib import Path
-import shutil
 import tempfile
 
 import scale
@@ -36,12 +35,13 @@ def verify_controls(args, prepared, temporary):
     measure.seed_caches(prepared, temporary)
     independent = temporary / "oracle"
     independent_env = oracle.environment(independent, args.go, temporary)
-    controls = {item["name"]: item for item in oracle.manifest()["corpora"]["small"]["controls"]}
+    fixture = oracle.manifest()["corpora"]["small"]
+    controls = {item["name"]: item for item in fixture["controls"]}
     rows = {}
     with measure.product(args, env, temporary, "prototype-reuse-on"):
         for name, control in controls.items():
             root = temporary / name
-            shutil.copytree(prepared / "repository", root, ignore=shutil.ignore_patterns(".git"))
+            oracle.write_small_files(root, fixture)
             with measure.connect(args, env, temporary, "prototype-reuse-on", root, name) as client:
                 client.initialize()
                 row = {"attach": client.work, "updates": []}
@@ -57,7 +57,7 @@ def verify_controls(args, prepared, temporary):
                     historical_versions.add(previous)
                     client.update(tags)
                     row["updates"].append(client.work)
-                    oracle.reject(lambda: client.query(query, offset, generation=previous))
+                    client.reject_stale(query, offset, previous)
                     return previous
 
                 if name == "replacement-at-same-module-path":
@@ -97,7 +97,7 @@ def verify_controls(args, prepared, temporary):
                         raise ValueError("new and historical definition positions were not separated")
                     release(client, generation)
                     historical_versions.discard(generation)
-                    oracle.reject(lambda: client.query(query, offset, generation=generation, history_tags=[]))
+                    client.reject_stale(query, offset, generation, historical=True)
                 elif name == "same-size-mtime-write":
                     original = (root / control["file"]).stat()
                     oracle.replace(root, control)
@@ -112,20 +112,21 @@ def verify_controls(args, prepared, temporary):
                     selected = oracle.source_files(args.go, root, independent_env, (), args.timeout)
                     oracle.negative_verifier_controls(root, selected, previous_answers, prepared / "w01")
                     update()
-                    oracle.reject(lambda: client.query(query, offset, generation=generation))
+                    client.reject_stale(query, offset, generation)
                 else:
                     raise ValueError("unrecognized frozen control")
                 for prior in historical_versions:
                     release(client, prior)
                 rows[name] = row
-        lifecycle = verify_reopen(args, env, independent_env, temporary, prepared)
-    return rows, lifecycle
+        lifecycle = verify_reopen(args, env, independent_env, temporary, prepared, fixture)
+        bindings = verify_scoped_bindings(args, env, independent_env, temporary, fixture)
+    return rows, lifecycle, bindings
 
 
-def verify_reopen(args, env, independent_env, temporary, prepared):
+def verify_reopen(args, env, independent_env, temporary, prepared, fixture):
     arm = "prototype-reuse-on"
     root = temporary / "lifecycle"
-    shutil.copytree(prepared / "repository", root, ignore=shutil.ignore_patterns(".git"))
+    oracle.write_small_files(root, fixture)
     sibling = prepared / "w01"
     with measure.connect(args, env, temporary, arm, sibling, "immutable-sibling") as pinned:
         pinned.initialize()
@@ -156,6 +157,48 @@ def verify_reopen(args, env, independent_env, temporary, prepared):
 
 
 
+def verify_scoped_bindings(args, env, independent_env, temporary, fixture):
+    root = temporary / "scoped-bindings"
+    oracle.write_small_files(root, fixture)
+    source = "api/bindings.go"
+    (root / source).write_text("""package api
+
+type Embedded struct{}
+type Holder struct{ Embedded }
+
+func Switch(input any) int {
+	switch v := input.(type) {
+	case int:
+		return v
+	case string:
+		return len(v)
+	}
+	return 0
+}
+""", encoding="utf-8")
+    cases = {
+        "switch-header": ("switch v :=", "v", oracle.OPERATIONS),
+        "switch-case": ("return v", "v", oracle.OPERATIONS),
+        "embedded-type-use": ("{ Embedded }", "Embedded", ("definition",)),
+        "embedded-type-declaration": ("type Embedded", "Embedded", oracle.OPERATIONS),
+    }
+    selected = oracle.source_files(args.go, root, independent_env, (), args.timeout)
+    with measure.connect(args, env, temporary, "prototype-reuse-on", root, "scoped-bindings") as client:
+        client.initialize()
+        with oracle.oracle(args, independent_env, root, ()) as native:
+            for name, (anchor, token, operations) in cases.items():
+                query = {"file": source, "anchor": anchor, "token": token, "includeDeclaration": True}
+                offset, position = oracle.query_point(root, query)
+                expected = oracle.project_answer(root, native.query(query, position))
+                actual = client.query(query, offset)
+                for operation in operations:
+                    got = oracle.normalize(root, selected, actual[operation])
+                    want = oracle.normalize(root, selected, expected[operation])
+                    if got != want:
+                        raise ValueError(f"{name} {operation} differs from the independent oracle")
+    return {name: list(operations) for name, (_, _, operations) in cases.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepared", type=Path, required=True)
@@ -170,9 +213,11 @@ def main():
     args.prepared = args.prepared.resolve()
     args.layout = "plain"
     tools = oracle.validate_tools(args, exact=not args.smoke)
+    oracle.verify_prepared(args.prepared, "small")
     with tempfile.TemporaryDirectory(prefix="si-control-") as scratch:
-        results, lifecycle = verify_controls(args, args.prepared, Path(scratch).resolve())
+        results, lifecycle, bindings = verify_controls(args, args.prepared, Path(scratch).resolve())
     scale.dump(args.output, {"smoke": args.smoke, "tools": tools, "controls": results, "lifecycle": lifecycle,
+                             "scopedBindings": bindings,
                              "candidateSHA256": scale.digest(args.candidate),
                              "manifestSHA256": scale.digest(oracle.MANIFEST)})
 

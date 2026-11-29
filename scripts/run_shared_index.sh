@@ -17,6 +17,10 @@ cd "$repository"
 mkdir -p "$run"
 run=$(cd "$run" && pwd)
 if [[ ! -f "$run/input/fixture.json" ]]; then
+    if [[ -e "$run/input" ]]; then
+        printf 'Incomplete preparation in %s. Choose a new RUN_DIR or move the incomplete input aside.\n' "$run/input" >&2
+        exit 1
+    fi
     python3 scripts/shared_index_oracle.py prepare "$corpus" --go "$go" --prepared "$run/input"
 fi
 if [[ ! -f "$run/oracle.json" ]]; then

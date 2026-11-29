@@ -53,12 +53,16 @@ def replace(root, mutation):
         os.utime(path, ns=(prior.st_atime_ns, prior.st_mtime_ns))
 
 
-def create_small(root, fixture, env):
+def write_small_files(root, fixture):
     root.mkdir()
     for relative, content in fixture["files"].items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
+
+
+def create_small(root, fixture, env):
+    write_small_files(root, fixture)
     scale.git(root, "init", "-q", env=env)
     scale.git(root, "add", ".", env=env)
     scale.git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",

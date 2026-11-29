@@ -20,6 +20,8 @@ import scale_worktrees
 import shared_index_oracle as oracle
 
 INDEPENDENT = "independent-gopls"
+STALE_GENERATION = -32002
+MEASUREMENT_METHOD = "first-pair-and-stable-process-cpu-v1"
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,13 @@ class ProductTree:
                 self.peak = max(self.peak or 0, sample["pssBytes"])
             self.stop.wait(.5)
 
+    def cpu_seconds(self):
+        for _ in range(3):
+            cpu = self.sample()["cpuSeconds"]
+            if cpu is not None:
+                return cpu
+        return None
+
     def sample(self, *, memory=False):
         if not Path("/proc/self/stat").exists():
             return {"cpuSeconds": None, "pssBytes": None, "processCount": None, "rootProcessCount": None, "descriptors": None}
@@ -81,6 +90,7 @@ class ProductTree:
                     "rootProcessCount": 0, "descriptors": 0 if memory else None}
         ticks = pss = descriptors = count = 0
         missing = False
+        waited = {}
         while pending:
             pid = pending.pop()
             if pid in visited:
@@ -89,6 +99,8 @@ class ProductTree:
             path = Path("/proc") / str(pid)
             try:
                 stat = (path / "stat").read_text().rpartition(")")[2].split()
+                if not memory:
+                    waited[path / "stat"] = stat[13:15]
                 # Include waited descendants, whose ticks are no longer visible.
                 ticks += sum(int(stat[field]) for field in (11, 12, 13, 14))
                 count += 1
@@ -103,7 +115,17 @@ class ProductTree:
                     descriptors += len(list((path / "fd").iterdir()))
             except (PermissionError, ProcessLookupError, FileNotFoundError, StopIteration):
                 missing = True
-        return {"cpuSeconds": ticks / self.ticks if count and not missing else None,
+        stable_cpu = not missing
+        for path, previous in waited.items():
+            try:
+                stat = path.read_text().rpartition(")")[2].split()
+                if stat[13:15] != previous:
+                    stable_cpu = False
+                    break
+            except (PermissionError, FileNotFoundError, ProcessLookupError):
+                stable_cpu = False
+                break
+        return {"cpuSeconds": ticks / self.ticks if count and not memory and stable_cpu else None,
                 "pssBytes": pss if memory and count and not missing else None, "processCount": count,
                 "rootProcessCount": roots, "descriptors": descriptors if memory and not missing else None}
 
@@ -136,14 +158,27 @@ class Candidate:
             fields["tags"] = tags
         self.publish("update", fields)
 
+    def query_params(self, query, offset, generation, historical):
+        return {"checkout": self.context, "generation": generation, "file": query["file"],
+                "offset": offset, "includeDeclaration": query["includeDeclaration"], "historical": historical}
+
+    def reject_stale(self, query, offset, generation, *, historical=False):
+        params = self.query_params(query, offset, generation, historical)
+        for op in oracle.OPERATIONS:
+            try:
+                self.peer.call(op, params)
+            except scale.RPCError as error:
+                if error.code == STALE_GENERATION:
+                    continue
+                raise
+            raise ValueError(f"{op} accepted a stale generation")
+
     def query(self, query, offset, *, generation=None, history_tags=None):
         answers = {}
         number = self.generation if generation is None else generation
         historical = history_tags is not None
         for op in oracle.OPERATIONS:
-            answer = self.peer.call(op, {
-                "checkout": self.context, "generation": number, "file": query["file"],
-                "offset": offset, "includeDeclaration": query["includeDeclaration"], "historical": historical})
+            answer = self.peer.call(op, self.query_params(query, offset, number, historical))
             tags = history_tags if historical else self.tags
             if (answer["checkout"] != self.context or answer["generation"] != number
                     or answer["coverage"] != "complete" or answer["tags"] != tags
@@ -270,20 +305,25 @@ def boundary(stack, args, env, runtime, arm, initial, clients, added, tree, work
         begin.wait()
         started = time.monotonic_ns()
         client, readiness = admitted(stack, args, env, runtime, arm, added[0].root, "w11", tree)
-        replies = [request(client, probe) for probe in added]
-        return readiness, replies, scale_worktrees.ms(started)
+        replies = []
+        first = None
+        for probe in added:
+            replies.append(request(client, probe))
+            if first is None:
+                first = scale_worktrees.ms(started)
+        return readiness, replies, first
 
     begin = threading.Event()
     with ThreadPoolExecutor(max_workers=workers + bool(added)) as pool:
         addition = pool.submit(load) if added else None
         tasks = [pool.submit(background, client, target[0]) for client, target in zip(clients, initial, strict=True)]
         started = time.monotonic_ns()
-        before = tree.sample()["cpuSeconds"]
+        before = tree.cpu_seconds()
         begin.set()
         background_replies = [task.result() for task in tasks]
         added_reply = addition.result() if addition else None
         elapsed = scale_worktrees.ms(started)
-        after = tree.sample()["cpuSeconds"]
+        after = tree.cpu_seconds()
     observation = {"elapsedMs": elapsed, "cpuBeforeSeconds": before, "cpuAfterSeconds": after,
                    "cpuSeconds": after - before if before is not None and after is not None else None}
     observation["background"] = [
@@ -332,14 +372,14 @@ def baseline_cell(args, arm, initial, added, runtime, protocol, row):
     with product(args, env, runtime, arm, row) as tree:
         with ExitStack() as stack:
             startup = time.monotonic_ns()
-            initialized = tree.sample()["cpuSeconds"]
+            initialized = tree.cpu_seconds()
             try:
                 clients = initial_cell(stack, args, env, runtime, arm, initial, protocol, row, tree)
             except scale.MEASUREMENT_ERRORS:
                 row["admissionFailureSample"] = tree.sample(memory=True)
                 row["peakPSSBytes"] = tree.peak
                 raise
-            settled = tree.sample()["cpuSeconds"]
+            settled = tree.cpu_seconds()
             row["initialWallMs"] = scale_worktrees.ms(startup)
             row["initialCPUSeconds"] = settled - initialized if None not in (settled, initialized) else None
             rounds = 2 if qualification(args) else protocol["warmRoundsPerWorktree"]
@@ -401,6 +441,9 @@ def measure(args):
     header["oracleSHA256"] = scale.digest(args.oracle)
     header["harnessSHA256"] = scale.digest(Path(__file__))
     header["oracleDriverSHA256"] = scale.digest(Path(oracle.__file__))
+    header["supportScriptsSHA256"] = {Path(module.__file__).name: scale.digest(Path(module.__file__))
+                                      for module in (scale, scale_worktrees)}
+    header["measurementMethod"] = MEASUREMENT_METHOD
     header["measureWire"] = args.wire
     if not args.smoke:
         header["cgroup"] = protocol["platform"]
@@ -414,10 +457,16 @@ def measure(args):
     results = dict(header, observations=[])
     if args.resume:
         prior = json.loads(args.output.read_text())
-        if {k: v for k, v in prior.items() if k != "observations"} != header:
+        if {k: v for k, v in prior.items() if k not in ("observations", "earlierAttempts")} != header:
             raise ValueError("resume requires the same inputs")
         results = prior
-    recorded = {(row["repeat"], row["scenario"], row["arm"]) for row in results["observations"]}
+    def row_key(row):
+        return row["repeat"], row["scenario"], row["arm"]
+
+    positions = {row_key(row): i for i, row in enumerate(results["observations"])}
+    if len(positions) != len(results["observations"]):
+        raise ValueError("duplicate active observations")
+    recorded = {row_key(row) for row in results["observations"] if row["complete"]}
     for repeat, order in enumerate(comparison["order"][:1] if qualification(args) else comparison["order"]):
         if args.repeat is not None and repeat != args.repeat:
             continue
@@ -438,7 +487,12 @@ def measure(args):
                     after_oom = oom()
                     row["oomKills"] = after_oom - before_oom if before_oom is not None and after_oom is not None else None
                     row["complete"] = "failure" not in row and len(row["initial"]) == count and not row["oomKills"]
-                    results["observations"].append(row)
+                    previous = positions.get(row_key(row))
+                    if previous is None:
+                        results["observations"].append(row)
+                    else:
+                        results.setdefault("earlierAttempts", []).append(results["observations"][previous])
+                        results["observations"][previous] = row
                     pending = args.output.with_suffix(".pending")
                     scale.dump(pending, results)
                     pending.replace(args.output)

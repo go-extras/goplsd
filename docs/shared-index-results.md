@@ -56,7 +56,7 @@ saved-file definitions and references.
 
 ![Three bar charts show steady physical memory, CPU to add an identical worktree, and time to its first correct answer.](scale-figures/shared-index-identical-pilot.svg)
 
-| Variant | Ten-worktree steady PSS | 10→11 CPU | First correct answer | Warm p50 / p95 |
+| Variant | Ten-worktree steady PSS | 10→11 CPU | Attach and both verified pairs | Warm p50 / p95 |
 | --- | ---: | ---: | ---: | ---: |
 | Independent gopls processes | 23.41 GiB | 29.77 s | 4.16 s | 68.66 / 104.20 ms |
 | Shared gopls | 10.48 GiB | 34.11 s | 4.42 s | 70.76 / 134.59 ms |
@@ -72,8 +72,7 @@ With reuse on, 2,045 package artifacts supplied 22,495 live bindings. The
 eleventh attach added zero artifacts, zero parses and zero type checks.
 With reuse off, it added 2,045 artifacts, parsed 9,222 inputs and checked
 2,044 packages. The two prototype modes differed by 3.96 GiB of steady PSS,
-13.73 CPU seconds and 12.00 seconds to the first correct answer in this
-trial. Admission with reuse still ran one metadata job and read 125,072,396
+13.73 CPU seconds and 12.00 seconds to complete both qualifying probe pairs in this trial. Admission with reuse still ran one metadata job and read 125,072,396
 bytes of inputs. Metadata discovery took 1.20 seconds of the 1.45-second
 user-visible cycle.
 
@@ -89,6 +88,27 @@ The reuse-on PSS change from ten to eleven was minus 9 MiB in this sample.
 The artifact and parse counters show avoided allocation and work directly.
 The full series will show the range of the physical-memory change. This
 pilot covers identical inputs and the two named saved-file operations.
+Review found two measurement limitations. The original timer ended after
+both probe pairs. The process CPU sampler could miss a child reaped during
+collection. The pilot remains available for mechanism and PSS evidence.
+The decision series measures the first verified pair and rejects CPU samples
+that overlap a reap.
+
+### Base retention after worktree churn
+
+The first prototype kept the original base alive when its owner closed and
+the surviving checkouts replaced that generation. In two runs, 2,046 base
+payloads with no remaining snapshot references stayed resident. Their export
+data alone occupied 55.4 MiB. Whole-process PSS exceeded a fresh process with
+the same two active worktrees by 397.7 and 398.8 MiB. Both processes returned
+the same independently verified definitions and references.
+
+Releasing a generation now prunes base bindings overridden in every surviving
+snapshot. Full turnover promotes the oldest surviving snapshot to the base.
+The implementation publishes replacement views so a reader can finish on its
+original snapshot. The same churn workload measures the result of the fix.
+
+[Raw pre-fix observations](../research/shared-index/evidence/retention-baseline.json.gz)
 
 [Raw pilot observations](../research/shared-index/evidence/ptah-pilot/observations.json.gz) ·
 [first full paired repetition](../research/shared-index/evidence/ptah-pilot/first-repeat.json.gz) ·

@@ -2,6 +2,7 @@
 
 import argparse
 from collections import defaultdict
+from hashlib import sha256
 from html import escape
 import json
 import math
@@ -9,6 +10,7 @@ from pathlib import Path
 import statistics
 
 import scale
+from scale_shared_index import MEASUREMENT_METHOD
 import shared_index_oracle as oracle
 
 
@@ -36,11 +38,16 @@ def observations(row, comparison):
     }
 
 
-def summarize(raw, controls, protocol):
+def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
     if raw["smoke"] or controls["smoke"] or raw["fixture"]["corpus"] != "ptah":
         raise ValueError("the decision requires exact Ptah evidence and exact controls")
-    if raw["manifestSHA256"] != controls["manifestSHA256"] or raw["candidateSHA256"] != controls["candidateSHA256"]:
-        raise ValueError("controls and measurements use different inputs")
+    if any(result["manifestSHA256"] != protocol_digest for result in (raw, controls)):
+        raise ValueError("observations or controls differ from the decision manifest")
+    if raw["candidateSHA256"] != controls["candidateSHA256"]:
+        raise ValueError("controls and measurements use different executable inputs")
+    qualified_method = raw.get("measurementMethod") == MEASUREMENT_METHOD
+    if not pilot and not qualified_method:
+        raise ValueError("the decision requires first-pair latency and stable process CPU samples")
     comparison = protocol["comparison"]
     repeated = defaultdict(dict)
     for row in raw["observations"]:
@@ -54,6 +61,13 @@ def summarize(raw, controls, protocol):
     lifecycle = controls.get("lifecycle", {})
     controls_pass = (set(controls["controls"]) == {item["name"] for item in protocol["corpora"]["small"]["controls"]}
                      and lifecycle.get("finalPayloads") == 0 and lifecycle.get("pinnedSiblingVerified") is True)
+    if not pilot:
+        controls_pass &= controls.get("scopedBindings") == {
+            "switch-header": ["definition", "references"],
+            "switch-case": ["definition", "references"],
+            "embedded-type-use": ["definition"],
+            "embedded-type-declaration": ["definition", "references"],
+        }
     scenario_names = [*protocol["corpora"]["ptah"]["variants"], "ten-only"]
     complete = all(
         row.get("complete") for name in scenario_names for repeat in range(comparison["repetitions"])
@@ -129,10 +143,11 @@ def summarize(raw, controls, protocol):
                 and stats["deltaEntries"] == 0)
     passes = [test["pass"] for scenario in gates.values() for test in scenario.values()]
     status = "INCOMPLETE"
-    if complete and controls_pass and len(no_duplicate) == comparison["repetitions"] and None not in passes:
+    if qualified_method and complete and controls_pass and len(no_duplicate) == comparison["repetitions"] and None not in passes:
         status = "MEETS GATES" if all(passes) and all(no_duplicate) else "MISSES GATES"
     return {"status": status, "complete": complete, "controlsPass": controls_pass, "identicalReuse": no_duplicate,
-            "gates": gates, "prototypeReusePairs": reuse_pairs, "tenOnlyCPUSeconds": ten_only}
+            "gates": gates, "prototypeReusePairs": reuse_pairs, "tenOnlyCPUSeconds": ten_only,
+            "earlierAttempts": raw.get("earlierAttempts", [])}
 
 
 def chart(summary):
@@ -172,8 +187,8 @@ def independent_results(raw, extra, protocol):
     for key in ("fixture", "tools", "manifestSHA256", "oracleSHA256", "platform", "cgroup"):
         if raw[key] != extra[key]:
             raise ValueError(f"independent comparison differs in {key}")
-    if extra["smoke"]:
-        raise ValueError("independent comparison requires exact measurements")
+    if extra["smoke"] or extra.get("measurementMethod") != raw.get("measurementMethod"):
+        raise ValueError("independent comparison requires the same exact timing method")
     rows = []
     for row in extra["observations"]:
         if row["arm"] != "independent-gopls":
@@ -206,9 +221,11 @@ def pilot_chart(raw, protocol, independent=None):
             break
     panel_height = 124 + 24 * (len(arms) - 3)
     height = 142 + 3 * panel_height
+    latency_title = ("First correct answer" if raw.get("measurementMethod") == MEASUREMENT_METHOD
+                     else "Attach and both verified query pairs")
     panels = [("steadyPSS", "Physical memory", "GiB", 2**30),
               ("incrementalCPU", "CPU to add the checkout", "s", 1),
-              ("firstCorrect", "First correct answer", "s", 1000)]
+              ("firstCorrect", latency_title, "s", 1000)]
 
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="820" height="{height}" viewBox="0 0 820 {height}" '
            'role="img" aria-labelledby="title desc">',
@@ -220,17 +237,20 @@ def pilot_chart(raw, protocol, independent=None):
            '<text x="24" y="64" font-size="14">Ptah saved-file definitions and references · one paired Linux trial</text>']
     for number, (key, title, unit, denominator) in enumerate(panels):
         y = 92 + number * (panel_height + 10)
-        values = [measures[arm][key] / denominator for arm, _, _ in arms]
-        maximum = max(values) * 1.04
+        values = [measures[arm][key] for arm, _, _ in arms]
+        maximum = max([1e-9, *(value for value in values if value is not None)]) * 1.04
         out.append(f'<rect x="18" y="{y}" width="784" height="{panel_height}" rx="9" fill="#ffffff"/>')
         suffix = " with ten live worktrees" if key == "steadyPSS" else ""
         out.append(f'<text x="34" y="{y+23}" font-size="15" font-weight="650">{title}{suffix}</text>')
         for offset, ((_, label, color), value) in enumerate(zip(arms, values, strict=True)):
             row_y = y + 43 + offset * 24
-            width = 526 * value / maximum
             out.append(f'<text x="34" y="{row_y+11}" font-size="13">{label}</text>')
+            if value is None:
+                out.append(f'<text x="198" y="{row_y+11}" font-size="13">unavailable</text>')
+                continue
+            width = 526 * value / maximum
             out.append(f'<rect x="198" y="{row_y}" width="{width:.1f}" height="13" rx="3" fill="{color}"/>')
-            out.append(f'<text x="{206+width:.1f}" y="{row_y+11}" font-size="13">{value:.2f} {unit}</text>')
+            out.append(f'<text x="{206+width:.1f}" y="{row_y+11}" font-size="13">{value/denominator:.2f} {unit}</text>')
     out.extend(["</g>", "</svg>"])
     return "\n".join(out) + "\n"
 
@@ -245,8 +265,10 @@ def main():
     parser.add_argument("--independent", type=Path, help="additional direct gopls process observations")
     args = parser.parse_args()
     raw = json.loads(args.raw.read_text())
-    protocol = oracle.manifest()
-    result = summarize(raw, json.loads(args.controls.read_text()), protocol)
+    protocol_bytes = oracle.MANIFEST.read_bytes()
+    protocol = json.loads(protocol_bytes)
+    result = summarize(raw, json.loads(args.controls.read_text()), protocol,
+                       sha256(protocol_bytes).hexdigest(), pilot=args.pilot)
     extra = None
     if args.independent:
         extra = independent_results(raw, json.loads(args.independent.read_text()), protocol)
