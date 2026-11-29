@@ -26,9 +26,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Read the preferred Go toolchain
+        id: toolchain
+        run: |
+          python3 - <<'PYTHON'
+          import os, pathlib, re
+          module = pathlib.Path("go.mod").read_text(encoding="utf-8")
+          preferred = re.search(r"^toolchain go([0-9.]+)$", module, re.MULTILINE).group(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"preferred={preferred}\n")
+          PYTHON
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version-file: go.mod
+          go-version: ${{ steps.toolchain.outputs.preferred }}
           cache-dependency-path: |
             go.sum
             tools/versions.env
