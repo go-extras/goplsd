@@ -1,7 +1,7 @@
 # Shared semantic index results
 
-**Status** — the synthetic qualification passed. The Ptah timing and decision
-remain open in [#49](https://github.com/go-extras/goplsd/issues/49).
+**Status** — the synthetic qualification and first Ptah comparison passed.
+The full paired timings and decision remain open in [#49](https://github.com/go-extras/goplsd/issues/49).
 
 The candidate builds immutable Go package artifacts. A worktree binds to a
 common package map and stores its own replacements and removals. The Go
@@ -44,6 +44,39 @@ writer for every representation. The file includes type export bytes. The
 small qualification uses one repetition without the large-suite pacing.
 Natural memory, wall time, and CPU are retained as raw observations. The
 Ptah suite determines the performance gates and layout choice.
+
+## Ptah identical-worktree pilot
+
+The first paired trial kept ten Ptah worktrees live and admitted an identical
+eleventh. Each arm finished the same queued workload and matched the
+independent gopls oracle. The native arm ran its normal diagnostics. Both
+prototype arms served the same saved-file definitions and references.
+
+![Three bar charts show steady physical memory, CPU to add an identical worktree, and time to its first correct answer.](scale-figures/shared-index-identical-pilot.svg)
+
+| Variant | Ten-worktree steady PSS | 10→11 CPU | First correct answer | Warm p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Shared gopls | 10.48 GiB | 34.11 s | 4.42 s | 70.76 / 134.59 ms |
+| Prototype, reuse off | 4.58 GiB | 15.92 s | 13.45 s | 1.31 / 2.86 ms |
+| Prototype, reuse on | 0.62 GiB | 2.19 s | 1.45 s | 0.70 / 1.23 ms |
+
+With reuse on, 2,045 package artifacts supplied 22,495 live bindings. The
+eleventh attach added zero artifacts, zero parses and zero type checks.
+With reuse off, it added 2,045 artifacts, parsed 9,222 inputs and checked
+2,044 packages. The two prototype modes differed by 3.96 GiB of steady PSS,
+13.73 CPU seconds and 12.00 seconds to the first correct answer in this
+trial. Admission with reuse still ran one metadata job and read 125,072,396
+bytes of inputs. Metadata discovery took 1.20 seconds of the 1.45-second
+user-visible cycle.
+
+The reuse-on PSS change from ten to eleven was minus 9 MiB in this sample.
+The artifact and parse counters show avoided allocation and work directly.
+The full series will show the range of the physical-memory change. This
+pilot covers identical inputs and the two named saved-file operations.
+
+[Raw pilot observations](../research/shared-index/evidence/ptah-pilot/observations.json.gz) ·
+[oracle answers](../research/shared-index/evidence/ptah-pilot/oracle.json.gz) ·
+[controls on the same binary](../research/shared-index/evidence/ptah-pilot/controls.json.gz)
 
 ## Evidence and reproduction
 

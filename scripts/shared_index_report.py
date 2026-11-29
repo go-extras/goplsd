@@ -155,16 +155,59 @@ def chart(summary):
     return "\n".join(items) + "\n"
 
 
+def pilot_chart(raw, protocol):
+    comparison = protocol["comparison"]
+    rows = {row["arm"]: row for row in raw["observations"]
+            if row["repeat"] == 0 and row["scenario"] == "identical" and row["complete"]}
+    if raw["smoke"] or set(rows) != set(comparison["arms"]):
+        raise ValueError("pilot chart requires one complete exact triplet")
+    measures = {arm: observations(row, comparison) for arm, row in rows.items()}
+    arms = [("shared-gopls", "Shared gopls", "#365a7c"),
+            ("prototype-reuse-off", "Prototype, reuse off", "#a2572d"),
+            ("prototype-reuse-on", "Prototype, reuse on", "#167d6e")]
+    panels = [("steadyPSS", "Physical memory", "GiB", 2**30),
+              ("incrementalCPU", "CPU to add the checkout", "s", 1),
+              ("firstCorrect", "First correct answer", "s", 1000)]
+
+    out = ['<svg xmlns="http://www.w3.org/2000/svg" width="820" height="514" viewBox="0 0 820 514" '
+           'role="img" aria-labelledby="title desc">',
+           '<title id="title">Adding an identical worktree on Ptah</title>',
+           '<desc id="desc">One exact trial comparing shared gopls and a saved-file index with and without reuse.</desc>',
+           '<rect width="820" height="514" rx="16" fill="#f4f6f8"/>',
+           '<g fill="#132735" font-family="system-ui,sans-serif">',
+           '<text x="24" y="36" font-size="24" font-weight="650">Adding an identical worktree</text>',
+           '<text x="24" y="64" font-size="14">Ptah saved-file definitions and references · one paired Linux trial</text>']
+    for number, (key, title, unit, denominator) in enumerate(panels):
+        y = 92 + number * 134
+        values = [measures[arm][key] / denominator for arm, _, _ in arms]
+        maximum = max(values) * 1.04
+        out.append(f'<rect x="18" y="{y}" width="784" height="124" rx="9" fill="#ffffff"/>')
+        suffix = " with ten live worktrees" if key == "steadyPSS" else ""
+        out.append(f'<text x="34" y="{y+23}" font-size="15" font-weight="650">{title}{suffix}</text>')
+        for offset, ((_, label, color), value) in enumerate(zip(arms, values, strict=True)):
+            row_y = y + 43 + offset * 24
+            width = 526 * value / maximum
+            out.append(f'<text x="34" y="{row_y+11}" font-size="13">{label}</text>')
+            out.append(f'<rect x="198" y="{row_y}" width="{width:.1f}" height="13" rx="3" fill="{color}"/>')
+            out.append(f'<text x="{206+width:.1f}" y="{row_y+11}" font-size="13">{value:.2f} {unit}</text>')
+    out.extend(["</g>", "</svg>"])
+    return "\n".join(out) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("raw", type=Path)
     parser.add_argument("--controls", type=Path, required=True)
     parser.add_argument("--summary", type=Path, required=True)
     parser.add_argument("--chart", type=Path, required=True)
+    parser.add_argument("--pilot", action="store_true", help="chart the first exact identical-worktree triplet")
     args = parser.parse_args()
-    result = summarize(json.loads(args.raw.read_text()), json.loads(args.controls.read_text()), oracle.manifest())
+    raw = json.loads(args.raw.read_text())
+    protocol = oracle.manifest()
+    result = summarize(raw, json.loads(args.controls.read_text()), protocol)
     scale.dump(args.summary, result)
-    args.chart.write_text(chart(result), encoding="utf-8")
+    drawing = pilot_chart(raw, protocol) if args.pilot else chart(result)
+    args.chart.write_text(drawing, encoding="utf-8")
 
 
 if __name__ == "__main__":
