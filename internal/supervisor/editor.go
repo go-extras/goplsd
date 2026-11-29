@@ -11,7 +11,6 @@ import (
 
 	"github.com/go-extras/goplsd/internal/backend"
 	"github.com/go-extras/goplsd/internal/contract"
-	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/lspwire"
 )
 
@@ -44,7 +43,7 @@ func (p *Pool) OpenEditor(ctx context.Context, spec SessionSpec) (*EditorSession
 	}
 	defer release()
 	spec.Identity.BackendEpoch = proc.epoch
-	conn, err := localipc.Dial(ctx, proc.socket)
+	conn, err := proc.takeConnection(ctx)
 	if err != nil {
 		return nil, err
 	}

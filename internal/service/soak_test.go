@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -178,11 +179,12 @@ func TestNativeSoak(t *testing.T) {
 		c.Assert(os.Chtimes(path, stat.ModTime(), stat.ModTime()), qt.IsNil)
 		report.Workload["externalWrites"]++
 		type query struct {
+			name   string
 			client *mcp.ClientSession
 			want   string
 			query  string
 		}
-		queries := []query{{agents[0], "AlphaMarker", "Marker"}, {agents[1], "BetaMarker", "Marker"}, {agents[2], "DiskMarker", "Marker"}, {agents[3], "ForkMarker", "Marker"}, {agents[4], "OtherMarker", "Marker"}, {agents[0], signal, "Signal"}, {agents[2], signal, "Signal"}}
+		queries := []query{{"editor-a", agents[0], "AlphaMarker", "Marker"}, {"editor-b", agents[1], "BetaMarker", "Marker"}, {"disk", agents[2], "DiskMarker", "Marker"}, {"worktree", agents[3], "ForkMarker", "Marker"}, {"other-project", agents[4], "OtherMarker", "Marker"}, {"editor-a", agents[0], signal, "Signal"}, {"disk", agents[2], signal, "Signal"}}
 		random.Shuffle(len(queries), func(i, j int) { queries[i], queries[j] = queries[j], queries[i] })
 		results := make(chan error, len(queries)+2)
 		var workers sync.WaitGroup
@@ -195,6 +197,9 @@ func TestNativeSoak(t *testing.T) {
 					} else {
 						err = isolatedSoakResult(contentText(result), query.want, query.query == "Marker")
 					}
+				}
+				if err != nil {
+					err = fmt.Errorf("iteration %d MCP %s go_search %q: %w; native cause: %v", iteration, query.name, query.query, err, errors.Unwrap(err))
 				}
 				results <- err
 			})
@@ -209,13 +214,25 @@ func TestNativeSoak(t *testing.T) {
 				if err == nil {
 					err = isolatedSoakResult(string(symbols), pair.want, true)
 				}
+				if err != nil {
+					err = fmt.Errorf("iteration %d LSP workspace/symbol %q: %w; native cause: %v", iteration, pair.want, err, errors.Unwrap(err))
+				}
 				results <- err
 			})
 		}
 		workers.Wait()
 		close(results)
+		failed := false
 		for err := range results {
-			c.Assert(err, qt.IsNil)
+			if err != nil {
+				failed = true
+				report.Failures = append(report.Failures, err.Error())
+			}
+			c.Check(err, qt.IsNil)
+		}
+		if failed {
+			collect()
+			t.FailNow()
 		}
 		report.Workload["semanticRequests"] += len(queries) + 2
 		if iteration%5 == 0 {

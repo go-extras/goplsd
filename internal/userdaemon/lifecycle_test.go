@@ -112,7 +112,7 @@ func (f *fixtureManager) run(_ context.Context, name string, args ...string) ([]
 			if !f.registered {
 				return nil, errors.New("no task")
 			}
-			return f.manager.render(state), nil
+			return decodeTaskOutput(f.manager.render(state)), nil
 		}
 		if args[0] == "/Run" {
 			return f.start(state)
@@ -280,6 +280,10 @@ func TestDefinitionPreservesArgumentsAndConstrainedLifecycle(t *testing.T) {
 		c.Assert(string(definition), qt.Contains, "%% dollar$$")
 		c.Assert(string(definition), qt.Contains, "TimeoutStopSec=50")
 	case "darwin", "windows":
+		if runtime.GOOS == "windows" {
+			c.Assert(definition[:2], qt.DeepEquals, []byte{0xff, 0xfe})
+			definition = decodeTaskOutput(definition)
+		}
 		var document any
 		c.Assert(xml.Unmarshal(definition, &document), qt.IsNil)
 		if runtime.GOOS == "windows" {

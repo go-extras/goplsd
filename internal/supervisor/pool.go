@@ -111,6 +111,7 @@ type process struct {
 	pending  int
 	uses     int
 	idleAt   time.Time
+	initial  net.Conn // authenticated listener readiness; consumed by first session
 }
 
 type BackendStatus struct {
@@ -412,6 +413,20 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 	if err := localipc.SecureSocket(socket); err != nil {
 		return proc, err
 	}
+	// bind creates the socket inode before listen makes it connectable. Retain
+	// an authenticated connection as readiness evidence and as the first real
+	// LSP session, rather than creating a throwaway session in the native cache.
+	initial, err := waitPrivateListener(ctx, proc.done, socket, localipc.Dial)
+	if err != nil {
+		return proc, err
+	}
+	proc.mu.Lock()
+	if proc.closing {
+		proc.mu.Unlock()
+		return proc, errors.Join(proc.errValue(), initial.Close())
+	}
+	proc.initial = initial
+	proc.mu.Unlock()
 	return proc, nil
 }
 
@@ -433,6 +448,8 @@ func (p *process) wait() {
 	p.mu.Lock()
 	p.err = err
 	p.closing = true
+	initial := p.initial
+	p.initial = nil
 	sessions := make([]*Session, 0, len(p.sessions))
 	for session := range p.sessions {
 		sessions = append(sessions, session)
@@ -442,6 +459,13 @@ func (p *process) wait() {
 		editors = append(editors, session)
 	}
 	p.mu.Unlock()
+	if initial != nil {
+		if closeErr := initial.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			p.mu.Lock()
+			p.err = errors.Join(p.err, closeErr)
+			p.mu.Unlock()
+		}
+	}
 	for _, session := range editors {
 		if closeErr := session.Close(); closeErr != nil {
 			p.mu.Lock()
@@ -482,7 +506,7 @@ func (p *process) open(ctx context.Context, spec SessionSpec) (_ *Session, resul
 		return nil, failure(contract.CodeBackendFailure, spec.Identity, nil)
 	}
 	p.mu.Unlock()
-	conn, err := localipc.Dial(ctx, p.socket)
+	conn, err := p.takeConnection(ctx)
 	if err != nil {
 		return nil, failure(contract.CodeBackendFailure, spec.Identity, err)
 	}
@@ -646,6 +670,8 @@ func (p *process) stopOwned() {
 	defer close(p.stopped)
 	p.mu.Lock()
 	p.closing = true
+	initial := p.initial
+	p.initial = nil
 	sessions := make([]*Session, 0, len(p.sessions))
 	for session := range p.sessions {
 		sessions = append(sessions, session)
@@ -655,6 +681,11 @@ func (p *process) stopOwned() {
 		editors = append(editors, session)
 	}
 	p.mu.Unlock()
+	if initial != nil {
+		if err := initial.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			p.stopErr = errors.Join(p.stopErr, err)
+		}
+	}
 	for _, session := range editors {
 		p.stopErr = errors.Join(p.stopErr, session.Close())
 	}

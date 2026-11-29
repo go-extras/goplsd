@@ -3,6 +3,7 @@ package userdaemon
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -206,6 +207,18 @@ func runCommand(ctx context.Context, name string, args ...string) ([]byte, error
 		return output.data, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(output.data)))
 	}
 	return output.data, nil
+}
+
+// schtasks imports task definitions as Unicode XML. Match the UTF-16
+// declaration with a little-endian BOM so non-ASCII paths survive import.
+func encodeTaskDefinition(text string) []byte {
+	units := utf16.Encode([]rune(text))
+	data := make([]byte, 2, 2+2*len(units))
+	data[0], data[1] = 0xff, 0xfe
+	for _, unit := range units {
+		data = binary.LittleEndian.AppendUint16(data, unit)
+	}
+	return data
 }
 
 func decodeTaskOutput(data []byte) []byte {
