@@ -20,6 +20,9 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	stock "github.com/go-extras/goplsd/internal/backend"
+	"github.com/go-extras/goplsd/internal/contract"
 )
 
 const (
@@ -56,6 +59,8 @@ type keeper struct {
 	SessionID string
 	DebugAddr string
 	Root      string
+	Handle    stock.Handle
+	adapter   *stock.Adapter
 
 	conn    net.Conn
 	record  func(string, any)
@@ -77,7 +82,7 @@ type keeper struct {
 	closeErr error
 }
 
-func connectKeeper(ctx context.Context, address, root, gopls string, environment map[string]string, record func(string, any)) (*keeper, error) {
+func connectKeeper(ctx context.Context, address, root string, adapter *stock.Adapter, identity contract.Identity, environment map[string]string, record func(string, any)) (*keeper, error) {
 	network := "tcp"
 	if prefix, value, ok := strings.Cut(address, ";"); ok {
 		if prefix != "tcp" && prefix != "unix" {
@@ -95,7 +100,7 @@ func connectKeeper(ctx context.Context, address, root, gopls string, environment
 		return nil, fmt.Errorf("dial keeper: %w", err)
 	}
 	k := newKeeper(conn, absoluteRoot, environment, record)
-	if err := k.initialize(ctx, gopls); err != nil {
+	if err := k.initialize(ctx, adapter, identity); err != nil {
 		cleanupErr := k.stopTransport()
 		return nil, errors.Join(err, cleanupErr)
 	}
@@ -117,30 +122,8 @@ func newKeeper(conn net.Conn, root string, environment map[string]string, record
 	return k
 }
 
-func (k *keeper) initialize(ctx context.Context, gopls string) error {
-	var handshake struct {
-		SessionID string `json:"sessionID"`
-		DebugAddr string `json:"debugAddr"`
-		GoplsPath string `json:"goplsPath"`
-	}
-	if err := k.call(ctx, "gopls/handshake", map[string]any{}, &handshake); err != nil {
-		return err
-	}
-	if handshake.SessionID == "" {
-		return errors.New("keeper handshake returned an empty session ID")
-	}
-	expected, err := os.Stat(gopls) // #nosec G703 -- The caller explicitly selects the pinned fixture executable.
-	if err != nil {
-		return fmt.Errorf("stat expected backend executable: %w", err)
-	}
-	actual, err := os.Stat(handshake.GoplsPath)
-	if err != nil {
-		return fmt.Errorf("stat handshake backend executable: %w", err)
-	}
-	if !os.SameFile(expected, actual) {
-		return errors.New("keeper handshake refers to a different backend executable")
-	}
-	k.SessionID, k.DebugAddr = handshake.SessionID, handshake.DebugAddr
+func (k *keeper) initialize(ctx context.Context, adapter *stock.Adapter, identity contract.Identity) error {
+	k.adapter = adapter
 	params := map[string]any{
 		"processId":             os.Getpid(),
 		"clientInfo":            map[string]any{"name": "goplsd-feasibility"},
@@ -155,12 +138,19 @@ func (k *keeper) initialize(ctx context.Context, gopls string) error {
 			},
 		},
 	}
-	var result json.RawMessage
-	if err := k.call(ctx, "initialize", params, &result); err != nil {
+	handle, err := adapter.Initialize(ctx, identity, k, params)
+	if err != nil {
 		return err
 	}
-	k.trace("lsp.initialize.result", result)
-	return k.notify(ctx, "initialized", map[string]any{})
+	k.Handle, k.SessionID = handle, handle.SessionID
+	endpoints, ready, err := adapter.Discovery().Snapshot()
+	if err != nil || !ready {
+		adapter.RetireSession(handle)
+		return errors.New("adapter discovery changed during keeper initialization")
+	}
+	k.DebugAddr = endpoints.Debug
+	k.trace("adapter.lsp_initialized", map[string]any{"handle": handle, "identity": identity})
+	return nil
 }
 
 func keeperFileURI(path string) string {
@@ -183,6 +173,16 @@ func (k *keeper) trace(label string, payload any) {
 	if k.record != nil {
 		k.record(label, map[string]any{"root": k.Root, "payload": payload})
 	}
+}
+
+// Call and Notify expose this exact fixture-owned connection to the production
+// adapter. Framing and callback handling remain the keeper transport's concern.
+func (k *keeper) Call(ctx context.Context, method string, params, result any) error {
+	return k.call(ctx, method, params, result)
+}
+
+func (k *keeper) Notify(ctx context.Context, method string, params any) error {
+	return k.notify(ctx, method, params)
 }
 
 func (k *keeper) call(ctx context.Context, method string, params, result any) error {
@@ -509,6 +509,9 @@ func (k *keeper) close(ctx context.Context) error {
 		return k.closeErr
 	}
 	k.closed = true
+	if k.adapter != nil {
+		k.adapter.RetireSession(k.Handle)
+	}
 	select {
 	case <-k.done:
 		k.closeErr = k.readerError()

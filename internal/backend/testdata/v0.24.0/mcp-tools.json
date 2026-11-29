@@ -1,0 +1,8 @@
+{
+  "tools": [{
+    "name": "go_search",
+    "description": "Fixture native tool",
+    "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+    "annotations": {"readOnlyHint": true}
+  }]
+}

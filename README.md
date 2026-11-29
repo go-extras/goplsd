@@ -2,7 +2,7 @@
 
 A planned local service for sharing Go code intelligence across projects, Git worktrees, editors, and AI agents.
 
-**Status: M0 evidence and contracts.** The repository contains the CLI foundation, pinned tooling, an executable Linux experiment with two real worktrees and one stock gopls backend, and tested readiness/error/request policy. The [feasibility record](docs/feasibility.md) documents the observed native MCP behavior; the [contract](docs/contracts.md) defines the next implementation boundaries. The production daemon remains M1 work. See the [development guide](docs/development.md) for implemented scope and commands, [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1), and the [roadmap](docs/roadmap.md).
+**Status: M1 backend compatibility adapter.** The repository contains the CLI foundation, pinned tooling, tested readiness/error/request policy, and a [qualified stock-gopls adapter](docs/compatibility.md) for executable identity, keeper handshake, listener discovery, and native MCP initialization. The Linux experiment exercises it with two real worktrees and one backend; the [M0 feasibility record](docs/feasibility.md) preserves the original evidence. The production daemon remains M1 work. See the [development guide](docs/development.md) for implemented scope and commands, [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1), and the [roadmap](docs/roadmap.md).
 
 ## Purpose
 

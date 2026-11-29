@@ -10,8 +10,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	stock "github.com/go-extras/goplsd/internal/backend"
+	"github.com/go-extras/goplsd/internal/contract"
 )
 
 func TestStockGoplsWorktrees(t *testing.T) {
@@ -111,41 +115,64 @@ func TestStockGoplsWorktrees(t *testing.T) {
 		e.record("backend.discovery.failed", map[string]any{"error": err.Error()})
 		t.Fatal(err)
 	}
-	for _, dir := range []string{f.a, f.b} {
-		keeper, err := connectKeeper(ctx, backend.lsp, dir, executable, f.goEnv, e.record)
-		if err != nil {
-			t.Fatalf("connect keeper for %s: %v", dir, err)
+	// Race the two actual keeper handshakes. Results remain associated with
+	// the initiating root, never with numeric session-ID or enumeration order.
+	type keeperResult struct {
+		keeper *keeper
+		err    error
+	}
+	results := make([]keeperResult, 2)
+	start := make(chan struct{})
+	var joined sync.WaitGroup
+	for index, dir := range []string{f.a, f.b} {
+		joined.Go(func() {
+			<-start
+			identity := contract.Identity{ContextID: fmt.Sprintf("fixture-%d", index), BackendEpoch: backend.epoch, Generation: 1}
+			results[index].keeper, results[index].err = connectKeeper(ctx, backend.lsp, dir, backend.adapter, identity, f.goEnv, e.record)
+		})
+	}
+	close(start)
+	joined.Wait()
+	for _, result := range results {
+		if result.keeper != nil {
+			keepers = append(keepers, result.keeper)
 		}
-		keepers = append(keepers, keeper)
-		if keeper.DebugAddr != backend.debug {
-			t.Fatalf("keeper debug address %q differs from owned debug listener %q", keeper.DebugAddr, backend.debug)
+	}
+	for index, result := range results {
+		if result.err != nil {
+			t.Fatalf("connect concurrent keeper %d: %v", index, result.err)
 		}
+		if result.keeper.DebugAddr != backend.debug {
+			t.Fatal("adapter accepted a different debug listener")
+		}
+		assertAdapterReadiness(t, backend.adapter, result.keeper.Handle, false, e)
 	}
 	a, b := keepers[0], keepers[1]
 	if a.SessionID == b.SessionID {
 		t.Fatal("two independent keeper connections received the same session ID")
 	}
-	e.record("keeper_identities", map[string]any{"epoch": e.epoch, "a": a.SessionID, "b": b.SessionID, "origin": "gopls/handshake on the actual keeper connections"})
+	e.record("keeper_identities", map[string]any{"epoch": e.epoch, "a": a.SessionID, "b": b.SessionID, "origin": "production adapter gopls/handshake on concurrent actual keeper connections", "concurrent_creation": true})
 	assertSessions(t, ctx, a, []string{a.SessionID, b.SessionID})
 	assertSessions(t, ctx, b, []string{a.SessionID, b.SessionID})
-	for _, keeper := range keepers {
-		if err := keeper.awaitInitialLoad(ctx); err != nil {
-			t.Fatalf("initial load attempt for %s: %v", keeper.Root, err)
-		}
-	}
 	assertBackendCount(t, backend, executable, "keepers initialized")
 	attach := func(name string, keeper *keeper) *nativePeer {
 		log := &boundedLog{}
 		logs[name] = log
-		peer, err := attachNative(ctx, name, sessionEndpoint(backend.mcp, keeper.SessionID), e, log)
+		peer, err := attachNative(ctx, name, backend.adapter, keeper.Handle, e, log)
 		if err != nil {
 			t.Fatalf("attach %s to its keeper: %v", name, err)
 		}
 		peers = append(peers, peer)
 		peer.listTools(t, ctx)
+		assertAdapterReadiness(t, backend.adapter, keeper.Handle, true, e)
 		return peer
 	}
 	mcpA, mcpB := attach("mcp-a", a), attach("mcp-b", b)
+	for _, keeper := range keepers {
+		if err := keeper.awaitInitialLoad(ctx); err != nil {
+			t.Fatalf("initial load attempt for %s: %v", keeper.Root, err)
+		}
+	}
 	assertBackendCount(t, backend, executable, "both native MCP clients attached")
 	for _, tree := range []struct {
 		peer                 *nativePeer
@@ -185,6 +212,16 @@ func TestStockGoplsWorktrees(t *testing.T) {
 	mcpA = attach("mcp-a-reconnected", a)
 	assertScope(t, mcpA.text(t, ctx, "go_search", map[string]any{"query": "Worktree"}), f.a, f.b, "WorktreeAlphaSentinel")
 	e.record("mcp_reconnect", map[string]any{"epoch": e.epoch, "keeper_session": a.SessionID, "keeper_connection_replaced": false})
+	if err := mcpA.close(); err != nil {
+		t.Fatal(err)
+	}
+	negativeLog := &boundedLog{}
+	logs["mcp-retirement-control"] = negativeLog
+	mcpA, err = attachRetirementControl(ctx, "mcp-retirement-control", mcpA.endpoint, e, negativeLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peers = append(peers, mcpA)
 	if err := a.close(ctx); err != nil {
 		t.Fatalf("close A keeper while its MCP remains open: %v", err)
 	}
@@ -207,7 +244,7 @@ func TestStockGoplsWorktrees(t *testing.T) {
 	retiredLog := &boundedLog{}
 	logs["mcp-retired-attach"] = retiredLog
 	retiredCtx, retiredCancel := context.WithTimeout(ctx, 10*time.Second)
-	retiredPeer, retiredErr := attachNative(retiredCtx, "mcp-retired-attach", mcpA.endpoint, e, retiredLog)
+	retiredPeer, retiredErr := attachRetirementControl(retiredCtx, "mcp-retired-attach", mcpA.endpoint, e, retiredLog)
 	retiredCancel()
 	if retiredPeer != nil {
 		peers = append(peers, retiredPeer)
@@ -218,6 +255,12 @@ func TestStockGoplsWorktrees(t *testing.T) {
 	if errors.Is(retiredErr, context.Canceled) || errors.Is(retiredErr, context.DeadlineExceeded) {
 		t.Fatalf("new MCP attach to retired endpoint did not explicitly refuse before its deadline: %v", retiredErr)
 	}
+	retiredHandleErr := backend.adapter.Check(ctx, a.Handle)
+	retiredFailure, ok := errors.AsType[*contract.Error](retiredHandleErr)
+	if !ok || retiredFailure.Data().Code != contract.CodeStaleGeneration {
+		t.Fatalf("production adapter did not explicitly reject the retired handle: %v", retiredHandleErr)
+	}
+	e.record("adapter.retired_handle_refused", map[string]any{"handle": a.Handle, "refused_before_dispatch": true})
 	assertScope(t, mcpB.text(t, ctx, "go_search", map[string]any{"query": "Worktree"}), f.b, f.a, "WorktreeBetaSentinel")
 	assertSessions(t, ctx, b, []string{b.SessionID})
 	e.record("scenario_completed", map[string]any{"independent_worktrees": true, "shared_backend_processes": 1, "retired_session_refused": true, "other_session_remained_usable": true, "platform_scope": "Linux", "not_tested": []string{"filesystem changes", "editor overlays", "multi-view sessions", "private IPC authorization", "cross-platform service lifecycle", "memory sharing"}})
@@ -305,4 +348,16 @@ func assertSessions(t *testing.T, ctx context.Context, keeper *keeper, expected 
 	if !slices.Equal(ids, want) {
 		t.Fatalf("unexpected keeper sessions: got %v, want %v", ids, want)
 	}
+}
+
+func assertAdapterReadiness(t *testing.T, adapter *stock.Adapter, handle stock.Handle, mcpReady bool, e *evidence) {
+	t.Helper()
+	status, err := adapter.Status(handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.ProcessStarted || !status.LSPInitialized || status.MCPInitialized != mcpReady || status.WorkspaceLoaded || status.Fresh {
+		t.Fatalf("incorrect adapter protocol readiness: %+v", status)
+	}
+	e.record("adapter.readiness", map[string]any{"handle": handle, "status": status, "semantic_freshness_claimed": false})
 }

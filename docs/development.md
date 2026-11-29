@@ -22,11 +22,18 @@ one backend process, independent keepers, MCP reconnection, and endpoint
 retirement. The [contract guide](contracts.md) describes precisely what its
 policy layer enforces and what the future adapters must supply.
 
-The CLI still has no running daemon, registry, production gopls adapter,
-MCP/LSP bridge, service installer, or installable product release. General
-freshness, memory savings, a backend-version compatibility matrix, and portable
-service lifecycle remain subsequent stories. An ordinary unit or CLI smoke
-check does not execute the opt-in real-backend experiment.
+[S03](compatibility.md) adds [internal/backend](../internal/backend), the stock
+compatibility adapter. It verifies executable bytes and release identity,
+parses bounded owned startup records, obtains session identity on the actual
+keeper connection, and validates LSP/native MCP initialization. Handles include
+the backend epoch; readiness reports process, LSP, and MCP facts without claiming
+workspace loading or freshness. The real-worktree harness uses this adapter.
+
+The CLI still has no running daemon, registry, MCP/LSP bridge, service installer,
+or installable product release. Production supervision, a complete keeper
+client, general freshness, memory savings, and portable service lifecycle remain
+subsequent stories. An ordinary unit or CLI smoke check does not execute the
+opt-in real-backend experiment.
 
 `cmd/goplsd` owns process exit. `internal/cli` accepts arguments and writers and
 does not access a live service or user configuration. `internal/version` obtains
@@ -49,11 +56,14 @@ LSP listener through sockets owned by its child PID in `/proc`; MCP and debug
 listeners are discovered separately from owned startup logs. Its scope is not
 a claim of portable production endpoint discovery or access control.
 
-The Make target passes `GOPLS_VERSION` from `tools/versions.env` into the fixture
-as `GOPLSD_TEST_GOPLS_VERSION`. Read a configured pin without installing a tool
-using `python3 scripts/tools.py pin gopls`. A backend upgrade must also revalidate
-the audited module checksum, source revision, and native protocol expectations
-documented in the [feasibility record](feasibility.md).
+By default, the Make target passes `GOPLS_VERSION` from `tools/versions.env`
+into the fixture as `GOPLSD_TEST_GOPLS_VERSION`. Read a configured pin without
+installing a tool using `python3 scripts/tools.py pin gopls`. Set
+`FEASIBILITY_BACKEND=/absolute/path/to/gopls` and `FEASIBILITY_VERSION=v0.24.0`
+to exercise an explicitly installed qualified binary. CI uses these overrides
+to run every row of the [backend compatibility matrix](compatibility.md), with
+three repetitions and separate artifacts for each version. An override cannot
+bypass executable, checksum, version, or protocol qualification.
 
 Local automation requires GNU Make, Bash, Python 3.10 or newer with pip,
 Git, and Go.
@@ -107,7 +117,7 @@ an operating-system network sandbox.
 | `make check` | Sequential local gate: repository policy, formatting, lint, modules, unit tests, and CLI smoke |
 | `make tools` | Install the exact development-tool versions below into ignored `.tools/` paths |
 | `make backend-tools` | Install the explicitly pinned stock gopls used only by the feasibility experiment |
-| `make feasibility` | On Linux, run the real-worktree/native-MCP experiment three times and retain evidence |
+| `make feasibility` | On Linux, exercise the production backend adapter and real-worktree/native-MCP scenario three times and retain evidence |
 | `make tool-versions` | Print the currently configured Go tool versions |
 
 The local aggregate deliberately leaves race, vulnerability, and real-backend
@@ -137,7 +147,7 @@ parsers; backend installation is an explicit separate target.
 | qtlint | v1.15.0 | Quicktest conventions, data tables, and subtest usage |
 | nolintguard | v0.4.2 | Justified suppression directives |
 | govulncheck | v1.10.0 | Reachable known vulnerability analysis |
-| gopls | v0.24.0 | Unmodified backend for the opt-in S02 experiment |
+| gopls | v0.24.0 | Default qualified backend for the opt-in worktree/adapter experiment |
 
 The installer verifies the golangci-lint archive against its published SHA-256
 checksum and installs the other tools at exact Go module versions. Installation
@@ -204,7 +214,7 @@ and obsolete runs for the same ref are cancelled.
 | Lint and dependencies | Ubuntu, preferred Go; formatting, all analyzers, module tidiness, and govulncheck |
 | Native tests and CLI smoke | Ubuntu on minimum and preferred Go; macOS and Windows on preferred Go; Python tooling fixtures on each platform |
 | Race detector | Ubuntu on preferred Go; internal packages |
-| Stock gopls worktree feasibility | Ubuntu on preferred Go; three real executions with two same-module-path worktrees, one backend, native MCP tools, retention/retirement, and cleanup assertions |
+| Stock gopls worktree feasibility | Ubuntu on preferred Go; every qualified backend version, three real executions per version through the adapter, two same-module-path worktrees, native MCP tools, retention/retirement, and cleanup assertions |
 | `CI` | Aggregate check that succeeds only when every prerequisite job succeeded |
 
 Policy has a five-minute job deadline, lint, native test, and feasibility jobs

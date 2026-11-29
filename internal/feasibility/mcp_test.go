@@ -8,25 +8,35 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	stock "github.com/go-extras/goplsd/internal/backend"
 )
 
 const nativeCallTimeout = 20 * time.Second
 
-// nativePeer uses the upstream SDK and native tool schemas. It does not adapt
+type nativeSession interface {
+	ListTools(context.Context, *mcp.ListToolsParams) (*mcp.ListToolsResult, error)
+	CallTool(context.Context, *mcp.CallToolParams) (*mcp.CallToolResult, error)
+	InitializeResult() *mcp.InitializeResult
+	Close() error
+	Wait() error
+}
+
+// nativePeer uses the production adapter and native tool schemas. It does not adapt
 // LSP results or add a tool namespace, and never applies the returned rename.
 type nativePeer struct {
 	name      string
 	endpoint  string
-	session   *mcp.ClientSession
+	session   nativeSession
 	transport *http.Transport
 	cancel    context.CancelFunc
+	abort     context.CancelFunc
 	evidence  *evidence
 	retired   bool
 	closeOnce sync.Once
@@ -43,7 +53,30 @@ func nativeHTTPTransport() *http.Transport {
 	}
 }
 
-func attachNative(ctx context.Context, name, endpoint string, e *evidence, log *boundedLog) (*nativePeer, error) {
+func attachNative(ctx context.Context, name string, adapter *stock.Adapter, handle stock.Handle, e *evidence, log *boundedLog) (*nativePeer, error) {
+	endpoint, err := adapter.Endpoint(ctx, handle)
+	if err != nil {
+		return nil, err
+	}
+	started := time.Now()
+	session, err := adapter.ConnectMCP(ctx, handle, log)
+	if err != nil {
+		e.record("mcp.attach.failed", map[string]any{"peer": name, "endpoint": endpoint, "error": err.Error(), "duration_ms": time.Since(started).Milliseconds(), "production_adapter": true})
+		return nil, err
+	}
+	p := &nativePeer{name: name, endpoint: endpoint, session: session, cancel: func() {}, abort: func() { adapter.RetireSession(handle) }, evidence: e, closed: make(chan struct{})}
+	e.record("mcp.attach", map[string]any{"peer": name, "endpoint": endpoint, "initialize": session.InitializeResult(), "duration_ms": time.Since(started).Milliseconds(), "production_adapter": true, "handle": handle})
+	return p, nil
+}
+
+// attachRetirementControl bypasses the adapter only to verify that stock itself
+// refuses an already-retired endpoint. It is never used for successful semantic
+// queries or as an alternate route after the production adapter refuses work.
+func attachRetirementControl(ctx context.Context, name, endpoint string, e *evidence, log *boundedLog) (*nativePeer, error) {
+	release, err := stock.LookupRelease(e.version)
+	if err != nil {
+		return nil, err
+	}
 	connectionCtx, cancel := context.WithCancel(ctx)
 	transport := nativeHTTPTransport()
 	client := mcp.NewClient(&mcp.Implementation{Name: "goplsd-feasibility", Version: "s02"}, nil)
@@ -51,14 +84,14 @@ func attachNative(ctx context.Context, name, endpoint string, e *evidence, log *
 	session, err := client.Connect(connectionCtx, &mcp.LoggingTransport{
 		Transport: &mcp.SSEClientTransport{Endpoint: endpoint, HTTPClient: &http.Client{Transport: transport}, MaxEventSize: evidenceLimit},
 		Writer:    log,
-	}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	}, &mcp.ClientSessionOptions{ProtocolVersion: release.MCPProtocolVersion})
 	if err != nil {
 		cancel()
 		transport.CloseIdleConnections()
 		e.record("mcp.attach.failed", map[string]any{"peer": name, "endpoint": endpoint, "error": err.Error(), "duration_ms": time.Since(started).Milliseconds()})
 		return nil, err
 	}
-	p := &nativePeer{name: name, endpoint: endpoint, session: session, transport: transport, cancel: cancel, evidence: e, closed: make(chan struct{})}
+	p := &nativePeer{name: name, endpoint: endpoint, session: session, transport: transport, cancel: cancel, abort: cancel, evidence: e, closed: make(chan struct{})}
 	e.record("mcp.attach", map[string]any{"peer": name, "endpoint": endpoint, "initialize": session.InitializeResult(), "duration_ms": time.Since(started).Milliseconds()})
 	return p, nil
 }
@@ -69,7 +102,9 @@ func (p *nativePeer) close() error {
 			closeErr := p.session.Close()
 			waitErr := p.session.Wait()
 			p.cancel()
-			p.transport.CloseIdleConnections()
+			if p.transport != nil {
+				p.transport.CloseIdleConnections()
+			}
 			p.evidence.record("mcp.closed", map[string]any{"peer": p.name, "close_error": fmt.Sprint(closeErr), "wait_error": fmt.Sprint(waitErr), "joined": true, "retired": p.retired})
 			if p.retired {
 				closeErr, waitErr = retiredCloseError(closeErr), retiredCloseError(waitErr)
@@ -82,7 +117,7 @@ func (p *nativePeer) close() error {
 	case <-p.closed:
 		return p.closeErr
 	case <-time.After(5 * time.Second):
-		p.cancel()
+		p.abort()
 		select {
 		case <-p.closed:
 			return errors.New("MCP close required cancellation after its cleanup deadline")
@@ -171,10 +206,6 @@ func (p *nativePeer) text(t *testing.T, ctx context.Context, name string, argume
 		t.Fatalf("%s native %s returned empty content", p.name, name)
 	}
 	return text.String()
-}
-
-func sessionEndpoint(base, sessionID string) string {
-	return base + "/sessions/" + url.PathEscape(sessionID)
 }
 
 func awaitRetiredEndpoint(ctx context.Context, endpoint string) error {

@@ -5,16 +5,15 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"debug/buildinfo"
-	"encoding/hex"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -23,12 +22,11 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	stock "github.com/go-extras/goplsd/internal/backend"
 )
 
-const (
-	backendSource = "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
-	evidenceLimit = 4 << 20
-)
+const evidenceLimit = 4 << 20
 
 type evidenceEvent struct {
 	ElapsedMS int64           `json:"elapsed_ms"`
@@ -333,30 +331,27 @@ func fixtureContents(t *testing.T, f workspaceFixture) map[string][32]byte {
 }
 
 type backend struct {
-	cmd      *exec.Cmd
-	done     chan struct{}
-	waitErr  error
-	log      *boundedLog
-	lsp      string
-	mcp      string
-	debug    string
-	logfile  string
-	evidence *evidence
+	cmd          *exec.Cmd
+	done         chan struct{}
+	waitErr      error
+	discoveryErr error
+	log          *boundedLog
+	lsp          string
+	mcp          string
+	debug        string
+	logfile      string
+	evidence     *evidence
+	adapter      *stock.Adapter
+	discovery    *stock.Discovery
+	epoch        uint64
 }
 
-var mcpAddressPattern = regexp.MustCompile(`Gopls MCP daemon: listening on (127\.0\.0\.1:[0-9]+)\r?\n`)
-var debugAddressPattern = regexp.MustCompile(`debug server listening at http://localhost:([0-9]+)\r?\n`)
-
 func (b *backend) discoverEndpoints(listeners []string) (bool, error) {
-	logs := b.log.String()
-	mcpMatch, debugMatch := mcpAddressPattern.FindStringSubmatch(logs), debugAddressPattern.FindStringSubmatch(logs)
-	if len(mcpMatch) != 2 || len(debugMatch) != 2 {
-		return false, nil
+	endpoints, ready, err := b.discovery.Snapshot()
+	if err != nil || !ready {
+		return false, err
 	}
-	mcp, debug := mcpMatch[1], "127.0.0.1:"+debugMatch[1]
-	if mcp == debug {
-		return false, errors.New("MCP discovery accidentally selected the debug address")
-	}
+	mcp, debug := strings.TrimPrefix(endpoints.MCP, "http://"), endpoints.Debug
 	// Log writes and socket enumeration are independent startup observations.
 	// Wait for both complete records to name owned listeners before treating
 	// a third listener as LSP.
@@ -383,33 +378,42 @@ func (b *backend) discoverEndpoints(listeners []string) (bool, error) {
 
 func startBackend(t *testing.T, ctx context.Context, executable string, f workspaceFixture, e *evidence) (*backend, error) {
 	t.Helper()
-	info, err := buildinfo.ReadFile(executable)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	identity, err := stock.InspectExecutable(ctx, executable, f.env)
 	if err != nil {
-		return nil, fmt.Errorf("read pinned gopls build identity: %w", err)
+		return nil, err
 	}
-	if err := validateBackendBuild(info, os.Getenv("GOPLSD_TEST_GOPLS_VERSION")); err != nil {
+	if err := validateBackendPin(identity.Release(), os.Getenv("GOPLSD_TEST_GOPLS_VERSION")); err != nil {
 		return nil, err
 	}
 	e.mu.Lock()
-	e.version, e.source = info.Main.Version, backendSource
+	e.version, e.source = identity.Release().Version, identity.Release().SourceRevision
 	e.mu.Unlock()
-	// #nosec G304 G703 -- The explicitly selected stock executable is read to record its digest.
-	data, err := os.ReadFile(executable)
+	e.record("backend_binary", map[string]any{"version": identity.Release().Version, "module_sum": identity.Release().ModuleSum, "sha256": identity.SHA256(), "release_source": identity.Release().SourceRevision, "inspection": "production backend.InspectExecutable; version and embedded build metadata verified"})
+	epochHash := sha256.Sum256([]byte(e.epoch))
+	epoch := binary.BigEndian.Uint64(epochHash[:8])
+	if epoch == 0 {
+		return nil, errors.New("fixture generated an invalid backend epoch")
+	}
+	adapter, err := stock.New(epoch, identity)
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256(data)
-	version := runFixture(t, ctx, f.env, e.root, executable, "version")
-	e.record("backend_binary", map[string]any{"version_output": string(version), "build_info": info.String(), "sha256": hex.EncodeToString(digest[:]), "release_source": backendSource})
 	b := &backend{
 		done: make(chan struct{}), log: &boundedLog{}, evidence: e,
 		lsp: "127.0.0.1:0", logfile: filepath.Join(e.root, "gopls.log"),
+		adapter: adapter, discovery: adapter.Discovery(), epoch: epoch,
+	}
+	if err := identity.Verify(ctx, executable); err != nil {
+		return nil, err
 	}
 	args := []string{"serve", "-listen=" + b.lsp, "-listen.timeout=2s", "-mcp.listen=127.0.0.1:0", "-debug=127.0.0.1:0", "-logfile=" + b.logfile}
 	// #nosec G204 G702 -- This is the explicitly supplied, version-checked stock backend; arguments are controlled and no shell is used.
 	b.cmd = exec.Command(executable, args...)
 	b.cmd.Dir, b.cmd.Env = e.root, f.env
-	b.cmd.Stdout, b.cmd.Stderr = b.log, b.log
+	ownedLogs := io.MultiWriter(b.log, adapter.StartupLog())
+	b.cmd.Stdout, b.cmd.Stderr = ownedLogs, ownedLogs
 	b.cmd.WaitDelay = 2 * time.Second
 	configureBackendProcess(b.cmd)
 	if err := b.cmd.Start(); err != nil {
@@ -418,6 +422,8 @@ func startBackend(t *testing.T, ctx context.Context, executable string, f worksp
 	e.record("backend_started", map[string]any{"epoch": e.epoch, "pid": b.cmd.Process.Pid, "argv": append([]string{executable}, args...)})
 	go func() {
 		b.waitErr = b.cmd.Wait()
+		b.discoveryErr = b.discovery.Close()
+		b.adapter.Retire()
 		close(b.done)
 	}()
 	t.Cleanup(func() {
@@ -435,6 +441,9 @@ func startBackend(t *testing.T, ctx context.Context, executable string, f worksp
 			}
 		}
 	})
+	if err := adapter.ProcessStarted(); err != nil {
+		return b, err
+	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -468,11 +477,11 @@ func (b *backend) stop(ctx context.Context) error {
 		// Preserve the raw exit result; no other nonzero exit is accepted.
 		var exitErr *exec.ExitError
 		expectedIdle := errors.As(b.waitErr, &exitErr) && exitErr.ExitCode() == 2 && strings.HasSuffix(strings.TrimSpace(b.log.String()), "gopls: timed out waiting for new connections")
-		b.evidence.record("backend_wait", map[string]any{"pid": b.cmd.Process.Pid, "error": fmt.Sprint(b.waitErr), "forced": false, "expected_stock_idle_exit": expectedIdle})
+		b.evidence.record("backend_wait", map[string]any{"pid": b.cmd.Process.Pid, "error": fmt.Sprint(b.waitErr), "forced": false, "expected_stock_idle_exit": expectedIdle, "discovery_error": fmt.Sprint(b.discoveryErr)})
 		if expectedIdle {
-			return nil
+			return b.discoveryErr
 		}
-		return b.waitErr
+		return errors.Join(b.waitErr, b.discoveryErr)
 	case <-ctx.Done():
 		killErr := killBackendProcess(b.cmd)
 		select {

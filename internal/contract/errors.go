@@ -127,6 +127,17 @@ func (e *Error) Unwrap() error { return e.cause }
 // Data returns a value copy. Human-readable messages are not stable identifiers.
 func (e *Error) Data() Failure { return e.failure }
 
+// AtStage returns a copy with a safe request-stage label for an adapter's
+// diagnostic output. Unknown stages are omitted rather than echoed.
+func (e *Error) AtStage(stage Stage) *Error {
+	switch stage {
+	case StageQueued, StageInitializing, StageRefreshing, StageBackend, StageDelivery, StageDone:
+		return e.at(stage)
+	default:
+		return e.at("")
+	}
+}
+
 // MarshalJSON emits only bounded contract fields, including when Error is
 // nested directly in another JSON value.
 func (e *Error) MarshalJSON() ([]byte, error) { return json.Marshal(e.failure) }
