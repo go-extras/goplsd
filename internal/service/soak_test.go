@@ -126,10 +126,9 @@ func TestNativeSoak(t *testing.T) {
 		t.Helper()
 		var alphaInfo, betaInfo struct{ handle string }
 		var closeFunctions []func()
-		var editorA, editorB *keeper.Client
-		editorA, info := openEditor(t, ctx, f, "soak editor A", "Alpha")
+		editorA, info, closeEditorA := openOwnedEditor(t, ctx, f, "soak editor A", "Alpha")
 		alphaInfo.handle, shard = info.Handle, info.ShardKey
-		editorB, info = openEditor(t, ctx, f, "soak editor B", "Beta")
+		editorB, info, closeEditorB := openOwnedEditor(t, ctx, f, "soak editor B", "Beta")
 		betaInfo.handle = info.Handle
 		alpha, beta = editorA, editorB
 		agents = nil
@@ -146,8 +145,8 @@ func TestNativeSoak(t *testing.T) {
 		closeAgents = disconnectAgents
 		closeClients = func() {
 			disconnectAgents()
-			editorA.Abort()
-			editorB.Abort()
+			closeEditorA()
+			closeEditorB()
 		}
 		report.Workload["reconnects"]++
 	}

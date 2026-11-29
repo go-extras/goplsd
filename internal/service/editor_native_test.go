@@ -122,6 +122,12 @@ func writeEditorSource(t *testing.T, root, marker string) {
 
 func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marker string) (*keeper.Client, editor.Info) {
 	t.Helper()
+	client, info, _ := openOwnedEditor(t, ctx, f, name, marker)
+	return client, info
+}
+
+func openOwnedEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marker string) (*keeper.Client, editor.Info, func()) {
+	t.Helper()
 	c := qt.New(t)
 	conn, err := Dial(ctx, f.runtimeDir)
 	c.Assert(err, qt.IsNil)
@@ -136,7 +142,7 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	c.Assert(conn.SetDeadline(time.Time{}), qt.IsNil)
 	client, err := keeper.New(&bufferedConnection{Conn: conn, reader: reader}, keeper.Options{Identity: contract.Identity{ContextID: "scripted-editor", BackendEpoch: 1}, Root: f.root})
 	c.Assert(err, qt.IsNil)
-	t.Cleanup(client.Abort)
+	closeClient := nativeCleanup(t, client.Abort)
 	var initialized json.RawMessage
 	c.Assert(client.Call(ctx, "initialize", map[string]any{
 		"processId": os.Getpid(), "clientInfo": map[string]any{"name": name},
@@ -182,7 +188,7 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	}
 	c.Assert(client.Call(ctx, "workspace/symbol", map[string]any{"query": marker + "Marker"}, &symbols), qt.IsNil)
 	info := waitEditor(t, ctx, f.s, name)
-	return client, info
+	return client, info, closeClient
 }
 
 func logEditorNativeState(t *testing.T, parent context.Context, client *keeper.Client, uri string) {
@@ -239,10 +245,22 @@ func selectedNativeClient(t *testing.T, ctx context.Context, runtimeDir string, 
 	client := mcp.NewClient(&mcp.Implementation{Name: "editor-integration-agent", Version: "1"}, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
 	session, err := client.Connect(ctx, bridge.NewTransport(conn, reader), &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	c.Assert(err, qt.IsNil)
+	return session, nativeCleanup(t, func() { c.Check(session.Close(), qt.IsNil) })
+}
+
+// Keep failure-path cleanup without retaining a closed connection and its
+// protocol buffers until a long-running test ends.
+func nativeCleanup(t *testing.T, closeResource func()) func() {
+	t.Helper()
 	var once sync.Once
-	closeClient := func() { once.Do(func() { c.Check(session.Close(), qt.IsNil) }) }
-	t.Cleanup(closeClient)
-	return session, closeClient
+	cleanup := func() {
+		once.Do(func() {
+			closeResource()
+			closeResource = nil
+		})
+	}
+	t.Cleanup(cleanup)
+	return cleanup
 }
 
 func TestNativeEditorIsolation(t *testing.T) {
