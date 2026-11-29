@@ -74,22 +74,25 @@ func mapLSPURIs(raw []byte, route func(string) string) ([]byte, error) {
 		return nil, err
 	}
 	changed := false
-	var visit func(any, int) error
-	visit = func(value any, depth int) error {
+	var visit func(any, int, bool) error
+	visit = func(value any, depth int, nativeArguments bool) error {
 		if depth > 128 {
 			return errors.New("LSP URI mapping depth exceeds limit")
 		}
 		switch node := value.(type) {
 		case []any:
 			for _, item := range node {
-				if err := visit(item, depth+1); err != nil {
+				if err := visit(item, depth+1, nativeArguments); err != nil {
 					return err
 				}
 			}
 		case map[string]any:
 			for key, item := range node {
 				switch key {
-				case "uri", "rootUri", "scopeUri", "oldUri", "newUri", "targetUri", "documentUri":
+				case "uri", "rootUri", "scopeUri", "oldUri", "newUri", "targetUri", "documentUri", "URI":
+					if key == "URI" && !nativeArguments {
+						continue
+					}
 					if uri, ok := item.(string); ok {
 						mapped := route(uri)
 						changed = changed || mapped != uri
@@ -110,13 +113,20 @@ func mapLSPURIs(raw []byte, route func(string) string) ([]byte, error) {
 							mapped[key] = edits
 						}
 						node[key] = mapped
-					} else if err := visit(item, depth+1); err != nil {
+					} else if err := visit(item, depth+1, nativeArguments); err != nil {
+						return err
+					}
+				case "arguments":
+					command, known := node["command"].(string)
+					// The pinned native command structs use a capital URI field;
+					// only admitted command families define that field here.
+					if err := visit(item, depth+1, known && safeCommand(command)); err != nil {
 						return err
 					}
 				case "data", "initializationOptions", "settings":
 					// LSP extension payloads are opaque to the relay.
 				default:
-					if err := visit(item, depth+1); err != nil {
+					if err := visit(item, depth+1, nativeArguments); err != nil {
 						return err
 					}
 				}
@@ -124,11 +134,34 @@ func mapLSPURIs(raw []byte, route func(string) string) ([]byte, error) {
 		}
 		return nil
 	}
-	if err := visit(message, 0); err != nil {
+	if err := visit(message, 0, false); err != nil {
 		return nil, err
 	}
 	if !changed {
 		return raw, nil
 	}
-	return json.Marshal(message)
+	// readUp restores the exact original JSON-RPC ID before this mapping.
+	// Retain that raw token instead of normalizing its string escapes. Disable
+	// HTML escaping too: a literal '<' in an ID is valid protocol JSON.
+	var identity struct{ ID json.RawMessage }
+	if err := json.Unmarshal(raw, &identity); err != nil {
+		return nil, err
+	}
+	if object, ok := message.(map[string]any); ok && len(identity.ID) != 0 {
+		object["id"] = identity.ID
+	}
+	return marshalFrame(message)
+}
+
+// Protocol envelopes retain raw JSON-RPC IDs, including any literal HTML
+// characters chosen by their owner. JSON output is a framed protocol stream,
+// not an HTML document.
+func marshalFrame(message any) ([]byte, error) {
+	var output bytes.Buffer
+	encoder := json.NewEncoder(&output)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(message); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(output.Bytes(), []byte{'\n'}), nil
 }

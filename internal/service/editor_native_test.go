@@ -150,17 +150,18 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	c.Assert(client.Notify(ctx, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
 		"uri": keeper.FileURI(filepath.Join(f.root, "api.go")), "languageId": "go", "version": 1, "text": editorSource(marker),
 	}}), qt.IsNil)
-	// This real semantic request fences initialization and didOpen, rather than
-	// guessing readiness from a sleep or the presence of a listening endpoint.
+	// Observe native initial-workspace completion before checking the overlay.
+	// A semantic request still fences didOpen after that completion.
+	loadErr := client.AwaitInitialLoad(ctx)
 	var symbols json.RawMessage
-	c.Assert(client.Call(ctx, "workspace/symbol", map[string]any{"query": marker + "Marker"}, &symbols), qt.IsNil)
-	if !strings.Contains(string(symbols), marker+"Marker") {
-		startup, cancel := context.WithTimeout(ctx, 2*time.Second)
-		loadErr := client.AwaitInitialLoad(startup)
-		cancel()
+	symbolErr := client.Call(ctx, "workspace/symbol", map[string]any{"query": marker + "Marker"}, &symbols)
+	if loadErr != nil || symbolErr != nil || !strings.Contains(string(symbols), marker+"Marker") {
 		canonical, canonicalErr := project.CanonicalPath(f.root)
 		t.Logf("editor fixture root=%q canonical=%q (%v), initial load: %v", f.root, canonical, canonicalErr, loadErr)
+		logEditorNativeState(t, ctx, client, keeper.FileURI(filepath.Join(f.root, "api.go")))
 	}
+	c.Assert(loadErr, qt.IsNil)
+	c.Assert(symbolErr, qt.IsNil)
 	c.Assert(string(symbols), qt.Contains, marker+"Marker")
 	// A native editor cannot enable an unauthenticated debug listener or route
 	// the same effect through a forged lazy code-action resolution.
@@ -182,6 +183,27 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	c.Assert(client.Call(ctx, "workspace/symbol", map[string]any{"query": marker + "Marker"}, &symbols), qt.IsNil)
 	info := waitEditor(t, ctx, f.s, name)
 	return client, info
+}
+
+func logEditorNativeState(t *testing.T, parent context.Context, client *keeper.Client, uri string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	for _, request := range []struct {
+		method string
+		params any
+	}{
+		{"workspace/executeCommand", map[string]any{"command": "gopls.views", "arguments": []any{}}},
+		{"textDocument/documentSymbol", map[string]any{"textDocument": map[string]string{"uri": uri}}},
+		{"workspace/symbol", map[string]string{"query": "Marker"}},
+	} {
+		var result json.RawMessage
+		err := client.Call(ctx, request.method, request.params, &result)
+		if len(result) > 8192 {
+			result = result[:8192]
+		}
+		t.Logf("editor native %s: %s; error=%v; cause=%v", request.method, result, err, errors.Unwrap(err))
+	}
 }
 
 func waitEditor(t *testing.T, ctx context.Context, s *Service, name string) editor.Info {

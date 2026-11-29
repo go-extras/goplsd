@@ -30,6 +30,13 @@ file. Add `--runtime-dir` to each command when the service uses a custom runtime
 directory. On Windows, use the absolute `goplsd.exe` path and native paths in
 the argument list; the LSP connection itself uses file URIs.
 
+Native gopls validates the spelling of workspace paths. On Windows, the broker
+uses the full directory names and case reported by the filesystem at the native
+boundary, and maps standard LSP URI fields back to the editor's spelling.
+This accommodates short path aliases such as `RUNNER~1` while preserving the
+client's document identity. Opaque extension payloads remain unchanged. See the
+pinned [native path validator](https://github.com/golang/tools/blob/gopls/v0.24.0/gopls/internal/cache/os_windows.go).
+
 ### Emacs Eglot
 
 The Eglot command-list configuration accepts a program followed by arguments,
@@ -155,7 +162,7 @@ All participants must see the same filesystem paths and local user identity.
 A container needs a daemon inside that container or a fully matched mounted
 filesystem and private IPC boundary. A remote editor/agent should run the stdio
 launcher on the remote host alongside the daemon. No unauthenticated TCP bridge,
-cross-user sharing, automatic path mapping, or host/container overlay merging
+cross-user sharing, host/container path mapping, or overlay merging
 is supplied. Windows requires the qualified native AF_UNIX/ACL boundary.
 
 M3 [measurement](https://github.com/go-extras/goplsd/issues/23),

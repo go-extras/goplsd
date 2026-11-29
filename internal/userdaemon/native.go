@@ -218,9 +218,20 @@ func (m *Manager) checkTask(data []byte, state installation) error {
 	wantArgs := strings.Join([]string{windowsQuote("daemon"), windowsQuote("run"), windowsQuote("--install-dir"), windowsQuote(m.options.InstallDir)}, " ")
 	// Task Scheduler omits its default least-privilege run level on export.
 	// The generated definition still specifies it explicitly.
-	limited := task.Level == "" || task.Level == "LeastPrivilege"
-	if task.Description != "goplsd owned installation "+m.label() || task.Command != m.binary(state.Active, "goplsd") || task.Arguments != wantArgs || task.User != state.Owner || task.Logon != "InteractiveToken" || !limited {
-		return errors.New("scheduled task differs from the owned installation")
+	if task.Level == "" {
+		task.Level = "LeastPrivilege"
+	}
+	for _, field := range []struct{ name, got, want string }{
+		{"Description", task.Description, "goplsd owned installation " + m.label()},
+		{"Command", task.Command, m.binary(state.Active, "goplsd")},
+		{"Arguments", task.Arguments, wantArgs},
+		{"UserId", task.User, state.Owner},
+		{"LogonType", task.Logon, "InteractiveToken"},
+		{"RunLevel", task.Level, "LeastPrivilege"},
+	} {
+		if field.got != field.want {
+			return fmt.Errorf("scheduled task differs from the owned installation: %s", field.name)
+		}
 	}
 	return nil
 }

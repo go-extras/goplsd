@@ -78,6 +78,8 @@ type session struct {
 	queuedBytes    int64
 	documents      map[string]editguard.Document
 	inventory      watch.Snapshot
+	diskUnstable   bool
+	fencedDisk     watch.Snapshot // last fenced inventory while a stable observation is pending
 	watchOptions   watch.Options
 	clientURIs     map[string]string // Windows native URI to client spelling, guarded by mu
 	editorRoot     string            // validated original spelling used by this LSP client
@@ -219,7 +221,7 @@ func (s *session) start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return errors.Join(err, upstream.Close())
 	}
-	raw, err = json.Marshal(message)
+	raw, err = marshalFrame(message)
 	if err != nil {
 		return err
 	}
@@ -251,33 +253,7 @@ func (s *session) run(ctx, startup context.Context, initialized func()) error {
 	if err := s.down.SetReadDeadline(time.Time{}); err != nil {
 		return err
 	}
-	s.workers.Go(func() {
-		ticker := time.NewTicker(s.registry.limits.PollInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				call, cancel := context.WithTimeout(ctx, s.registry.limits.RequestTimeout)
-				err := s.lock(call)
-				if err == nil {
-					err = s.refresh(call)
-					s.unlock()
-				}
-				cancel()
-				if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeNotReady {
-					// The inventory can change during a background scan. Keep the
-					// last validated revision and try again at the next poll.
-					continue
-				}
-				if err != nil {
-					s.sendError(err)
-					return
-				}
-			}
-		}
-	})
+	s.workers.Go(func() { s.sendError(s.poll(ctx)) })
 	select {
 	case err := <-s.errors:
 		return normalize(err)
@@ -287,6 +263,34 @@ func (s *session) run(ctx, startup context.Context, initialized func()) error {
 			return normalize(err)
 		default:
 			return normalize(ctx.Err())
+		}
+	}
+}
+
+func (s *session) poll(ctx context.Context) error {
+	ticker := time.NewTicker(s.registry.limits.PollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			call, cancel := context.WithTimeout(ctx, s.registry.limits.RequestTimeout)
+			err := s.lock(call)
+			if err == nil {
+				err = s.refresh(call)
+				s.unlock()
+			}
+			cancel()
+			if err != nil {
+				var failure *contract.Error
+				if errors.As(err, &failure) && failure.Data().Code == contract.CodeNotReady {
+					// A disk write between the two scans invalidates delivery,
+					// but does not end the editor's unsaved-buffer lifetime.
+					continue
+				}
+				return err
+			}
 		}
 	}
 }
@@ -325,7 +329,7 @@ func (s *session) writeDown(ctx context.Context, raw []byte) error {
 	return s.write(ctx, s.down, s.downWrite, raw)
 }
 func (s *session) notify(ctx context.Context, method string, params any) error {
-	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+	raw, err := marshalFrame(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
 	if err != nil {
 		return err
 	}
@@ -339,7 +343,7 @@ func (s *session) call(ctx context.Context, method string, params any) (envelope
 	s.internal["s:"+id] = response
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.internal, "s:"+id); s.mu.Unlock() }()
-	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	raw, err := marshalFrame(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 	if err != nil {
 		return envelope{}, err
 	}
@@ -396,14 +400,20 @@ func (s *session) readDown() error {
 				if err := s.prepareConfiguration(&message); err != nil {
 					return err
 				}
-				raw, err = json.Marshal(message)
+				raw, err = marshalFrame(message)
 				if err != nil {
 					return err
 				}
 			}
 			if !bytes.Equal(message.ID, callback.id) {
 				message.ID = callback.id
-				raw, err = json.Marshal(message)
+				raw, err = marshalFrame(message)
+				if err != nil {
+					return err
+				}
+			}
+			if callback.method == "workspace/workspaceFolders" && len(message.Error) == 0 {
+				raw, err = s.upstreamFrame(raw)
 				if err != nil {
 					return err
 				}
@@ -553,7 +563,7 @@ func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
 		if err := s.prepareSettingsNotification(&message); err != nil {
 			return err
 		}
-		raw, err := json.Marshal(message)
+		raw, err := marshalFrame(message)
 		if err != nil {
 			return err
 		}
@@ -627,7 +637,7 @@ func (s *session) forwardRequest(ctx context.Context, raw []byte, id json.RawMes
 	}
 	s.mu.Unlock()
 	if cancelled {
-		response, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32800, "message": "request cancelled before native dispatch"}})
+		response, err := marshalFrame(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32800, "message": "request cancelled before native dispatch"}})
 		if err != nil {
 			return err
 		}
@@ -681,7 +691,7 @@ func (s *session) readUp() error {
 			}
 			if !bytes.Equal(message.ID, request.id) {
 				message.ID = request.id
-				raw, err = json.Marshal(message)
+				raw, err = marshalFrame(message)
 				if err != nil {
 					return err
 				}
@@ -702,7 +712,7 @@ func (s *session) readUp() error {
 				if err != nil {
 					return err
 				}
-				raw, err = json.Marshal(message)
+				raw, err = marshalFrame(message)
 				if err != nil {
 					return err
 				}
@@ -719,7 +729,7 @@ func (s *session) readUp() error {
 				if err := s.validateResultEdits(request, message.Result); err != nil {
 					message.Result = nil
 					message.Error = json.RawMessage(`{"code":-32603,"message":"edit proposal failed workspace/version validation"}`)
-					raw, err = json.Marshal(message)
+					raw, err = marshalFrame(message)
 					if err != nil {
 						return err
 					}
@@ -736,7 +746,7 @@ func (s *session) readUp() error {
 			s.mu.Unlock()
 			if message.Method == "workspace/applyEdit" {
 				if err := s.validateApply(message.Params); err != nil {
-					response, marshalErr := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": message.ID, "result": map[string]any{"applied": false, "failureReason": "edit failed workspace/version validation"}})
+					response, marshalErr := marshalFrame(map[string]any{"jsonrpc": "2.0", "id": message.ID, "result": map[string]any{"applied": false, "failureReason": "edit failed workspace/version validation"}})
 					if marshalErr != nil {
 						return marshalErr
 					}

@@ -197,7 +197,8 @@ func exerciseNativeEditorCLI(t *testing.T, parent context.Context, runtimeDir, r
 	c.Assert(editor.Call(ctx, "initialize", map[string]any{
 		"processId": os.Getpid(), "clientInfo": map[string]string{"name": "packaged editor"},
 		"rootUri": keeper.FileURI(root), "workspaceFolders": []map[string]string{{"uri": keeper.FileURI(root), "name": "fixture"}},
-		"capabilities": map[string]any{"workspace": map[string]any{"configuration": true}, "window": map[string]any{"workDoneProgress": true}},
+		"capabilities":          map[string]any{"workspace": map[string]any{"configuration": true}, "window": map[string]any{"workDoneProgress": true}},
+		"initializationOptions": map[string]any{"verboseWorkDoneProgress": true},
 	}, &initialized), qt.IsNil)
 	c.Assert(string(initialized), qt.Contains, "gopls")
 	c.Assert(editor.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
@@ -205,10 +206,17 @@ func exerciseNativeEditorCLI(t *testing.T, parent context.Context, runtimeDir, r
 		"uri": keeper.FileURI(filepath.Join(root, "api.go")), "languageId": "go", "version": 7,
 		"text": "package fixture\nfunc EditorCLISentinel() {}\n",
 	}}), qt.IsNil)
+	loadErr := editor.AwaitInitialLoad(ctx)
 	var symbols []struct {
 		Name string `json:"name"`
 	}
-	c.Assert(editor.Call(ctx, "workspace/symbol", map[string]string{"query": "Sentinel"}, &symbols), qt.IsNil)
+	symbolErr := editor.Call(ctx, "workspace/symbol", map[string]string{"query": "Sentinel"}, &symbols)
+	if loadErr != nil || symbolErr != nil || len(symbols) != 1 || symbols[0].Name != "EditorCLISentinel" {
+		t.Logf("editor CLI fixture root=%q, initial load: %v", root, loadErr)
+		logNativeEditorCLIState(t, ctx, editor, keeper.FileURI(filepath.Join(root, "api.go")))
+	}
+	c.Assert(loadErr, qt.IsNil)
+	c.Assert(symbolErr, qt.IsNil)
 	c.Assert(symbols, qt.HasLen, 1)
 	c.Assert(symbols[0].Name, qt.Equals, "EditorCLISentinel")
 	c.Assert(editor.Close(ctx), qt.IsNil)
@@ -234,6 +242,27 @@ func exerciseNativeEditorCLI(t *testing.T, parent context.Context, runtimeDir, r
 		frames++
 	}
 	c.Assert(frames >= 3, qt.IsTrue)
+}
+
+func logNativeEditorCLIState(t *testing.T, parent context.Context, client *keeper.Client, uri string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	for _, request := range []struct {
+		method string
+		params any
+	}{
+		{"workspace/executeCommand", map[string]any{"command": "gopls.views", "arguments": []any{}}},
+		{"textDocument/documentSymbol", map[string]any{"textDocument": map[string]string{"uri": uri}}},
+		{"workspace/symbol", map[string]string{"query": "Sentinel"}},
+	} {
+		var result json.RawMessage
+		err := client.Call(ctx, request.method, request.params, &result)
+		if len(result) > 8192 {
+			result = result[:8192]
+		}
+		t.Logf("editor native %s: %s; error=%v; cause=%v", request.method, result, err, errors.Unwrap(err))
+	}
 }
 
 // A release gate selects the actual extracted binary. The default keeps unit

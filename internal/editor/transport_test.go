@@ -201,6 +201,31 @@ func TestEscapedStringIDsKeepTypedIdentityAndOriginalRepresentation(t *testing.T
 	}
 }
 
+func TestLiteralHTMLRequestAndCallbackIDsKeepOriginalEncoding(t *testing.T) {
+	c := qt.New(t)
+	f := proxy(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	c.Assert(lspwire.Write(ctx, f.editor, []byte(`{"jsonrpc":"2.0","id":"request<>&","method":"workspace/symbol","params":{"query":"value"}}`)), qt.IsNil)
+	request := receive(t, f.backend, f.backendReader)
+	c.Assert(string(request.ID), qt.Equals, `"request<>&"`)
+	// A native JSON encoder may escape HTML characters. The broker restores
+	// the original token rather than changing the editor's chosen encoding.
+	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": "request<>&", "result": []any{}})
+	response := receive(t, f.editor, f.editorReader)
+	c.Assert(string(response.ID), qt.Equals, `"request<>&"`)
+	c.Assert(lspwire.Write(ctx, f.backend, []byte(`{"jsonrpc":"2.0","id":"callback<>&","method":"window/showMessageRequest","params":{"message":"choose"}}`)), qt.IsNil)
+	callback := receive(t, f.editor, f.editorReader)
+	c.Assert(string(callback.ID), qt.Equals, `"callback<>&"`)
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "callback<>&", "result": nil})
+	response = receive(t, f.backend, f.backendReader)
+	c.Assert(string(response.ID), qt.Equals, `"callback<>&"`)
+	c.Assert(lspwire.Write(ctx, f.editor, []byte(`{"jsonrpc":"2.0","id":"refused<>&","method":"workspace/executeCommand","params":{"command":"gopls.start_debugging"}}`)), qt.IsNil)
+	response = receive(t, f.editor, f.editorReader)
+	c.Assert(string(response.ID), qt.Equals, `"refused<>&"`)
+	c.Assert(string(response.Error), qt.Contains, "permission_denied")
+}
+
 func TestEffectfulCommandsRefusedBeforeNativeDispatch(t *testing.T) {
 	for _, test := range []struct {
 		name, method string

@@ -80,7 +80,7 @@ func (s *session) refuseCommand(ctx context.Context, message envelope) error {
 	if len(message.ID) == 0 {
 		return s.failure(contract.CodePermissionDenied, nil)
 	}
-	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": message.ID, "error": map[string]any{"code": -32602, "message": "command is not permitted by the managed backend effect policy", "data": map[string]string{"code": "permission_denied"}}})
+	raw, err := marshalFrame(map[string]any{"jsonrpc": "2.0", "id": message.ID, "error": map[string]any{"code": -32602, "message": "command is not permitted by the managed backend effect policy", "data": map[string]string{"code": "permission_denied"}}})
 	if err != nil {
 		return err
 	}

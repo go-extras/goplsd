@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,6 +59,9 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	invoke := func(args ...string) []byte {
 		t.Helper()
 		data, err := nativeCLI(ctx, binary, args...)
+		if err != nil && runtime.GOOS == "windows" && strings.Contains(string(data), "scheduled task differs from the owned installation") {
+			logNativeTaskDefinition(t, installDir)
+		}
 		c.Assert(err, qt.IsNil, qt.Commentf("%v: %s", args, data))
 		return data
 	}
@@ -122,6 +126,32 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	_, err = os.Stat(initial.Definition)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 	invoke("daemon", "uninstall", "--install-dir", installDir, "--json")
+}
+
+func logNativeTaskDefinition(t *testing.T, installDir string) {
+	t.Helper()
+	m, err := New(Options{InstallDir: installDir})
+	if err != nil {
+		t.Logf("read owned task diagnostic: %v", err)
+		return
+	}
+	state, err := m.load()
+	if err != nil {
+		t.Logf("read owned installation diagnostic: %v", err)
+		return
+	}
+	t.Logf("owned task label=%q owner SID=%q", state.Label, state.Owner)
+	expected, err := readPrivate(definitionPath(state), maxState)
+	if err != nil {
+		t.Logf("read expected task definition: %v", err)
+	} else {
+		expected = decodeTaskOutput(expected)
+		t.Logf("expected owned task XML: %q", expected[:min(len(expected), 16<<10)])
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	actual, err := runCommand(ctx, "schtasks.exe", "/Query", "/TN", state.Label, "/XML")
+	t.Logf("actual owned task XML: %q (query error: %v)", actual[:min(len(actual), 16<<10)], err)
 }
 
 func nativeCLI(ctx context.Context, binary string, args ...string) ([]byte, error) {

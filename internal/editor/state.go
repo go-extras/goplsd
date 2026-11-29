@@ -396,6 +396,10 @@ func (s *session) refresh(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	previous := s.inventory
+	observed := previous
+	if s.diskUnstable {
+		observed = s.fencedDisk
+	}
 	s.mu.Unlock()
 	for _, path := range s.spec.DeclarationFiles {
 		before, b := previous.Entries[path]
@@ -404,8 +408,11 @@ func (s *session) refresh(ctx context.Context) error {
 			return s.failure(contract.CodeStaleGeneration, nil)
 		}
 	}
-	if previous.Revision != snapshot.Revision {
-		events := s.diskEvents(previous, snapshot)
+	if observed.Revision != snapshot.Revision {
+		s.mu.Lock()
+		s.invalidateDiskLocked(observed)
+		s.mu.Unlock()
+		events := s.diskEvents(observed, snapshot)
 		for len(events) > 0 {
 			n := min(len(events), 1024)
 			if err := s.notify(ctx, "workspace/didChangeWatchedFiles", map[string]any{"changes": events[:n]}); err != nil {
@@ -425,16 +432,32 @@ func (s *session) refresh(ctx context.Context) error {
 		return err
 	}
 	if after.Revision != snapshot.Revision {
+		s.mu.Lock()
+		s.invalidateDiskLocked(snapshot)
+		s.mu.Unlock()
 		return s.failure(contract.CodeNotReady, nil)
 	}
 	s.mu.Lock()
-	if previous.Revision != snapshot.Revision {
+	if previous.Revision != snapshot.Revision || s.diskUnstable {
 		s.inventory = snapshot
 		s.info.DiskSequence++
+		s.diskUnstable = false
+		s.fencedDisk = watch.Snapshot{}
 		s.replaceDeliveryLocked()
 	}
 	s.mu.Unlock()
 	return nil
+}
+
+// Keep the last fenced native observation independently of the last published
+// stable inventory. If a file changes and then reverts while scans race, the
+// next poll must invalidate native's intermediate state before publishing it.
+func (s *session) invalidateDiskLocked(observed watch.Snapshot) {
+	if !s.diskUnstable {
+		s.diskUnstable = true
+		s.replaceDeliveryLocked()
+	}
+	s.fencedDisk = observed
 }
 
 // Inventory roots use canonical spelling. Native gopls may key its snapshots
@@ -496,8 +519,8 @@ func (s *session) metadata(client string) manager.Metadata {
 		}
 		versions[uri] = doc.Version
 	}
-	return manager.Metadata{Identity: s.info.Identity, Sequence: s.info.DiskSequence, Revision: s.inventory.Revision, Fresh: true, ProfileKey: s.spec.ProfileKey, OriginClient: client, EditorSession: s.info.Handle, NativeSession: s.info.NativeSession, DocumentSequence: s.info.DocumentSequence, Documents: versions}
+	return manager.Metadata{Identity: s.info.Identity, Sequence: s.info.DiskSequence, Revision: s.inventory.Revision, Fresh: !s.diskUnstable, ProfileKey: s.spec.ProfileKey, OriginClient: client, EditorSession: s.info.Handle, NativeSession: s.info.NativeSession, DocumentSequence: s.info.DocumentSequence, Documents: versions}
 }
 func metadataEqual(a, b manager.Metadata) bool {
-	return a.Identity == b.Identity && a.Sequence == b.Sequence && a.Revision == b.Revision && a.EditorSession == b.EditorSession && a.NativeSession == b.NativeSession && a.DocumentSequence == b.DocumentSequence && reflect.DeepEqual(a.Documents, b.Documents)
+	return a.Fresh && b.Fresh && a.Identity == b.Identity && a.Sequence == b.Sequence && a.Revision == b.Revision && a.EditorSession == b.EditorSession && a.NativeSession == b.NativeSession && a.DocumentSequence == b.DocumentSequence && reflect.DeepEqual(a.Documents, b.Documents)
 }
