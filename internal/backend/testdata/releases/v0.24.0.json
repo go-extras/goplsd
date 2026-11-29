@@ -1,0 +1,19 @@
+{
+  "release": {
+    "version": "v0.24.0",
+    "moduleSum": "h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=",
+    "sourceRevision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+    "mcpProtocolVersion": "2025-11-25",
+    "mcpServerName": "gopls",
+    "mcpServerVersion": "v1.0.0"
+  },
+  "versionOutput": "golang.org/x/tools/gopls v0.24.0\n",
+  "buildInfo": {
+    "Path": "golang.org/x/tools/gopls",
+    "Main": {
+      "Path": "golang.org/x/tools/gopls",
+      "Version": "v0.24.0",
+      "Sum": "h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g="
+    }
+  }
+}

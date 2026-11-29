@@ -1,0 +1,7 @@
+{
+  "protocolVersion": "2025-11-25",
+  "serverInfo": {"name": "gopls", "version": "v1.0.0"},
+  "capabilities": {"tools": {"listChanged": true}},
+  "instructions": "Native fixture instructions are preserved.",
+  "futureExtension": {"unknownFieldsAreAdditive": true}
+}

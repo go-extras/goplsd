@@ -26,6 +26,7 @@ jobs:
     outputs:
       minimum: ${{ steps.versions.outputs.minimum }}
       current: ${{ steps.versions.outputs.current }}
+      backends: ${{ steps.versions.outputs.backends }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -36,10 +37,11 @@ jobs:
           cache-dependency-path: go.sum
       - name: Check documentation, policies, and skills
         run: make check-repo
-      - name: Read supported Go versions from go.mod
+      - name: Read Go and backend compatibility matrices
         id: versions
         run: |
           python3 - <<'PY'
+          import json
           import os
           from pathlib import Path
           import re
@@ -47,8 +49,17 @@ jobs:
           module = Path("go.mod").read_text(encoding="utf-8")
           minimum = re.search(r"^go (\d+\.\d+\.\d+)$", module, re.MULTILINE).group(1)
           current = re.search(r"^toolchain go(\d+\.\d+\.\d+)$", module, re.MULTILINE).group(1)
+          backends = []
+          for path in sorted(Path("internal/backend/testdata/releases").glob("*.json")):
+              version = json.loads(path.read_text(encoding="utf-8"))["release"]["version"]
+              if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version) or path.stem != version:
+                  raise ValueError(f"Invalid backend fixture: {path}")
+              backends.append(version)
+          if not backends or len(backends) != len(set(backends)):
+              raise ValueError("The backend compatibility matrix must be nonempty and unique")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"minimum={minimum}\ncurrent={current}\n")
+              output.write(f"backends={json.dumps(backends)}\n")
           PY
 
   lint:
@@ -127,8 +138,12 @@ jobs:
         run: bash scripts/check-go.sh race
 
   feasibility:
-    name: Stock gopls worktree feasibility
+    name: Stock gopls worktree feasibility (${{ matrix.backend }})
     needs: policy
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: ${{ fromJSON(needs.policy.outputs.backends) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -143,15 +158,21 @@ jobs:
             tools/versions.env
       - name: Download pinned test dependencies
         run: go mod download
-      - name: Install the unmodified pinned backend
-        run: make backend-tools
+      - name: Install the unmodified matrix backend
+        env:
+          BACKEND_VERSION: ${{ matrix.backend }}
+          GOBIN: ${{ runner.temp }}/gopls-${{ matrix.backend }}
+        run: go install "golang.org/x/tools/gopls@${BACKEND_VERSION}"
       - name: Exercise two real worktrees and native MCP three times
+        env:
+          FEASIBILITY_BACKEND: ${{ runner.temp }}/gopls-${{ matrix.backend }}/gopls
+          FEASIBILITY_VERSION: ${{ matrix.backend }}
         run: make feasibility
       - name: Preserve feasibility evidence and failure transcripts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: stock-gopls-feasibility
+          name: stock-gopls-feasibility-${{ matrix.backend }}
           path: .artifacts/feasibility/
           if-no-files-found: error
           include-hidden-files: true

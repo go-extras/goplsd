@@ -1,0 +1,5 @@
+{
+  "capabilities": {"workspaceSymbolProvider": true},
+  "serverInfo": {"name": "gopls", "version": "<BUILD_INFO_JSON>"},
+  "futureField": {"ignored": true}
+}

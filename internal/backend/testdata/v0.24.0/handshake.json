@@ -1,0 +1,7 @@
+{
+  "sessionID": "41",
+  "goplsPath": "<EXECUTABLE>",
+  "logfile": "<PRIVATE_LOG>",
+  "debugAddr": "127.0.0.1:55502",
+  "futureField": {"ignored": true}
+}

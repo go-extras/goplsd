@@ -1,0 +1,3 @@
+serve.go:616: debug server listening at http://localhost:39219
+mcp.go:71: Gopls MCP daemon: listening on 127.0.0.1:43127
+mcp.go:71: Gopls MCP daemon: listening on 127.0.0.1:53127

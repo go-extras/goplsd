@@ -5,7 +5,9 @@ SHELL := bash
 GO ?= go
 PYTHON ?= python3
 FEASIBILITY_ARTIFACTS ?= .artifacts/feasibility
-export GO
+FEASIBILITY_BACKEND ?=
+FEASIBILITY_VERSION ?=
+export GO FEASIBILITY_BACKEND FEASIBILITY_VERSION
 
 .PHONY: help tools backend-tools tool-versions feasibility build test test-race smoke fmt fmt-check lint lint-go lint-qtlint lint-nolintguard mod-check security check-repo check clean
 
@@ -35,8 +37,10 @@ backend-tools:
 	$(PYTHON) scripts/tools.py install gopls
 
 feasibility:
-	@backend="$$($(PYTHON) scripts/tools.py path gopls)"; \
-	  version="$$($(PYTHON) scripts/tools.py pin gopls)"; \
+	@backend="$${FEASIBILITY_BACKEND}"; \
+	  version="$${FEASIBILITY_VERSION}"; \
+	  if [[ -z "$$backend" ]]; then backend="$$($(PYTHON) scripts/tools.py path gopls)"; fi; \
+	  if [[ -z "$$version" ]]; then version="$$($(PYTHON) scripts/tools.py pin gopls)"; fi; \
 	  sdk="$$('$(GO)' env GOROOT)"; \
 	  PATH="$$sdk/bin:$$PATH" GOROOT="$$sdk" \
 	  GOPLSD_TEST_GOPLS="$$backend" \

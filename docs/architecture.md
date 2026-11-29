@@ -1,6 +1,6 @@
 # Proposed architecture
 
-This is the production-service design. The [S02 experiment](feasibility.md) has established its stock-backend construction for two static worktrees on Linux; the remaining runtime behavior is planned work. The [shared contract](contracts.md) is executable reference policy for that work. Story IDs refer to the [roadmap](roadmap.md) and [umbrella #1](https://github.com/go-extras/goplsd/issues/1).
+This is the production-service design. The [S02 experiment](feasibility.md) established its stock-backend construction for two static worktrees on Linux. The [S03 adapter](compatibility.md) implements its qualified compatibility boundary; the [shared contract](contracts.md) supplies executable readiness/request policy. Production supervision, registry, bridging, and freshness remain subsequent work. Story IDs refer to the [roadmap](roadmap.md) and [umbrella #1](https://github.com/go-extras/goplsd/issues/1).
 
 ## Process and session model
 
@@ -33,7 +33,7 @@ An ordinary MCP connection binds to one context. Fileless operations, including 
 
 The keeper obtains its session ID on its own LSP connection using the version-tested gopls handshake/session extension. A handle includes a backend epoch because numeric session IDs can be reused after restart. A separate inspection connection cannot provide the keeper's identity.
 
-The MCP listener address is distinct from the debug address. The inspected backend logs an ephemeral MCP address but does not include it in the handshake response. [S03](https://github.com/go-extras/goplsd/issues/4) must define bounded discovery, compatibility checks, and failure behavior. No arbitrary HTTP response proves that an endpoint belongs to the expected backend.
+The MCP listener address is distinct from the debug address. The inspected backend logs an ephemeral MCP address but does not include it in the handshake response. The [S03 adapter](compatibility.md) implements a bounded version-tested parser, executable identity checks, epoch-scoped handles, and native MCP initialization checks. No arbitrary HTTP response proves that an endpoint belongs to the expected backend. The process owner supplies owned-log provenance; effective local endpoint authorization remains S05.
 
 Each context captures its effective toolchain, environment, build flags, platform, cgo settings, and workspace configuration. Direct LSP clients must supply this deliberately; they cannot assume the daemon's startup environment matches every caller. Configuration changes invalidate or replace incompatible contexts. [S10](https://github.com/go-extras/goplsd/issues/11) decides when backend sharding is necessary.
 
