@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -153,6 +154,13 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	// guessing readiness from a sleep or the presence of a listening endpoint.
 	var symbols json.RawMessage
 	c.Assert(client.Call(ctx, "workspace/symbol", map[string]any{"query": marker + "Marker"}, &symbols), qt.IsNil)
+	if !strings.Contains(string(symbols), marker+"Marker") {
+		startup, cancel := context.WithTimeout(ctx, 2*time.Second)
+		loadErr := client.AwaitInitialLoad(startup)
+		cancel()
+		canonical, canonicalErr := project.CanonicalPath(f.root)
+		t.Logf("editor fixture root=%q canonical=%q (%v), initial load: %v", f.root, canonical, canonicalErr, loadErr)
+	}
 	c.Assert(string(symbols), qt.Contains, marker+"Marker")
 	// A native editor cannot enable an unauthenticated debug listener or route
 	// the same effect through a forged lazy code-action resolution.

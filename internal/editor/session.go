@@ -261,6 +261,11 @@ func (s *session) run(ctx, startup context.Context, initialized func()) error {
 					s.unlock()
 				}
 				cancel()
+				if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeNotReady {
+					// The inventory can change during a background scan. Keep the
+					// last validated revision and try again at the next poll.
+					continue
+				}
 				if err != nil {
 					s.sendError(err)
 					return
