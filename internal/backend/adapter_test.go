@@ -178,15 +178,18 @@ func TestConcurrentKeeperIdentityIsConnectionScoped(t *testing.T) {
 	c := qt.New(t)
 	a := adapterFixture(t, SupportedReleases()[0], 7)
 	const count = 8
-	var entered sync.WaitGroup
-	entered.Add(count)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	entered := make(chan struct{}, count)
 	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
 	keepers := make([]*keeperFixture, count)
 	for i := range keepers {
 		keepers[i] = newKeeperFixture(t, a, strconv.Itoa(100+i))
 		keepers[i].hook = func(ctx context.Context, method string) error {
 			if method == "gopls/handshake" {
-				entered.Done()
+				entered <- struct{}{}
 				select {
 				case <-gate:
 				case <-ctx.Done():
@@ -204,17 +207,30 @@ func TestConcurrentKeeperIdentityIsConnectionScoped(t *testing.T) {
 	results := make(chan result, count)
 	for i, keeper := range keepers {
 		go func() {
-			handle, err := a.Initialize(t.Context(), fixtureIdentity(7, fmt.Sprintf("context-%d", i)), keeper, nil)
+			handle, err := a.Initialize(ctx, fixtureIdentity(7, fmt.Sprintf("context-%d", i)), keeper, nil)
 			results <- result{i, handle, err}
 		}()
 	}
-	entered.Wait()
-	close(gate)
+	for arrived := 0; arrived < count; {
+		select {
+		case <-entered:
+			arrived++
+		case result := <-results:
+			t.Fatalf("keeper %d returned before all handshakes arrived: %v", result.index, result.err)
+		case <-ctx.Done():
+			t.Fatalf("waiting for handshakes: %v (%d/%d arrived)", ctx.Err(), arrived, count)
+		}
+	}
+	release()
 	for range count {
-		result := <-results
-		c.Assert(result.err, qt.IsNil)
-		c.Assert(result.handle.SessionID, qt.Equals, strconv.Itoa(100+result.index))
-		c.Assert(a.Check(t.Context(), result.handle), qt.IsNil)
+		select {
+		case result := <-results:
+			c.Assert(result.err, qt.IsNil)
+			c.Assert(result.handle.SessionID, qt.Equals, strconv.Itoa(100+result.index))
+			c.Assert(a.Check(t.Context(), result.handle), qt.IsNil)
+		case <-ctx.Done():
+			t.Fatalf("waiting for keeper initialization: %v", ctx.Err())
+		}
 	}
 }
 

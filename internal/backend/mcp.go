@@ -132,31 +132,48 @@ func (a *Adapter) ConnectMCP(parent context.Context, handle Handle, transcript i
 	// Stop deadline propagation before publishing the connection. A callback
 	// which has already fired makes this startup fail, even with a buffered reply.
 	stopped := stopStartup()
-	_, endpointErr := a.Endpoint(startup, handle)
-	a.mu.Lock()
-	checkErr := a.checkLocked(startup, handle)
-	if checkErr == nil && a.sessions[handle.SessionID] != state {
-		checkErr = adapterError(startup, "mcp_initialize", state.identity, contract.CodeStaleGeneration, nil)
-	}
-	if checkErr == nil && endpointErr == nil && stopped && lifetime.Err() == nil {
-		state.mcpConnections++
-		state.everMCPInitialized = true
-		state.ready.MCPInitialized = true
-		accepted = true
-	}
-	a.mu.Unlock()
+	checkErr := a.publishMCP(startup, connection, endpoint, stopped)
+	accepted = checkErr == nil
 	go connection.monitor(accepted)
 	if !accepted {
-		if checkErr == nil {
-			checkErr = endpointErr
-		}
-		if checkErr == nil {
-			checkErr = adapterError(startup, "mcp_initialize", state.identity, contract.CodeBackendFailure, nil)
-		}
 		cancel()
 		return nil, errors.Join(checkErr, connection.Close())
 	}
 	return connection, nil
+}
+
+// publishMCP orders acceptance against both session retirement and discovery
+// invalidation. Lock order is Adapter.mu then Discovery.mu; neither lock is
+// held over network operations or transport cleanup.
+func (a *Adapter) publishMCP(ctx context.Context, connection *MCPConnection, endpoint string, startupStopped bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.discovery.mu.Lock()
+	defer a.discovery.mu.Unlock()
+	handle, state := connection.handle, connection.state
+	if err := a.checkLocked(ctx, handle); err != nil {
+		return err
+	}
+	if a.sessions[handle.SessionID] != state {
+		return adapterError(ctx, "mcp_initialize", state.identity, contract.CodeStaleGeneration, nil)
+	}
+	if !startupStopped || connection.ctx.Err() != nil {
+		return adapterError(ctx, "mcp_initialize", state.identity, contract.CodeBackendFailure, nil)
+	}
+	current, complete, err := a.discovery.snapshotLocked()
+	if err != nil {
+		return adapterError(ctx, "discovery", state.identity, contract.CodeBackendFailure, err)
+	}
+	if !complete {
+		return adapterError(ctx, "discovery", state.identity, contract.CodeNotReady, nil)
+	}
+	if current.MCP+"/sessions/"+handle.SessionID != endpoint {
+		return adapterError(ctx, "discovery", state.identity, contract.CodeUnsupportedBackend, nil)
+	}
+	state.mcpConnections++
+	state.everMCPInitialized = true
+	state.ready.MCPInitialized = true
+	return nil
 }
 
 func validateMCPInitialize(release Release, identity contract.Identity) mcp.Middleware {
@@ -189,8 +206,9 @@ type mcpHTTPTransport struct {
 	lifetime context.Context
 }
 
-// retiredMCPRoute identifies only this transport guard's own stale refusal.
-// Native RPC errors and unrelated S33 errors cannot acquire this marker.
+// retiredMCPRoute identifies this guard's own stale/closed-lifetime refusal or
+// the cancellation cause it supplies to an admitted POST. Native RPC errors
+// and independent HTTP/request failures cannot acquire this marker.
 type retiredMCPRoute struct{ cause error }
 
 func (e *retiredMCPRoute) Error() string { return e.cause.Error() }
@@ -205,7 +223,7 @@ func (t *mcpHTTPTransport) RoundTrip(request *http.Request) (*http.Response, err
 		return nil, err
 	}
 	if t.lifetime.Err() != nil {
-		return nil, contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil)
+		return nil, &retiredMCPRoute{cause: contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil)}
 	}
 	u := request.URL
 	if current != t.endpoint.String() || u.Scheme != t.endpoint.Scheme || u.Host != t.endpoint.Host ||
@@ -222,10 +240,14 @@ func (t *mcpHTTPTransport) RoundTrip(request *http.Request) (*http.Response, err
 	}
 	if request.Method == http.MethodPost {
 		// The SDK can send best-effort cancellation notifications with a
-		// detached request context. Retirement must stop their network I/O too.
-		ctx, cancel := context.WithCancel(request.Context())
-		defer cancel()
-		stop := context.AfterFunc(t.lifetime, cancel)
+		// detached request context. Preserve our own cancellation cause so
+		// net/http can distinguish lifetime shutdown from an independent
+		// request cancellation or I/O failure in the SDK's eventual Wait.
+		ctx, cancel := context.WithCancelCause(request.Context())
+		defer cancel(nil)
+		stop := context.AfterFunc(t.lifetime, func() {
+			cancel(&retiredMCPRoute{cause: context.Canceled})
+		})
 		defer stop()
 		request = request.Clone(ctx)
 	}
@@ -309,6 +331,11 @@ func (c *MCPConnection) check(parent, call context.Context) error {
 	if _, err := c.adapter.Endpoint(parent, c.handle); err != nil {
 		return adapterError(parent, "mcp_request", c.state.identity, contract.CodeBackendFailure, err)
 	}
+	// Session and discovery validation can wait for locks after a reply. The
+	// caller may still be live even though this call's own budget has expired.
+	if errors.Is(call.Err(), context.DeadlineExceeded) {
+		return adapterError(call, "mcp_request", c.state.identity, contract.CodeBackendFailure, nil)
+	}
 	if c.ctx.Err() != nil {
 		return adapterError(parent, "mcp_request", c.state.identity, contract.CodeBackendFailure, nil)
 	}
@@ -343,9 +370,9 @@ func (c *MCPConnection) monitor(registered bool) {
 }
 
 func (c *MCPConnection) retirementError(err error) error {
-	// A racing SDK cancellation notification may retain the adapter's own
-	// stale-handle refusal in Wait. It is expected only after this keeper was
-	// explicitly retired; unrelated connection failures remain observable.
+	// A racing SDK cancellation notification may retain our own route refusal
+	// or lifetime cancellation cause in Wait. It is expected only after this
+	// keeper was retired; unrelated connection failures remain observable.
 	if c.state.ctx.Err() != nil {
 		for current := err; current != nil; current = errors.Unwrap(current) {
 			if _, ok := current.(*retiredMCPRoute); ok {

@@ -160,18 +160,29 @@ func (a *Adapter) Initialize(parent context.Context, identity contract.Identity,
 	if err := conn.Notify(ctx, "initialized", map[string]any{}); err != nil {
 		return Handle{}, adapterError(ctx, "lsp_initialized", identity, contract.CodeBackendFailure, err)
 	}
-	current, complete, err := a.discovery.Snapshot()
-	if err != nil || !complete || current != endpoints {
-		return Handle{}, adapterError(ctx, "discovery", identity, contract.CodeUnsupportedBackend, err)
+	if err := a.publishLSP(ctx, handle, state, endpoints); err != nil {
+		return Handle{}, err
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := a.checkLocked(ctx, handle); err != nil {
-		return Handle{}, adapterError(ctx, "lsp_initialized", identity, contract.CodeStaleGeneration, err)
-	}
-	state.ready.LSPInitialized = true
 	accepted = true
 	return handle, nil
+}
+
+// publishLSP uses the same lock order as MCP publication so listener conflicts
+// processed before acceptance cannot produce a ready keeper handle.
+func (a *Adapter) publishLSP(ctx context.Context, handle Handle, state *sessionState, endpoints Endpoints) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.discovery.mu.Lock()
+	defer a.discovery.mu.Unlock()
+	if err := a.checkLocked(ctx, handle); err != nil {
+		return adapterError(ctx, "lsp_initialized", state.identity, contract.CodeStaleGeneration, err)
+	}
+	current, complete, err := a.discovery.snapshotLocked()
+	if err != nil || !complete || current != endpoints {
+		return adapterError(ctx, "discovery", state.identity, contract.CodeUnsupportedBackend, err)
+	}
+	state.ready.LSPInitialized = true
+	return nil
 }
 
 func validSessionID(id string) bool {

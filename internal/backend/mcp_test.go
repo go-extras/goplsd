@@ -431,13 +431,22 @@ func TestMCPStartupCancellationRejectsBufferedInitialization(t *testing.T) {
 func TestMCPStartupCancellationClosesUnresponsiveHTTP(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
+	waitContext, stopWaiting := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stopWaiting()
 	entered, exited := make(chan struct{}), make(chan struct{})
+	stopHandler := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(entered)
-		<-r.Context().Done()
+		select {
+		case <-r.Context().Done():
+		case <-stopHandler:
+		}
 		close(exited)
 	}))
-	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		close(stopHandler)
+		server.Close()
+	})
 	adapter, handle := mcpFixtureAdapter(t, server.URL, "v0.24.0")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -449,10 +458,25 @@ func TestMCPStartupCancellationClosesUnresponsiveHTTP(t *testing.T) {
 		}
 		outcome <- err
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-outcome:
+		t.Fatalf("MCP startup returned before HTTP request arrived: %v", err)
+	case <-waitContext.Done():
+		t.Fatalf("waiting for HTTP request: %v", waitContext.Err())
+	}
 	cancel()
-	assertMCPCode(t, <-outcome, contract.CodeCancelled)
-	<-exited
+	select {
+	case err := <-outcome:
+		assertMCPCode(t, err, contract.CodeCancelled)
+	case <-waitContext.Done():
+		t.Fatalf("waiting for cancelled MCP startup: %v", waitContext.Err())
+	}
+	select {
+	case <-exited:
+	case <-waitContext.Done():
+		t.Fatalf("waiting for HTTP request cancellation: %v", waitContext.Err())
+	}
 	c.Assert(fixtureSessionCount(adapter), qt.Equals, 0)
 }
 
@@ -476,7 +500,11 @@ func TestMCPCancellationAndRetirementRejectLateResults(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)
+			waitContext, stopWaiting := context.WithTimeout(t.Context(), 5*time.Second)
+			defer stopWaiting()
 			entered, release := make(chan struct{}), make(chan struct{})
+			releaseHandler := sync.OnceFunc(func() { close(release) })
+			defer releaseHandler()
 			fixture := newMCPWireFixture(t, "v0.24.0", mcpFixtureBytes(t, "v0.24.0", "mcp-initialize.json"), "", func(method string) {
 				if method == "tools/call" {
 					close(entered)
@@ -495,14 +523,25 @@ func TestMCPCancellationAndRetirementRejectLateResults(t *testing.T) {
 				}
 				outcome <- err
 			}()
-			<-entered
+			select {
+			case <-entered:
+			case err := <-outcome:
+				t.Fatalf("tool call returned before dispatch: %v", err)
+			case <-waitContext.Done():
+				t.Fatalf("waiting for tool dispatch: %v", waitContext.Err())
+			}
 			if test.retire {
 				adapter.Retire()
 			} else {
 				cancel()
 			}
-			close(release)
-			err := <-outcome
+			releaseHandler()
+			var err error
+			select {
+			case err = <-outcome:
+			case <-waitContext.Done():
+				t.Fatalf("waiting for cancelled tool call: %v", waitContext.Err())
+			}
 			assertMCPCode(t, err, test.code)
 			failure, ok := errors.AsType[*contract.Error](err)
 			c.Assert(ok, qt.IsTrue)
