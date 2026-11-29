@@ -20,13 +20,25 @@ class ScaleTests(unittest.TestCase):
         self.assertIsNone(scale.stats([0.01, 2])["p95"])
 
     def test_semantic_normalization_preserves_locations_and_kinds(self):
-        one = Path("/tmp/first")
-        two = Path("/tmp/second")
-        raw = lambda root, kind: [{"name": "Marker", "kind": kind, "location": {"uri": (root / "api.go").as_uri(), "range": {"start": {"line": 0, "character": 0}}}}]
-        self.assertEqual(scale.normalize(one, raw(one, 5)), scale.normalize(two, raw(two, 5)))
-        self.assertNotEqual(scale.normalize(one, raw(one, 5)), scale.normalize(two, raw(two, 12)))
-        with self.assertRaises(ValueError):
-            scale.prove(scale.normalize(one, raw(one, 5)), ["Different", "api.go"])
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            one, two = root / "first", root / "second"
+
+            def symbols(checkout, kind):
+                return [{
+                    "name": "Marker",
+                    "kind": kind,
+                    "location": {
+                        "uri": (checkout / "api.go").as_uri(),
+                        "range": {"start": {"line": 0, "character": 0}},
+                    },
+                }]
+
+            self.assertEqual(scale.normalize(one, symbols(one, 5)), scale.normalize(two, symbols(two, 5)))
+            self.assertNotEqual(scale.normalize(one, symbols(one, 5)), scale.normalize(two, symbols(two, 12)))
+            with self.assertRaises(ValueError):
+                scale.prove(scale.normalize(one, symbols(one, 5)), ["Different", "api.go"])
+
 
     def test_prototype_rebinds_utf16_locations_to_current_checkout(self):
         with TemporaryDirectory() as directory:

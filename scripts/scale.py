@@ -21,7 +21,8 @@ import subprocess
 import tempfile
 import threading
 import time
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 FIXTURES = {
     "multi": {
@@ -297,7 +298,7 @@ def normalize(root, items):
     output = []
     for item in items or []:
         location = item.get("location") or {}
-        path = Path(unquote(urlparse(location.get("uri", "")).path))
+        path = Path(url2pathname(urlparse(location.get("uri", "")).path))
         if path.is_relative_to(root):
             path = path.relative_to(root)
         output.append((item["name"], item["kind"], str(path), location.get("range")))
