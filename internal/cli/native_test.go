@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -264,7 +263,7 @@ func (p splitEditorTransport) SetWriteDeadline(deadline time.Time) error {
 	return p.write.SetWriteDeadline(deadline)
 }
 func (p splitEditorTransport) SetDeadline(deadline time.Time) error {
-	return errors.Join(p.Conn.SetReadDeadline(deadline), p.write.SetWriteDeadline(deadline))
+	return errors.Join(p.SetReadDeadline(deadline), p.write.SetWriteDeadline(deadline))
 }
 func (p splitEditorTransport) Close() error { return errors.Join(p.Conn.Close(), p.write.Close()) }
 
@@ -304,7 +303,6 @@ func runNativeCLI(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		if command.ProcessState != nil && command.ProcessState.ExitCode() >= 0 {
 			return command.ProcessState.ExitCode()
 		}
-		_, _ = fmt.Fprintf(stderr, "packaged CLI: %v\n", err)
 		return 1
 	}
 	return 0
