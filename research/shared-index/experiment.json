@@ -206,7 +206,17 @@
           "tags": [
             "extra"
           ],
-          "assertion": "Add the selected file to the package version and find the added reference."
+          "assertion": "Add the selected file to the package version and find the added reference.",
+          "query": {
+            "file": "tagged/selected.go",
+            "anchor": "func Ordinary(",
+            "token": "Ordinary",
+            "operations": [
+              "definition",
+              "references"
+            ],
+            "includeDeclaration": true
+          }
         },
         {
           "name": "add-delete-rename",
@@ -223,7 +233,17 @@
               "delete": "client/renamed.go"
             }
           ],
-          "assertion": "Refresh the selected file set and remove inherited reference locations."
+          "assertion": "Refresh the selected file set and remove inherited reference locations.",
+          "query": {
+            "file": "api/lookup.go",
+            "anchor": "func Lookup(",
+            "token": "Lookup",
+            "operations": [
+              "definition",
+              "references"
+            ],
+            "includeDeclaration": true
+          }
         },
         {
           "name": "position-shift",
@@ -306,7 +326,14 @@
     "allowedSupportedQueryFallbacks": 0,
     "allowedIdenticalExtraPayloads": 0,
     "allowedIdenticalRepeatedParses": 0,
-    "allowedIdenticalRepeatedTypeChecks": 0
+    "allowedIdenticalRepeatedTypeChecks": 0,
+    "aggregation": {
+      "pairedStatistic": "For each corpus and scenario, take the median of five per-repetition reuse-on / shared-gopls ratios. Also report the five raw paired ratios and their range. Missing, failed, or zero-denominator pairs leave the gate unproven.",
+      "memory": "Within each repetition, compute the median of the five ten-worktree steady PSS samples per arm. The memory reduction is one minus the paired PSS ratio statistic.",
+      "cpu": "Use the total owned product-tree CPU over 10-to-11 as measured in each arm. Publish the matching ten-only control alongside it. Evaluate identical and body separately.",
+      "latency": "Per repetition, calculate warm p50 and p95 separately using nearest rank over all 80 warm query pairs, and use the single first-correct latency for the boundary. Evaluate all three latency ratios separately for each scenario.",
+      "evaluatedCorpus": "Apply resource and latency gates to Ptah. Use the small corpus to qualify mechanics and correctness."
+    }
   },
   "decision": {
     "issue": 49,

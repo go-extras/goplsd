@@ -135,7 +135,16 @@ and no more than 10% warm p50/p95 or first-correct-answer regression.
 Measure API changes by correctness and the observed dependency closure.
 The manifest also freezes controls for same names with different
 dependencies and build tags, file deletion, position shifts and stale
-generations. A missing required answer or hidden fallback blocks GO.
+generations. The build-tag query targets a declaration with an extra reference
+under the new tag. The add/delete/rename query targets the stable declaration and
+checks the reference set after each mutation. A missing required answer or
+hidden fallback blocks GO.
+
+Apply resource and latency gates to Ptah. For each scenario and metric, take
+the median of five paired reuse-on to shared-gopls ratios. Compute per-run
+steady PSS medians and nearest-rank warm p50 and p95 before taking ratios.
+Report each paired observation and its range. A failed pair or undefined
+ratio leaves its gate unproven.
 
 The #49 owner records GO/NO-GO from raw results, reproducible commands,
 and an independent check of key completeness, type identity and benchmark
