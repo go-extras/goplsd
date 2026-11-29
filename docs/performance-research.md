@@ -11,6 +11,10 @@
   32%.** Across two counterbalanced pairs, p50 was 1,210–1,223 ms before
   and 824–831 ms after. Broker logical reads fell from 4.38 GiB to
   3.03 GiB per 20 queries in both pairs. The post-request check stayed in place.
+- **The editor polling lock dominates warm LSP overhead.** The one-root
+  broker variant dropped from 780 ms to 170 ms when periodic polling was
+  effectively deferred during the static test. Direct gopls took 167 ms.
+  The separate trace observed 762 ms median waiting for the dispatch lane.
 - **An ordinary save rebuilds the saved-file keeper.** The first correct
   Ptah answer took 5.15 s median after an ordinary save and 5.19 s after a
   save that preserved size and mtime. Retiring the previous keeper took
@@ -20,12 +24,12 @@
   simultaneous MCP clients kept the same generation. Twenty independent
   projects needed 20 generations and one compatible backend process.
   Distinct worktrees retain their own sessions and overlays.
-- **Large cohorts work with significant latency and CPU costs.** On Ptah
-  the broker reached all 50 worktrees and answered 400/400 queries at
-  28.26 GiB PSS. Median latency was 7.41 s. At ten worktrees the broker's
-  PSS advantage over one shared gopls process was 4.9%. A polling
-  attribution experiment cut broker p50 by 58.5% on a static checkout
-  and exposed the cost of the editor's background freshness policy.
+- **Admission pace explains the observed 50-worktree capacity advantage.**
+  A shared gopls process reached all 50 worktrees and answered 400/400
+  queries once initialization ran one at a time with 11 s spacing. It
+  used 25.88 GiB PSS versus the broker's 28.26 GiB. Median query latency
+  was 103 ms directly versus 7.41 s through the broker. This changes the
+  interpretation of the faster-admission shared trial, which admitted 18.
 - **The startup cache gives a clear same-checkout win.** Hash validation
   repaired a reproduced stale-cache case and retained a 5.4× repeat-start
   improvement. The sibling worktree still took about 3.56 s. Sharing
@@ -392,6 +396,110 @@ must be controlled before attributing the capacity difference to cache reuse.
 | 1 | 1.72× | 3.46× | −26.4% |
 | 5 | 1.42× | 3.37× | 2.2% |
 | 10 | 1.67× | 2.25× | 4.9% |
+
+The [single-worktree repeat](../research/performance-evidence/lsp-single.json)
+interleaves three cold namespace trials per architecture. Each admits one
+LSP client and issues eight verified warm requests. Both routes use the
+same qualified backend. The median was 167.37 ms directly and 779.97 ms
+through the broker, with p95 of 258.76 ms and 1,075.24 ms respectively.
+The first cohort's 444 ms gap therefore reproduces with a larger observed
+gap in the repeat.
+
+### Why the initial shared process reached fewer worktrees
+
+The [paced shared trial](../research/performance-evidence/ptah-shared-paced.json)
+used one initializer, at least 11 s between scheduled starts, the same
+qualified backend executable, and six query workers after admission.
+The first and last admission started 539 s apart. The original broker
+completed all admission and readiness checks in 537 s. The paced control
+finished those checks in 544 s. The two runs hold all 50 clients while
+querying and match the saved digest for the real symbol and every isolated
+overlay check.
+
+| Fifty requested worktrees | Shared, six initializers | Shared, paced one initializer | Broker, six initializers |
+| --- | ---: | ---: | ---: |
+| Verified worktrees | 18 | **50** | **50** |
+| Steady PSS | 42.23 GiB for 18 | **25.88 GiB** | 28.26 GiB |
+| Peak sampled PSS during readiness | 42.21 GiB | 26.10 GiB | 28.69 GiB |
+| Ready wall time | Partial | 544.21 s | 537.43 s |
+| Ready CPU time | Partial | 2,183 s | 6,350 s |
+| Requests completed at full load | Partial | 400 | 400 |
+| Query p50 / p95 | Partial | **103 / 176 ms** | 7,411 / 8,816 ms |
+| Query CPU time | Partial | **88 s** | 5,960 s |
+
+The earlier ceiling of 18 was an admission guard reached during overlapping
+initializations, with zero kernel OOM kills. Serial, paced initialization
+was sufficient to fit 50 in the same budget and had lower steady PSS in
+the observed comparison. This intervention changes concurrency and the
+time available between loads. It does not isolate garbage collection,
+background diagnostics, and filesystem cache effects within that interval.
+There is one 50-root trial per policy. The result needs no cross-worktree
+semantic sharing to explain the original capacity observation.
+
+### Single-worktree LSP latency
+
+![The one-worktree polling comparison and the 50-worktree admission-rate control.](scale-figures/lsp-attribution.svg)
+
+On an unchanged worktree, increasing the poll interval from one second
+to one hour reduced the broker median from **780 ms to 170 ms**. Direct
+shared gopls was **167 ms**. The p95 values were **1,075 ms**, **306 ms**,
+and **259 ms** respectively. Each policy has 24 verified requests.
+The one-hour interval delays external file observation. It isolates the
+background polling cost on the static fixture. A qualified editor
+configuration still needs timely observation and response fencing.
+[Long-interval control](../research/performance-evidence/lsp-single-sparse-poll.json)
+
+The editor sends each semantic request through its session operation lane.
+The periodic poll acquires the same lane. It then reads the entire
+inventory, sends changes, waits for the native synchronization request,
+and reads the inventory again. The long-interval control changes just the
+broker's poll frequency on a static checkout. It delays detection of disk
+changes and serves as attribution. The LSP traces isolate dispatch lock
+wait from end-to-end query time. These paths are separate from the three
+saved-file MCP inventories. [Editor polling](../internal/editor/session.go) ·
+[Editor refresh](../internal/editor/state.go)
+
+In the [instrumented run](../research/performance-evidence/lsp-single-trace.json),
+21 of 24 requests waited during an overlapping editor refresh. Request
+p50 was 802 ms and dispatch lock wait p50 was **762 ms**. Median background
+refresh took 1,210 ms. The median per-request residual after subtracting
+its lock wait was **43 ms**. The wait samples and experiment that changes
+polling frequency point to the same production path.
+
+Initialization has a separate cost. In the [direct handshake control](../research/performance-evidence/lsp-single-shared-init.json)
+the median initialize response took 1.39 ms. The instrumented broker's
+initialize response took 623 ms. Before forwarding initialization,
+the broker resolved the project five times at about 21 ms each, hashed
+the initial inventory in 417 ms, and launched the backend in 66 ms
+(stage medians). Later polls also ran during workspace loading and the
+readiness probes. Reducing polling frequency improved uninstrumented
+broker full readiness to 7.55 s. The main direct repeat had 5.43 s
+median full readiness, so the initial gap remains material.
+
+Reproduce using the arguments under the [Ptah baseline](ptah-scale.md#reproduce-the-cohort-comparison).
+Keep the same disposable CPU and memory limits. Apply
+[`request-trace.patch`](../research/goplsd-patches/request-trace.patch)
+followed by [`lsp-dispatch-trace.patch`](../research/goplsd-patches/lsp-dispatch-trace.patch)
+to a separate broker executable for the tracing run.
+
+```sh
+common=(--worktrees /tmp/ptah-worktrees --prepared /tmp/perf-cache \
+  --backend /tmp/gopls --manifest /tmp/gopls.manifest.json --rounds 8)
+python3 scripts/scale_worktrees.py measure "${common[@]}" --broker /tmp/goplsd \
+  --counts 1 --modes shared broker --jobs 1 --trials 3 --output /tmp/lsp-single.json
+python3 scripts/scale_worktrees.py measure "${common[@]}" --broker /tmp/goplsd \
+  --counts 50 --modes shared --jobs 1 --query-jobs 6 --admission-spacing 11 \
+  --output /tmp/ptah-shared-paced.json
+python3 scripts/scale_worktrees.py measure "${common[@]}" --broker /tmp/goplsd \
+  --counts 1 --modes broker --jobs 1 --trials 3 --broker-poll-interval 1h \
+  --output /tmp/lsp-single-sparse-poll.json
+python3 scripts/scale_worktrees.py measure "${common[@]}" --broker /tmp/goplsd-trace \
+  --counts 1 --modes broker --jobs 1 --trials 3 --trace-broker \
+  --output /tmp/lsp-single-trace.json
+python3 scripts/scale_worktrees.py measure "${common[@]}" --broker /tmp/goplsd \
+  --counts 1 --modes shared --jobs 1 --trials 3 --output /tmp/lsp-single-shared-init.json
+python3 scripts/scale_attribution_report.py --output /tmp/lsp-attribution.svg
+```
 
 Use the same private backend, fixture, SDK, LSP settings and semantic
 oracle for the gates. Compare both offered and observed concurrency.

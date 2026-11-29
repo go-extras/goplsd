@@ -347,17 +347,6 @@ def disposable_checkout(repository, runtime, env):
         scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
 
 
-def trace_records(log, origin):
-    log.seek(0)
-    for line in log:
-        fields = line.rstrip().split("\t")
-        if len(fields) != 6 or fields[0] != "goplsd_perf":
-            continue
-        stage, start, elapsed, count, entries = fields[1:]
-        yield {"stage": stage, "startMs": (int(start) - origin) / 1e6, "ms": int(elapsed) / 1e6,
-               "bytes": int(count), "entries": int(entries)}
-
-
 def go_exec_records(path, origin):
     pattern = re.compile(r'^\d+\s+(\d+\.\d+)\s+execve\("(?:[^\"]*/)?go", \[[^,]+, "([a-z]+)"')
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -444,7 +433,8 @@ def run(args):
                     request_suite(args, runtime, env, roots, record)
             # Detach retained data from the disposable logs, paths, and wall clock.
             if args.mode in ("trace", "large-trace"):
-                report["trace"] = list(trace_records(log, origin))
+                log.seek(0)
+                report["trace"] = list(scale.trace_records(log, origin))
             if args.mode == "profile":
                 report["profiles"] = profiles(args, env, profile_dir)
             if args.mode == "syscalls":

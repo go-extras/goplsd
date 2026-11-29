@@ -1,0 +1,440 @@
+{
+  "admissionJobs": 1,
+  "admissionSpacingSeconds": 0,
+  "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+  "brokerSHA256": "91b9d54f8fffc14326fd2af97a4a3dd60b10728532b2217a04c991600780a3c4",
+  "cpuQuota": 12.0,
+  "fixture": "Ptah",
+  "format": 1,
+  "go": "go version go1.27.4 linux/amd64",
+  "goSDKExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+  "manifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+  "memoryLimitBytes": 47244640256,
+  "observations": [
+    {
+      "admissionJobs": 1,
+      "anonymousAdmissionLimitBytes": 40157944217,
+      "cleanupFailures": 0,
+      "complete": true,
+      "mode": "shared",
+      "oomKills": 0,
+      "peakPSSBytes": 7259750400,
+      "queries": [
+        {
+          "ms": 248.778575
+        },
+        {
+          "ms": 196.119671
+        },
+        {
+          "ms": 165.862315
+        },
+        {
+          "ms": 284.318463
+        },
+        {
+          "ms": 168.874246
+        },
+        {
+          "ms": 255.810517
+        },
+        {
+          "ms": 118.618494
+        },
+        {
+          "ms": 132.342728
+        }
+      ],
+      "queryCPUSeconds": 15.755191,
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 6107.653829,
+          "startOffsetMs": 0.460188,
+          "worktree": 1
+        }
+      ],
+      "ready": 1,
+      "readyCPUSeconds": 54.031727,
+      "readyPeakPSSBytes": 3741708288,
+      "readyWallMs": 6108.28553,
+      "repeat": 0,
+      "requested": 1,
+      "semanticDigests": [
+        "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2"
+      ],
+      "steadySamples": [
+        {
+          "processes": 2,
+          "pssBytes": 3743158272
+        },
+        {
+          "processes": 2,
+          "pssBytes": 4101230592
+        },
+        {
+          "processes": 2,
+          "pssBytes": 4889391104
+        }
+      ],
+      "worktreesWithAllQueries": 1
+    },
+    {
+      "admissionJobs": 1,
+      "anonymousAdmissionLimitBytes": 40157944217,
+      "cleanupFailures": 0,
+      "complete": true,
+      "mode": "broker",
+      "oomKills": 0,
+      "peakPSSBytes": 8152354816,
+      "queries": [
+        {
+          "ms": 548.792925
+        },
+        {
+          "ms": 1075.238263
+        },
+        {
+          "ms": 845.36925
+        },
+        {
+          "ms": 786.044493
+        },
+        {
+          "ms": 766.416715
+        },
+        {
+          "ms": 767.137345
+        },
+        {
+          "ms": 777.631788
+        },
+        {
+          "ms": 38.920895
+        }
+      ],
+      "queryCPUSeconds": 25.03703,
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 8301.447633,
+          "startOffsetMs": 0.584122,
+          "worktree": 1
+        }
+      ],
+      "ready": 1,
+      "readyCPUSeconds": 70.269277,
+      "readyPeakPSSBytes": 5076516864,
+      "readyWallMs": 8302.317895,
+      "repeat": 0,
+      "requested": 1,
+      "semanticDigests": [
+        "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2"
+      ],
+      "steadySamples": [
+        {
+          "processes": 4,
+          "pssBytes": 5078429696
+        },
+        {
+          "processes": 4,
+          "pssBytes": 5550563328
+        },
+        {
+          "processes": 4,
+          "pssBytes": 6567952384
+        }
+      ],
+      "worktreesWithAllQueries": 1
+    },
+    {
+      "admissionJobs": 1,
+      "anonymousAdmissionLimitBytes": 40157944217,
+      "cleanupFailures": 0,
+      "complete": true,
+      "mode": "broker",
+      "oomKills": 0,
+      "peakPSSBytes": 8360446976,
+      "queries": [
+        {
+          "ms": 545.268454
+        },
+        {
+          "ms": 897.007208
+        },
+        {
+          "ms": 1036.346093
+        },
+        {
+          "ms": 835.315938
+        },
+        {
+          "ms": 771.352052
+        },
+        {
+          "ms": 777.180484
+        },
+        {
+          "ms": 815.420336
+        },
+        {
+          "ms": 776.35038
+        }
+      ],
+      "queryCPUSeconds": 27.128776,
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 8354.65337,
+          "startOffsetMs": 0.460288,
+          "worktree": 1
+        }
+      ],
+      "ready": 1,
+      "readyCPUSeconds": 70.327201,
+      "readyPeakPSSBytes": 5184404480,
+      "readyWallMs": 8355.313444,
+      "repeat": 1,
+      "requested": 1,
+      "semanticDigests": [
+        "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2"
+      ],
+      "steadySamples": [
+        {
+          "processes": 4,
+          "pssBytes": 5194402816
+        },
+        {
+          "processes": 4,
+          "pssBytes": 5498625024
+        },
+        {
+          "processes": 4,
+          "pssBytes": 6603574272
+        }
+      ],
+      "worktreesWithAllQueries": 1
+    },
+    {
+      "admissionJobs": 1,
+      "anonymousAdmissionLimitBytes": 40157944217,
+      "cleanupFailures": 0,
+      "complete": true,
+      "mode": "shared",
+      "oomKills": 0,
+      "peakPSSBytes": 7493535744,
+      "queries": [
+        {
+          "ms": 112.101717
+        },
+        {
+          "ms": 102.348521
+        },
+        {
+          "ms": 101.675061
+        },
+        {
+          "ms": 226.374457
+        },
+        {
+          "ms": 164.901397
+        },
+        {
+          "ms": 199.969657
+        },
+        {
+          "ms": 258.755349
+        },
+        {
+          "ms": 140.755909
+        }
+      ],
+      "queryCPUSeconds": 14.241939,
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 5412.689911,
+          "startOffsetMs": 0.497849,
+          "worktree": 1
+        }
+      ],
+      "ready": 1,
+      "readyCPUSeconds": 51.384686,
+      "readyPeakPSSBytes": 3824273408,
+      "readyWallMs": 5413.380434,
+      "repeat": 1,
+      "requested": 1,
+      "semanticDigests": [
+        "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2"
+      ],
+      "steadySamples": [
+        {
+          "processes": 2,
+          "pssBytes": 3825481728
+        },
+        {
+          "processes": 2,
+          "pssBytes": 4206217216
+        },
+        {
+          "processes": 2,
+          "pssBytes": 5071960064
+        }
+      ],
+      "worktreesWithAllQueries": 1
+    },
+    {
+      "admissionJobs": 1,
+      "anonymousAdmissionLimitBytes": 40157944217,
+      "cleanupFailures": 0,
+      "complete": true,
+      "mode": "shared",
+      "oomKills": 0,
+      "peakPSSBytes": 7208924160,
+      "queries": [
+        {
+          "ms": 98.918393
+        },
+        {
+          "ms": 100.535934
+        },
+        {
+          "ms": 225.087702
+        },
+        {
+          "ms": 129.389963
+        },
+        {
+          "ms": 210.441098
+        },
+        {
+          "ms": 236.214838
+        },
+        {
+          "ms": 191.742352
+        },
+        {
+          "ms": 128.096534
+        }
+      ],
+      "queryCPUSeconds": 14.390688,
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 5427.082512,
+          "startOffsetMs": 0.391769,
+          "worktree": 1
+        }
+      ],
+      "ready": 1,
+      "readyCPUSeconds": 51.604123,
+      "readyPeakPSSBytes": 3339002880,
+      "readyWallMs": 5427.65412,
+      "repeat": 2,
+      "requested": 1,
+      "semanticDigests": [
+        "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2"
+      ],
+      "steadySamples": [
+        {
+          "processes": 2,
+          "pssBytes": 3339760640
+        },
+        {
+          "processes": 2,
+          "pssBytes": 3983270912
+        },
+        {
+          "processes": 2,
+          "pssBytes": 4857889792
+        }
+      ],
+      "worktreesWithAllQueries": 1
+    },
+    {
+      "admissionJobs": 1,
+      "anonymousAdmissionLimitBytes": 40157944217,
+      "cleanupFailures": 0,
+      "complete": true,
+      "mode": "broker",
+      "oomKills": 0,
+      "peakPSSBytes": 8051165184,
+      "queries": [
+        {
+          "ms": 330.323693
+        },
+        {
+          "ms": 1103.693988
+        },
+        {
+          "ms": 847.48584
+        },
+        {
+          "ms": 810.362154
+        },
+        {
+          "ms": 788.232777
+        },
+        {
+          "ms": 770.046287
+        },
+        {
+          "ms": 782.313224
+        },
+        {
+          "ms": 771.542099
+        }
+      ],
+      "queryCPUSeconds": 24.249947,
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 8396.91993,
+          "startOffsetMs": 0.54623,
+          "worktree": 1
+        }
+      ],
+      "ready": 1,
+      "readyCPUSeconds": 70.990766,
+      "readyPeakPSSBytes": 4997961728,
+      "readyWallMs": 8397.626022,
+      "repeat": 2,
+      "requested": 1,
+      "semanticDigests": [
+        "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2"
+      ],
+      "steadySamples": [
+        {
+          "processes": 4,
+          "pssBytes": 4999755776
+        },
+        {
+          "processes": 4,
+          "pssBytes": 5670262784
+        },
+        {
+          "processes": 4,
+          "pssBytes": 6601943040
+        }
+      ],
+      "worktreesWithAllQueries": 1
+    }
+  ],
+  "platform": "Linux amd64",
+  "queryJobs": 1,
+  "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980",
+  "rounds": 8,
+  "seed": 8675309,
+  "selection": {
+    "counts": [
+      1
+    ],
+    "modes": [
+      "shared",
+      "broker"
+    ],
+    "trials": 3
+  },
+  "semanticProbe": "ParseAtlasHCLWithOptions",
+  "timeoutSeconds": 120
+}

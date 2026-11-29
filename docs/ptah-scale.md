@@ -14,6 +14,10 @@ requests** at **28.26 GiB** steady PSS, without OOM kills. Median latency
 reached **7.41 s** and p95 reached **8.82 s**. Readiness took **537 s**.
 Each cell has one run, so these are observed capacities under this budget.
 Memory figures from incomplete cells describe the admitted worktrees.
+The [admission-rate control](performance-research.md#why-the-initial-shared-process-reached-fewer-worktrees)
+held all 50 in a shared gopls process at 25.88 GiB after serial, paced
+initialization. See that control before interpreting the partial default
+shared row as a capacity advantage.
 
 ![Four plots compare steady memory, initialization CPU, readiness, and query latency by requested cohort size.](scale-figures/ptah-worktrees.svg)
 
