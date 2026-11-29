@@ -1,0 +1,191 @@
+name: Native portable package qualification
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      qualification:
+        type: boolean
+        default: false
+      soak-seconds:
+        type: number
+        default: 900
+      seed:
+        type: number
+        default: 8675309
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+  GOPLSD_REQUIRE_PRIVATE_IPC: "1"
+
+jobs:
+  native:
+    name: Package and native gates (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-amd64
+          - os: macos-15-intel
+            target: darwin-amd64
+          - os: macos-15
+            target: darwin-arm64
+          - os: windows-2025
+            target: windows-amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    env:
+      CANDIDATE_VERSION: ${{ inputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            patches/gopls-v0.24.0-private-mcp.patch
+      - name: Validate native target and candidate input
+        run: |
+          python - <<'PY'
+          import os, re, subprocess
+          target = subprocess.check_output(["go", "env", "GOOS", "GOARCH"], text=True).strip().replace("\n", "-")
+          assert target == os.environ["TARGET"], (target, os.environ["TARGET"])
+          assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", os.environ["CANDIDATE_VERSION"])
+          PY
+      - name: Download pinned test dependencies
+        run: go mod download
+      - name: Require real foreign-UID IPC denial
+        if: runner.os != 'Windows'
+        env:
+          GOPROXY: "off"
+          GOSUMDB: "off"
+        run: |
+          uid_test="$RUNNER_TEMP/goplsd-localipc-uid.test"
+          trap 'rm -f "$uid_test"' EXIT
+          go test -c -o "$uid_test" ./internal/localipc
+          sudo -n env GOPLSD_TEST_FOREIGN_UID=1 GOPLSD_REQUIRE_PRIVATE_IPC=1 "$uid_test" \
+            -test.run='^TestUnixForeignUIDBoundary$' -test.count=2 -test.v -test.timeout=2m
+      - name: Require real foreign-user IPC denial
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GOPROXY: "off"
+          GOSUMDB: "off"
+        run: ./scripts/test-windows-foreign-user.ps1
+      - name: Build and qualify the pinned private backend
+        run: python scripts/build-backend.py --output ".artifacts/backend-first/gopls$(go env GOEXE)"
+      - name: Independently rebuild the private backend
+        run: python scripts/build-backend.py --skip-tests --output ".artifacts/backend-second/gopls$(go env GOEXE)"
+      - name: Build and reproduce the unsigned native archive
+        run: |
+          mkdir -p dist
+          python scripts/release.py build --version "$CANDIDATE_VERSION" \
+            --backend ".artifacts/backend-first/gopls$(go env GOEXE)" \
+            --backend-rebuild ".artifacts/backend-second/gopls$(go env GOEXE)" \
+            --output dist >"dist/package-$TARGET.json"
+      - name: Verify and extract in a new path with spaces and Unicode
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, shutil, subprocess
+          metadata = json.loads(pathlib.Path(f"dist/package-{os.environ['TARGET']}.json").read_text())
+          destination = pathlib.Path(os.environ["RUNNER_TEMP"]) / ("goplsd package žluťoučký-" + os.environ["TARGET"])
+          subprocess.run(["python", "scripts/release.py", "extract", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--destination", str(destination)], check=True)
+          suffix = ".exe" if os.name == "nt" else ""
+          binary = destination / "bin" / ("goplsd" + suffix)
+          subprocess.run([str(binary), "version"], check=True)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
+              for key, value in {"GOPLSD_TEST_BINARY": binary, "GOPLSD_TEST_GOPLSD": binary, "GOPLSD_TEST_PRIVATE_GOPLS": destination / "bin" / ("gopls" + suffix), "GO": pathlib.Path(shutil.which("go")).resolve()}.items():
+                  output.write(f"{key}={value}\n")
+          PY
+      - name: Prepare the isolated runner account's systemd user manager
+        if: runner.os == 'Linux'
+        run: |
+          sudo -n systemctl start "user@$(id -u).service"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          systemctl --user show-environment >/dev/null
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >>"$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >>"$GITHUB_ENV"
+      - name: Exercise packaged CLI, editor isolation, ownership, migration and native lifecycle
+        env:
+          GOPROXY: "off"
+          GOSUMDB: "off"
+          GOPLSD_TEST_PLATFORM_LIFECYCLE: "1"
+        run: |
+          status=0
+          race=()
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            race=(-race)
+          fi
+          go test "${race[@]}" -json -count=1 -timeout=12m ./internal/... >"dist/native-$TARGET.jsonl" || status=$?
+          if [[ "$status" != 0 ]]; then
+            tail -100 "dist/native-$TARGET.jsonl"
+            exit "$status"
+          fi
+      - name: Run the recorded-seed sustained workload
+        if: inputs.qualification
+        env:
+          GOPROXY: "off"
+          GOSUMDB: "off"
+          SOAK_SECONDS: ${{ inputs.soak-seconds }}
+          GOPLSD_SOAK_SEED: ${{ inputs.seed }}
+        run: |
+          python - <<'PY'
+          import os
+          seconds = int(os.environ["SOAK_SECONDS"])
+          assert 900 <= seconds <= 1800, "qualification requires a 900–1800 second sustained run"
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
+              output.write(f"GOPLSD_SOAK_DURATION={seconds}s\n")
+              output.write(f"GOPLSD_SOAK_REPORT={os.path.abspath('dist/soak-' + os.environ['TARGET'] + '.json')}\n")
+          PY
+      - name: Execute sustained-use qualification
+        if: inputs.qualification
+        env:
+          GOPROXY: "off"
+          GOSUMDB: "off"
+          GOPLSD_SOAK_SEED: ${{ inputs.seed }}
+        run: |
+          status=0
+          race=()
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            race=(-race)
+          fi
+          go test "${race[@]}" -json -count=1 -timeout=35m -run '^TestNativeSoak$' ./internal/service >"dist/soak-tests-$TARGET.jsonl" || status=$?
+          if [[ "$status" != 0 ]]; then
+            tail -100 "dist/soak-tests-$TARGET.jsonl"
+            exit "$status"
+          fi
+      - name: Record immutable package evidence and reject missing native gates
+        env:
+          FULL_QUALIFICATION: ${{ inputs.qualification }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, subprocess
+          target = os.environ["TARGET"]
+          metadata = json.loads(pathlib.Path(f"dist/package-{target}.json").read_text())
+          command = ["python", "scripts/release.py", "record", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--tests", f"dist/native-{target}.jsonl", "--output", f"dist/qualification-{target}.json"]
+          if os.environ["FULL_QUALIFICATION"] == "true":
+              command += ["--soak", f"dist/soak-{target}.json", "--tests", f"dist/soak-tests-{target}.jsonl"]
+          subprocess.run(command, check=True)
+          PY
+      - name: Preserve candidate packages and native evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portable-candidate-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

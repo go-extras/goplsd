@@ -55,6 +55,7 @@ type sessionState struct {
 	ctx                context.Context
 	cancel             context.CancelFunc
 	startupDeadline    time.Time
+	lazyMCP            bool
 	everMCPInitialized bool
 	mcpConnections     int
 }
@@ -118,6 +119,37 @@ func (a *Adapter) ProcessStarted() error {
 func (a *Adapter) Initialize(parent context.Context, identity contract.Identity, conn KeeperConnection, params any) (Handle, error) {
 	ctx, cancel := context.WithTimeout(parent, startupTimeout)
 	defer cancel()
+	handle, err := a.BeginEditor(ctx, identity, conn)
+	if err != nil {
+		return Handle{}, err
+	}
+	accepted := false
+	defer func() {
+		if !accepted {
+			a.RetireSession(handle)
+		}
+	}()
+	var response json.RawMessage
+	if err := conn.Call(ctx, "initialize", params, &response); err != nil {
+		return Handle{}, adapterError(ctx, "lsp_initialize", identity, contract.CodeBackendFailure, err)
+	}
+	if err := validateInitializeResponse(ctx, response); err != nil {
+		return Handle{}, err
+	}
+	if err := conn.Notify(ctx, "initialized", map[string]any{}); err != nil {
+		return Handle{}, adapterError(ctx, "lsp_initialized", identity, contract.CodeBackendFailure, err)
+	}
+	if err := a.EditorInitialized(ctx, handle, response, false); err != nil {
+		return Handle{}, err
+	}
+	accepted = true
+	return handle, nil
+}
+
+// BeginEditor obtains and reserves identity on the editor's own uninitialized
+// connection. Its owner must call EditorInitialized only after forwarding the
+// accepted initialize response and initialized notification, and retire on EOF.
+func (a *Adapter) BeginEditor(ctx context.Context, identity contract.Identity, conn KeeperConnection) (Handle, error) {
 	if err := a.checkStartup(ctx, identity, conn); err != nil {
 		return Handle{}, err
 	}
@@ -143,19 +175,40 @@ func (a *Adapter) Initialize(parent context.Context, identity contract.Identity,
 	// Reserve identity before initialization, so a duplicate response cannot
 	// accidentally replace another connection's live session state.
 	handle := Handle{BackendEpoch: a.epoch, SessionID: handshake.SessionID}
-	state, err := a.reserve(ctx, identity, handle)
+	_, err = a.reserve(ctx, identity, handle)
 	if err != nil {
 		return Handle{}, err
 	}
-	accepted := false
-	defer func() {
-		if !accepted {
-			a.RetireSession(handle)
-		}
-	}()
-	if err := conn.Call(ctx, "initialize", params, &response); err != nil {
-		return Handle{}, adapterError(ctx, "lsp_initialize", identity, contract.CodeBackendFailure, err)
+	return handle, nil
+}
+
+// EditorInitialized records the native initialize result without inventing client
+// capabilities or initialization options. Lazy MCP is used only for editors:
+// they may run for hours before their first explicitly attached agent arrives.
+func (a *Adapter) EditorInitialized(ctx context.Context, handle Handle, response json.RawMessage, lazyMCP bool) error {
+	if err := validateInitializeResponse(ctx, response); err != nil {
+		return err
 	}
+	endpoints, err := a.discovery.Endpoints(ctx)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	if err := a.checkLocked(ctx, handle); err != nil {
+		a.mu.Unlock()
+		return err
+	}
+	state := a.sessions[handle.SessionID]
+	if state.ready.LSPInitialized {
+		a.mu.Unlock()
+		return adapterError(ctx, "lsp_initialize", state.identity, contract.CodeConflict, nil)
+	}
+	state.lazyMCP = lazyMCP
+	a.mu.Unlock()
+	return a.publishLSP(ctx, handle, state, endpoints)
+}
+
+func validateInitializeResponse(ctx context.Context, response json.RawMessage) error {
 	var initialized struct {
 		Capabilities json.RawMessage `json:"capabilities"`
 		ServerInfo   *struct {
@@ -163,16 +216,9 @@ func (a *Adapter) Initialize(parent context.Context, identity contract.Identity,
 		} `json:"serverInfo"`
 	}
 	if err := json.Unmarshal(response, &initialized); err != nil || !jsonObject(initialized.Capabilities) || initialized.ServerInfo == nil || initialized.ServerInfo.Name != "gopls" {
-		return Handle{}, adapterError(ctx, "lsp_initialize", identity, contract.CodeUnsupportedBackend, err)
+		return adapterError(ctx, "lsp_initialize", contract.Identity{}, contract.CodeUnsupportedBackend, err)
 	}
-	if err := conn.Notify(ctx, "initialized", map[string]any{}); err != nil {
-		return Handle{}, adapterError(ctx, "lsp_initialized", identity, contract.CodeBackendFailure, err)
-	}
-	if err := a.publishLSP(ctx, handle, state, endpoints); err != nil {
-		return Handle{}, err
-	}
-	accepted = true
-	return handle, nil
+	return nil
 }
 
 // publishLSP uses the same lock order as MCP publication so listener conflicts

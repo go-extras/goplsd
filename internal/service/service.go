@@ -10,11 +10,13 @@ import (
 	"log/slog"
 	"net"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/editor"
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
@@ -25,6 +27,7 @@ const ProtocolVersion = 1
 const SocketName = "broker.sock"
 
 type Config struct {
+	InstanceID      string
 	RuntimeDir      string
 	ConfigDir       string
 	Go              string
@@ -37,17 +40,19 @@ type Config struct {
 // Request is the bounded management envelope. MCP uses it only to select a
 // connection; after the acknowledgement the socket carries pure MCP lines.
 type Request struct {
-	Version      int              `json:"version"`
-	Operation    string           `json:"operation"`
-	Selection    bridge.Selection `json:"selection,omitzero"`
-	ID           string           `json:"id,omitempty"`
-	Revision     uint64           `json:"revision,omitempty"`
-	Config       *project.Config  `json:"config,omitempty"`
-	Offset       int              `json:"offset,omitempty"`
-	Limit        int              `json:"limit,omitempty"`
-	IncludePaths bool             `json:"includePaths,omitempty"`
-	Executable   string           `json:"executable,omitempty"`
-	Manifest     string           `json:"manifest,omitempty"`
+	ExpectedInstance string           `json:"expectedInstance,omitempty"`
+	Version          int              `json:"version"`
+	Operation        string           `json:"operation"`
+	Selection        bridge.Selection `json:"selection,omitzero"`
+	ID               string           `json:"id,omitempty"`
+	Revision         uint64           `json:"revision,omitempty"`
+	Config           *project.Config  `json:"config,omitempty"`
+	Offset           int              `json:"offset,omitempty"`
+	Limit            int              `json:"limit,omitempty"`
+	IncludePaths     bool             `json:"includePaths,omitempty"`
+	Executable       string           `json:"executable,omitempty"`
+	Manifest         string           `json:"manifest,omitempty"`
+	ClientName       string           `json:"clientName,omitempty"`
 }
 
 type Response struct {
@@ -83,6 +88,7 @@ type Service struct {
 	registry        *project.Registry
 	resolver        *workspace.Resolver
 	manager         *manager.Manager
+	editors         *editor.Registry
 	observer        *Observer
 	mu              sync.Mutex
 	contexts        map[string]ContextRecord
@@ -96,10 +102,12 @@ type Service struct {
 	upgrading       bool
 	operations      int
 	operationsDone  chan struct{}
+	stopServing     context.CancelFunc
+	shutdownStarted bool
 }
 
 func New(config Config, factory manager.Factory) (*Service, error) {
-	if factory == nil || config.RuntimeDir == "" || config.ConfigDir == "" || config.BackendIdentity == "" {
+	if factory == nil || config.RuntimeDir == "" || config.ConfigDir == "" || config.BackendIdentity == "" || len(config.InstanceID) > 256 || strings.ContainsAny(config.InstanceID, "\r\n\x00") {
 		return nil, failure(contract.CodeInvalidConfiguration, nil)
 	}
 	registry, err := project.Open(config.ConfigDir)
@@ -196,6 +204,14 @@ func (s *Service) Serve(ctx context.Context) (err error) {
 func (s *Service) serveConnections(parent context.Context, listener net.Listener) (err error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	s.mu.Lock()
+	s.stopServing = cancel
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.stopServing = nil
+		s.mu.Unlock()
+	}()
 	stopped := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(stopped)
@@ -255,7 +271,14 @@ func (s *Service) logClose(err error) {
 	s.config.Logger.Warn("transport_close", "code", failureData(err).Code)
 }
 
-func (s *Service) Close(ctx context.Context) error { s.closeConnections(); return s.manager.Close(ctx) }
+func (s *Service) Close(ctx context.Context) error {
+	s.closeConnections()
+	var editorErr error
+	if s.editors != nil {
+		editorErr = s.editors.Close(ctx)
+	}
+	return errors.Join(editorErr, s.manager.Close(ctx))
+}
 
 func (s *Service) handle(parent context.Context, conn net.Conn) {
 	ctx, cancel := context.WithCancel(parent)
@@ -277,6 +300,14 @@ func (s *Service) handle(parent context.Context, conn net.Conn) {
 		s.respond(conn, Response{Version: ProtocolVersion, Error: failureData(failure(contract.CodeInvalidConfiguration, nil))})
 		return
 	}
+	if request.ExpectedInstance != "" && request.ExpectedInstance != s.config.InstanceID {
+		s.respond(conn, Response{Version: ProtocolVersion, Error: failureData(failure(contract.CodePermissionDenied, nil))})
+		return
+	}
+	if request.Operation == "lsp" {
+		s.forwardEditor(ctx, conn, reader, request)
+		return
+	}
 	if request.Operation == "mcp" {
 		if !s.respond(conn, Response{Version: ProtocolVersion, Result: map[string]bool{"connected": true}}) {
 			return
@@ -296,6 +327,18 @@ func (s *Service) handle(parent context.Context, conn net.Conn) {
 	defer stop()
 	response := s.Control(ctx, request)
 	s.respond(conn, response)
+	if request.Operation == "shutdown" {
+		// Publish the successful drain acknowledgement before closing this
+		// authenticated connection and the listener. Clients wait for the
+		// service manager to confirm process exit separately.
+		s.mu.Lock()
+		stopServing := s.stopServing
+		started := s.shutdownStarted
+		s.mu.Unlock()
+		if started && stopServing != nil {
+			stopServing()
+		}
+	}
 }
 
 func (s *Service) respond(conn net.Conn, response Response) bool {

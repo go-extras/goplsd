@@ -1,0 +1,22 @@
+{
+  "savedFiles": {
+    "command": "/absolute/path/to/goplsd",
+    "args": ["mcp", "--root", "/absolute/path/to/repo"]
+  },
+  "worktree": {
+    "command": "/absolute/path/to/goplsd",
+    "args": ["mcp", "--root", "/absolute/path/to/repo/.worktrees/task"]
+  },
+  "multiContext": {
+    "command": "/absolute/path/to/goplsd",
+    "args": ["mcp", "--multi"]
+  },
+  "editor": {
+    "command": "/absolute/path/to/goplsd",
+    "args": ["lsp", "--root", "/absolute/path/to/repo", "--client-name", "primary editor"]
+  },
+  "editorAgent": {
+    "command": "/absolute/path/to/goplsd",
+    "args": ["mcp", "--editor-session", "editor-REPLACE_WITH_RETURNED_HANDLE"]
+  }
+}

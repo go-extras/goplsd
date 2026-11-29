@@ -6,12 +6,15 @@ The [architecture](architecture.md) describes the intended service; the
 
 ## Implemented scope
 
-The M1 foreground service implements `serve`, project registration/discovery,
+The foreground service implements `serve`, project registration/discovery,
 context inspection and retirement, qualified backend restart/upgrade, an MCP
 stdio bridge, status, read-only doctor and redacted support export. `help`, `-h`,
 `--help`, `version` and `--version` remain available. Invalid invocation returns
 exit 2; operational failure returns 1. MCP stdout contains protocol data only.
-`lsp` remains explicitly unavailable until M2. The [runtime guide](runtime.md)
+`lsp` forwards independent editor sessions; `editor list` exposes expiring
+attachment handles and `mcp --editor-session` explicitly selects their unsaved
+state. `daemon` provides optional per-user install/start/stop/update/rollback/
+uninstall operations; `shutdown` drains a foreground broker. The [runtime guide](runtime.md)
 documents command examples, configuration, routing, freshness and policy limits.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
@@ -42,16 +45,18 @@ Production packages are `localipc`/`ownerfs` for owner boundaries,
 durable intent and Go profiles, `watch`/`manager`/`editguard` for disk state and
 bounded context lifecycle, and `service`/`bridge` for management and MCP routing.
 The [acceptance map](m1-acceptance.md) links each M1 story to its implementation
-and automated evidence. Installers, editor overlays, packaged v1 releases and
-measured memory/performance claims are not part of M1.
+and automated evidence. M2 adds `lspwire`/`editor` for forwarding and overlays, `userdaemon` for
+platform lifecycle, and deterministic packaging/release qualification scripts.
+The [M2 acceptance map](m2-acceptance.md) identifies their native gates.
+M3 comparative memory/performance research remains separate.
 
 `cmd/goplsd` owns signals and process exit. `internal/cli.RunContext` accepts
 context, arguments and streams; protocol invocations use private broker IPC.
 `internal/version` obtains
 Go build metadata. Its `source` timestamp describes the source revision, not the
-wall-clock time of compilation. Release packaging may later set its `version`,
-`commit`, and source `date` string variables using linker flags; no release
-workflow is enabled now.
+wall-clock time of compilation. Release packaging sets its `version`, `commit`, and source `date` variables
+from immutable Git inputs. Native candidate qualification is separate from
+ordinary PR smoke and never publishes a release automatically.
 
 ## Toolchain and first run
 
@@ -161,6 +166,12 @@ Use a wall-time budget for a whole check and retain its exit status if output is
 redirected. Run focused checks while iterating, then the applicable final gate.
 Reuse unchanged results; force an uncached run when testing external state or
 demonstrating a regression, not on every ordinary invocation.
+
+A packaged CLI can be selected with `GOPLSD_TEST_BINARY`; native lifecycle
+requires `GOPLSD_TEST_PLATFORM_LIFECYCLE=1`. The opt-in `TestNativeSoak` reads
+`GOPLSD_SOAK_DURATION`, `GOPLSD_SOAK_SEED` and absolute `GOPLSD_SOAK_REPORT`.
+The release collector requires at least 900 seconds, every native target and
+matching artifact/commit digests. See [releases](releases.md).
 
 Tests must use owned temporary paths and child processes. Future worktree and
 protocol tests must not read a contributor's project registry, attach to a live

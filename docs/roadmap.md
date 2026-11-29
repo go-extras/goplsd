@@ -68,10 +68,12 @@ The prerequisite column defines the implementation dependency graph. Other story
 
 ## M2 — Portable v1 release
 
-M1 S16/#17 establishes saved-file freshness. Its overlay-specific criterion is
-tracked explicitly in S14/#15 and the required gate for disk refresh with two editors in
-S26/#27, as recorded by the dated scope decision in #17. Both remain pending
-M2 obligations; completing M1 does not qualify unsaved editor state.
+M1 S16/#17 establishes saved-file freshness. M2 implements its overlay-specific
+criterion in S14/#15 and the required disk-refresh gate with two editors in
+S26/#27, as recorded by the dated scope decision in #17. The
+[M2 acceptance map](m2-acceptance.md) connects each implementation to its native
+gate. Qualification requires the complete portable candidate workflow and its
+immutable evidence; completing M1 alone does not qualify unsaved editor state.
 
 | Story | Priority | Scope | Prerequisites |
 | --- | --- | --- | --- |

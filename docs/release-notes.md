@@ -1,0 +1,81 @@
+# M2 portable v1 candidate notes
+
+These notes describe the M2 implementation candidate. They do not announce a
+published or qualified v1 release. The exact qualified version, source revision,
+platforms and artifact digests belong to that candidate's `acceptance.json` and
+native workflow evidence.
+
+## User-visible changes
+
+- An editor can use the shipped LSP forwarding command. Each editor owns a
+  separate native LSP session, document versions and unsaved buffers.
+- An MCP agent can explicitly select an editor session. Ordinary agents retain
+  saved-file contexts. A disconnect or backend epoch change invalidates the old
+  attachment handle; clients must reconnect explicitly.
+- Per-user lifecycle commands install optional macOS LaunchAgents, Linux systemd
+  user units and Windows login-start integration. Foreground operation remains
+  available without an OS service manager.
+- Immutable installed versions support verified staging, update and rollback.
+  Uninstall preserves project configuration unless purge is requested.
+- Reproducible native ZIP bundles include both the manager and private backend,
+  source/patch/digest manifests, linked dependency licenses and install guidance.
+- Portable native CI and a separate sustained-use workflow reject missing
+  editor, isolation, ownership, lifecycle, migration or artifact evidence.
+
+## Requirements and compatibility
+
+The qualification matrix is Linux amd64, macOS amd64/arm64 and Windows amd64,
+with explicit deployment baselines in [releases](releases.md). Use a Go launcher
+compatible with the selected project's toolchain and the packaged pinned backend.
+The service captures its launcher/environment deliberately; a login service does
+not inherit an interactive terminal's configuration automatically.
+
+The supported wire contract is LSP 3.17 and MCP `2025-11-25`. MCP uses stdio to the
+broker and authenticated native attached sessions internally. Backend TCP
+loopback alone is not an authorization boundary. Broker/LSP IPC uses verified
+private local endpoints and platform owner checks. The installed backend is a
+qualified private variant of upstream gopls v0.24.0; its exact revision, patch
+identity, upstream links, security/freshness purpose and removal criteria are
+recorded in the [patch ledger](backend-patch.md) and each binary sidecar.
+
+Bundles have no publisher signature, notarization or artifact attestation. The
+checksum and reproducibility policy is described in [releases](releases.md).
+Installation never silently falls back to an incompatible stock gopls.
+
+## Behavior limits
+
+Saved-file freshness is a bounded observation contract, not an atomic snapshot
+against arbitrary concurrent writers. Explicit editor attachments report the
+selected editor state and preserve independent overlay ownership. The broker
+does not merge editors' buffers, commit unsaved text to disk, or reconstruct
+abandoned overlays after a crash. Reconnect requires supported client
+reinitialization and replay.
+
+Go native tools retain their documented schemas and semantics when admitted.
+Policy refuses unsupported effectful operations explicitly; the exposed native
+`go_vulncheck` tool is not enabled for execution until its subprocess effects
+satisfy managed write/resource policy. Read-only results may refer to dependency
+sources outside the checkout; writes remain subject to explicit scope and
+version/provenance checks.
+
+Editor command families are audited against the pinned source. Managed editor
+sessions refuse native debug/web servers, test/generator execution and direct
+module mutation. `change_signature` and the `unusedparams` fix are also refused
+because they invoke import processing outside the managed Go runner. Admitted
+edit commands return guarded proposals to the originating editor. The detailed
+configuration and command restrictions are listed in [editors](editors.md).
+
+Windows integration uses the already qualified AF_UNIX/owner-DACL/token design,
+not an unauthenticated TCP fallback. Filesystems or OS environments that cannot
+meet owner or checkout-incarnation requirements fail explicitly. Optional user
+service managers require the corresponding user/login session; foreground mode
+is available where such managers are absent. Automatic machine-wide services,
+login lingering, package-manager submissions and store distribution are outside
+this candidate.
+
+The earlier registry format is covered through controlled migration/refusal
+fixtures. No historical published package is invented as an upgrade baseline.
+Installation, update, recovery and cleanup commands are in
+[installation](install.md); runtime context, freshness and edit behavior are in
+[the runtime guide](runtime.md). Measured memory/performance improvements and
+cross-project research remain [M3](roadmap.md#m3--measured-scale-and-extensions).

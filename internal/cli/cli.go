@@ -35,10 +35,14 @@ const usage = `Usage: goplsd <command> [flags]
 
 Commands:
   serve       Run the private per-user foreground service
+  daemon      Install and manage the optional per-user login service
+  shutdown    Drain and stop the foreground service
   project     add, list, get, update, remove, refresh registrations
   context     list, close, refresh analysis contexts
   backend     restart or upgrade a qualified backend
   mcp         Attach a standard MCP stdio client
+  lsp         Forward one independent editor LSP session over stdio
+  editor      list live sessions for explicit agent attachment
   status      Inspect registry, contexts, limits and metrics
   doctor      Resolve and diagnose a workspace without activating it
   support     Export a redacted JSON support bundle
@@ -46,9 +50,10 @@ Commands:
   version     Show application and build identity
 
 Common flags: --runtime-dir PATH --json
-MCP flags: --root PATH | --context ID; --profile NAME; --multi
+MCP flags: --root PATH | --context ID | --editor-session HANDLE; --profile NAME; --multi
+LSP flags: --root PATH | --context ID; --profile NAME; --client-name NAME
 serve requires --backend PATH --backend-manifest PATH; accepts --go PATH
-and --config-dir PATH. Service installation and editor LSP forwarding are M2.
+and --config-dir PATH. daemon --help describes optional login services.
 Documentation: https://github.com/go-extras/goplsd/tree/master/docs
 `
 
@@ -58,6 +63,7 @@ func Run(args []string, stdout, stderr io.Writer, build version.Info) int {
 }
 
 type options struct {
+	editorSession, clientName                                                                                   string
 	runtimeDir, configDir, goPath, backend, manifest, root, contextID, profile, configFile, name, discovery, id string
 	json, multi, includePaths                                                                                   bool
 	revision                                                                                                    uint64
@@ -79,12 +85,12 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		return write(stdout, stderr, usage)
 	}
-	if command == "lsp" {
-		return fail(stderr, errors.New("command lsp is not implemented; editor forwarding is M2"), exitUsage)
+	if command == "daemon" {
+		return runDaemon(ctx, args[1:], stdout, stderr)
 	}
 	operation := command
 	remaining := args[1:]
-	if command == "project" || command == "context" || command == "backend" {
+	if command == "project" || command == "context" || command == "backend" || command == "editor" {
 		if len(remaining) == 0 {
 			return fail(stderr, fmt.Errorf("%s requires a subcommand", command), exitUsage)
 		}
@@ -102,7 +108,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	if err != nil {
 		return fail(stderr, err, exitFailure)
 	}
-	selection := bridge.Selection{ContextID: opt.contextID, Root: opt.root, Profile: opt.profile, CWD: cwd, Multi: opt.multi}
+	selection := bridge.Selection{ContextID: opt.contextID, Root: opt.root, Profile: opt.profile, CWD: cwd, Multi: opt.multi, EditorSession: opt.editorSession}
 	if opt.root != "" {
 		selection.Root, err = filepath.Abs(opt.root)
 		if err != nil {
@@ -128,7 +134,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		return exitOK
 	}
-	request := service.Request{Version: service.ProtocolVersion, Operation: operation, Selection: selection, ID: opt.id, Revision: opt.revision, Offset: opt.offset, Limit: opt.limit, IncludePaths: opt.includePaths, Executable: opt.backend, Manifest: opt.manifest}
+	request := service.Request{Version: service.ProtocolVersion, Operation: operation, Selection: selection, ID: opt.id, Revision: opt.revision, Offset: opt.offset, Limit: opt.limit, IncludePaths: opt.includePaths, Executable: opt.backend, Manifest: opt.manifest, ClientName: opt.clientName}
 	if operation == "project.add" || operation == "project.update" {
 		config, err := readConfig(opt)
 		if err != nil {
@@ -136,7 +142,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		request.Config = &config
 	}
-	if operation == "mcp" {
+	if operation == "mcp" || operation == "lsp" {
 		if err := attach(ctx, opt.runtimeDir, request, stdin, stdout); err != nil {
 			return fail(stderr, err, exitFailure)
 		}
@@ -182,7 +188,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 
 func known(operation string) bool {
 	switch operation {
-	case "serve", "mcp", "status", "doctor", "support", "project.add", "project.list", "project.get", "project.update", "project.remove", "project.refresh", "context.list", "context.close", "context.refresh", "backend.restart", "backend.upgrade":
+	case "serve", "shutdown", "mcp", "lsp", "editor.list", "status", "doctor", "support", "project.add", "project.list", "project.get", "project.update", "project.remove", "project.refresh", "context.list", "context.close", "context.refresh", "backend.restart", "backend.upgrade":
 		return true
 	default:
 		return false
@@ -208,6 +214,8 @@ func parse(operation string, args []string) (options, error) {
 	fs.StringVar(&opt.manifest, "backend-manifest", "", "matching private backend manifest")
 	fs.StringVar(&opt.root, "root", "", "explicit workspace root")
 	fs.StringVar(&opt.contextID, "context", "", "explicit context identity")
+	fs.StringVar(&opt.editorSession, "editor-session", "", "explicit live editor attachment handle")
+	fs.StringVar(&opt.clientName, "client-name", "", "editor display name")
 	fs.StringVar(&opt.profile, "profile", "", "registered profile")
 	fs.StringVar(&opt.configFile, "config", "", "project configuration JSON file")
 	fs.StringVar(&opt.name, "name", "", "project display name")
@@ -236,6 +244,15 @@ func parse(operation string, args []string) (options, error) {
 	}
 	if opt.contextID != "" && (opt.root != "" || opt.profile != "") {
 		return opt, errors.New("--context cannot be combined with --root or --profile")
+	}
+	if opt.editorSession != "" && (operation != "mcp" || opt.contextID != "" || opt.root != "" || opt.profile != "" || opt.multi) {
+		return opt, errors.New("--editor-session is exclusive to single-session MCP and cannot be combined with --root, --context, --profile or --multi")
+	}
+	if operation == "lsp" && (opt.multi || (opt.root == "" && opt.contextID == "")) {
+		return opt, errors.New("lsp requires one explicit --root or --context")
+	}
+	if opt.clientName != "" && (operation != "lsp" || len(opt.clientName) > 128 || strings.ContainsAny(opt.clientName, "\r\n\x00")) {
+		return opt, errors.New("--client-name requires lsp and a single-line name of at most 128 bytes")
 	}
 	for _, value := range []*string{&opt.runtimeDir, &opt.configDir, &opt.backend, &opt.manifest, &opt.root} {
 		if *value != "" {

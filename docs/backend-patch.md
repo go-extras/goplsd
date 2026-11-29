@@ -13,8 +13,8 @@ comparison path.
 | Upstream module | `golang.org/x/tools/gopls@v0.24.0` |
 | Upstream commit | `1f9922d1dcc5836d5c5bcb552c8fed230f885372` |
 | Upstream module sum | `h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=` |
-| Private variant | `v0.24.0-goplsd.1` |
-| Patch SHA-256 | `ae62e3337b14e123ae712dab2d74fbd41b1c3e44344f8910cb2a8f30e87ff28e` |
+| Private variant | `v0.24.0-goplsd.2` |
+| Patch SHA-256 | `7f86185e6b9c0be3acd0bc1fdbf538ed90309689985b0f6d667fd2cb8eef9a6f` |
 | Build | Go 1.27 or newer; preferred compiler from `go.mod` |
 | Authentication | `bearer-file-v1` |
 | Discovery record | `GOPLSD_PRIVATE_MCP_V1` |
@@ -111,7 +111,7 @@ and inode-aware socket cleanup prevent stale files from becoming authority.
 Maintenance owner for all entries is the `go-extras/goplsd` maintainers, tracked by
 [S25](https://github.com/go-extras/goplsd/issues/26). The patch is intentionally
 limited to transport/lifetime ownership and the freshness boundary required by a
-new disk-only session.
+saved-file or independently retained editor session.
 
 | Entry | Problem and scope | Reproducer / regression | Removal condition |
 | --- | --- | --- | --- |
@@ -120,7 +120,10 @@ new disk-only session.
 | P3: filesystem epoch | The shared inode/mtime cache can return pre-edit content to a newly created keeper when an edit preserves timestamps | `TestGoplsdCacheSameTimestamp` fails on stock with the exact stale-content cause and passes on the patch; `TestGoplsdCacheInflightReadDoesNotRepopulate` blocks an old read across reset | A qualified upstream freshness mechanism passes both regressions without this patch |
 | P4: workspace checksum guard | Go workspace mode can create or update `go.work.sum` even with `-mod=readonly` | `TestGoplsdWorkspaceChecksumReadOnly` proves stock creates the file and the patched snapshot refuses the write; `TestWorkspaceChecksumGuard` covers the direct supervisor query and preservation of existing checksum bytes | Qualified Go/gopls provide a read-only workspace loading mode that passes the same mutation regression |
 
-P3 clears the memoized filesystem on **private** `cache.NewSession`. Each read
+P3 clears the memoized filesystem on **private** `cache.NewSession` and before
+processing on-disk changes in an existing private session. The live-editor
+regression `TestGoplsdLiveEditorDiskRefresh` covers timestamp-preserving writes
+without discarding the editor session. Each read
 captures the cache epoch before I/O and only updates the cache if that epoch is
 unchanged. Existing immutable snapshot handles remain owned by their original
 sessions. A pre-reset in-flight read cannot repopulate the new epoch. Stock mode

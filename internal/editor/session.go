@@ -1,0 +1,745 @@
+package editor
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/editguard"
+	"github.com/go-extras/goplsd/internal/lspwire"
+	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/supervisor"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+type envelope struct {
+	key     string
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   json.RawMessage `json:"error,omitempty"`
+}
+
+type queuedFrame struct {
+	raw     []byte
+	message envelope
+	arrived time.Time
+}
+type requestState struct {
+	id        json.RawMessage
+	method    string
+	editKind  string
+	documents map[string]editguard.Document
+	inventory watch.Snapshot
+}
+type callbackState struct {
+	method string
+	id     json.RawMessage
+}
+
+type session struct {
+	registry       *Registry
+	spec           manager.Spec
+	info           Info
+	ctx            context.Context
+	cancel         context.CancelFunc
+	down           net.Conn
+	reader         *bufio.Reader
+	upstream       *supervisor.EditorSession
+	done           chan struct{}
+	ready          chan struct{}
+	readyOnce      sync.Once
+	workers        sync.WaitGroup
+	errors         chan error
+	queue          chan queuedFrame
+	op             chan struct{}
+	upWrite        chan struct{}
+	downWrite      chan struct{}
+	mu             sync.Mutex
+	initID         string
+	initResult     json.RawMessage
+	shutdown       bool
+	pending        map[string]requestState
+	queuedIDs      map[string]bool
+	callbacks      map[string]callbackState
+	internal       map[string]chan envelope
+	next           uint64
+	queuedBytes    int64
+	documents      map[string]editguard.Document
+	inventory      watch.Snapshot
+	watchOptions   watch.Options
+	bindings       map[*Binding]struct{}
+	pendingCalls   int
+	callBytes      int64
+	deliveryEpoch  context.Context
+	deliveryCancel context.CancelFunc
+}
+
+func newSession(r *Registry, spec manager.Spec, handle, name string, conn net.Conn, ctx context.Context, cancel context.CancelFunc) *session {
+	epoch, stop := context.WithCancel(ctx)
+	return &session{registry: r, spec: spec, info: Info{Handle: handle, ContextID: spec.ContextID, ProjectID: spec.ProjectID, ShardKey: spec.ShardKey, Root: spec.Root, Client: name, ProfileKey: spec.ProfileKey, State: "initializing"}, ctx: ctx, cancel: cancel, down: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader), done: make(chan struct{}), ready: make(chan struct{}), errors: make(chan error, 4), queue: make(chan queuedFrame, r.limits.MaxPending), op: make(chan struct{}, 1), upWrite: make(chan struct{}, 1), downWrite: make(chan struct{}, 1), pending: make(map[string]requestState), queuedIDs: make(map[string]bool), callbacks: make(map[string]callbackState), internal: make(map[string]chan envelope), documents: make(map[string]editguard.Document), bindings: make(map[*Binding]struct{}), deliveryEpoch: epoch, deliveryCancel: stop}
+}
+func (s *session) identity() contract.Identity {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.info.Identity
+}
+func (s *session) failure(code contract.Code, err error) error { return fail(code, s.identity(), err) }
+func (s *session) closeTransports() error {
+	s.mu.Lock()
+	up := s.upstream
+	s.mu.Unlock()
+	err := s.down.Close()
+	if errors.Is(err, net.ErrClosed) {
+		err = nil
+	}
+	if up != nil {
+		err = errors.Join(err, up.Close())
+	}
+	return err
+}
+func (s *session) sendError(err error) {
+	select {
+	case s.errors <- err:
+	default:
+	}
+	s.cancel()
+}
+func parse(raw []byte) (envelope, error) {
+	var message envelope
+	if err := json.Unmarshal(raw, &message); err != nil {
+		return envelope{}, err
+	}
+	if message.JSONRPC != "2.0" || len(message.ID) > 256 || (message.Method == "" && (len(message.ID) == 0 || (len(message.Result) == 0) == (len(message.Error) == 0))) {
+		return envelope{}, errors.New("invalid LSP envelope")
+	}
+	if len(message.ID) > 0 {
+		key, err := idKey(message.ID)
+		if err != nil {
+			return envelope{}, err
+		}
+		message.key = key
+	}
+	return message, nil
+}
+
+func validClientKind(message envelope) bool {
+	switch message.Method {
+	case "initialize", "shutdown":
+		return len(message.ID) != 0
+	case "initialized", "exit", "$/cancelRequest", "$/setTrace", "$/progress", "window/workDoneProgress/cancel", "textDocument/willSave":
+		return len(message.ID) == 0
+	default:
+		return len(message.ID) == 0 || !strings.HasPrefix(message.Method, "textDocument/did") && !strings.HasPrefix(message.Method, "workspace/did")
+	}
+}
+
+// JSON-RPC IDs have typed value identity, independent of their JSON escaping.
+// The pinned native implementation accepts signed integral numeric IDs.
+func idKey(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "", errors.New("missing JSON-RPC ID")
+	}
+	if raw[0] == '"' {
+		var id string
+		if err := json.Unmarshal(raw, &id); err != nil {
+			return "", err
+		}
+		return "s:" + id, nil
+	}
+	number, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil {
+		return "", errors.New("native LSP requires an integer or string request ID")
+	}
+	return "n:" + strconv.FormatInt(number, 10), nil
+}
+
+func (s *session) start(ctx context.Context) error {
+	roots := append([]string(nil), s.spec.ReadRoots...)
+	if len(roots) == 0 {
+		roots = []string{s.spec.Root}
+	}
+	options, err := watch.Pin(watch.Options{Roots: roots, IdentityRoots: []string{s.spec.Root}, Files: s.spec.ConfigurationFiles, ExcludedRoots: s.spec.ExcludedRoots, Filters: s.spec.Filters, FilterRoot: s.spec.Root, MaxFiles: s.registry.limits.MaxFiles, MaxBytes: s.registry.limits.MaxInventoryBytes, MaxRegistrations: s.registry.limits.MaxRegistrations})
+	if err != nil {
+		return err
+	}
+	s.watchOptions = options
+	inventory, err := watch.Scan(ctx, options)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.inventory = inventory
+	s.info.DiskSequence = 1
+	s.mu.Unlock()
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := s.down.SetReadDeadline(deadline); err != nil {
+			return err
+		}
+	}
+	raw, err := lspwire.Read(s.reader)
+	if err != nil {
+		return err
+	}
+	message, err := parse(raw)
+	if err != nil {
+		return err
+	}
+	if message.Method != "initialize" || len(message.ID) == 0 {
+		return s.failure(contract.CodeInvalidConfiguration, errors.New("first LSP request must initialize"))
+	}
+	if err = s.prepareInitialize(&message); err != nil {
+		return err
+	}
+	s.initID = message.key
+	identity := s.identity()
+	upstream, err := s.registry.pool.OpenEditor(ctx, supervisor.SessionSpec{Identity: identity, ShardKey: s.spec.ShardKey, Root: s.spec.Root, Roots: []string{s.spec.Root}, ReadRoots: s.spec.ReadRoots, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment, LaunchEnvironment: s.spec.LaunchEnvironment, GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.upstream = upstream
+	s.info.Identity = upstream.Identity()
+	s.info.NativeSession = upstream.Handle().SessionID
+	s.pending[s.initID] = requestState{id: append(json.RawMessage(nil), message.ID...), method: "initialize"}
+	s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, upstream.Close())
+	}
+	raw, err = json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	return s.writeUp(ctx, raw)
+}
+func (s *session) run(ctx, startup context.Context, initialized func()) error {
+	s.workers.Go(func() { s.sendError(s.readUp()) })
+	s.workers.Go(func() { s.sendError(s.readDown()) })
+	s.workers.Go(func() { s.sendError(s.dispatch()) })
+	select {
+	case <-s.ready:
+		initialized()
+	case err := <-s.errors:
+		return normalize(err)
+	case <-startup.Done():
+		return startup.Err()
+	case <-ctx.Done():
+		select {
+		case err := <-s.errors:
+			return normalize(err)
+		default:
+			return normalize(ctx.Err())
+		}
+	}
+	if err := s.down.SetReadDeadline(time.Time{}); err != nil {
+		return err
+	}
+	s.workers.Go(func() {
+		ticker := time.NewTicker(s.registry.limits.PollInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				call, cancel := context.WithTimeout(ctx, s.registry.limits.RequestTimeout)
+				err := s.lock(call)
+				if err == nil {
+					err = s.refresh(call)
+					s.unlock()
+				}
+				cancel()
+				if err != nil {
+					s.sendError(err)
+					return
+				}
+			}
+		}
+	})
+	select {
+	case err := <-s.errors:
+		return normalize(err)
+	case <-ctx.Done():
+		select {
+		case err := <-s.errors:
+			return normalize(err)
+		default:
+			return normalize(ctx.Err())
+		}
+	}
+}
+func normalize(err error) error {
+	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+func (s *session) lock(ctx context.Context) error {
+	select {
+	case s.op <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.ctx.Done():
+		return s.failure(contract.CodeStaleGeneration, nil)
+	}
+}
+func (s *session) unlock() { <-s.op }
+func (s *session) write(ctx context.Context, conn net.Conn, gate chan struct{}, raw []byte) error {
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.ctx.Done():
+		return s.failure(contract.CodeStaleGeneration, nil)
+	}
+	return lspwire.Write(ctx, conn, raw)
+}
+func (s *session) writeUp(ctx context.Context, raw []byte) error {
+	return s.write(ctx, s.upstream.Conn, s.upWrite, raw)
+}
+func (s *session) writeDown(ctx context.Context, raw []byte) error {
+	return s.write(ctx, s.down, s.downWrite, raw)
+}
+func (s *session) notify(ctx context.Context, method string, params any) error {
+	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+	if err != nil {
+		return err
+	}
+	return s.writeUp(ctx, raw)
+}
+func (s *session) call(ctx context.Context, method string, params any) (envelope, error) {
+	s.mu.Lock()
+	s.next++
+	id := s.info.Handle + ":" + strconv.FormatUint(s.next, 10)
+	response := make(chan envelope, 1)
+	s.internal["s:"+id] = response
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); delete(s.internal, "s:"+id); s.mu.Unlock() }()
+	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	if err != nil {
+		return envelope{}, err
+	}
+	if err = s.writeUp(ctx, raw); err != nil {
+		return envelope{}, err
+	}
+	select {
+	case reply := <-response:
+		if len(reply.Error) != 0 {
+			return reply, s.failure(contract.CodeBackendFailure, errors.New("native synchronization failed"))
+		}
+		return reply, nil
+	case <-ctx.Done():
+		return envelope{}, ctx.Err()
+	case <-s.ctx.Done():
+		return envelope{}, s.failure(contract.CodeStaleGeneration, nil)
+	}
+}
+func (s *session) fence(ctx context.Context) error {
+	result, err := s.call(ctx, "gopls/sessions", nil)
+	if err != nil {
+		return err
+	}
+	var state struct {
+		Current string `json:"currentClientID"`
+	}
+	if json.Unmarshal(result.Result, &state) != nil || state.Current != s.upstream.Handle().SessionID {
+		return s.failure(contract.CodeStaleGeneration, nil)
+	}
+	return nil
+}
+func (s *session) readDown() error {
+	for {
+		raw, err := lspwire.Read(s.reader)
+		if err != nil {
+			return err
+		}
+		message, err := parse(raw)
+		if err != nil {
+			return err
+		}
+		if !validClientKind(message) {
+			return s.failure(contract.CodeInvalidConfiguration, errors.New("LSP request/notification kind does not match method"))
+		}
+		if message.Method == "" {
+			s.mu.Lock()
+			callback, ok := s.callbacks[message.key]
+			delete(s.callbacks, message.key)
+			s.mu.Unlock()
+			if !ok {
+				return s.failure(contract.CodeInvalidConfiguration, errors.New("response does not belong to this editor"))
+			}
+			if callback.method == "workspace/configuration" && len(message.Error) == 0 {
+				if err := s.prepareConfiguration(&message); err != nil {
+					return err
+				}
+				raw, err = json.Marshal(message)
+				if err != nil {
+					return err
+				}
+			}
+			if !bytes.Equal(message.ID, callback.id) {
+				message.ID = callback.id
+				raw, err = json.Marshal(message)
+				if err != nil {
+					return err
+				}
+			}
+			if err := s.writeUp(s.ctx, raw); err != nil {
+				return err
+			}
+			continue
+		}
+		var id string
+		if len(message.ID) > 0 && message.ID[0] == '"' {
+			if err := json.Unmarshal(message.ID, &id); err != nil {
+				return err
+			}
+		}
+		if strings.HasPrefix(id, s.info.Handle+":") || strings.HasPrefix(message.Method, "gopls/") {
+			return s.failure(contract.CodePermissionDenied, nil)
+		}
+		if message.Method == "$/cancelRequest" {
+			var params struct {
+				ID json.RawMessage `json:"id"`
+			}
+			if err := json.Unmarshal(message.Params, &params); err != nil {
+				return err
+			}
+			key, err := idKey(params.ID)
+			if err != nil {
+				return err
+			}
+			s.mu.Lock()
+			_, queued := s.queuedIDs[key]
+			if queued {
+				s.queuedIDs[key] = true
+			}
+			_, sent := s.pending[key]
+			s.mu.Unlock()
+			if sent {
+				if err := s.writeUp(s.ctx, raw); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if len(message.ID) > 0 {
+			s.mu.Lock()
+			_, queued := s.queuedIDs[message.key]
+			_, sent := s.pending[message.key]
+			if queued || sent || len(s.queuedIDs)+len(s.pending) >= s.registry.limits.MaxPending {
+				s.mu.Unlock()
+				return s.failure(contract.CodeOverloaded, nil)
+			}
+			s.queuedIDs[message.key] = false
+			s.mu.Unlock()
+		}
+		s.mu.Lock()
+		s.queuedBytes += int64(len(raw))
+		over := s.queuedBytes > s.registry.limits.MaxQueuedBytes
+		s.mu.Unlock()
+		if over {
+			return s.failure(contract.CodeOverloaded, nil)
+		}
+		select {
+		case s.queue <- queuedFrame{raw, message, time.Now()}:
+		case <-s.ctx.Done():
+			return s.ctx.Err()
+		default:
+			return s.failure(contract.CodeOverloaded, nil)
+		}
+	}
+}
+func (s *session) dispatch() error {
+	for {
+		select {
+		case <-s.ctx.Done():
+			return s.ctx.Err()
+		case queued := <-s.queue:
+			s.mu.Lock()
+			s.queuedBytes -= int64(len(queued.raw))
+			s.mu.Unlock()
+			ctx, cancel := context.WithDeadline(s.ctx, queued.arrived.Add(s.registry.limits.RequestTimeout))
+			err := s.dispatchOne(ctx, queued)
+			cancel()
+			if err != nil {
+				return err
+			}
+		}
+	}
+}
+func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
+	message := q.message
+	if !validClientKind(message) {
+		return s.failure(contract.CodeInvalidConfiguration, errors.New("LSP request/notification kind does not match method"))
+	}
+	// Responses and cancellations bypass the semantic lane so a blocked native
+	// request cannot prevent the editor from answering its callback or cancelling.
+	if message.Method == "$/cancelRequest" {
+		return s.writeUp(ctx, q.raw)
+	}
+	if message.Method == "exit" {
+		s.mu.Lock()
+		safe := s.shutdown
+		s.mu.Unlock()
+		if safe {
+			if err := s.writeUp(ctx, q.raw); err != nil {
+				return err
+			}
+		}
+		return io.EOF
+	}
+	if err := s.lock(ctx); err != nil {
+		return err
+	}
+	defer s.unlock()
+	s.mu.Lock()
+	state := s.info.State
+	initResult := append(json.RawMessage(nil), s.initResult...)
+	s.mu.Unlock()
+	if message.Method == "initialized" {
+		if state != "initializing" || len(initResult) == 0 {
+			return s.failure(contract.CodeInvalidConfiguration, nil)
+		}
+		if err := s.writeUp(ctx, q.raw); err != nil {
+			return err
+		}
+		if err := s.fence(ctx); err != nil {
+			return err
+		}
+		if err := s.upstream.Initialized(ctx, initResult); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.info.State = "ready"
+		s.mu.Unlock()
+		s.readyOnce.Do(func() { close(s.ready) })
+		return nil
+	}
+	if state != "ready" {
+		return s.failure(contract.CodeNotReady, nil)
+	}
+	if !commandAllowed(message) {
+		return s.refuseCommand(ctx, message)
+	}
+	if message.Method == "initialize" || message.Method == "workspace/didChangeWorkspaceFolders" {
+		return s.failure(contract.CodeConflict, nil)
+	}
+	if message.Method == "workspace/didChangeConfiguration" {
+		if err := s.prepareSettingsNotification(&message); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(message)
+		if err != nil {
+			return err
+		}
+		q.raw = raw
+	}
+	mutation := strings.HasPrefix(message.Method, "textDocument/did")
+	var next map[string]editguard.Document
+	if mutation {
+		var err error
+		next, err = s.updatedDocuments(message)
+		if err != nil {
+			return err
+		}
+	}
+	if len(message.ID) > 0 {
+		request := requestState{method: message.Method, editKind: resultEditKind(message)}
+		if request.editKind != "" {
+			s.mu.Lock()
+			request.documents = cloneDocuments(s.documents)
+			request.inventory = s.inventory
+			s.mu.Unlock()
+		}
+		if err := s.forwardRequest(ctx, q.raw, message.ID, request); err != nil {
+			return err
+		}
+	} else if err := s.writeUp(ctx, q.raw); err != nil {
+		return err
+	}
+	if len(message.ID) == 0 {
+		if err := s.fence(ctx); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		if mutation {
+			s.documents = next
+			s.info.DocumentSequence++
+			s.replaceDeliveryLocked()
+		}
+		s.mu.Unlock()
+	}
+	return nil
+}
+
+// forwardRequest orders admission and a later cancellation with the actual
+// frame write. A queued cancellation produces one terminal response without
+// forwarding a request that the native server has never observed.
+func (s *session) forwardRequest(ctx context.Context, raw []byte, id json.RawMessage, request requestState) error {
+	select {
+	case s.upWrite <- struct{}{}:
+		defer func() { <-s.upWrite }()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	}
+	key, err := idKey(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	cancelled := s.queuedIDs[key]
+	delete(s.queuedIDs, key)
+	if !cancelled {
+		request.id = append(json.RawMessage(nil), id...)
+		s.pending[key] = request
+	}
+	s.mu.Unlock()
+	if cancelled {
+		response, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32800, "message": "request cancelled before native dispatch"}})
+		if err != nil {
+			return err
+		}
+		return s.writeDown(ctx, response)
+	}
+	return lspwire.Write(ctx, s.upstream.Conn, raw)
+}
+
+func (s *session) readUp() error {
+	for _, raw := range s.upstream.Initial {
+		if err := s.writeDown(s.ctx, raw); err != nil {
+			return err
+		}
+	}
+	for {
+		raw, err := lspwire.Read(s.upstream.Reader)
+		if err != nil {
+			return err
+		}
+		message, err := parse(raw)
+		if err != nil {
+			return err
+		}
+		if message.Method == "" {
+			s.mu.Lock()
+			internal := s.internal[message.key]
+			request, found := s.pending[message.key]
+			if internal == nil {
+				delete(s.pending, message.key)
+			}
+			s.mu.Unlock()
+			if internal != nil {
+				select {
+				case internal <- message:
+				default:
+					return s.failure(contract.CodeBackendFailure, errors.New("duplicate native response"))
+				}
+				continue
+			}
+			var id string
+			if len(message.ID) > 0 && message.ID[0] == '"' {
+				if err := json.Unmarshal(message.ID, &id); err != nil {
+					return err
+				}
+			}
+			if strings.HasPrefix(id, s.info.Handle+":") {
+				continue
+			} // Late internal deadline reply.
+			if !found {
+				return s.failure(contract.CodeBackendFailure, errors.New("foreign native response"))
+			}
+			if !bytes.Equal(message.ID, request.id) {
+				message.ID = request.id
+				raw, err = json.Marshal(message)
+				if err != nil {
+					return err
+				}
+			}
+			if request.method == "initialize" {
+				if len(message.Error) > 0 {
+					return s.writeDown(s.ctx, raw)
+				}
+				var initialized struct {
+					Capabilities struct {
+						PositionEncoding string `json:"positionEncoding"`
+					} `json:"capabilities"`
+				}
+				if json.Unmarshal(message.Result, &initialized) != nil || initialized.Capabilities.PositionEncoding != "" && initialized.Capabilities.PositionEncoding != "utf-16" {
+					return s.failure(contract.CodeUnsupportedBackend, nil)
+				}
+				message.Result, err = filterCommands(message.Result)
+				if err != nil {
+					return err
+				}
+				raw, err = json.Marshal(message)
+				if err != nil {
+					return err
+				}
+				s.mu.Lock()
+				s.initResult = append(json.RawMessage(nil), message.Result...)
+				s.mu.Unlock()
+			}
+			if request.method == "shutdown" && len(message.Error) == 0 {
+				s.mu.Lock()
+				s.shutdown = true
+				s.mu.Unlock()
+			}
+			if request.editKind != "" && len(message.Error) == 0 && !bytes.Equal(message.Result, []byte("null")) {
+				if err := s.validateResultEdits(request, message.Result); err != nil {
+					message.Result = nil
+					message.Error = json.RawMessage(`{"code":-32603,"message":"edit proposal failed workspace/version validation"}`)
+					raw, err = json.Marshal(message)
+					if err != nil {
+						return err
+					}
+				}
+			}
+		} else if len(message.ID) > 0 {
+			s.mu.Lock()
+			_, duplicate := s.callbacks[message.key]
+			if duplicate || len(s.callbacks) >= s.registry.limits.MaxPending {
+				s.mu.Unlock()
+				return s.failure(contract.CodeOverloaded, nil)
+			}
+			s.callbacks[message.key] = callbackState{method: message.Method, id: append(json.RawMessage(nil), message.ID...)}
+			s.mu.Unlock()
+			if message.Method == "workspace/applyEdit" {
+				if err := s.validateApply(message.Params); err != nil {
+					response, marshalErr := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": message.ID, "result": map[string]any{"applied": false, "failureReason": "edit failed workspace/version validation"}})
+					if marshalErr != nil {
+						return marshalErr
+					}
+					s.mu.Lock()
+					delete(s.callbacks, message.key)
+					s.mu.Unlock()
+					if err := s.writeUp(s.ctx, response); err != nil {
+						return err
+					}
+					continue
+				}
+			}
+		}
+		if err := s.writeDown(s.ctx, raw); err != nil {
+			return err
+		}
+	}
+}
+func (s *session) replaceDeliveryLocked() {
+	s.deliveryCancel()
+	s.deliveryEpoch, s.deliveryCancel = context.WithCancel(s.ctx)
+}

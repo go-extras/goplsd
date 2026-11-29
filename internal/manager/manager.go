@@ -776,7 +776,17 @@ func (m *Manager) rotateIdleShard(ctx context.Context, shard string) error {
 		m.releaseLane(e)
 	}
 	if len(failures) == 0 {
-		if drainer, ok := m.factory.(ShardDrainer); ok {
+		if drainer, ok := m.factory.(IdleShardDrainer); ok {
+			drained, err := drainer.TryDrainIdleShard(ctx, shard)
+			if err != nil {
+				failures = append(failures, err)
+			} else if !drained {
+				m.mu.Lock()
+				m.lastDrain = "editor_pinned"
+				m.mu.Unlock()
+				return nil
+			}
+		} else if drainer, ok := m.factory.(ShardDrainer); ok {
 			if err := drainer.DrainShard(ctx, shard); err != nil {
 				failures = append(failures, err)
 			}

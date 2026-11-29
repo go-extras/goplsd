@@ -1,6 +1,6 @@
-# Headless shared service
+# Shared service and saved-file contexts
 
-The M1 service registers projects, discovers worktrees, resolves Go workspaces
+The service registers projects, discovers worktrees, resolves Go workspaces
 and build profiles, retains disk-only LSP keeper sessions, and exposes the
 qualified native gopls tools over MCP stdio. The [development guide](development.md)
 is the implementation inventory. [Compatibility](compatibility.md) and the
@@ -26,8 +26,9 @@ On Windows, use `goplsd.exe` and build with
 The matching manifest is `gopls.exe.manifest.json`. Native Windows requires
 pathname AF_UNIX support and verified owner ACLs; startup refuses unsupported
 or insecure environments. Linux and macOS use owner-only Unix permissions and
-peer credentials. Platform service installers are M2; M1 runs in the foreground
-and handles interrupt/termination signals.
+peer credentials. Optional [platform installers](install.md) run the same foreground service,
+which handles interrupt/termination signals and authenticated graceful shutdown.
+See [editor integration](editors.md) for independent LSP and unsaved-state access.
 
 The default configuration directory is `os.UserConfigDir()/goplsd`; transient
 state is `os.UserCacheDir()/goplsd/run`. Override them using `--config-dir` and
@@ -90,7 +91,8 @@ diagnostics use stderr. It does not expose backend addresses, bearer credentials
 or native session IDs. Each downstream connection gets its own upstream MCP
 connection while compatible clients share the retained keeper.
 
-Selection precedence is an explicit `--context`, an explicit `--root` and
+Explicit `--editor-session` selects one live editor and is exclusive to
+single-session attachment. Saved-file selection precedence is an explicit `--context`, an explicit `--root` and
 optional `--profile`, negotiated MCP client roots, then the launch process's
 captured cwd. A subsequent shell `cd` cannot change it. Equivalent symlink roots
 canonicalize to one choice; multiple distinct roots return `ambiguous_context`

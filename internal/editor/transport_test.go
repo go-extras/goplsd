@@ -1,0 +1,244 @@
+package editor
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/lspwire"
+	"github.com/go-extras/goplsd/internal/supervisor"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+type proxyFixture struct {
+	session                     *session
+	editor, backend             net.Conn
+	editorReader, backendReader *bufio.Reader
+	failures                    chan error
+}
+
+func proxy(t *testing.T) *proxyFixture {
+	t.Helper()
+	c := qt.New(t)
+	s := fixture(t)
+	down, client := net.Pipe()
+	up, native := net.Pipe()
+	c.Assert(s.down.Close(), qt.IsNil)
+	s.down = down
+	s.reader = bufio.NewReaderSize(down, lspwire.MaxHeader)
+	s.upstream = &supervisor.EditorSession{Conn: up, Reader: bufio.NewReaderSize(up, lspwire.MaxHeader)}
+	f := &proxyFixture{session: s, editor: client, backend: native, editorReader: bufio.NewReaderSize(client, lspwire.MaxHeader), backendReader: bufio.NewReaderSize(native, lspwire.MaxHeader), failures: make(chan error, 3)}
+	var workers sync.WaitGroup
+	for _, run := range []func() error{s.readDown, s.readUp, s.dispatch} {
+		workers.Go(func() { f.failures <- run() })
+	}
+	t.Cleanup(func() {
+		s.cancel()
+		c.Check(down.Close(), qt.IsNil)
+		c.Check(client.Close(), qt.IsNil)
+		c.Check(up.Close(), qt.IsNil)
+		c.Check(native.Close(), qt.IsNil)
+		workers.Wait()
+	})
+	return f
+}
+func send(t *testing.T, conn net.Conn, value any) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	qt.New(t).Assert(lspwire.Write(ctx, conn, encoded(t, value)), qt.IsNil)
+}
+func receive(t *testing.T, conn net.Conn, reader *bufio.Reader) envelope {
+	t.Helper()
+	c := qt.New(t)
+	c.Assert(conn.SetReadDeadline(time.Now().Add(2*time.Second)), qt.IsNil)
+	raw, err := lspwire.Read(reader)
+	c.Assert(err, qt.IsNil)
+	message, err := parse(raw)
+	c.Assert(err, qt.IsNil)
+	return message
+}
+func TestTwoEditorsPreserveIndependentRequestAndCallbackIDs(t *testing.T) {
+	c := qt.New(t)
+	a, b := proxy(t), proxy(t)
+	for _, test := range []struct {
+		proxy *proxyFixture
+		value string
+	}{{a, "alpha"}, {b, "beta"}} {
+		f := test.proxy
+		send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "same-id", "method": "workspace/symbol", "params": map[string]any{"query": test.value}})
+		request := receive(t, f.backend, f.backendReader)
+		c.Assert(string(request.ID), qt.Equals, `"same-id"`)
+		c.Assert(string(request.Params), qt.Contains, test.value)
+		send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": 17, "method": "window/showMessageRequest", "params": map[string]any{"message": test.value}})
+		callback := receive(t, f.editor, f.editorReader)
+		c.Assert(string(callback.ID), qt.Equals, "17")
+		c.Assert(string(callback.Params), qt.Contains, test.value)
+		send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": 17, "result": map[string]any{"title": "selected by " + test.value}})
+		response := receive(t, f.backend, f.backendReader)
+		c.Assert(string(response.Result), qt.Contains, test.value)
+		send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": "same-id", "result": test.value})
+		response = receive(t, f.editor, f.editorReader)
+		c.Assert(string(response.Result), qt.Equals, `"`+test.value+`"`)
+	}
+}
+func TestEditorAnswersCallbacksWhileOverlayFenceIsBlocked(t *testing.T) {
+	c := qt.New(t)
+	f := proxy(t)
+	uri := watch.PathURI(filepath.Join(f.session.spec.Root, "source.go"))
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": map[string]any{"textDocument": map[string]any{"uri": uri, "version": 4, "text": "package unsaved\n"}}})
+	opened := receive(t, f.backend, f.backendReader)
+	c.Assert(opened.Method, qt.Equals, "textDocument/didOpen")
+	fence := receive(t, f.backend, f.backendReader)
+	c.Assert(fence.Method, qt.Equals, "gopls/sessions")
+	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": "config", "method": "workspace/configuration", "params": map[string]any{"items": []any{map[string]any{"section": "gopls"}}}})
+	callback := receive(t, f.editor, f.editorReader)
+	c.Assert(string(callback.ID), qt.Equals, `"config"`)
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "config", "result": []any{map[string]any{"staticcheck": true}}})
+	reply := receive(t, f.backend, f.backendReader)
+	c.Assert(string(reply.Result), qt.Contains, "staticcheck")
+	c.Assert(string(reply.Result), qt.Contains, "GOOS")
+	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": fence.ID, "result": map[string]any{"currentClientID": ""}})
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "workspace/symbol", "params": map[string]any{"query": "unsaved"}})
+	query := receive(t, f.backend, f.backendReader)
+	c.Assert(query.Method, qt.Equals, "workspace/symbol")
+	metadata := f.session.metadata("agent")
+	c.Assert(metadata.Documents[uri], qt.Equals, int32(4))
+	c.Assert(metadata.DocumentSequence, qt.Equals, uint64(1))
+}
+func TestQueuedCancellationNeverForwardsCancelledRequest(t *testing.T) {
+	c := qt.New(t)
+	f := proxy(t)
+	c.Assert(f.session.lock(t.Context()), qt.IsNil)
+	var unlock sync.Once
+	release := func() { unlock.Do(f.session.unlock) }
+	defer release()
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": 8, "method": "workspace/symbol", "params": map[string]any{"query": "never"}})
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "method": "$/cancelRequest", "params": map[string]any{"id": 8}})
+	// A server callback and its response travel through the same downstream reader
+	// after cancellation, giving a deterministic processing fence without sleeps.
+	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": "callback", "method": "window/showMessageRequest", "params": map[string]any{"message": "fence"}})
+	receive(t, f.editor, f.editorReader)
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "callback", "result": nil})
+	reply := receive(t, f.backend, f.backendReader)
+	c.Assert(string(reply.ID), qt.Equals, `"callback"`)
+	release()
+	response := receive(t, f.editor, f.editorReader)
+	c.Assert(string(response.ID), qt.Equals, "8")
+	c.Assert(string(response.Error), qt.Contains, "-32800")
+	f.session.mu.Lock()
+	count := len(f.session.pending)
+	f.session.mu.Unlock()
+	c.Assert(count, qt.Equals, 0)
+}
+func TestForeignNativeReplyCannotReachEditor(t *testing.T) {
+	c := qt.New(t)
+	f := proxy(t)
+	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": "other-editor", "result": "secret"})
+	select {
+	case err := <-f.failures:
+		c.Assert(err, qt.IsNotNil)
+		c.Assert(err, qt.Not(qt.ErrorIs), io.EOF)
+	case <-time.After(time.Second):
+		t.Fatal("foreign reply was accepted")
+	}
+}
+func TestCancelledLSPRequestPreservesOriginalID(t *testing.T) {
+	c := qt.New(t)
+	f := proxy(t)
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "native-id", "method": "workspace/symbol", "params": map[string]any{"query": "slow"}})
+	receive(t, f.backend, f.backendReader)
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "method": "$/cancelRequest", "params": map[string]any{"id": "native-id"}})
+	cancel := receive(t, f.backend, f.backendReader)
+	c.Assert(cancel.Method, qt.Equals, "$/cancelRequest")
+	var params struct {
+		ID json.RawMessage `json:"id"`
+	}
+	c.Assert(json.Unmarshal(cancel.Params, &params), qt.IsNil)
+	c.Assert(string(params.ID), qt.Equals, `"native-id"`)
+	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": "native-id", "error": map[string]any{"code": -32800, "message": "cancelled"}})
+	response := receive(t, f.editor, f.editorReader)
+	c.Assert(string(response.ID), qt.Equals, `"native-id"`)
+	c.Assert(string(response.Error), qt.Contains, "-32800")
+}
+
+func TestEscapedStringIDsKeepTypedIdentityAndOriginalRepresentation(t *testing.T) {
+	c := qt.New(t)
+	f := proxy(t)
+	original := json.RawMessage(`"request\u0031\u000a"`)
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": original, "method": "workspace/symbol", "params": map[string]any{"query": "value"}})
+	request := receive(t, f.backend, f.backendReader)
+	c.Assert(string(request.ID), qt.Equals, string(original))
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "method": "$/cancelRequest", "params": map[string]any{"id": "request1\n"}})
+	cancellation := receive(t, f.backend, f.backendReader)
+	c.Assert(cancellation.Method, qt.Equals, "$/cancelRequest")
+	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": "request1\n", "result": []any{}})
+	response := receive(t, f.editor, f.editorReader)
+	c.Assert(string(response.ID), qt.Equals, string(original))
+	callbackID := json.RawMessage(`"server\u0031"`)
+	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": callbackID, "method": "window/showMessageRequest", "params": map[string]any{"message": "choose"}})
+	callback := receive(t, f.editor, f.editorReader)
+	c.Assert(string(callback.ID), qt.Equals, string(callbackID))
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "server1", "result": nil})
+	response = receive(t, f.backend, f.backendReader)
+	c.Assert(string(response.ID), qt.Equals, string(callbackID))
+	for _, id := range []any{1, "1"} {
+		send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": id, "method": "workspace/symbol", "params": map[string]any{}})
+		receive(t, f.backend, f.backendReader)
+	}
+	for _, id := range []any{"1", 1} {
+		send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": id, "result": id})
+		reply := receive(t, f.editor, f.editorReader)
+		c.Assert(string(reply.ID), qt.Equals, string(encoded(t, id)))
+	}
+}
+
+func TestEffectfulCommandsRefusedBeforeNativeDispatch(t *testing.T) {
+	for _, test := range []struct {
+		name, method string
+		params       any
+	}{
+		{"debug", "workspace/executeCommand", map[string]any{"command": "gopls.start_debugging", "arguments": []any{map[string]any{"Addr": "0.0.0.0:0"}}}},
+		{"generate", "workspace/executeCommand", map[string]any{"command": "gopls.generate"}},
+		{"test execution", "workspace/executeCommand", map[string]any{"command": "gopls.run_tests"}},
+		{"nested dispatch", "workspace/executeCommand", map[string]any{"command": "gopls.lsp"}},
+		{"unsupported ordered resource edits", "workspace/executeCommand", map[string]any{"command": "gopls.extract_to_new_file"}},
+		{"code action dispatch", "codeAction/resolve", map[string]any{"title": "forged action", "data": map[string]any{"command": "gopls.start_debugging"}}},
+		{"interactive dispatch", "command/resolve", map[string]any{"command": "gopls.generate"}},
+		{"unsafe fix subtype", "workspace/executeCommand", map[string]any{"command": "gopls.apply_fix", "arguments": []any{map[string]any{"Fix": "unusedparams"}}}},
+		{"unsafe resolved fix subtype", "codeAction/resolve", map[string]any{"title": "forged fix", "data": map[string]any{"command": "gopls.apply_fix", "arguments": []any{map[string]any{"Fix": "unusedparams"}}}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := proxy(t)
+			send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "blocked", "method": test.method, "params": test.params})
+			result := receive(t, f.editor, f.editorReader)
+			c.Assert(string(result.Error), qt.Contains, "permission_denied")
+			// A subsequent permitted request is the first frame seen by native gopls.
+			send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "allowed", "method": "workspace/executeCommand", "params": map[string]any{"command": "gopls.views"}})
+			first := receive(t, f.backend, f.backendReader)
+			c.Assert(string(first.ID), qt.Equals, `"allowed"`)
+		})
+	}
+}
+
+func TestParameterlessShutdownAndExitKeepNativeLifecycle(t *testing.T) {
+	c := qt.New(t)
+	f := proxy(t)
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "shutdown"})
+	request := receive(t, f.backend, f.backendReader)
+	c.Assert(request.Method, qt.Equals, "shutdown")
+	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": 1, "result": nil})
+	response := receive(t, f.editor, f.editorReader)
+	c.Assert(string(response.Result), qt.Equals, "null")
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "method": "exit"})
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "exit")
+}

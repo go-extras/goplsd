@@ -13,8 +13,8 @@ import tempfile
 VERSION = "v0.24.0"
 REVISION = "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
 MODULE_SUM = "h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g="
-VARIANT = "v0.24.0-goplsd.1"
-PATCH_SUM = "ae62e3337b14e123ae712dab2d74fbd41b1c3e44344f8910cb2a8f30e87ff28e"
+VARIANT = "v0.24.0-goplsd.2"
+PATCH_SUM = "7f86185e6b9c0be3acd0bc1fdbf538ed90309689985b0f6d667fd2cb8eef9a6f"
 
 
 def main():
@@ -54,6 +54,12 @@ def main():
             if baseline.returncode == 0 or "same-mtime stale content" not in baseline.stdout:
                 raise SystemExit("Stock freshness regression did not fail for its intended cause:\n" + baseline.stdout)
             print("Stock regression: confirmed same-mtime stale content before patch", flush=True)
+            baseline = subprocess.run([go, "test", "-tags=goplsd_backend_qualification", "-count=1", "-timeout=60s",
+                                       "./internal/cache", "-run", "^TestGoplsdLiveEditorDiskRefresh$"], cwd=source, env=env,
+                                      text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if baseline.returncode == 0 or "live editor disk stale content" not in baseline.stdout:
+                raise SystemExit("Stock live-editor freshness regression did not fail for its intended cause:\n" + baseline.stdout)
+            print("Stock regression: confirmed live-editor same-mtime stale content before patch", flush=True)
             baseline = subprocess.run([go, "test", "-tags=goplsd_backend_qualification", "-count=1", "-timeout=60s",
                                        "./internal/cache", "-run", "^TestGoplsdWorkspaceChecksumReadOnly$"], cwd=source, env=env,
                                       text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

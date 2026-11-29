@@ -1,6 +1,6 @@
 # Architecture
 
-The M1 headless service implements the broker/keeper construction below; editor forwarding remains M2. The [S02 experiment](feasibility.md) established its stock-backend construction, and the [S03 adapter](compatibility.md) preserves that qualification path. The [runtime guide](runtime.md), [private-backend patch ledger](backend-patch.md) and [acceptance map](m1-acceptance.md) describe the implemented boundaries and required native tests. Story IDs refer to the [roadmap](roadmap.md).
+The service implements the broker/keeper construction below, independent editor forwarding and explicit overlay attachment. The [M2 acceptance map](m2-acceptance.md) links portability and release gates. The [S02 experiment](feasibility.md) established its stock-backend construction, and the [S03 adapter](compatibility.md) preserves that qualification path. The [runtime guide](runtime.md), [private-backend patch ledger](backend-patch.md) and [acceptance map](m1-acceptance.md) describe the implemented boundaries and required native tests. Story IDs refer to the [roadmap](roadmap.md).
 
 ## Process and session model
 

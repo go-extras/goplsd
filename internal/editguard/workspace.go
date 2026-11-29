@@ -19,6 +19,9 @@ import (
 // Disk-only keepers pass no documents. Supplying an editor snapshot never causes
 // an overlay to be silently replaced with disk contents.
 type Document struct {
+	// URI is the exact didOpen protocol identity when an editor owns this
+	// snapshot. The containing map may use the canonical physical file URI.
+	URI     string
 	Version int32
 	Content []byte
 }

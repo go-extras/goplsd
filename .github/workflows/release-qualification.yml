@@ -1,0 +1,89 @@
+name: Release candidate qualification
+
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate version (no tag or release will be published)
+        type: string
+        required: true
+        default: v1.0.0-rc.1
+      soak-seconds:
+        description: Sustained workload duration, 900 to 1800 seconds per native target
+        type: number
+        default: 900
+      seed:
+        description: Recorded deterministic workload seed
+        type: number
+        default: 8675309
+  schedule:
+    - cron: '21 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-qualification-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    name: Require repository, compatibility and security gates
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-candidate')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/versions.env
+      - name: Check policy, formatting, static analysis, dependencies, race safety and vulnerabilities
+        run: make check-repo fmt-check lint mod-check test-race security
+
+  native:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-candidate')
+    uses: ./.github/workflows/release-native.yml
+    with:
+      version: ${{ inputs.version || format('v1.0.0-rc.{0}', github.run_number) }}
+      qualification: true
+      soak-seconds: ${{ inputs.soak-seconds || 900 }}
+      seed: ${{ inputs.seed || github.run_id }}
+
+  acceptance:
+    name: Require every immutable candidate gate
+    if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-candidate'))
+    needs: [quality, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: portable-candidate-*
+          path: dist
+          merge-multiple: true
+      - name: Reject failed jobs, absent platforms, stale evidence and digest mismatches
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 scripts/release.py collect --directory dist --jobs-json "$RESULTS" \
+            --revision "$(git rev-parse HEAD)" --output dist/acceptance.json
+      - name: Preserve the qualified candidate inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualified-release-inventory
+          path: dist/acceptance.json
+          if-no-files-found: error
+          retention-days: 90
