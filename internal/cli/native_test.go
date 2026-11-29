@@ -1,10 +1,13 @@
 package cli_test
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +19,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/cli"
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/localipc"
+	"github.com/go-extras/goplsd/internal/lspwire"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/service"
 	"github.com/go-extras/goplsd/internal/version"
@@ -28,7 +34,7 @@ func TestNativeCLIStdio(t *testing.T) {
 		t.Skip("native private backend not selected")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	runtimeParent, err := filepath.EvalSymlinks(os.TempDir())
 	c.Assert(err, qt.IsNil)
@@ -47,23 +53,31 @@ func TestNativeCLIStdio(t *testing.T) {
 		goPath, err = exec.LookPath("go")
 		c.Assert(err, qt.IsNil)
 	}
-	serveCtx, stop := context.WithCancel(ctx)
+	// Cleanup stops the packaged daemon through the authenticated broker
+	// command. The test deadline must not kill that process before cleanup.
+	serveCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	var serveErrors strings.Builder
 	serveDone := make(chan struct{})
 	serveCode := 0
 	configDir := filepath.Join(t.TempDir(), "config")
 	go func() {
-		serveCode = cli.RunContext(serveCtx, []string{"serve", "--runtime-dir", runtimeDir, "--config-dir", configDir, "--backend", backend, "--backend-manifest", backend + ".manifest.json", "--go", goPath}, strings.NewReader(""), io.Discard, &serveErrors, version.Info{})
+		serveCode = runNativeCLI(serveCtx, []string{"serve", "--runtime-dir", runtimeDir, "--config-dir", configDir, "--backend", backend, "--backend-manifest", backend + ".manifest.json", "--go", goPath}, strings.NewReader(""), io.Discard, &serveErrors, version.Info{})
 		close(serveDone)
 	}()
 	t.Cleanup(func() {
-		stop()
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer shutdownCancel()
+		var shutdownErrors strings.Builder
+		shutdownCode := runNativeCLI(shutdownCtx, []string{"shutdown", "--runtime-dir", runtimeDir}, strings.NewReader(""), io.Discard, &shutdownErrors, version.Info{})
+		c.Check(shutdownCode, qt.Equals, 0, qt.Commentf("shutdown: %s", shutdownErrors.String()))
 		select {
 		case <-serveDone:
 			c.Check(serveCode, qt.Equals, 0, qt.Commentf("service: %s", serveErrors.String()))
 		case <-time.After(25 * time.Second):
+			stop()
 			t.Error("native CLI service did not stop")
 		}
+		stop()
 	})
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
@@ -85,7 +99,7 @@ func TestNativeCLIStdio(t *testing.T) {
 		t.Helper()
 		var stdout, stderr strings.Builder
 		args = append(args, "--runtime-dir", runtimeDir, "--json")
-		code := cli.RunContext(ctx, args, strings.NewReader(""), &stdout, &stderr, version.Info{})
+		code := runNativeCLI(ctx, args, strings.NewReader(""), &stdout, &stderr, version.Info{})
 		c.Assert(code, qt.Equals, 0, qt.Commentf("CLI: %s", stderr.String()))
 		c.Assert(json.Valid([]byte(stdout.String())), qt.IsTrue)
 		return stdout.String()
@@ -104,7 +118,7 @@ func TestNativeCLIStdio(t *testing.T) {
 	var wire, clientErrors strings.Builder
 	clientDone := make(chan int, 1)
 	go func() {
-		code := cli.RunContext(ctx, []string{"mcp", "--runtime-dir", runtimeDir, "--root", root}, inputReader, io.MultiWriter(outputWriter, &wire), &clientErrors, version.Info{})
+		code := runNativeCLI(ctx, []string{"mcp", "--runtime-dir", runtimeDir, "--root", root}, inputReader, io.MultiWriter(outputWriter, &wire), &clientErrors, version.Info{})
 		closeErr := outputWriter.Close()
 		if closeErr != nil {
 			code = 1
@@ -123,6 +137,17 @@ func TestNativeCLIStdio(t *testing.T) {
 	data, err := json.Marshal(result.Content)
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(data), qt.Contains, "CLISentinel")
+	// Run the documented editor command through the same selected executable,
+	// including stdio forwarding and session-only shutdown. Direct broker LSP
+	// tests cannot detect a broken shipped launcher or stdout contamination.
+	exerciseNativeEditorCLI(t, ctx, runtimeDir, root)
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "go_search", Arguments: map[string]any{"query": "Sentinel"}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.IsError, qt.IsFalse)
+	data, err = json.Marshal(result.Content)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(data), qt.Contains, "CLISentinel")
+	c.Assert(string(data), qt.Not(qt.Contains), "EditorCLISentinel")
 	denied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "go_vulncheck", Arguments: map[string]any{}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(denied.IsError, qt.IsTrue)
@@ -138,4 +163,124 @@ func TestNativeCLIStdio(t *testing.T) {
 		c.Assert(json.Valid([]byte(line)), qt.IsTrue)
 	}
 	invoke("support")
+}
+
+func exerciseNativeEditorCLI(t *testing.T, parent context.Context, runtimeDir, root string) {
+	t.Helper()
+	c := qt.New(t)
+	ctx, cancel := context.WithCancel(parent)
+	launcher, transport := net.Pipe()
+	var wire, stderr strings.Builder
+	done := make(chan struct{})
+	code := 0
+	go func() {
+		code = runNativeCLI(ctx, []string{"lsp", "--runtime-dir", runtimeDir, "--root", root, "--client-name", "packaged editor"}, launcher, io.MultiWriter(&wire, launcher), &stderr, version.Info{})
+		if err := launcher.Close(); err != nil {
+			code = 1
+		}
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		c.Check(transport.Close(), qt.IsNil)
+		c.Check(launcher.Close(), qt.IsNil)
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("editor CLI did not terminate after closing its owned stdio transport")
+		}
+	})
+	editor, err := keeper.New(transport, keeper.Options{Identity: contract.Identity{ContextID: "cli-editor", BackendEpoch: 1}, Root: root})
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(editor.Abort)
+	var initialized json.RawMessage
+	c.Assert(editor.Call(ctx, "initialize", map[string]any{
+		"processId": os.Getpid(), "clientInfo": map[string]string{"name": "packaged editor"},
+		"rootUri": keeper.FileURI(root), "workspaceFolders": []map[string]string{{"uri": keeper.FileURI(root), "name": "fixture"}},
+		"capabilities":          map[string]any{"workspace": map[string]any{"configuration": true}, "window": map[string]any{"workDoneProgress": true}},
+		"initializationOptions": map[string]any{"verboseWorkDoneProgress": true},
+	}, &initialized), qt.IsNil)
+	c.Assert(string(initialized), qt.Contains, "gopls")
+	c.Assert(editor.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
+	c.Assert(editor.Notify(ctx, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
+		"uri": keeper.FileURI(filepath.Join(root, "api.go")), "languageId": "go", "version": 7,
+		"text": "package fixture\nfunc EditorCLISentinel() {}\n",
+	}}), qt.IsNil)
+	loadErr := editor.AwaitInitialLoad(ctx)
+	var symbols []struct {
+		Name string `json:"name"`
+	}
+	symbolErr := editor.Call(ctx, "workspace/symbol", map[string]string{"query": "Sentinel"}, &symbols)
+	if loadErr != nil || symbolErr != nil || len(symbols) != 1 || symbols[0].Name != "EditorCLISentinel" {
+		t.Logf("editor CLI fixture root=%q, initial load: %v", root, loadErr)
+		logNativeEditorCLIState(t, ctx, editor, keeper.FileURI(filepath.Join(root, "api.go")))
+	}
+	c.Assert(loadErr, qt.IsNil)
+	c.Assert(symbolErr, qt.IsNil)
+	c.Assert(symbols, qt.HasLen, 1)
+	c.Assert(symbols[0].Name, qt.Equals, "EditorCLISentinel")
+	c.Assert(editor.Close(ctx), qt.IsNil)
+	select {
+	case <-done:
+		c.Assert(code, qt.Equals, 0, qt.Commentf("LSP CLI: %s", stderr.String()))
+	case <-ctx.Done():
+		t.Fatal("editor stdio launcher did not finish its shutdown/exit handshake")
+	}
+	// Every emitted byte must be an LSP frame; no broker acknowledgement or
+	// human-readable startup message may leak into the language-server stream.
+	reader := bufio.NewReaderSize(strings.NewReader(wire.String()), lspwire.MaxHeader)
+	frames := 0
+	for {
+		_, err := reader.Peek(1)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		c.Assert(err, qt.IsNil)
+		frame, err := lspwire.Read(reader)
+		c.Assert(err, qt.IsNil)
+		c.Assert(json.Valid(frame), qt.IsTrue)
+		frames++
+	}
+	c.Assert(frames >= 3, qt.IsTrue)
+}
+
+func logNativeEditorCLIState(t *testing.T, parent context.Context, client *keeper.Client, uri string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	for _, request := range []struct {
+		method string
+		params any
+	}{
+		{"workspace/executeCommand", map[string]any{"command": "gopls.views", "arguments": []any{}}},
+		{"textDocument/documentSymbol", map[string]any{"textDocument": map[string]string{"uri": uri}}},
+		{"workspace/symbol", map[string]string{"query": "Sentinel"}},
+	} {
+		var result json.RawMessage
+		err := client.Call(ctx, request.method, request.params, &result)
+		if len(result) > 8192 {
+			result = result[:8192]
+		}
+		t.Logf("editor native %s: %s; error=%v; cause=%v", request.method, result, err, errors.Unwrap(err))
+	}
+}
+
+// A release gate selects the actual extracted binary. The default keeps unit
+// development independent of packaging; both paths execute identical CLI args.
+func runNativeCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, build version.Info) int {
+	binary := os.Getenv("GOPLSD_TEST_BINARY")
+	if binary == "" {
+		return cli.RunContext(ctx, args, stdin, stdout, stderr, build)
+	}
+	// #nosec G204 G702 -- The opt-in release fixture explicitly selects an owned artifact.
+	command := exec.CommandContext(ctx, binary, args...)
+	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
+	command.WaitDelay = 5 * time.Second
+	if err := command.Run(); err != nil {
+		if command.ProcessState != nil && command.ProcessState.ExitCode() >= 0 {
+			return command.ProcessState.ExitCode()
+		}
+		return 1
+	}
+	return 0
 }

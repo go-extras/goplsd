@@ -1,0 +1,198 @@
+package editor
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/lspwire"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+func refreshingProxy(t *testing.T) *proxyFixture {
+	t.Helper()
+	f := proxy(t)
+	s := f.session
+	s.editorRoot = s.spec.Root
+	s.watchOptions = watch.Options{Roots: []string{s.spec.Root}, MaxFiles: 100, MaxBytes: 1 << 20, MaxRegistrations: 8}
+	s.registry.limits.PollInterval = time.Millisecond
+	return f
+}
+
+func answerFence(t *testing.T, f *proxyFixture, request envelope) {
+	t.Helper()
+	qt.New(t).Assert(request.Method, qt.Equals, "gopls/sessions")
+	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": map[string]any{"currentClientID": ""}})
+}
+
+func TestEditorRefreshInvalidatesDeliveryAfterConcurrentDiskWrite(t *testing.T) {
+	c := qt.New(t)
+	f := refreshingProxy(t)
+	s := f.session
+	path := filepath.Join(s.spec.Root, "source.go")
+	binding, err := s.attach(t.Context(), "agent")
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(binding.Release(), qt.IsNil) })
+	before := s.metadata("agent")
+	delivery, release, err := binding.PinDelivery(t.Context(), before)
+	c.Assert(err, qt.IsNil)
+	defer release()
+	refreshed := make(chan error, 1)
+	go func() { refreshed <- s.refresh(t.Context()) }()
+	fence := receive(t, f.backend, f.backendReader)
+	// The first scan has completed. Change the file while the real native
+	// synchronization request is outstanding, before refresh's second scan.
+	c.Assert(os.WriteFile(path, []byte("package changed\n"), 0o600), qt.IsNil)
+	answerFence(t, f, fence)
+	err = <-refreshed
+	var failure *contract.Error
+	c.Assert(err, qt.ErrorAs, &failure)
+	c.Assert(failure.Data().Code, qt.Equals, contract.CodeNotReady)
+	after := s.metadata("agent")
+	c.Assert(after.Fresh, qt.IsFalse)
+	c.Assert(after.Sequence, qt.Equals, before.Sequence)
+	c.Assert(after.Revision, qt.Equals, before.Revision)
+	c.Assert(s.ctx.Err(), qt.IsNil)
+	select {
+	case <-delivery.Done():
+	case <-time.After(time.Second):
+		t.Fatal("unstable disk observation left the previous delivery valid")
+	}
+	_, _, err = binding.PinDelivery(t.Context(), before)
+	c.Assert(err, qt.IsNotNil)
+	_, _, err = binding.PinDelivery(t.Context(), after)
+	c.Assert(err, qt.IsNotNil)
+}
+
+func TestEditorPollKeepsOverlayAfterConcurrentDiskWrite(t *testing.T) {
+	c := qt.New(t)
+	f := refreshingProxy(t)
+	s := f.session
+	path := filepath.Join(s.spec.Root, "source.go")
+	uri := watch.PathURI(path)
+	c.Assert(change(t, s, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "version": 7, "text": "package unsaved\n"}}), qt.IsNil)
+	before := s.metadata("agent")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	polled := make(chan error, 1)
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); polled <- s.poll(ctx) }()
+	t.Cleanup(func() { cancel(); <-stopped })
+	fence := receive(t, f.backend, f.backendReader)
+	c.Assert(os.WriteFile(path, []byte("package changed\n"), 0o600), qt.IsNil)
+	answerFence(t, f, fence)
+	// The next native frame must be the retrying poll's disk invalidation.
+	// Keep the terminal error observable so the original bug fails directly,
+	// rather than timing out waiting for a request that will never arrive.
+	type frameResult struct {
+		message envelope
+		err     error
+	}
+	frames := make(chan frameResult, 1)
+	go func() {
+		raw, err := lspwire.Read(f.backendReader)
+		var message envelope
+		if err == nil {
+			message, err = parse(raw)
+		}
+		frames <- frameResult{message, err}
+	}()
+	var changed envelope
+	select {
+	case err := <-polled:
+		c.Assert(err, qt.IsNil, qt.Commentf("a concurrent disk write must not stop the editor poller"))
+	case frame := <-frames:
+		c.Assert(frame.err, qt.IsNil)
+		changed = frame.message
+	}
+	c.Assert(changed.Method, qt.Equals, "workspace/didChangeWatchedFiles")
+	answerFence(t, f, receive(t, f.backend, f.backendReader))
+	// A subsequent fence guarantees that the previous stable scan was committed.
+	fence = receive(t, f.backend, f.backendReader)
+	after := s.metadata("agent")
+	c.Assert(after.Fresh, qt.IsTrue)
+	c.Assert(after.Sequence, qt.Equals, before.Sequence+1)
+	c.Assert(after.Revision, qt.Not(qt.Equals), before.Revision)
+	c.Assert(after.Documents[uri], qt.Equals, int32(7))
+	c.Assert(string(s.documents[uri].Content), qt.Equals, "package unsaved\n")
+	answerFence(t, f, fence)
+}
+
+func TestEditorRefreshInvalidatesIntermediateNativeStateAfterDiskReverts(t *testing.T) {
+	c := qt.New(t)
+	f := refreshingProxy(t)
+	s := f.session
+	path := filepath.Join(s.spec.Root, "source.go")
+	stat, err := os.Stat(path)
+	c.Assert(err, qt.IsNil)
+	before := s.metadata("agent")
+	binding, err := s.attach(t.Context(), "agent")
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(binding.Release(), qt.IsNil) })
+	c.Assert(os.WriteFile(path, []byte("package intermediate\n"), 0o600), qt.IsNil)
+	refreshed := make(chan error, 1)
+	go func() { refreshed <- s.refresh(t.Context()) }()
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
+	fence := receive(t, f.backend, f.backendReader)
+	c.Assert(s.metadata("agent").Fresh, qt.IsFalse)
+	// Native has observed the intermediate contents. Restore the exact last
+	// published bytes before the second scan, which must still invalidate it.
+	c.Assert(os.WriteFile(path, []byte("package fixture\n"), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(path, stat.ModTime(), stat.ModTime()), qt.IsNil)
+	answerFence(t, f, fence)
+	var failure *contract.Error
+	c.Assert(<-refreshed, qt.ErrorAs, &failure)
+	c.Assert(failure.Data().Code, qt.Equals, contract.CodeNotReady)
+	go func() { refreshed <- s.refresh(t.Context()) }()
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
+	answerFence(t, f, receive(t, f.backend, f.backendReader))
+	c.Assert(<-refreshed, qt.IsNil)
+	after := s.metadata("agent")
+	c.Assert(after.Fresh, qt.IsTrue)
+	c.Assert(after.Revision, qt.Equals, before.Revision)
+	c.Assert(after.Sequence, qt.Equals, before.Sequence+1)
+	_, _, err = binding.PinDelivery(t.Context(), before)
+	c.Assert(err, qt.IsNotNil)
+	_, release, err := binding.PinDelivery(t.Context(), after)
+	c.Assert(err, qt.IsNil)
+	release()
+}
+
+func TestEditorPollKeepsPermanentFailuresTerminal(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		declaration bool
+		code        contract.Code
+	}{
+		{name: "native synchronization failure", code: contract.CodeBackendFailure},
+		{name: "workspace declaration changed", declaration: true, code: contract.CodeStaleGeneration},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := refreshingProxy(t)
+			s := f.session
+			if test.declaration {
+				path := filepath.Join(s.spec.Root, "source.go")
+				s.spec.DeclarationFiles = []string{path}
+				c.Assert(os.WriteFile(path, []byte("package changed\n"), 0o600), qt.IsNil)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			polled := make(chan error, 1)
+			go func() { polled <- s.poll(ctx) }()
+			if !test.declaration {
+				fence := receive(t, f.backend, f.backendReader)
+				c.Assert(fence.Method, qt.Equals, "gopls/sessions")
+				send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": fence.ID, "error": map[string]any{"code": -32603, "message": "native failure"}})
+			}
+			var failure *contract.Error
+			c.Assert(<-polled, qt.ErrorAs, &failure)
+			c.Assert(failure.Data().Code, qt.Equals, test.code)
+		})
+	}
+}

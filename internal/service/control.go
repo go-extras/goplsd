@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/editor"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/workspace"
@@ -22,6 +23,7 @@ type ProjectStatus struct {
 	Profiles  []string `json:"profiles,omitempty"`
 }
 type Status struct {
+	InstanceID       string           `json:"instanceId,omitempty"`
 	SchemaVersion    int              `json:"schemaVersion"`
 	Backend          string           `json:"backend"`
 	BackendProcesses any              `json:"backendProcesses,omitempty"`
@@ -30,6 +32,7 @@ type Status struct {
 	Manager          manager.Status   `json:"manager"`
 	Removed          []RemovedContext `json:"removed"`
 	Metrics          Metrics          `json:"metrics"`
+	Editors          []editor.Info    `json:"editors,omitempty"`
 }
 type Doctor struct {
 	SchemaVersion int                `json:"schemaVersion"`
@@ -54,6 +57,10 @@ func (s *Service) Control(ctx context.Context, request Request) Response {
 	response := Response{Version: ProtocolVersion}
 	if request.Version != ProtocolVersion {
 		response.Error = failureData(failure(contract.CodeInvalidConfiguration, nil))
+		return response
+	}
+	if request.ExpectedInstance != "" && request.ExpectedInstance != s.config.InstanceID || request.Operation == "shutdown" && request.ExpectedInstance != s.config.InstanceID {
+		response.Error = failureData(failure(contract.CodePermissionDenied, nil))
 		return response
 	}
 	result, err := s.control(ctx, request)
@@ -82,6 +89,26 @@ func (s *Service) Control(ctx context.Context, request Request) Response {
 
 func (s *Service) control(ctx context.Context, request Request) (any, error) {
 	switch request.Operation {
+	case "shutdown":
+		// Once the manager starts closing, admission must stay closed even
+		// when draining exceeds the deadline. The process owner finishes
+		// bounded cleanup after the reply has been sent.
+		_, err := s.pauseAdmission(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		s.shutdownStarted = true
+		s.mu.Unlock()
+		if s.editors != nil {
+			if err := s.editors.Close(ctx); err != nil {
+				return nil, err
+			}
+		}
+		if err := s.manager.Close(ctx); err != nil {
+			return nil, err
+		}
+		return map[string]string{"action": "drained"}, nil
 	case "project.add":
 		if request.Config == nil {
 			return nil, failure(contract.CodeInvalidConfiguration, nil)
@@ -126,7 +153,7 @@ func (s *Service) control(ctx context.Context, request Request) (any, error) {
 	case "context.list":
 		return s.Choices(ctx)
 	case "context.close":
-		return map[string]string{"action": "drained"}, s.manager.Remove(ctx, request.ID)
+		return map[string]string{"action": "drained"}, s.closeContext(ctx, request.ID)
 	case "context.refresh":
 		binding, err := s.Attach(ctx, bridge.Selection{ContextID: request.ID}, "management")
 		if err != nil {
@@ -139,7 +166,12 @@ func (s *Service) control(ctx context.Context, request Request) (any, error) {
 		metadata, refreshErr := lease.lease.Refresh(ctx)
 		return metadata, errors.Join(refreshErr, lease.Release())
 	case "backend.restart":
-		return map[string]string{"action": "drained"}, s.manager.Drain(ctx, request.ID, "operator_restart")
+		return map[string]string{"action": "drained"}, s.restartBackend(ctx, request.ID)
+	case "editor.list":
+		if s.editors == nil {
+			return []editor.Info{}, nil
+		}
+		return s.editors.List(), nil
 	case "backend.upgrade":
 		if s.upgrade == nil {
 			return nil, failure(contract.CodeUnsupportedBackend, nil)
@@ -184,7 +216,10 @@ func (s *Service) status(ctx context.Context, request Request, redacted bool) (S
 	if request.Offset < 0 || limit < 1 || limit > 1000 || request.Offset > len(projects) {
 		return Status{}, failure(contract.CodeInvalidConfiguration, nil)
 	}
-	result := Status{SchemaVersion: ProtocolVersion, Backend: s.identity(), Manager: s.manager.Status(), Metrics: s.observer.Snapshot(), Projects: []ProjectStatus{}, Removed: []RemovedContext{}}
+	result := Status{SchemaVersion: ProtocolVersion, InstanceID: s.config.InstanceID, Backend: s.identity(), Manager: s.manager.Status(), Metrics: s.observer.Snapshot(), Projects: []ProjectStatus{}, Removed: []RemovedContext{}}
+	if s.editors != nil && !redacted {
+		result.Editors = s.editors.List()
+	}
 	if s.backendStatus != nil {
 		result.BackendProcesses = s.backendStatus()
 	}

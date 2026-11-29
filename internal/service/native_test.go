@@ -236,7 +236,7 @@ func waitReleasedClients(t *testing.T, parent context.Context, s *Service) {
 
 func gitRun(t *testing.T, ctx context.Context, directory string, args ...string) {
 	t.Helper()
-	// #nosec G204 -- Fixed Git fixture operations run without a shell in this test's owned temporary repository.
+	// #nosec G204 G702 -- Fixed Git fixture operations run without a shell in this test's owned temporary repository.
 	command := exec.CommandContext(ctx, "git", args...)
 	command.Dir = directory
 	output, err := command.CombinedOutput()

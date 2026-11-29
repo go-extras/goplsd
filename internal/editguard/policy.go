@@ -83,6 +83,7 @@ type Proposal struct {
 }
 
 type validator struct {
+	documents     map[string]Document
 	policy        Policy
 	preconditions map[string]Precondition
 	aliases       map[string]string
@@ -123,6 +124,16 @@ func canonical(path string) (string, error) {
 		tail = append(tail, filepath.Base(path))
 		path = parent
 	}
+}
+
+// ResolveReadURI enforces pinned logical and physical read scope, including
+// missing unsaved files and mandatory exclusions, without applying an edit.
+func ResolveReadURI(policy Policy, uri string) (string, error) {
+	v, err := newValidator(policy)
+	if err != nil {
+		return "", err
+	}
+	return v.uri(uri, false)
 }
 
 // target checks logical ancestry and physical boundaries. The selected root may

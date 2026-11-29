@@ -2,7 +2,15 @@
 
 A local service for sharing Go code intelligence across projects, Git worktrees and AI agents.
 
-**Status: M1 headless shared service.** Register projects, discover worktrees, attach standard MCP clients, and retain isolated disk contexts under explicit resource and freshness policies. The service uses a [pinned private gopls variant](docs/backend-patch.md); the stock adapter and [M0 experiment](docs/feasibility.md) remain independent compatibility evidence. Start with the [runtime guide](docs/runtime.md). The [development guide](docs/development.md), [M1 acceptance map](docs/m1-acceptance.md) and [roadmap](docs/roadmap.md) distinguish implementation, qualification gates and later milestones.
+**Status: M2 portable release candidate.** Register projects, discover worktrees,
+attach native MCP clients, and forward independent editor LSP sessions. Agents
+can explicitly select one editor's unsaved state. Optional per-user services and
+verifiable native packages are implemented; portable v1 requires the separate
+[release acceptance](docs/m2-acceptance.md) workflow. Start with the
+[runtime guide](docs/runtime.md), [editor setup](docs/editors.md) and
+[installation guide](docs/install.md). The service uses a
+[pinned private gopls variant](docs/backend-patch.md); the stock adapter and
+[M0 experiment](docs/feasibility.md) remain independent compatibility evidence.
 
 ## Purpose
 
@@ -16,14 +24,14 @@ Gopls already provides a shared LSP daemon and native attached MCP endpoints. Th
 - Keep each checkout and build profile independent, including checkouts with identical module paths.
 - Share a warm disk-based analysis context among agents using the same checkout and profile.
 - Preserve native gopls MCP tools through a standard stdio bridge.
-- Keep M1 analysis tied to saved files; editor forwarding and explicit unsaved-state attachment are M2.
+- Keep saved-file analysis separate from each editor’s unsaved buffers and attach agents only through an explicit session handle.
 - Track external changes, expose readiness and freshness, and unload idle contexts under a resource policy.
 - Run as a local service for the current user on macOS, Linux, and Windows, subject to platform acceptance tests.
 
-The foreground service and management CLI are implemented. Platform installers,
-editor forwarding, release packaging and scaling claims remain later milestone
-work. Native IPC and private-backend conformance are mandatory CI gates on Linux,
-macOS and Windows; ordinary unit tests do not substitute for them.
+The foreground service, management CLI, editor forwarding, optional login
+services and reproducible unsigned packages are implemented. Native IPC, editor
+isolation and platform lifecycle are mandatory CI gates. A separate sustained
+qualification run is required for portable v1. M3 scaling research remains open.
 
 ## Design and delivery
 

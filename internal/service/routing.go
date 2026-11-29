@@ -32,6 +32,9 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 		return nil, err
 	}
 	defer finish()
+	if selection.EditorSession != "" {
+		return s.attachEditor(ctx, selection, clientID)
+	}
 	resolved, err := s.resolve(ctx, selection)
 	if err != nil || resolved == nil {
 		return nil, err
@@ -88,7 +91,7 @@ func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Conte
 	}
 	s.mu.Unlock()
 	for _, id := range ids {
-		if err := s.manager.Remove(ctx, id); err != nil {
+		if err := s.closeContext(ctx, id); err != nil {
 			return err
 		}
 		s.mu.Lock()
@@ -480,7 +483,7 @@ func (s *Service) detach(ctx context.Context, projectID, reason string) (int, er
 	}
 	var result error
 	for _, id := range ids {
-		removeErr := s.manager.Remove(ctx, id)
+		removeErr := s.closeContext(ctx, id)
 		result = errors.Join(result, removeErr)
 		state := "removed"
 		if removeErr != nil {

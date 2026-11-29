@@ -1,0 +1,408 @@
+package service
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/editor"
+	"github.com/go-extras/goplsd/internal/keeper"
+	"github.com/go-extras/goplsd/internal/localipc"
+	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/supervisor"
+)
+
+type editorFixture struct {
+	s          *Service
+	pool       *supervisor.Pool
+	runtimeDir string
+	root       string
+	stop       context.CancelFunc
+	served     chan error
+	closed     bool
+}
+
+func newEditorFixture(t *testing.T, ctx context.Context, limits manager.Options) *editorFixture {
+	t.Helper()
+	c := qt.New(t)
+	backendPath := os.Getenv("GOPLSD_TEST_PRIVATE_GOPLS")
+	if backendPath == "" {
+		t.Skip("native private backend not selected")
+	}
+	parent, err := filepath.EvalSymlinks(os.TempDir())
+	c.Assert(err, qt.IsNil)
+	runtimeDir := filepath.Join(parent, "gde-"+rand.Text()[:12])
+	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
+	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
+	pool, err := supervisor.New(supervisor.Options{RuntimeDir: runtimeDir, Executable: backendPath, Manifest: backendPath + ".manifest.json", MaxBackends: 2, IdleTTL: limits.IdleTTL, MaxSessionsPerShard: limits.MaxSessionsPerShard})
+	c.Assert(err, qt.IsNil)
+	s, err := New(Config{RuntimeDir: runtimeDir, ConfigDir: filepath.Join(t.TempDir(), "config"), Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}, &poolFactory{pool: pool})
+	c.Assert(err, qt.IsNil)
+	s.editors, err = editor.New(pool, limits)
+	c.Assert(err, qt.IsNil)
+	s.backendStatus = func() any { return pool.Status() }
+	s.backendIdentity = pool.Identity
+	root := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/editorfixture\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	writeEditorSource(t, root, "Disk")
+	c.Assert(os.WriteFile(filepath.Join(root, "external.go"), []byte("package fixture\nfunc BeforeSignal() {}\n"), 0o600), qt.IsNil)
+	serveCtx, stop := context.WithCancel(ctx)
+	f := &editorFixture{s: s, pool: pool, root: root, runtimeDir: runtimeDir, stop: stop, served: make(chan error, 1)}
+	go func() { f.served <- s.Serve(serveCtx) }()
+	t.Cleanup(func() { f.close(t) })
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		conn, dialErr := Dial(ctx, runtimeDir)
+		if dialErr == nil {
+			c.Assert(conn.Close(), qt.IsNil)
+			break
+		}
+		select {
+		case serveErr := <-f.served:
+			f.served <- serveErr
+			t.Fatalf("native service failed before readiness: %v", serveErr)
+		case <-ctx.Done():
+			t.Fatal("native service readiness expired")
+		case <-ticker.C:
+		}
+	}
+	added := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: root, Discovery: "none"}})
+	c.Assert(added.Error, qt.IsNil)
+	return f
+}
+
+func (f *editorFixture) close(t *testing.T) {
+	t.Helper()
+	if f.closed {
+		return
+	}
+	f.closed = true
+	f.stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	c := qt.New(t)
+	c.Check(f.s.Close(ctx), qt.IsNil)
+	c.Check(f.pool.Close(ctx), qt.IsNil)
+	select {
+	case err := <-f.served:
+		c.Check(err, qt.IsNil)
+	case <-ctx.Done():
+		t.Error("editor service workers did not terminate")
+	}
+	c.Check(f.pool.Status(), qt.HasLen, 0)
+	c.Check(f.s.editors.List(), qt.HasLen, 0)
+}
+
+func editorSource(marker string) string {
+	return "package fixture\n\nfunc " + marker + "Marker() {}\nfunc Use() { " + marker + "Marker() }\n"
+}
+
+func writeEditorSource(t *testing.T, root, marker string) {
+	t.Helper()
+	qt.New(t).Assert(os.WriteFile(filepath.Join(root, "api.go"), []byte(editorSource(marker)), 0o600), qt.IsNil)
+}
+
+func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marker string) (*keeper.Client, editor.Info) {
+	t.Helper()
+	c := qt.New(t)
+	conn, err := Dial(ctx, f.runtimeDir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(conn.SetDeadline(time.Now().Add(60*time.Second)), qt.IsNil)
+	c.Assert(json.NewEncoder(conn).Encode(Request{Version: 1, Operation: "lsp", Selection: bridge.Selection{Root: f.root}, ClientName: name}), qt.IsNil)
+	reader := bufio.NewReaderSize(conn, bridge.MaxFrame+1)
+	line, err := reader.ReadBytes('\n')
+	c.Assert(err, qt.IsNil)
+	var ack Response
+	c.Assert(json.Unmarshal(line, &ack), qt.IsNil)
+	c.Assert(ack.Error, qt.IsNil)
+	c.Assert(conn.SetDeadline(time.Time{}), qt.IsNil)
+	client, err := keeper.New(&bufferedConnection{Conn: conn, reader: reader}, keeper.Options{Identity: contract.Identity{ContextID: "scripted-editor", BackendEpoch: 1}, Root: f.root})
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(client.Abort)
+	var initialized json.RawMessage
+	c.Assert(client.Call(ctx, "initialize", map[string]any{
+		"processId": os.Getpid(), "clientInfo": map[string]any{"name": name},
+		"rootUri": keeper.FileURI(f.root), "workspaceFolders": []map[string]string{{"uri": keeper.FileURI(f.root), "name": name}},
+		"capabilities":          map[string]any{"window": map[string]any{"workDoneProgress": true}, "workspace": map[string]any{"configuration": true, "workspaceFolders": true}},
+		"initializationOptions": map[string]any{"verboseWorkDoneProgress": true},
+	}, &initialized), qt.IsNil)
+	c.Assert(string(initialized), qt.Contains, "gopls")
+	c.Assert(string(initialized), qt.Not(qt.Contains), "gopls.start_debugging")
+	c.Assert(client.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
+	c.Assert(client.Notify(ctx, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
+		"uri": keeper.FileURI(filepath.Join(f.root, "api.go")), "languageId": "go", "version": 1, "text": editorSource(marker),
+	}}), qt.IsNil)
+	// Observe native initial-workspace completion before checking the overlay.
+	// A semantic request still fences didOpen after that completion.
+	loadErr := client.AwaitInitialLoad(ctx)
+	var symbols json.RawMessage
+	symbolErr := client.Call(ctx, "workspace/symbol", map[string]any{"query": marker + "Marker"}, &symbols)
+	if loadErr != nil || symbolErr != nil || !strings.Contains(string(symbols), marker+"Marker") {
+		canonical, canonicalErr := project.CanonicalPath(f.root)
+		t.Logf("editor fixture root=%q canonical=%q (%v), initial load: %v", f.root, canonical, canonicalErr, loadErr)
+		logEditorNativeState(t, ctx, client, keeper.FileURI(filepath.Join(f.root, "api.go")))
+	}
+	c.Assert(loadErr, qt.IsNil)
+	c.Assert(symbolErr, qt.IsNil)
+	c.Assert(string(symbols), qt.Contains, marker+"Marker")
+	// A native editor cannot enable an unauthenticated debug listener or route
+	// the same effect through a forged lazy code-action resolution.
+	for _, blocked := range []struct {
+		method string
+		params any
+	}{
+		{"workspace/executeCommand", map[string]any{"command": "gopls.start_debugging", "arguments": []any{map[string]any{"Addr": "127.0.0.1:0"}}}},
+		{"codeAction/resolve", map[string]any{"title": "unsafe", "data": map[string]any{"command": "gopls.start_debugging", "arguments": []any{map[string]any{"Addr": "127.0.0.1:0"}}}}},
+	} {
+		err := client.Call(ctx, blocked.method, blocked.params, new(json.RawMessage))
+		c.Assert(err, qt.IsNotNil)
+		// keeper.Call exposes a fixed public failure and retains the exact
+		// LSP response as its cause. Verify that the broker sent the refusal.
+		cause := errors.Unwrap(err)
+		c.Assert(cause, qt.IsNotNil)
+		c.Assert(cause.Error(), qt.Contains, "command is not permitted")
+	}
+	c.Assert(client.Call(ctx, "workspace/symbol", map[string]any{"query": marker + "Marker"}, &symbols), qt.IsNil)
+	info := waitEditor(t, ctx, f.s, name)
+	return client, info
+}
+
+func logEditorNativeState(t *testing.T, parent context.Context, client *keeper.Client, uri string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	for _, request := range []struct {
+		method string
+		params any
+	}{
+		{"workspace/executeCommand", map[string]any{"command": "gopls.views", "arguments": []any{}}},
+		{"textDocument/documentSymbol", map[string]any{"textDocument": map[string]string{"uri": uri}}},
+		{"workspace/symbol", map[string]string{"query": "Marker"}},
+	} {
+		var result json.RawMessage
+		err := client.Call(ctx, request.method, request.params, &result)
+		if len(result) > 8192 {
+			result = result[:8192]
+		}
+		t.Logf("editor native %s: %s; error=%v; cause=%v", request.method, result, err, errors.Unwrap(err))
+	}
+}
+
+func waitEditor(t *testing.T, ctx context.Context, s *Service, name string) editor.Info {
+	t.Helper()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		for _, info := range s.editors.List() {
+			if info.Client == name && info.State == "ready" {
+				return info
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("editor %q did not become ready: %+v", name, s.editors.List())
+		case <-ticker.C:
+		}
+	}
+}
+
+func selectedNativeClient(t *testing.T, ctx context.Context, runtimeDir string, selection bridge.Selection) (*mcp.ClientSession, func()) {
+	t.Helper()
+	c := qt.New(t)
+	conn, err := Dial(ctx, runtimeDir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(json.NewEncoder(conn).Encode(Request{Version: 1, Operation: "mcp", Selection: selection}), qt.IsNil)
+	reader := bufio.NewReaderSize(conn, bridge.MaxFrame+1)
+	line, err := reader.ReadBytes('\n')
+	c.Assert(err, qt.IsNil)
+	var ack Response
+	c.Assert(json.Unmarshal(line, &ack), qt.IsNil)
+	c.Assert(ack.Error, qt.IsNil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "editor-integration-agent", Version: "1"}, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
+	session, err := client.Connect(ctx, bridge.NewTransport(conn, reader), &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	c.Assert(err, qt.IsNil)
+	var once sync.Once
+	closeClient := func() { once.Do(func() { c.Check(session.Close(), qt.IsNil) }) }
+	t.Cleanup(closeClient)
+	return session, closeClient
+}
+
+func TestNativeEditorIsolation(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	limits := manager.DefaultOptions()
+	limits.PollInterval = time.Hour // requests must recover missed watcher events
+	f := newEditorFixture(t, ctx, limits)
+	alpha, alphaInfo := openEditor(t, ctx, f, "editor A", "Alpha")
+	beta, betaInfo := openEditor(t, ctx, f, "editor B", "Beta")
+	c.Assert(alphaInfo.Handle, qt.Not(qt.Equals), betaInfo.Handle)
+	c.Assert(alphaInfo.Identity.BackendEpoch, qt.Equals, betaInfo.Identity.BackendEpoch)
+	c.Assert(alphaInfo.NativeSession, qt.Not(qt.Equals), betaInfo.NativeSession)
+	a, closeA := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{EditorSession: alphaInfo.Handle})
+	b, closeB := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{EditorSession: betaInfo.Handle})
+	disk, closeDisk := nativeClient(t, ctx, f.runtimeDir, f.root)
+	assertMarkers := func(diskMarker string) {
+		t.Helper()
+		for _, test := range []struct {
+			name    string
+			session *mcp.ClientSession
+			marker  string
+		}{{"alpha", a, "Alpha"}, {"beta", b, "Beta"}, {"disk", disk, diskMarker}} {
+			result := nativeText(t, ctx, test.session, "go_search", map[string]any{"query": "Marker"})
+			c.Assert(result, qt.Contains, test.marker+"Marker", qt.Commentf("%s", test.name))
+			for _, other := range []string{"Alpha", "Beta", diskMarker} {
+				if other != test.marker {
+					c.Assert(result, qt.Not(qt.Contains), other+"Marker")
+				}
+			}
+		}
+	}
+	assertMarkers("Disk")
+	uri := keeper.FileURI(filepath.Join(f.root, "api.go"))
+	for _, test := range []struct {
+		name   string
+		client *keeper.Client
+	}{{"alpha", alpha}, {"beta", beta}} {
+		var definition json.RawMessage
+		c.Assert(test.client.Call(ctx, "textDocument/definition", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]int{"line": 3, "character": 15}}, &definition), qt.IsNil)
+		c.Assert(string(definition), qt.Contains, `"line":2`)
+		var rename json.RawMessage
+		c.Assert(test.client.Call(ctx, "textDocument/rename", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": map[string]int{"line": 2, "character": 8}, "newName": "Renamed" + test.name}, &rename), qt.IsNil)
+		c.Assert(string(rename), qt.Contains, "Renamed"+test.name)
+		c.Assert(string(rename), qt.Contains, `"version":1`)
+	}
+	// Different unsaved diagnostics must remain owned by their editor session.
+	c.Assert(alpha.Notify(ctx, "textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": uri, "version": 2}, "contentChanges": []map[string]string{{"text": editorSource("Alpha") + "var broken = MissingAlpha\n"}}}), qt.IsNil)
+	var fenced json.RawMessage
+	c.Assert(alpha.Call(ctx, "workspace/symbol", map[string]any{"query": "AlphaMarker"}, &fenced), qt.IsNil)
+	c.Assert(nativeText(t, ctx, a, "go_diagnostics", map[string]any{"files": []string{filepath.Join(f.root, "api.go")}}), qt.Contains, "MissingAlpha")
+	c.Assert(nativeText(t, ctx, b, "go_diagnostics", map[string]any{"files": []string{filepath.Join(f.root, "api.go")}}), qt.Not(qt.Contains), "MissingAlpha")
+	c.Assert(alpha.Notify(ctx, "textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": uri, "version": 3}, "contentChanges": []map[string]string{{"text": editorSource("Alpha")}}}), qt.IsNil)
+	c.Assert(alpha.Call(ctx, "workspace/symbol", map[string]any{"query": "AlphaMarker"}, &fenced), qt.IsNil)
+	for _, name := range []string{"api.go", "external.go"} {
+		path := filepath.Join(f.root, name)
+		info, err := os.Stat(path)
+		c.Assert(err, qt.IsNil)
+		if name == "api.go" {
+			writeEditorSource(t, f.root, "Save")
+		} else {
+			c.Assert(os.WriteFile(path, []byte("package fixture\nfunc ChangeSignal() {}\n"), 0o600), qt.IsNil)
+		}
+		c.Assert(os.Chtimes(path, info.ModTime(), info.ModTime()), qt.IsNil)
+	}
+	// The disk request rebuilds its keeper. Neither editor may lose its buffer
+	// or document version, and their unopened file must see the disk update.
+	c.Assert(nativeText(t, ctx, disk, "go_search", map[string]any{"query": "Marker"}), qt.Contains, "SaveMarker")
+	assertMarkers("Save")
+	for _, agent := range []*mcp.ClientSession{a, b, disk} {
+		c.Assert(nativeText(t, ctx, agent, "go_search", map[string]any{"query": "Signal"}), qt.Contains, "ChangeSignal")
+	}
+	result, err := a.CallTool(ctx, &mcp.CallToolParams{Name: "go_rename_symbol", Arguments: map[string]any{"file": filepath.Join(f.root, "api.go"), "symbol": "AlphaMarker", "new_name": "RenamedAlpha"}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s", contentText(result)))
+	c.Assert(contentText(result), qt.Contains, "RenamedAlpha")
+	data, err := json.Marshal(result.GetMeta()[bridge.MetadataKey])
+	c.Assert(err, qt.IsNil)
+	var metadata manager.Metadata
+	c.Assert(json.Unmarshal(data, &metadata), qt.IsNil)
+	c.Assert(metadata.EditorSession, qt.Equals, alphaInfo.Handle)
+	c.Assert(metadata.Documents[uri], qt.Equals, int32(3))
+	// Closing one editor must invalidate its handle without stopping B or disk.
+	c.Assert(alpha.Close(ctx), qt.IsNil)
+	closeA()
+	_, err = f.s.Attach(ctx, bridge.Selection{EditorSession: alphaInfo.Handle}, "stale")
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(nativeText(t, ctx, b, "go_search", map[string]any{"query": "BetaMarker"}), qt.Contains, "BetaMarker")
+	closeB()
+	closeDisk()
+	restarted := f.s.Control(ctx, Request{Version: 1, Operation: "backend.restart", ID: betaInfo.ShardKey})
+	c.Assert(restarted.Error, qt.IsNil)
+	_, err = f.s.Attach(ctx, bridge.Selection{EditorSession: betaInfo.Handle}, "old-epoch")
+	c.Assert(err, qt.IsNotNil)
+	// A new connection supplies its own overlays after restart; no replay is
+	// invented by the broker from the disconnected editor's old buffers.
+	_, next := openEditor(t, ctx, f, "editor reconnect", "Next")
+	c.Assert(next.Identity.BackendEpoch, qt.Not(qt.Equals), betaInfo.Identity.BackendEpoch)
+	c.Assert(next.Handle, qt.Not(qt.Equals), betaInfo.Handle)
+	reconnected, closeReconnected := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{EditorSession: next.Handle})
+	c.Assert(nativeText(t, ctx, reconnected, "go_search", map[string]any{"query": "Marker"}), qt.Contains, "NextMarker")
+	closeReconnected()
+}
+
+// Raw sockets are admitted only by the authenticated broker. Unsupported
+// selections fail before any native process can be started.
+func TestEditorSelectionRefusedWithoutBackend(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	s, factory := testService(t)
+	server, client := net.Pipe()
+	t.Cleanup(func() { c.Check(client.Close(), qt.IsNil) })
+	done := make(chan struct{})
+	go func() { defer close(done); defer s.closeConnection(server); s.handle(t.Context(), server) }()
+	c.Assert(json.NewEncoder(client).Encode(Request{Version: 1, Operation: "lsp", Selection: bridge.Selection{Root: t.TempDir()}}), qt.IsNil)
+	var response Response
+	c.Assert(json.NewDecoder(client).Decode(&response), qt.IsNil)
+	c.Assert(response.Error.Code, qt.Equals, contract.CodeUnsupportedBackend)
+	<-done
+	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+	_, err := s.Attach(t.Context(), bridge.Selection{EditorSession: "untrusted", Root: "/"}, "client")
+	c.Assert(err, qt.IsNotNil)
+	var failure *contract.Error
+	c.Assert(err, qt.ErrorAs, &failure)
+	c.Assert(failure.Data().Code, qt.Equals, contract.CodeInvalidConfiguration)
+}
+
+func TestNativeEditorSurvivesDiskIdleEviction(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	limits := manager.DefaultOptions()
+	limits.IdleTTL = 30 * time.Millisecond
+	limits.PollInterval = 10 * time.Millisecond
+	f := newEditorFixture(t, ctx, limits)
+	client, info := openEditor(t, ctx, f, "retained editor", "Overlay")
+	agent, closeAgent := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{EditorSession: info.Handle})
+	disk, closeDisk := nativeClient(t, ctx, f.runtimeDir, f.root)
+	c.Assert(nativeText(t, ctx, disk, "go_search", map[string]any{"query": "Marker"}), qt.Contains, "DiskMarker")
+	closeDisk()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for len(f.s.manager.Status().Contexts) > 0 {
+		select {
+		case <-ctx.Done():
+			t.Fatal("disk context did not expire")
+		case <-ticker.C:
+		}
+	}
+	c.Assert(nativeText(t, ctx, agent, "go_search", map[string]any{"query": "Marker"}), qt.Contains, "OverlayMarker")
+	retained, err := f.s.editors.Lookup(info.Handle)
+	c.Assert(err, qt.IsNil)
+	c.Assert(retained.Identity, qt.DeepEquals, info.Identity)
+	c.Assert(f.pool.Status(), qt.HasLen, 1)
+	c.Assert(f.pool.Status()[0].Epoch, qt.Equals, info.Identity.BackendEpoch)
+	diskAgain, closeAgain := nativeClient(t, ctx, f.runtimeDir, f.root)
+	c.Assert(nativeText(t, ctx, diskAgain, "go_search", map[string]any{"query": "Marker"}), qt.Contains, "DiskMarker")
+	c.Assert(nativeText(t, ctx, agent, "go_search", map[string]any{"query": "Marker"}), qt.Contains, "OverlayMarker")
+	closeAgain()
+	closeAgent()
+	c.Assert(client.Close(ctx), qt.IsNil)
+}

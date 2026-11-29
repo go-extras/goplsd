@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/editor"
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/supervisor"
@@ -15,6 +16,8 @@ import (
 // Run owns the entire foreground service lifetime. OS service installation is
 // separate; an installed supervisor can run this same command without a shell.
 func Run(ctx context.Context, config Config, options supervisor.Options) (err error) {
+	options.IdleTTL = config.Limits.IdleTTL
+	options.MaxSessionsPerShard = config.Limits.MaxSessionsPerShard
 	pool, err := supervisor.New(options)
 	if err != nil {
 		return err
@@ -34,6 +37,10 @@ func Run(ctx context.Context, config Config, options supervisor.Options) (err er
 		defer cancel()
 		err = errors.Join(err, s.Close(closeCtx))
 	}()
+	s.editors, err = editor.New(pool, config.Limits)
+	if err != nil {
+		return err
+	}
 	s.backendStatus = func() any { return pool.Status() }
 	s.backendIdentity = pool.Identity
 	s.upgrade = func(ctx context.Context, executable, manifest string) (err error) {
@@ -58,6 +65,9 @@ func Run(ctx context.Context, config Config, options supervisor.Options) (err er
 			shards[status.ShardKey] = true
 		}
 		for shard := range shards {
+			if err := s.editors.CloseShard(ctx, shard); err != nil {
+				return err
+			}
 			if err := s.manager.Drain(ctx, shard, "backend_upgrade"); err != nil {
 				return err
 			}
@@ -85,6 +95,9 @@ func (f *poolFactory) Open(ctx context.Context, spec manager.Spec, generation ui
 }
 func (f *poolFactory) DrainShard(ctx context.Context, key string) error {
 	return f.pool.DrainShard(ctx, key)
+}
+func (f *poolFactory) TryDrainIdleShard(ctx context.Context, key string) (bool, error) {
+	return f.pool.TryDrainIdleShard(ctx, key)
 }
 
 type poolSession struct{ *supervisor.Session }

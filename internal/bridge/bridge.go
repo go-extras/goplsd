@@ -27,12 +27,13 @@ const MinimumSequenceKey = "go-extras.github.io/goplsd/minSequence"
 // Selection is immutable launcher intent. Client roots are consulted only when
 // no explicit root/context was selected. CWD is captured by the launcher once.
 type Selection struct {
-	ContextID string   `json:"contextId,omitempty"`
-	Root      string   `json:"root,omitempty"`
-	Profile   string   `json:"profile,omitempty"`
-	CWD       string   `json:"cwd"`
-	Multi     bool     `json:"multi,omitempty"`
-	Roots     []string `json:"-"`
+	EditorSession string   `json:"editorSession,omitempty"`
+	ContextID     string   `json:"contextId,omitempty"`
+	Root          string   `json:"root,omitempty"`
+	Profile       string   `json:"profile,omitempty"`
+	CWD           string   `json:"cwd"`
+	Multi         bool     `json:"multi,omitempty"`
+	Roots         []string `json:"-"`
 }
 
 type Binding interface {
@@ -102,7 +103,7 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 	defer cancel()
 	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire}
 	defer func() { runErr = errors.Join(runErr, c.release()) }()
-	server := mcp.NewServer(&mcp.Implementation{Name: "goplsd", Version: "m1"}, &mcp.ServerOptions{
+	server := mcp.NewServer(&mcp.Implementation{Name: "goplsd", Version: "m2"}, &mcp.ServerOptions{
 		SupportedProtocolVersions: []string{"2025-11-25"},
 		Capabilities:              &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 		Logger:                    slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -167,11 +168,11 @@ func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, req
 	if !ok {
 		return nil, rpcError(contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil))
 	}
-	if c.selection.Multi && c.selection.Root == "" && c.selection.ContextID == "" {
+	if c.selection.Multi && c.selection.Root == "" && c.selection.ContextID == "" && c.selection.EditorSession == "" {
 		c.readyOnce.Do(func() { close(c.ready) })
 		return initialized, nil
 	}
-	if c.selection.ContextID == "" && c.selection.Root == "" && params.Capabilities != nil && params.Capabilities.RootsV2 != nil { //nolint:staticcheck // Roots capability presence is required by the pinned MCP 2025-11-25 routing contract.
+	if c.selection.ContextID == "" && c.selection.Root == "" && c.selection.EditorSession == "" && params.Capabilities != nil && params.Capabilities.RootsV2 != nil { //nolint:staticcheck // Roots capability presence is required by the pinned MCP 2025-11-25 routing contract.
 		// MCP allows roots/list only after initialized. The qualified v0.24.0
 		// endpoint omits Instructions, so deferring attachment loses no text.
 		c.mu.Lock()
@@ -239,7 +240,7 @@ func (c *connection) initialized(ctx context.Context, request *mcp.InitializedRe
 }
 
 func (c *connection) rootsChanged(_ context.Context, _ *mcp.RootsListChangedRequest) {
-	if c.selection.Root != "" || c.selection.ContextID != "" {
+	if c.selection.Root != "" || c.selection.ContextID != "" || c.selection.EditorSession != "" {
 		return
 	}
 	if c.selection.Multi {

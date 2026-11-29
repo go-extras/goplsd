@@ -1,0 +1,226 @@
+# Install, update and remove goplsd
+
+The optional `goplsd daemon` controller installs a service for the current user.
+The same verified backend, private IPC and foreground implementation are used
+on Linux, macOS and Windows. No administrator-owned system service is installed.
+
+## Prerequisites and release contents
+
+Use a native release for your OS and architecture. The qualified matrix is
+Linux amd64, macOS arm64 and amd64, and Windows amd64. Native Windows
+qualification uses Windows Server 2025; other Windows versions require both
+AF_UNIX and peer-process identity support and are not separately qualified by
+that run. Release qualification records the actual runner versions;
+cross-compiled artifacts without native evidence are not
+declared supported. A local Go SDK and Git must be available. The backend is the
+pinned private `v0.24.0-goplsd.2` variant; an arbitrary stock `gopls` installation
+cannot replace it because the service requires authenticated backend endpoints.
+
+The archive contains `bin/goplsd` and `bin/gopls` (`.exe` on Windows), the backend
+manifest next to `gopls`, the release manifest, license notices and this guide.
+Releases are unsigned unless their metadata explicitly supplies a verified
+signature/attestation. The macOS binaries are not notarized. Checksums establish
+integrity relative to the expected digest; they do not authenticate a publisher.
+
+From a source checkout, validate and extract an archive into a new directory:
+
+```sh
+python3 scripts/release.py extract \
+  --archive /absolute/path/goplsd-release.zip \
+  --sha256 EXPECTED_SHA256 \
+  --destination /absolute/path/goplsd-release
+```
+
+Use the published expected digest from a trusted release channel. The extractor
+rejects traversal, links, duplicates, missing files and digest mismatches. It
+does not overwrite an existing destination. An extracted bundle can be moved
+to an offline machine; installation does not download packages, executables or
+Go toolchains. Source builds use `make build private-backend`; the selected Go
+compiler must satisfy the repository's documented toolchain requirements.
+
+## Linux and macOS quickstart
+
+All paths below are examples; use the absolute paths to your extracted bundle
+and intended Go SDK. Installation resolves the Go launcher and records an
+explicit environment, so an editor, launchd or systemd cannot accidentally use
+a different interactive-shell `PATH`.
+
+```sh
+/absolute/path/goplsd-release/bin/goplsd daemon install \
+  --backend /absolute/path/goplsd-release/bin/gopls \
+  --backend-manifest /absolute/path/goplsd-release/bin/gopls.manifest.json \
+  --go /absolute/path/go/bin/go \
+  --login
+
+/absolute/path/goplsd-release/bin/goplsd daemon start
+/absolute/path/goplsd-release/bin/goplsd daemon doctor --json
+/absolute/path/goplsd-release/bin/goplsd project add --root /absolute/path/project
+/absolute/path/goplsd-release/bin/goplsd context list
+```
+
+`install` verifies and stages the files but does not start the service. Repeating
+the identical installation is safe. The doctor result separately reports
+`installed`, `loaded` and `ready`; only an authenticated broker response with
+this installation's identity establishes readiness. The output includes its
+native service label/domain, selected immutable executable, Go launcher, runtime
+directory and configuration directory.
+
+`--login` is optional. Without it, explicit `daemon start` still works. On Linux,
+the controller links a user unit and enables it only with `--login`; it never
+enables lingering or changes system policy. On macOS, login installations write
+a LaunchAgent into `~/Library/LaunchAgents`; non-login definitions live in the
+private installation directory. A GUI launchd domain must exist to start a
+LaunchAgent. No root LaunchDaemon is installed.
+
+Linux requires an available systemd user manager for `daemon` start/stop. A
+desktop logout may stop that manager; SSH and lingering behavior follow the
+host's existing configuration. macOS LaunchAgents are scoped to GUI login. A
+missing user manager produces an actionable error and retains the verified
+installation; foreground mode remains available.
+
+## Windows quickstart
+
+Run these commands as the intended ordinary user in PowerShell. Use the real
+Go SDK path and the extracted `.exe` filenames:
+
+```powershell
+& 'C:\Tools\goplsd-release\bin\goplsd.exe' daemon install `
+  --backend 'C:\Tools\goplsd-release\bin\gopls.exe' `
+  --backend-manifest 'C:\Tools\goplsd-release\bin\gopls.exe.manifest.json' `
+  --go 'C:\Program Files\Go\bin\go.exe' `
+  --login
+
+& 'C:\Tools\goplsd-release\bin\goplsd.exe' daemon start
+& 'C:\Tools\goplsd-release\bin\goplsd.exe' daemon doctor --json
+& 'C:\Tools\goplsd-release\bin\goplsd.exe' project add --root 'C:\Projects\example'
+```
+
+The optional login job is an inspectable Task Scheduler task using the current
+user SID, `InteractiveToken` and `LeastPrivilege`. It stores no password, runs
+only in that user's logged-on session and requires no machine-wide service.
+Duplicate task instances are ignored. Startup failures have a bounded retry
+count. Executable arguments preserve spaces and Unicode. Windows IPC uses the
+already-qualified native AF_UNIX transport with protected owner-only DACLs and
+peer-process token verification; this is not an unauthenticated loopback fallback.
+Systems without the required transport fail before semantic access.
+
+## Paths and environment
+
+The default installation is `goplsd/installation` below the OS user configuration
+directory. The project registry remains in its parent `goplsd` directory. The
+runtime path is `goplsd/run` below the OS user cache directory. Linux deliberately
+uses this owner-only cache fallback rather than relying on an absent or insecure
+`XDG_RUNTIME_DIR`. The systemd user manager itself may need its normal XDG/DBus
+session environment; the controller does not invent a privileged substitute.
+
+For isolated installations, use `--install-dir`, `--runtime-dir`, `--config-dir`
+and `--service-dir` during install, then supply the same `--install-dir` to daemon
+operations and the same `--runtime-dir` to editor/agent/management commands.
+The installation path determines a unique native label. The installer refuses
+an unmanaged conflicting definition, modified owned definition or active runtime
+belonging to a different service. It does not repair these by killing a PID or
+deleting unknown files.
+
+Only documented environment variables are captured: `PATH`, home/user-profile
+directories, temporary directories, Windows system directories, `GOPATH`,
+`GOCACHE`, `GOMODCACHE`, `LANG` and `LC_ALL`. Arbitrary shell variables and
+credentials are not persisted. Workspace-specific Go target/build configuration
+belongs to registered profiles. Module/toolchain downloads remain disabled by
+the managed workspace policy. Install with the intended Go SDK and inspect the
+effective profile using `goplsd doctor --root /absolute/path/project`.
+
+## Update, rollback and interruption
+
+Verify and extract each new bundle into a new directory. Updating never
+overwrites a running binary, including on Windows:
+
+```sh
+/absolute/path/new-release/bin/goplsd daemon update \
+  --executable /absolute/path/new-release/bin/goplsd \
+  --backend /absolute/path/new-release/bin/gopls \
+  --backend-manifest /absolute/path/new-release/bin/gopls.manifest.json
+
+/absolute/path/new-release/bin/goplsd daemon rollback
+```
+
+Update checks Go build identity, platform, version output and the pinned backend
+manifest before stopping anything. It stages content-addressed immutable files,
+records an atomic activation journal, drains the owned service, activates the
+new definition and waits for authenticated readiness. A failed activation
+restores the previous binary and captured Go environment when possible. The
+previous version is retained; rollback does not silently downgrade the project
+registry schema. Unsupported schemas fail without rewriting recoverable data.
+
+If the controller or machine stops between publication steps, run `daemon
+rollback` using the same installation directory. Recovery accepts only the
+exact previous/candidate definitions recorded in the private journal; unrelated
+changes are retained and reported. An unknown future journal/installation schema
+is not rewritten. At most 32 immutable versions are retained; a clean uninstall
+and reinstall preserves the project registry and resets installer history.
+
+No semantic request is replayed automatically through an update. Editor clients
+must reconnect and reinitialize their own unsaved state; attached agent handles
+expire with the owning sessions. A mounted project that disappears becomes
+unavailable and must be revalidated before use. Suspend/resume and external disk
+changes use the same freshness/recovery contract as foreground mode.
+
+## Stop and removal
+
+```sh
+goplsd daemon stop
+goplsd daemon uninstall
+# Explicitly delete the project registry as well:
+goplsd daemon uninstall --purge
+```
+
+Stop sends an authenticated installation-bound shutdown, waits for service and
+backend lifetime locks, and writes a private stop latch. That latch also makes
+an already-queued Windows job exit before starting a backend. Stop remains in
+effect across login triggers until `daemon start` explicitly clears it. Stop
+and removal have finite deadlines; an unconfirmed shutdown leaves recoverable
+state and reports an error.
+
+Uninstall removes the verified owned user-service definition/task and its
+installation manifest. By default it retains project registration/configuration.
+`--purge` deletes only the private registry file; unrelated configuration files
+and source checkouts are preserved. Immutable binary directories are retained
+for explicit removal, including when a Windows installer is itself running from
+one of them. No uninstall path recursively deletes a user-selected directory.
+Repeated uninstall is safe.
+
+The second command in the example removes installation state. If you want purge,
+choose `uninstall --purge` instead of first running plain `uninstall`; after the
+manifest is removed the controller no longer assumes authority over old data.
+
+## Foreground operation and diagnostics
+
+For containers, remote hosts without a GUI/user manager or another supervisor:
+
+```sh
+goplsd serve \
+  --backend /absolute/path/gopls \
+  --backend-manifest /absolute/path/gopls.manifest.json \
+  --go /absolute/path/go/bin/go
+```
+
+`serve` handles SIGINT/SIGTERM, drains sessions and owns child lifetimes. Exit 2
+means invalid CLI usage; exit 1 reports operational failure; successful shutdown
+returns 0. Protocol stdout belongs to `mcp` and `lsp`; foreground diagnostics use
+stderr. Linux service diagnostics use the journal and macOS uses separate
+service stdout/stderr paths in the private installation directory. Task
+Scheduler exposes Windows launch/exit status; `daemon doctor` and foreground
+`serve` expose actionable startup failures.
+
+Use `daemon doctor` for installed-job state, `status` for context/resource state,
+`doctor --root PATH` for a cold workspace diagnosis and `support` for redacted
+support output. A loaded but unready job is a startup or ownership problem,
+not proof that the native backend can serve a workspace. Verify the selected
+SDK/bundle and available mount before retrying; deleting the project registry
+is not the default recovery procedure.
+
+Architecture, client examples and backend patch provenance are maintained in
+the [goplsd documentation](https://github.com/go-extras/goplsd/tree/master/docs).
+The [launchd guide](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html),
+[systemd user-service reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)
+and [Task Scheduler documentation](https://learn.microsoft.com/en-us/windows/win32/taskschd/logon-trigger-example--xml-)
+describe the underlying OS lifecycle mechanisms.

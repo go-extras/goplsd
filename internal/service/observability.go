@@ -86,6 +86,15 @@ func (f *observedFactory) DrainShard(ctx context.Context, key string) error {
 	}
 	return nil
 }
+func (f *observedFactory) TryDrainIdleShard(ctx context.Context, key string) (bool, error) {
+	if drainer, ok := f.Factory.(manager.IdleShardDrainer); ok {
+		return drainer.TryDrainIdleShard(ctx, key)
+	}
+	if drainer, ok := f.Factory.(manager.ShardDrainer); ok {
+		return true, drainer.DrainShard(ctx, key)
+	}
+	return false, nil
+}
 
 func remediation(err error) string {
 	code := contract.CodeBackendFailure

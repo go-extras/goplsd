@@ -49,6 +49,13 @@ type ShardDrainer interface {
 	DrainShard(context.Context, string) error
 }
 
+// IdleShardDrainer distinguishes automatic cache recycling from an explicit
+// restart. Live editor sessions may veto recycling; false retains the consumed
+// session budget so the manager refuses further allocation until safe drain.
+type IdleShardDrainer interface {
+	TryDrainIdleShard(context.Context, string) (bool, error)
+}
+
 // Session is a retained disk-only keeper, not an MCP client shared by agents.
 // Barrier validates initial package loading on a newly reconstructed keeper;
 // merely delivering notifications or ending progress is insufficient.
@@ -105,13 +112,17 @@ func DefaultOptions() Options {
 // Metadata describes the accepted disk observation, not an atomic filesystem
 // transaction. A concurrent write seen by the post-result scan rejects a result.
 type Metadata struct {
-	Identity     contract.Identity   `json:"identity"`
-	Sequence     uint64              `json:"sequence"`
-	Revision     string              `json:"revision"`
-	Fresh        bool                `json:"fresh"`
-	ProfileKey   string              `json:"profileKey"`
-	OriginClient string              `json:"originClient"`
-	Proposal     *editguard.Proposal `json:"proposal,omitempty"`
+	Identity         contract.Identity   `json:"identity"`
+	Sequence         uint64              `json:"sequence"`
+	Revision         string              `json:"revision"`
+	Fresh            bool                `json:"fresh"`
+	ProfileKey       string              `json:"profileKey"`
+	OriginClient     string              `json:"originClient"`
+	EditorSession    string              `json:"editorSession,omitempty"`
+	NativeSession    string              `json:"nativeSession,omitempty"`
+	DocumentSequence uint64              `json:"documentSequence,omitempty"`
+	Documents        map[string]int32    `json:"documents,omitempty"`
+	Proposal         *editguard.Proposal `json:"proposal,omitempty"`
 }
 
 type ContextStatus struct {

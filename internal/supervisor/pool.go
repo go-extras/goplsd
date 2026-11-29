@@ -34,10 +34,12 @@ const (
 )
 
 type Options struct {
-	RuntimeDir  string
-	Executable  string
-	Manifest    string
-	MaxBackends int
+	RuntimeDir          string
+	Executable          string
+	Manifest            string
+	MaxBackends         int
+	IdleTTL             time.Duration
+	MaxSessionsPerShard int
 }
 
 // SessionSpec is a snapshot of the resolved context and effective profile.
@@ -101,10 +103,15 @@ type process struct {
 	mu       sync.Mutex
 	err      error
 	sessions map[*Session]struct{}
+	editors  map[*EditorSession]struct{}
 	closing  bool
 	stopOnce sync.Once
 	stopped  chan struct{}
 	stopErr  error
+	pending  int
+	uses     int
+	idleAt   time.Time
+	initial  net.Conn // authenticated listener readiness; consumed by first session
 }
 
 type BackendStatus struct {
@@ -115,7 +122,16 @@ type BackendStatus struct {
 }
 
 func New(options Options) (*Pool, error) {
+	if options.IdleTTL == 0 {
+		options.IdleTTL = 5 * time.Minute
+	}
+	if options.MaxSessionsPerShard == 0 {
+		options.MaxSessionsPerShard = 100
+	}
 	if options.MaxBackends <= 0 || options.MaxBackends > 64 || !filepath.IsAbs(options.Executable) || !filepath.IsAbs(options.Manifest) {
+		return nil, failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+	}
+	if options.IdleTTL < 0 || options.MaxSessionsPerShard < 1 || options.MaxSessionsPerShard > 65536 {
 		return nil, failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
 	if err := localipc.Prepare(options.RuntimeDir); err != nil {
@@ -139,7 +155,10 @@ func New(options Options) (*Pool, error) {
 		return nil, errors.Join(err, lock.Close())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Pool{options: options, lock: lock, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), closedDone: make(chan struct{}), executable: executable, identity: backend.PrivateVariant + ":" + executable.SHA256(), nextEpoch: epoch, launchBackend: launch, removeCandidateDir: os.RemoveAll}, nil
+	p := &Pool{options: options, lock: lock, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), closedDone: make(chan struct{}), executable: executable, identity: backend.PrivateVariant + ":" + executable.SHA256(), nextEpoch: epoch, launchBackend: launch, removeCandidateDir: os.RemoveAll}
+	p.wg.Add(1)
+	go p.maintainSessions()
+	return p, nil
 }
 
 // Identity changes only after an explicitly qualified upgrade is published.
@@ -176,11 +195,20 @@ func cloneSpec(spec SessionSpec) (SessionSpec, error) {
 // independently initialized keeper. Cancelling one waiter never cancels another
 // waiter's shared process startup. Pool.Close owns cancellation of that work.
 func (p *Pool) Open(ctx context.Context, spec SessionSpec) (*Session, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	spec, err := cloneSpec(spec)
 	if err != nil {
+		return nil, err
+	}
+	proc, release, err := p.reserveProcess(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return proc.open(ctx, spec)
+}
+
+func (p *Pool) acquireProcess(ctx context.Context, spec SessionSpec) (*process, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	p.mu.Lock()
@@ -227,7 +255,7 @@ func (p *Pool) Open(ctx context.Context, spec SessionSpec) (*Session, error) {
 	if e.err != nil {
 		return nil, e.err
 	}
-	return e.process.open(ctx, spec)
+	return e.process, nil
 }
 
 func (p *Pool) start(spec SessionSpec, e *entry, options Options, executable *backend.Executable, epoch uint64) {
@@ -241,6 +269,9 @@ func (p *Pool) start(spec SessionSpec, e *entry, options Options, executable *ba
 		delete(p.entries, spec.ShardKey)
 	}
 	if process != nil {
+		process.mu.Lock()
+		process.markIdleLocked(time.Now())
+		process.mu.Unlock()
 		p.wg.Add(1)
 		go p.reap(spec.ShardKey, e, process)
 	}
@@ -348,7 +379,7 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 		return nil, failure(contract.CodeBackendFailure, spec.Identity, err)
 	}
 	resultErr = errors.Join(resultErr, closeFile(reader))
-	proc = &process{cmd: cmd, adapter: adapter, epoch: epoch, dir: dir, socket: socket, owner: writer, done: make(chan struct{}), sessions: make(map[*Session]struct{}), stopped: make(chan struct{})}
+	proc = &process{cmd: cmd, adapter: adapter, epoch: epoch, dir: dir, socket: socket, owner: writer, done: make(chan struct{}), sessions: make(map[*Session]struct{}), editors: make(map[*EditorSession]struct{}), stopped: make(chan struct{})}
 	go proc.wait()
 	defer func() {
 		if resultErr != nil {
@@ -382,6 +413,20 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 	if err := localipc.SecureSocket(socket); err != nil {
 		return proc, err
 	}
+	// bind creates the socket inode before listen makes it connectable. Retain
+	// an authenticated connection as readiness evidence and as the first real
+	// LSP session, rather than creating a throwaway session in the native cache.
+	initial, err := waitPrivateListener(ctx, proc.done, socket, localipc.Dial)
+	if err != nil {
+		return proc, err
+	}
+	proc.mu.Lock()
+	if proc.closing {
+		proc.mu.Unlock()
+		return proc, errors.Join(proc.errValue(), initial.Close())
+	}
+	proc.initial = initial
+	proc.mu.Unlock()
 	return proc, nil
 }
 
@@ -403,11 +448,31 @@ func (p *process) wait() {
 	p.mu.Lock()
 	p.err = err
 	p.closing = true
+	initial := p.initial
+	p.initial = nil
 	sessions := make([]*Session, 0, len(p.sessions))
 	for session := range p.sessions {
 		sessions = append(sessions, session)
 	}
+	editors := make([]*EditorSession, 0, len(p.editors))
+	for session := range p.editors {
+		editors = append(editors, session)
+	}
 	p.mu.Unlock()
+	if initial != nil {
+		if closeErr := initial.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			p.mu.Lock()
+			p.err = errors.Join(p.err, closeErr)
+			p.mu.Unlock()
+		}
+	}
+	for _, session := range editors {
+		if closeErr := session.Close(); closeErr != nil {
+			p.mu.Lock()
+			p.err = errors.Join(p.err, closeErr)
+			p.mu.Unlock()
+		}
+	}
 	for _, session := range sessions {
 		session.abort()
 	}
@@ -441,7 +506,7 @@ func (p *process) open(ctx context.Context, spec SessionSpec) (_ *Session, resul
 		return nil, failure(contract.CodeBackendFailure, spec.Identity, nil)
 	}
 	p.mu.Unlock()
-	conn, err := localipc.Dial(ctx, p.socket)
+	conn, err := p.takeConnection(ctx)
 	if err != nil {
 		return nil, failure(contract.CodeBackendFailure, spec.Identity, err)
 	}
@@ -507,9 +572,15 @@ func (p *Pool) Status() []BackendStatus {
 			proc := e.process
 			proc.mu.Lock()
 			status.Epoch = proc.epoch
-			status.Sessions = len(proc.sessions)
+			status.Sessions = len(proc.sessions) + len(proc.editors)
 			status.State = "idle"
 			for session := range proc.sessions {
+				if session.ready {
+					status.State = "ready"
+					break
+				}
+			}
+			for session := range proc.editors {
 				if session.ready {
 					status.State = "ready"
 					break
@@ -599,11 +670,25 @@ func (p *process) stopOwned() {
 	defer close(p.stopped)
 	p.mu.Lock()
 	p.closing = true
+	initial := p.initial
+	p.initial = nil
 	sessions := make([]*Session, 0, len(p.sessions))
 	for session := range p.sessions {
 		sessions = append(sessions, session)
 	}
+	editors := make([]*EditorSession, 0, len(p.editors))
+	for session := range p.editors {
+		editors = append(editors, session)
+	}
 	p.mu.Unlock()
+	if initial != nil {
+		if err := initial.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			p.stopErr = errors.Join(p.stopErr, err)
+		}
+	}
+	for _, session := range editors {
+		p.stopErr = errors.Join(p.stopErr, session.Close())
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer cancel()
 	for _, session := range sessions {
@@ -729,6 +814,7 @@ func (s *Session) finish() {
 		s.process.mu.Lock()
 		s.ready = false
 		delete(s.process.sessions, s)
+		s.process.markIdleLocked(time.Now())
 		s.process.mu.Unlock()
 		close(s.done)
 	})

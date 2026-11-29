@@ -63,7 +63,7 @@ func (a *Adapter) ConnectMCP(parent context.Context, handle Handle, transcript i
 		return nil, adapterError(parent, "mcp_initialize", state.identity, contract.CodeNotReady, nil)
 	}
 	deadline := time.Now().Add(startupTimeout)
-	if !state.everMCPInitialized && state.startupDeadline.Before(deadline) {
+	if !state.everMCPInitialized && !state.lazyMCP && state.startupDeadline.Before(deadline) {
 		deadline = state.startupDeadline
 	}
 	a.mu.Unlock()
