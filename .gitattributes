@@ -1,3 +1,4 @@
 * text=auto eol=lf
 # Unified patch context prefixes are syntax, including before Go tabs/blank lines.
 patches/*.patch whitespace=-blank-at-eol,-space-before-tab
+research/gopls-patches/*.patch whitespace=-blank-at-eol,-space-before-tab

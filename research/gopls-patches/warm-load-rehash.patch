@@ -1,0 +1,27 @@
+diff --git a/gopls/internal/cache/fs_validate.go b/gopls/internal/cache/fs_validate.go
+index a860a82..6cb08c7 100644
+--- a/gopls/internal/cache/fs_validate.go
++++ b/gopls/internal/cache/fs_validate.go
+@@ -69,7 +69,8 @@ func fileStatFromInfo(fi fs.FileInfo) (cachedFileStat, bool) {
+ // at least racyCleanWindow older than storeTimeNano, meaning the file can be
+ // trusted unchanged without re-reading its contents.
+ func (st cachedFileStat) isRacyClean(want cachedFileStat, storeTimeNano int64) bool {
+-	return st == want && want.ModTimeNano > 0 && storeTimeNano-want.ModTimeNano >= racyCleanWindow
++	// Always verify mutable workspace inputs in this experiment.
++	return false
+ }
+ 
+ func statFile(path string, dirStats map[string]cachedFileStat) (cachedFileStat, bool) {
+diff --git a/gopls/internal/cache/fs_validate_test.go b/gopls/internal/cache/fs_validate_test.go
+index 627e3ee..e33aa37 100644
+--- a/gopls/internal/cache/fs_validate_test.go
++++ b/gopls/internal/cache/fs_validate_test.go
+@@ -202,7 +202,7 @@ func TestCachedFileStatRacyClean(t *testing.T) {
+ 		got, wnt cachedFileStat
+ 		want     bool
+ 	}{
+-		{"exact at boundary", old, old, true},
++		{"identical old metadata still requires reading content", old, old, false},
+ 		{"within racy window", recent, recent, false},
+ 		{"zero mtime", zeroTime, zeroTime, false},
+ 		{"size mismatch", cachedFileStat{ModTimeNano: old.ModTimeNano, Size: 101, SysID: 7}, old, false},
