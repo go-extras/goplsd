@@ -155,7 +155,29 @@ def chart(summary):
     return "\n".join(items) + "\n"
 
 
-def pilot_chart(raw, protocol):
+def independent_results(raw, extra, protocol):
+    comparison = protocol["comparison"]
+    for key in ("fixture", "tools", "manifestSHA256", "oracleSHA256", "platform", "cgroup"):
+        if raw[key] != extra[key]:
+            raise ValueError(f"independent comparison differs in {key}")
+    if extra["smoke"]:
+        raise ValueError("independent comparison requires exact measurements")
+    rows = []
+    for row in extra["observations"]:
+        if row["arm"] != "independent-gopls":
+            raise ValueError("independent comparison contains another arm")
+        observation = {"repeat": row["repeat"], "scenario": row["scenario"],
+                       "admitted": len(row["initial"]), "complete": row["complete"], "oomKills": row["oomKills"]}
+        if row["complete"]:
+            observation.update(observations(row, comparison), peakPSS=row["peakPSSBytes"],
+                               nativeRoots=[sample["rootProcessCount"] for sample in row["steady"]])
+        else:
+            observation["failure"] = row.get("failure")
+        rows.append(observation)
+    return rows
+
+
+def pilot_chart(raw, protocol, independent=None):
     comparison = protocol["comparison"]
     rows = {row["arm"]: row for row in raw["observations"]
             if row["repeat"] == 0 and row["scenario"] == "identical" and row["complete"]}
@@ -165,23 +187,30 @@ def pilot_chart(raw, protocol):
     arms = [("shared-gopls", "Shared gopls", "#365a7c"),
             ("prototype-reuse-off", "Prototype, reuse off", "#a2572d"),
             ("prototype-reuse-on", "Prototype, reuse on", "#167d6e")]
+    for row in independent or ():
+        if row["repeat"] == 0 and row["scenario"] == "identical" and row["complete"]:
+            measures["independent-gopls"] = row
+            arms.insert(0, ("independent-gopls", "Independent gopls", "#683b86"))
+            break
+    panel_height = 124 + 24 * (len(arms) - 3)
+    height = 142 + 3 * panel_height
     panels = [("steadyPSS", "Physical memory", "GiB", 2**30),
               ("incrementalCPU", "CPU to add the checkout", "s", 1),
               ("firstCorrect", "First correct answer", "s", 1000)]
 
-    out = ['<svg xmlns="http://www.w3.org/2000/svg" width="820" height="514" viewBox="0 0 820 514" '
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="820" height="{height}" viewBox="0 0 820 {height}" '
            'role="img" aria-labelledby="title desc">',
            '<title id="title">Adding an identical worktree on Ptah</title>',
            '<desc id="desc">One exact trial comparing shared gopls and a saved-file index with and without reuse.</desc>',
-           '<rect width="820" height="514" rx="16" fill="#f4f6f8"/>',
+           f'<rect width="820" height="{height}" rx="16" fill="#f4f6f8"/>',
            '<g fill="#132735" font-family="system-ui,sans-serif">',
            '<text x="24" y="36" font-size="24" font-weight="650">Adding an identical worktree</text>',
            '<text x="24" y="64" font-size="14">Ptah saved-file definitions and references · one paired Linux trial</text>']
     for number, (key, title, unit, denominator) in enumerate(panels):
-        y = 92 + number * 134
+        y = 92 + number * (panel_height + 10)
         values = [measures[arm][key] / denominator for arm, _, _ in arms]
         maximum = max(values) * 1.04
-        out.append(f'<rect x="18" y="{y}" width="784" height="124" rx="9" fill="#ffffff"/>')
+        out.append(f'<rect x="18" y="{y}" width="784" height="{panel_height}" rx="9" fill="#ffffff"/>')
         suffix = " with ten live worktrees" if key == "steadyPSS" else ""
         out.append(f'<text x="34" y="{y+23}" font-size="15" font-weight="650">{title}{suffix}</text>')
         for offset, ((_, label, color), value) in enumerate(zip(arms, values, strict=True)):
@@ -200,13 +229,18 @@ def main():
     parser.add_argument("--controls", type=Path, required=True)
     parser.add_argument("--summary", type=Path, required=True)
     parser.add_argument("--chart", type=Path, required=True)
-    parser.add_argument("--pilot", action="store_true", help="chart the first exact identical-worktree triplet")
+    parser.add_argument("--pilot", action="store_true", help="chart the first exact identical-worktree comparison")
+    parser.add_argument("--independent", type=Path, help="additional direct gopls process observations")
     args = parser.parse_args()
     raw = json.loads(args.raw.read_text())
     protocol = oracle.manifest()
     result = summarize(raw, json.loads(args.controls.read_text()), protocol)
+    extra = None
+    if args.independent:
+        extra = independent_results(raw, json.loads(args.independent.read_text()), protocol)
+        result["independentGopls"] = extra
     scale.dump(args.summary, result)
-    drawing = pilot_chart(raw, protocol) if args.pilot else chart(result)
+    drawing = pilot_chart(raw, protocol, extra) if args.pilot else chart(result)
     args.chart.write_text(drawing, encoding="utf-8")
 
 

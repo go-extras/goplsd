@@ -333,7 +333,12 @@ def baseline_cell(args, arm, initial, added, runtime, protocol, row):
         with ExitStack() as stack:
             startup = time.monotonic_ns()
             initialized = tree.sample()["cpuSeconds"]
-            clients = initial_cell(stack, args, env, runtime, arm, initial, protocol, row, tree)
+            try:
+                clients = initial_cell(stack, args, env, runtime, arm, initial, protocol, row, tree)
+            except scale.MEASUREMENT_ERRORS:
+                row["admissionFailureSample"] = tree.sample(memory=True)
+                row["peakPSSBytes"] = tree.peak
+                raise
             settled = tree.sample()["cpuSeconds"]
             row["initialWallMs"] = scale_worktrees.ms(startup)
             row["initialCPUSeconds"] = settled - initialized if None not in (settled, initialized) else None
