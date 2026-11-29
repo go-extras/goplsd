@@ -185,11 +185,18 @@ process namespace offline. The driver records cgroup OOM counts and Linux
 PSS for the owned product tree. Product-tree CPU includes live and waited
 descendants at the observed boundary and has kernel clock-tick precision.
 The raw oracle file preserves the normalized spans. Each verified timed
-query records the corresponding result digest.
+query records the corresponding result digest. The driver projects native
+reference results onto the declared non-test scope and counts excluded
+native test references. Foreign locations and unselected non-test files
+still fail validation.
 
 For layout comparisons, run `scripts/scale_shared_index.py` with the same
 prepared and oracle inputs, `--arms prototype-reuse-on`, and a separate output
-per `--layout plain`, `--layout dense`, or `--layout postings`. Dense layouts
+per `--layout plain`, `--layout dense`, or `--layout postings`. For the layout
+comparison, pass `--layout-study` to both the oracle and measurements to add
+the [fixed frequent-reference probe](../research/shared-index/layout-probe.json).
+Pass `--wire` to serialize each layout into a temporary JSON-lines file after
+the timing gates and measure the file size and encoding allocation. Dense layouts
 use package-local numeric symbol and file identifiers. The postings layout
 encodes sorted reference positions and decodes lists on demand. The
 kernel measurements include temporary construction allocations, and both

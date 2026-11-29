@@ -188,7 +188,15 @@ def request(client, probe):
 
 def verified_request(client, probe):
     answer, elapsed = request(client, probe)
-    return {"ms": elapsed, "answerSHA256": scale.semantic_digest(probe.verify(answer))}
+    return verified_latency(probe, answer, elapsed)
+
+
+def verified_latency(probe, answer, elapsed):
+    answer = oracle.project_answer(probe.root, answer)
+    row = {"ms": elapsed, "answerSHA256": scale.semantic_digest(probe.verify(answer))}
+    if "excludedNativeReferences" in answer:
+        row["excludedNativeTestReferences"] = answer["excludedNativeReferences"]
+    return row
 
 
 def admitted(stack, args, env, runtime, arm, root, context):
@@ -248,13 +256,13 @@ def boundary(stack, args, env, runtime, arm, initial, clients, added, tree, work
     observation = {"elapsedMs": elapsed, "cpuBeforeSeconds": before, "cpuAfterSeconds": after,
                    "cpuSeconds": after - before if before is not None and after is not None else None}
     observation["background"] = [
-        {"ms": latency, "answerSHA256": scale.semantic_digest(target[0].verify(answer))}
+        verified_latency(target[0], answer, latency)
         for target, (answer, latency) in zip(initial, background_replies, strict=True)]
     if added_reply:
         readiness, replies, elapsed = added_reply
         observation.update(firstCorrectMs=elapsed, added=readiness)
         readiness["firstQueries"] = [
-            {"ms": latency, "answerSHA256": scale.semantic_digest(probe.verify(answer))}
+            verified_latency(probe, answer, latency)
             for probe, (answer, latency) in zip(added, replies, strict=True)]
     return observation
 
@@ -328,7 +336,8 @@ def validate(args, protocol):
     fixture = json.loads((args.prepared / "fixture.json").read_text())
     expected = json.loads(args.oracle.read_text())
     tools = oracle.validate_tools(args, exact=not args.smoke)
-    if expected["tools"] != tools or expected["smoke"] != args.smoke:
+    layout_probe = scale.digest(oracle.LAYOUT_PROBE) if args.layout_study else None
+    if expected["tools"] != tools or expected["smoke"] != args.smoke or expected.get("layoutProbeSHA256") != layout_probe:
         raise ValueError("oracle executable identity or smoke setting differs")
     digest = scale.digest(oracle.MANIFEST)
     if any(item["corpus"] != args.corpus or item["manifestSHA256"] != digest for item in (fixture, expected)):
@@ -360,7 +369,7 @@ def measure(args):
     arms = args.arms or comparison["arms"]
     if any(arm != "shared-gopls" for arm in arms) and not args.candidate:
         raise ValueError("candidate arm requires --candidate")
-    fixture = protocol["corpora"][args.corpus]
+    fixture = oracle.query_fixture(args.corpus, args.layout_study)
     count = 2 if args.smoke else comparison["initialWorktrees"]
     initial = [probes(args.prepared / f"w{number:02}", fixture, expected["identical"])
                for number in range(1, count + 1)]
@@ -423,6 +432,7 @@ def cli():
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--wire", action="store_true", help="serialize a layout outside the timing gates")
+    parser.add_argument("--layout-study", action="store_true", help="use the fixed frequent-reference probe")
     args = parser.parse_args()
     args.prepared = args.prepared.resolve()
     args.go = scale.resolve_go(scale.absolute_program(args.go))

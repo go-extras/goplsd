@@ -13,10 +13,20 @@ import scale
 
 MANIFEST = Path(__file__).resolve().parents[1] / "research/shared-index/experiment.json"
 OPERATIONS = ("definition", "references")
+LAYOUT_PROBE = MANIFEST.with_name("layout-probe.json")
 
 
 def manifest():
     return json.loads(MANIFEST.read_text(encoding="utf-8"))
+
+
+def query_fixture(corpus, layout_study=False):
+    fixture = manifest()["corpora"][corpus]
+    if layout_study:
+        if corpus != "ptah":
+            raise ValueError("the fixed layout-study probe is a Ptah declaration")
+        fixture["queries"].append(json.loads(LAYOUT_PROBE.read_text(encoding="utf-8")))
+    return fixture
 
 
 def environment(run, go, prepared, *, offline=True):
@@ -130,18 +140,37 @@ def checked_position(value, lines):
     return line, column
 
 
+def location_path(item):
+    uri = urlsplit(item.get("targetUri") or item["uri"])
+    if uri.scheme != "file" or uri.netloc or uri.query or uri.fragment:
+        raise ValueError("nonlocal semantic location")
+    path = Path(unquote(uri.path))
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("noncanonical semantic location")
+    return path
+
+
+def project_native_references(root, items):
+    # Native gopls can include workspace tests even in the saved-file profile.
+    # Only known physical test files in this checkout are outside our scope.
+    kept = []
+    excluded = 0
+    for item in items or ():
+        path = location_path(item)
+        if path.is_relative_to(root) and path.name.endswith("_test.go") and path.resolve(strict=True) == path:
+            excluded += 1
+        else:
+            kept.append(item)
+    return kept, excluded
+
+
 def normalize(root, selected, items):
     if not isinstance(items, list) or not items:
         raise ValueError("missing required semantic answer")
     spans = set()
     for item in items:
         # Native definition may produce a LocationLink. Use its symbol span.
-        uri = urlsplit(item.get("targetUri") or item["uri"])
-        if uri.scheme != "file" or uri.netloc or uri.query or uri.fragment:
-            raise ValueError("nonlocal semantic location")
-        path = Path(unquote(uri.path))
-        if not path.is_absolute() or ".." in path.parts:
-            raise ValueError("noncanonical semantic location")
+        path = location_path(item)
         try:
             relative = path.relative_to(root).as_posix()
         except ValueError:
@@ -175,11 +204,19 @@ class Native:
             definition = [definition]
         references = self.peer.call("textDocument/references", dict(
             params, context={"includeDeclaration": query["includeDeclaration"]}))
-        return {"definition": definition, "references": references}
+        return {"definition": definition, "references": references, "native": True}
+
+
+def project_answer(root, answer):
+    if not answer.get("native"):
+        return answer
+    references, excluded = project_native_references(root, answer["references"])
+    return {"definition": answer["definition"], "references": references, "excludedNativeReferences": excluded}
 
 
 def comparable(root, selected, answer):
-    return {op: normalize(root, selected, answer[op]) for op in OPERATIONS}
+    scoped = project_answer(root, answer)
+    return {op: normalize(root, selected, scoped[op]) for op in OPERATIONS}
 
 
 def verify(root, selected, answer, expected):
@@ -246,7 +283,7 @@ def validate_tools(args, exact):
 
 
 def precompute(args, run):
-    fixture = manifest()["corpora"][args.corpus]
+    fixture = query_fixture(args.corpus, args.layout_study)
     env = environment(run, args.go, args.prepared)
     result = {}
     for variant in fixture["variants"]:
@@ -268,6 +305,7 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--smoke", action="store_true", help="allow an unpinned backend binary for methodology checks")
+    parser.add_argument("--layout-study", action="store_true", help="add the fixed frequent-reference probe")
     args = parser.parse_args()
     args.prepared = args.prepared.resolve()
     args.go = scale.resolve_go(scale.absolute_program(args.go))
@@ -281,7 +319,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="si-oracle-") as scratch:
         result = precompute(args, Path(scratch))
     scale.dump(args.output, {"tools": tools, "corpus": args.corpus, "manifestSHA256": scale.digest(MANIFEST),
-                             "smoke": args.smoke, "variants": result})
+                             "smoke": args.smoke, "variants": result,
+                             "layoutProbeSHA256": scale.digest(LAYOUT_PROBE) if args.layout_study else None})
 
 
 if __name__ == "__main__":
