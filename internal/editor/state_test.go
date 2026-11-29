@@ -100,6 +100,19 @@ func TestInitializationPreservesCapabilitiesAndRejectsForeignRoots(t *testing.T)
 	message.Params = encoded(t, map[string]any{"rootUri": watch.PathURI(t.TempDir())})
 	c.Assert(s.prepareInitialize(&message), qt.IsNotNil)
 }
+func TestEditorDirectoryFiltersOmitDefaultAndPreserveExplicitEmpty(t *testing.T) {
+	c := qt.New(t)
+	s := fixture(t)
+	s.spec.Filters = nil
+	settings, err := s.settings(nil)
+	c.Assert(err, qt.IsNil)
+	_, found := settings["directoryFilters"]
+	c.Assert(found, qt.IsFalse)
+	settings, err = s.settings(map[string]any{"directoryFilters": []string{}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(settings["directoryFilters"], qt.DeepEquals, []string{})
+}
+
 func TestDeliveryPinInvalidatedByOverlayChange(t *testing.T) {
 	c := qt.New(t)
 	s := fixture(t)

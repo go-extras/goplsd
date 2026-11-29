@@ -190,7 +190,13 @@ func (s *session) settings(input map[string]any) (map[string]any, error) {
 	// Profile exclusions are already a mandatory final suffix. Re-append them
 	// after editor filters, which may otherwise opt nested worktrees back in.
 	filters = append(filters, s.spec.Filters...)
-	result["directoryFilters"] = filters
+	if len(filters) > 0 || s.spec.Filters != nil || input["directoryFilters"] != nil {
+		result["directoryFilters"] = append([]string{}, filters...)
+	} else {
+		// An omitted setting preserves the upstream default. JSON null is
+		// invalid for gopls's directoryFilters and poisons load diagnostics.
+		delete(result, "directoryFilters")
+	}
 	return result, nil
 }
 func (s *session) prepareConfiguration(message *envelope) error {
