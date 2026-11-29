@@ -29,14 +29,14 @@ func newFixtureManager(t *testing.T) *fixtureManager {
 	c.Assert(err, qt.IsNil)
 	base := filepath.Join(parent, "install space ž % dollar$")
 	source := filepath.Join(parent, "source")
-	c.Assert(os.Mkdir(source, 0o700), qt.IsNil)
+	c.Assert(prepareParent(source), qt.IsNil)
 	goName := "go"
 	if runtime.GOOS == "windows" {
 		goName += ".exe"
 	}
 	options := Options{InstallDir: base, ServiceDir: filepath.Join(parent, "services"), RuntimeDir: filepath.Join(parent, "runtime"), ConfigDir: filepath.Join(parent, "config"), Executable: filepath.Join(source, "goplsd"), Backend: filepath.Join(source, "gopls"), Manifest: filepath.Join(source, "backend.json"), Go: filepath.Join(source, goName), Environment: []string{"PATH=" + source}}
 	for name, content := range map[string]string{"goplsd": "daemon-one", "gopls": "backend-one", "backend.json": "manifest-one", goName: "go-launcher"} {
-		c.Assert(os.WriteFile(filepath.Join(source, name), []byte(content), 0o600), qt.IsNil)
+		c.Assert(atomicPrivate(filepath.Join(source, name), []byte(content)), qt.IsNil)
 		if name == goName {
 			c.Assert(executableMode(filepath.Join(source, name)), qt.IsNil)
 		}

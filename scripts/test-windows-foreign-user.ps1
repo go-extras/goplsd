@@ -15,7 +15,7 @@ foreach ($name in @('GOPLSD_TEST_FOREIGN_USER', 'GOPLSD_FOREIGN_USERNAME', 'GOPL
 
 try {
     $securePassword = ConvertTo-SecureString $testPassword -AsPlainText -Force
-    New-LocalUser -Name $testUser -Password $securePassword -Description 'Disposable goplsd native IPC qualification account' -AccountNeverExpires -PasswordNeverExpires | Out-Null
+    New-LocalUser -Name $testUser -Password $securePassword -Description 'goplsd native IPC test account' -AccountNeverExpires -PasswordNeverExpires | Out-Null
     $accountCreated = $true
     $ordinaryUsers = Get-LocalGroup -SID 'S-1-5-32-545'
     Add-LocalGroupMember -Group $ordinaryUsers -Member $testUser

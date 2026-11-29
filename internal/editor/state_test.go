@@ -19,7 +19,10 @@ import (
 func fixture(t *testing.T) *session {
 	t.Helper()
 	c := qt.New(t)
-	root := t.TempDir()
+	// Registry resolutions supply a physical root. Match that contract on
+	// native platforms where the temporary directory itself is an alias.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(root, "source.go"), []byte("package fixture\n"), 0o600), qt.IsNil)
 	options := manager.DefaultOptions()
 	r := &Registry{limits: options, sessions: make(map[string]*session)}
