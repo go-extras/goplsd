@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -120,7 +119,7 @@ func writeEditorSource(t *testing.T, root, marker string) {
 	qt.New(t).Assert(os.WriteFile(filepath.Join(root, "api.go"), []byte(editorSource(marker)), 0o600), qt.IsNil)
 }
 
-func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marker string) (*keeper.Client, editor.Info) {
+func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marker string) (*keeper.Client, editor.Info, func()) {
 	t.Helper()
 	c := qt.New(t)
 	conn, err := Dial(ctx, f.runtimeDir)
@@ -136,7 +135,7 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	c.Assert(conn.SetDeadline(time.Time{}), qt.IsNil)
 	client, err := keeper.New(&bufferedConnection{Conn: conn, reader: reader}, keeper.Options{Identity: contract.Identity{ContextID: "scripted-editor", BackendEpoch: 1}, Root: f.root})
 	c.Assert(err, qt.IsNil)
-	t.Cleanup(client.Abort)
+	abortClient := ownFixtureCleanup(t, client.Abort)
 	var initialized json.RawMessage
 	c.Assert(client.Call(ctx, "initialize", map[string]any{
 		"processId": os.Getpid(), "clientInfo": map[string]any{"name": name},
@@ -182,7 +181,7 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	}
 	c.Assert(client.Call(ctx, "workspace/symbol", map[string]any{"query": marker + "Marker"}, &symbols), qt.IsNil)
 	info := waitEditor(t, ctx, f.s, name)
-	return client, info
+	return client, info, abortClient
 }
 
 func logEditorNativeState(t *testing.T, parent context.Context, client *keeper.Client, uri string) {
@@ -239,9 +238,7 @@ func selectedNativeClient(t *testing.T, ctx context.Context, runtimeDir string, 
 	client := mcp.NewClient(&mcp.Implementation{Name: "editor-integration-agent", Version: "1"}, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
 	session, err := client.Connect(ctx, bridge.NewTransport(conn, reader), &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	c.Assert(err, qt.IsNil)
-	var once sync.Once
-	closeClient := func() { once.Do(func() { c.Check(session.Close(), qt.IsNil) }) }
-	t.Cleanup(closeClient)
+	closeClient := ownFixtureCleanup(t, func() { c.Check(session.Close(), qt.IsNil) })
 	return session, closeClient
 }
 
@@ -252,8 +249,8 @@ func TestNativeEditorIsolation(t *testing.T) {
 	limits := manager.DefaultOptions()
 	limits.PollInterval = time.Hour // requests must recover missed watcher events
 	f := newEditorFixture(t, ctx, limits)
-	alpha, alphaInfo := openEditor(t, ctx, f, "editor A", "Alpha")
-	beta, betaInfo := openEditor(t, ctx, f, "editor B", "Beta")
+	alpha, alphaInfo, abortAlpha := openEditor(t, ctx, f, "editor A", "Alpha")
+	beta, betaInfo, abortBeta := openEditor(t, ctx, f, "editor B", "Beta")
 	c.Assert(alphaInfo.Handle, qt.Not(qt.Equals), betaInfo.Handle)
 	c.Assert(alphaInfo.Identity.BackendEpoch, qt.Equals, betaInfo.Identity.BackendEpoch)
 	c.Assert(alphaInfo.NativeSession, qt.Not(qt.Equals), betaInfo.NativeSession)
@@ -328,6 +325,7 @@ func TestNativeEditorIsolation(t *testing.T) {
 	c.Assert(metadata.Documents[uri], qt.Equals, int32(3))
 	// Closing one editor must invalidate its handle without stopping B or disk.
 	c.Assert(alpha.Close(ctx), qt.IsNil)
+	abortAlpha()
 	closeA()
 	_, err = f.s.Attach(ctx, bridge.Selection{EditorSession: alphaInfo.Handle}, "stale")
 	c.Assert(err, qt.IsNotNil)
@@ -336,16 +334,18 @@ func TestNativeEditorIsolation(t *testing.T) {
 	closeDisk()
 	restarted := f.s.Control(ctx, Request{Version: 1, Operation: "backend.restart", ID: betaInfo.ShardKey})
 	c.Assert(restarted.Error, qt.IsNil)
+	abortBeta()
 	_, err = f.s.Attach(ctx, bridge.Selection{EditorSession: betaInfo.Handle}, "old-epoch")
 	c.Assert(err, qt.IsNotNil)
 	// A new connection supplies its own overlays after restart; no replay is
 	// invented by the broker from the disconnected editor's old buffers.
-	_, next := openEditor(t, ctx, f, "editor reconnect", "Next")
+	_, next, abortNext := openEditor(t, ctx, f, "editor reconnect", "Next")
 	c.Assert(next.Identity.BackendEpoch, qt.Not(qt.Equals), betaInfo.Identity.BackendEpoch)
 	c.Assert(next.Handle, qt.Not(qt.Equals), betaInfo.Handle)
 	reconnected, closeReconnected := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{EditorSession: next.Handle})
 	c.Assert(nativeText(t, ctx, reconnected, "go_search", map[string]any{"query": "Marker"}), qt.Contains, "NextMarker")
 	closeReconnected()
+	abortNext()
 }
 
 // Raw sockets are admitted only by the authenticated broker. Unsupported
@@ -379,7 +379,7 @@ func TestNativeEditorSurvivesDiskIdleEviction(t *testing.T) {
 	limits.IdleTTL = 30 * time.Millisecond
 	limits.PollInterval = 10 * time.Millisecond
 	f := newEditorFixture(t, ctx, limits)
-	client, info := openEditor(t, ctx, f, "retained editor", "Overlay")
+	client, info, abortClient := openEditor(t, ctx, f, "retained editor", "Overlay")
 	agent, closeAgent := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{EditorSession: info.Handle})
 	disk, closeDisk := nativeClient(t, ctx, f.runtimeDir, f.root)
 	c.Assert(nativeText(t, ctx, disk, "go_search", map[string]any{"query": "Marker"}), qt.Contains, "DiskMarker")
@@ -405,4 +405,5 @@ func TestNativeEditorSurvivesDiskIdleEviction(t *testing.T) {
 	closeAgain()
 	closeAgent()
 	c.Assert(client.Close(ctx), qt.IsNil)
+	abortClient()
 }

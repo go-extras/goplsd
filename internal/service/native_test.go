@@ -284,9 +284,7 @@ func nativeClient(t *testing.T, ctx context.Context, runtimeDir, root string) (*
 	client := mcp.NewClient(&mcp.Implementation{Name: "native-integration", Version: "1"}, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
 	session, err := client.Connect(ctx, bridge.NewTransport(conn, reader), &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	c.Assert(err, qt.IsNil)
-	var once sync.Once
-	closeClient := func() { once.Do(func() { c.Check(session.Close(), qt.IsNil) }) }
-	t.Cleanup(closeClient)
+	closeClient := ownFixtureCleanup(t, func() { c.Check(session.Close(), qt.IsNil) })
 	return session, closeClient
 }
 func nativeText(t *testing.T, ctx context.Context, session *mcp.ClientSession, name string, args map[string]any) string {
