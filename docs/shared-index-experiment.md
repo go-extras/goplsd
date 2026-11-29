@@ -1,0 +1,143 @@
+# Shared-index experiment
+
+**Status** — proposed and frozen for review before collecting candidate timings.
+This records the decision for [#45](https://github.com/go-extras/goplsd/issues/45).
+The [experiment manifest](../research/shared-index/experiment.json) supplies
+the machine-readable inputs and gates for [#46–#49](https://github.com/go-extras/goplsd/issues/49).
+
+## Decision and hypotheses
+
+Analyze and index Go package versions. Give each worktree an immutable base
+manifest with a bounded delta of package substitutions or deletions. Keep
+production routing unchanged. Begin with a saved-file executable and make
+the decision from one controlled experiment.
+
+| Hypothesis | Test | Reject if |
+| --- | --- | --- |
+| Deduplication reduces resident memory. | Compare one binary with package payload sharing on and off at the same admission pace. Track unique payloads, referenced payloads, and natural total PSS. | An identical sibling duplicates an already resident package payload, or the measured total reduction misses the gate. |
+| Early reuse reduces CPU. | Decide before parsing or type-checking. Track skipped work and compare 10→11 CPU with matched shared gopls and with reuse off. | An unchanged version reenters the parser or type checker on identical attach, or marginal CPU misses the gate for the identical and local-edit cases. |
+| Compact layouts can further reduce memory. | Feed the same facts to a plain control, dense tables, and dense tables with encoded sorted postings. Retain natural resident bytes, peak encoding memory, build/update CPU, and cold/warm full-list latency. | Results differ, the only benefit is disk size, or update/query costs erase the measured benefit. |
+
+A package artifact is the selected representation. An opaque live Go
+package graph would couple lifetime and pointer identity to the frontend.
+Per-file syntax reuse would address parsing while typed references would
+still require package and import information. Portable package artifacts
+hold declarations, occurrences and the dependency data needed for later
+checks. The representation experiment changes layout while holding those
+facts and cache eligibility fixed.
+
+## Research boundary
+
+- A dependency graph makes it possible to decide whether work is necessary
+  before running it. Borrow the separation of scheduling and rebuilding
+  from [Build Systems à la Carte](https://www.microsoft.com/en-us/research/wp-content/uploads/2018/03/build-systems.pdf).
+- Use a complete computation key and distinguish it from the stored payload
+  identity, as in [Bazel's action cache and content-addressable store](https://bazel.build/remote/caching).
+  The experiment uses a local process and bounded retention.
+- Model stable symbol identities, occurrence roles, and spans after
+  [SCIP](https://github.com/scip-code/scip). Live snapshot consistency and
+  invalidation are the engine's responsibility.
+- Reuse the object-path and occurrence approach of gopls
+  [xrefs](https://github.com/golang/tools/tree/gopls/v0.24.0/gopls/internal/cache/xrefs).
+  [Method sets](https://github.com/golang/tools/tree/gopls/v0.24.0/gopls/internal/cache/methodsets)
+  give a separate basis for interface and implementation relationships,
+  which the first contract excludes. [Typerefs](https://github.com/golang/tools/tree/gopls/v0.24.0/gopls/internal/cache/typerefs)
+  informs future dependency cutoffs. The existing portable typerefs
+  experiment shared summaries and measured disk-entry reuse, with a small
+  startup effect. [Ptah cache observations](https://github.com/go-extras/goplsd/blob/e999400fced57df6941f76b45692466d3895cb79/docs/ptah-scale.md#startup-and-cache-experiments)
+
+## Semantic contract
+
+The two operations are saved-file go to definition and exact references to
+a statically resolved Go declaration, including cross-package references.
+The fixture targets ordinary package functions and lexical declarations.
+Reference queries include the declaration. Compare sorted, duplicate-free
+normalized spans across the selected non-test workspace packages. The
+profile declares the module and the selected files. Use test packages,
+cgo, generated source maps, interface-related references, and broken or
+incomplete graphs only as explicit unsupported or unready cases for this
+slice. A different build profile uses a different manifest. Record all
+unsupported results in the comparison.
+
+Each request identifies a physical checkout incarnation, effective build
+profile, and published snapshot generation. Results also carry those fields
+and coverage. Exact answers require complete coverage of the declared scope.
+The prototype stores logical file identities and UTF-8 byte intervals
+against verified source bytes. The driver converts to LSP UTF-16 and maps
+the logical file to the selected checkout URI. Definitions in an indexed
+dependency may map to its independently verified dependency root.
+References remain scoped to the selected workspace. A definition outside
+the admitted source set is explicitly unsupported, and mappings that have
+lost their checkout authority are stale. Boundaries for outside roots and
+workspace/profile selection are covered by the existing
+[workspace contracts](workspace-resolution.md).
+
+Use explicit JSON-lines commands `index`, `attach`, `update`, `definition`,
+`references`, `release`, and `stats`. `update` reconciles saved bytes
+and atomically publishes a new generation. A request for the current
+generation fails stale if its expected generation is superseded. An
+explicitly pinned historical generation may still answer from its original
+verified bytes with historical provenance. A release invalidates its
+unleased generation. No current-state claim relies on file watching in
+this slice.
+
+## Keys, invalidation, and Go type identity
+
+Use metadata-only package discovery with the pinned Go frontend. Compute
+keys before parsing. Include the package instance and build variant, ordered
+logical identities and content digests of selected files, import alias
+mapping and resolved dependency identities, relevant toolchain and build
+inputs, frontend version, and format version. Module/workspace directives,
+local replacements, and accepted generated inputs belong to the resolved
+manifest. Absolute checkout paths stay in provenance. Environment-sensitive
+or incomplete inputs require rejection or context-specific keys. Git
+commits and blob IDs help generate candidates. Verify materialized bytes
+and the selected file set, including untracked files.
+
+In the first implementation, dependency keys conservatively include the
+complete artifact keys. A body edit and an exported API edit can therefore
+invalidate dependents. A supported cutoff must prove equality of the
+semantic inputs that a dependent consumes. Names alone omit constants,
+reachable types, method sets, and the types behind constraints. Cached
+locations remain versioned separately where a proven semantic cutoff
+can cross a position shift. Recompute the owning artifact for a moved
+definition and resolve incoming edges against the selected generation.
+
+Use one checker and import identity universe per construction batch.
+Resolve imports into one coherent map and, if imports are rehydrated, use
+the same map for every decode in that batch. Emit immutable object identities
+and source facts before releasing the AST/type state. Artifact exchange
+carries logical identifiers and validated export data, without exchanging
+live pointers between independent `packages.Load` worlds. Go's
+[`types.Identical`](https://pkg.go.dev/go/types#Identical) requires consistent
+package and symbol identities. [`gcexportdata`](https://pkg.go.dev/golang.org/x/tools/go/gcexportdata)
+provides a candidate import boundary and its reconstruction cost belongs
+to the measured arm.
+
+## Measurement and decision
+
+Charge base creation separately and include discovery, hashing, metadata,
+parse/check, index creation, queries, update and release stages. Count
+required children and any fallback with the product. Run the independent
+oracle outside timed stages. Each arm uses five independent fresh process
+runs and the same fixed background request count. The added-CPU denominator
+is the paced shared-gopls 10→11 phase. Retain the ten-only background
+control separately. Natural steady and peak PSS, delta PSS, heap and disk
+bytes are separate values. The manifest caps snapshot metadata at 1 MiB
+of fixed state plus 256 bytes per checked package per worktree, with
+changed package payloads and checked source bytes reported separately.
+A shared file string alone does not establish shared semantic payload;
+the parse/check counters establish avoided computation.
+
+The experiment retains the parent gates of at least 30% lower ten-worktree
+PSS, at least 2× lower incremental CPU for identical and local body edits,
+and no more than 10% warm p50/p95 or first-correct-answer regression.
+Measure API changes by correctness and the observed dependency closure.
+The manifest also freezes controls for same names with different
+dependencies and build tags, file deletion, position shifts and stale
+generations. A missing required answer or hidden fallback blocks GO.
+
+The #49 owner records GO/NO-GO from raw results, reproducible commands,
+and an independent check of key completeness, type identity and benchmark
+equivalence. At most two changes driven by measured bottlenecks are allowed
+before that decision. Work in #50–#53 depends on explicit GO.

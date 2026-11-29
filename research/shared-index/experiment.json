@@ -1,0 +1,317 @@
+{
+  "format": 1,
+  "status": "pre-candidate",
+  "repositoryRevision": "e999400fced57df6941f76b45692466d3895cb79",
+  "platform": {
+    "os": "linux",
+    "architecture": "amd64",
+    "cpuQuota": 12,
+    "memoryLimitBytes": 47244640256,
+    "swapExtraBytes": 0
+  },
+  "toolchain": {
+    "version": "go1.27.4",
+    "executableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050"
+  },
+  "gopls": {
+    "version": "v0.24.0-goplsd.2",
+    "upstreamRevision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+    "executableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+    "productMode": "shared LSP daemon with a live session per checkout",
+    "oracleMode": "one separately launched direct LSP instance in the target checkout, outside measured stages"
+  },
+  "profile": {
+    "workspacePatterns": [
+      "./..."
+    ],
+    "tests": false,
+    "positionEncoding": "utf-16",
+    "environment": {
+      "GOOS": "linux",
+      "GOARCH": "amd64",
+      "CGO_ENABLED": "0",
+      "GOENV": "off",
+      "GOWORK": "off",
+      "GOTOOLCHAIN": "local",
+      "GOPACKAGESDRIVER": "off",
+      "GOFLAGS": "-mod=readonly",
+      "GOPROXY": "off",
+      "GOSUMDB": "off"
+    },
+    "tags": [],
+    "lspInitializationOptions": {
+      "verboseWorkDoneProgress": true,
+      "diagnosticsDelay": "0s"
+    },
+    "diagnostics": "Keep the pinned backend's default analysis and readiness path. The prototype serves only the stated saved-file operations and produces no diagnostics. Record this scope difference and isolate the sharing effect within the same prototype."
+  },
+  "comparison": {
+    "arms": [
+      "shared-gopls",
+      "prototype-reuse-on",
+      "prototype-reuse-off"
+    ],
+    "repetitions": 5,
+    "order": [
+      [
+        "shared-gopls",
+        "prototype-reuse-on",
+        "prototype-reuse-off"
+      ],
+      [
+        "prototype-reuse-on",
+        "prototype-reuse-off",
+        "shared-gopls"
+      ],
+      [
+        "prototype-reuse-off",
+        "shared-gopls",
+        "prototype-reuse-on"
+      ],
+      [
+        "shared-gopls",
+        "prototype-reuse-off",
+        "prototype-reuse-on"
+      ],
+      [
+        "prototype-reuse-off",
+        "prototype-reuse-on",
+        "shared-gopls"
+      ]
+    ],
+    "freshProcessPerArmAndScenario": true,
+    "reuseOff": "Namespace immutable package analysis payloads by checkout incarnation. Use the same frontend, source observations, layout, and query code. Preserve within-checkout reuse and the same prepared Go caches in both prototype arms.",
+    "parallelAdmissions": 1,
+    "scheduledInitialAdmissionSpacingSeconds": 11,
+    "initialWorktrees": 10,
+    "warmRoundsPerWorktree": 8,
+    "queryWorkers": 6,
+    "addedWorktree": 11,
+    "backgroundQueries": "During 10-to-11 issue one fixed manifest query against each of the first ten worktrees, in worktree order, interleaved across the bounded workers. Start these at the admission boundary and wait for all ten plus the eleventh's first verified query. Run a separate ten-only control with the same ten requests.",
+    "firstCorrectAnswer": "Time from eleventh attach or explicit update until its first verified definition and exact-reference pair returns. Compare the saved result with the matching precomputed independent oracle outside the timed boundary.",
+    "cacheStates": {
+      "semanticCache": "Fresh per arm and scenario. Record baseline indexing or loading separately, then keep all ten sessions or snapshots live.",
+      "goCaches": "One prepared module/build cache input, isolated per arm. Network unavailable inside measured stages. Record any compilation or reconstruction.",
+      "oracle": "Separate semantic, module/build cache state for oracle writes so the oracle cannot populate only one measured arm; immutable baseline module bytes can be shared read-only.",
+      "osPageCache": "Natural warm cache with counterbalanced arm order. Record host resource constraints and do not infer disk reads from bytes hashed."
+    }
+  },
+  "corpora": {
+    "ptah": {
+      "repository": "https://github.com/stokaro/ptah.git",
+      "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980",
+      "queries": [
+        {
+          "file": "cmd/ptah/main.go",
+          "anchor": "root.Execute()",
+          "token": "Execute",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "file": "cmd/ptah-compat/main.go",
+          "anchor": "root.ExecuteCommand(",
+          "token": "ExecuteCommand",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        }
+      ],
+      "variants": {
+        "identical": [],
+        "body": [
+          {
+            "file": "internal/cli/root/root.go",
+            "old": "func Execute(args ...string) {\n\tExecuteCommand(NewRootCommand(), args...)\n}",
+            "new": "func Execute(args ...string) {\n\tcommand := NewRootCommand()\n\tExecuteCommand(command, args...)\n}"
+          }
+        ],
+        "api": [
+          {
+            "file": "internal/cli/root/root.go",
+            "old": "func Execute(args ...string) {\n\tExecuteCommand(NewRootCommand(), args...)\n}",
+            "new": "func Execute(args ...string) bool {\n\tExecuteCommand(NewRootCommand(), args...)\n\treturn true\n}"
+          }
+        ]
+      }
+    },
+    "small": {
+      "module": "example.test/indexfixture",
+      "files": {
+        "go.mod": "module example.test/indexfixture\n\ngo 1.26.11\n\nrequire example.test/dependency v0.0.0\n\nreplace example.test/dependency => ./dependency-a\n",
+        "api/lookup.go": "package api\n\nimport \"example.test/dependency\"\n\nfunc Lookup(value int) int { return value + dependency.Value() }\n",
+        "client/client.go": "package client\n\nimport \"example.test/indexfixture/api\"\n\nfunc Call(value int) int { return int(api.Lookup(value)) }\n",
+        "other/lookup.go": "package other\n\nfunc Lookup(value int) int { return value - 1 }\n",
+        "tagged/selected.go": "package tagged\n\nfunc Ordinary() int { return 1 }\n",
+        "tagged/extra.go": "//go:build extra\n\npackage tagged\n\nfunc Extra() int { return Ordinary() }\n",
+        "dependency-a/go.mod": "module example.test/dependency\n\ngo 1.26.11\n",
+        "dependency-a/value.go": "package dependency\n\nfunc Value() int { return 1 }\n",
+        "dependency-b/go.mod": "module example.test/dependency\n\ngo 1.26.11\n",
+        "dependency-b/value.go": "package dependency\n\nfunc Value() int { return 2 }\n"
+      },
+      "queries": [
+        {
+          "file": "client/client.go",
+          "anchor": "api.Lookup(value)",
+          "token": "Lookup",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "file": "other/lookup.go",
+          "anchor": "func Lookup(",
+          "token": "Lookup",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        }
+      ],
+      "variants": {
+        "identical": [],
+        "body": [
+          {
+            "file": "api/lookup.go",
+            "old": "return value + dependency.Value()",
+            "new": "return value + dependency.Value() + 1"
+          }
+        ],
+        "api": [
+          {
+            "file": "api/lookup.go",
+            "old": "func Lookup(value int) int { return value + dependency.Value() }",
+            "new": "func Lookup(value int) int64 { return int64(value + dependency.Value()) }"
+          }
+        ]
+      },
+      "controls": [
+        {
+          "name": "replacement-at-same-module-path",
+          "file": "go.mod",
+          "old": "=> ./dependency-a",
+          "new": "=> ./dependency-b",
+          "assertion": "Reject reuse of dependent facts whose input keys changed; preserve checkout-relative mapping."
+        },
+        {
+          "name": "build-tag-change",
+          "tags": [
+            "extra"
+          ],
+          "assertion": "Add the selected file to the package version and find the added reference."
+        },
+        {
+          "name": "add-delete-rename",
+          "operations": [
+            {
+              "rename": "client/client.go",
+              "to": "client/renamed.go"
+            },
+            {
+              "add": "client/extra.go",
+              "content": "package client\n\nimport \"example.test/indexfixture/api\"\n\nfunc Again() int { return int(api.Lookup(2)) }\n"
+            },
+            {
+              "delete": "client/renamed.go"
+            }
+          ],
+          "assertion": "Refresh the selected file set and remove inherited reference locations."
+        },
+        {
+          "name": "position-shift",
+          "file": "api/lookup.go",
+          "prepend": "// Shift the definition by two lines.\n\n",
+          "assertion": "Move definition and declaration reference spans, while retaining the old spans in the pinned historical snapshot."
+        },
+        {
+          "name": "same-size-mtime-write",
+          "file": "dependency-a/value.go",
+          "old": "return 1",
+          "new": "return 2",
+          "preserveMtime": true,
+          "assertion": "The old digest and affected artifact key cannot validate the newly observed generation."
+        },
+        {
+          "name": "stale-generation-or-wrong-worktree",
+          "assertion": "A stale current-generation request, a foreign checkout URI, or an answer with a known reference removed must fail the correctness gate."
+        }
+      ]
+    }
+  },
+  "stages": [
+    "discovery",
+    "verified-input-hashing",
+    "metadata-load",
+    "parse",
+    "type-check",
+    "fact-index",
+    "worker-startup",
+    "export-serialization",
+    "rehydration",
+    "warm-query",
+    "update",
+    "release"
+  ],
+  "resources": {
+    "clock": "monotonic wall and whole owned product tree CPU seconds",
+    "pss": "Linux process-tree smaps_rollup PSS; sample peak through all stages at 500 ms; five steady samples 1 s apart after 3 s of quiescence while clients remain live",
+    "include": [
+      "broker or index process",
+      "native backend",
+      "launcher",
+      "frontend workers",
+      "Go subprocesses",
+      "required fallback"
+    ],
+    "exclude": [
+      "independent oracle",
+      "benchmark harness"
+    ],
+    "counters": [
+      "logical bytes read",
+      "bytes hashed",
+      "metadata jobs",
+      "parse actions",
+      "type-check actions",
+      "hits and misses by reason",
+      "unique payloads and bytes",
+      "referenced payloads",
+      "shared source bytes",
+      "snapshot metadata bytes",
+      "serialized bytes",
+      "peak encoding memory"
+    ],
+    "snapshotFixedBytesPerWorktree": 1048576,
+    "snapshotBytesPerCheckedPackage": 256,
+    "noise": "Preserve runs and steady sample ranges. Report absolute delta PSS and payload counts when the memory delta is below observed variation."
+  },
+  "gates": {
+    "minimumTenWorktreeSteadyPSSReduction": 0.3,
+    "maximumIncrementalCPURatio": 0.5,
+    "incrementalCPUCaseNames": [
+      "identical",
+      "body"
+    ],
+    "maximumWarmLatencyRatio": 1.1,
+    "maximumFirstCorrectLatencyRatio": 1.1,
+    "allowedStaleOrForeignOrIncompleteAnswers": 0,
+    "allowedSupportedQueryFallbacks": 0,
+    "allowedIdenticalExtraPayloads": 0,
+    "allowedIdenticalRepeatedParses": 0,
+    "allowedIdenticalRepeatedTypeChecks": 0
+  },
+  "decision": {
+    "issue": 49,
+    "owner": "Implementing agent records decision after independent design and result review",
+    "maximumMeasuredBottleneckRevisions": 2,
+    "followUp": "At most one named unresolved hypothesis with a new finite budget; no production work until explicit GO."
+  }
+}
