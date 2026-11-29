@@ -175,8 +175,10 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
     metadata_pass = len(metadata) == len(scenario_names) * comparison["repetitions"] and all(
         row["estimateBytes"] <= fixed_metadata_allowance for row in metadata
     )
+    earlier_attempts = raw.get("earlierAttempts", [])
     status = "INCOMPLETE"
-    if qualified_method and complete and controls_pass and metadata_pass and len(no_duplicate) == comparison["repetitions"] and None not in passes:
+    if (qualified_method and complete and controls_pass and metadata_pass and not earlier_attempts
+            and len(no_duplicate) == comparison["repetitions"] and None not in passes):
         status = "MEETS GATES" if all(passes) and all(no_duplicate) else "MISSES GATES"
     resource_rows = [{"run": row["repeat"], "scenario": row["scenario"], "arm": row["arm"],
                       **resources(row)} for row in raw["observations"] if row["complete"]]
@@ -184,7 +186,7 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
             "snapshotMetadata": metadata, "snapshotMetadataWithinFixedAllowance": metadata_pass,
             "gates": gates, "prototypeReusePairs": reuse_pairs, "tenOnlyCPUSeconds": ten_only,
             "resources": resource_rows,
-            "earlierAttempts": raw.get("earlierAttempts", [])}
+            "earlierAttempts": earlier_attempts}
 
 
 def chart(summary):

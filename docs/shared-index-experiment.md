@@ -151,7 +151,9 @@ Apply resource and latency gates to Ptah. For each scenario and metric, take
 the median of five paired reuse-on to shared-gopls ratios. Compute per-run
 steady PSS medians and nearest-rank warm p50 and p95 before taking ratios.
 Report each paired observation and its range. A failed pair or undefined
-ratio leaves its gate unproven.
+ratio leaves its gate unproven. A retry can recover a missing observation.
+The report retains the earlier failure and leaves the automatic gate
+unproven pending review of that failure.
 
 The #49 owner records GO/NO-GO from raw results, reproducible commands,
 and an independent check of key completeness, type identity and benchmark
@@ -193,6 +195,9 @@ to Ptah. Keep the measured
 process namespace offline. The driver records cgroup OOM counts and Linux
 PSS for the owned product tree. Product-tree CPU includes live and waited
 descendants at the observed boundary and has kernel clock-tick precision.
+The incremental CPU sample includes the ten background pairs and both added
+checkout pairs. The first-answer timer stops at the first added checkout
+pair. Every arm verifies the same requests after sampling.
 The raw oracle file preserves the normalized spans. Each verified timed
 query records the corresponding result digest. The driver projects native
 reference results onto the declared non-test scope and counts excluded
@@ -236,6 +241,34 @@ input identities. The summary preserves disk bytes, sampled physical memory,
 encode CPU, warm definition latency, and cold and warm full-reference RPCs
 for the fixed frequent-reference declaration.
 
+The primary observations use the driver and candidate source at
+`acb3297e28a0ef49ab95c0cb96d7a14192264516`. The layout study uses the same
+candidate binary and the instrumented driver at
+`dd28d14ec12b93344f7712b018a10aeedfba00bf`. From that driver checkout, use your
+existing prepared Ptah directory and run the layout cells in this order.
+
+```bash
+run=/tmp/shared-index-ptah
+go_sdk=/path/to/go
+native_backend=/path/to/gopls
+index_candidate=/tmp/shared-index
+python3 scripts/shared_index_oracle.py oracle ptah --go "$go_sdk" \
+  --backend "$native_backend" --prepared "$run/input" \
+  --layout-study --output "$run/oracle-layout.json"
+for cell in plain:identical dense:identical postings:identical postings:body dense:body plain:body; do
+  layout="${cell%:*}"
+  scenario="${cell#*:}"
+  output="$run/layout-$layout.json"
+  resume=()
+  if [[ -f "$output" ]]; then resume=(--resume); fi
+  python3 scripts/scale_shared_index.py ptah --go "$go_sdk" \
+    --backend "$native_backend" --candidate "$index_candidate" \
+    --prepared "$run/input" --oracle "$run/oracle-layout.json" \
+    --arms prototype-reuse-on --repeat 0 --scenarios "$scenario" \
+    --layout "$layout" --layout-study --wire --output "$output" "${resume[@]}"
+done
+```
+
 For allocator attribution after worktree churn, use `--allocator-probe` with
 `scripts/shared_index_retention.py`. It records live heap, idle and released
 bytes, product CPU, and sampled PSS after a forced Go GC and scavenging pass.
@@ -250,8 +283,16 @@ worktrees, non-test query scope, admission schedule, warm concurrency, and
 independent oracle. CPU and PSS sum the owned native processes and their Go
 descendants. It records OOM or failed admissions and reports the complete
 worktree count. Use a separate output with
-`scripts/scale_shared_index.py --arms independent-gopls`. The frozen
-shared-gopls gates and the candidate on/off comparison remain applicable.
+the primary driver. Its trial runs after the first primary repetition, before
+the next repetition. From the primary driver checkout, with the paths above,
+run the same paced identical scenario.
+
+```bash
+python3 scripts/scale_shared_index.py ptah --go "$go_sdk" \
+  --backend "$native_backend" --prepared "$run/input" --oracle "$run/oracle.json" \
+  --arms independent-gopls --repeat 0 --scenarios identical \
+  --output "$run/independent.json"
+```
 
 ### Snapshot retention and admission attribution
 
