@@ -97,18 +97,41 @@ that overlap a reap.
 ### Base retention after worktree churn
 
 The first prototype kept the original base alive when its owner closed and
-the surviving checkouts replaced that generation. In two runs, 2,046 base
-payloads with no remaining snapshot references stayed resident. Their export
-data alone occupied 55.4 MiB. Whole-process PSS exceeded a fresh process with
-the same two active worktrees by 397.7 and 398.8 MiB. Both processes returned
-the same independently verified definitions and references.
+the surviving checkouts replaced that generation. Its obsolete base held
+55.4 MiB of export data alone. Each row compares the churned process with a
+fresh process serving the same two worktrees and the same answers.
 
-Releasing a generation now prunes base bindings overridden in every surviving
-snapshot. Full turnover promotes the oldest surviving snapshot to the base.
-The implementation publishes replacement views so a reader can finish on its
-original snapshot. The same churn workload measures the result of the fix.
+| Build | Run | Obsolete base payloads | Churned PSS | Fresh PSS | Excess PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before pruning | 1 | 2,046 | 1,411.2 MiB | 1,013.5 MiB | 397.7 MiB |
+| Before pruning | 2 | 2,046 | 1,389.0 MiB | 990.3 MiB | 398.8 MiB |
+| After pruning | 1 | 0 | 1,390.5 MiB | 977.5 MiB | 413.0 MiB |
+| After pruning | 2 | 0 | 1,357.9 MiB | 1,007.7 MiB | 350.1 MiB |
 
-[Raw pre-fix observations](../research/shared-index/evidence/retention-baseline.json.gz)
+Release now prunes base bindings overridden in every surviving snapshot.
+Full turnover promotes the oldest surviving snapshot to the base. Publication
+replaces views so a reader can finish on its original snapshot. Each fixed
+run retained exactly 2,045 live payloads, matching the fresh control, and
+preserved the normalized answer digests for both semantic operations.
+
+PSS remained elevated throughout the short, five-sample observation window
+after churn and after the last checkout closed. The fix demonstrably removed
+logically retained artifacts. The amount and timing of physical reclamation
+remain unproven. A separate longer idle series with Go heap and allocator
+counters can distinguish live heap from pages the runtime is holding for reuse.
+
+Both builds used `go build -trimpath -buildvcs=false -mod=readonly` with
+`CGO_ENABLED=0` and the manifest SDK. Build the fixed candidate from
+`acb3297e28a0ef49ab95c0cb96d7a14192264516`. From that commit's root, decompress
+the source reconstruction and pass it to
+`git apply -p2 --directory=research/shared-index` to build the earlier binary.
+Run `scripts/shared_index_retention.py ptah`
+with each binary against the same prepared inputs and independent gopls.
+
+[Raw baseline](../research/shared-index/evidence/retention-baseline.json.gz) ·
+[raw fixed build](../research/shared-index/evidence/retention-fixed.json.gz) ·
+[baseline source reconstruction](../research/shared-index/evidence/restore-retention-baseline.patch.gz) ·
+[fixed build semantic controls](../research/shared-index/evidence/controls-fixed.json.gz)
 
 [Raw pilot observations](../research/shared-index/evidence/ptah-pilot/observations.json.gz) ·
 [first full paired repetition](../research/shared-index/evidence/ptah-pilot/first-repeat.json.gz) ·
