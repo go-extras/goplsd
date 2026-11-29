@@ -1,8 +1,8 @@
 # goplsd
 
-A planned local service for sharing Go code intelligence across projects, Git worktrees, editors, and AI agents.
+A local service for sharing Go code intelligence across projects, Git worktrees and AI agents.
 
-**Status: M1 backend compatibility adapter.** The repository contains the CLI foundation, pinned tooling, tested readiness/error/request policy, and a [qualified stock-gopls adapter](docs/compatibility.md) for executable identity, keeper handshake, listener discovery, and native MCP initialization. The Linux experiment exercises it with two real worktrees and one backend; the [M0 feasibility record](docs/feasibility.md) preserves the original evidence. The production daemon remains M1 work. See the [development guide](docs/development.md) for implemented scope and commands, [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1), and the [roadmap](docs/roadmap.md).
+**Status: M1 headless shared service.** Register projects, discover worktrees, attach standard MCP clients, and retain isolated disk contexts under explicit resource and freshness policies. The service uses a [pinned private gopls variant](docs/backend-patch.md); the stock adapter and [M0 experiment](docs/feasibility.md) remain independent compatibility evidence. Start with the [runtime guide](docs/runtime.md). The [development guide](docs/development.md), [M1 acceptance map](docs/m1-acceptance.md) and [roadmap](docs/roadmap.md) distinguish implementation, qualification gates and later milestones.
 
 ## Purpose
 
@@ -10,21 +10,28 @@ A developer may have several Go projects, multiple checkouts of the same module,
 
 Gopls already provides a shared LSP daemon and native attached MCP endpoints. The problem is broader lifecycle and workspace management; it should not be described as universal lack of Git worktree support. The [upstream evidence](docs/upstream-evidence.md) separates existing capabilities from missing integration.
 
-## Intended behavior
+## Behavior and boundaries
 
 - Register projects and discover their worktrees without eagerly loading all of them.
 - Keep each checkout and build profile independent, including checkouts with identical module paths.
 - Share a warm disk-based analysis context among agents using the same checkout and profile.
 - Preserve native gopls MCP tools through a standard stdio bridge.
-- Forward editor LSP sessions independently; attach an agent to a specific editor's unsaved state only when explicitly selected.
+- Keep M1 analysis tied to saved files; editor forwarding and explicit unsaved-state attachment are M2.
 - Track external changes, expose readiness and freshness, and unload idle contexts under a resource policy.
 - Run as a local service for the current user on macOS, Linux, and Windows, subject to platform acceptance tests.
 
-These are requirements, not currently available features. The eventual CLI is expected to cover service lifecycle, project registration, MCP/LSP attachment, status, and diagnosis. Command names and configuration are not yet a released interface.
+The foreground service and management CLI are implemented. Platform installers,
+editor forwarding, release packaging and scaling claims remain later milestone
+work. Native IPC and private-backend conformance are mandatory CI gates on Linux,
+macOS and Windows; ordinary unit tests do not substitute for them.
 
 ## Design and delivery
 
-The preferred backend is stock gopls: one shared backend per compatible profile group, persistent LSP keeper connections, and native MCP endpoints bound to those sessions. Small upstream fixes or a narrowly maintained fork remain options where verified gaps require them.
+The service keeps native gopls semantics: one backend per compatible process
+profile, persistent LSP keepers, and a separate native MCP connection per client.
+A small pinned patch adds authenticated MCP, owner lifetime binding, structured
+readiness and filesystem-cache generation invalidation. The patch ledger records
+reproducers, source identities, maintenance and removal criteria.
 
 | Milestone | Delivery gate |
 | --- | --- |
@@ -41,6 +48,7 @@ Read the [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), and [
 go mod download
 make tools
 make check
+make private-backend
 ```
 
 On Linux, run the architecture experiment with the preferred Go toolchain:
@@ -57,4 +65,4 @@ records the Stokaro and external sources and adaptation decisions.
 
 ## License
 
-Original goplsd material is licensed under [MIT](LICENSE). Adapted development configuration retains its [third-party notices](THIRD_PARTY_NOTICES.md). Running gopls as an external backend does not relicense it. Any future copied upstream Go code must retain its applicable BSD license and attribution; see [upstream evidence](docs/upstream-evidence.md#fork-and-attribution-policy).
+Original goplsd material is licensed under [MIT](LICENSE). Adapted development configuration and upstream patch context retain their [third-party notices](THIRD_PARTY_NOTICES.md). The external Go backend remains under its upstream BSD license; the private build emits `LICENSE.upstream` beside the binary and manifest.

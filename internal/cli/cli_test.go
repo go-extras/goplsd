@@ -1,7 +1,9 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,12 +31,12 @@ func TestRun(t *testing.T) {
 		{name: "unknown command", args: []string{"missing"}, code: 2, err: `unknown command "missing"`},
 		{name: "extra version argument", args: []string{"version", "ignored"}, code: 2, err: "does not accept arguments"},
 		{name: "extra help argument", args: []string{"--help", "ignored"}, code: 2, err: "does not accept arguments"},
-		{name: "service unavailable", args: []string{"serve"}, code: 2, err: "not implemented"},
-		{name: "MCP unavailable", args: []string{"mcp"}, code: 2, err: "not implemented"},
+		{name: "service requires backend", args: []string{"serve"}, code: 2, err: "requires --backend"},
+		{name: "MCP conflicting selection", args: []string{"mcp", "--root", "/tmp", "--context", "ctx"}, code: 2, err: "cannot be combined"},
 		{name: "LSP unavailable", args: []string{"lsp"}, code: 2, err: "not implemented"},
-		{name: "projects unavailable", args: []string{"project"}, code: 2, err: "not implemented"},
-		{name: "status unavailable", args: []string{"status"}, code: 2, err: "not implemented"},
-		{name: "doctor unavailable", args: []string{"doctor"}, code: 2, err: "not implemented"},
+		{name: "projects need subcommand", args: []string{"project"}, code: 2, err: "requires a subcommand"},
+		{name: "status rejects positional", args: []string{"status", "unexpected"}, code: 2, err: "unexpected positional"},
+		{name: "doctor rejects unknown flag", args: []string{"doctor", "--missing"}, code: 2, err: "flag provided but not defined"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -64,6 +66,17 @@ func TestOutputFailure(t *testing.T) {
 	c.Assert(cli.Run([]string{"version"}, failingWriter{}, &stderr, version.Info{}), qt.Equals, 1)
 	c.Assert(stderr.String(), qt.Contains, "write output")
 	c.Assert(cli.Run([]string{"missing"}, io.Discard, failingWriter{}, version.Info{}), qt.Equals, 1)
+}
+
+func TestUnavailableServiceJSON(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	var stdout, stderr strings.Builder
+	code := cli.Run([]string{"status", "--runtime-dir", filepath.Join(t.TempDir(), "not-running"), "--json"}, &stdout, &stderr, version.Info{})
+	c.Assert(code, qt.Equals, 1)
+	c.Assert(json.Valid([]byte(stdout.String())), qt.IsTrue)
+	c.Assert(stdout.String(), qt.Contains, `"code":"backend_failure"`)
+	c.Assert(stderr.String(), qt.Equals, "")
 }
 
 type failingWriter struct{}

@@ -1,0 +1,387 @@
+package manager
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/editguard"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+// Lease retains a keeper for one downstream client and owns a distinct native
+// MCP connection. Release is idempotent and cancels only this client's work.
+type Lease struct {
+	manager     *Manager
+	entry       *entry
+	clientID    string
+	ctx         context.Context
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	client      Client
+	identity    contract.Identity
+	released    bool
+	releaseOnce sync.Once
+	releaseErr  error
+}
+
+func (l *Lease) closeClient() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.client == nil {
+		return nil
+	}
+	err := l.client.Close()
+	l.client = nil
+	l.identity = contract.Identity{}
+	return err
+}
+
+func (l *Lease) Release() error {
+	l.releaseOnce.Do(func() {
+		l.cancel()
+		l.mu.Lock()
+		l.released = true
+		l.mu.Unlock()
+		l.releaseErr = l.closeClient()
+		m, e := l.manager, l.entry
+		m.mu.Lock()
+		delete(e.leases, l)
+		e.lastUsed = m.now()
+		if len(e.leases) == 0 && e.state == "ready" {
+			e.state = "idle"
+		}
+		m.mu.Unlock()
+	})
+	return l.releaseErr
+}
+
+func (l *Lease) Metadata() Metadata {
+	m := l.manager
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := l.entry
+	return Metadata{Identity: e.identity, Sequence: e.sequence, Revision: e.inventory.Revision, Fresh: e.fresh, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID}
+}
+
+func (l *Lease) native(ctx context.Context) (Client, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.released || l.ctx.Err() != nil {
+		return nil, requestError(ctx, l.identity, contract.CodeStaleGeneration, nil)
+	}
+	m, e := l.manager, l.entry
+	m.mu.Lock()
+	session, identity := e.session, e.identity
+	m.mu.Unlock()
+	if session == nil {
+		return nil, requestError(ctx, identity, contract.CodeNotReady, nil)
+	}
+	if l.client != nil && l.identity == identity {
+		return l.client, nil
+	}
+	if l.client != nil {
+		if err := l.client.Close(); err != nil {
+			return nil, err
+		}
+		l.client = nil
+	}
+	client, err := session.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		closeErr := client.Close()
+		return nil, requestError(ctx, identity, contract.CodeCancelled, errors.Join(ctx.Err(), closeErr))
+	}
+	l.client = client
+	l.identity = identity
+	return client, nil
+}
+
+// begin covers admission, refresh, native work and final validation with one
+// deadline. The caller must keep finish alive through native result handling.
+func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64) (context.Context, Client, Metadata, func(), error) {
+	m, e := l.manager, l.entry
+	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
+	stop := context.AfterFunc(l.ctx, cancel)
+	cleanup := func() { stop(); cancel() }
+	permit, err := m.admit(ctx, l.clientID, bytes)
+	if err != nil {
+		cleanup()
+		return nil, nil, Metadata{}, nil, err
+	}
+	select {
+	case e.op <- struct{}{}:
+	case <-ctx.Done():
+		permit.release()
+		identity := l.Metadata().Identity
+		err := requestError(ctx, identity, contract.CodeCancelled, ctx.Err())
+		cleanup()
+		return nil, nil, Metadata{}, nil, err
+	}
+	m.mu.Lock()
+	if m.entries[e.spec.Key] != e || m.closed || e.ctx.Err() != nil || m.draining[e.spec.ShardKey] {
+		identity := e.identity
+		m.mu.Unlock()
+		<-e.op
+		permit.release()
+		err := requestError(ctx, identity, contract.CodeStaleGeneration, nil)
+		cleanup()
+		return nil, nil, Metadata{}, nil, err
+	}
+	e.active++
+	m.mu.Unlock()
+	finish := func() {
+		m.mu.Lock()
+		e.active--
+		e.lastUsed = m.now()
+		m.mu.Unlock()
+		<-e.op
+		permit.release()
+		cleanup()
+	}
+	if err := m.refresh(ctx, e); err != nil {
+		finish()
+		return nil, nil, Metadata{}, nil, err
+	}
+	metadata := l.Metadata()
+	if metadata.Sequence < minSequence {
+		err := requestError(ctx, metadata.Identity, contract.CodeNotReady, nil)
+		finish()
+		return nil, nil, Metadata{}, nil, err
+	}
+	client, err := l.native(ctx)
+	if err != nil {
+		finish()
+		return nil, nil, Metadata{}, nil, err
+	}
+	return ctx, client, metadata, finish, nil
+}
+
+func (m *Manager) refresh(ctx context.Context, e *entry) error {
+	snapshot, err := watch.Scan(ctx, e.watchOptions)
+	if err != nil {
+		m.markDegraded(e, err)
+		return err
+	}
+	if !declarationsMatch(e, snapshot) {
+		err := requestError(ctx, m.entryIdentity(e), contract.CodeStaleGeneration, nil)
+		m.markDegraded(e, err)
+		return err
+	}
+	m.mu.Lock()
+	session, subscriptions := e.session, e.subscriptions
+	healthy := session != nil && subscriptions != nil
+	previous := e.inventory.Revision
+	m.mu.Unlock()
+	if healthy {
+		_, _, degraded := subscriptions.Status()
+		healthy = !degraded
+		select {
+		case <-session.Done():
+			healthy = false
+		default:
+		}
+	}
+	if healthy && snapshot.Revision == previous {
+		if err := subscriptions.Poll(ctx, session.NotifyChanges); err != nil {
+			m.countWatchFailure()
+			m.markDegraded(e, err)
+			return err
+		}
+		m.mu.Lock()
+		e.fresh = true
+		e.failure = nil
+		e.state = "ready"
+		m.mu.Unlock()
+		return nil
+	}
+	if err := m.waitDeliveries(ctx, e); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	e.fresh = false
+	e.state = "loading"
+	e.sequence++
+	if session != nil && !healthy {
+		m.restarts++
+	}
+	leases := make([]*Lease, 0, len(e.leases))
+	for lease := range e.leases {
+		leases = append(leases, lease)
+	}
+	m.mu.Unlock()
+	if session != nil && subscriptions != nil {
+		// Deliver negotiated watch events even though the conservative freshness
+		// policy reconstructs the keeper rather than inventing a flush RPC.
+		if err := subscriptions.Poll(ctx, session.NotifyChanges); err != nil {
+			m.countWatchFailure()
+		}
+	}
+	var failures []error
+	for _, lease := range leases {
+		if err := lease.closeClient(); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if subscriptions != nil {
+		subscriptions.Close()
+	}
+	if session != nil {
+		if err := session.Close(ctx); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if len(failures) > 0 {
+		err := requestError(ctx, e.identity, contract.CodeBackendFailure, errors.Join(failures...))
+		m.markDegraded(e, err)
+		return err
+	}
+	m.mu.Lock()
+	e.session = nil
+	e.subscriptions = nil
+	m.mu.Unlock()
+	if err := m.build(ctx, e); err != nil {
+		m.markDegraded(e, err)
+		return err
+	}
+	return nil
+}
+
+func (m *Manager) markDegraded(e *entry, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e.fresh = false
+	e.state = "degraded"
+	e.failure = err
+	m.freshnessFailures++
+}
+
+func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error {
+	m, e := l.manager, l.entry
+	if err := ctx.Err(); err != nil {
+		return requestError(ctx, metadata.Identity, contract.CodeCancelled, err)
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		return requestError(ctx, metadata.Identity, contract.CodeBackendFailure, err)
+	}
+	if len(data) > m.options.MaxResultBytes {
+		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
+	}
+	snapshot, err := watch.Scan(ctx, e.watchOptions)
+	if err != nil {
+		m.markDegraded(e, err)
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entries[e.spec.Key] != e || e.identity != metadata.Identity || e.ctx.Err() != nil {
+		return requestError(ctx, metadata.Identity, contract.CodeStaleGeneration, nil)
+	}
+	if ctx.Err() != nil {
+		return requestError(ctx, metadata.Identity, contract.CodeCancelled, ctx.Err())
+	}
+	select {
+	case <-e.session.Done():
+		e.fresh = false
+		e.state = "failed"
+		e.failure = requestError(ctx, e.identity, contract.CodeBackendFailure, e.session.Err())
+		return e.failure
+	default:
+	}
+	if snapshot.Revision != metadata.Revision {
+		m.freshnessFailures++
+		e.fresh = false
+		e.state = "degraded"
+		code := contract.CodeNotReady
+		if !declarationsMatch(e, snapshot) {
+			code = contract.CodeStaleGeneration
+		}
+		return requestError(ctx, metadata.Identity, code, nil)
+	}
+	return nil
+}
+
+func (l *Lease) InitializeResult(parent context.Context) (*mcp.InitializeResult, Metadata, error) {
+	ctx, client, metadata, finish, err := l.begin(parent, 0, 0)
+	if err != nil {
+		return nil, Metadata{}, err
+	}
+	defer finish()
+	result := client.InitializeResult()
+	if err := l.accept(ctx, metadata, result); err != nil {
+		return nil, metadata, err
+	}
+	return result, metadata, nil
+}
+
+func (l *Lease) ListTools(parent context.Context, params *mcp.ListToolsParams, minSequence uint64) (*mcp.ListToolsResult, Metadata, error) {
+	data, err := json.Marshal(params)
+	if err != nil {
+		return nil, Metadata{}, err
+	}
+	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence)
+	if err != nil {
+		return nil, Metadata{}, err
+	}
+	defer finish()
+	result, err := client.ListTools(ctx, params)
+	if checkErr := l.accept(ctx, metadata, result); checkErr != nil {
+		return nil, metadata, checkErr
+	}
+	return result, metadata, err
+}
+
+func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, minSequence uint64) (*mcp.CallToolResult, Metadata, error) {
+	if params == nil {
+		return nil, Metadata{}, requestError(parent, contract.Identity{}, contract.CodeInvalidConfiguration, nil)
+	}
+	data, err := json.Marshal(params)
+	if err != nil {
+		return nil, Metadata{}, err
+	}
+	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence)
+	if err != nil {
+		return nil, Metadata{}, err
+	}
+	defer finish()
+	m, e := l.manager, l.entry
+	m.mu.Lock()
+	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
+	m.mu.Unlock()
+	if err := editguard.ValidateArguments(policy, params.Name, params.Arguments); err != nil {
+		return nil, metadata, err
+	}
+	result, err := client.CallTool(ctx, params)
+	if err == nil {
+		proposal, checkErr := editguard.ValidateNative(ctx, policy, params.Name, result)
+		if checkErr != nil {
+			return nil, metadata, checkErr
+		}
+		metadata.Proposal = proposal
+	}
+	if checkErr := l.accept(ctx, metadata, result); checkErr != nil {
+		return nil, metadata, checkErr
+	}
+	return result, metadata, err
+}
+
+// Refresh establishes the latest stable observed disk inventory without
+// invoking a native semantic tool. It can be used to obtain a minimum sequence.
+func (l *Lease) Refresh(parent context.Context) (Metadata, error) {
+	ctx, _, metadata, finish, err := l.begin(parent, 0, 0)
+	if err != nil {
+		return Metadata{}, err
+	}
+	defer finish()
+	if err := l.accept(ctx, metadata, nil); err != nil {
+		return metadata, err
+	}
+	return metadata, nil
+}

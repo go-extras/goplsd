@@ -6,13 +6,15 @@ The [architecture](architecture.md) describes the intended service; the
 
 ## Implemented scope
 
-The development foundation contains a buildable Go executable, isolated command
-dispatch, build identity, unit tests, a native executable smoke check, and the
-repository tooling described below. `goplsd --help` and `goplsd version` work.
-`--version`, `help`, and `-h` are also accepted. Invalid arguments and the reserved
-commands `serve`, `project`, `mcp`, `lsp`, `status`, and `doctor` return exit code
-2, put their explanation on stderr, and leave stdout empty. Output failures
-return exit code 1.
+The M1 foreground service implements `serve`, project registration/discovery,
+context inspection and retirement, qualified backend restart/upgrade, an MCP
+stdio bridge, status, read-only doctor and redacted support export. `help`, `-h`,
+`--help`, `version` and `--version` remain available. Invalid invocation returns
+exit 2; operational failure returns 1. MCP stdout contains protocol data only.
+`lsp` remains explicitly unavailable until M2. The [runtime guide](runtime.md)
+documents command examples, configuration, routing, freshness and policy limits.
+The [workspace resolution guide](workspace-resolution.md) specifies registration
+schema, path/incarnation rules, offline profiles and read/edit authority.
 
 M0 also includes [internal/contract](../internal/contract), an executable shared
 state/request/error policy with scripted transport-contract tests, and the
@@ -29,14 +31,23 @@ keeper connection, and validates LSP/native MCP initialization. Handles include
 the backend epoch; readiness reports process, LSP, and MCP facts without claiming
 workspace loading or freshness. The real-worktree harness uses this adapter.
 
-The CLI still has no running daemon, registry, MCP/LSP bridge, service installer,
-or installable product release. Production supervision, a complete keeper
-client, general freshness, memory savings, and portable service lifecycle remain
-subsequent stories. An ordinary unit or CLI smoke check does not execute the
-opt-in real-backend experiment.
+The managed backend is a separately qualified private variant, pinned to the
+same upstream source. [The patch ledger](backend-patch.md) records authenticated
+MCP, inherited owner lifetime, structured readiness and cache generation fixes,
+plus reproduced watcher/SSE lifecycle workarounds. Stock qualification is never
+silently treated as private-runtime qualification.
 
-`cmd/goplsd` owns process exit. `internal/cli` accepts arguments and writers and
-does not access a live service or user configuration. `internal/version` obtains
+Production packages are `localipc`/`ownerfs` for owner boundaries,
+`supervisor`/`keeper` for process and LSP ownership, `project`/`workspace` for
+durable intent and Go profiles, `watch`/`manager`/`editguard` for disk state and
+bounded context lifecycle, and `service`/`bridge` for management and MCP routing.
+The [acceptance map](m1-acceptance.md) links each M1 story to its implementation
+and automated evidence. Installers, editor overlays, packaged v1 releases and
+measured memory/performance claims are not part of M1.
+
+`cmd/goplsd` owns signals and process exit. `internal/cli.RunContext` accepts
+context, arguments and streams; protocol invocations use private broker IPC.
+`internal/version` obtains
 Go build metadata. Its `source` timestamp describes the source revision, not the
 wall-clock time of compilation. Release packaging may later set its `version`,
 `commit`, and source `date` string variables using linker flags; no release
@@ -107,7 +118,7 @@ an operating-system network sandbox.
 | `make build` | Build the local executable with trimmed filesystem paths |
 | `make test` | Unit tests with a two-minute per-package test timeout |
 | `make test-race` | Internal package tests under the race detector, with a three-minute timeout |
-| `make smoke` | Build and run help, version, and the explicit refusal of unimplemented `serve` |
+| `make smoke` | Build and run help/version; require explicit backend selection before starting `serve` |
 | `make fmt` | Apply gofmt and gci import formatting |
 | `make fmt-check` | Report formatting differences and fail without changing source files |
 | `make lint` | Run golangci-lint, qtlint, and nolintguard |
@@ -117,12 +128,22 @@ an operating-system network sandbox.
 | `make check` | Sequential local gate: repository policy, formatting, lint, modules, unit tests, and CLI smoke |
 | `make tools` | Install the exact development-tool versions below into ignored `.tools/` paths |
 | `make backend-tools` | Install the explicitly pinned stock gopls used only by the feasibility experiment |
+| `make private-backend` | Run stock/patch qualification regressions, build the private backend and emit its digest manifest and upstream license |
+| `make private-service` | Require native private IPC and run real backend ownership/worktree conformance twice |
 | `make feasibility` | On Linux, exercise the production backend adapter and real-worktree/native-MCP scenario three times and retain evidence |
 | `make tool-versions` | Print the currently configured Go tool versions |
 
 The local aggregate deliberately leaves race, vulnerability, and real-backend
-feasibility checks explicit; CI requires all three. The test timeout does not
+feasibility/private-runtime checks explicit; CI requires them. The test timeout does not
 bound downloads or compilation.
+
+The private runtime gate runs natively on Linux, macOS and Windows with
+`GOPLSD_REQUIRE_PRIVATE_IPC=1`: inability to create a private socket is a failed
+gate. In restricted local executors, ordinary socket tests may explicitly skip
+an OS-denied operation. Such a skip is not runtime qualification. Set
+`GOPLSD_TEST_PRIVATE_GOPLS` to the absolute private binary path to enable the real
+service/CLI tests; the matching manifest must be beside it. Never point these
+tests at a user's running service or repositories.
 Use a wall-time budget for a whole check and retain its exit status if output is
 redirected. Run focused checks while iterating, then the applicable final gate.
 Reuse unchanged results; force an uncached run when testing external state or

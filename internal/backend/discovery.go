@@ -3,6 +3,7 @@ package backend
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -47,6 +48,8 @@ type Discovery struct {
 	changed   chan struct{}
 	failure   error
 	closed    bool
+	private   bool
+	protected bool
 }
 
 // NewDiscovery selects an explicitly qualified startup-log dialect. Callers
@@ -74,7 +77,7 @@ func (d *Discovery) Write(p []byte) (int, error) {
 	if d.closed {
 		return 0, contract.NewError(contract.CodeBackendFailure, contract.Identity{}, io.ErrClosedPipe)
 	}
-	startup := d.endpoints.MCP == "" || d.endpoints.Debug == ""
+	startup := !d.completeLocked()
 	budget := discoveryMaxBytes
 	if startup {
 		budget -= d.total
@@ -125,7 +128,7 @@ func (d *Discovery) snapshotLocked() (Endpoints, bool, error) {
 	if d.failure != nil {
 		return Endpoints{}, false, d.failure
 	}
-	ready := d.endpoints.MCP != "" && d.endpoints.Debug != ""
+	ready := d.completeLocked()
 	if !ready {
 		return Endpoints{}, false, nil
 	}
@@ -177,7 +180,7 @@ func (d *Discovery) Close() error {
 	if len(d.partial) > 0 {
 		return d.failLocked(contract.CodeUnsupportedBackend, "startup log ended inside a record")
 	}
-	if d.endpoints.MCP == "" || d.endpoints.Debug == "" {
+	if !d.completeLocked() {
 		return d.failLocked(contract.CodeBackendFailure, "backend log closed before endpoint discovery")
 	}
 	d.signalLocked()
@@ -185,6 +188,9 @@ func (d *Discovery) Close() error {
 }
 
 func (d *Discovery) recordLocked(line string) error {
+	if d.private {
+		return d.privateRecordLocked(line)
+	}
 	var target *string
 	var address string
 	switch {
@@ -218,6 +224,44 @@ func (d *Discovery) recordLocked(line string) error {
 	if d.endpoints.MCP == "http://"+d.endpoints.Debug {
 		return d.failLocked(contract.CodeUnsupportedBackend, "MCP and debug listeners are identical")
 	}
+	d.signalLocked()
+	return nil
+}
+
+func (d *Discovery) completeLocked() bool {
+	if d.private {
+		return d.endpoints.MCP != "" && d.protected
+	}
+	return d.endpoints.MCP != "" && d.endpoints.Debug != ""
+}
+
+func (d *Discovery) privateRecordLocked(line string) error {
+	if strings.Contains(line, "debug server listening") {
+		return d.failLocked(contract.CodePermissionDenied, "private backend exposed debug listener")
+	}
+	if !strings.Contains(line, "GOPLSD_PRIVATE_MCP_V1") {
+		return nil
+	}
+	record, ok := discoveryRecord(line, "mcp.go", "GOPLSD_PRIVATE_MCP_V1 ")
+	if !ok {
+		return d.failLocked(contract.CodeUnsupportedBackend, "invalid private readiness record")
+	}
+	var message struct {
+		Address        string `json:"address"`
+		Authentication string `json:"authentication"`
+	}
+	if err := json.Unmarshal([]byte(record), &message); err != nil || message.Authentication != "bearer-file-v1" {
+		return d.failLocked(contract.CodeUnsupportedBackend, "invalid private transport capability")
+	}
+	address, err := netip.ParseAddrPort(message.Address)
+	if err != nil || !address.Addr().IsLoopback() || address.Addr().Zone() != "" || address.Port() == 0 {
+		return d.failLocked(contract.CodeUnsupportedBackend, "invalid private listener address")
+	}
+	endpoint := "http://" + address.String()
+	if d.endpoints.MCP != "" && d.endpoints.MCP != endpoint {
+		return d.failLocked(contract.CodeUnsupportedBackend, "conflicting private readiness")
+	}
+	d.endpoints.MCP, d.protected = endpoint, true
 	d.signalLocked()
 	return nil
 }

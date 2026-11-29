@@ -1,0 +1,150 @@
+// Package manager owns retained disk contexts, per-client MCP connections,
+// request admission, freshness reconciliation, and generation changes.
+package manager
+
+import (
+	"context"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/editguard"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+// Spec is reconstructible configuration, never a persisted native session.
+// Key includes checkout incarnation, resolved workspace, profile and backend.
+// Environment and Configuration are private and omitted from status payloads.
+type Spec struct {
+	Key                string         `json:"key"`
+	ContextID          string         `json:"contextId"`
+	ProjectID          string         `json:"projectId"`
+	Root               string         `json:"root"`
+	ReadRoots          []string       `json:"readRoots"`
+	ModuleRoots        []string       `json:"moduleRoots"`
+	EditRoots          []string       `json:"editRoots"`
+	ExcludedRoots      []string       `json:"excludedRoots"`
+	ConfigurationFiles []string       `json:"configurationFiles"`
+	DeclarationFiles   []string       `json:"declarationFiles"`
+	Filters            []string       `json:"filters"`
+	ProfileKey         string         `json:"profileKey"`
+	ShardKey           string         `json:"shardKey"`
+	Environment        []string       `json:"-"`
+	LaunchEnvironment  []string       `json:"-"`
+	GoExecutable       string         `json:"-"`
+	Configuration      map[string]any `json:"-"`
+}
+
+// Factory owns supervised processes. Open must initialize a distinct keeper
+// with the requested context/generation and return its actual backend epoch.
+// It may use subscriptions for LSP watcher registration callbacks.
+type Factory interface {
+	Open(context.Context, Spec, uint64, *watch.Set) (Session, error)
+}
+
+// ShardDrainer optionally releases process-global caches after the manager has
+// drained every keeper in the shard. It must never signal an unowned process.
+type ShardDrainer interface {
+	DrainShard(context.Context, string) error
+}
+
+// Session is a retained disk-only keeper, not an MCP client shared by agents.
+// Barrier validates initial package loading on a newly reconstructed keeper;
+// merely delivering notifications or ending progress is insufficient.
+type Session interface {
+	Identity() contract.Identity
+	Connect(context.Context) (Client, error)
+	NotifyChanges(context.Context, []watch.Event) error
+	Barrier(context.Context) error
+	Done() <-chan struct{}
+	Err() error
+	Close(context.Context) error
+}
+
+// Client belongs to exactly one downstream lease. Native fields and errors are
+// preserved; close must cancel and join the native connection within a bound.
+type Client interface {
+	InitializeResult() *mcp.InitializeResult
+	ListTools(context.Context, *mcp.ListToolsParams) (*mcp.ListToolsResult, error)
+	CallTool(context.Context, *mcp.CallToolParams) (*mcp.CallToolResult, error)
+	Close() error
+}
+
+type Options struct {
+	MaxContexts           int           `json:"maxContexts"`
+	MaxInitializations    int           `json:"maxInitializations"`
+	MaxPending            int           `json:"maxPending"`
+	MaxPendingPerClient   int           `json:"maxPendingPerClient"`
+	MaxConcurrent         int           `json:"maxConcurrent"`
+	MaxQueuedBytes        int64         `json:"maxQueuedBytes"`
+	MaxResultBytes        int           `json:"maxResultBytes"`
+	MaxFiles              int           `json:"maxFiles"`
+	MaxInventoryBytes     int64         `json:"maxInventoryBytes"`
+	MaxRegistrations      int           `json:"maxRegistrations"`
+	MaxSessionsPerShard   int           `json:"maxSessionsPerShard"`
+	IdleTTL               time.Duration `json:"idleTtl"`
+	RequestTimeout        time.Duration `json:"requestTimeout"`
+	InitializationTimeout time.Duration `json:"initializationTimeout"`
+	CloseTimeout          time.Duration `json:"closeTimeout"`
+	PollInterval          time.Duration `json:"pollInterval"`
+	MaxRecoveryAttempts   int           `json:"maxRecoveryAttempts"`
+	RecoveryBackoff       time.Duration `json:"recoveryBackoff"`
+}
+
+func DefaultOptions() Options {
+	return Options{MaxContexts: 8, MaxInitializations: 2, MaxPending: 64,
+		MaxPendingPerClient: 8, MaxConcurrent: 8, MaxQueuedBytes: 8 << 20,
+		MaxResultBytes: 4 << 20, MaxFiles: 100000, MaxInventoryBytes: 512 << 20,
+		MaxRegistrations: 128, MaxSessionsPerShard: 100, IdleTTL: 5 * time.Minute,
+		RequestTimeout: 30 * time.Second, InitializationTimeout: 2 * time.Minute,
+		CloseTimeout: 10 * time.Second, PollInterval: time.Second,
+		MaxRecoveryAttempts: 3, RecoveryBackoff: 100 * time.Millisecond}
+}
+
+// Metadata describes the accepted disk observation, not an atomic filesystem
+// transaction. A concurrent write seen by the post-result scan rejects a result.
+type Metadata struct {
+	Identity     contract.Identity   `json:"identity"`
+	Sequence     uint64              `json:"sequence"`
+	Revision     string              `json:"revision"`
+	Fresh        bool                `json:"fresh"`
+	ProfileKey   string              `json:"profileKey"`
+	OriginClient string              `json:"originClient"`
+	Proposal     *editguard.Proposal `json:"proposal,omitempty"`
+}
+
+type ContextStatus struct {
+	ContextID        string            `json:"contextId"`
+	ProjectID        string            `json:"projectId"`
+	ShardKey         string            `json:"shardKey"`
+	Identity         contract.Identity `json:"identity"`
+	State            string            `json:"state"`
+	Sequence         uint64            `json:"sequence"`
+	Fresh            bool              `json:"fresh"`
+	Clients          int               `json:"clients"`
+	Active           int               `json:"active"`
+	Registrations    int               `json:"registrations"`
+	PhysicalWatches  int               `json:"physicalWatches"`
+	InventoryFiles   int               `json:"inventoryFiles"`
+	InventoryBytes   int64             `json:"inventoryBytes"`
+	RecoveryAttempts int               `json:"recoveryAttempts"`
+	Failure          *contract.Failure `json:"failure,omitempty"`
+}
+
+type Status struct {
+	Limits            Options         `json:"limits"`
+	Contexts          []ContextStatus `json:"contexts"`
+	Pending           int             `json:"pending"`
+	Active            int             `json:"active"`
+	Queued            int             `json:"queued"`
+	Closing           int             `json:"closing"`
+	Deliveries        int             `json:"deliveries"`
+	QueuedBytes       int64           `json:"queuedBytes"`
+	Initializations   int             `json:"initializations"`
+	LastEviction      string          `json:"lastEviction,omitempty"`
+	LastDrain         string          `json:"lastDrain,omitempty"`
+	Restarts          uint64          `json:"restarts"`
+	FreshnessFailures uint64          `json:"freshnessFailures"`
+	WatcherFailures   uint64          `json:"watcherFailures"`
+}

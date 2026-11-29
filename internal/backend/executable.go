@@ -42,7 +42,11 @@ type Executable struct {
 	release Release
 	digest  [sha256.Size]byte
 	file    os.FileInfo
+	private bool
 }
+
+// Private reports whether the explicitly qualified bearer-protected variant is selected.
+func (e *Executable) Private() bool { return e.private }
 
 // Path returns the absolute, symlink-resolved path selected during inspection.
 // Paths are intentionally excluded from public error and status serialization.

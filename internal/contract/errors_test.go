@@ -19,6 +19,7 @@ func TestBrokerFailuresHaveTransportSpecificEnvelopes(t *testing.T) {
 		lsp  int
 	}{
 		{name: "invalid configuration", code: contract.CodeInvalidConfiguration, lsp: -32602},
+		{name: "configuration conflict", code: contract.CodeConflict, lsp: -32602},
 		{name: "unsupported backend", code: contract.CodeUnsupportedBackend, lsp: -32803},
 		{name: "unavailable root", code: contract.CodeUnavailableRoot, lsp: -32602},
 		{name: "unknown context", code: contract.CodeUnknownContext, lsp: -32602},

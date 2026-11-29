@@ -1,0 +1,293 @@
+--- a/internal/mcp/mcp.go
++++ b/internal/mcp/mcp.go
+@@ -6,13 +6,17 @@
+ 
+ import (
+ 	"context"
++	"crypto/subtle"
+ 	_ "embed"
++	"encoding/hex"
++	"encoding/json"
+ 	"fmt"
+ 	"io"
+ 	"log"
+ 	"net"
+ 	"net/http"
+ 	"os"
++	"runtime"
+ 	"strings"
+ 	"sync"
+ 
+@@ -56,6 +60,18 @@
+ 		return fmt.Errorf("address %s implicitly binds all network interfaces; please use an explicit host such as 0.0.0.0 (all interfaces) or localhost (safer)", address)
+ 	}
+ 
++	var token string
++	if tokenFile := os.Getenv("GOPLSD_MCP_TOKEN_FILE"); tokenFile != "" {
++		var err error
++		token, err = privateToken(tokenFile)
++		if err != nil {
++			return err
++		}
++		host, _, err := net.SplitHostPort(address)
++		if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
++			return fmt.Errorf("private MCP requires an explicit loopback listener")
++		}
++	}
+ 	listener, err := net.Listen("tcp", address)
+ 	if err != nil {
+ 		return err
+@@ -72,8 +88,24 @@
+ 		defer log.Printf("Gopls MCP %s: exiting", kind)
+ 	}
+ 
++	handler := HTTPHandler(sessions, isDaemon, rootsHandler)
++	if token != "" {
++		native := handler
++		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
++				http.Error(w, "unauthorized", http.StatusUnauthorized)
++				return
++			}
++			native.ServeHTTP(w, r)
++		})
++		record, _ := json.Marshal(struct {
++			Address        string `json:"address"`
++			Authentication string `json:"authentication"`
++		}{listener.Addr().String(), "bearer-file-v1"})
++		log.Printf("GOPLSD_PRIVATE_MCP_V1 %s", record)
++	}
+ 	svr := http.Server{
+-		Handler: HTTPHandler(sessions, isDaemon, rootsHandler),
++		Handler: handler,
+ 		BaseContext: func(net.Listener) context.Context {
+ 			return ctx
+ 		},
+@@ -85,6 +117,34 @@
+ 		svr.Close() // ignore error
+ 	}()
+ 	return svr.Serve(listener)
++}
++
++// privateToken is the narrow goplsd transport patch. The supervisor owns the
++// containing private directory; reject symbolic links, replacements, broad file
++// permissions, and malformed material before publishing an authenticated listener.
++func privateToken(path string) (string, error) {
++	before, err := os.Lstat(path)
++	if err != nil || !before.Mode().IsRegular() || (runtime.GOOS != "windows" && before.Mode().Perm() != 0600) || before.Size() != 64 {
++		return "", fmt.Errorf("invalid private MCP credential file")
++	}
++	f, err := os.Open(path)
++	if err != nil {
++		return "", fmt.Errorf("open private MCP credential file")
++	}
++	defer f.Close()
++	opened, err := f.Stat()
++	if err != nil || !os.SameFile(before, opened) {
++		return "", fmt.Errorf("private MCP credential changed")
++	}
++	data, err := io.ReadAll(io.LimitReader(f, 65))
++	if err != nil || len(data) != 64 {
++		return "", fmt.Errorf("read private MCP credential file")
++	}
++	decoded, err := hex.DecodeString(string(data))
++	if err != nil || len(decoded) != 32 {
++		return "", fmt.Errorf("invalid private MCP credential")
++	}
++	return string(data), nil
+ }
+ 
+ // StartStdIO starts an MCP server over stdio.
+--- a/internal/cmd/serve.go
++++ b/internal/cmd/serve.go
+@@ -12,6 +12,8 @@
+ 	"io"
+ 	"log"
+ 	"os"
++	"runtime"
++	"strconv"
+ 	"strings"
+ 	"time"
+ 
+@@ -64,6 +66,26 @@
+ 		return commandLineErrorf("server does not take arguments, got %v", args)
+ 	}
+ 
++	if os.Getenv("GOPLSD_MCP_TOKEN_FILE") != "" && (!strings.HasPrefix(s.Address, "unix;") || s.Debug != "" || s.MCPAddress == "") {
++		return fmt.Errorf("private backend requires Unix LSP, authenticated MCP, and disabled debug")
++	}
++	if os.Getenv("GOPLSD_MCP_TOKEN_FILE") != "" {
++		handle, err := strconv.ParseUint(os.Getenv("GOPLSD_OWNER_FD"), 10, 64)
++		if err != nil || handle == 0 || uint64(uintptr(handle)) != handle || (runtime.GOOS != "windows" && handle != 3) {
++			return fmt.Errorf("private backend requires supervisor lifetime pipe")
++		}
++		owner := os.NewFile(uintptr(handle), "goplsd-owner")
++		if owner == nil {
++			return fmt.Errorf("private backend owner pipe unavailable")
++		}
++		info, err := owner.Stat()
++		if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
++			return fmt.Errorf("invalid private backend owner pipe")
++		}
++		// The writer is held only by the supervisor. EOF also covers an abrupt
++		// supervisor death; no PID lookup or orphan process adoption is needed.
++		go func() { _, _ = io.Copy(io.Discard, owner); _ = owner.Close(); os.Exit(0) }()
++	}
+ 	di := debug.GetInstance(ctx)
+ 	isDaemon := s.Address != ""
+ 	if di != nil {
+--- a/internal/cache/fs_memoized.go
++++ b/internal/cache/fs_memoized.go
+@@ -19,7 +19,8 @@
+ 
+ // A memoizedFS is a file source that memoizes reads, to reduce IO.
+ type memoizedFS struct {
+-	mu sync.Mutex
++	mu    sync.Mutex
++	epoch uint64 // invalidates reads that began before a private-session reset
+ 
+ 	// filesByID maps existing file inodes to the result of a read.
+ 	// (The read may have failed, e.g. due to EACCES or a delete between stat+read.)
+@@ -29,6 +30,16 @@
+ 
+ func newMemoizedFS() *memoizedFS {
+ 	return &memoizedFS{filesByID: make(map[robustio.FileID][]*diskFile)}
++}
++
++// invalidate is the goplsd private-session freshness boundary. Existing immutable
++// file handles remain valid for their original snapshots; new reads must inspect
++// disk even when a write preserved both inode and modification timestamp.
++func (fs *memoizedFS) invalidate() {
++	fs.mu.Lock()
++	clear(fs.filesByID)
++	fs.epoch++
++	fs.mu.Unlock()
+ }
+ 
+ // A diskFile is a file in the filesystem, or a failure to read one.
+@@ -80,6 +91,7 @@
+ 	recentlyModified := time.Since(mtime) < 2*time.Second
+ 
+ 	fs.mu.Lock()
++	readEpoch := fs.epoch
+ 	fhs, ok := fs.filesByID[id]
+ 	if ok && fhs[0].modTime.Equal(mtime) {
+ 		var fh *diskFile
+@@ -110,10 +122,12 @@
+ 	}
+ 
+ 	fs.mu.Lock()
+-	if !recentlyModified {
+-		fs.filesByID[id] = []*diskFile{fh}
+-	} else {
+-		delete(fs.filesByID, id)
++	if fs.epoch == readEpoch {
++		if !recentlyModified {
++			fs.filesByID[id] = []*diskFile{fh}
++		} else {
++			delete(fs.filesByID, id)
++		}
+ 	}
+ 	fs.mu.Unlock()
+ 	return fh, nil
+--- a/internal/cache/session.go
++++ b/internal/cache/session.go
+@@ -36,6 +36,9 @@
+ 
+ // NewSession creates a new gopls session with the given cache.
+ func NewSession(ctx context.Context, c *Cache) *Session {
++	if os.Getenv("GOPLSD_MCP_TOKEN_FILE") != "" {
++		c.memoizedFS.invalidate()
++	}
+ 	index := atomic.AddInt64(&sessionIndex, 1)
+ 	s := &Session{
+ 		id:          strconv.FormatInt(index, 10),
+--- a/internal/cache/snapshot.go
++++ b/internal/cache/snapshot.go
+@@ -479,7 +479,11 @@
+ 	}
+ 
+ 	// Write overlay files for unsaved editor buffers.
+-	overlay, cleanup, err := gocommand.WriteOverlays(s.buildOverlays())
++	contents, err := s.buildOverlays()
++	if err != nil {
++		return nil, nil, err
++	}
++	overlay, cleanup, err := gocommand.WriteOverlays(contents)
+ 	if err != nil {
+ 		return nil, nil, err
+ 	}
+@@ -490,7 +494,7 @@
+ // buildOverlays returns a new mapping from logical file name to
+ // effective content, for each unsaved editor buffer, in the same form
+ // as [packages.Cfg]'s Overlay field.
+-func (s *Snapshot) buildOverlays() map[string][]byte {
++func (s *Snapshot) buildOverlays() (map[string][]byte, error) {
+ 	overlays := make(map[string][]byte)
+ 	for _, overlay := range s.Overlays() {
+ 		if overlay.saved {
+@@ -501,7 +505,18 @@
+ 		// sure this doesn't matter.
+ 		overlays[overlay.URI().Path()] = overlay.content
+ 	}
+-	return overlays
++	if os.Getenv("GOPLSD_MCP_TOKEN_FILE") != "" && s.view.gowork != "" {
++		// Workspace mode may update go.work.sum even with -mod=readonly.
++		// An exact-content overlay makes Go refuse checksum writes while
++		// preserving the selected workspace and existing checksum contents.
++		path := s.view.gowork.Path() + ".sum"
++		contents, err := os.ReadFile(path)
++		if err != nil && !errors.Is(err, os.ErrNotExist) {
++			return nil, err
++		}
++		overlays[path] = contents
++	}
++	return overlays, nil
+ }
+ 
+ // Overlays returns the set of overlays at this snapshot.
+--- a/internal/cache/load.go
++++ b/internal/cache/load.go
+@@ -128,7 +128,10 @@
+ 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+ 	defer cancel()
+ 
+-	cfg := s.config(ctx, allowNetwork)
++	cfg, err := s.config(ctx, allowNetwork)
++	if err != nil {
++		return err
++	}
+ 	pkgs, err := packages.Load(cfg, query...)
+ 
+ 	// If the context was canceled, return early. Otherwise, we might be
+@@ -349,7 +352,11 @@
+ // multiple modules in one config, so buildOverlay needs to filter overlays by
+ // module.
+ // TODO(rfindley): ^^ is this still true?
+-func (s *Snapshot) config(ctx context.Context, allowNetwork AllowNetwork) *packages.Config {
++func (s *Snapshot) config(ctx context.Context, allowNetwork AllowNetwork) (*packages.Config, error) {
++	overlays, err := s.buildOverlays()
++	if err != nil {
++		return nil, err
++	}
+ 	cfg := &packages.Config{
+ 		Context:    ctx,
+ 		Dir:        s.view.root.Path(),
+@@ -366,7 +373,7 @@
+ 			packages.LoadMode(packagesinternal.DepsErrors) |
+ 			packages.NeedForTest,
+ 		Fset:    nil, // we do our own parsing
+-		Overlay: s.buildOverlays(),
++		Overlay: overlays,
+ 		Logf: func(format string, args ...any) {
+ 			if s.view.folder.Options.VerboseOutput {
+ 				event.Log(ctx, fmt.Sprintf(format, args...))
+@@ -381,7 +388,7 @@
+ 	if typesinternal.SetUsesCgo(&types.Config{}) {
+ 		cfg.Mode |= packages.LoadMode(packagesinternal.TypecheckCgo)
+ 	}
+-	return cfg
++	return cfg, nil
+ }
+ 
+ // buildMetadata populates the updates map with metadata updates to

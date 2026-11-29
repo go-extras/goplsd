@@ -1,0 +1,353 @@
+package watch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-extras/goplsd/internal/contract"
+)
+
+type pattern struct {
+	expression *regexp.Regexp
+	kind       int
+	base       string
+	relative   bool
+}
+type registration struct {
+	patterns []pattern
+	baseline Snapshot
+	token    uint64
+	ready    bool
+}
+
+// Set is scoped to one keeper generation. Polling uses no retained OS watch
+// descriptors, and one bounded inventory can serve all its logical patterns.
+type Set struct {
+	mu            sync.Mutex
+	pollMu        sync.Mutex
+	options       Options
+	registrations map[string]registration
+	closed        bool
+	degraded      bool
+	nextToken     uint64
+}
+
+func New(options Options) (*Set, error) {
+	options, err := Pin(options)
+	if err != nil {
+		return nil, err
+	}
+	return &Set{options: cloneOptions(options), registrations: make(map[string]registration)}, nil
+}
+
+// Register captures a baseline before acknowledgement. Every later poll is
+// compared to this baseline, including changes racing with acknowledgement.
+func (s *Set) Register(id string, raw json.RawMessage) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return s.RegisterContext(ctx, id, raw)
+}
+
+func (s *Set) RegisterContext(ctx context.Context, id string, raw json.RawMessage) (resultErr error) {
+	defer func() {
+		if resultErr != nil {
+			s.MarkDegraded()
+		}
+	}()
+	if id == "" || len(id) > 256 || len(raw) > 1<<20 {
+		return failure(contract.CodeInvalidConfiguration, nil)
+	}
+	var options struct {
+		Watchers []struct {
+			GlobPattern json.RawMessage `json:"globPattern"`
+			Kind        *int            `json:"kind"`
+		} `json:"watchers"`
+	}
+	if err := json.Unmarshal(raw, &options); err != nil {
+		return failure(contract.CodeInvalidConfiguration, err)
+	}
+	if len(options.Watchers) == 0 || len(options.Watchers) > 256 {
+		return failure(contract.CodeResourceExhausted, nil)
+	}
+	patterns := make([]pattern, 0, len(options.Watchers))
+	for _, watcher := range options.Watchers {
+		kind := 7
+		if watcher.Kind != nil {
+			kind = *watcher.Kind
+		}
+		if kind < 1 || kind > 7 {
+			return failure(contract.CodeInvalidConfiguration, nil)
+		}
+		var glob, base string
+		if err := json.Unmarshal(watcher.GlobPattern, &glob); err != nil {
+			var relative struct {
+				BaseURI json.RawMessage `json:"baseUri"`
+				Pattern string          `json:"pattern"`
+			}
+			if err := json.Unmarshal(watcher.GlobPattern, &relative); err != nil {
+				return failure(contract.CodeInvalidConfiguration, err)
+			}
+			var uri string
+			if err := json.Unmarshal(relative.BaseURI, &uri); err != nil {
+				var folder struct {
+					URI string `json:"uri"`
+				}
+				if err := json.Unmarshal(relative.BaseURI, &folder); err != nil {
+					return failure(contract.CodeInvalidConfiguration, err)
+				}
+				uri = folder.URI
+			}
+			var err error
+			base, err = URIPath(uri)
+			if err != nil {
+				return err
+			}
+			allowed := false
+			for _, root := range s.options.Roots {
+				if Within(root, base) {
+					allowed = true
+				}
+			}
+			for _, file := range s.options.Files {
+				if filepath.Clean(base) == filepath.Clean(file) || (!strings.ContainsAny(relative.Pattern, "*?[{") && filepath.Clean(filepath.Join(base, relative.Pattern)) == filepath.Clean(file)) {
+					allowed = true
+				}
+			}
+			if !allowed {
+				return failure(contract.CodePermissionDenied, nil)
+			}
+			glob = relative.Pattern
+		}
+		expression, err := compileGlob(glob)
+		if err != nil {
+			return failure(contract.CodeInvalidConfiguration, err)
+		}
+		patterns = append(patterns, pattern{expression: expression, kind: kind, base: base, relative: !filepath.IsAbs(glob)})
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return failure(contract.CodeStaleGeneration, nil)
+	}
+	if _, exists := s.registrations[id]; exists {
+		s.mu.Unlock()
+		return failure(contract.CodeInvalidConfiguration, nil)
+	}
+	if len(s.registrations) >= s.options.MaxRegistrations {
+		s.degraded = true
+		s.mu.Unlock()
+		return failure(contract.CodeResourceExhausted, nil)
+	}
+	s.nextToken++
+	token := s.nextToken
+	s.registrations[id] = registration{token: token}
+	s.mu.Unlock()
+	baseline, err := Scan(ctx, s.options)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, exists := s.registrations[id]
+	if s.closed || !exists || current.token != token {
+		return failure(contract.CodeStaleGeneration, nil)
+	}
+	if err != nil {
+		s.degraded = true
+		delete(s.registrations, id)
+		return err
+	}
+	// Registrations made against the same revision share the immutable map.
+	for _, other := range s.registrations {
+		if other.ready && other.baseline.Revision == baseline.Revision {
+			baseline = other.baseline
+			break
+		}
+	}
+	s.registrations[id] = registration{patterns: patterns, baseline: baseline, token: token, ready: true}
+	return nil
+}
+
+func (s *Set) Unregister(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return failure(contract.CodeStaleGeneration, nil)
+	}
+	if _, exists := s.registrations[id]; !exists {
+		return failure(contract.CodeInvalidConfiguration, nil)
+	}
+	delete(s.registrations, id)
+	return nil
+}
+
+// Poll advances observations only after the owner successfully delivers all
+// notifications. Failure preserves the old baseline for reconciliation.
+func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) error) error {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return failure(contract.CodeStaleGeneration, nil)
+	}
+	registrations := make(map[string]registration, len(s.registrations))
+	for id, registration := range s.registrations {
+		if registration.ready {
+			registrations[id] = registration
+		}
+	}
+	s.mu.Unlock()
+	if len(registrations) == 0 {
+		return nil
+	}
+	now, err := Scan(ctx, s.options)
+	if err != nil {
+		s.MarkDegraded()
+		return err
+	}
+	unique := make(map[Event]struct{})
+	for _, registration := range registrations {
+		for _, event := range Diff(registration.baseline, now) {
+			path, err := URIPath(event.URI)
+			if err != nil {
+				return err
+			}
+			for _, pattern := range registration.patterns {
+				bit := 1 << (event.Type - 1)
+				if pattern.kind&bit != 0 && s.matches(pattern, path) {
+					unique[event] = struct{}{}
+					break
+				}
+			}
+		}
+	}
+	events := make([]Event, 0, len(unique))
+	for event := range unique {
+		events = append(events, event)
+	}
+	slices.SortFunc(events, func(a, b Event) int { return strings.Compare(a.URI, b.URI) })
+	if len(events) > 0 {
+		if err := notify(ctx, events); err != nil {
+			s.MarkDegraded()
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return failure(contract.CodeStaleGeneration, nil)
+	}
+	for id, old := range registrations {
+		if current, exists := s.registrations[id]; exists && current.token == old.token {
+			current.baseline = now
+			s.registrations[id] = current
+		}
+	}
+	s.degraded = false
+	return nil
+}
+
+func (s *Set) matches(pattern pattern, path string) bool {
+	if pattern.base == "" && pattern.expression.MatchString(filepath.ToSlash(path)) {
+		return true
+	}
+	if pattern.base == "" && !pattern.relative {
+		return pattern.expression.MatchString(filepath.ToSlash(path))
+	}
+	roots := s.options.Roots
+	if pattern.base != "" {
+		roots = []string{pattern.base}
+	}
+	for _, root := range roots {
+		if !Within(root, path) {
+			continue
+		}
+		relative, err := filepath.Rel(root, path)
+		if err == nil && pattern.expression.MatchString(filepath.ToSlash(relative)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Set) Status() (registrations, physical int, degraded bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.registrations), 0, s.degraded
+}
+func (s *Set) MarkDegraded() { s.mu.Lock(); defer s.mu.Unlock(); s.degraded = true }
+func (s *Set) Close()        { s.mu.Lock(); defer s.mu.Unlock(); s.closed = true; clear(s.registrations) }
+
+// LSP glob operators: *, **, ?, character classes and brace alternatives.
+// Numeric ranges are rejected explicitly rather than silently under-watched.
+func compileGlob(glob string) (*regexp.Regexp, error) {
+	if glob == "" || len(glob) > 4096 {
+		return nil, errors.New("invalid glob length")
+	}
+	var b strings.Builder
+	b.WriteString("^")
+	brace := false
+	for i := 0; i < len(glob); i++ {
+		switch glob[i] {
+		case '*':
+			if i+1 < len(glob) && glob[i+1] == '*' {
+				i++
+				if i+1 < len(glob) && glob[i+1] == '/' {
+					i++
+					b.WriteString("(?:.*/)?")
+				} else {
+					b.WriteString(".*")
+				}
+			} else {
+				b.WriteString("[^/]*")
+			}
+		case '?':
+			b.WriteString("[^/]")
+		case '{':
+			if brace {
+				return nil, errors.New("nested glob braces")
+			}
+			brace = true
+			b.WriteString("(?:")
+		case '}':
+			if !brace {
+				return nil, errors.New("unbalanced glob braces")
+			}
+			brace = false
+			b.WriteString(")")
+		case ',':
+			if brace {
+				b.WriteString("|")
+			} else {
+				b.WriteString(",")
+			}
+		case '[':
+			end := strings.IndexByte(glob[i+1:], ']')
+			if end < 0 {
+				return nil, errors.New("unbalanced glob class")
+			}
+			end += i + 1
+			class := glob[i+1 : end]
+			if class == "" {
+				return nil, errors.New("empty glob class")
+			}
+			if strings.HasPrefix(class, "!") {
+				class = "^" + class[1:]
+			}
+			b.WriteString("[" + class + "]")
+			i = end
+		default:
+			b.WriteString(regexp.QuoteMeta(string(glob[i])))
+		}
+	}
+	if brace || strings.Contains(glob, "..") {
+		return nil, errors.New("unsupported glob range or traversal")
+	}
+	b.WriteString("$")
+	return regexp.Compile(b.String())
+}

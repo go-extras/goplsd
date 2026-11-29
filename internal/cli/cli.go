@@ -2,9 +2,26 @@
 package cli
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
 
+	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/service"
+	"github.com/go-extras/goplsd/internal/supervisor"
 	"github.com/go-extras/goplsd/internal/version"
 )
 
@@ -13,62 +30,383 @@ const (
 	exitFailure = 1
 	exitUsage   = 2
 )
+const usage = `Usage: goplsd <command> [flags]
 
-const usage = `Usage: goplsd <command>
+Commands:
+  serve       Run the private per-user foreground service
+  project     add, list, get, update, remove, refresh registrations
+  context     list, close, refresh analysis contexts
+  backend     restart or upgrade a qualified backend
+  mcp         Attach a standard MCP stdio client
+  status      Inspect registry, contexts, limits and metrics
+  doctor      Resolve and diagnose a workspace without activating it
+  support     Export a redacted JSON support bundle
+  help        Show this help
+  version     Show application and build identity
 
-Available commands:
-  help       Show this help
-  version    Show application and build identity
-
-Planned commands (not implemented):
-  serve      Run the per-user service
-  project    Manage registered projects
-  mcp        Attach an MCP client
-  lsp        Forward an editor LSP connection
-  status     Inspect running contexts
-  doctor     Diagnose configuration and environment
-
-This build contains the development foundation only.
-Roadmap: https://github.com/go-extras/goplsd/issues/1
+Common flags: --runtime-dir PATH --json
+MCP flags: --root PATH | --context ID; --profile NAME; --multi
+serve requires --backend PATH --backend-manifest PATH; accepts --go PATH
+and --config-dir PATH. Service installation and editor LSP forwarding are M2.
+Documentation: https://github.com/go-extras/goplsd/tree/master/docs
 `
 
-// Run executes one CLI invocation. Protocol commands never print help to stdout
-// when they fail. It does not read configuration or start background processes.
+// Run preserves the embedding API for noninteractive CLI tests.
 func Run(args []string, stdout, stderr io.Writer, build version.Info) int {
-	output, err := commandOutput(args, build)
+	return RunContext(context.Background(), args, strings.NewReader(""), stdout, stderr, build)
+}
+
+type options struct {
+	runtimeDir, configDir, goPath, backend, manifest, root, contextID, profile, configFile, name, discovery, id string
+	json, multi, includePaths                                                                                   bool
+	revision                                                                                                    uint64
+	offset, limit, maxBackends, maxContexts, maxInitializing, maxPending, maxConcurrent, maxFiles               int
+	idleTTL, requestTimeout, pollInterval                                                                       time.Duration
+}
+
+func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, build version.Info) int {
+	if len(args) == 0 {
+		return write(stdout, stderr, usage)
+	}
+	command := args[0]
+	if command == "help" || command == "-h" || command == "--help" || command == "version" || command == "--version" {
+		if len(args) != 1 {
+			return fail(stderr, fmt.Errorf("command %q does not accept arguments", command), exitUsage)
+		}
+		if command == "version" || command == "--version" {
+			return write(stdout, stderr, build.String()+"\n")
+		}
+		return write(stdout, stderr, usage)
+	}
+	if command == "lsp" {
+		return fail(stderr, errors.New("command lsp is not implemented; editor forwarding is M2"), exitUsage)
+	}
+	operation := command
+	remaining := args[1:]
+	if command == "project" || command == "context" || command == "backend" {
+		if len(remaining) == 0 {
+			return fail(stderr, fmt.Errorf("%s requires a subcommand", command), exitUsage)
+		}
+		operation += "." + remaining[0]
+		remaining = remaining[1:]
+	}
+	if !known(operation) {
+		return fail(stderr, fmt.Errorf("unknown command %q; run goplsd --help", operation), exitUsage)
+	}
+	opt, err := parse(operation, remaining)
 	if err != nil {
 		return fail(stderr, err, exitUsage)
 	}
-
-	if _, err := io.WriteString(stdout, output); err != nil {
-		return fail(stderr, fmt.Errorf("write output: %w", err), exitFailure)
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fail(stderr, err, exitFailure)
 	}
-
+	selection := bridge.Selection{ContextID: opt.contextID, Root: opt.root, Profile: opt.profile, CWD: cwd, Multi: opt.multi}
+	if opt.root != "" {
+		selection.Root, err = filepath.Abs(opt.root)
+		if err != nil {
+			return fail(stderr, err, exitUsage)
+		}
+	}
+	if operation == "serve" {
+		if opt.backend == "" || opt.manifest == "" {
+			return fail(stderr, errors.New("serve requires --backend and --backend-manifest"), exitUsage)
+		}
+		limits := manager.DefaultOptions()
+		limits.MaxContexts = opt.maxContexts
+		limits.MaxInitializations = opt.maxInitializing
+		limits.MaxPending = opt.maxPending
+		limits.MaxConcurrent = opt.maxConcurrent
+		limits.MaxFiles = opt.maxFiles
+		limits.IdleTTL = opt.idleTTL
+		limits.RequestTimeout = opt.requestTimeout
+		limits.PollInterval = opt.pollInterval
+		err = service.Run(ctx, service.Config{RuntimeDir: opt.runtimeDir, ConfigDir: opt.configDir, Go: opt.goPath, Environment: os.Environ(), Limits: limits, Logger: slog.New(slog.NewJSONHandler(stderr, nil))}, supervisor.Options{RuntimeDir: opt.runtimeDir, Executable: opt.backend, Manifest: opt.manifest, MaxBackends: opt.maxBackends})
+		if err != nil {
+			return fail(stderr, err, exitFailure)
+		}
+		return exitOK
+	}
+	request := service.Request{Version: service.ProtocolVersion, Operation: operation, Selection: selection, ID: opt.id, Revision: opt.revision, Offset: opt.offset, Limit: opt.limit, IncludePaths: opt.includePaths, Executable: opt.backend, Manifest: opt.manifest}
+	if operation == "project.add" || operation == "project.update" {
+		config, err := readConfig(opt)
+		if err != nil {
+			return fail(stderr, err, exitUsage)
+		}
+		request.Config = &config
+	}
+	if operation == "mcp" {
+		if err := attach(ctx, opt.runtimeDir, request, stdin, stdout); err != nil {
+			return fail(stderr, err, exitFailure)
+		}
+		return exitOK
+	}
+	response, err := control(ctx, opt.runtimeDir, request)
+	if err != nil {
+		if opt.json {
+			typed, ok := errors.AsType[*contract.Error](err)
+			if !ok {
+				typed = contract.NewError(contract.CodeBackendFailure, contract.Identity{}, err)
+			}
+			data := typed.Data()
+			if writeErr := json.NewEncoder(stdout).Encode(service.Response{Version: service.ProtocolVersion, Error: &data}); writeErr != nil {
+				return fail(stderr, writeErr, exitFailure)
+			}
+			return exitFailure
+		}
+		return fail(stderr, err, exitFailure)
+	}
+	if opt.json || operation == "support" {
+		if err := json.NewEncoder(stdout).Encode(response); err != nil {
+			return fail(stderr, err, exitFailure)
+		}
+	} else {
+		if err := human(stdout, response); err != nil {
+			return fail(stderr, err, exitFailure)
+		}
+	}
+	if response.Error != nil {
+		return exitFailure
+	}
+	if operation == "doctor" {
+		var result struct {
+			Healthy bool `json:"healthy"`
+		}
+		if err := json.Unmarshal(response.Result, &result); err != nil || !result.Healthy {
+			return exitFailure
+		}
+	}
 	return exitOK
 }
 
-func commandOutput(args []string, build version.Info) (string, error) {
-	if len(args) == 0 {
-		return usage, nil
-	}
-
-	command := args[0]
-	switch command {
-	case "help", "-h", "--help", "version", "--version":
-		if len(args) != 1 {
-			return "", fmt.Errorf("command %q does not accept arguments", command)
-		}
-		if command == "version" || command == "--version" {
-			return build.String() + "\n", nil
-		}
-		return usage, nil
-	case "serve", "project", "mcp", "lsp", "status", "doctor":
-		return "", fmt.Errorf("command %q is not implemented; see the project roadmap", command)
+func known(operation string) bool {
+	switch operation {
+	case "serve", "mcp", "status", "doctor", "support", "project.add", "project.list", "project.get", "project.update", "project.remove", "project.refresh", "context.list", "context.close", "context.refresh", "backend.restart", "backend.upgrade":
+		return true
 	default:
-		return "", fmt.Errorf("unknown command %q; run goplsd --help", command)
+		return false
 	}
 }
 
+func parse(operation string, args []string) (options, error) {
+	opt := options{}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return opt, err
+	}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return opt, err
+	}
+	fs := flag.NewFlagSet(operation, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&opt.runtimeDir, "runtime-dir", filepath.Join(cache, "goplsd", "run"), "private runtime directory")
+	fs.StringVar(&opt.configDir, "config-dir", filepath.Join(config, "goplsd"), "persistent configuration directory")
+	fs.StringVar(&opt.goPath, "go", "go", "Go executable")
+	fs.StringVar(&opt.backend, "backend", "", "qualified private gopls executable")
+	fs.StringVar(&opt.manifest, "backend-manifest", "", "matching private backend manifest")
+	fs.StringVar(&opt.root, "root", "", "explicit workspace root")
+	fs.StringVar(&opt.contextID, "context", "", "explicit context identity")
+	fs.StringVar(&opt.profile, "profile", "", "registered profile")
+	fs.StringVar(&opt.configFile, "config", "", "project configuration JSON file")
+	fs.StringVar(&opt.name, "name", "", "project display name")
+	fs.StringVar(&opt.discovery, "discovery", "git", "git or none")
+	fs.StringVar(&opt.id, "id", "", "project/context/shard identity")
+	fs.Uint64Var(&opt.revision, "revision", 0, "expected registration revision")
+	fs.BoolVar(&opt.json, "json", false, "versioned JSON output")
+	fs.BoolVar(&opt.multi, "multi", false, "enable explicit multi-context broker tools")
+	fs.BoolVar(&opt.includePaths, "include-paths", false, "include project names and paths in support export")
+	fs.IntVar(&opt.offset, "offset", 0, "registry page offset")
+	fs.IntVar(&opt.limit, "limit", 100, "registry page size")
+	fs.IntVar(&opt.maxBackends, "max-backends", 4, "maximum process shards")
+	fs.IntVar(&opt.maxContexts, "max-contexts", 8, "maximum warm keepers")
+	fs.IntVar(&opt.maxInitializing, "max-initializing", 2, "maximum simultaneous initializations")
+	fs.IntVar(&opt.maxPending, "max-pending", 64, "maximum pending requests")
+	fs.IntVar(&opt.maxConcurrent, "max-concurrent", 8, "maximum dispatched requests")
+	fs.IntVar(&opt.maxFiles, "max-files", 100000, "maximum inventory files per context")
+	fs.DurationVar(&opt.idleTTL, "idle-ttl", 5*time.Minute, "unleased keeper TTL")
+	fs.DurationVar(&opt.requestTimeout, "request-timeout", 30*time.Second, "end-to-end request budget")
+	fs.DurationVar(&opt.pollInterval, "poll-interval", time.Second, "inventory reconciliation period")
+	if err := fs.Parse(args); err != nil {
+		return opt, err
+	}
+	if fs.NArg() != 0 {
+		return opt, errors.New("unexpected positional arguments; use --root or --id")
+	}
+	if opt.contextID != "" && (opt.root != "" || opt.profile != "") {
+		return opt, errors.New("--context cannot be combined with --root or --profile")
+	}
+	for _, value := range []*string{&opt.runtimeDir, &opt.configDir, &opt.backend, &opt.manifest} {
+		if *value != "" {
+			absolute, err := filepath.Abs(*value)
+			if err != nil {
+				return opt, err
+			}
+			*value = absolute
+		}
+	}
+	return opt, nil
+}
+
+func readConfig(opt options) (project.Config, error) {
+	if opt.configFile == "" {
+		if opt.root == "" {
+			return project.Config{}, errors.New("project add/update requires --root or --config")
+		}
+		return project.Config{Name: opt.name, Root: opt.root, Discovery: opt.discovery}, nil
+	}
+	// #nosec G304 G703 -- The user explicitly selected a bounded configuration file, never an executable.
+	file, err := os.Open(opt.configFile)
+	if err != nil {
+		return project.Config{}, err
+	}
+	data, readErr := io.ReadAll(io.LimitReader(file, bridge.MaxFrame+1))
+	err = errors.Join(readErr, file.Close())
+	if err != nil {
+		return project.Config{}, err
+	}
+	if len(data) > bridge.MaxFrame {
+		return project.Config{}, errors.New("configuration exceeds size limit")
+	}
+	var config project.Config
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&config); err != nil {
+		return project.Config{}, err
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return project.Config{}, errors.New("configuration has trailing JSON")
+	}
+	return config, nil
+}
+
+type response struct {
+	Version  int               `json:"version"`
+	Result   json.RawMessage   `json:"result,omitempty"`
+	Error    *contract.Failure `json:"error,omitempty"`
+	Choices  []bridge.Choice   `json:"choices,omitempty"`
+	Conflict *project.Conflict `json:"conflict,omitempty"`
+}
+
+func send(ctx context.Context, runtimeDir string, request service.Request) (connection net.Conn, buffer *bufio.Reader, reply response, resultErr error) {
+	conn, err := service.Dial(ctx, runtimeDir)
+	if err != nil {
+		return nil, nil, response{}, contract.NewError(contract.CodeBackendFailure, contract.Identity{}, err)
+	}
+	accepted := false
+	defer func() {
+		if !accepted {
+			resultErr = errors.Join(resultErr, closeSocket(conn))
+		}
+	}()
+	deadline := time.Now().Add(2 * time.Minute)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, nil, response{}, err
+	}
+	data, err := json.Marshal(request)
+	if err != nil || len(data) > bridge.MaxFrame {
+		return nil, nil, response{}, errors.New("management request exceeds size limit")
+	}
+	if _, err := conn.Write(append(data, '\n')); err != nil {
+		return nil, nil, response{}, err
+	}
+	reader := bufio.NewReaderSize(conn, (4<<20)+1)
+	line, err := reader.ReadSlice('\n')
+	if err != nil || len(line) > 4<<20 {
+		return nil, nil, response{}, errors.New("invalid management response")
+	}
+	var result response
+	if err := json.Unmarshal(line, &result); err != nil || result.Version != service.ProtocolVersion {
+		return nil, nil, response{}, errors.New("unsupported management response")
+	}
+	accepted = true
+	return conn, reader, result, nil
+}
+
+func control(ctx context.Context, runtimeDir string, request service.Request) (response, error) {
+	conn, _, result, err := send(ctx, runtimeDir, request)
+	if err != nil {
+		return response{}, err
+	}
+	return result, conn.Close()
+}
+
+func attach(parent context.Context, runtimeDir string, request service.Request, stdin io.Reader, stdout io.Writer) (resultErr error) {
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	conn, reader, result, err := send(ctx, runtimeDir, request)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, closeSocket(conn)) }()
+	if result.Error != nil {
+		return fmt.Errorf("%s: %s", result.Error.Code, result.Error.Message)
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() {
+		if err := closeSocket(conn); err != nil {
+			cancel(err)
+		}
+	})
+	defer stop()
+	inputDone := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(conn, stdin)
+		if closer, ok := conn.(interface{ CloseWrite() error }); ok {
+			closeErr := closer.CloseWrite()
+			if !errors.Is(closeErr, net.ErrClosed) {
+				err = errors.Join(err, closeErr)
+			}
+		} else {
+			err = errors.Join(err, conn.Close())
+		}
+		inputDone <- err
+	}()
+	_, outputErr := io.Copy(stdout, reader)
+	closeErr := closeSocket(conn)
+	select {
+	case inputErr := <-inputDone:
+		return errors.Join(outputErr, closeErr, inputErr)
+	default:
+		return errors.Join(outputErr, closeErr)
+	}
+}
+
+func closeSocket(conn net.Conn) error {
+	err := conn.Close()
+	if errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
+}
+
+func human(out io.Writer, result response) error {
+	if result.Error != nil {
+		_, err := fmt.Fprintf(out, "%s: %s\n", result.Error.Code, result.Error.Message)
+		return err
+	}
+	var value any
+	if err := json.Unmarshal(result.Result, &value); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, string(data))
+	return err
+}
+func write(stdout, stderr io.Writer, text string) int {
+	if _, err := io.WriteString(stdout, text); err != nil {
+		return fail(stderr, fmt.Errorf("write output: %w", err), exitFailure)
+	}
+	return exitOK
+}
 func fail(stderr io.Writer, err error, code int) int {
 	if _, writeErr := fmt.Fprintf(stderr, "goplsd: %v\n", err); writeErr != nil {
 		return exitFailure
