@@ -45,6 +45,14 @@ must include passing native CI for the exact proposed revision.
 
 ## Explicit release boundaries
 
+S16/#17 covers saved-file freshness in M1. Its original overlay-specific
+criterion is retained, unchecked, in [S14/#15](https://github.com/go-extras/goplsd/issues/15),
+with the required regression gate for disk refresh with two editor sessions in
+[S26/#27](https://github.com/go-extras/goplsd/issues/27). The dated scope decision
+in [#17](https://github.com/go-extras/goplsd/issues/17) records this allocation;
+overlay freshness and isolation remain mandatory M2/v1 work, not demonstrated
+M1 behavior.
+
 M1 is disk-only. `goplsd lsp`, editor overlay attachment, service installation,
 packaged releases and performance claims remain the corresponding M2/M3 work.
 Native `go_vulncheck` is present in the unchanged catalog but denied at execution

@@ -68,6 +68,11 @@ The prerequisite column defines the implementation dependency graph. Other story
 
 ## M2 — Portable v1 release
 
+M1 S16/#17 establishes saved-file freshness. Its overlay-specific criterion is
+tracked explicitly in S14/#15 and the required gate for disk refresh with two editors in
+S26/#27, as recorded by the dated scope decision in #17. Both remain pending
+M2 obligations; completing M1 does not qualify unsaved editor state.
+
 | Story | Priority | Scope | Prerequisites |
 | --- | --- | --- | --- |
 | [S14 · #15](https://github.com/go-extras/goplsd/issues/15) | P1 | Forward editor LSP sessions and explicitly attach agents to selected unsaved editor state | [S03 · #4](https://github.com/go-extras/goplsd/issues/4), [S04 · #5](https://github.com/go-extras/goplsd/issues/5), [S05 · #6](https://github.com/go-extras/goplsd/issues/6), [S06 · #7](https://github.com/go-extras/goplsd/issues/7), [S10 · #11](https://github.com/go-extras/goplsd/issues/11), [S12 · #13](https://github.com/go-extras/goplsd/issues/13), [S13 · #14](https://github.com/go-extras/goplsd/issues/14), [S17 · #18](https://github.com/go-extras/goplsd/issues/18), [S20 · #21](https://github.com/go-extras/goplsd/issues/21), [S33 · #34](https://github.com/go-extras/goplsd/issues/34) |

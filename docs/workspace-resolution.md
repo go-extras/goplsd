@@ -147,6 +147,14 @@ checkouts. An explicitly attached child receives its own relative filters and
 keeper; the parent's path does not become the child's filter prefix. Empty-prefix
 filters such as `"-"` followed by `"+src"` are supported.
 
+Symbolic-link targets retain the operating system's path semantics: on Unix,
+links are followed before a subsequent `..`; Windows applies its lexical
+normalization first. Each resolved intermediate step remains subject to the
+pinned scopes and mandatory exclusions. One path resolution follows at most
+40 links, retains at most 128 directory handles, and processes at most 4,096
+steps. Exceeding the handle or step budget returns `resource_exhausted`; these
+navigation limits are separate from the inventory's file-count limit.
+
 A `go.work` module or local replacement explicitly inside a mandatory excluded
 child is a configuration conflict: the service refuses to load that child while
 claiming it was excluded from freshness. Attach it independently. A nested Git

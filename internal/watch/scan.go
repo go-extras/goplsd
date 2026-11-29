@@ -20,6 +20,7 @@ import (
 type scanRoot struct {
 	root     *os.Root
 	physical string
+	logical  string
 }
 
 type scanScope struct {
@@ -68,7 +69,7 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 		if err != nil {
 			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
 		}
-		roots[path] = scanRoot{root, physical}
+		roots[path] = scanRoot{root: root, physical: physical, logical: path}
 		info, err := root.Stat(".")
 		if err != nil || !os.SameFile(binding.info, info) {
 			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
@@ -163,7 +164,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		return nil
 	}
 	if strings.ContainsRune(name, os.PathSeparator) {
-		return s.walkIntermediate(parent, name, logical, physical, ancestors, forced, links, missingRoot)
+		return s.walkResolved(parent, name, logical, physical, ancestors, forced, links, missingRoot)
 	}
 	info, err := parent.Lstat(name)
 	if err != nil {
@@ -173,29 +174,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		return failure(contract.CodeUnavailableRoot, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		if links >= 40 {
-			return failure(contract.CodeInvalidConfiguration, nil)
-		}
-		target, err := parent.Readlink(name)
-		if err != nil {
-			return failure(contract.CodeUnavailableRoot, err)
-		}
-		resolved := target
-		if !filepath.IsAbs(resolved) {
-			resolved = filepath.Join(filepath.Dir(physical), resolved)
-		}
-		owner, relative, canonical, ok := s.authority(filepath.Clean(resolved))
-		if !ok || excludedRoot(s.options, canonical) {
-			return failure(contract.CodePermissionDenied, nil)
-		}
-		if err := s.walk(owner, relative, logical, canonical, ancestors, forced, links+1); err != nil {
-			return err
-		}
-		afterTarget, err := parent.Readlink(name)
-		if err != nil || afterTarget != target {
-			return failure(contract.CodeNotReady, err)
-		}
-		return unchangedEntry(parent, name, info)
+		return s.walkResolved(parent, name, logical, physical, ancestors, forced, links, missingRoot)
 	}
 	if !info.IsDir() && !include {
 		return nil
@@ -273,86 +252,6 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	}
 	s.result.Bytes += after.Size()
 	return nil
-}
-
-// walkIntermediate never lets Root.Lstat or Root.OpenRoot silently resolve a
-// multi-component name. Every intermediate link is checked against the same
-// pinned scopes and mandatory checkout exclusions as a final link.
-func (s *scanner) walkIntermediate(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int, missingRoot bool) (resultErr error) {
-	first, rest, _ := strings.Cut(name, string(os.PathSeparator))
-	prefix := physical
-	for range strings.SplitSeq(rest, string(os.PathSeparator)) {
-		prefix = filepath.Dir(prefix)
-	}
-	if excludedRoot(s.options, prefix) {
-		return failure(contract.CodePermissionDenied, nil)
-	}
-	info, err := parent.Lstat(first)
-	if err != nil {
-		if missingRoot && errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return failure(contract.CodeUnavailableRoot, err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		if links >= 40 {
-			return failure(contract.CodeInvalidConfiguration, nil)
-		}
-		target, err := parent.Readlink(first)
-		if err != nil {
-			return failure(contract.CodeUnavailableRoot, err)
-		}
-		resolved := target
-		if !filepath.IsAbs(resolved) {
-			resolved = filepath.Join(filepath.Dir(prefix), resolved)
-		}
-		owner, relative, canonical, ok := s.authority(filepath.Join(resolved, rest))
-		if !ok || excludedRoot(s.options, canonical) {
-			return failure(contract.CodePermissionDenied, nil)
-		}
-		if err := s.walkPath(owner, relative, logical, canonical, ancestors, forced, links+1, missingRoot); err != nil {
-			return err
-		}
-		after, err := parent.Readlink(first)
-		if err != nil || after != target {
-			return failure(contract.CodeNotReady, err)
-		}
-		return unchangedEntry(parent, first, info)
-	}
-	if !info.IsDir() {
-		return failure(contract.CodePermissionDenied, nil)
-	}
-	directory, opened, err := safefs.OpenDirectory(parent, first)
-	if err != nil {
-		return failure(contract.CodeUnavailableRoot, err)
-	}
-	defer func() { resultErr = errors.Join(resultErr, directory.Close()) }()
-	if !os.SameFile(info, opened) {
-		return failure(contract.CodeNotReady, nil)
-	}
-	if err := s.walkPath(directory, rest, logical, physical, ancestors, forced, links, missingRoot); err != nil {
-		return err
-	}
-	return unchangedEntry(parent, first, opened)
-}
-
-// authority resolves a link only through an already opened explicit source or
-// configuration scope. A link cannot widen scope by changing pathname parents.
-func (s *scanner) authority(path string) (*os.Root, string, string, bool) {
-	for _, scope := range s.scopes {
-		for _, prefix := range []string{scope.physical, scope.logical} {
-			if !Within(prefix, path) {
-				continue
-			}
-			relative, err := filepath.Rel(prefix, path)
-			if err != nil {
-				continue
-			}
-			name := filepath.Join(scope.name, relative)
-			return scope.base.root, name, filepath.Join(scope.physical, relative), true
-		}
-	}
-	return nil, "", "", false
 }
 
 func unchangedEntry(parent *os.Root, name string, expected fs.FileInfo) error {
