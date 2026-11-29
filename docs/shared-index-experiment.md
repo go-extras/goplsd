@@ -79,7 +79,10 @@ generation fails stale if its expected generation is superseded. An
 explicitly pinned historical generation may still answer from its original
 verified bytes with historical provenance. A release invalidates its
 unleased generation. No current-state claim relies on file watching in
-this slice.
+this slice. The experiment owns each checkout and holds the saved inputs fixed
+until the explicit update begins and completes. A production implementation
+would need to reconcile concurrent or missed writes before promising a current
+snapshot.
 
 ## Keys, invalidation, and Go type identity
 
@@ -150,3 +153,45 @@ The #49 owner records GO/NO-GO from raw results, reproducible commands,
 and an independent check of key completeness, type identity and benchmark
 equivalence. At most two changes driven by measured bottlenecks are allowed
 before that decision. Work in #50–#53 depends on explicit GO.
+
+## Reproduce the experiment
+
+Use the frozen Linux profile and an isolated process namespace. Provide the
+pinned Go executable and built private gopls. Build the independent research
+module with the same Go toolchain. Neither module nor executable changes
+production routing.
+
+```sh
+(cd research/shared-index && /path/to/go build -trimpath -buildvcs=false \
+  -mod=readonly -o /tmp/shared-index .)
+bash scripts/run_shared_index.sh small /tmp/shared-index-small \
+  /path/to/go /path/to/gopls /tmp/shared-index
+bash scripts/run_shared_index.sh ptah /tmp/shared-index-ptah \
+  /path/to/go /path/to/gopls /tmp/shared-index
+python3 scripts/shared_index_report.py /tmp/shared-index-ptah/observations.json \
+  --controls /tmp/shared-index-small/controls.json \
+  --summary /tmp/shared-index-ptah/summary.json \
+  --chart /tmp/shared-index-ptah/gates.svg
+```
+
+Preparation downloads dependencies and compiles package exports before the
+first measured process. It uses one independent direct gopls per oracle
+checkout outside the measured windows. A trial starts with an empty semantic
+cache and a clone of the prepared Go module/build caches. The small run uses
+one repetition, without pacing and with two warm rounds per checkout, to
+qualify mechanics. The five paced repetitions and quantitative gates apply
+to Ptah. Keep the measured
+process namespace offline. The driver records cgroup OOM counts and Linux
+PSS for the owned product tree. Product-tree CPU includes live and waited
+descendants at the observed boundary and has kernel clock-tick precision.
+The raw oracle file preserves the normalized spans. Each verified timed
+query records the corresponding result digest.
+
+For layout comparisons, run `scripts/scale_shared_index.py` with the same
+prepared and oracle inputs, `--arms prototype-reuse-on`, and a separate output
+per `--layout plain`, `--layout dense`, or `--layout postings`. Dense layouts
+use package-local numeric symbol and file identifiers. The postings layout
+encodes sorted reference positions and decodes lists on demand. The
+kernel measurements include temporary construction allocations, and both
+layouts discard the plain construction tables before publishing an
+artifact.

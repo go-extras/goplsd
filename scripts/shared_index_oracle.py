@@ -1,0 +1,288 @@
+"""Prepare the frozen shared-index fixtures and verify saved-file answers."""
+
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path, PurePosixPath
+import subprocess
+import tempfile
+from urllib.parse import unquote, urlsplit
+
+import scale
+
+MANIFEST = Path(__file__).resolve().parents[1] / "research/shared-index/experiment.json"
+OPERATIONS = ("definition", "references")
+
+
+def manifest():
+    return json.loads(MANIFEST.read_text(encoding="utf-8"))
+
+
+def environment(run, go, prepared, *, offline=True):
+    env = scale.environment(run, go, offline)
+    env.update(manifest()["profile"]["environment"])
+    if not offline:
+        env.pop("GOPROXY")
+        env.pop("GOSUMDB")
+    env.update(GOMODCACHE=str(prepared / "modcache"), GOCACHE=str(run / "gocache"),
+               GOPLSCACHE=str(run / "goplscache"), GOPATH=str(run / "gopath"))
+    Path(env["HOME"]).mkdir(parents=True, exist_ok=True)
+    return env
+
+
+def replace(root, mutation):
+    path = root / mutation["file"]
+    data = path.read_bytes()
+    old, new = (mutation[key].encode() for key in ("old", "new"))
+    if data.count(old) != 1:
+        raise ValueError("mutation anchor must occur exactly once")
+    prior = path.stat() if mutation.get("preserveMtime") else None
+    path.write_bytes(data.replace(old, new))
+    if prior:
+        os.utime(path, ns=(prior.st_atime_ns, prior.st_mtime_ns))
+
+
+def create_small(root, fixture, env):
+    root.mkdir()
+    for relative, content in fixture["files"].items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    scale.git(root, "init", "-q", env=env)
+    scale.git(root, "add", ".", env=env)
+    scale.git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+              "commit", "-qm", "Shared-index fixture", env=env)
+
+
+def add_worktree(repository, root, revision, env):
+    scale.git(repository, "worktree", "add", "--detach", "--quiet", str(root), revision, env=env)
+
+
+def prepare(args):
+    protocol = manifest()
+    fixture = protocol["corpora"][args.corpus]
+    prepared = args.prepared
+    prepared.mkdir(parents=True)
+    env = environment(prepared, args.go, prepared, offline=False)
+    repository = prepared / "repository"
+    if args.corpus == "small":
+        create_small(repository, fixture, env)
+        revision = scale.git(repository, "rev-parse", "HEAD", env=env)
+    else:
+        revision = fixture["revision"]
+        repository.mkdir()
+        scale.git(repository, "init", "--quiet", env=env)
+        remote = str(args.source.resolve()) if args.source else fixture["repository"]
+        scale.git(repository, "fetch", "--quiet", "--depth=1", remote, revision, env=env)
+        scale.git(repository, "checkout", "--quiet", "--detach", "FETCH_HEAD", env=env)
+        if scale.git(repository, "rev-parse", "HEAD", env=env) != revision:
+            raise ValueError("prepared repository differs from the frozen revision")
+    pattern = protocol["profile"]["workspacePatterns"]
+    scale.run(args.go, "mod", "download", cwd=repository, env=env, timeout=args.timeout)
+    scale.run(args.go, "list", "-deps", "-export", *pattern, cwd=repository, env=env, timeout=args.timeout)
+    for number in range(1, protocol["comparison"]["initialWorktrees"] + 1):
+        add_worktree(repository, prepared / f"w{number:02}", revision, env)
+    for name, mutations in fixture["variants"].items():
+        root = prepared / name
+        add_worktree(repository, root, revision, env)
+        for mutation in mutations:
+            replace(root, mutation)
+        scale.run(args.go, "list", "-deps", "-export", *pattern, cwd=root, env=env, timeout=args.timeout)
+    scale.dump(prepared / "fixture.json", {"corpus": args.corpus, "revision": revision,
+                                          "manifestSHA256": scale.digest(MANIFEST)})
+
+
+def source_files(go, root, env, tags, timeout):
+    # Discovery is oracle setup. It does not warm a measured arm's build cache.
+    output = scale.run(go, "list", "-json=Dir,GoFiles", "-tags=" + ",".join(tags),
+                       *manifest()["profile"]["workspacePatterns"], cwd=root, env=env, timeout=timeout)
+    decoder = json.JSONDecoder()
+    files = set()
+    while output:
+        package, consumed = decoder.raw_decode(output)
+        directory = Path(package["Dir"]).relative_to(root)
+        files.update((directory / name).as_posix() for name in package.get("GoFiles", []))
+        output = output[consumed:].lstrip()
+    if not files:
+        raise ValueError("empty workspace scope")
+    return files
+
+
+def query_point(root, query):
+    source = (root / query["file"]).read_bytes()
+    anchor, token = (query[key].encode() for key in ("anchor", "token"))
+    if source.count(anchor) != 1 or anchor.count(token) != 1:
+        raise ValueError("query anchor and token must resolve uniquely")
+    offset = source.index(anchor) + anchor.index(token)
+    prior = source[:offset]
+    current = prior.rsplit(b"\n", 1)[-1].decode("utf-8")
+    return offset, {"line": prior.count(b"\n"), "character": len(current.encode("utf-16-le")) // 2}
+
+
+def checked_position(value, lines):
+    line, column = value["line"], value["character"]
+    if type(line) is not int or type(column) is not int or not 0 <= line < len(lines) or column < 0:
+        raise ValueError("range outside source")
+    encoded = lines[line].encode("utf-16-le")
+    if column * 2 > len(encoded):
+        raise ValueError("column outside source")
+    return line, column
+
+
+def normalize(root, selected, items):
+    if not isinstance(items, list) or not items:
+        raise ValueError("missing required semantic answer")
+    spans = set()
+    for item in items:
+        # Native definition may produce a LocationLink. Use its symbol span.
+        uri = urlsplit(item.get("targetUri") or item["uri"])
+        if uri.scheme != "file" or uri.netloc or uri.query or uri.fragment:
+            raise ValueError("nonlocal semantic location")
+        path = Path(unquote(uri.path))
+        if not path.is_absolute() or ".." in path.parts:
+            raise ValueError("noncanonical semantic location")
+        try:
+            relative = path.relative_to(root).as_posix()
+        except ValueError:
+            raise ValueError("semantic location belongs to a foreign checkout") from None
+        if relative not in selected or (root / relative).resolve() != path:
+            raise ValueError("semantic location outside selected source")
+        interval = item.get("targetSelectionRange") or item["range"]
+        lines = path.read_text(encoding="utf-8").split("\n")
+        start = checked_position(interval["start"], lines)
+        end = checked_position(interval["end"], lines)
+        if start >= end:
+            raise ValueError("invalid symbol span")
+        spans.add((relative, *start, *end))
+    return [list(span) for span in sorted(spans)]
+
+
+class Native:
+    def __init__(self, peer, root, tags):
+        self.peer = peer
+        self.root = root
+        self.tags = tags
+
+    def initialize(self):
+        return self.peer.initialize(self.root, options={"buildFlags": ["-tags=" + ",".join(self.tags)]})
+
+    def query(self, query, point):
+        source = (self.root / query["file"]).as_uri()
+        params = {"textDocument": {"uri": source}, "position": point}
+        definition = self.peer.call("textDocument/definition", params)
+        if isinstance(definition, dict):
+            definition = [definition]
+        references = self.peer.call("textDocument/references", dict(
+            params, context={"includeDeclaration": query["includeDeclaration"]}))
+        return {"definition": definition, "references": references}
+
+
+def comparable(root, selected, answer):
+    return {op: normalize(root, selected, answer[op]) for op in OPERATIONS}
+
+
+def verify(root, selected, answer, expected):
+    result = comparable(root, selected, answer)
+    for op in OPERATIONS:
+        if result[op] != expected[op]:
+            raise ValueError(f"{op} differs from the independent oracle")
+    return result
+
+
+def as_location(root, span):
+    path, line, column, end_line, end_column = span
+    if PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts:
+        raise ValueError("invalid logical file identity")
+    return {"uri": (root / path).as_uri(), "range": {
+        "start": {"line": line, "character": column},
+        "end": {"line": end_line, "character": end_column}}}
+
+
+@contextmanager
+def oracle(args, env, root, tags):
+    with scale.lsp(args, env, root, "independent", root, None) as peer:
+        native = Native(peer, root, tags)
+        native.initialize()
+        yield native
+
+
+def oracle_answers(args, env, root, queries, tags, extra_files=()):
+    selected = source_files(args.go, root, env, tags, args.timeout) | set(extra_files)
+    with oracle(args, env, root, tags) as native:
+        answers = [comparable(root, selected, native.query(query, query_point(root, query)[1])) for query in queries]
+    return selected, answers
+
+
+def reject(action):
+    try:
+        action()
+    except ValueError:
+        return
+    raise ValueError("negative correctness control was accepted")
+
+
+def negative_verifier_controls(root, selected, answer, foreign):
+    native = {op: [as_location(root, span) for span in answer[op]] for op in OPERATIONS}
+    verify(root, selected, native, answer)
+    foreign_answer = dict(native, definition=[as_location(foreign, answer["definition"][0])])
+    reject(lambda: verify(root, selected, foreign_answer, answer))
+    incomplete = dict(native, references=native["references"][:-1])
+    reject(lambda: verify(root, selected, incomplete, answer))
+
+
+def validate_tools(args, exact):
+    protocol = manifest()
+    go_version = scale.run(args.go, "version").split()[2]
+    if go_version != protocol["toolchain"]["version"]:
+        raise ValueError("Go version differs from the frozen protocol")
+    tools = {"goVersion": go_version, "goExecutableSHA256": scale.digest(args.go)}
+    if args.backend:
+        tools["backendExecutableSHA256"] = scale.digest(args.backend)
+    if exact and (tools["goExecutableSHA256"] != protocol["toolchain"]["executableSHA256"]
+                  or tools["backendExecutableSHA256"] != protocol["gopls"]["executableSHA256"]):
+        raise ValueError("Go or gopls executable differs from the frozen protocol")
+    return tools
+
+
+def precompute(args, run):
+    fixture = manifest()["corpora"][args.corpus]
+    env = environment(run, args.go, args.prepared)
+    result = {}
+    for variant in fixture["variants"]:
+        root = args.prepared / variant
+        selected, answers = oracle_answers(args, env, root, fixture["queries"], ())
+        result[variant] = {"selected": sorted(selected), "answers": answers}
+        negative_verifier_controls(root, selected, answers[0], args.prepared / "w01")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("prepare", "oracle"))
+    parser.add_argument("corpus", choices=manifest()["corpora"])
+    parser.add_argument("--go", default="go")
+    parser.add_argument("--backend", type=scale.absolute_program)
+    parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--source", type=Path, help="local source for the pinned Ptah checkout")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--smoke", action="store_true", help="allow an unpinned backend binary for methodology checks")
+    args = parser.parse_args()
+    args.prepared = args.prepared.resolve()
+    args.go = scale.resolve_go(scale.absolute_program(args.go))
+    if args.action == "prepare":
+        validate_tools(args, exact=False)
+        prepare(args)
+        return
+    if not args.backend or not args.output:
+        parser.error("oracle requires --backend and --output")
+    tools = validate_tools(args, exact=not args.smoke)
+    with tempfile.TemporaryDirectory(prefix="si-oracle-") as scratch:
+        result = precompute(args, Path(scratch))
+    scale.dump(args.output, {"tools": tools, "corpus": args.corpus, "manifestSHA256": scale.digest(MANIFEST),
+                             "smoke": args.smoke, "variants": result})
+
+
+if __name__ == "__main__":
+    main()

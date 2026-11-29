@@ -1,0 +1,436 @@
+"""Measure a paced, live 10-to-11 worktree comparison."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import statistics
+import subprocess
+import tempfile
+import threading
+import time
+
+import scale
+import scale_worktrees
+import shared_index_oracle as oracle
+
+
+@dataclass(frozen=True)
+class Probe:
+    root: Path
+    query: dict
+    selected: set
+    expected: dict
+    offset: int
+    point: dict
+
+    def verify(self, answer):
+        return oracle.verify(self.root, self.selected, answer, self.expected)
+
+
+class ProductTree:
+    """Sample only the owned product root and descendants, never the harness."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.ticks = os.sysconf("SC_CLK_TCK")
+        self.peak = None
+        self.stop = threading.Event()
+        self.worker = threading.Thread(target=self.poll, daemon=True)
+
+    def __enter__(self):
+        self.worker.start()
+        return self
+
+    def __exit__(self, *_):
+        self.stop.set()
+        self.worker.join()
+
+    def poll(self):
+        while not self.stop.is_set():
+            sample = self.sample(memory=True)
+            if sample["pssBytes"] is not None:
+                self.peak = max(self.peak or 0, sample["pssBytes"])
+            self.stop.wait(.5)
+
+    def sample(self, *, memory=False):
+        if not Path("/proc/self/stat").exists():
+            return {"cpuSeconds": None, "pssBytes": None, "processCount": None, "descriptors": None}
+        visited = set()
+        pending = [self.pid]
+        ticks = pss = descriptors = count = 0
+        missing = False
+        while pending:
+            pid = pending.pop()
+            if pid in visited:
+                continue
+            visited.add(pid)
+            path = Path("/proc") / str(pid)
+            try:
+                stat = (path / "stat").read_text().rpartition(")")[2].split()
+                # Include waited descendants, whose ticks are no longer visible.
+                ticks += sum(int(stat[field]) for field in (11, 12, 13, 14))
+                count += 1
+                for task in (path / "task").iterdir():
+                    try:
+                        pending.extend(map(int, (task / "children").read_text().split()))
+                    except FileNotFoundError:
+                        pass
+                if memory:
+                    pss += next(int(line.split()[1]) * 1024 for line in
+                                (path / "smaps_rollup").read_text().splitlines() if line.startswith("Pss:"))
+                    descriptors += len(list((path / "fd").iterdir()))
+            except (PermissionError, ProcessLookupError, FileNotFoundError, StopIteration):
+                missing = True
+        return {"cpuSeconds": ticks / self.ticks if count and not missing else None,
+                "pssBytes": pss if memory and count and not missing else None, "processCount": count,
+                "descriptors": descriptors if memory and not missing else None}
+
+
+class Candidate:
+    def __init__(self, peer, root, context):
+        self.peer = peer
+        self.root = root
+        self.context = context
+        self.generation = None
+        self.tags = []
+        self.work = None
+
+    def initialize(self):
+        started = time.monotonic_ns()
+        self.publish("attach", {"root": str(self.root), "tags": self.tags})
+        return None, scale_worktrees.ms(started)
+
+    def publish(self, method, fields):
+        answer = self.peer.call(method, dict(fields, checkout=self.context))
+        if answer["checkout"] != self.context or answer["generation"] == self.generation:
+            raise ValueError("candidate returned invalid publication provenance")
+        self.generation = answer["generation"]
+        self.tags = answer["tags"]
+        self.work = answer["work"]
+
+    def update(self, tags=None):
+        fields = {"generation": self.generation}
+        if tags is not None:
+            fields["tags"] = tags
+        self.publish("update", fields)
+
+    def query(self, query, offset, *, generation=None, history_tags=None):
+        answers = {}
+        number = self.generation if generation is None else generation
+        historical = history_tags is not None
+        for op in oracle.OPERATIONS:
+            answer = self.peer.call(op, {
+                "checkout": self.context, "generation": number, "file": query["file"],
+                "offset": offset, "includeDeclaration": query["includeDeclaration"], "historical": historical})
+            tags = history_tags if historical else self.tags
+            if (answer["checkout"] != self.context or answer["generation"] != number
+                    or answer["coverage"] != "complete" or answer["tags"] != tags
+                    or answer["historical"] != historical):
+                raise ValueError("candidate returned invalid snapshot provenance")
+            answers[op] = [oracle.as_location(self.root, span) for span in answer["locations"]]
+        return answers
+
+
+@contextmanager
+def connect(args, env, runtime, arm, root, context):
+    if arm == "shared-gopls":
+        with scale.lsp(args, env, root, "retained", runtime, None) as peer:
+            yield oracle.Native(peer, root, ())
+    else:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(args.timeout)
+            conn.connect(str(runtime / "index.sock"))
+            peer = scale.Peer(conn.fileno(), conn.fileno(), args.timeout, lsp=False)
+            client = Candidate(peer, root, context)
+            try:
+                yield client
+            finally:
+                if client.generation is not None:
+                    peer.call("release", {"checkout": context, "generation": client.generation})
+
+
+@contextmanager
+def product(args, env, runtime, arm, row=None):
+    if arm == "shared-gopls":
+        endpoint = runtime / "stock.sock"
+        command = [args.backend, "serve", f"-listen=unix;{endpoint}", "-listen.timeout=10m"]
+    else:
+        endpoint = runtime / "index.sock"
+        command = [args.candidate, "--socket", endpoint, "--go", args.go,
+                   "--reuse=" + arm.rsplit("-", 1)[-1], "--layout", args.layout]
+    started = time.monotonic_ns()
+    with scale.process(command, env, runtime, "product", None) as process:
+        scale.wait_for_socket(endpoint, process, args.timeout)
+        if row is not None:
+            row["workerStartupMs"] = scale_worktrees.ms(started)
+        with ProductTree(process.pid) as tree:
+            yield tree
+
+
+def probes(root, fixture, expected):
+    selected = set(expected["selected"])
+    return [Probe(root, query, selected, result, *oracle.query_point(root, query))
+            for query, result in zip(fixture["queries"], expected["answers"], strict=True)]
+
+
+def request(client, probe):
+    started = time.monotonic_ns()
+    answer = client.query(probe.query, probe.offset if isinstance(client, Candidate) else probe.point)
+    elapsed = scale_worktrees.ms(started)
+    return answer, elapsed
+
+
+def verified_request(client, probe):
+    answer, elapsed = request(client, probe)
+    return {"ms": elapsed, "answerSHA256": scale.semantic_digest(probe.verify(answer))}
+
+
+def admitted(stack, args, env, runtime, arm, root, context):
+    started = time.monotonic_ns()
+    client = stack.enter_context(connect(args, env, runtime, arm, root, context))
+    connected = scale_worktrees.ms(started)
+    handshake, ready = client.initialize()
+    row = {"checkout": context, "connectedMs": connected,
+           "initializeMs": handshake, "loadedMs": ready, "elapsedMs": scale_worktrees.ms(started)}
+    if isinstance(client, Candidate):
+        row["work"] = client.work
+    return client, row
+
+
+def initial_cell(stack, args, env, runtime, arm, initial, protocol, row, tree):
+    spacing = 0 if qualification(args) else protocol["scheduledInitialAdmissionSpacingSeconds"]
+    started = time.monotonic()
+    clients = []
+    for number, target in enumerate(initial):
+        time.sleep(max(0, started + number * spacing - time.monotonic()))
+        client, readiness = admitted(stack, args, env, runtime, arm, target[0].root, f"w{number + 1:02}")
+        readiness["firstQueries"] = [verified_request(client, probe) for probe in target]
+        row["initial"].append(readiness)
+        clients.append(client)
+        if number == 0:
+            row["oneWorktreeSteady"], row["oneWorktreePSSBytes"] = steady(args, tree)
+    return clients
+
+
+def warm_burst(client, probes, rounds):
+    return [verified_request(client, probes[round_number % len(probes)]) for round_number in range(rounds)]
+
+
+def boundary(stack, args, env, runtime, arm, initial, clients, added, tree, workers):
+    def background(client, probe):
+        begin.wait()
+        return request(client, probe)
+
+    def load():
+        begin.wait()
+        started = time.monotonic_ns()
+        client, readiness = admitted(stack, args, env, runtime, arm, added[0].root, "w11")
+        replies = [request(client, probe) for probe in added]
+        return readiness, replies, scale_worktrees.ms(started)
+
+    begin = threading.Event()
+    with ThreadPoolExecutor(max_workers=workers + bool(added)) as pool:
+        addition = pool.submit(load) if added else None
+        tasks = [pool.submit(background, client, target[0]) for client, target in zip(clients, initial, strict=True)]
+        started = time.monotonic_ns()
+        before = tree.sample()["cpuSeconds"]
+        begin.set()
+        background_replies = [task.result() for task in tasks]
+        added_reply = addition.result() if addition else None
+        elapsed = scale_worktrees.ms(started)
+        after = tree.sample()["cpuSeconds"]
+    observation = {"elapsedMs": elapsed, "cpuBeforeSeconds": before, "cpuAfterSeconds": after,
+                   "cpuSeconds": after - before if before is not None and after is not None else None}
+    observation["background"] = [
+        {"ms": latency, "answerSHA256": scale.semantic_digest(target[0].verify(answer))}
+        for target, (answer, latency) in zip(initial, background_replies, strict=True)]
+    if added_reply:
+        readiness, replies, elapsed = added_reply
+        observation.update(firstCorrectMs=elapsed, added=readiness)
+        readiness["firstQueries"] = [
+            {"ms": latency, "answerSHA256": scale.semantic_digest(probe.verify(answer))}
+            for probe, (answer, latency) in zip(added, replies, strict=True)]
+    return observation
+
+
+def seed_caches(prepared, runtime):
+    for name in ("gocache", "modcache"):
+        source = prepared / name
+        if source.exists():
+            if os.uname().sysname == "Linux":
+                # Copy-on-write when the fixture filesystem supports it.
+                subprocess.run(["cp", "-a", "--reflink=auto", source, runtime / name], check=True)
+            else:
+                shutil.copytree(source, runtime / name)
+
+
+def qualification(args):
+    return args.smoke or args.corpus == "small"
+
+
+def steady(args, tree):
+    if not qualification(args):
+        time.sleep(3)
+    samples = []
+    for number in range(1 if qualification(args) else 5):
+        if number:
+            time.sleep(1)
+        samples.append(tree.sample(memory=True))
+    memory = [item["pssBytes"] for item in samples if item["pssBytes"] is not None]
+    return samples, statistics.median(memory) if len(memory) == len(samples) else None
+
+
+def baseline_cell(args, arm, initial, added, runtime, protocol, row):
+    env = oracle.environment(runtime, args.go, runtime)
+    seed_caches(args.prepared, runtime)
+    workers = protocol["queryWorkers"]
+    with product(args, env, runtime, arm, row) as tree:
+        with ExitStack() as stack:
+            startup = time.monotonic_ns()
+            initialized = tree.sample()["cpuSeconds"]
+            clients = initial_cell(stack, args, env, runtime, arm, initial, protocol, row, tree)
+            settled = tree.sample()["cpuSeconds"]
+            row["initialWallMs"] = scale_worktrees.ms(startup)
+            row["initialCPUSeconds"] = settled - initialized if None not in (settled, initialized) else None
+            rounds = 2 if qualification(args) else protocol["warmRoundsPerWorktree"]
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(warm_burst, client, target, rounds)
+                           for client, target in zip(clients, initial, strict=True)]
+                row["warm"] = [result.result() for result in futures]
+            row["steady"], row["steadyPSSBytes"] = steady(args, tree)
+            # A separate fresh process is used for the ten-only control.
+            row["boundary"] = boundary(stack, args, env, runtime, arm, initial, clients, added, tree, workers)
+            if added:
+                row["addedSteady"], row["addedPSSBytes"] = steady(args, tree)
+                if row["addedPSSBytes"] is not None and row["steadyPSSBytes"] is not None:
+                    row["deltaPSSBytes"] = row["addedPSSBytes"] - row["steadyPSSBytes"]
+            if arm != "shared-gopls":
+                row["candidateStats"] = candidate_stats(runtime, args.timeout)
+                if args.wire:
+                    row["layoutWire"] = candidate_stats(runtime, args.timeout, "measureLayoutWire")
+        row["peakPSSBytes"] = tree.peak
+
+
+def candidate_stats(runtime, timeout, method="stats"):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(timeout)
+        conn.connect(str(runtime / "index.sock"))
+        return scale.Peer(conn.fileno(), conn.fileno(), timeout, lsp=False).call(method, {})
+
+
+def validate(args, protocol):
+    fixture = json.loads((args.prepared / "fixture.json").read_text())
+    expected = json.loads(args.oracle.read_text())
+    tools = oracle.validate_tools(args, exact=not args.smoke)
+    if expected["tools"] != tools or expected["smoke"] != args.smoke:
+        raise ValueError("oracle executable identity or smoke setting differs")
+    digest = scale.digest(oracle.MANIFEST)
+    if any(item["corpus"] != args.corpus or item["manifestSHA256"] != digest for item in (fixture, expected)):
+        raise ValueError("oracle or prepared workspace differs from the manifest")
+    if not args.smoke:
+        platform = protocol["platform"]
+        cgroup = scale_worktrees.CGROUP
+        quota, period = (cgroup / "cpu.max").read_text().split()
+        if (os.uname().sysname.lower() != platform["os"] or os.uname().machine != "x86_64"
+                or int(quota) / int(period) != platform["cpuQuota"]
+                or int((cgroup / "memory.max").read_text()) != platform["memoryLimitBytes"]
+                or int((cgroup / "memory.swap.max").read_text()) != platform["swapExtraBytes"]):
+            raise ValueError("Linux cgroup platform differs from the frozen protocol")
+    return expected["variants"], {"fixture": fixture, "tools": tools, "smoke": args.smoke,
+                                  "layout": args.layout, "candidateSHA256": scale.digest(args.candidate)
+                                  if args.candidate else None, "manifestSHA256": digest}
+
+
+def measure(args):
+    protocol = oracle.manifest()
+    expected, header = validate(args, protocol)
+    comparison = protocol["comparison"]
+    header["platform"] = {"os": os.uname().sysname, "arch": os.uname().machine, "release": os.uname().release}
+    header["cpuClockTicksPerSecond"] = os.sysconf("SC_CLK_TCK")
+    header["oracleSHA256"] = scale.digest(args.oracle)
+    header["measureWire"] = args.wire
+    if not args.smoke:
+        header["cgroup"] = protocol["platform"]
+    arms = args.arms or comparison["arms"]
+    if any(arm != "shared-gopls" for arm in arms) and not args.candidate:
+        raise ValueError("candidate arm requires --candidate")
+    fixture = protocol["corpora"][args.corpus]
+    count = 2 if args.smoke else comparison["initialWorktrees"]
+    initial = [probes(args.prepared / f"w{number:02}", fixture, expected["identical"])
+               for number in range(1, count + 1)]
+    results = dict(header, observations=[])
+    if args.resume:
+        prior = json.loads(args.output.read_text())
+        if {k: v for k, v in prior.items() if k != "observations"} != header:
+            raise ValueError("resume requires the same inputs")
+        results = prior
+    recorded = {(row["repeat"], row["scenario"], row["arm"]) for row in results["observations"]}
+    for repeat, order in enumerate(comparison["order"][:1] if qualification(args) else comparison["order"]):
+        if args.repeat is not None and repeat != args.repeat:
+            continue
+        for arm in (item for item in order if item in arms):
+            for scenario in [*fixture["variants"], "ten-only"]:
+                if (args.scenarios and scenario not in args.scenarios) or (repeat, scenario, arm) in recorded:
+                    continue
+                added = probes(args.prepared / scenario, fixture, expected[scenario]) if scenario in expected else None
+                with tempfile.TemporaryDirectory(prefix="si-run-") as scratch:
+                    runtime = Path(scratch)
+                    row = {"repeat": repeat, "arm": arm, "scenario": scenario, "initial": []}
+                    print(f"run {repeat} {arm} {scenario}", flush=True)
+                    before_oom = oom()
+                    try:
+                        baseline_cell(args, arm, initial, added, runtime, comparison, row)
+                    except (ValueError, OSError, EOFError, RuntimeError, subprocess.SubprocessError) as exc:
+                        row.update(scale_worktrees.failure(exc))
+                    after_oom = oom()
+                    row["oomKills"] = after_oom - before_oom if before_oom is not None and after_oom is not None else None
+                    row["complete"] = "failure" not in row and len(row["initial"]) == count and not row["oomKills"]
+                    results["observations"].append(row)
+                    pending = args.output.with_suffix(".pending")
+                    scale.dump(pending, results)
+                    pending.replace(args.output)
+                    print(f"complete={row['complete']}", flush=True)
+    return all(row["complete"] for row in results["observations"])
+
+
+def oom():
+    try:
+        return scale_worktrees.counters("memory.events")["oom_kill"]
+    except FileNotFoundError:
+        return None
+
+
+def cli():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("corpus", choices=oracle.manifest()["corpora"])
+    parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--oracle", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--go", default="go")
+    parser.add_argument("--backend", type=scale.absolute_program, required=True)
+    parser.add_argument("--candidate", type=scale.absolute_program)
+    parser.add_argument("--layout", default="plain", choices=("plain", "dense", "postings"))
+    parser.add_argument("--arms", choices=oracle.manifest()["comparison"]["arms"], nargs="+")
+    parser.add_argument("--scenarios", choices=("identical", "body", "api", "ten-only"), nargs="+")
+    parser.add_argument("--repeat", type=int, choices=range(oracle.manifest()["comparison"]["repetitions"]))
+    parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--wire", action="store_true", help="serialize a layout outside the timing gates")
+    args = parser.parse_args()
+    args.prepared = args.prepared.resolve()
+    args.go = scale.resolve_go(scale.absolute_program(args.go))
+    if args.output.exists() != args.resume:
+        parser.error("select a new output file or use --resume")
+    if not measure(args):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    cli()
