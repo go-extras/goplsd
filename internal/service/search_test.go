@@ -39,6 +39,39 @@ func TestSearchRejectsUnscopedAndEffectfulRequests(t *testing.T) {
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 
+func TestSearchReportsSkippedAndPendingContexts(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	s, factory := testService(t)
+	root := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/searchbudget\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	added := s.Control(t.Context(), Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: root, Discovery: "none"}})
+	c.Assert(added.Error, qt.IsNil)
+	choices, err := s.Choices(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(choices, qt.HasLen, 1)
+	params := bridge.SearchParams{Operation: bridge.SearchOperation, ContextIDs: []string{choices[0].ContextID}, Query: "Marker"}
+	for range cap(s.searchSlots) {
+		s.searchSlots <- struct{}{}
+	}
+	skipped, err := s.Search(t.Context(), params, "test")
+	c.Assert(err, qt.IsNil)
+	c.Assert(skipped.Complete, qt.IsFalse)
+	c.Assert(skipped.Contexts[0].State, qt.Equals, "skipped")
+	c.Assert(skipped.Contexts[0].Failure.Code, qt.Equals, contract.CodeOverloaded)
+	for range cap(s.searchSlots) {
+		<-s.searchSlots
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	pending, err := s.Search(ctx, params, "test")
+	c.Assert(err, qt.IsNil)
+	c.Assert(pending.Complete, qt.IsFalse)
+	c.Assert(pending.Contexts[0].State, qt.Equals, "pending")
+	c.Assert(pending.Contexts[0].Failure.Code, qt.Equals, contract.CodeCancelled)
+	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+}
+
 func TestNativeCrossProjectSearch(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)

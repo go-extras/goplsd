@@ -1,0 +1,7206 @@
+{
+  "format": 1,
+  "goVersion": "go version go1.27.4 darwin/arm64",
+  "host": {
+    "architecture": "arm64",
+    "logicalCPUs": 11,
+    "memoryBytes": 38654705664,
+    "processor": "Apple M3 Pro",
+    "release": "27.2.0",
+    "system": "Darwin"
+  },
+  "operations": [
+    {
+      "backend": "baseline",
+      "case": "same_root",
+      "cold": {
+        "cycleMs": 136.623792,
+        "initializeMs": 33.26275,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 127.59,
+        "retainedSemanticMs": 1.682375,
+        "semanticMs": 2.927125,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 112.660583,
+        "initializeMs": 21.181959,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 106.879209,
+        "retainedSemanticMs": 0.227167,
+        "semanticMs": 1.439333,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 132.051458,
+        "initializeMs": 25.406459,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 124.826209,
+        "retainedSemanticMs": 0.345583,
+        "semanticMs": 1.47575,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "same_root",
+      "cold": {
+        "cycleMs": 264.21775,
+        "initializeMs": 23.136916,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 254.34425,
+        "retainedSemanticMs": 2.514458,
+        "semanticMs": 2.485041,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 141.418291,
+        "initializeMs": 46.603458,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 135.002083,
+        "retainedSemanticMs": 0.305791,
+        "semanticMs": 1.376208,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 64.17775,
+        "initializeMs": 24.956125,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 51.389667,
+        "retainedSemanticMs": 0.479792,
+        "semanticMs": 2.626625,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "same_root",
+      "cold": {
+        "cycleMs": 116.802417,
+        "initializeMs": 26.399416,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 110.009875,
+        "retainedSemanticMs": 0.379709,
+        "semanticMs": 1.255125,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 106.8285,
+        "initializeMs": 19.726334,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 100.2215,
+        "retainedSemanticMs": 0.778167,
+        "semanticMs": 1.111917,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 104.717667,
+        "initializeMs": 19.638292,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 97.812,
+        "retainedSemanticMs": 0.38425,
+        "semanticMs": 1.416125,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "same_root",
+      "cold": {
+        "cycleMs": 157.934542,
+        "initializeMs": 21.899708,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 151.050541,
+        "retainedSemanticMs": 1.053625,
+        "semanticMs": 1.487625,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 104.741917,
+        "initializeMs": 20.826375,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 98.751042,
+        "retainedSemanticMs": 0.674083,
+        "semanticMs": 1.378334,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 59.0805,
+        "initializeMs": 27.9425,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 51.89075,
+        "retainedSemanticMs": 0.344667,
+        "semanticMs": 1.507666,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "same_root",
+      "cold": {
+        "cycleMs": 122.429208,
+        "initializeMs": 20.392583,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 115.924167,
+        "retainedSemanticMs": 0.299208,
+        "semanticMs": 1.371958,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 112.13275,
+        "initializeMs": 21.477458,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 104.596833,
+        "retainedSemanticMs": 0.36375,
+        "semanticMs": 1.328667,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 106.494,
+        "initializeMs": 19.256167,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 99.612125,
+        "retainedSemanticMs": 0.788167,
+        "semanticMs": 1.413208,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "same_root",
+      "cold": {
+        "cycleMs": 102.688959,
+        "initializeMs": 18.874125,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 96.460458,
+        "retainedSemanticMs": 0.422291,
+        "semanticMs": 1.13625,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 120.902042,
+        "initializeMs": 20.790625,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 113.426875,
+        "retainedSemanticMs": 0.879875,
+        "semanticMs": 1.919458,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 48.140417,
+        "initializeMs": 18.715041,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 41.84,
+        "retainedSemanticMs": 0.302666,
+        "semanticMs": 1.292042,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "new_root",
+      "cold": {
+        "cycleMs": 106.719084,
+        "initializeMs": 22.2105,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 100.005,
+        "retainedSemanticMs": 0.560208,
+        "semanticMs": 1.568458,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 107.736625,
+        "initializeMs": 21.5745,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 101.327708,
+        "retainedSemanticMs": 0.363167,
+        "semanticMs": 1.107834,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 112.961916,
+        "initializeMs": 22.796959,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 104.830084,
+        "retainedSemanticMs": 0.429333,
+        "semanticMs": 1.868625,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "new_root",
+      "cold": {
+        "cycleMs": 103.441,
+        "initializeMs": 20.636292,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 97.424625,
+        "retainedSemanticMs": 0.314625,
+        "semanticMs": 1.046208,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 103.992375,
+        "initializeMs": 17.465083,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 96.596416,
+        "retainedSemanticMs": 0.827958,
+        "semanticMs": 1.79625,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 100.497833,
+        "initializeMs": 22.729417,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 93.180167,
+        "retainedSemanticMs": 0.987625,
+        "semanticMs": 1.313333,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "new_root",
+      "cold": {
+        "cycleMs": 117.46075,
+        "initializeMs": 26.165916,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 109.596375,
+        "retainedSemanticMs": 0.768666,
+        "semanticMs": 1.517791,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 148.304708,
+        "initializeMs": 26.838125,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 135.031625,
+        "retainedSemanticMs": 1.753583,
+        "semanticMs": 3.443708,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 116.428833,
+        "initializeMs": 20.705833,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 109.537541,
+        "retainedSemanticMs": 0.255209,
+        "semanticMs": 1.210709,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "new_root",
+      "cold": {
+        "cycleMs": 156.297209,
+        "initializeMs": 26.70825,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 136.887458,
+        "retainedSemanticMs": 0.675958,
+        "semanticMs": 12.155375,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 96.49775,
+        "initializeMs": 18.267459,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 90.63725,
+        "retainedSemanticMs": 0.369708,
+        "semanticMs": 1.015042,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 104.392875,
+        "initializeMs": 22.062875,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 97.305625,
+        "retainedSemanticMs": 0.708958,
+        "semanticMs": 1.388667,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "new_root",
+      "cold": {
+        "cycleMs": 104.397041,
+        "initializeMs": 24.430375,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 98.127375,
+        "retainedSemanticMs": 0.309917,
+        "semanticMs": 1.064125,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 102.467334,
+        "initializeMs": 20.421917,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 96.701125,
+        "retainedSemanticMs": 0.450666,
+        "semanticMs": 1.234417,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 97.566041,
+        "initializeMs": 24.255458,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 91.53525,
+        "retainedSemanticMs": 0.48775,
+        "semanticMs": 0.955834,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "new_root",
+      "cold": {
+        "cycleMs": 90.859125,
+        "initializeMs": 18.640208,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 85.055375,
+        "retainedSemanticMs": 0.692292,
+        "semanticMs": 1.16425,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 147.4215,
+        "initializeMs": 32.223,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 140.372583,
+        "retainedSemanticMs": 0.356292,
+        "semanticMs": 1.370583,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 151.242541,
+        "initializeMs": 25.813208,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 139.9665,
+        "retainedSemanticMs": 0.53675,
+        "semanticMs": 5.422041,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "same_size_old_mtime",
+      "cold": {
+        "cycleMs": 213.4675,
+        "initializeMs": 25.3885,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 203.840583,
+        "retainedSemanticMs": 2.262125,
+        "semanticMs": 1.858459,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 240.2375,
+        "initializeMs": 54.548,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 226.472375,
+        "retainedSemanticMs": 2.157792,
+        "semanticMs": 6.074792,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 265.846792,
+        "initializeMs": 32.606125,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 258.412167,
+        "retainedSemanticMs": 0.746167,
+        "semanticMs": 1.514667,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "same_size_old_mtime",
+      "cold": {
+        "cycleMs": 177.709625,
+        "initializeMs": 44.811084,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 166.662625,
+        "retainedSemanticMs": 2.299,
+        "semanticMs": 1.958375,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 158.593667,
+        "initializeMs": 20.168375,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 152.861625,
+        "retainedSemanticMs": 0.752792,
+        "semanticMs": 0.983375,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 108.9505,
+        "initializeMs": 31.422583,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 62.6965,
+        "retainedSemanticMs": 1.729583,
+        "semanticMs": 33.4635,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "same_size_old_mtime",
+      "cold": {
+        "cycleMs": 141.139209,
+        "initializeMs": 27.135917,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 132.843333,
+        "retainedSemanticMs": 0.215833,
+        "semanticMs": 0.966625,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 112.063708,
+        "initializeMs": 18.763334,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 105.357,
+        "retainedSemanticMs": 0.626833,
+        "semanticMs": 1.336208,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 115.677792,
+        "initializeMs": 24.853917,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 108.041083,
+        "retainedSemanticMs": 0.353583,
+        "semanticMs": 1.238958,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "same_size_old_mtime",
+      "cold": {
+        "cycleMs": 116.148042,
+        "initializeMs": 29.142,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 105.410709,
+        "retainedSemanticMs": 0.596791,
+        "semanticMs": 1.0705,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 137.531459,
+        "initializeMs": 24.292834,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 128.846792,
+        "retainedSemanticMs": 0.790916,
+        "semanticMs": 1.655125,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 141.3025,
+        "initializeMs": 32.661208,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 78.61375,
+        "retainedSemanticMs": 0.850834,
+        "semanticMs": 52.773667,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "same_size_old_mtime",
+      "cold": {
+        "cycleMs": 109.641708,
+        "initializeMs": 18.2975,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 102.998333,
+        "retainedSemanticMs": 0.640375,
+        "semanticMs": 1.967834,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 103.332791,
+        "initializeMs": 22.87175,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 95.003625,
+        "retainedSemanticMs": 0.622,
+        "semanticMs": 1.056458,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 116.3075,
+        "initializeMs": 25.935916,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 107.374958,
+        "retainedSemanticMs": 0.532625,
+        "semanticMs": 1.216959,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "same_size_old_mtime",
+      "cold": {
+        "cycleMs": 95.994959,
+        "initializeMs": 21.008334,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 89.436875,
+        "retainedSemanticMs": 0.360291,
+        "semanticMs": 1.075875,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 116.518,
+        "initializeMs": 33.023417,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 110.217708,
+        "retainedSemanticMs": 0.243042,
+        "semanticMs": 0.997416,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 79.081375,
+        "initializeMs": 25.060958,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 46.469417,
+        "retainedSemanticMs": 1.129459,
+        "semanticMs": 23.0245,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "recent_write",
+      "cold": {
+        "cycleMs": 112.575583,
+        "initializeMs": 18.364667,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 99.519833,
+        "retainedSemanticMs": 1.276667,
+        "semanticMs": 4.33425,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 127.875375,
+        "initializeMs": 36.565166,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 118.113166,
+        "retainedSemanticMs": 0.8835,
+        "semanticMs": 1.324917,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 200.30025,
+        "initializeMs": 51.154833,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 189.70325,
+        "retainedSemanticMs": 1.251542,
+        "semanticMs": 2.786541,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "recent_write",
+      "cold": {
+        "cycleMs": 150.527875,
+        "initializeMs": 32.382292,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 138.474459,
+        "retainedSemanticMs": 1.524583,
+        "semanticMs": 3.002292,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 137.849834,
+        "initializeMs": 26.26125,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 130.244458,
+        "retainedSemanticMs": 0.606958,
+        "semanticMs": 1.178,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 112.007583,
+        "initializeMs": 34.336042,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 104.056875,
+        "retainedSemanticMs": 0.216667,
+        "semanticMs": 1.054125,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "recent_write",
+      "cold": {
+        "cycleMs": 145.988042,
+        "initializeMs": 27.531791,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 136.974791,
+        "retainedSemanticMs": 1.147,
+        "semanticMs": 3.038209,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 106.710084,
+        "initializeMs": 23.819,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 100.61475,
+        "retainedSemanticMs": 0.317541,
+        "semanticMs": 1.055958,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 373.446917,
+        "initializeMs": 38.998417,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 362.234375,
+        "retainedSemanticMs": 1.132792,
+        "semanticMs": 2.456167,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "recent_write",
+      "cold": {
+        "cycleMs": 101.820458,
+        "initializeMs": 22.448958,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 94.549458,
+        "retainedSemanticMs": 1.130083,
+        "semanticMs": 1.345459,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 118.060166,
+        "initializeMs": 22.823791,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 109.972791,
+        "retainedSemanticMs": 0.870875,
+        "semanticMs": 2.37225,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 97.647833,
+        "initializeMs": 28.98075,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 90.057459,
+        "retainedSemanticMs": 0.2965,
+        "semanticMs": 1.058042,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "recent_write",
+      "cold": {
+        "cycleMs": 113.211875,
+        "initializeMs": 18.720584,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 105.959334,
+        "retainedSemanticMs": 0.518208,
+        "semanticMs": 1.509875,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 122.528458,
+        "initializeMs": 26.411708,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 115.572458,
+        "retainedSemanticMs": 0.294583,
+        "semanticMs": 1.095209,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 116.89775,
+        "initializeMs": 19.771541,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 109.973416,
+        "retainedSemanticMs": 0.315375,
+        "semanticMs": 1.240666,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "recent_write",
+      "cold": {
+        "cycleMs": 101.596333,
+        "initializeMs": 21.898125,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 95.1905,
+        "retainedSemanticMs": 0.870417,
+        "semanticMs": 1.374084,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 98.639666,
+        "initializeMs": 17.813208,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 92.694458,
+        "retainedSemanticMs": 0.371083,
+        "semanticMs": 1.22725,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 84.835542,
+        "initializeMs": 20.56375,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 78.733709,
+        "retainedSemanticMs": 0.321708,
+        "semanticMs": 1.358958,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "delete_recreate",
+      "cold": {
+        "cycleMs": 144.134709,
+        "initializeMs": 22.05625,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 136.191708,
+        "retainedSemanticMs": 0.678959,
+        "semanticMs": 2.077667,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/recreated.go",
+      "oracle": {
+        "cycleMs": 140.189834,
+        "initializeMs": 21.078125,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 131.100875,
+        "retainedSemanticMs": 1.627958,
+        "semanticMs": 2.340875,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 324.803709,
+        "initializeMs": 26.937958,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 316.475,
+        "retainedSemanticMs": 0.979292,
+        "semanticMs": 1.74325,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "delete_recreate",
+      "cold": {
+        "cycleMs": 127.583542,
+        "initializeMs": 31.842416,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 120.050916,
+        "retainedSemanticMs": 0.538625,
+        "semanticMs": 1.316875,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/recreated.go",
+      "oracle": {
+        "cycleMs": 117.630916,
+        "initializeMs": 20.218792,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 108.910625,
+        "retainedSemanticMs": 0.785833,
+        "semanticMs": 2.950584,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 82.706625,
+        "initializeMs": 19.674167,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 77.15675,
+        "retainedSemanticMs": 0.333584,
+        "semanticMs": 1.006917,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "delete_recreate",
+      "cold": {
+        "cycleMs": 158.497125,
+        "initializeMs": 37.801708,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 147.121667,
+        "retainedSemanticMs": 1.491083,
+        "semanticMs": 3.212875,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/recreated.go",
+      "oracle": {
+        "cycleMs": 123.827375,
+        "initializeMs": 24.0505,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 117.832208,
+        "retainedSemanticMs": 0.448667,
+        "semanticMs": 1.079625,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 132.567041,
+        "initializeMs": 30.731666,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 124.734875,
+        "retainedSemanticMs": 0.537167,
+        "semanticMs": 1.318291,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "delete_recreate",
+      "cold": {
+        "cycleMs": 100.159083,
+        "initializeMs": 23.789417,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 93.935333,
+        "retainedSemanticMs": 0.615709,
+        "semanticMs": 1.2265,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/recreated.go",
+      "oracle": {
+        "cycleMs": 121.339584,
+        "initializeMs": 20.590292,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 115.280959,
+        "retainedSemanticMs": 0.239791,
+        "semanticMs": 1.138166,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 101.832584,
+        "initializeMs": 26.426084,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 95.495334,
+        "retainedSemanticMs": 0.621375,
+        "semanticMs": 1.160292,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "delete_recreate",
+      "cold": {
+        "cycleMs": 104.871292,
+        "initializeMs": 20.41625,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 98.389,
+        "retainedSemanticMs": 0.368459,
+        "semanticMs": 1.289125,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/recreated.go",
+      "oracle": {
+        "cycleMs": 104.131,
+        "initializeMs": 19.555708,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 97.202167,
+        "retainedSemanticMs": 0.361709,
+        "semanticMs": 1.574667,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 106.622541,
+        "initializeMs": 20.674666,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 99.968458,
+        "retainedSemanticMs": 0.494125,
+        "semanticMs": 1.181708,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "delete_recreate",
+      "cold": {
+        "cycleMs": 116.081416,
+        "initializeMs": 28.843125,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 107.135417,
+        "retainedSemanticMs": 1.019208,
+        "semanticMs": 1.704541,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/recreated.go",
+      "oracle": {
+        "cycleMs": 114.597541,
+        "initializeMs": 18.899958,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 107.158541,
+        "retainedSemanticMs": 1.243083,
+        "semanticMs": 1.791583,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 120.39475,
+        "initializeMs": 20.096,
+        "locations": [
+          [
+            "a/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 113.778708,
+        "retainedSemanticMs": 0.282291,
+        "semanticMs": 1.210292,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "module_replace",
+      "cold": {
+        "cycleMs": 97.298875,
+        "initializeMs": 18.82025,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 91.765167,
+        "retainedSemanticMs": 0.256459,
+        "semanticMs": 0.993,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 109.970833,
+        "initializeMs": 22.382042,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 102.359209,
+        "retainedSemanticMs": 0.456917,
+        "semanticMs": 1.352042,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 123.56075,
+        "initializeMs": 22.338375,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 117.4715,
+        "retainedSemanticMs": 0.364833,
+        "semanticMs": 1.634083,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "module_replace",
+      "cold": {
+        "cycleMs": 113.511458,
+        "initializeMs": 27.645916,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 105.244541,
+        "retainedSemanticMs": 0.350584,
+        "semanticMs": 1.4495,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 120.719042,
+        "initializeMs": 29.451125,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 112.229667,
+        "retainedSemanticMs": 0.503708,
+        "semanticMs": 2.747208,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 101.509125,
+        "initializeMs": 20.562583,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 95.300208,
+        "retainedSemanticMs": 0.589,
+        "semanticMs": 1.06175,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "module_replace",
+      "cold": {
+        "cycleMs": 157.228417,
+        "initializeMs": 30.823166,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 148.965708,
+        "retainedSemanticMs": 0.814291,
+        "semanticMs": 1.389916,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 106.917,
+        "initializeMs": 20.933,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 99.533791,
+        "retainedSemanticMs": 1.239125,
+        "semanticMs": 1.246334,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 149.58125,
+        "initializeMs": 19.893792,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 141.785833,
+        "retainedSemanticMs": 0.929292,
+        "semanticMs": 1.7875,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "module_replace",
+      "cold": {
+        "cycleMs": 326.575,
+        "initializeMs": 19.794875,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 318.351833,
+        "retainedSemanticMs": 1.023334,
+        "semanticMs": 2.479666,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 136.869584,
+        "initializeMs": 26.107625,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 126.803583,
+        "retainedSemanticMs": 0.493708,
+        "semanticMs": 2.327083,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 116.084667,
+        "initializeMs": 25.007334,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 106.50725,
+        "retainedSemanticMs": 1.11475,
+        "semanticMs": 1.802792,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "module_replace",
+      "cold": {
+        "cycleMs": 218.538958,
+        "initializeMs": 32.169208,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 208.554375,
+        "retainedSemanticMs": 1.466125,
+        "semanticMs": 2.274042,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 102.582208,
+        "initializeMs": 19.523167,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 96.4295,
+        "retainedSemanticMs": 0.564583,
+        "semanticMs": 1.078875,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 119.89325,
+        "initializeMs": 23.62575,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 111.171459,
+        "retainedSemanticMs": 1.315167,
+        "semanticMs": 1.605792,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "module_replace",
+      "cold": {
+        "cycleMs": 96.719791,
+        "initializeMs": 19.583083,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 90.619041,
+        "retainedSemanticMs": 0.668708,
+        "semanticMs": 1.037375,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 107.073083,
+        "initializeMs": 21.892625,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 100.3525,
+        "retainedSemanticMs": 0.913042,
+        "semanticMs": 1.29025,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 89.565875,
+        "initializeMs": 18.48275,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 82.979291,
+        "retainedSemanticMs": 1.012292,
+        "semanticMs": 1.305417,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "workspace_replace",
+      "cold": {
+        "cycleMs": 98.598833,
+        "initializeMs": 21.285375,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 92.930667,
+        "retainedSemanticMs": 0.311125,
+        "semanticMs": 0.971125,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 117.152541,
+        "initializeMs": 21.460417,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 107.40475,
+        "retainedSemanticMs": 1.127125,
+        "semanticMs": 1.999792,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 98.196541,
+        "initializeMs": 18.079833,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 91.64325,
+        "retainedSemanticMs": 0.905833,
+        "semanticMs": 1.378458,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "workspace_replace",
+      "cold": {
+        "cycleMs": 148.265042,
+        "initializeMs": 31.586458,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 131.574042,
+        "retainedSemanticMs": 1.854291,
+        "semanticMs": 5.9935,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 185.292167,
+        "initializeMs": 35.206,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 172.07525,
+        "retainedSemanticMs": 1.070208,
+        "semanticMs": 3.876542,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 199.589625,
+        "initializeMs": 95.905708,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 188.998708,
+        "retainedSemanticMs": 0.247125,
+        "semanticMs": 1.48675,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "workspace_replace",
+      "cold": {
+        "cycleMs": 269.0705,
+        "initializeMs": 77.411083,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 259.829375,
+        "retainedSemanticMs": 0.74875,
+        "semanticMs": 2.121583,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 146.612625,
+        "initializeMs": 32.811625,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 138.149042,
+        "retainedSemanticMs": 0.341875,
+        "semanticMs": 1.030042,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 223.548417,
+        "initializeMs": 52.604708,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 207.112458,
+        "retainedSemanticMs": 1.214375,
+        "semanticMs": 2.780375,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "workspace_replace",
+      "cold": {
+        "cycleMs": 110.80525,
+        "initializeMs": 18.479458,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 105.020083,
+        "retainedSemanticMs": 0.380333,
+        "semanticMs": 0.98075,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 160.9015,
+        "initializeMs": 28.661458,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 146.490167,
+        "retainedSemanticMs": 0.624125,
+        "semanticMs": 2.4055,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 167.452167,
+        "initializeMs": 19.017166,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 143.823625,
+        "retainedSemanticMs": 3.918583,
+        "semanticMs": 10.811875,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "workspace_replace",
+      "cold": {
+        "cycleMs": 119.933416,
+        "initializeMs": 25.502041,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 111.794083,
+        "retainedSemanticMs": 1.396375,
+        "semanticMs": 1.947833,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 114.517708,
+        "initializeMs": 20.405792,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 106.90875,
+        "retainedSemanticMs": 0.442458,
+        "semanticMs": 1.341208,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 108.40475,
+        "initializeMs": 20.0785,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 102.15675,
+        "retainedSemanticMs": 0.476541,
+        "semanticMs": 1.434167,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "workspace_replace",
+      "cold": {
+        "cycleMs": 142.829833,
+        "initializeMs": 19.016417,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 118.733542,
+        "retainedSemanticMs": 3.841334,
+        "semanticMs": 12.125666,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 249.623625,
+        "initializeMs": 61.334292,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 233.035583,
+        "retainedSemanticMs": 1.034625,
+        "semanticMs": 1.685459,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 138.562083,
+        "initializeMs": 43.442625,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 126.415875,
+        "retainedSemanticMs": 1.010625,
+        "semanticMs": 1.330583,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "sum_change",
+      "cold": {
+        "cycleMs": 189.205083,
+        "initializeMs": 51.501,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 178.059959,
+        "retainedSemanticMs": 0.631042,
+        "semanticMs": 3.993458,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 138.207958,
+        "initializeMs": 19.800833,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 128.76175,
+        "retainedSemanticMs": 0.440625,
+        "semanticMs": 1.276458,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 137.288834,
+        "initializeMs": 28.364084,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 127.530792,
+        "retainedSemanticMs": 0.279333,
+        "semanticMs": 1.208375,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "sum_change",
+      "cold": {
+        "cycleMs": 95.778416,
+        "initializeMs": 21.245166,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 89.916958,
+        "retainedSemanticMs": 0.813,
+        "semanticMs": 1.055334,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 106.143958,
+        "initializeMs": 20.918875,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 100.258625,
+        "retainedSemanticMs": 0.2365,
+        "semanticMs": 0.941917,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 83.328541,
+        "initializeMs": 18.764125,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 77.319083,
+        "retainedSemanticMs": 0.466042,
+        "semanticMs": 1.157916,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "sum_change",
+      "cold": {
+        "cycleMs": 185.259041,
+        "initializeMs": 25.477625,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 174.334208,
+        "retainedSemanticMs": 1.576042,
+        "semanticMs": 4.625709,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 136.635625,
+        "initializeMs": 35.221958,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 130.288708,
+        "retainedSemanticMs": 0.504291,
+        "semanticMs": 1.249166,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 180.615125,
+        "initializeMs": 49.537875,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 168.722458,
+        "retainedSemanticMs": 1.147333,
+        "semanticMs": 1.431458,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "sum_change",
+      "cold": {
+        "cycleMs": 90.035166,
+        "initializeMs": 17.77475,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 84.354125,
+        "retainedSemanticMs": 0.420083,
+        "semanticMs": 0.980417,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 134.948334,
+        "initializeMs": 20.104333,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 129.024375,
+        "retainedSemanticMs": 0.24875,
+        "semanticMs": 1.182291,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 81.013084,
+        "initializeMs": 17.805042,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 75.538333,
+        "retainedSemanticMs": 0.463083,
+        "semanticMs": 1.104333,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "sum_change",
+      "cold": {
+        "cycleMs": 165.1385,
+        "initializeMs": 26.804875,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 153.466084,
+        "retainedSemanticMs": 0.484833,
+        "semanticMs": 2.238667,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 103.965458,
+        "initializeMs": 22.119,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 96.561083,
+        "retainedSemanticMs": 0.521333,
+        "semanticMs": 1.396833,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 203.888083,
+        "initializeMs": 29.963625,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 190.043792,
+        "retainedSemanticMs": 0.546292,
+        "semanticMs": 1.612458,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "sum_change",
+      "cold": {
+        "cycleMs": 106.676209,
+        "initializeMs": 18.554583,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 100.574208,
+        "retainedSemanticMs": 0.541667,
+        "semanticMs": 1.027959,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 307.398,
+        "initializeMs": 24.964792,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 300.9665,
+        "retainedSemanticMs": 0.88025,
+        "semanticMs": 1.163875,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 80.870291,
+        "initializeMs": 19.089834,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 74.773667,
+        "retainedSemanticMs": 0.431458,
+        "semanticMs": 1.443292,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "build_tags",
+      "cold": {
+        "cycleMs": 107.203833,
+        "initializeMs": 21.255708,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 100.870791,
+        "retainedSemanticMs": 1.112542,
+        "semanticMs": 1.420708,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/tag.go",
+      "oracle": {
+        "cycleMs": 341.227958,
+        "initializeMs": 28.578958,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 332.318917,
+        "retainedSemanticMs": 0.333958,
+        "semanticMs": 1.885209,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 110.8015,
+        "initializeMs": 22.920958,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 104.207791,
+        "retainedSemanticMs": 0.625625,
+        "semanticMs": 1.195292,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "build_tags",
+      "cold": {
+        "cycleMs": 133.531709,
+        "initializeMs": 31.668542,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 125.133875,
+        "retainedSemanticMs": 0.391041,
+        "semanticMs": 1.265042,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/tag.go",
+      "oracle": {
+        "cycleMs": 113.174708,
+        "initializeMs": 21.514375,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 106.296625,
+        "retainedSemanticMs": 0.6885,
+        "semanticMs": 1.181583,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 125.788625,
+        "initializeMs": 28.854833,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 117.550583,
+        "retainedSemanticMs": 0.652375,
+        "semanticMs": 1.5065,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "build_tags",
+      "cold": {
+        "cycleMs": 134.641375,
+        "initializeMs": 19.331792,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 124.2295,
+        "retainedSemanticMs": 2.602709,
+        "semanticMs": 1.614792,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/tag.go",
+      "oracle": {
+        "cycleMs": 134.261417,
+        "initializeMs": 20.100167,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 124.449375,
+        "retainedSemanticMs": 1.90525,
+        "semanticMs": 2.084375,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 179.616958,
+        "initializeMs": 30.563792,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 165.521959,
+        "retainedSemanticMs": 1.096,
+        "semanticMs": 1.147417,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "build_tags",
+      "cold": {
+        "cycleMs": 116.346541,
+        "initializeMs": 25.069666,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 108.71775,
+        "retainedSemanticMs": 0.541041,
+        "semanticMs": 1.466833,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/tag.go",
+      "oracle": {
+        "cycleMs": 130.331041,
+        "initializeMs": 28.130958,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 123.454833,
+        "retainedSemanticMs": 0.598833,
+        "semanticMs": 1.149042,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 122.828292,
+        "initializeMs": 21.426,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 112.4665,
+        "retainedSemanticMs": 0.851,
+        "semanticMs": 2.802125,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "build_tags",
+      "cold": {
+        "cycleMs": 126.097833,
+        "initializeMs": 23.717,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 118.476625,
+        "retainedSemanticMs": 0.307,
+        "semanticMs": 1.268791,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/tag.go",
+      "oracle": {
+        "cycleMs": 192.082416,
+        "initializeMs": 24.8455,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 182.770542,
+        "retainedSemanticMs": 0.679666,
+        "semanticMs": 1.078833,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 169.833916,
+        "initializeMs": 24.42425,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 159.48575,
+        "retainedSemanticMs": 1.293209,
+        "semanticMs": 2.172042,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "build_tags",
+      "cold": {
+        "cycleMs": 106.906458,
+        "initializeMs": 21.820125,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 100.492708,
+        "retainedSemanticMs": 0.294959,
+        "semanticMs": 1.358708,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/tag.go",
+      "oracle": {
+        "cycleMs": 116.096625,
+        "initializeMs": 24.976208,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 108.958,
+        "retainedSemanticMs": 0.562167,
+        "semanticMs": 1.183917,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 142.936292,
+        "initializeMs": 32.411458,
+        "locations": [
+          [
+            "a/tag.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 132.963916,
+        "retainedSemanticMs": 0.39025,
+        "semanticMs": 1.214417,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "generated",
+      "cold": {
+        "cycleMs": 146.797042,
+        "initializeMs": 26.252792,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 138.22025,
+        "retainedSemanticMs": 0.2735,
+        "semanticMs": 1.083625,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/generated.go",
+      "oracle": {
+        "cycleMs": 114.466708,
+        "initializeMs": 23.404584,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 107.73425,
+        "retainedSemanticMs": 0.209584,
+        "semanticMs": 1.084333,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 137.944416,
+        "initializeMs": 30.745708,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 129.533167,
+        "retainedSemanticMs": 1.225125,
+        "semanticMs": 2.022875,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "generated",
+      "cold": {
+        "cycleMs": 114.278417,
+        "initializeMs": 20.261083,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 108.139375,
+        "retainedSemanticMs": 0.413666,
+        "semanticMs": 1.256791,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/generated.go",
+      "oracle": {
+        "cycleMs": 133.856208,
+        "initializeMs": 28.346416,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 125.1095,
+        "retainedSemanticMs": 1.543375,
+        "semanticMs": 1.329458,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 90.355875,
+        "initializeMs": 24.233208,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 82.4415,
+        "retainedSemanticMs": 1.337792,
+        "semanticMs": 1.765709,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "generated",
+      "cold": {
+        "cycleMs": 119.673042,
+        "initializeMs": 27.466292,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 111.286292,
+        "retainedSemanticMs": 0.76475,
+        "semanticMs": 1.615833,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/generated.go",
+      "oracle": {
+        "cycleMs": 118.904708,
+        "initializeMs": 25.898542,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 109.957084,
+        "retainedSemanticMs": 0.354916,
+        "semanticMs": 1.599125,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 120.10025,
+        "initializeMs": 23.876125,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 113.748667,
+        "retainedSemanticMs": 0.844917,
+        "semanticMs": 1.238833,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "generated",
+      "cold": {
+        "cycleMs": 101.080334,
+        "initializeMs": 26.287334,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 93.566959,
+        "retainedSemanticMs": 0.884333,
+        "semanticMs": 1.126417,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/generated.go",
+      "oracle": {
+        "cycleMs": 100.891667,
+        "initializeMs": 20.284291,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 95.06925,
+        "retainedSemanticMs": 0.695375,
+        "semanticMs": 1.157417,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 86.127708,
+        "initializeMs": 21.878333,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 79.50675,
+        "retainedSemanticMs": 0.4965,
+        "semanticMs": 1.253583,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "generated",
+      "cold": {
+        "cycleMs": 368.021958,
+        "initializeMs": 21.541834,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 359.379959,
+        "retainedSemanticMs": 1.067709,
+        "semanticMs": 2.444417,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/generated.go",
+      "oracle": {
+        "cycleMs": 196.870667,
+        "initializeMs": 34.705834,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 186.278417,
+        "retainedSemanticMs": 0.718958,
+        "semanticMs": 3.703041,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 169.792125,
+        "initializeMs": 28.818042,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 162.11025,
+        "retainedSemanticMs": 0.419625,
+        "semanticMs": 1.718959,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "generated",
+      "cold": {
+        "cycleMs": 185.258208,
+        "initializeMs": 31.054167,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 173.985167,
+        "retainedSemanticMs": 1.556583,
+        "semanticMs": 3.6065,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/generated.go",
+      "oracle": {
+        "cycleMs": 253.864292,
+        "initializeMs": 35.218458,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 241.198083,
+        "retainedSemanticMs": 1.695667,
+        "semanticMs": 2.935167,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 180.854667,
+        "initializeMs": 49.575917,
+        "locations": [
+          [
+            "a/generated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 3
+              },
+              "start": {
+                "character": 5,
+                "line": 3
+              }
+            }
+          ]
+        ],
+        "readinessMs": 167.155875,
+        "retainedSemanticMs": 1.49275,
+        "semanticMs": 5.698625,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "symlinked_vendor",
+      "cold": {
+        "cycleMs": 147.286417,
+        "initializeMs": 33.153583,
+        "locations": [
+          [
+            "vendor/example.com/provider/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 138.957375,
+        "retainedSemanticMs": 1.061125,
+        "semanticMs": 2.40425,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "recreated.go",
+      "oracle": {
+        "cycleMs": 118.216292,
+        "initializeMs": 25.5395,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 109.369792,
+        "retainedSemanticMs": 1.146,
+        "semanticMs": 1.108709,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 135.361208,
+        "initializeMs": 25.314542,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 126.095,
+        "retainedSemanticMs": 0.917833,
+        "semanticMs": 1.256458,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "symlinked_vendor",
+      "cold": {
+        "cycleMs": 120.665333,
+        "initializeMs": 19.6785,
+        "locations": [
+          [
+            "vendor/example.com/provider/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 108.004708,
+        "retainedSemanticMs": 3.249417,
+        "semanticMs": 2.642584,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "recreated.go",
+      "oracle": {
+        "cycleMs": 182.634917,
+        "initializeMs": 28.287792,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 175.6055,
+        "retainedSemanticMs": 0.523666,
+        "semanticMs": 1.411167,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 123.622208,
+        "initializeMs": 45.052333,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 111.842875,
+        "retainedSemanticMs": 0.267417,
+        "semanticMs": 1.286959,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "symlinked_vendor",
+      "cold": {
+        "cycleMs": 161.461166,
+        "initializeMs": 27.9535,
+        "locations": [
+          [
+            "vendor/example.com/provider/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 152.697833,
+        "retainedSemanticMs": 0.608417,
+        "semanticMs": 1.197083,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "recreated.go",
+      "oracle": {
+        "cycleMs": 119.320125,
+        "initializeMs": 26.0635,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 110.667625,
+        "retainedSemanticMs": 1.254833,
+        "semanticMs": 1.4895,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 107.43925,
+        "initializeMs": 20.409125,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 101.110333,
+        "retainedSemanticMs": 0.532583,
+        "semanticMs": 1.205625,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "symlinked_vendor",
+      "cold": {
+        "cycleMs": 100.323208,
+        "initializeMs": 20.595125,
+        "locations": [
+          [
+            "vendor/example.com/provider/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 94.6425,
+        "retainedSemanticMs": 0.763166,
+        "semanticMs": 1.105292,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "recreated.go",
+      "oracle": {
+        "cycleMs": 105.708375,
+        "initializeMs": 18.573458,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 99.306667,
+        "retainedSemanticMs": 0.648084,
+        "semanticMs": 1.317958,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 89.924667,
+        "initializeMs": 21.355875,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 83.899625,
+        "retainedSemanticMs": 0.8715,
+        "semanticMs": 1.16275,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "symlinked_vendor",
+      "cold": {
+        "cycleMs": 118.192458,
+        "initializeMs": 22.652,
+        "locations": [
+          [
+            "vendor/example.com/provider/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 111.437083,
+        "retainedSemanticMs": 0.96675,
+        "semanticMs": 1.27325,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "recreated.go",
+      "oracle": {
+        "cycleMs": 135.039833,
+        "initializeMs": 32.132167,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 125.971042,
+        "retainedSemanticMs": 0.77825,
+        "semanticMs": 1.222666,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 116.763541,
+        "initializeMs": 21.981667,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 108.9685,
+        "retainedSemanticMs": 0.905542,
+        "semanticMs": 1.623709,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "symlinked_vendor",
+      "cold": {
+        "cycleMs": 116.462666,
+        "initializeMs": 28.392,
+        "locations": [
+          [
+            "vendor/example.com/provider/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 107.705833,
+        "retainedSemanticMs": 0.3905,
+        "semanticMs": 1.461417,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "recreated.go",
+      "oracle": {
+        "cycleMs": 155.142375,
+        "initializeMs": 24.694667,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 143.322917,
+        "retainedSemanticMs": 1.800958,
+        "semanticMs": 2.660875,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 86.253291,
+        "initializeMs": 22.673833,
+        "locations": [
+          [
+            "vendor/example.com/provider/recreated.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 80.033083,
+        "retainedSemanticMs": 0.310667,
+        "semanticMs": 0.955167,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "overlay",
+      "cold": {
+        "cycleMs": 227.970458,
+        "initializeMs": 80.8005,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 221.086917,
+        "retainedSemanticMs": 0.35325,
+        "semanticMs": 1.213959,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 217.949042,
+        "initializeMs": 29.453959,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 158.305542,
+        "retainedSemanticMs": 0.696875,
+        "semanticMs": 51.791583,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 171.046458,
+        "initializeMs": 28.308209,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 107.984167,
+        "retainedSemanticMs": 2.995125,
+        "semanticMs": 42.017084,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "overlay",
+      "cold": {
+        "cycleMs": 109.078959,
+        "initializeMs": 19.561667,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 102.771708,
+        "retainedSemanticMs": 0.290583,
+        "semanticMs": 1.147083,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 150.6345,
+        "initializeMs": 26.025,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 110.431833,
+        "retainedSemanticMs": 1.009667,
+        "semanticMs": 33.177292,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 74.405292,
+        "initializeMs": 19.690542,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 42.01825,
+        "retainedSemanticMs": 0.954125,
+        "semanticMs": 26.255792,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "overlay",
+      "cold": {
+        "cycleMs": 91.590583,
+        "initializeMs": 17.428333,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 86.420333,
+        "retainedSemanticMs": 0.391208,
+        "semanticMs": 0.854125,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 145.918041,
+        "initializeMs": 19.769417,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 89.464542,
+        "retainedSemanticMs": 1.635834,
+        "semanticMs": 44.591083,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 188.207584,
+        "initializeMs": 18.180125,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 87.899,
+        "retainedSemanticMs": 0.342459,
+        "semanticMs": 93.120458,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "overlay",
+      "cold": {
+        "cycleMs": 139.600375,
+        "initializeMs": 33.591166,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 127.752583,
+        "retainedSemanticMs": 1.206667,
+        "semanticMs": 3.265875,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 151.703709,
+        "initializeMs": 24.1265,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 110.819791,
+        "retainedSemanticMs": 0.938709,
+        "semanticMs": 32.895917,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 94.193625,
+        "initializeMs": 34.060292,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 60.644417,
+        "retainedSemanticMs": 1.001208,
+        "semanticMs": 27.259584,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "overlay",
+      "cold": {
+        "cycleMs": 91.510041,
+        "initializeMs": 17.843542,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 86.248667,
+        "retainedSemanticMs": 0.582667,
+        "semanticMs": 0.945459,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 217.803916,
+        "initializeMs": 22.574834,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 136.33675,
+        "retainedSemanticMs": 0.622375,
+        "semanticMs": 69.613541,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 121.929084,
+        "initializeMs": 17.3135,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 84.527083,
+        "retainedSemanticMs": 1.006959,
+        "semanticMs": 31.290792,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "overlay",
+      "cold": {
+        "cycleMs": 86.458625,
+        "initializeMs": 18.88575,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 81.232334,
+        "retainedSemanticMs": 0.4755,
+        "semanticMs": 0.927916,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "b/provider.go",
+      "oracle": {
+        "cycleMs": 177.267042,
+        "initializeMs": 24.917291,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 134.94925,
+        "retainedSemanticMs": 0.262375,
+        "semanticMs": 36.957917,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 90.176625,
+        "initializeMs": 18.315333,
+        "locations": [
+          [
+            "b/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 41.263916,
+        "retainedSemanticMs": 3.579583,
+        "semanticMs": 39.741084,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "corrupt_cache",
+      "cold": {
+        "cycleMs": 101.074625,
+        "initializeMs": 18.513083,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 95.038125,
+        "retainedSemanticMs": 0.760792,
+        "semanticMs": 1.345084,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 93.637083,
+        "initializeMs": 19.085292,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 87.191875,
+        "retainedSemanticMs": 0.393708,
+        "semanticMs": 0.984375,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 123.622625,
+        "initializeMs": 26.345042,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 115.92175,
+        "retainedSemanticMs": 0.97825,
+        "semanticMs": 1.307292,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "corrupt_cache",
+      "cold": {
+        "cycleMs": 92.464375,
+        "initializeMs": 18.6275,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 87.135084,
+        "retainedSemanticMs": 0.448834,
+        "semanticMs": 0.998375,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 91.386083,
+        "initializeMs": 17.722583,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 85.776167,
+        "retainedSemanticMs": 0.573625,
+        "semanticMs": 1.011583,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 85.573083,
+        "initializeMs": 17.947666,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 80.423791,
+        "retainedSemanticMs": 0.272416,
+        "semanticMs": 0.8735,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "corrupt_cache",
+      "cold": {
+        "cycleMs": 94.636875,
+        "initializeMs": 18.169875,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 88.838417,
+        "retainedSemanticMs": 0.471667,
+        "semanticMs": 1.033083,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 137.325292,
+        "initializeMs": 26.388416,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 129.041083,
+        "retainedSemanticMs": 0.681625,
+        "semanticMs": 1.445,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 129.779333,
+        "initializeMs": 18.475625,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 121.32275,
+        "retainedSemanticMs": 1.688708,
+        "semanticMs": 1.836291,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "corrupt_cache",
+      "cold": {
+        "cycleMs": 94.406709,
+        "initializeMs": 19.055584,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 88.264875,
+        "retainedSemanticMs": 0.845125,
+        "semanticMs": 1.062792,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 101.8795,
+        "initializeMs": 24.981458,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 95.393125,
+        "retainedSemanticMs": 0.323833,
+        "semanticMs": 1.179708,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 110.454459,
+        "initializeMs": 24.874458,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 102.31175,
+        "retainedSemanticMs": 0.460333,
+        "semanticMs": 1.379042,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "corrupt_cache",
+      "cold": {
+        "cycleMs": 97.261584,
+        "initializeMs": 18.935291,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 92.205583,
+        "retainedSemanticMs": 0.566291,
+        "semanticMs": 1.0025,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 91.198917,
+        "initializeMs": 18.104417,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 85.77,
+        "retainedSemanticMs": 0.526791,
+        "semanticMs": 1.067958,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 101.6985,
+        "initializeMs": 24.459834,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 95.346,
+        "retainedSemanticMs": 0.324625,
+        "semanticMs": 1.071,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "corrupt_cache",
+      "cold": {
+        "cycleMs": 88.291375,
+        "initializeMs": 17.701625,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 81.477667,
+        "retainedSemanticMs": 1.293375,
+        "semanticMs": 1.579084,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 109.146,
+        "initializeMs": 24.963166,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 102.57325,
+        "retainedSemanticMs": 0.233166,
+        "semanticMs": 1.079917,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 86.062833,
+        "initializeMs": 18.633584,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 80.052417,
+        "retainedSemanticMs": 0.350791,
+        "semanticMs": 1.00675,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "corrupt_namespace",
+      "cold": {
+        "cycleMs": 95.718125,
+        "initializeMs": 17.71,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 90.14525,
+        "retainedSemanticMs": 0.303667,
+        "semanticMs": 1.115958,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 93.491458,
+        "initializeMs": 17.941125,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 88.107958,
+        "retainedSemanticMs": 0.393875,
+        "semanticMs": 1.044291,
+        "state": "complete"
+      },
+      "state": "safe_refusal",
+      "trial": 0,
+      "warm": {
+        "reason": "namespace_identity_mismatch",
+        "state": "failed"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "corrupt_namespace",
+      "cold": {
+        "cycleMs": 101.039291,
+        "initializeMs": 18.788459,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 94.454625,
+        "retainedSemanticMs": 0.460834,
+        "semanticMs": 1.561208,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 110.129791,
+        "initializeMs": 25.572834,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 103.853625,
+        "retainedSemanticMs": 0.645,
+        "semanticMs": 1.143125,
+        "state": "complete"
+      },
+      "state": "safe_refusal",
+      "trial": 0,
+      "warm": {
+        "reason": "namespace_identity_mismatch",
+        "state": "failed"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "corrupt_namespace",
+      "cold": {
+        "cycleMs": 94.137791,
+        "initializeMs": 18.548084,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 88.90925,
+        "retainedSemanticMs": 0.254667,
+        "semanticMs": 1.107334,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 103.315792,
+        "initializeMs": 21.636,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 97.176667,
+        "retainedSemanticMs": 0.832,
+        "semanticMs": 1.08,
+        "state": "complete"
+      },
+      "state": "safe_refusal",
+      "trial": 1,
+      "warm": {
+        "reason": "namespace_identity_mismatch",
+        "state": "failed"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "corrupt_namespace",
+      "cold": {
+        "cycleMs": 284.191292,
+        "initializeMs": 27.16975,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 276.837292,
+        "retainedSemanticMs": 0.229209,
+        "semanticMs": 1.1735,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 144.122959,
+        "initializeMs": 22.736541,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 136.60625,
+        "retainedSemanticMs": 0.344709,
+        "semanticMs": 1.39175,
+        "state": "complete"
+      },
+      "state": "safe_refusal",
+      "trial": 1,
+      "warm": {
+        "reason": "namespace_identity_mismatch",
+        "state": "failed"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "corrupt_namespace",
+      "cold": {
+        "cycleMs": 110.701375,
+        "initializeMs": 23.323667,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 102.6975,
+        "retainedSemanticMs": 1.222917,
+        "semanticMs": 1.811958,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 97.841167,
+        "initializeMs": 18.199209,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 91.493584,
+        "retainedSemanticMs": 0.56975,
+        "semanticMs": 1.362917,
+        "state": "complete"
+      },
+      "state": "safe_refusal",
+      "trial": 2,
+      "warm": {
+        "reason": "namespace_identity_mismatch",
+        "state": "failed"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "corrupt_namespace",
+      "cold": {
+        "cycleMs": 89.372709,
+        "initializeMs": 18.703375,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 83.933625,
+        "retainedSemanticMs": 0.741125,
+        "semanticMs": 1.012125,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 105.118417,
+        "initializeMs": 21.380917,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 99.072792,
+        "retainedSemanticMs": 0.635167,
+        "semanticMs": 1.051875,
+        "state": "complete"
+      },
+      "state": "safe_refusal",
+      "trial": 2,
+      "warm": {
+        "reason": "namespace_identity_mismatch",
+        "state": "failed"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "missing_cache",
+      "cold": {
+        "cycleMs": 155.275,
+        "initializeMs": 24.869917,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 148.679,
+        "retainedSemanticMs": 0.772584,
+        "semanticMs": 1.215208,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 93.910833,
+        "initializeMs": 18.99575,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 88.068709,
+        "retainedSemanticMs": 0.538125,
+        "semanticMs": 1.060209,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 96.77225,
+        "initializeMs": 18.465625,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 90.215375,
+        "retainedSemanticMs": 0.879583,
+        "semanticMs": 1.590708,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "missing_cache",
+      "cold": {
+        "cycleMs": 98.603541,
+        "initializeMs": 25.328167,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 92.027584,
+        "retainedSemanticMs": 0.686542,
+        "semanticMs": 1.204042,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 97.245334,
+        "initializeMs": 18.877042,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 91.129209,
+        "retainedSemanticMs": 0.43575,
+        "semanticMs": 1.239417,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 261.291125,
+        "initializeMs": 17.821375,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 254.65075,
+        "retainedSemanticMs": 0.593625,
+        "semanticMs": 1.070958,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "missing_cache",
+      "cold": {
+        "cycleMs": 103.8175,
+        "initializeMs": 18.551542,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 97.933333,
+        "retainedSemanticMs": 0.584875,
+        "semanticMs": 1.194584,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 104.567125,
+        "initializeMs": 19.473375,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 98.843625,
+        "retainedSemanticMs": 0.309375,
+        "semanticMs": 1.25925,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 162.97075,
+        "initializeMs": 19.435541,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 156.865583,
+        "retainedSemanticMs": 0.702375,
+        "semanticMs": 1.437417,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "missing_cache",
+      "cold": {
+        "cycleMs": 85.105292,
+        "initializeMs": 17.562291,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 80.028541,
+        "retainedSemanticMs": 0.323084,
+        "semanticMs": 1.040291,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 106.919791,
+        "initializeMs": 24.061042,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 100.228417,
+        "retainedSemanticMs": 0.51575,
+        "semanticMs": 1.073292,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 85.4175,
+        "initializeMs": 18.116,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 79.82725,
+        "retainedSemanticMs": 0.307042,
+        "semanticMs": 1.067958,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "missing_cache",
+      "cold": {
+        "cycleMs": 116.789125,
+        "initializeMs": 24.972334,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 109.013625,
+        "retainedSemanticMs": 0.953375,
+        "semanticMs": 1.458417,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 104.113333,
+        "initializeMs": 24.551458,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 97.129791,
+        "retainedSemanticMs": 0.358583,
+        "semanticMs": 1.138584,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 109.493333,
+        "initializeMs": 24.609583,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 103.80425,
+        "retainedSemanticMs": 0.248834,
+        "semanticMs": 1.090917,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "missing_cache",
+      "cold": {
+        "cycleMs": 95.78475,
+        "initializeMs": 23.197375,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 89.519125,
+        "retainedSemanticMs": 0.355375,
+        "semanticMs": 1.072541,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 100.056,
+        "initializeMs": 23.939833,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 93.347791,
+        "retainedSemanticMs": 0.506708,
+        "semanticMs": 0.960833,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 83.923042,
+        "initializeMs": 17.972834,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 78.628209,
+        "retainedSemanticMs": 0.189292,
+        "semanticMs": 0.925,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "toolchain",
+      "cold": {
+        "cycleMs": 99.078542,
+        "initializeMs": 21.377875,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 92.96825,
+        "retainedSemanticMs": 0.466709,
+        "semanticMs": 1.076875,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 119.456958,
+        "initializeMs": 24.310333,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 111.009833,
+        "retainedSemanticMs": 0.565542,
+        "semanticMs": 1.200916,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 226.113458,
+        "initializeMs": 18.495625,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 220.228542,
+        "retainedSemanticMs": 0.840292,
+        "semanticMs": 1.337208,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "toolchain",
+      "cold": {
+        "cycleMs": 194.836959,
+        "initializeMs": 20.251375,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 188.5195,
+        "retainedSemanticMs": 0.908084,
+        "semanticMs": 1.514084,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 103.149875,
+        "initializeMs": 24.455666,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 96.684666,
+        "retainedSemanticMs": 0.626083,
+        "semanticMs": 1.06925,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 0,
+      "warm": {
+        "cycleMs": 90.140083,
+        "initializeMs": 23.81625,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 83.626708,
+        "retainedSemanticMs": 0.379958,
+        "semanticMs": 1.238125,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "toolchain",
+      "cold": {
+        "cycleMs": 98.328708,
+        "initializeMs": 19.235709,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 92.524,
+        "retainedSemanticMs": 0.663083,
+        "semanticMs": 1.34075,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 107.405834,
+        "initializeMs": 23.905917,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 100.840959,
+        "retainedSemanticMs": 0.459792,
+        "semanticMs": 1.214167,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 166.003875,
+        "initializeMs": 18.842292,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 160.379125,
+        "retainedSemanticMs": 0.470292,
+        "semanticMs": 1.274833,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "toolchain",
+      "cold": {
+        "cycleMs": 130.748958,
+        "initializeMs": 29.133041,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 122.529458,
+        "retainedSemanticMs": 1.77425,
+        "semanticMs": 2.371167,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 105.876042,
+        "initializeMs": 18.581042,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 100.244167,
+        "retainedSemanticMs": 0.5125,
+        "semanticMs": 1.126625,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 1,
+      "warm": {
+        "cycleMs": 119.142625,
+        "initializeMs": 26.595875,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 113.028375,
+        "retainedSemanticMs": 0.35675,
+        "semanticMs": 1.860125,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "baseline",
+      "case": "toolchain",
+      "cold": {
+        "cycleMs": 92.8225,
+        "initializeMs": 17.678166,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 87.363125,
+        "retainedSemanticMs": 0.691792,
+        "semanticMs": 1.02075,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 104.804292,
+        "initializeMs": 25.147334,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 98.028042,
+        "retainedSemanticMs": 0.461416,
+        "semanticMs": 1.021041,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 108.262834,
+        "initializeMs": 17.508625,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 98.915625,
+        "retainedSemanticMs": 1.264375,
+        "semanticMs": 3.659833,
+        "state": "complete"
+      }
+    },
+    {
+      "backend": "candidate",
+      "case": "toolchain",
+      "cold": {
+        "cycleMs": 121.331625,
+        "initializeMs": 19.342417,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 106.9565,
+        "retainedSemanticMs": 3.444667,
+        "semanticMs": 4.633667,
+        "state": "complete"
+      },
+      "expectedPathSuffix": "a/provider.go",
+      "oracle": {
+        "cycleMs": 100.779958,
+        "initializeMs": 18.81575,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 94.902,
+        "retainedSemanticMs": 0.5795,
+        "semanticMs": 1.21925,
+        "state": "complete"
+      },
+      "state": "complete",
+      "trial": 2,
+      "warm": {
+        "cycleMs": 156.684916,
+        "initializeMs": 52.859333,
+        "locations": [
+          [
+            "a/provider.go",
+            {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 5,
+                "line": 2
+              }
+            }
+          ]
+        ],
+        "readinessMs": 147.661416,
+        "retainedSemanticMs": 0.246625,
+        "semanticMs": 1.334084,
+        "state": "complete"
+      }
+    }
+  ],
+  "toolchain": {
+    "baseline": {
+      "sha256": "699e9d3b4810c6a130ff5502c4d64754d59fed1b51abda665a4944b273b62c8f",
+      "version": "golang.org/x/tools/gopls v0.0.0-20261128195521-03dfcdfadf42"
+    },
+    "candidate": {
+      "sha256": "bc29a7f0b3b981047769ce0fefb3cfdd406134329919e330cdf15f59cc07b55f",
+      "version": "golang.org/x/tools/gopls v0.0.0-20261129145813-80580ebf0da5"
+    }
+  }
+}

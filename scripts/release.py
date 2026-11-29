@@ -32,7 +32,7 @@ MAX_FILE_BYTES = 256 * 1024 * 1024
 MAX_TOTAL_BYTES = 512 * 1024 * 1024
 REQUIRED_TESTS = {
     "github.com/go-extras/goplsd/internal/supervisor": {"TestPrivateBackendIsolationLifecycle"},
-    "github.com/go-extras/goplsd/internal/service": {"TestNativeSharedWorktrees", "TestNativeEditorIsolation", "TestNativeEditorSurvivesDiskIdleEviction"},
+    "github.com/go-extras/goplsd/internal/service": {"TestNativeSharedWorktrees", "TestNativeEditorIsolation", "TestNativeEditorSurvivesDiskIdleEviction", "TestNativeCrossProjectSearch"},
     "github.com/go-extras/goplsd/internal/cli": {"TestNativeCLIStdio"},
     "github.com/go-extras/goplsd/internal/userdaemon": {"TestNativeUserDaemonLifecycle"},
     "github.com/go-extras/goplsd/internal/project": {"TestRegistryMigrationAndCorruptionPreserveAcceptedBytes", "TestRegistryProcessCrashRecovery"},

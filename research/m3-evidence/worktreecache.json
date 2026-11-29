@@ -1,0 +1,1577 @@
+{
+  "backendSHA256": "699e9d3b4810c6a130ff5502c4d64754d59fed1b51abda665a4944b273b62c8f",
+  "format": 1,
+  "goVersion": "go version go1.27.4 darwin/arm64",
+  "host": {
+    "architecture": "arm64",
+    "logicalCPUs": 11,
+    "memoryBytes": 38654705664,
+    "processor": "Apple M3 Pro",
+    "release": "27.2.0",
+    "system": "Darwin"
+  },
+  "operations": [
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 64.978292,
+        "pythonPeakBytes": 2237787,
+        "state": "hit",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 65.191583
+      },
+      "case": "symlink",
+      "expected": "hit",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 198.452542,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 200.873416,
+        "pythonPeakBytes": 2237075,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 388.050375
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 57.505125,
+        "pythonPeakBytes": 2237825,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 66.70225
+      },
+      "case": "older_schema",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 143.143,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 56.9665,
+        "pythonPeakBytes": 2237086,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 65.81925
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 55.356833,
+        "pythonPeakBytes": 2237534,
+        "state": "hit",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 55.607958
+      },
+      "case": "identical",
+      "expected": "hit",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 155.338542,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 48.100125,
+        "pythonPeakBytes": 2236909,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 54.523875
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 64.977375,
+        "pythonPeakBytes": 2237467,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 97.926375
+      },
+      "case": "same_size_old_mtime",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 241.877,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 74.772375,
+        "pythonPeakBytes": 2237030,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 84.028209
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "artifactBytes": 256,
+        "proofMs": 62.024583,
+        "pythonPeakBytes": 2236019,
+        "state": "miss",
+        "symbols": [
+          [
+            "BranchOnly",
+            "fixture:///probe.go",
+            2,
+            5
+          ]
+        ],
+        "wallMs": 70.078708
+      },
+      "case": "divergent",
+      "expected": "miss",
+      "native": [
+        [
+          "BranchOnly",
+          "fixture:///probe.go",
+          2,
+          5
+        ]
+      ],
+      "nativeCycleMs": 159.088958,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 52.993333,
+        "pythonPeakBytes": 2236790,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 62.187458
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 57.323708,
+        "pythonPeakBytes": 2237215,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 65.950875
+      },
+      "case": "build_tags",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 312.654792,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 63.453792,
+        "pythonPeakBytes": 2236562,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 70.765167
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "reason": "Command (PosixPath('/opt/homebrew/Cellar/go/1.27.4/libexec/bin/go'), 'list', '-deps', '-json', '.') ",
+        "state": "fallback",
+        "wallMs": 36.276584
+      },
+      "case": "unsupported",
+      "expected": "fallback",
+      "native": [
+        [
+          "CGOOnly",
+          "fixture:///probe.go",
+          2,
+          5
+        ]
+      ],
+      "nativeCycleMs": 234.071958,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 70.237625,
+        "pythonPeakBytes": 2236680,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 79.169875
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 273.962542,
+        "pythonPeakBytes": 2237553,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 300.832875
+      },
+      "case": "workspace_replace",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 442.148167,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 80.966708,
+        "pythonPeakBytes": 2237177,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 93.244667
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 125.604917,
+        "pythonPeakBytes": 2237118,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 187.751958
+      },
+      "case": "corruption",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 350.202125,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 67.292583,
+        "pythonPeakBytes": 2236731,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 78.102083
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "reason": "unsaved overlay bypasses the shared disk artifact",
+        "state": "fallback",
+        "wallMs": 0.024625
+      },
+      "case": "overlay",
+      "expected": "fallback",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 589.031709,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 66.321875,
+        "pythonPeakBytes": 2236672,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 75.972041
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 64.520584,
+        "pythonPeakBytes": 2237376,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 79.3995
+      },
+      "case": "module_replace",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 497.3875,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 63.142709,
+        "pythonPeakBytes": 2236878,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 104.240375
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 66.906333,
+        "pythonPeakBytes": 2237223,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 76.206583
+      },
+      "case": "generated",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 223.949917,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 60.782708,
+        "pythonPeakBytes": 2236676,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 285.795583
+      },
+      "state": "complete",
+      "trial": 0
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 115.70075,
+        "pythonPeakBytes": 2236955,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 123.697084
+      },
+      "case": "same_size_old_mtime",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 558.111375,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 65.908584,
+        "pythonPeakBytes": 2236672,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 81.327875
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 195.182708,
+        "pythonPeakBytes": 2236948,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 202.7155
+      },
+      "case": "older_schema",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 486.766417,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 134.374042,
+        "pythonPeakBytes": 2236790,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 145.974083
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 275.903666,
+        "pythonPeakBytes": 2236948,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 287.046125
+      },
+      "case": "generated",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 520.380709,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 172.428791,
+        "pythonPeakBytes": 2236566,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 209.033625
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 272.546958,
+        "pythonPeakBytes": 2236902,
+        "state": "hit",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 312.132583
+      },
+      "case": "symlink",
+      "expected": "hit",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 485.049208,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 84.885917,
+        "pythonPeakBytes": 2236534,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 93.856167
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "reason": "Command (PosixPath('/opt/homebrew/Cellar/go/1.27.4/libexec/bin/go'), 'list', '-deps', '-json', '.') ",
+        "state": "fallback",
+        "wallMs": 100.732542
+      },
+      "case": "unsupported",
+      "expected": "fallback",
+      "native": [
+        [
+          "CGOOnly",
+          "fixture:///probe.go",
+          2,
+          5
+        ]
+      ],
+      "nativeCycleMs": 295.81525,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 83.294,
+        "pythonPeakBytes": 2236406,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 129.567792
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 114.530125,
+        "pythonPeakBytes": 2237376,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 124.127459
+      },
+      "case": "workspace_replace",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 401.970416,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 68.281583,
+        "pythonPeakBytes": 2236753,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 150.131792
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "artifactBytes": 256,
+        "proofMs": 88.298333,
+        "pythonPeakBytes": 2236035,
+        "state": "miss",
+        "symbols": [
+          [
+            "BranchOnly",
+            "fixture:///probe.go",
+            2,
+            5
+          ]
+        ],
+        "wallMs": 263.849375
+      },
+      "case": "divergent",
+      "expected": "miss",
+      "native": [
+        [
+          "BranchOnly",
+          "fixture:///probe.go",
+          2,
+          5
+        ]
+      ],
+      "nativeCycleMs": 561.49,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 226.703916,
+        "pythonPeakBytes": 2236566,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 236.37625
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 162.486916,
+        "pythonPeakBytes": 2237258,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 329.002458
+      },
+      "case": "module_replace",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 250.1345,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 58.960708,
+        "pythonPeakBytes": 2236618,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 92.263291
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 204.741958,
+        "pythonPeakBytes": 2236731,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 280.842958
+      },
+      "case": "corruption",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 312.337417,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 108.691583,
+        "pythonPeakBytes": 2236408,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 117.318791
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 73.0575,
+        "pythonPeakBytes": 2236851,
+        "state": "hit",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 73.249167
+      },
+      "case": "identical",
+      "expected": "hit",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 406.187084,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 206.512542,
+        "pythonPeakBytes": 2236418,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 216.491208
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "reason": "unsaved overlay bypasses the shared disk artifact",
+        "state": "fallback",
+        "wallMs": 0.017458
+      },
+      "case": "overlay",
+      "expected": "fallback",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 278.09325,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 55.170208,
+        "pythonPeakBytes": 2236468,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 102.215833
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 227.675583,
+        "pythonPeakBytes": 2236819,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 235.443875
+      },
+      "case": "build_tags",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 364.017541,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 100.956333,
+        "pythonPeakBytes": 2236415,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 191.0625
+      },
+      "state": "complete",
+      "trial": 1
+    },
+    {
+      "artifact": {
+        "reason": "Command (PosixPath('/opt/homebrew/Cellar/go/1.27.4/libexec/bin/go'), 'list', '-deps', '-json', '.') ",
+        "state": "fallback",
+        "wallMs": 56.126125
+      },
+      "case": "unsupported",
+      "expected": "fallback",
+      "native": [
+        [
+          "CGOOnly",
+          "fixture:///probe.go",
+          2,
+          5
+        ]
+      ],
+      "nativeCycleMs": 587.612041,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 178.10125,
+        "pythonPeakBytes": 2236348,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 256.898542
+      },
+      "state": "complete",
+      "trial": 2
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 199.692666,
+        "pythonPeakBytes": 2236948,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 215.199208
+      },
+      "case": "build_tags",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 255.879084,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 68.830208,
+        "pythonPeakBytes": 2236418,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 102.831208
+      },
+      "state": "complete",
+      "trial": 2
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 63.776334,
+        "pythonPeakBytes": 2237147,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 86.42575
+      },
+      "case": "module_replace",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 322.833084,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 68.518041,
+        "pythonPeakBytes": 2236507,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 79.913666
+      },
+      "state": "complete",
+      "trial": 2
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 73.065666,
+        "pythonPeakBytes": 2236843,
+        "state": "hit",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 73.327125
+      },
+      "case": "symlink",
+      "expected": "hit",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 228.324125,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 73.878166,
+        "pythonPeakBytes": 2236405,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 81.338
+      },
+      "state": "complete",
+      "trial": 2
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 64.819083,
+        "pythonPeakBytes": 2236852,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 75.597208
+      },
+      "case": "same_size_old_mtime",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 155.982416,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 57.74225,
+        "pythonPeakBytes": 2236416,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 66.875541
+      },
+      "state": "complete",
+      "trial": 2
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 178.248541,
+        "pythonPeakBytes": 2236733,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 195.004916
+      },
+      "case": "corruption",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 155.486291,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 61.378542,
+        "pythonPeakBytes": 2236171,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 75.112708
+      },
+      "state": "complete",
+      "trial": 2
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 57.653166,
+        "pythonPeakBytes": 2237222,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 65.786208
+      },
+      "case": "workspace_replace",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 278.343375,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 56.189375,
+        "pythonPeakBytes": 2236781,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 72.473542
+      },
+      "state": "complete",
+      "trial": 2
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 74.624833,
+        "pythonPeakBytes": 2236930,
+        "state": "hit",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 74.817458
+      },
+      "case": "identical",
+      "expected": "hit",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 321.36275,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 141.301125,
+        "pythonPeakBytes": 2236272,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 153.140042
+      },
+      "state": "complete",
+      "trial": 2
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 186.290209,
+        "pythonPeakBytes": 2236789,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 199.615125
+      },
+      "case": "older_schema",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 291.850916,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 57.556458,
+        "pythonPeakBytes": 2236335,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 159.725416
+      },
+      "state": "complete",
+      "trial": 2
+    },
+    {
+      "artifact": {
+        "reason": "unsaved overlay bypasses the shared disk artifact",
+        "state": "fallback",
+        "wallMs": 0.015375
+      },
+      "case": "overlay",
+      "expected": "fallback",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 237.019084,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 81.01425,
+        "pythonPeakBytes": 2236405,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 90.976583
+      },
+      "state": "complete",
+      "trial": 2
+    },
+    {
+      "artifact": {
+        "artifactBytes": 256,
+        "proofMs": 54.329375,
+        "pythonPeakBytes": 2235686,
+        "state": "miss",
+        "symbols": [
+          [
+            "BranchOnly",
+            "fixture:///probe.go",
+            2,
+            5
+          ]
+        ],
+        "wallMs": 152.603625
+      },
+      "case": "divergent",
+      "expected": "miss",
+      "native": [
+        [
+          "BranchOnly",
+          "fixture:///probe.go",
+          2,
+          5
+        ]
+      ],
+      "nativeCycleMs": 226.819291,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 109.824125,
+        "pythonPeakBytes": 2236278,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 119.425209
+      },
+      "state": "complete",
+      "trial": 2
+    },
+    {
+      "artifact": {
+        "artifactBytes": 251,
+        "proofMs": 84.226708,
+        "pythonPeakBytes": 2236892,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 90.396833
+      },
+      "case": "generated",
+      "expected": "miss",
+      "native": [
+        [
+          "Probe",
+          "fixture:///probe.go",
+          4,
+          5
+        ]
+      ],
+      "nativeCycleMs": 205.280417,
+      "prime": {
+        "artifactBytes": 251,
+        "proofMs": 79.427167,
+        "pythonPeakBytes": 2236406,
+        "state": "miss",
+        "symbols": [
+          [
+            "Probe",
+            "fixture:///probe.go",
+            4,
+            5
+          ]
+        ],
+        "wallMs": 93.172625
+      },
+      "state": "complete",
+      "trial": 2
+    }
+  ],
+  "producerSHA256": "6d2859df4ede1a5ceb4cfbfd002251d3d23b2eeb74b7b67cd878e139acd88960",
+  "seed": 8675309
+}

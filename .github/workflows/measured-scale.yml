@@ -1,0 +1,70 @@
+name: Measured scale
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+  workflow_dispatch:
+  schedule:
+    - cron: '37 3 * * 2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measured-scale-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scale:
+    name: Validate and measure on Linux amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/versions.env
+      - name: Prepare the pinned private backend and disposable workloads
+        env:
+          FULL: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'measured-scale') }}
+        run: |
+          make private-backend build
+          corpus=small
+          if [[ "$FULL" == true ]]; then
+            corpus=all
+          fi
+          python3 scripts/scale.py prepare --directory "${RUNNER_TEMP}/scale-corpus" --corpus "$corpus"
+      - name: Compare equivalent sessions and verify fanout behavior
+        env:
+          FULL: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'measured-scale') }}
+        run: |
+          mkdir -p .artifacts/scale
+          git rev-parse HEAD > .artifacts/scale/revision.txt
+          backend="$PWD/.tools/private-gopls/gopls"
+          common=(--directory "${RUNNER_TEMP}/scale-corpus" --backend "$backend" --broker "$PWD/bin/goplsd" --manifest "$backend.manifest.json")
+          repeats=1
+          operations=2
+          if [[ "$FULL" == true ]]; then
+            repeats=3
+            operations=3
+          fi
+          status=0
+          python3 scripts/scale.py measure "${common[@]}" --output .artifacts/scale/comparison --trials "$repeats" --operations "$operations" --timeout 180 || status=$?
+          python3 scripts/scale_scenario.py "${common[@]}" --output .artifacts/scale/broker.json --trials "$repeats" || status=$?
+          exit "$status"
+      - name: Preserve measurements including unsuccessful observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measured-scale-evidence
+          path: .artifacts/scale
+          if-no-files-found: ignore
+          retention-days: 90
