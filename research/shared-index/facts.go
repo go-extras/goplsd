@@ -73,7 +73,9 @@ func (i importer) Import(path string) (*types.Package, error) {
 }
 
 func (b *packageBatch) load(path string) (*types.Package, error) {
-	if pkg := b.packages[path]; pkg != nil {
+	// Loading another export can populate part of this package in the shared
+	// identity map. Complete that same package before serving it as an import.
+	if pkg := b.packages[path]; pkg != nil && pkg.Complete() {
 		return pkg, nil
 	}
 	if path == "unsafe" {
