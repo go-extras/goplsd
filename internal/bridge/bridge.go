@@ -330,6 +330,9 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		}
 		if c.selection.Multi && listed.NextCursor == "" {
 			listed.Tools = append(listed.Tools, multiTools()...)
+			if _, ok := c.router.(SearchRouter); ok {
+				listed.Tools = append(listed.Tools, searchTool())
+			}
 		}
 		result = listed
 	} else {
@@ -338,6 +341,8 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 		}
 		switch {
+		case c.selection.Multi && params.Name == SearchTool:
+			result, err = c.search(ctx, params.Arguments, minimum)
 		case c.selection.Multi && (params.Name == "goplsd_contexts" || params.Name == "goplsd_dispatch"):
 			result, meta, temporary, err = c.multi(ctx, params)
 		case binding == nil:
@@ -489,7 +494,7 @@ func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (
 		Tool      string          `json:"tool"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
-	if err := json.Unmarshal(params.Arguments, &arguments); err != nil || arguments.ContextID == "" || arguments.Tool == "" || arguments.Tool == "goplsd_dispatch" || arguments.Tool == "goplsd_contexts" {
+	if err := json.Unmarshal(params.Arguments, &arguments); err != nil || arguments.ContextID == "" || arguments.Tool == "" || arguments.Tool == "goplsd_dispatch" || arguments.Tool == "goplsd_contexts" || arguments.Tool == SearchTool {
 		return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
 	}
 	binding, err := c.router.Attach(ctx, Selection{ContextID: arguments.ContextID}, c.clientID)

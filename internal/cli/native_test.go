@@ -169,13 +169,15 @@ func exerciseNativeEditorCLI(t *testing.T, parent context.Context, runtimeDir, r
 	t.Helper()
 	c := qt.New(t)
 	ctx, cancel := context.WithCancel(parent)
-	launcher, transport := net.Pipe()
+	launcherInput, editorInput := net.Pipe()
+	launcherOutput, editorOutput := net.Pipe()
+	transport := splitEditorTransport{Conn: editorOutput, write: editorInput}
 	var wire, stderr strings.Builder
 	done := make(chan struct{})
 	code := 0
 	go func() {
-		code = runNativeCLI(ctx, []string{"lsp", "--runtime-dir", runtimeDir, "--root", root, "--client-name", "packaged editor"}, launcher, io.MultiWriter(&wire, launcher), &stderr, version.Info{})
-		if err := launcher.Close(); err != nil {
+		code = runNativeCLI(ctx, []string{"lsp", "--runtime-dir", runtimeDir, "--root", root, "--client-name", "packaged editor"}, launcherInput, io.MultiWriter(&wire, launcherOutput), &stderr, version.Info{})
+		if err := errors.Join(launcherInput.Close(), launcherOutput.Close()); err != nil {
 			code = 1
 		}
 		close(done)
@@ -183,7 +185,7 @@ func exerciseNativeEditorCLI(t *testing.T, parent context.Context, runtimeDir, r
 	t.Cleanup(func() {
 		cancel()
 		c.Check(transport.Close(), qt.IsNil)
-		c.Check(launcher.Close(), qt.IsNil)
+		c.Check(errors.Join(launcherInput.Close(), launcherOutput.Close()), qt.IsNil)
 		select {
 		case <-done:
 		case <-time.After(10 * time.Second):
@@ -219,7 +221,12 @@ func exerciseNativeEditorCLI(t *testing.T, parent context.Context, runtimeDir, r
 	c.Assert(symbolErr, qt.IsNil)
 	c.Assert(symbols, qt.HasLen, 1)
 	c.Assert(symbols[0].Name, qt.Equals, "EditorCLISentinel")
-	c.Assert(editor.Close(ctx), qt.IsNil)
+	c.Assert(editor.Call(ctx, "shutdown", nil, nil), qt.IsNil)
+	c.Assert(editor.Notify(ctx, "exit", nil), qt.IsNil)
+	// Close the editor's stdin while the read loop still drains stdout. A
+	// packaged process can otherwise receive SIGPIPE for a final frame after
+	// the test drops both sides of a shared net.Pipe.
+	c.Assert(editorInput.Close(), qt.IsNil)
 	select {
 	case <-done:
 		c.Assert(code, qt.Equals, 0, qt.Commentf("LSP CLI: %s", stderr.String()))
@@ -243,6 +250,22 @@ func exerciseNativeEditorCLI(t *testing.T, parent context.Context, runtimeDir, r
 	}
 	c.Assert(frames >= 3, qt.IsTrue)
 }
+
+// splitEditorTransport keeps stdout alive while the scripted editor closes
+// its input side after sending exit, matching the two independent stdio pipes.
+type splitEditorTransport struct {
+	net.Conn
+	write net.Conn
+}
+
+func (p splitEditorTransport) Write(data []byte) (int, error) { return p.write.Write(data) }
+func (p splitEditorTransport) SetWriteDeadline(deadline time.Time) error {
+	return p.write.SetWriteDeadline(deadline)
+}
+func (p splitEditorTransport) SetDeadline(deadline time.Time) error {
+	return errors.Join(p.SetReadDeadline(deadline), p.write.SetWriteDeadline(deadline))
+}
+func (p splitEditorTransport) Close() error { return errors.Join(p.Conn.Close(), p.write.Close()) }
 
 func logNativeEditorCLIState(t *testing.T, parent context.Context, client *keeper.Client, uri string) {
 	t.Helper()

@@ -120,7 +120,7 @@ does not use them; unsupported requests fail explicitly.
 
 ### Several contexts in one client
 
-Opt in with `mcp --multi`. This adds two namespaced tools while keeping all
+Opt in with `mcp --multi`. This adds broker-specific tools while keeping all
 ordinary native tool schemas unchanged:
 
 Without an explicit `--root` or `--context`, this mode starts as a broker-only
@@ -130,6 +130,7 @@ also advertises that context's native tools.
 
 - `goplsd_contexts` lists registered context choices without activating them.
 - `goplsd_dispatch` takes `contextId`, a native `tool` name and its `arguments`.
+- [`goplsd_search`](search.md) searches saved-file workspace symbols in an explicit set of contexts and returns each context's outcome.
 
 ```json
 {

@@ -96,6 +96,7 @@ type Service struct {
 	removed         []RemovedContext
 	connections     map[net.Conn]struct{}
 	workers         sync.WaitGroup
+	searchSlots     chan struct{}
 	backendStatus   func() any
 	upgrade         func(context.Context, string, string) error
 	backendIdentity func() string
@@ -122,7 +123,7 @@ func New(config Config, factory manager.Factory) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{config: config, registry: registry, resolver: workspace.NewResolver(config.Go, config.Environment), manager: contexts, observer: observer, contexts: make(map[string]ContextRecord), connections: make(map[net.Conn]struct{})}, nil
+	return &Service{config: config, registry: registry, resolver: workspace.NewResolver(config.Go, config.Environment), manager: contexts, observer: observer, contexts: make(map[string]ContextRecord), connections: make(map[net.Conn]struct{}), searchSlots: make(chan struct{}, min(4, config.Limits.MaxConcurrent))}, nil
 }
 
 func (s *Service) identity() string {

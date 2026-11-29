@@ -206,7 +206,7 @@ func (r *Registry) transaction(parent context.Context, update func(*diskState) (
 		return registryError(contract.CodePermissionDenied, err)
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
-	lock, err := openPrivate(root, "registry.lock", os.O_RDWR|os.O_CREATE)
+	lock, err := openRegistryLock(root)
 	if err != nil {
 		return registryError(contract.CodePermissionDenied, err)
 	}
@@ -247,6 +247,23 @@ func (r *Registry) transaction(parent context.Context, update func(*diskState) (
 	}
 	committed, err = r.writeState(root, state)
 	return err
+}
+
+// Open existing locks without O_CREATE. On Darwin an openat with O_CREATE
+// can return ENOENT while another process creates the same entry. Exclusive
+// creation turns that contention into a stable existing-file path, and each
+// open still validates ownership, type and file identity.
+func openRegistryLock(root *os.Root) (*os.File, error) {
+	const name = "registry.lock"
+	lock, err := openPrivate(root, name, os.O_RDWR)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return lock, err
+	}
+	lock, err = openPrivate(root, name, os.O_RDWR|os.O_CREATE|os.O_EXCL)
+	if errors.Is(err, fs.ErrExist) {
+		return openPrivate(root, name, os.O_RDWR)
+	}
+	return lock, err
 }
 
 func readState(root *os.Root) (state diskState, migrated bool, err error) {
