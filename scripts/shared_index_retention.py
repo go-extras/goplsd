@@ -50,6 +50,15 @@ def snapshot(args, runtime, tree):
     return report
 
 
+def allocator_probe(args, runtime, tree):
+    before = tree.cpu_seconds()
+    report = measure.candidate_stats(runtime, args.timeout, "probeAllocator")
+    after = tree.cpu_seconds()
+    report["cpuSeconds"] = after - before if None not in (before, after) else None
+    report["afterScavenging"] = snapshot(args, runtime, tree)
+    return report
+
+
 def query(client, probe, *, generation=None, historical=False, offset=None):
     if offset is None:
         offset = oracle.query_point(client.root, probe)[0]
@@ -142,8 +151,15 @@ def churn(args, scratch, env, independent, roots, fixture):
                          for client in (survivor, newcomer)]
         if final_answers[0] != final_answers[1]:
             raise ValueError("matching final checkouts have different semantic results")
+        if args.allocator_probe:
+            stages["allocatorAfterChurn"] = allocator_probe(args, scratch, tree)
+            for client in (survivor, newcomer):
+                if independent_check(args, independent, client, fixture["queries"]) != final_answers[0]:
+                    raise ValueError("allocator diagnostics changed a live snapshot")
         survivors.close()
         stages["releasedAll"] = snapshot(args, scratch, tree)
+        if args.allocator_probe:
+            stages["allocatorAfterRelease"] = allocator_probe(args, scratch, tree)
     return stages, final_answers[0]
 
 
@@ -156,6 +172,8 @@ def fresh(args, scratch, env, independent, roots, fixture, expected):
         for client in clients:
             if independent_check(args, independent, client, fixture["queries"]) != expected:
                 raise ValueError("fresh control differs from the post-churn snapshots")
+        if args.allocator_probe:
+            report["allocator"] = allocator_probe(args, scratch, tree)
         return report
 
 
@@ -168,8 +186,11 @@ def measure_once(args, scratch):
         churned_dir, control_dir = scratch / "churned", scratch / "fresh"
         env = oracle.environment(churned_dir, args.go, churned_dir)
         measure.seed_caches(args.prepared, churned_dir)
-        stages, expected = churn(args, churned_dir, env, oracle_env, roots, fixture)
         control = oracle.environment(control_dir, args.go, control_dir)
+        if args.allocator_probe:
+            env["SHARED_INDEX_ALLOCATOR_DIAGNOSTIC"] = "1"
+            control["SHARED_INDEX_ALLOCATOR_DIAGNOSTIC"] = "1"
+        stages, expected = churn(args, churned_dir, env, oracle_env, roots, fixture)
         measure.seed_caches(args.prepared, control_dir)
         control_stages = fresh(args, control_dir, control, oracle_env, roots[1:], fixture, expected)
     return {"churn": stages, "freshControl": control_stages, "finalOracleDigests": expected}
@@ -185,6 +206,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--repetitions", type=int, choices=(1, 2, 3), default=2)
+    parser.add_argument("--allocator-probe", action="store_true", help="force collection and measure PSS outside decision runs")
     parser.add_argument("--smoke", action="store_true")
     args = parser.parse_args()
     args.layout = "plain"
@@ -193,7 +215,7 @@ def main():
     tools = oracle.validate_tools(args, exact=not args.smoke)
     fixture = oracle.verify_prepared(args.prepared, args.corpus)
     raw = {"fixture": fixture, "tools": tools, "candidateSHA256": scale.digest(args.candidate),
-           "smoke": args.smoke, "observations": []}
+           "smoke": args.smoke, "allocatorProbe": args.allocator_probe, "observations": []}
     for number in range(args.repetitions):
         with tempfile.TemporaryDirectory(prefix="si-retention-") as scratch:
             row = measure_once(args, Path(scratch).resolve())

@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"time"
 )
 
@@ -37,9 +39,28 @@ func (e *engine) dispatch(ctx context.Context, r request) (any, error) {
 		return e.stats(), nil
 	case "measureLayoutWire":
 		return e.measureWire()
+	case "probeAllocator":
+		if os.Getenv("SHARED_INDEX_ALLOCATOR_DIAGNOSTIC") != "1" {
+			return nil, errors.New("allocator diagnostic is disabled")
+		}
+		return probeAllocator(), nil
 	default:
 		return nil, errors.New("unknown method")
 	}
+}
+
+func probeAllocator() any {
+	read := func() map[string]uint64 {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return map[string]uint64{"heapAllocBytes": m.HeapAlloc, "heapInuseBytes": m.HeapInuse,
+			"heapIdleBytes": m.HeapIdle, "heapReleasedBytes": m.HeapReleased, "heapObjects": m.HeapObjects}
+	}
+	before := read()
+	start := time.Now()
+	debug.FreeOSMemory()
+	elapsed := time.Since(start)
+	return map[string]any{"before": before, "after": read(), "wallNanos": elapsed.Nanoseconds()}
 }
 
 func (e *engine) serve(conn net.Conn) {

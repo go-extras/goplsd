@@ -211,6 +211,12 @@ kernel measurements include temporary construction allocations, and both
 layouts discard the plain construction tables before publishing an
 artifact.
 
+For allocator attribution after worktree churn, use `--allocator-probe` with
+`scripts/shared_index_retention.py`. It records live heap, idle and released
+bytes, product CPU, and sampled PSS after a forced Go GC and scavenging pass.
+The probe is explicitly enabled for the short-lived diagnostic process and
+runs outside the decision timing samples.
+
 ### Independent native gopls comparison
 
 The extra `independent-gopls` arm starts one direct stdio gopls process per

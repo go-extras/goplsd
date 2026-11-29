@@ -1,6 +1,16 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
+
+func TestAllocatorProbeRequiresExplicitOptIn(t *testing.T) {
+	t.Setenv("SHARED_INDEX_ALLOCATOR_DIAGNOSTIC", "")
+	if _, err := new(engine).dispatch(context.Background(), request{Method: "probeAllocator"}); err == nil {
+		t.Fatal("forced collection was accepted without diagnostic opt-in")
+	}
+}
 
 func TestReleasePrunesObsoleteBaseAndRebasesAfterFullTurnover(t *testing.T) {
 	originalA := binding{&artifact{key: "a"}, true}
