@@ -17,6 +17,11 @@ def percentile(values, rank):
     return ordered[math.ceil(rank * len(ordered)) - 1] if ordered else None
 
 
+def bounds(values):
+    values = list(values)
+    return [min(values), max(values)] if values else None
+
+
 def observations(row, comparison):
     warm = [query["ms"] for client in row["warm"] for query in client]
     if len(warm) != comparison["initialWorktrees"] * comparison["warmRoundsPerWorktree"]:
@@ -78,8 +83,15 @@ def summarize(raw, controls, protocol):
         for metric, threshold in thresholds.items():
             paired = ratios[metric]
             ratio = statistics.median(item["ratio"] for item in paired) if len(paired) == comparison["repetitions"] else None
-            checks[metric] = {"threshold": threshold, "medianRatio": ratio, "pairs": paired,
-                              "pass": ratio <= threshold if ratio is not None else None}
+            checks[metric] = {
+                "threshold": threshold,
+                "medianRatio": ratio,
+                "ratioRange": bounds(item["ratio"] for item in paired),
+                "baselineRange": bounds(item["baseline"] for item in paired),
+                "sharingRange": bounds(item["sharing"] for item in paired),
+                "pairs": paired,
+                "pass": ratio <= threshold if ratio is not None else None,
+            }
         gates[scenario] = checks
     reuse_pairs = {}
     for scenario in scenario_names:

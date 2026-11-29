@@ -49,16 +49,24 @@ Ptah suite determines the performance gates and layout choice.
 
 The first paired trial kept ten Ptah worktrees live and admitted an identical
 eleventh. Each arm finished the same queued workload and matched the
-independent gopls oracle. The native arm ran its normal diagnostics. Both
-prototype arms served the same saved-file definitions and references.
+independent gopls oracle. Both native variants ran their normal diagnostics.
+The direct comparison started one independent stdio gopls process per
+checkout at the same admission pace. Both prototype arms served the same
+saved-file definitions and references.
 
 ![Three bar charts show steady physical memory, CPU to add an identical worktree, and time to its first correct answer.](scale-figures/shared-index-identical-pilot.svg)
 
 | Variant | Ten-worktree steady PSS | 10→11 CPU | First correct answer | Warm p50 / p95 |
 | --- | ---: | ---: | ---: | ---: |
+| Independent gopls processes | 23.41 GiB | 29.77 s | 4.16 s | 68.66 / 104.20 ms |
 | Shared gopls | 10.48 GiB | 34.11 s | 4.42 s | 70.76 / 134.59 ms |
 | Prototype, reuse off | 4.58 GiB | 15.92 s | 13.45 s | 1.31 / 2.86 ms |
 | Prototype, reuse on | 0.62 GiB | 2.19 s | 1.45 s | 0.70 / 1.23 ms |
+
+The independent comparison held ten native processes during all five steady
+samples and eleven during all five samples after the attach. Its sampled
+peak was 25.63 GiB and it completed without an OOM kill. The scoped prototype
+with reuse used 37.7 times less steady physical memory in this sample.
 
 With reuse on, 2,045 package artifacts supplied 22,495 live bindings. The
 eleventh attach added zero artifacts, zero parses and zero type checks.
@@ -70,10 +78,11 @@ bytes of inputs. Metadata discovery took 1.20 seconds of the 1.45-second
 user-visible cycle.
 
 Building the first cold prototype snapshot took 14.22 seconds to readiness.
-The first shared-gopls workspace took 5.58 seconds. Across the ten paced
-admissions, the prototype with reuse used 39.77 CPU seconds, the same
-prototype without reuse used 167.61 seconds, and shared gopls used 300.62
-seconds. The initial full index has an upfront cost even when the subsequent
+The first shared-gopls workspace took 5.58 seconds. The first independent gopls workspace took
+5.62 seconds. Across the ten paced admissions, the prototype with reuse used
+39.77 CPU seconds, the same prototype without reuse used 167.61 seconds,
+shared gopls used 300.62 seconds, and independent gopls processes used
+299.04 seconds. The initial full index has an upfront cost even when the subsequent
 checkouts avoid repeating it.
 
 The reuse-on PSS change from ten to eleven was minus 9 MiB in this sample.
@@ -82,6 +91,8 @@ The full series will show the range of the physical-memory change. This
 pilot covers identical inputs and the two named saved-file operations.
 
 [Raw pilot observations](../research/shared-index/evidence/ptah-pilot/observations.json.gz) ·
+[first full paired repetition](../research/shared-index/evidence/ptah-pilot/first-repeat.json.gz) ·
+[independent gopls observations](../research/shared-index/evidence/ptah-pilot/independent.json.gz) ·
 [oracle answers](../research/shared-index/evidence/ptah-pilot/oracle.json.gz) ·
 [controls on the same binary](../research/shared-index/evidence/ptah-pilot/controls.json.gz)
 
