@@ -205,29 +205,53 @@ func sameUnitDefinition(fragment, owned string) bool {
 func (m *Manager) checkTask(data []byte, state installation) error {
 	var task struct {
 		Description string `xml:"RegistrationInfo>Description"`
-		User        string `xml:"Principals>Principal>UserId"`
-		Logon       string `xml:"Principals>Principal>LogonType"`
-		Level       string `xml:"Principals>Principal>RunLevel"`
-		Command     string `xml:"Actions>Exec>Command"`
-		Arguments   string `xml:"Actions>Exec>Arguments"`
+		Principals  []struct {
+			Entries []struct {
+				XMLName xml.Name
+				ID      string `xml:"id,attr"`
+				User    string `xml:"UserId"`
+				Logon   string `xml:"LogonType"`
+				Level   string `xml:"RunLevel"`
+			} `xml:",any"`
+		} `xml:"Principals"`
+		Actions []struct {
+			Context string `xml:"Context,attr"`
+			Entries []struct {
+				XMLName   xml.Name
+				Command   string `xml:"Command"`
+				Arguments string `xml:"Arguments"`
+			} `xml:",any"`
+		} `xml:"Actions"`
 	}
 	// The command runner normalizes the XML encoding before decoding.
 	if err := xml.Unmarshal(data, &task); err != nil {
 		return err
 	}
+	// Task Scheduler supports multiple sequential actions. An owned action
+	// among additional actions or principals does not establish task ownership.
+	if len(task.Principals) != 1 || len(task.Principals[0].Entries) != 1 || task.Principals[0].Entries[0].XMLName.Local != "Principal" {
+		return errors.New("scheduled task differs from the owned installation: Principals")
+	}
+	if len(task.Actions) != 1 || len(task.Actions[0].Entries) != 1 || task.Actions[0].Entries[0].XMLName.Local != "Exec" {
+		return errors.New("scheduled task differs from the owned installation: Actions")
+	}
+	principal, action := task.Principals[0].Entries[0], task.Actions[0].Entries[0]
+	if principal.ID == "" || task.Actions[0].Context != principal.ID {
+		return errors.New("scheduled task differs from the owned installation: Context")
+	}
 	wantArgs := strings.Join([]string{windowsQuote("daemon"), windowsQuote("run"), windowsQuote("--install-dir"), windowsQuote(m.options.InstallDir)}, " ")
 	// Task Scheduler omits its default least-privilege run level on export.
 	// The generated definition still specifies it explicitly.
-	if task.Level == "" {
-		task.Level = "LeastPrivilege"
+	if principal.Level == "" {
+		principal.Level = "LeastPrivilege"
 	}
 	for _, field := range []struct{ name, got, want string }{
 		{"Description", task.Description, "goplsd owned installation " + m.label()},
-		{"Command", task.Command, m.binary(state.Active, "goplsd")},
-		{"Arguments", task.Arguments, wantArgs},
-		{"UserId", task.User, state.Owner},
-		{"LogonType", task.Logon, "InteractiveToken"},
-		{"RunLevel", task.Level, "LeastPrivilege"},
+		{"Command", action.Command, m.binary(state.Active, "goplsd")},
+		{"Arguments", action.Arguments, wantArgs},
+		{"UserId", principal.User, state.Owner},
+		{"LogonType", principal.Logon, "InteractiveToken"},
+		{"RunLevel", principal.Level, "LeastPrivilege"},
 	} {
 		if field.got != field.want {
 			return fmt.Errorf("scheduled task differs from the owned installation: %s", field.name)

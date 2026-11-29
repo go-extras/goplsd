@@ -101,16 +101,38 @@ func TestInitializationPreservesCapabilitiesAndRejectsForeignRoots(t *testing.T)
 	c.Assert(s.prepareInitialize(&message), qt.IsNotNil)
 }
 func TestEditorDirectoryFiltersOmitDefaultAndPreserveExplicitEmpty(t *testing.T) {
-	c := qt.New(t)
-	s := fixture(t)
-	s.spec.Filters = nil
-	settings, err := s.settings(nil)
-	c.Assert(err, qt.IsNil)
-	_, found := settings["directoryFilters"]
-	c.Assert(found, qt.IsFalse)
-	settings, err = s.settings(map[string]any{"directoryFilters": []string{}})
-	c.Assert(err, qt.IsNil)
-	c.Assert(settings["directoryFilters"], qt.DeepEquals, []string{})
+	for _, test := range []struct {
+		name    string
+		filters []string
+		input   map[string]any
+		want    string
+	}{
+		{name: "unspecified preserves native defaults"},
+		{name: "explicit empty editor filters", input: map[string]any{"directoryFilters": []string{}}, want: "[]"},
+		{name: "explicit empty profile filters", filters: []string{}, want: "[]"},
+		{name: "profile exclusions remain last", filters: []string{"-nested"}, input: map[string]any{"directoryFilters": []string{"+nested", "-generated", "-nested"}}, want: `["-nested","+nested","-generated","-nested"]`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			s := fixture(t)
+			s.spec.Filters = test.filters
+			initialize := envelope{Params: encoded(t, map[string]any{"rootUri": watch.PathURI(s.spec.Root), "initializationOptions": test.input})}
+			c.Assert(s.prepareInitialize(&initialize), qt.IsNil)
+			var params struct {
+				Options map[string]json.RawMessage `json:"initializationOptions"`
+			}
+			c.Assert(json.Unmarshal(initialize.Params, &params), qt.IsNil)
+			c.Assert(string(params.Options["directoryFilters"]), qt.Equals, test.want)
+			// The native configuration callback is independently serialized and
+			// must also omit the default or carry a JSON array, never null.
+			configuration := envelope{Result: encoded(t, []any{test.input})}
+			c.Assert(s.prepareConfiguration(&configuration), qt.IsNil)
+			var results []map[string]json.RawMessage
+			c.Assert(json.Unmarshal(configuration.Result, &results), qt.IsNil)
+			c.Assert(results, qt.HasLen, 1)
+			c.Assert(string(results[0]["directoryFilters"]), qt.Equals, test.want)
+		})
+	}
 }
 
 func TestDeliveryPinInvalidatedByOverlayChange(t *testing.T) {
