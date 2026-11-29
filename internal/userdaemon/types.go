@@ -1,6 +1,7 @@
 package userdaemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 const (
@@ -228,6 +230,11 @@ func decodeTaskOutput(data []byte) []byte {
 	littleEndian := data[0] == 0xff && data[1] == 0xfe || data[0] == '<' && data[1] == 0
 	bigEndian := data[0] == 0xfe && data[1] == 0xff
 	if !littleEndian && !bigEndian {
+		// Some versions export already-transcoded UTF-8 with the original
+		// declaration. XML validation applies to the bytes actually received.
+		if utf8.Valid(data) && bytes.HasPrefix(bytes.TrimSpace(data), []byte("<?xml")) {
+			return normalizeTaskEncoding(string(data))
+		}
 		return data
 	}
 	if data[0] == 0xff || data[0] == 0xfe {
@@ -244,7 +251,10 @@ func decodeTaskOutput(data []byte) []byte {
 			units[i] = uint16(data[2*i])<<8 | uint16(data[2*i+1])
 		}
 	}
-	text := string(utf16.Decode(units))
+	return normalizeTaskEncoding(string(utf16.Decode(units)))
+}
+
+func normalizeTaskEncoding(text string) []byte {
 	text = strings.Replace(text, `encoding="UTF-16"`, `encoding="UTF-8"`, 1)
 	text = strings.Replace(text, `encoding="utf-16"`, `encoding="UTF-8"`, 1)
 	return []byte(text)

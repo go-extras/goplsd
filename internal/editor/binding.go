@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -230,6 +231,9 @@ func (b *Binding) CallTool(parent context.Context, params *mcp.CallToolParams, m
 	s.mu.Unlock()
 	policy := s.policy(inventory, b.clientID)
 	arguments, err := editguard.PrepareEditorArguments(policy, params.Name, params.Arguments, func(path string) string {
+		if runtime.GOOS == "windows" {
+			return path
+		}
 		if doc, ok := documents[watch.PathURI(path)]; ok {
 			if nativePath, err := watch.URIPath(doc.URI); err == nil {
 				return nativePath

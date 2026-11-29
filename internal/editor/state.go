@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -67,6 +68,13 @@ func (s *session) prepareInitialize(message *envelope) error {
 		return s.failure(contract.CodeConflict, errors.New("editor root must match selected context"))
 	}
 	s.editorRoot = root
+	if runtime.GOOS == "windows" && len(params["rootPath"]) > 0 && string(params["rootPath"]) != "null" {
+		canonical, err := json.Marshal(s.spec.Root)
+		if err != nil {
+			return err
+		}
+		params["rootPath"] = canonical
+	}
 	var client struct {
 		Name string `json:"name"`
 	}
@@ -434,7 +442,7 @@ func (s *session) refresh(ctx context.Context) error {
 // validated ancestor alias refers to the same workspace.
 func (s *session) diskEvents(before, after watch.Snapshot) []watch.Event {
 	events := watch.Diff(before, after)
-	if s.editorRoot == s.spec.Root {
+	if runtime.GOOS == "windows" || s.editorRoot == s.spec.Root {
 		return events
 	}
 	for _, event := range events {

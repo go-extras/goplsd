@@ -79,7 +79,8 @@ type session struct {
 	documents      map[string]editguard.Document
 	inventory      watch.Snapshot
 	watchOptions   watch.Options
-	editorRoot     string // validated original spelling used by this LSP client
+	clientURIs     map[string]string // Windows native URI to client spelling, guarded by mu
+	editorRoot     string            // validated original spelling used by this LSP client
 	bindings       map[*Binding]struct{}
 	pendingCalls   int
 	callBytes      int64
@@ -219,6 +220,10 @@ func (s *session) start(ctx context.Context) error {
 		return errors.Join(err, upstream.Close())
 	}
 	raw, err = json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	raw, err = s.upstreamFrame(raw)
 	if err != nil {
 		return err
 	}
@@ -563,6 +568,11 @@ func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
 			return err
 		}
 	}
+	var routingErr error
+	q.raw, routingErr = s.upstreamFrame(q.raw)
+	if routingErr != nil {
+		return routingErr
+	}
 	if len(message.ID) > 0 {
 		request := requestState{method: message.Method, editKind: resultEditKind(message)}
 		if request.editKind != "" {
@@ -739,6 +749,10 @@ func (s *session) readUp() error {
 					continue
 				}
 			}
+		}
+		raw, err = s.downstreamFrame(raw)
+		if err != nil {
+			return err
 		}
 		if err := s.writeDown(s.ctx, raw); err != nil {
 			return err
