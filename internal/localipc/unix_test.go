@@ -16,10 +16,21 @@ import (
 
 func privateDirectory(t *testing.T) string {
 	t.Helper()
-	parent, err := filepath.EvalSymlinks(t.TempDir())
+	// testing.TempDir includes the test name, which can exceed the pathname
+	// socket limit under macOS's already long canonical temporary directory.
+	temporary, err := filepath.EvalSymlinks(os.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	parent, err := os.MkdirTemp(temporary, "gi-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(parent); err != nil {
+			t.Error(err)
+		}
+	})
 	dir := filepath.Join(parent, "private")
 	if err := Prepare(dir); err != nil {
 		t.Fatal(err)
@@ -172,6 +183,9 @@ func TestSocketOwnerAndIdentitySafeCleanup(t *testing.T) {
 	}
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatalf("repeated listener close: %v", err)
 	}
 	// #nosec G304 -- Reads only this test's owned replacement marker.
 	if data, err := os.ReadFile(path); err != nil || string(data) != "replacement" {

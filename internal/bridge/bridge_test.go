@@ -25,7 +25,10 @@ type testRouter struct {
 	selections  []Selection
 	clients     []string
 	released    atomic.Int32
+	releases    chan string
 	started     chan string
+	calls       atomic.Int32
+	onCall      func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error)
 	inactive    bool
 	attachError error
 }
@@ -41,16 +44,22 @@ func (r *testRouter) Attach(_ context.Context, selection Selection, clientID str
 	if r.inactive {
 		return nil, nil
 	}
-	return &testBinding{router: r, id: clientID}, nil
+	contextID := selection.ContextID
+	if contextID == "" {
+		contextID = "context-a"
+	}
+	return &testBinding{router: r, id: clientID, contextID: contextID, done: make(chan struct{})}, nil
 }
 func (*testRouter) Choices(context.Context) ([]Choice, error) {
 	return []Choice{{ContextID: "context-a", Root: "/a"}, {ContextID: "context-b", Root: "/b"}}, nil
 }
 
 type testBinding struct {
-	router *testRouter
-	id     string
-	closed atomic.Bool
+	router    *testRouter
+	id        string
+	contextID string
+	done      chan struct{}
+	closed    atomic.Bool
 }
 
 func (b *testBinding) PinDelivery(ctx context.Context, _ manager.Metadata) (context.Context, func(), error) {
@@ -61,16 +70,25 @@ func (b *testBinding) InitializeResult(context.Context) (*mcp.InitializeResult, 
 	return &mcp.InitializeResult{ProtocolVersion: "2025-11-25", Instructions: "Exact native instruction text.\n", Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}, ServerInfo: &mcp.Implementation{Name: "gopls", Version: "v0.24.0"}}, b.metadata(), nil
 }
 func (b *testBinding) metadata() manager.Metadata {
-	return manager.Metadata{Identity: contract.Identity{ContextID: "context-a", Generation: 3, BackendEpoch: 7}, Sequence: 4, Revision: "disk", Fresh: true}
+	return manager.Metadata{Identity: contract.Identity{ContextID: b.contextID, Generation: 3, BackendEpoch: 7}, Sequence: 4, Revision: "disk", Fresh: true, OriginClient: b.id}
 }
 func (b *testBinding) ListTools(context.Context, *mcp.ListToolsParams, uint64) (*mcp.ListToolsResult, manager.Metadata, error) {
 	return &mcp.ListToolsResult{Tools: []*mcp.Tool{{Name: "go_native", Description: "native description", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}}}}, Meta: mcp.Meta{"native": "retained"}}, b.metadata(), nil
 }
 func (b *testBinding) CallTool(ctx context.Context, params *mcp.CallToolParams, _ uint64) (*mcp.CallToolResult, manager.Metadata, error) {
+	b.router.calls.Add(1)
+	if b.router.onCall != nil {
+		result, err := b.router.onCall(ctx, b, params)
+		return result, b.metadata(), err
+	}
 	if params.Name == "go_wait" {
 		b.router.started <- b.id
-		<-ctx.Done()
-		return nil, b.metadata(), ctx.Err()
+		select {
+		case <-ctx.Done():
+			return nil, b.metadata(), ctx.Err()
+		case <-b.done:
+			return nil, b.metadata(), contract.NewError(contract.CodeStaleGeneration, b.metadata().Identity, nil)
+		}
 	}
 	if params.Name == "unknown" {
 		return nil, b.metadata(), &jsonrpc.Error{Code: -32602, Message: "native unknown tool", Data: json.RawMessage(`{"original":true}`)}
@@ -82,22 +100,31 @@ func (b *testBinding) CallTool(ctx context.Context, params *mcp.CallToolParams, 
 }
 func (b *testBinding) Release() error {
 	if b.closed.CompareAndSwap(false, true) {
+		close(b.done)
 		b.router.released.Add(1)
+		if b.router.releases != nil {
+			b.router.releases <- b.contextID
+		}
 	}
 	return nil
 }
 
 func connectTest(t *testing.T, router *testRouter, selection Selection, options *mcp.ClientOptions) (*mcp.ClientSession, func()) {
 	t.Helper()
+	if options == nil {
+		options = &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, options)
+	return connectClientTest(t, router, selection, client)
+}
+
+func connectClientTest(t *testing.T, router *testRouter, selection Selection, client *mcp.Client) (*mcp.ClientSession, func()) {
+	t.Helper()
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	left, right := net.Pipe()
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, NewTransport(left, nil), router, selection, nil) }()
-	if options == nil {
-		options = &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}
-	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, options)
 	session, err := client.Connect(ctx, NewTransport(right, nil), &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	c.Assert(err, qt.IsNil)
 	var once sync.Once

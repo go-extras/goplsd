@@ -125,8 +125,10 @@ func canonical(path string) (string, error) {
 	}
 }
 
-// target checks lexical and physical boundaries. Missing destinations resolve
-// through the nearest existing ancestor so a symlinked parent cannot escape.
+// target checks logical ancestry and physical boundaries. The selected root may
+// appear through an ancestor alias (such as /var on macOS), but the resolved
+// target must remain inside that root. Missing destinations resolve through the
+// nearest existing ancestor so a symlinked parent cannot escape.
 func (v *validator) target(path string, edit bool) (string, error) {
 	resolved, err := canonical(path)
 	if err != nil {
@@ -142,7 +144,7 @@ func (v *validator) target(path string, edit bool) (string, error) {
 		if err != nil {
 			return "", v.failure(contract.CodeUnavailableRoot, err)
 		}
-		if (watch.Within(root, path) || watch.Within(physical, path)) && watch.Within(physical, resolved) {
+		if (watch.Within(root, path) || withinPhysical(physical, path)) && watch.Within(physical, resolved) {
 			allowed = true
 		}
 	}
@@ -154,7 +156,9 @@ func (v *validator) target(path string, edit bool) (string, error) {
 		if err != nil {
 			return "", v.failure(contract.CodeUnavailableRoot, err)
 		}
-		if watch.Within(excluded, path) || withinPhysical(physical, resolved) {
+		// Check the original ancestry too: an excluded checkout can contain a
+		// symlink back into the selected root, including through an outer alias.
+		if watch.Within(excluded, path) || withinPhysical(physical, path) || withinPhysical(physical, resolved) {
 			return "", v.failure(contract.CodePermissionDenied, nil)
 		}
 	}

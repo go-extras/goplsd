@@ -5,6 +5,7 @@ package localipc
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -170,14 +171,30 @@ func checkPeer(conn net.Conn) error {
 	err = raw.Control(func(handle uintptr) {
 		// SIO_AF_UNIX_GETPEERPID from afunix.h, _WSAIOR(IOC_VENDOR, 256).
 		const getPeerPID = windows.IOC_OUT | windows.IOC_VENDOR | 256
-		// #nosec G103 -- The synchronous ioctl writes one DWORD into the live uint32 buffer; its byte count is checked before use and no pointer is retained.
+		// #nosec G103 -- The synchronous ioctl receives the exact size of the live DWORD buffer; no pointer is retained and the PID is validated before its owner is queried.
 		ioctlError = windows.WSAIoctl(windows.Handle(handle), getPeerPID, nil, 0, (*byte)(unsafe.Pointer(&pid)), uint32(unsafe.Sizeof(pid)), &returned, nil, 0)
 	})
-	if err != nil || ioctlError != nil || returned != uint32(unsafe.Sizeof(pid)) || pid == 0 {
-		return pathError(errors.Join(err, ioctlError))
+	if err != nil {
+		return pathError(fmt.Errorf("control AF_UNIX peer socket: %w", err))
+	}
+	if err := checkPeerProcess(pid, returned, ioctlError); err != nil {
+		return pathError(err)
+	}
+	return nil
+}
+
+func checkPeerProcess(pid, returned uint32, ioctlError error) error {
+	if ioctlError != nil {
+		return fmt.Errorf("get AF_UNIX peer process: %w", ioctlError)
+	}
+	// Windows AF_UNIX can fill the DWORD PID while leaving lpBytesReturned at
+	// zero. Only synchronous success and a nonzero PID are eligible for the
+	// mandatory token-owner check; other output lengths remain invalid.
+	if pid == 0 || returned != 0 && returned != uint32(unsafe.Sizeof(pid)) {
+		return fmt.Errorf("invalid AF_UNIX peer result (PID present: %t, output bytes: %d): %w", pid != 0, returned, os.ErrPermission)
 	}
 	if err := checkProcessOwner(pid); err != nil {
-		return pathError(err)
+		return fmt.Errorf("verify AF_UNIX peer process owner: %w", err)
 	}
 	return nil
 }

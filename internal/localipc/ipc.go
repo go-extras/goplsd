@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/go-extras/goplsd/internal/contract"
 )
@@ -32,8 +33,10 @@ func endpointPath(dir, name string) (string, error) {
 // by this listener. Callers hold the directory's singleton LockFile first.
 type Listener struct {
 	net.Listener
-	path string
-	file os.FileInfo
+	path      string
+	file      os.FileInfo
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // Accept refuses peers outside the owner boundary without terminating the
@@ -55,12 +58,14 @@ func (l *Listener) Accept() (net.Conn, error) {
 }
 
 func (l *Listener) Close() error {
-	err := l.Listener.Close()
-	current, statErr := os.Lstat(l.path)
-	if statErr == nil && os.SameFile(l.file, current) {
-		err = errors.Join(err, os.Remove(l.path))
-	}
-	return err
+	l.closeOnce.Do(func() {
+		l.closeErr = l.Listener.Close()
+		current, statErr := os.Lstat(l.path)
+		if statErr == nil && os.SameFile(l.file, current) {
+			l.closeErr = errors.Join(l.closeErr, os.Remove(l.path))
+		}
+	})
+	return l.closeErr
 }
 
 // Dial verifies owner-only path access before connecting and checks peer UID on

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+	"golang.org/x/sys/windows"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/ownerfs"
@@ -52,6 +53,9 @@ func TestWindowsIPCPrivateRoundTripAndPersistentLock(t *testing.T) {
 	path := filepath.Join(directory, "c.sock")
 	c.Assert(ownerfs.Check(path, ownerfs.Socket), qt.IsNil)
 	client, err := Dial(t.Context(), path)
+	if errors.As(err, &failure) {
+		t.Logf("private IPC rejection cause: %v", failure.Unwrap())
+	}
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() { c.Check(client.Close(), qt.IsNil) })
 	c.Assert(client.SetDeadline(time.Now().Add(5*time.Second)), qt.IsNil)
@@ -65,6 +69,36 @@ func TestWindowsIPCPrivateRoundTripAndPersistentLock(t *testing.T) {
 	_, err = io.ReadFull(server, data)
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(data), qt.Equals, "ping")
+}
+
+func TestWindowsPeerProcessResultValidation(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name       string
+		pid        uint32
+		returned   uint32
+		ioctlError error
+		wantError  error
+	}{
+		{name: "zero byte count with verified owner", pid: windows.GetCurrentProcessId()},
+		{name: "DWORD byte count with verified owner", pid: windows.GetCurrentProcessId(), returned: 4},
+		{name: "empty result", wantError: os.ErrPermission},
+		{name: "zero PID with DWORD byte count", returned: 4, wantError: os.ErrPermission},
+		{name: "short output", pid: windows.GetCurrentProcessId(), returned: 2, wantError: os.ErrPermission},
+		{name: "oversized output", pid: windows.GetCurrentProcessId(), returned: 8, wantError: os.ErrPermission},
+		{name: "ioctl failure with filled PID", pid: windows.GetCurrentProcessId(), ioctlError: windows.WSAENOTSOCK, wantError: windows.WSAENOTSOCK},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			err := checkPeerProcess(test.pid, test.returned, test.ioctlError)
+			c.Assert(err, qt.ErrorIs, test.wantError)
+		})
+	}
+	// A populated PID and the zero-byte compatibility case must not bypass
+	// the actual process-token lookup. This reserved PID cannot be opened.
+	c := qt.New(t)
+	c.Assert(checkPeerProcess(^uint32(0), 0, nil), qt.IsNotNil)
 }
 
 func TestWindowsIPCStaleRecoveryAndReplacementPreservation(t *testing.T) {

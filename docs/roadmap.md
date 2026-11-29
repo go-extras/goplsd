@@ -1,6 +1,6 @@
 # Delivery roadmap
 
-The live [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1) tracks all 34 stories. Individual issues are the source of truth for acceptance criteria, current progress, and implementation evidence. M0 now has the CLI/tooling foundation, the [executed S02 experiment](feasibility.md), and [S33's tested contracts](contracts.md). The [development guide](development.md) records the exact implemented scope; the production service remains M1 work. Story identifiers remain stable even though GitHub issue numbers are different.
+The live [umbrella issue #1](https://github.com/go-extras/goplsd/issues/1) tracks all 34 stories. Individual issues are the source of truth for acceptance criteria, current progress, and implementation evidence. M0 has the CLI/tooling foundation, the [executed S02 experiment](feasibility.md), and [S33's tested contracts](contracts.md). The [development guide](development.md) records the implemented scope; M1's runtime and qualification gates are described below. Story identifiers remain stable even though GitHub issue numbers are different.
 
 M1 builds on [S03's qualified backend adapter](compatibility.md) with the
 [headless runtime](runtime.md). The [acceptance map](m1-acceptance.md) records all

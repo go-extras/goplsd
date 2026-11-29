@@ -182,3 +182,62 @@ func TestSymlinksURITraversalAliasesAndMalformedEditsFailClosed(t *testing.T) {
 	assertCode(t, ValidateArguments(policy, "go_rename_symbol", args), contract.CodePermissionDenied)
 	assertCode(t, ValidateArguments(policy, "go_vulncheck", map[string]any{}), contract.CodePermissionDenied)
 }
+
+func TestAncestorAliasPreservesRootAndCheckoutBoundaries(t *testing.T) {
+	c := qt.New(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	physical := filepath.Join(base, "physical")
+	alias := filepath.Join(base, "alias")
+	root := filepath.Join(physical, "checkout")
+	outside := filepath.Join(physical, "sibling")
+	nested := filepath.Join(root, "worktrees", "child")
+	ignored := filepath.Join(root, ".worktrees", "child")
+	for _, directory := range []string{root, outside, nested, ignored} {
+		c.Assert(os.MkdirAll(directory, 0o700), qt.IsNil)
+		write(t, filepath.Join(directory, "a.go"), "package before\n")
+	}
+	c.Assert(os.Symlink(physical, alias), qt.IsNil)
+	policy := policyFor(t, root)
+	policy.ExcludedRoots = []string{nested, ignored}
+	// Model macOS's /var -> /private/var alias above the selected checkout.
+	aliasedRoot := filepath.Join(alias, "checkout")
+	for _, path := range []string{filepath.Join(root, "a.go"), filepath.Join(aliasedRoot, "a.go")} {
+		for _, tool := range []string{"go_file_context", "go_rename_symbol"} {
+			c.Check(ValidateArguments(policy, tool, map[string]any{"file": path}), qt.IsNil, qt.Commentf("tool=%s path=%s", tool, path))
+		}
+	}
+	proposal, err := ValidateNative(t.Context(), policy, "go_rename_symbol", native(diff(filepath.Join(aliasedRoot, "a.go"))))
+	c.Assert(err, qt.IsNil)
+	c.Assert(proposal.Preconditions, qt.HasLen, 1)
+	c.Assert(proposal.Preconditions[0].URI, qt.Equals, watch.PathURI(filepath.Join(root, "a.go")))
+
+	// Add links after the snapshot to avoid making the inventory follow cycles.
+	c.Assert(os.Symlink(outside, filepath.Join(root, "escape")), qt.IsNil)
+	c.Assert(os.Symlink(root, filepath.Join(nested, "back")), qt.IsNil)
+	c.Assert(os.Symlink(filepath.Join(root, "a.go"), filepath.Join(outside, "inward.go")), qt.IsNil)
+	for _, path := range []string{
+		filepath.Join(nested, "a.go"),
+		filepath.Join(aliasedRoot, "worktrees", "child", "a.go"),
+		filepath.Join(aliasedRoot, ".worktrees", "child", "a.go"),
+		filepath.Join(aliasedRoot, "escape", "a.go"),
+		filepath.Join(aliasedRoot, "worktrees", "child", "back", "a.go"),
+		filepath.Join(alias, "sibling", "inward.go"),
+	} {
+		for _, tool := range []string{"go_file_context", "go_rename_symbol"} {
+			assertCode(t, ValidateArguments(policy, tool, map[string]any{"file": path}), contract.CodePermissionDenied)
+		}
+	}
+	for _, test := range []struct {
+		path    string
+		allowed bool
+	}{{filepath.Join(aliasedRoot, "new.go"), true}, {filepath.Join(aliasedRoot, "escape", "new.go"), false}} {
+		operation := fmt.Sprintf(`{"documentChanges":[{"kind":"create","uri":%q}]}`, watch.PathURI(test.path))
+		_, err := ValidateWorkspaceEdit(t.Context(), policy, json.RawMessage(operation), nil)
+		if test.allowed {
+			c.Assert(err, qt.IsNil)
+		} else {
+			assertCode(t, err, contract.CodePermissionDenied)
+		}
+	}
+}

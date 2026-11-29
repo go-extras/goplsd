@@ -208,9 +208,29 @@ func nativeWorktreeCase(t *testing.T, backendPath string, nested, ignored bool) 
 	three, closeThree := nativeClient(t, ctx, runtimeDir, child)
 	c.Assert(nativeText(t, ctx, three, "go_search", map[string]any{"query": "Worktree"}), qt.Contains, "WorktreeDeltaSentinel")
 	closeThree()
-	for _, status := range s.manager.Status().Contexts {
-		c.Assert(status.Active, qt.Equals, 0)
-		c.Assert(status.Clients, qt.Equals, 0)
+	waitReleasedClients(t, ctx, s)
+}
+
+func waitReleasedClients(t *testing.T, parent context.Context, s *Service) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		status := s.manager.Status()
+		idle := status.Active == 0 && status.Pending == 0 && status.Deliveries == 0
+		for _, entry := range status.Contexts {
+			idle = idle && entry.Active == 0 && entry.Clients == 0
+		}
+		if idle {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("server did not release disconnected clients: %+v", status)
+		case <-ticker.C:
+		}
 	}
 }
 
