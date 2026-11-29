@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/safefs"
@@ -96,12 +97,7 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	}
 	for index, scope := range s.scopes {
 		forced := index >= len(options.Roots)
-		if forced {
-			if _, err := scope.base.root.Lstat(scope.name); errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-		}
-		if err := s.walk(scope.base.root, scope.name, scope.logical, scope.physical, nil, forced, 0); err != nil {
+		if err := s.walkPath(scope.base.root, scope.name, scope.logical, scope.physical, nil, forced, 0, forced); err != nil {
 			return Snapshot{}, err
 		}
 	}
@@ -125,7 +121,7 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	hash := sha256.New()
 	for _, path := range paths {
 		entry := s.result.Entries[path]
-		if _, err := fmt.Fprintf(hash, "%d:%s:%x:%d:%d:%d\n", len(path), path, entry.Digest, entry.Size, entry.Mode, entry.Modified.UnixNano()); err != nil {
+		if _, err := fmt.Fprintf(hash, "%d:%s:%x:%d:%d:%d:%s\n", len(path), path, entry.Digest, entry.Size, entry.Mode, entry.Modified.UnixNano(), entry.DirectoryIdentity); err != nil {
 			return Snapshot{}, failure(contract.CodeBackendFailure, err)
 		}
 	}
@@ -141,7 +137,11 @@ func (s *scanner) add(path string, fingerprint Fingerprint) error {
 	return nil
 }
 
-func (s *scanner) walk(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int) (resultErr error) {
+func (s *scanner) walk(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int) error {
+	return s.walkPath(parent, name, logical, physical, ancestors, forced, links, false)
+}
+
+func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int, missingRoot bool) (resultErr error) {
 	if err := s.ctx.Err(); err != nil {
 		return failure(contextCode(err), err)
 	}
@@ -162,8 +162,14 @@ func (s *scanner) walk(parent *os.Root, name, logical, physical string, ancestor
 	if wasForced, visited := s.traversed[logical]; visited && (!forced || wasForced) {
 		return nil
 	}
+	if strings.ContainsRune(name, os.PathSeparator) {
+		return s.walkIntermediate(parent, name, logical, physical, ancestors, forced, links, missingRoot)
+	}
 	info, err := parent.Lstat(name)
 	if err != nil {
+		if missingRoot && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return failure(contract.CodeUnavailableRoot, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
@@ -209,7 +215,11 @@ func (s *scanner) walk(parent *os.Root, name, logical, physical string, ancestor
 			}
 		}
 		if include {
-			if err := s.add(logical, Fingerprint{Mode: opened.Mode()}); err != nil {
+			identity, err := directoryIdentity(directory, opened)
+			if err != nil {
+				return failure(contract.CodeUnavailableRoot, err)
+			}
+			if err := s.add(logical, Fingerprint{Mode: opened.Mode(), DirectoryIdentity: identity}); err != nil {
 				return err
 			}
 		}
@@ -263,6 +273,67 @@ func (s *scanner) walk(parent *os.Root, name, logical, physical string, ancestor
 	}
 	s.result.Bytes += after.Size()
 	return nil
+}
+
+// walkIntermediate never lets Root.Lstat or Root.OpenRoot silently resolve a
+// multi-component name. Every intermediate link is checked against the same
+// pinned scopes and mandatory checkout exclusions as a final link.
+func (s *scanner) walkIntermediate(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int, missingRoot bool) (resultErr error) {
+	first, rest, _ := strings.Cut(name, string(os.PathSeparator))
+	prefix := physical
+	for range strings.SplitSeq(rest, string(os.PathSeparator)) {
+		prefix = filepath.Dir(prefix)
+	}
+	if excludedRoot(s.options, prefix) {
+		return failure(contract.CodePermissionDenied, nil)
+	}
+	info, err := parent.Lstat(first)
+	if err != nil {
+		if missingRoot && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return failure(contract.CodeUnavailableRoot, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if links >= 40 {
+			return failure(contract.CodeInvalidConfiguration, nil)
+		}
+		target, err := parent.Readlink(first)
+		if err != nil {
+			return failure(contract.CodeUnavailableRoot, err)
+		}
+		resolved := target
+		if !filepath.IsAbs(resolved) {
+			resolved = filepath.Join(filepath.Dir(prefix), resolved)
+		}
+		owner, relative, canonical, ok := s.authority(filepath.Join(resolved, rest))
+		if !ok || excludedRoot(s.options, canonical) {
+			return failure(contract.CodePermissionDenied, nil)
+		}
+		if err := s.walkPath(owner, relative, logical, canonical, ancestors, forced, links+1, missingRoot); err != nil {
+			return err
+		}
+		after, err := parent.Readlink(first)
+		if err != nil || after != target {
+			return failure(contract.CodeNotReady, err)
+		}
+		return unchangedEntry(parent, first, info)
+	}
+	if !info.IsDir() {
+		return failure(contract.CodePermissionDenied, nil)
+	}
+	directory, opened, err := safefs.OpenDirectory(parent, first)
+	if err != nil {
+		return failure(contract.CodeUnavailableRoot, err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, directory.Close()) }()
+	if !os.SameFile(info, opened) {
+		return failure(contract.CodeNotReady, nil)
+	}
+	if err := s.walkPath(directory, rest, logical, physical, ancestors, forced, links, missingRoot); err != nil {
+		return err
+	}
+	return unchangedEntry(parent, first, opened)
 }
 
 // authority resolves a link only through an already opened explicit source or

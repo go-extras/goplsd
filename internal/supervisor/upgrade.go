@@ -24,12 +24,13 @@ type Candidate struct {
 	manifest   string
 	adopted    bool
 	closed     bool
+	removed    bool
 }
 
 func (c *Candidate) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.adopted || c.closed {
+	if c.adopted {
 		return nil
 	}
 	return c.removeLocked()
@@ -42,19 +43,51 @@ func (c *Candidate) remove() error {
 }
 
 func (c *Candidate) removeLocked() error {
-	if c.closed {
+	if c.removed {
 		return nil
 	}
-	if err := os.RemoveAll(c.dir); err != nil {
-		return err
-	}
+	// Discard is irrevocable even when filesystem cleanup needs a later retry.
+	// Releasing preparation cannot make this incomplete snapshot applicable.
 	c.closed = true
 	c.pool.mu.Lock()
-	delete(c.pool.candidates, c)
 	if c.pool.prepared == c {
 		c.pool.prepared = nil
 	}
 	c.pool.mu.Unlock()
+	if err := c.pool.removeCandidateDir(c.dir); err != nil {
+		return err
+	}
+	c.removed = true
+	c.pool.mu.Lock()
+	delete(c.pool.candidates, c)
+	c.pool.mu.Unlock()
+	return nil
+}
+
+// Retry discarded copies before allocating another one. A persistent cleanup
+// failure therefore retains a bounded backlog rather than filling the runtime
+// directory with successive full executable snapshots.
+func (p *Pool) retryCandidateCleanup(ctx context.Context) error {
+	p.mu.Lock()
+	candidates := make([]*Candidate, 0, len(p.candidates))
+	for candidate := range p.candidates {
+		candidates = append(candidates, candidate)
+	}
+	p.mu.Unlock()
+	for _, candidate := range candidates {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		candidate.mu.Lock()
+		var err error
+		if candidate.closed {
+			err = candidate.removeLocked()
+		}
+		candidate.mu.Unlock()
+		if err != nil {
+			return failure(contract.CodeResourceExhausted, contract.Identity{}, err)
+		}
+	}
 	return nil
 }
 
@@ -80,6 +113,9 @@ func (p *Pool) PrepareUpgrade(ctx context.Context, executablePath, manifestPath 
 		p.mu.Unlock()
 		p.wg.Done()
 	}()
+	if err := p.retryCandidateCleanup(ctx); err != nil {
+		return nil, err
+	}
 	selected, err := backend.InspectManagedExecutable(ctx, executablePath, manifestPath, []string{"GOTELEMETRY=off"})
 	if err != nil {
 		return nil, err
@@ -88,9 +124,16 @@ func (p *Pool) PrepareUpgrade(ctx context.Context, executablePath, manifestPath 
 	if err != nil {
 		return nil, err
 	}
+	candidate := &Candidate{pool: p, dir: dir}
+	p.mu.Lock()
+	if p.candidates == nil {
+		p.candidates = make(map[*Candidate]struct{})
+	}
+	p.candidates[candidate] = struct{}{}
+	p.mu.Unlock()
 	defer func() {
 		if resultErr != nil {
-			resultErr = errors.Join(resultErr, os.RemoveAll(dir))
+			resultErr = errors.Join(resultErr, candidate.remove())
 		}
 	}()
 	binary := filepath.Join(dir, filepath.Base(selected.Path()))
@@ -108,16 +151,12 @@ func (p *Pool) PrepareUpgrade(ctx context.Context, executablePath, manifestPath 
 	if qualified.SHA256() != selected.SHA256() {
 		return nil, failure(contract.CodeUnsupportedBackend, contract.Identity{}, errors.New("upgrade source changed during preparation"))
 	}
-	candidate := &Candidate{pool: p, dir: dir, executable: qualified, manifest: manifest}
+	candidate.executable, candidate.manifest = qualified, manifest
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return nil, failure(contract.CodeNotReady, contract.Identity{}, nil)
 	}
-	if p.candidates == nil {
-		p.candidates = make(map[*Candidate]struct{})
-	}
-	p.candidates[candidate] = struct{}{}
 	p.prepared = candidate
 	return candidate, nil
 }

@@ -34,7 +34,7 @@ func lifecyclePool(t *testing.T, maximum int) *Pool {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &Pool{options: Options{RuntimeDir: dir, MaxBackends: maximum}, lock: lock, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), closedDone: make(chan struct{}), nextEpoch: 1}
+	p := &Pool{options: Options{RuntimeDir: dir, MaxBackends: maximum}, lock: lock, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), closedDone: make(chan struct{}), nextEpoch: 1, removeCandidateDir: os.RemoveAll}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -225,6 +225,9 @@ func TestKeeperTerminationClearsBackendReadiness(t *testing.T) {
 	if state := p.Status()[0].State; state == "ready" {
 		t.Fatal("dead keeper remained ready")
 	}
+	if count := p.Status()[0].Sessions; count != 0 {
+		t.Fatal("terminated keeper remained owned after Done", count)
+	}
 }
 
 func TestQualificationDiagnosticUnwrapKeepsJoinedCauses(t *testing.T) {
@@ -322,6 +325,12 @@ func TestSessionDoneWaitsForKeeperCallbackCleanup(t *testing.T) {
 		t.Fatal("Session.Done preceded keeper cleanup completion")
 	default:
 	}
+	child.mu.Lock()
+	owned := len(child.sessions)
+	child.mu.Unlock()
+	if owned != 1 {
+		t.Fatal("unfinished keeper cleanup lost process ownership", owned)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if err := session.Close(ctx); !errors.Is(err, context.Canceled) {
@@ -342,5 +351,11 @@ func TestSessionDoneWaitsForKeeperCallbackCleanup(t *testing.T) {
 	case <-session.closed:
 	case <-time.After(time.Second):
 		t.Fatal("close worker did not join keeper cleanup")
+	}
+	child.mu.Lock()
+	owned = len(child.sessions)
+	child.mu.Unlock()
+	if owned != 0 {
+		t.Fatal("completed keeper cleanup retained process ownership", owned)
 	}
 }

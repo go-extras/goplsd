@@ -184,6 +184,27 @@ func TestPrivateBackendIsolationLifecycle(t *testing.T) {
 	if err := second.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// A failed keeper must retire its handle and release session accounting
+	// without relying on manager refresh to call Close on an already-done lease.
+	retired := sessions[0].keeper.Handle()
+	sessions[0].abort()
+	select {
+	case <-sessions[0].Done():
+	case <-ctx.Done():
+		t.Fatal("keeper-only failure did not finish", ctx.Err())
+	}
+	requireCode(t, proc.adapter.Check(ctx, retired), contract.CodeStaleGeneration)
+	if status := pool.Status(); len(status) != 1 || status[0].Sessions != count-1 || status[0].State != "ready" {
+		t.Fatalf("keeper-only failure retained ownership or disturbed siblings: %+v", status)
+	}
+	reopened, err := pool.Open(ctx, fixtureSpec(root, environment, goExecutable, 100))
+	if err != nil {
+		t.Fatal("replacement keeper", err, unwrap(err))
+	}
+	if reopened.Identity().BackendEpoch != epoch || pool.Status()[0].Sessions != count {
+		t.Fatal("replacement keeper failed to reuse the healthy shard without stale accounting")
+	}
+	sessions = append(sessions, reopened)
 	oldIdentity := pool.Identity()
 	if err := pool.Upgrade(ctx, "/nonexistent/private-gopls", "/nonexistent/private-gopls.manifest.json"); err == nil {
 		t.Fatal("missing replacement accepted")

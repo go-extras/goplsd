@@ -28,6 +28,7 @@ type fakeFactory struct {
 	sessions                                             []*fakeSession
 	onOpen                                               func(context.Context) error
 	onClose                                              func(context.Context, *fakeSession) error
+	onBarrier                                            func(context.Context, *fakeSession) error
 	onCall                                               func(context.Context, *fakeSession, *mcp.CallToolParams) (*mcp.CallToolResult, error)
 	register                                             bool
 }
@@ -101,9 +102,17 @@ func (s *fakeSession) Connect(context.Context) (Client, error) {
 	return &fakeClient{session: s}, nil
 }
 func (s *fakeSession) NotifyChanges(context.Context, []watch.Event) error { return nil }
-func (s *fakeSession) Barrier(context.Context) error                      { return nil }
-func (s *fakeSession) Done() <-chan struct{}                              { return s.done }
-func (s *fakeSession) Err() error                                         { return errors.New("fixture session ended") }
+func (s *fakeSession) Barrier(ctx context.Context) error {
+	s.factory.mu.Lock()
+	onBarrier := s.factory.onBarrier
+	s.factory.mu.Unlock()
+	if onBarrier != nil {
+		return onBarrier(ctx, s)
+	}
+	return nil
+}
+func (s *fakeSession) Done() <-chan struct{} { return s.done }
+func (s *fakeSession) Err() error            { return errors.New("fixture session ended") }
 func (s *fakeSession) Close(ctx context.Context) error {
 	s.factory.mu.Lock()
 	onClose := s.factory.onClose
@@ -389,6 +398,9 @@ func TestIdleLRUCapacityAndTTLWithClock(t *testing.T) {
 	c.Assert(ld.Release(), qt.IsNil)
 	clock = clock.Add(time.Minute)
 	m.sweep()
+	for _, lease := range []*Lease{lb, ld} {
+		c.Assert(m.closeEntry(t.Context(), lease.entry), qt.IsNil)
+	}
 	status = m.Status()
 	c.Assert(status.Contexts, qt.HasLen, 0)
 	c.Assert(status.LastEviction, qt.Equals, "idle_ttl")

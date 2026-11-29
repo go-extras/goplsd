@@ -206,6 +206,12 @@ func (k *Client) Initialize(ctx context.Context, adapter *backend.Adapter) error
 	k.mu.Lock()
 	k.handle = handle
 	k.mu.Unlock()
+	// Transport termination may have retired an as-yet unpublished handle.
+	// Never publish one obtained concurrently with that terminal cleanup.
+	if err := k.ctx.Err(); err != nil {
+		adapter.RetireSession(handle)
+		return contract.NewError(contract.CodeBackendFailure, k.identity, err)
+	}
 	_, ready, err := adapter.Discovery().Snapshot()
 	if err != nil || !ready {
 		adapter.RetireSession(handle)
@@ -395,6 +401,7 @@ func (k *Client) readLoop() {
 	var terminal error
 	defer func() {
 		k.cancel()
+		k.retireHandle()
 		terminal = errors.Join(terminal, closeConnection(k.conn))
 		if k.watcher != nil {
 			for id := range k.registrations {
@@ -705,6 +712,15 @@ func (k *Client) stopTransport() error {
 	}
 }
 
+func (k *Client) retireHandle() {
+	k.mu.Lock()
+	adapter, handle := k.adapter, k.handle
+	k.mu.Unlock()
+	if adapter != nil {
+		adapter.RetireSession(handle)
+	}
+}
+
 func (k *Client) Close(ctx context.Context) error {
 	k.closeMu.Lock()
 	defer k.closeMu.Unlock()
@@ -712,12 +728,7 @@ func (k *Client) Close(ctx context.Context) error {
 		return k.closeErr
 	}
 	k.closed = true
-	k.mu.Lock()
-	adapter, handle := k.adapter, k.handle
-	k.mu.Unlock()
-	if adapter != nil {
-		adapter.RetireSession(handle)
-	}
+	k.retireHandle()
 	select {
 	case <-k.done:
 		k.closeErr = k.readerError()

@@ -49,6 +49,9 @@ func (m *Manager) admitLane(ctx context.Context, client string, bytes int64, lan
 		m.order = append(m.order, client)
 	}
 	m.queues[client] = append(m.queues[client], a)
+	if lane != nil {
+		m.laneQueues[lane] = append(m.laneQueues[lane], a)
+	}
 	m.pending++
 	m.clientPending[client]++
 	m.queuedBytes += bytes
@@ -83,6 +86,9 @@ func (m *Manager) dispatchLocked() {
 				if candidate.lane == nil {
 					selected = index
 				} else {
+					if m.laneQueues[candidate.lane][0] != candidate {
+						continue
+					}
 					select {
 					case candidate.lane.op <- struct{}{}:
 						selected = index
@@ -102,6 +108,7 @@ func (m *Manager) dispatchLocked() {
 				continue
 			}
 			a := queue[selected]
+			m.dequeueLaneLocked(a)
 			queue = append(queue[:selected], queue[selected+1:]...)
 			if len(queue) > 0 {
 				m.queues[client] = queue
@@ -118,6 +125,24 @@ func (m *Manager) dispatchLocked() {
 		if !granted {
 			return
 		}
+	}
+}
+
+func (m *Manager) dequeueLaneLocked(a *admission) {
+	if a.lane == nil {
+		return
+	}
+	queue := m.laneQueues[a.lane]
+	for index, candidate := range queue {
+		if candidate == a {
+			queue = append(queue[:index], queue[index+1:]...)
+			break
+		}
+	}
+	if len(queue) == 0 {
+		delete(m.laneQueues, a.lane)
+	} else {
+		m.laneQueues[a.lane] = queue
 	}
 }
 
@@ -146,6 +171,7 @@ func (p *permit) release() {
 				<-a.lane.op
 			}
 		} else {
+			m.dequeueLaneLocked(a)
 			queue := m.queues[a.client]
 			for i, candidate := range queue {
 				if candidate == a {

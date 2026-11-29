@@ -39,6 +39,40 @@ func (c *deliveryWriteConn) SetWriteDeadline(deadline time.Time) error {
 	return c.Conn.SetWriteDeadline(deadline)
 }
 
+func waitForWritePoint(t *testing.T, reached <-chan struct{}, completed <-chan error) {
+	t.Helper()
+	select {
+	case <-reached:
+	case err := <-completed:
+		t.Fatalf("writer returned before reaching the required write point: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("writer did not reach the required write point")
+	}
+}
+
+func waitForWriteResult(t *testing.T, completed <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-completed:
+		return err
+	case <-time.After(time.Second):
+		t.Fatal("writer did not complete promptly")
+		return nil
+	}
+}
+
+type observedWriterLock struct {
+	mu     sync.Mutex
+	queued chan struct{}
+}
+
+func (m *observedWriterLock) Lock() {
+	m.queued <- struct{}{}
+	m.mu.Lock()
+}
+
+func (m *observedWriterLock) Unlock() { m.mu.Unlock() }
+
 func readRequest(t *testing.T, wire *Transport, peer net.Conn, text string) *jsonrpc.Request {
 	t.Helper()
 	c := qt.New(t)
@@ -59,6 +93,8 @@ func TestCancelledResponseWaitingForWriterPreservesConnection(t *testing.T) {
 	t.Cleanup(func() { c.Check(left.Close(), qt.IsNil); c.Check(right.Close(), qt.IsNil) })
 	conn := &deliveryWriteConn{Conn: left, entered: make(chan struct{}), interrupted: make(chan struct{})}
 	wire := NewTransport(conn, nil)
+	writer := &observedWriterLock{queued: make(chan struct{}, 4)}
+	wire.writeMu = writer
 	first := readRequest(t, wire, right, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	second := readRequest(t, wire, right, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	extra, ok := second.Extra.(*mcp.RequestExtra)
@@ -68,11 +104,15 @@ func TestCancelledResponseWaitingForWriterPreservesConnection(t *testing.T) {
 	go func() {
 		firstDone <- wire.Write(t.Context(), &jsonrpc.Response{ID: first.ID, Result: json.RawMessage(`{"tools":[]}`)})
 	}()
-	<-conn.entered // first owns writeMu and is blocked by the reader
+	waitForWritePoint(t, conn.entered, firstDone)
+	<-writer.queued // first owns the writer lock and is blocked by the reader
 	secondDone := make(chan error, 1)
 	go func() {
 		secondDone <- wire.Write(t.Context(), &jsonrpc.Response{ID: second.ID, Result: json.RawMessage(`{"tools":[]}`)})
 	}()
+	// This signal comes from Lock itself, after any pre-lock cancellation
+	// check, while response 1 still owns the serialized writer.
+	waitForWritePoint(t, writer.queued, secondDone)
 	readRequest(t, wire, right, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}`)
 	peer := NewTransport(right, nil)
 	message, err := peer.Read(t.Context())
@@ -80,8 +120,8 @@ func TestCancelledResponseWaitingForWriterPreservesConnection(t *testing.T) {
 	response, ok := message.(*jsonrpc.Response)
 	c.Assert(ok, qt.IsTrue)
 	c.Assert(response.ID, qt.Equals, first.ID)
-	c.Assert(<-firstDone, qt.IsNil)
-	c.Assert(<-secondDone, qt.IsNil)
+	c.Assert(waitForWriteResult(t, firstDone), qt.IsNil)
+	c.Assert(waitForWriteResult(t, secondDone), qt.IsNil)
 	third := readRequest(t, wire, right, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
 	go func() {
 		firstDone <- wire.Write(t.Context(), &jsonrpc.Response{ID: third.ID, Result: json.RawMessage(`{"tools":[]}`)})
@@ -91,7 +131,7 @@ func TestCancelledResponseWaitingForWriterPreservesConnection(t *testing.T) {
 	response, ok = message.(*jsonrpc.Response)
 	c.Assert(ok, qt.IsTrue)
 	c.Assert(response.ID, qt.Equals, third.ID)
-	c.Assert(<-firstDone, qt.IsNil)
+	c.Assert(waitForWriteResult(t, firstDone), qt.IsNil)
 }
 
 type partialFrameConn struct {

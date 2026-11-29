@@ -200,6 +200,9 @@ func directoryInfo(path string) (fs.FileInfo, error) {
 }
 
 func (v *validator) capturedRoot(path string) (string, bool) {
+	if identity, ok := v.policy.Snapshot.Roots[filepath.Clean(path)]; ok {
+		return identity.Physical, true
+	}
 	for logical, identity := range v.policy.Snapshot.Roots {
 		if watch.Within(identity.Physical, path) {
 			return filepath.Clean(path), true

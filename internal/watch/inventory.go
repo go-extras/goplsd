@@ -117,10 +117,11 @@ func rootInfo(path string) (fs.FileInfo, error) {
 }
 
 type Fingerprint struct {
-	Digest   [sha256.Size]byte
-	Size     int64
-	Mode     fs.FileMode
-	Modified time.Time
+	Digest            [sha256.Size]byte
+	Size              int64
+	Mode              fs.FileMode
+	Modified          time.Time
+	DirectoryIdentity string
 }
 
 type Snapshot struct {

@@ -29,8 +29,10 @@ func (r *Resolver) selectedLocalReplacements(ctx context.Context, profile Resolv
 		return nil, failure(contract.CodeWorkspaceLoadFailed, err)
 	}
 	defer func() { err = errors.Join(err, cleanup()) }()
-	arguments := append([]string{"list", "-m", "-e", "-json"}, profile.BuildFlags...)
-	arguments = append(arguments, "-mod=readonly")
+	arguments := append([]string{"list", "-m", "-json"}, profile.BuildFlags...)
+	// Do not let -e in GOFLAGS or profile flags suppress command-level graph
+	// errors, such as a requirement update forbidden by readonly mode.
+	arguments = append(arguments, "-e=false", "-mod=readonly")
 	if overlay != "" {
 		arguments = append(arguments, "-overlay="+overlay)
 	}

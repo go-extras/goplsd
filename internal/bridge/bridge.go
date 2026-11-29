@@ -311,7 +311,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 	if err != nil {
 		return toolFailure(method, err)
 	}
-	minimum, err := minimumSequence(requestMeta(request))
+	minimum, err := requestMinimumSequence(request)
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -402,6 +402,19 @@ func requestMeta(request mcp.Request) mcp.Meta {
 		}
 	}
 	return nil
+}
+
+func requestMinimumSequence(request mcp.Request) (uint64, error) {
+	if extra := request.GetExtra(); extra != nil {
+		if value := extra.Header.Get(sequenceHeader); value != "" {
+			sequence, err := strconv.ParseUint(value, 10, 64)
+			if err != nil {
+				return 0, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
+			}
+			return sequence, nil
+		}
+	}
+	return minimumSequence(requestMeta(request))
 }
 
 func rpcError(err error) error {

@@ -57,27 +57,28 @@ type SessionSpec struct {
 }
 
 type Pool struct {
-	options        Options
-	lock           *localipc.LockFile
-	ctx            context.Context
-	cancel         context.CancelFunc
-	mu             sync.Mutex
-	entries        map[string]*entry
-	closed         bool
-	upgrading      bool
-	preparing      bool
-	prepared       *Candidate
-	executable     *backend.Executable
-	identity       string
-	nextEpoch      uint64
-	wg             sync.WaitGroup
-	closeOnce      sync.Once
-	closedDone     chan struct{}
-	closeErr       error
-	ownedCandidate *Candidate
-	candidates     map[*Candidate]struct{}
-	cleanupErr     error
-	launchBackend  func(context.Context, Options, SessionSpec, *backend.Executable, uint64) (*process, error)
+	options            Options
+	lock               *localipc.LockFile
+	ctx                context.Context
+	cancel             context.CancelFunc
+	mu                 sync.Mutex
+	entries            map[string]*entry
+	closed             bool
+	upgrading          bool
+	preparing          bool
+	prepared           *Candidate
+	executable         *backend.Executable
+	identity           string
+	nextEpoch          uint64
+	wg                 sync.WaitGroup
+	closeOnce          sync.Once
+	closedDone         chan struct{}
+	closeErr           error
+	ownedCandidate     *Candidate
+	candidates         map[*Candidate]struct{}
+	cleanupErr         error
+	launchBackend      func(context.Context, Options, SessionSpec, *backend.Executable, uint64) (*process, error)
+	removeCandidateDir func(string) error
 }
 
 type entry struct {
@@ -134,11 +135,11 @@ func New(options Options) (*Pool, error) {
 	if err != nil {
 		return nil, errors.Join(err, lock.Close())
 	}
-	if err := removeStaleEpochs(options.RuntimeDir); err != nil {
+	if err := removeStaleRuntime(options); err != nil {
 		return nil, errors.Join(err, lock.Close())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Pool{options: options, lock: lock, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), closedDone: make(chan struct{}), executable: executable, identity: backend.PrivateVariant + ":" + executable.SHA256(), nextEpoch: epoch, launchBackend: launch}, nil
+	return &Pool{options: options, lock: lock, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), closedDone: make(chan struct{}), executable: executable, identity: backend.PrivateVariant + ":" + executable.SHA256(), nextEpoch: epoch, launchBackend: launch, removeCandidateDir: os.RemoveAll}, nil
 }
 
 // Identity changes only after an explicitly qualified upgrade is published.
@@ -411,7 +412,7 @@ func (p *process) wait() {
 		session.abort()
 	}
 	for _, session := range sessions {
-		<-session.keeper.Done()
+		<-session.Done()
 	}
 	if closeErr := closeFile(p.owner); closeErr != nil {
 		p.mu.Lock()
@@ -457,10 +458,10 @@ func (p *process) open(ctx context.Context, spec SessionSpec) (_ *Session, resul
 	session := &Session{process: p, keeper: k, spec: spec, done: make(chan struct{}), closed: make(chan struct{})}
 	go session.monitor()
 	p.mu.Lock()
-	if p.closing {
+	if p.closing || channelClosed(k.Done()) {
 		p.mu.Unlock()
 		session.abort()
-		<-k.Done()
+		<-session.Done()
 		return nil, failure(contract.CodeBackendFailure, spec.Identity, nil)
 	}
 	p.sessions[session] = struct{}{}
@@ -580,31 +581,6 @@ func channelClosed(done <-chan struct{}) bool {
 	default:
 		return false
 	}
-}
-
-// A new singleton owner never adopts old PIDs. The inherited owner pipe stops
-// a previous child after broker death; its owner-only epoch files are expendable.
-func removeStaleEpochs(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	if len(entries) > 1024 {
-		return failure(contract.CodeResourceExhausted, contract.Identity{}, nil)
-	}
-	for _, entry := range entries {
-		if !strings.HasPrefix(entry.Name(), "epoch-") {
-			continue
-		}
-		path := filepath.Join(dir, entry.Name())
-		if err := localipc.Prepare(path); err != nil {
-			return err
-		}
-		if err := os.RemoveAll(path); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (p *Pool) DrainShard(ctx context.Context, shard string) error { return p.Restart(ctx, shard) }
@@ -749,10 +725,13 @@ func (s *Session) NotifyChanges(ctx context.Context, events []keeper.FileEvent) 
 }
 
 func (s *Session) finish() {
-	s.process.mu.Lock()
-	s.ready = false
-	s.process.mu.Unlock()
-	s.doneOnce.Do(func() { close(s.done) })
+	s.doneOnce.Do(func() {
+		s.process.mu.Lock()
+		s.ready = false
+		delete(s.process.sessions, s)
+		s.process.mu.Unlock()
+		close(s.done)
+	})
 }
 func (s *Session) monitor() { <-s.keeper.Done(); s.finish() }
 func (s *Session) abort()   { s.keeper.Abort() }
@@ -767,9 +746,6 @@ func (s *Session) Close(ctx context.Context) error {
 			// A caller deadline or failed shutdown request does not transfer
 			// ownership of an unfinished reader/callback cleanup to nobody.
 			<-s.keeper.Done()
-			s.process.mu.Lock()
-			delete(s.process.sessions, s)
-			s.process.mu.Unlock()
 			s.finish()
 		}()
 	})

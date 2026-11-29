@@ -58,6 +58,11 @@ cannot inherit an earlier identity after a daemon restart. A move preserves the
 physical checkout ID when the filesystem proves continuity, changes its location
 generation, and produces a new context route.
 
+Polling fingerprints also retain this stable incarnation evidence for inventoried
+directories, so replacing an empty directory changes the observation revision.
+On Linux, a directory without filesystem birth-time evidence makes the inventory
+unavailable rather than falling back to an inode that the filesystem may reuse.
+
 Discovery is bounded by a 30-second operation deadline and 10 seconds per command.
 The resolver reports unavailable roots separately and never erases registration
 intent on a failed scan. `discovery: none` selects a Git-less directory directly.

@@ -68,6 +68,7 @@ type Manager struct {
 	queuedBytes       int64
 	clientPending     map[string]int
 	queues            map[string][]*admission
+	laneQueues        map[*entry][]*admission
 	order             []string
 	restarts          uint64
 	freshnessFailures uint64
@@ -89,7 +90,7 @@ func New(factory Factory, options Options) (*Manager, error) {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), joined: make(chan struct{}), now: time.Now}
+	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), laneQueues: make(map[*entry][]*admission), joined: make(chan struct{}), now: time.Now}
 	m.workers.Go(m.maintain)
 	return m, nil
 }
@@ -196,9 +197,18 @@ func (m *Manager) Acquire(parent context.Context, spec Spec, clientID string, qu
 			m.mu.Unlock()
 			return nil, requestError(ctx, identity, contract.CodeStaleGeneration, nil)
 		}
-		if e.failure != nil && e.session == nil {
-			err, revision := e.failure, e.inventory.Revision
+		if e.failure != nil && (e.session == nil || e.state == "failed") {
+			err, revision, retained := e.failure, e.inventory.Revision, e.session
 			m.mu.Unlock()
+			if retained != nil {
+				select {
+				case <-retained.Done():
+				default:
+					// Failed startup owns this keeper only for cleanup. It cannot
+					// become an acquired binding while the failed keeper remains live.
+					return nil, err
+				}
+			}
 			if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeStaleGeneration {
 				return nil, err
 			}
@@ -406,6 +416,9 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 				e.session = session
 				e.identity = session.Identity()
 				m.mu.Unlock()
+				if _, typed := errors.AsType[*contract.Error](err); typed && ctx.Err() == nil {
+					return err
+				}
 				return requestError(ctx, e.identity, contract.CodeBackendFailure, err)
 			}
 		}
@@ -456,7 +469,7 @@ func (m *Manager) removeLocked(e *entry, reason string) {
 }
 
 func (m *Manager) closeEntry(parent context.Context, e *entry) error {
-	e.retireOnce.Do(func() { m.workers.Go(func() { m.retire(e) }) })
+	m.startRetirement(e)
 	select {
 	case <-e.retired:
 		if e.retireErr != nil {
@@ -469,6 +482,10 @@ func (m *Manager) closeEntry(parent context.Context, e *entry) error {
 		m.mu.Unlock()
 		return requestError(parent, identity, contract.CodeTimeout, parent.Err())
 	}
+}
+
+func (m *Manager) startRetirement(e *entry) {
+	e.retireOnce.Do(func() { m.workers.Go(func() { m.retire(e) }) })
 }
 
 // Retirement remains manager-owned after a caller times out. The context stays
@@ -585,9 +602,9 @@ func (m *Manager) sweep() {
 	}
 	m.mu.Unlock()
 	for _, e := range expired {
-		if err := m.closeEntry(m.ctx, e); err != nil {
-			m.markDegraded(e, err)
-		}
+		// Retirement remains charged and manager-owned. Maintenance must keep
+		// polling other contexts even when a keeper's cleanup is still blocked.
+		m.startRetirement(e)
 	}
 	for _, e := range entries {
 		select {

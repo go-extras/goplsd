@@ -108,10 +108,14 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 	var workspaceReplacements []replacement
 	var workspaceGo string
 	var vendorRoot string
-	defaultModuleMode := "readonly"
+	var vendorGo string
 	declarations := map[string]string{}
 	var auxiliaryPaths []string
 	if workspacePath != "" && workspacePath != "off" {
+		// Relative uses, the checksum file and vendor are based on the path
+		// passed to Go, even when the go.work entry itself is a symlink.
+		workspaceDirectory := filepath.Dir(workspacePath)
+		auxiliaryPaths = append(auxiliaryPaths, workspacePath+".sum")
 		workspacePath, err = project.CanonicalPath(workspacePath)
 		if err != nil {
 			return Context{}, failure(contract.CodeWorkspaceLoadFailed, err)
@@ -125,19 +129,13 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 		if err := compatibleGo(workspace.Go, profile.GoVersion); err != nil {
 			return Context{}, err
 		}
-		workspaceGo = workspace.Go
-		vendor := filepath.Join(filepath.Dir(workspacePath), "vendor")
-		vendorRoot = vendor
-		auxiliaryPaths = append(auxiliaryPaths, workspacePath+".sum", vendor)
-		if info, statErr := os.Stat(vendor); statErr == nil && info.IsDir() {
-			if version.Compare("go"+workspace.Go, "go1.22") >= 0 {
-				defaultModuleMode = "vendor"
-			}
-		}
+		workspaceGo, vendorGo = workspace.Go, workspace.Go
+		vendorRoot = filepath.Join(workspaceDirectory, "vendor")
+		auxiliaryPaths = append(auxiliaryPaths, vendorRoot)
 		for _, use := range workspace.Use {
 			path := use.DiskPath
 			if !filepath.IsAbs(path) {
-				path = filepath.Join(filepath.Dir(workspacePath), path)
+				path = filepath.Join(workspaceDirectory, path)
 			}
 			canonical, err := project.CanonicalPath(path)
 			if err != nil {
@@ -187,10 +185,8 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 		}
 		if resolved.WorkspaceFile == "" {
 			vendorRoot = filepath.Join(moduleRoot, "vendor")
+			vendorGo = module.Go
 			auxiliaryPaths = append(auxiliaryPaths, vendorRoot)
-			if info, statErr := os.Stat(vendorRoot); statErr == nil && info.IsDir() && version.Compare("go"+module.Go, "go1.14") >= 0 {
-				defaultModuleMode = "vendor"
-			}
 		}
 		seenModules[module.Module.Path] = moduleRoot
 		external := !Contains(selected.Root, moduleRoot)
@@ -206,19 +202,28 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 		return Context{}, err
 	}
 	if moduleMode == "" {
-		moduleMode = defaultModuleMode
+		moduleMode, err = automaticModuleMode(ctx, vendorRoot, vendorGo, resolved.WorkspaceFile != "")
+		if err != nil {
+			return Context{}, err
+		}
 	}
 	resolved.Profile.ModuleMode = moduleMode
 	resolved.Profile.BuildFlags = append(resolved.Profile.BuildFlags, "-mod="+moduleMode)
 	var localReplacements []string
 	if moduleMode == "vendor" {
 		// Go uses the vendor tree even when local replacement directories no
-		// longer exist. Keep that whole tree in mandatory configuration scans.
-		vendor, err := replacementDirectory("", vendorRoot)
-		if err != nil {
-			return Context{}, err
+		// longer exist. A dependency-free module needs no vendor directory;
+		// retain its watch path so later creation is still observed.
+		if _, statErr := os.Stat(vendorRoot); !errors.Is(statErr, os.ErrNotExist) {
+			if statErr != nil {
+				return Context{}, failure(contract.CodeWorkspaceLoadFailed, statErr)
+			}
+			vendor, err := replacementDirectory("", vendorRoot)
+			if err != nil {
+				return Context{}, err
+			}
+			resolved.SourceRoots = append(resolved.SourceRoots, vendor)
 		}
-		resolved.SourceRoots = append(resolved.SourceRoots, vendor)
 	} else if hasLocalReplacements {
 		localReplacements, err = r.selectedLocalReplacements(ctx, resolved.Profile, root)
 		if err != nil {
@@ -246,7 +251,7 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 		// before/final-digest interval to reject a graph changed by that gap.
 		again, err := r.selectedLocalReplacements(ctx, resolved.Profile, root)
 		if err != nil {
-			return Context{}, err
+			return Context{}, failure(contract.CodeNotReady, err)
 		}
 		if !slices.Equal(localReplacements, again) {
 			return Context{}, failure(contract.CodeNotReady, errors.New("selected replacement graph changed during resolution"))

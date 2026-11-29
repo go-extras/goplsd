@@ -125,7 +125,14 @@ func PrepareArguments(policy Policy, name string, arguments any) (json.RawMessag
 			}
 		}
 	}
-	return json.Marshal(args)
+	prepared, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	if len(prepared) > policy.MaxBytes {
+		return nil, v.failure(contract.CodeResourceExhausted, nil)
+	}
+	return prepared, nil
 }
 
 // This compatibility spelling is confined to selectors that pinned gopls

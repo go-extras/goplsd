@@ -3,12 +3,14 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-extras/goplsd/internal/backend"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/localipc"
 )
@@ -125,9 +127,10 @@ func TestUpgradeRequalifiesManifestAfterDrain(t *testing.T) {
 	close(blocked.ready)
 	select {
 	case err := <-result:
-		if err == nil {
-			t.Fatal("changed prepared manifest was published")
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("cancellation masked final manifest qualification", err)
 		}
+		requireCode(t, err, contract.CodeUnsupportedBackend)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -147,6 +150,34 @@ func TestPreparedUpgradeRejectsModifiedBinaryBeforeDrain(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	// This live entry has observable stop completion. Moving qualification
+	// after the drain would necessarily close stopped before returning.
+	live := &process{adapter: &backend.Adapter{}, done: make(chan struct{}), stopped: make(chan struct{}), sessions: make(map[*Session]struct{})}
+	live.dir, err = localipc.TempDir(p.options.RuntimeDir, "epoch-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.owner = writer
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), stopTimeout+time.Second)
+		defer cancel()
+		if err := errors.Join(live.stop(cleanup), reader.Close()); err != nil {
+			t.Error(err)
+		}
+	})
+	p.entries["live"] = readyEntry(live)
+	// The stop worker receives process completion through its lifetime pipe.
+	go func() {
+		var one [1]byte
+		if n, err := reader.Read(one[:]); n != 0 || !errors.Is(err, io.EOF) {
+			t.Errorf("lifetime pipe completion: n=%d err=%v", n, err)
+		}
+		close(live.done)
+	}()
 	// #nosec G304 -- Mutates only the test-owned private candidate to verify identity rechecking.
 	file, err := os.OpenFile(candidate.executable.Path(), os.O_WRONLY, 0)
 	if err != nil {
@@ -159,7 +190,65 @@ func TestPreparedUpgradeRejectsModifiedBinaryBeforeDrain(t *testing.T) {
 	if err := p.ApplyUpgrade(t.Context(), candidate); err == nil {
 		t.Fatal("modified candidate binary accepted")
 	}
+	select {
+	case <-live.stopped:
+		t.Fatal("modified candidate drained the live shard before rejection")
+	default:
+	}
+	live.mu.Lock()
+	closing := live.closing
+	live.mu.Unlock()
+	if closing {
+		t.Fatal("modified candidate started live-shard shutdown before rejection")
+	}
 	if strings.HasPrefix(p.Identity(), "v0.24.0-goplsd") {
 		t.Fatal("modified candidate was selected")
+	}
+}
+
+func TestDiscardedCandidateCleanupIsRetriedBeforeNextPreparation(t *testing.T) {
+	p := lifecyclePool(t, 1)
+	dir, err := localipc.TempDir(p.options.RuntimeDir, "candidate-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := &Candidate{pool: p, dir: dir}
+	p.prepared = candidate
+	p.candidates = map[*Candidate]struct{}{candidate: {}}
+	cleanupFailure := errors.New("candidate removal is temporarily unavailable")
+	failing := true
+	p.removeCandidateDir = func(path string) error {
+		if failing {
+			return cleanupFailure
+		}
+		return os.RemoveAll(path)
+	}
+	t.Cleanup(func() { failing = false })
+	if err := candidate.Close(); !errors.Is(err, cleanupFailure) {
+		t.Fatal("cleanup error lost", err)
+	}
+	if !candidate.closed || candidate.removed || p.prepared != nil || len(p.candidates) != 1 {
+		t.Fatal("discard did not release preparation while retaining cleanup ownership")
+	}
+	requireCode(t, p.ApplyUpgrade(t.Context(), candidate), contract.CodeInvalidConfiguration)
+	binary, manifest := filepath.Join(p.options.RuntimeDir, "missing-backend"), filepath.Join(p.options.RuntimeDir, "missing-manifest")
+	_, err = p.PrepareUpgrade(t.Context(), binary, manifest)
+	requireCode(t, err, contract.CodeResourceExhausted)
+	if !errors.Is(err, cleanupFailure) || len(p.candidates) != 1 {
+		t.Fatal("failed cleanup did not bound later snapshot allocation", err)
+	}
+	failing = false
+	_, err = p.PrepareUpgrade(t.Context(), binary, manifest)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("recovered cleanup did not reach the next candidate's qualification", err)
+	}
+	if !candidate.removed || len(p.candidates) != 0 || p.prepared != nil || p.preparing {
+		t.Fatal("successful retry retained discarded state")
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("successful retry retained discarded bytes", err)
+	}
+	if err := candidate.Close(); err != nil {
+		t.Fatal("repeated discard was not idempotent", err)
 	}
 }

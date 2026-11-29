@@ -73,7 +73,7 @@ func validateToolFlags(value string) error {
 		}
 		name, value, assigned := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(flag, "-"), "-"), "=")
 		switch name {
-		case "o", "asmhdr", "linkobj", "cpuprofile", "memprofile", "mutexprofile", "blockprofile", "traceprofile", "json", "benchmarkprofile", "capturehostobjs", "fipso", "tmpdir", "env":
+		case "o", "asmhdr", "linkobj", "cpuprofile", "memprofile", "mutexprofile", "blockprofile", "traceprofile", "json", "bench", "benchmarkprofile", "capturehostobjs", "fipso", "tmpdir", "env":
 			return registryError(contract.CodeInvalidConfiguration, nil)
 		case "d":
 			if !assigned {

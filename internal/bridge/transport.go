@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -29,6 +30,7 @@ const (
 	ticketHeader     = "X-Goplsd-Notification"
 	receivedHeader   = "X-Goplsd-Received"
 	callHeader       = "X-Goplsd-Call"
+	sequenceHeader   = "X-Goplsd-Minimum-Sequence"
 )
 
 type frame struct {
@@ -53,7 +55,7 @@ type Transport struct {
 	conn          net.Conn
 	reader        *bufio.Reader
 	mu            sync.Mutex
-	writeMu       sync.Mutex
+	writeMu       sync.Locker
 	pending       map[jsonrpc.ID]frame
 	notifications map[string]int
 	bytes         int
@@ -65,7 +67,7 @@ func NewTransport(conn net.Conn, reader *bufio.Reader) *Transport {
 	if reader == nil {
 		reader = bufio.NewReaderSize(conn, MaxFrame+1)
 	}
-	return &Transport{conn: conn, reader: reader, pending: make(map[jsonrpc.ID]frame), notifications: make(map[string]int)}
+	return &Transport{conn: conn, reader: reader, writeMu: &sync.Mutex{}, pending: make(map[jsonrpc.ID]frame), notifications: make(map[string]int)}
 }
 
 func (t *Transport) Connect(context.Context) (mcp.Connection, error) { return t, nil }
@@ -99,6 +101,9 @@ func (t *Transport) Read(ctx context.Context) (jsonrpc.Message, error) {
 			continue
 		}
 		extra := &mcp.RequestExtra{Header: http.Header{receivedHeader: []string{strconv.FormatInt(time.Now().UnixNano(), 10)}}}
+		if sequence := wireMinimumSequence(req); sequence != "" {
+			extra.Header.Set(sequenceHeader, sequence)
+		}
 		req.Extra = extra
 		t.mu.Lock()
 		if t.closed {
@@ -152,6 +157,34 @@ func (t *Transport) Read(ctx context.Context) (jsonrpc.Message, error) {
 		t.mu.Unlock()
 		return msg, nil
 	}
+}
+
+// Capture the bridge's numeric extension before the SDK decodes Meta into
+// float64. Only transport-owned metadata carries this validation result; other
+// native fields and the original request bytes remain unchanged.
+func wireMinimumSequence(request *jsonrpc.Request) string {
+	if request.Method != "tools/list" && request.Method != "tools/call" {
+		return ""
+	}
+	var params struct {
+		Meta map[string]json.RawMessage `json:"_meta"`
+	}
+	// Match the SDK's case-sensitive struct/map decoding, including merging
+	// duplicate _meta objects and clearing the map on a later null value.
+	decoder := segmentjson.NewDecoder(bytes.NewReader(request.Params))
+	decoder.DontMatchCaseInsensitiveStructFields()
+	if decoder.Decode(&params) != nil {
+		return "" // The SDK owns malformed native parameter errors.
+	}
+	value, present := params.Meta[MinimumSequenceKey]
+	if !present {
+		return ""
+	}
+	sequence, err := minimumSequence(mcp.Meta{MinimumSequenceKey: value})
+	if err != nil {
+		return "invalid"
+	}
+	return strconv.FormatUint(sequence, 10)
 }
 
 // Keep this list aligned with the four server notifications in the pinned SDK.

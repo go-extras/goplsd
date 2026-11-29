@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-extras/goplsd/internal/contract"
 )
@@ -288,7 +289,7 @@ func (s *Set) Close()        { s.mu.Lock(); defer s.mu.Unlock(); s.closed = true
 
 // LSP glob operators: *, **, ?, character classes and brace alternatives.
 // Numeric ranges are rejected explicitly rather than silently under-watched.
-var numericGlobRange = regexp.MustCompile(`\{[-+]?[0-9]+\.\.[-+]?[0-9]+\}`)
+var numericGlobRange = regexp.MustCompile(`^\{[-+]?[0-9]+\.\.[-+]?[0-9]+\}`)
 
 func compileGlob(glob string) (*regexp.Regexp, error) {
 	if glob == "" || len(glob) > 4096 {
@@ -314,6 +315,9 @@ func compileGlob(glob string) (*regexp.Regexp, error) {
 		case '?':
 			b.WriteString("[^/]")
 		case '{':
+			if numericGlobRange.MatchString(glob[i:]) {
+				return nil, errors.New("unsupported glob range")
+			}
 			if brace {
 				return nil, errors.New("nested glob braces")
 			}
@@ -347,11 +351,16 @@ func compileGlob(glob string) (*regexp.Regexp, error) {
 			b.WriteString("[" + class + "]")
 			i = end
 		default:
-			b.WriteString(regexp.QuoteMeta(string(glob[i])))
+			r, size := utf8.DecodeRuneInString(glob[i:])
+			if r == utf8.RuneError && size == 1 {
+				return nil, errors.New("invalid UTF-8 glob")
+			}
+			b.WriteString(regexp.QuoteMeta(glob[i : i+size]))
+			i += size - 1
 		}
 	}
 	parentComponent := slices.Contains(strings.Split(filepath.ToSlash(glob), "/"), "..")
-	if brace || parentComponent || numericGlobRange.MatchString(glob) {
+	if brace || parentComponent {
 		return nil, errors.New("unsupported glob range or traversal")
 	}
 	b.WriteString("$")

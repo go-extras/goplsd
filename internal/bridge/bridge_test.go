@@ -302,7 +302,7 @@ func TestTransportDeliveryPin(t *testing.T) {
 			}()
 			c.Assert(releases.Load(), qt.Equals, int32(0))
 			if test.cancel {
-				<-observed.entered
+				waitForWritePoint(t, observed.entered, written)
 				cancel()
 				select {
 				case <-observed.interrupted:
