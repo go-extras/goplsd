@@ -34,8 +34,8 @@ type SearchContext struct {
 	Failure      *contract.Failure `json:"failure,omitempty"`
 }
 
-// Decimal strings preserve the full native identity for JSON clients that
-// decode numbers through IEEE 754 doubles.
+// SearchProvenance keeps full native identities in decimal strings so clients
+// that decode JSON numbers through IEEE 754 doubles preserve the values.
 type SearchProvenance struct {
 	BackendEpoch string `json:"backendEpoch"`
 	Generation   string `json:"generation"`

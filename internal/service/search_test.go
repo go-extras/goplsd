@@ -120,6 +120,7 @@ func TestNativeCrossProjectSearch(t *testing.T) {
 	c.Assert(string(report.Contexts[0].NativeResult), qt.Not(qt.Equals), string(report.Contexts[2].NativeResult))
 	c.Assert(f.s.manager.Status().Contexts, qt.HasLen, 2)
 	for i, path := range roots {
+		// #nosec G304 -- Read a fixed file created in an owned fixture worktree.
 		data, readErr := os.ReadFile(filepath.Join(path, "search.go"))
 		c.Assert(readErr, qt.IsNil)
 		c.Assert(string(data), qt.Equals, "package fixture\n"+sources[i]+"\n")
