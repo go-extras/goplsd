@@ -141,7 +141,13 @@ func CheckHandle(handle windows.Handle, kind Kind) error {
 	if err != nil || owner == nil || !owner.Equals(sid) {
 		return os.ErrPermission
 	}
-	return checkACL(sd, sid)
+	if kind == Directory {
+		control, _, err := sd.Control()
+		if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
+			return os.ErrPermission
+		}
+	}
+	return checkACL(sd, sid, kind == Directory)
 }
 
 func checkType(handle windows.Handle, kind Kind) error {
@@ -174,7 +180,7 @@ func checkType(handle windows.Handle, kind Kind) error {
 	return nil
 }
 
-func checkACL(sd *windows.SECURITY_DESCRIPTOR, sid *windows.SID) error {
+func checkACL(sd *windows.SECURITY_DESCRIPTOR, sid *windows.SID, directory bool) error {
 	dacl, _, err := sd.DACL()
 	if err != nil || dacl == nil || dacl.AceCount != 1 {
 		return os.ErrPermission
@@ -186,6 +192,12 @@ func checkACL(sd *windows.SECURITY_DESCRIPTOR, sid *windows.SID) error {
 	// A basic allow ACE is followed by a variable-length SID. GetAce obtains
 	// the bounds-validated native entry; no object/callback ACE is interpreted.
 	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 || ace.Header.AceSize < uint16(unsafe.Sizeof(windows.ACCESS_ALLOWED_ACE{})) {
+		return os.ErrPermission
+	}
+	// AF_UNIX bind cannot supply a descriptor. Its socket and library-created
+	// child directories must inherit the same owner-only access from this ACE.
+	const inheritance = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	if directory && (ace.Header.AceFlags&inheritance != inheritance || ace.Header.AceFlags&windows.NO_PROPAGATE_INHERIT_ACE != 0) {
 		return os.ErrPermission
 	}
 	// #nosec G103 -- The native ACL API validates the ACE's bounds; its basic allow-ACE type/size was checked above before reading the embedded SID.
@@ -223,7 +235,7 @@ func Secure(path string, kind Kind) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := checkACL(sd, sid); err != nil {
+	if err := checkACL(sd, sid, kind == Directory); err != nil {
 		return err
 	}
 	sd, err = descriptor()

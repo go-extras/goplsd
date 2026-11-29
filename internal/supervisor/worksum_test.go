@@ -14,18 +14,7 @@ import (
 )
 
 func TestWorkspaceChecksumGuard(t *testing.T) {
-	goExecutable := os.Getenv("GO")
-	var err error
-	if goExecutable == "" {
-		goExecutable, err = exec.LookPath("go")
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	goExecutable, err = filepath.Abs(goExecutable)
-	if err != nil {
-		t.Fatal(err)
-	}
+	goExecutable := fixtureGoExecutable(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +67,7 @@ func TestWorkspaceChecksumGuard(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		overlay, cleanup, err := workspaceChecksumOverlay(runtimeDir, environment)
+		overlay, cleanup, err := workspaceChecksumOverlay(ctx, runtimeDir, environment)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,4 +87,21 @@ func TestWorkspaceChecksumGuard(t *testing.T) {
 			}
 		}
 	}
+}
+
+func fixtureGoExecutable(t *testing.T) string {
+	t.Helper()
+	selected := os.Getenv("GO")
+	if selected == "" {
+		selected = "go"
+	}
+	path, err := exec.LookPath(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

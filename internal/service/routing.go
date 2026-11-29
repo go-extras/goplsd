@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -34,6 +35,21 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 	resolved, err := s.resolve(ctx, selection)
 	if err != nil || resolved == nil {
 		return nil, err
+	}
+	key := resolutionScope(*resolved)
+	unlock, err := s.lockScope(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	// A concurrent attach may have published a newer context while this one
+	// waited. Resolve again inside the scope gate before retiring anything.
+	resolved, err = s.resolve(ctx, selection)
+	if err != nil || resolved == nil {
+		return nil, err
+	}
+	if resolutionScope(*resolved) != key {
+		return nil, failure(contract.CodeStaleGeneration, nil)
 	}
 	release, err := s.holdResolution(*resolved)
 	if err != nil {
@@ -59,6 +75,9 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 }
 
 func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Context) error {
+	if err := s.checkResolution(ctx, resolved); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	var ids []string
 	for id, record := range s.contexts {
@@ -77,6 +96,43 @@ func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Conte
 		s.mu.Unlock()
 	}
 	return nil
+}
+
+func resolutionScope(resolved workspace.Context) string {
+	return resolved.ProjectID + "\x00" + resolved.Root + "\x00" + resolved.Profile.Name
+}
+
+// Only competing attaches to the same project/root/profile serialize. The
+// entry exists only while an attach owns or waits for it.
+func (s *Service) lockScope(ctx context.Context, key string) (func(), error) {
+	s.mu.Lock()
+	if s.scopeGates == nil {
+		s.scopeGates = make(map[string]*scopeGate)
+	}
+	gate := s.scopeGates[key]
+	if gate == nil {
+		gate = &scopeGate{ready: make(chan struct{}, 1)}
+		gate.ready <- struct{}{}
+		s.scopeGates[key] = gate
+	}
+	gate.users++
+	s.mu.Unlock()
+	forget := func() {
+		s.mu.Lock()
+		gate.users--
+		if gate.users == 0 {
+			delete(s.scopeGates, key)
+		}
+		s.mu.Unlock()
+	}
+	select {
+	case <-ctx.Done():
+		forget()
+		return nil, ctx.Err()
+	case <-gate.ready:
+		var once sync.Once
+		return func() { once.Do(func() { gate.ready <- struct{}{}; forget() }) }, nil
+	}
 }
 
 func contextSpec(resolved workspace.Context) (manager.Spec, error) {
@@ -263,13 +319,17 @@ func (s *Service) holdResolution(resolved workspace.Context) (func(), error) {
 	record := s.contexts[resolved.ID]
 	record.Pins++
 	s.contexts[resolved.ID] = record
+	token := record.token
+	var once sync.Once
 	return func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if record, ok := s.contexts[resolved.ID]; ok {
-			record.Pins--
-			s.contexts[resolved.ID] = record
-		}
+		once.Do(func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if record, ok := s.contexts[resolved.ID]; ok && record.token == token {
+				record.Pins--
+				s.contexts[resolved.ID] = record
+			}
+		})
 	}, nil
 }
 
@@ -296,6 +356,9 @@ func (s *Service) rememberLocked(resolved workspace.Context) error {
 		delete(s.contexts, oldest)
 	}
 	record.Context, record.Used = resolved, time.Now()
+	if record.token == nil {
+		record.token = &recordToken{}
+	}
 	s.contexts[resolved.ID] = record
 	return nil
 }
@@ -341,18 +404,22 @@ type checkedBinding struct {
 }
 
 func (b *checkedBinding) check(ctx context.Context) error {
-	p, err := b.service.registry.Get(ctx, b.resolved.ProjectID)
+	return b.service.checkResolution(ctx, b.resolved)
+}
+
+func (s *Service) checkResolution(ctx context.Context, previous workspace.Context) error {
+	p, err := s.registry.Get(ctx, previous.ProjectID)
 	if err != nil {
 		return failure(contract.CodeUnknownContext, err)
 	}
-	if p.Revision != b.resolved.ProjectRevision {
+	if p.Revision != previous.ProjectRevision {
 		return failure(contract.CodeStaleGeneration, nil)
 	}
-	resolved, err := b.service.resolver.Resolve(ctx, p, b.resolved.Root, b.resolved.Profile.Name, b.service.identity())
+	resolved, err := s.resolver.Resolve(ctx, p, previous.Root, previous.Profile.Name, s.identity())
 	if err != nil {
 		return err
 	}
-	if resolved.ID != b.resolved.ID {
+	if resolved.ID != previous.ID {
 		return failure(contract.CodeStaleGeneration, nil)
 	}
 	return nil
@@ -413,10 +480,15 @@ func (s *Service) detach(ctx context.Context, projectID, reason string) (int, er
 	}
 	var result error
 	for _, id := range ids {
-		result = errors.Join(result, s.manager.Remove(ctx, id))
+		removeErr := s.manager.Remove(ctx, id)
+		result = errors.Join(result, removeErr)
+		state := "removed"
+		if removeErr != nil {
+			state = "retiring"
+		}
 		s.mu.Lock()
 		delete(s.contexts, id)
-		s.removed = append(s.removed, RemovedContext{ContextID: id, State: "removed", Reason: reason})
+		s.removed = append(s.removed, RemovedContext{ContextID: id, State: state, Reason: reason})
 		if len(s.removed) > 64 {
 			s.removed = s.removed[len(s.removed)-64:]
 		}

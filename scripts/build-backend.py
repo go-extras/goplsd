@@ -14,7 +14,7 @@ VERSION = "v0.24.0"
 REVISION = "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
 MODULE_SUM = "h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g="
 VARIANT = "v0.24.0-goplsd.1"
-PATCH_SUM = "36f222d7d53b0d8c817df54b95c67d6f41ce6175c66154898a405b97920d6291"
+PATCH_SUM = "ae62e3337b14e123ae712dab2d74fbd41b1c3e44344f8910cb2a8f30e87ff28e"
 
 
 def main():
@@ -63,7 +63,8 @@ def main():
         subprocess.run(["git", "apply", "--check", str(patch)], cwd=source, check=True)
         subprocess.run(["git", "apply", str(patch)], cwd=source, check=True)
         if not args.skip_tests:
-            shutil.copyfile(root / "patches/testdata/private_mcp_test.go", source / "internal/mcp/goplsd_private_test.go")
+            for package, name in (("mcp", "private_mcp"), ("mcp", "private_bounds"), ("cache", "worksum_bounds"), ("cache", "worksum_fifo")):
+                shutil.copyfile(root / ("patches/testdata/" + name + "_test.go"), source / ("internal/" + package + "/goplsd_" + name + "_test.go"))
             subprocess.run([go, "test", "-tags=goplsd_backend_qualification", "-count=1", "-timeout=60s", "-v",
                             "./internal/mcp", "./internal/server", "./internal/cache", "-run", "^TestGoplsd"],
                            cwd=source, env=env, check=True)
@@ -86,6 +87,7 @@ def main():
         temporary_manifest.chmod(0o600)
         os.replace(temporary_manifest, manifest_path)
         shutil.copyfile(source / "LICENSE", output.parent / "LICENSE.upstream")
+        shutil.copyfile(root / "LICENSE", output.parent / "LICENSE.goplsd")
         print(output)
         print(manifest_path)
 

@@ -310,8 +310,7 @@ func TestRegistryRejectsPublicOrSymlinkedState(t *testing.T) {
 	r, directory := registryFixture(t)
 	public := filepath.Join(t.TempDir(), "public")
 	c.Assert(os.Mkdir(public, 0o700), qt.IsNil)
-	// #nosec G302 -- Deliberately public fixture permissions must be refused by Open; no production state is written here.
-	c.Assert(os.Chmod(public, 0o755), qt.IsNil)
+	makePublicDirectory(t, public)
 	_, err := Open(public)
 	c.Assert(failureCode(t, err), qt.Equals, contract.CodePermissionDenied)
 	alias := filepath.Join(t.TempDir(), "alias")

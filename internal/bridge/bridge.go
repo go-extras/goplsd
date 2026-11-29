@@ -103,10 +103,11 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire}
 	defer func() { runErr = errors.Join(runErr, c.release()) }()
 	server := mcp.NewServer(&mcp.Implementation{Name: "goplsd", Version: "m1"}, &mcp.ServerOptions{
-		Capabilities:            &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
-		Logger:                  slog.New(slog.NewTextHandler(io.Discard, nil)),
-		InitializedHandler:      c.initialized,
-		RootsListChangedHandler: c.rootsChanged, //nolint:staticcheck // The qualified backend intentionally uses MCP 2025-11-25, whose roots feature remains supported.
+		SupportedProtocolVersions: []string{"2025-11-25"},
+		Capabilities:              &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		Logger:                    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		InitializedHandler:        c.initialized,
+		RootsListChangedHandler:   c.rootsChanged, //nolint:staticcheck // The qualified backend intentionally uses MCP 2025-11-25, whose roots feature remains supported.
 	})
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(callCtx context.Context, method string, request mcp.Request) (mcp.Result, error) {
@@ -365,8 +366,9 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		}
 		deliveryCtx, release, pinErr := selected.PinDelivery(deliveryCtx, meta)
 		if pinErr != nil {
+			err = pinErr
 			stopDelivery()
-			return toolFailure(method, pinErr)
+			return toolFailure(method, err)
 		}
 		leased := temporary
 		finish := func() {
@@ -378,7 +380,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 				}
 			}
 		}
-		if err := c.wire.pin(request, deliveryCtx, finish); err != nil {
+		if err = c.wire.pin(request, deliveryCtx, finish); err != nil {
 			release()
 			stopDelivery()
 			return toolFailure(method, err)
@@ -496,12 +498,15 @@ func minimumSequence(meta mcp.Meta) (uint64, error) {
 	if !ok {
 		return 0, nil
 	}
+	if value == nil {
+		return 0, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+	}
 	data, err := json.Marshal(value)
 	if err != nil {
 		return 0, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
 	}
 	var sequence uint64
-	if err := json.Unmarshal(data, &sequence); err != nil || sequence > 1<<53-1 {
+	if err := json.Unmarshal(data, &sequence); err != nil || string(data) == "null" || sequence > 1<<53-1 {
 		return 0, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
 	}
 	return sequence, nil

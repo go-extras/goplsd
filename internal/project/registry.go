@@ -25,7 +25,11 @@ const (
 
 // Registry has no resident-context ownership. Each operation reloads state
 // under an interprocess lock; optimistic revisions reject conflicting updates.
-type Registry struct{ directory string }
+type Registry struct {
+	directory string
+	replace   func(*os.Root, string) error
+	sync      func(*os.Root) error
+}
 
 type diskProject struct {
 	Config
@@ -58,7 +62,7 @@ func Open(directory string) (*Registry, error) {
 	if err := ensureDirectory(abs); err != nil {
 		return nil, registryError(contract.CodePermissionDenied, err)
 	}
-	r := &Registry{directory: abs}
+	r := &Registry{directory: abs, replace: replaceState, sync: syncDirectory}
 	return r, nil
 }
 
@@ -184,6 +188,14 @@ func (r *Registry) Remove(ctx context.Context, id string, expectedRevision uint6
 }
 
 func (r *Registry) transaction(parent context.Context, update func(*diskState) (bool, error)) (err error) {
+	committed := false
+	// This outermost cleanup also classifies unlock/close failures that happen
+	// after successful publication. Callers must retire the committed leases.
+	defer func() {
+		if committed && err != nil {
+			err = &CommittedError{cause: contract.NewError(contract.CodeBackendFailure, contract.Identity{}, err)}
+		}
+	}()
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	if err := ensureDirectory(r.directory); err != nil {
@@ -233,7 +245,8 @@ func (r *Registry) transaction(parent context.Context, update func(*diskState) (
 	if !changed && !migrated {
 		return nil
 	}
-	return writeState(root, state)
+	committed, err = r.writeState(root, state)
+	return err
 }
 
 func readState(root *os.Root) (state diskState, migrated bool, err error) {
@@ -263,7 +276,7 @@ func readState(root *os.Root) (state diskState, migrated bool, err error) {
 	seenIDs, seenRoots := map[string]bool{}, map[string]bool{}
 	for i := range state.Projects {
 		entry := &state.Projects[i]
-		config, err := Validate(entry.Config)
+		config, err := ValidateStored(entry.Config)
 		if err != nil || !validName(entry.ID) || seenIDs[entry.ID] {
 			return state, false, registryError(contract.CodeInvalidConfiguration, err)
 		}
@@ -289,37 +302,40 @@ func readState(root *os.Root) (state diskState, migrated bool, err error) {
 	return state, migrated, nil
 }
 
-func writeState(root *os.Root, state diskState) (err error) {
+func (r *Registry) writeState(root *os.Root, state diskState) (published bool, err error) {
 	data, err := json.MarshalIndent(state, "", "  ")
-	if err != nil || len(data) > registryLimit {
-		return registryError(contract.CodeResourceExhausted, err)
+	if err != nil {
+		return false, registryError(contract.CodeResourceExhausted, err)
+	}
+	data = append(data, '\n')
+	if len(data) > registryLimit {
+		return false, registryError(contract.CodeResourceExhausted, nil)
 	}
 	name := "registry-" + rand.Text() + ".tmp"
 	file, err := openPrivate(root, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
-		return registryError(contract.CodeBackendFailure, err)
+		return false, registryError(contract.CodeBackendFailure, err)
 	}
-	published := false
 	defer func() {
 		if !published {
 			err = errors.Join(err, root.Remove(name))
 		}
 	}()
-	_, writeErr := file.Write(append(data, '\n'))
+	_, writeErr := file.Write(data)
 	if writeErr == nil {
 		writeErr = file.Sync()
 	}
 	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return registryError(contract.CodeBackendFailure, err)
+		return false, registryError(contract.CodeBackendFailure, err)
 	}
-	if err := replaceState(root, name); err != nil {
-		return registryError(contract.CodeBackendFailure, err)
+	if err := r.replace(root, name); err != nil {
+		return false, registryError(contract.CodeBackendFailure, err)
 	}
 	published = true
-	if err := syncDirectory(root); err != nil {
-		return registryError(contract.CodeBackendFailure, err)
+	if err := r.sync(root); err != nil {
+		return true, registryError(contract.CodeBackendFailure, err)
 	}
-	return nil
+	return true, nil
 }
 
 func snapshot(entry diskProject) Project {

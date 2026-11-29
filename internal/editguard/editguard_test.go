@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"syscall"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -167,8 +169,17 @@ func TestSymlinksURITraversalAliasesAndMalformedEditsFailClosed(t *testing.T) {
 	write(t, path, "package before\n")
 	write(t, filepath.Join(outside, "outside.go"), "package outside\n")
 	policy := policyFor(t, root)
-	c.Assert(os.Symlink(outside, filepath.Join(root, "escape")), qt.IsNil)
-	for _, uri := range []string{watch.PathURI(filepath.Join(root, "escape", "outside.go")), "https://example/a.go", watch.PathURI(root) + "/%2e%2e/foreign.go"} {
+	t.Run("symlink escape", func(t *testing.T) {
+		c := qt.New(t)
+		requireSymlink(t, outside, filepath.Join(root, "escape"))
+		path := filepath.Join(root, "escape", "outside.go")
+		raw := fmt.Sprintf(`{"documentChanges":[{"kind":"create","uri":%q}]}`, watch.PathURI(path))
+		_, err := ValidateWorkspaceEdit(t.Context(), policy, json.RawMessage(raw), nil)
+		c.Assert(err, qt.IsNotNil)
+		args := map[string]any{"file": path, "symbol": "X", "new_name": "Y"}
+		assertCode(t, ValidateArguments(policy, "go_rename_symbol", args), contract.CodePermissionDenied)
+	})
+	for _, uri := range []string{"https://example/a.go", watch.PathURI(root) + "/%2e%2e/foreign.go"} {
 		raw := fmt.Sprintf(`{"documentChanges":[{"kind":"create","uri":%q}]}`, uri)
 		_, err := ValidateWorkspaceEdit(t.Context(), policy, json.RawMessage(raw), nil)
 		c.Assert(err, qt.IsNotNil)
@@ -178,9 +189,28 @@ func TestSymlinksURITraversalAliasesAndMalformedEditsFailClosed(t *testing.T) {
 		c.Assert(err, qt.IsNotNil)
 		c.Assert(proposal, qt.IsNil)
 	}
-	args := map[string]any{"file": filepath.Join(root, "escape", "outside.go"), "symbol": "X", "new_name": "Y"}
-	assertCode(t, ValidateArguments(policy, "go_rename_symbol", args), contract.CodePermissionDenied)
 	assertCode(t, ValidateArguments(policy, "go_vulncheck", map[string]any{}), contract.CodePermissionDenied)
+}
+
+func requireSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+		t.Skip("Windows symlink privilege is unavailable")
+	}
+	qt.New(t).Assert(err, qt.IsNil)
+}
+
+func TestResourceCreationCannotReuseMissingExcludedRoot(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "excluded-checkout")
+	policy := policyFor(t, root)
+	policy.ExcludedRoots = []string{path}
+	raw := fmt.Sprintf(`{"documentChanges":[{"kind":"create","uri":%q}]}`, watch.PathURI(path))
+	proposal, err := ValidateWorkspaceEdit(t.Context(), policy, json.RawMessage(raw), nil)
+	c.Assert(proposal, qt.IsNil)
+	assertCode(t, err, contract.CodePermissionDenied)
 }
 
 func TestAncestorAliasPreservesRootAndCheckoutBoundaries(t *testing.T) {
@@ -197,7 +227,7 @@ func TestAncestorAliasPreservesRootAndCheckoutBoundaries(t *testing.T) {
 		c.Assert(os.MkdirAll(directory, 0o700), qt.IsNil)
 		write(t, filepath.Join(directory, "a.go"), "package before\n")
 	}
-	c.Assert(os.Symlink(physical, alias), qt.IsNil)
+	requireSymlink(t, physical, alias)
 	policy := policyFor(t, root)
 	policy.ExcludedRoots = []string{nested, ignored}
 	// Model macOS's /var -> /private/var alias above the selected checkout.
@@ -213,9 +243,9 @@ func TestAncestorAliasPreservesRootAndCheckoutBoundaries(t *testing.T) {
 	c.Assert(proposal.Preconditions[0].URI, qt.Equals, watch.PathURI(filepath.Join(root, "a.go")))
 
 	// Add links after the snapshot to avoid making the inventory follow cycles.
-	c.Assert(os.Symlink(outside, filepath.Join(root, "escape")), qt.IsNil)
-	c.Assert(os.Symlink(root, filepath.Join(nested, "back")), qt.IsNil)
-	c.Assert(os.Symlink(filepath.Join(root, "a.go"), filepath.Join(outside, "inward.go")), qt.IsNil)
+	requireSymlink(t, outside, filepath.Join(root, "escape"))
+	requireSymlink(t, root, filepath.Join(nested, "back"))
+	requireSymlink(t, filepath.Join(root, "a.go"), filepath.Join(outside, "inward.go"))
 	for _, path := range []string{
 		filepath.Join(nested, "a.go"),
 		filepath.Join(aliasedRoot, "worktrees", "child", "a.go"),

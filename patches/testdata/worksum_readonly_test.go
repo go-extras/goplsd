@@ -43,6 +43,12 @@ func TestGoplsdWorkspaceChecksumReadOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	case func(...string) (map[string][]byte, error):
+		var err error
+		overlays, err = build("GOWORK=" + work)
+		if err != nil {
+			t.Fatal(err)
+		}
 	default:
 		t.Fatal("unknown overlay contract")
 	}

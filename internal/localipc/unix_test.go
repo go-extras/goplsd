@@ -148,6 +148,18 @@ func TestSocketOwnerAndIdentitySafeCleanup(t *testing.T) {
 	})
 	listener, err := Listen(dir, "service.sock")
 	requireUnixSocket(t, err)
+	t.Cleanup(func() {
+		if err := listener.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	unixListener, ok := listener.Listener.(*net.UnixListener)
+	if !ok {
+		t.Fatal("unexpected listener transport")
+	}
+	if err := unixListener.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	accepted := make(chan error, 1)
@@ -165,8 +177,13 @@ func TestSocketOwnerAndIdentitySafeCleanup(t *testing.T) {
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-accepted; err != nil {
-		t.Fatal(err)
+	select {
+	case err := <-accepted:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("peer admission did not complete", ctx.Err())
 	}
 	if second, err := Listen(dir, "service.sock"); err == nil {
 		if closeErr := second.Close(); closeErr != nil {
@@ -211,5 +228,50 @@ func TestVerifiedStaleSocketRecovery(t *testing.T) {
 	}
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type ancestorMetadata struct {
+	os.FileInfo
+	mode os.FileMode
+	stat syscall.Stat_t
+}
+
+func (m ancestorMetadata) Mode() os.FileMode { return m.mode }
+func (m ancestorMetadata) Sys() any          { return &m.stat }
+
+func TestRuntimeAncestorTrustRequiresOwnerAndSafePermissions(t *testing.T) {
+	info, err := os.Stat(privateDirectory(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("missing Unix ownership metadata")
+	}
+	current := stat.Uid
+	foreign := uint32(65534)
+	if current == foreign {
+		foreign--
+	}
+	for _, test := range []struct {
+		name string
+		uid  uint32
+		mode os.FileMode
+		want bool
+	}{
+		{"system temporary directory", 0, os.ModeDir | os.ModeSticky | 0o777, true},
+		{"own private directory", current, os.ModeDir | 0o700, true},
+		{"own sticky directory", current, os.ModeDir | os.ModeSticky | 0o777, true},
+		{"foreign sticky directory", foreign, os.ModeDir | os.ModeSticky | 0o777, false},
+		{"foreign readonly directory", foreign, os.ModeDir | 0o755, false},
+		{"writable without sticky bit", 0, os.ModeDir | 0o777, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			metadata := ancestorMetadata{FileInfo: info, mode: test.mode, stat: syscall.Stat_t{Uid: test.uid}}
+			if got := trustedAncestor(metadata); got != test.want {
+				t.Fatalf("ancestor trust=%v, want %v", got, test.want)
+			}
+		})
 	}
 }

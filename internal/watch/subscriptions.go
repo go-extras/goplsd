@@ -30,13 +30,14 @@ type registration struct {
 // Set is scoped to one keeper generation. Polling uses no retained OS watch
 // descriptors, and one bounded inventory can serve all its logical patterns.
 type Set struct {
-	mu            sync.Mutex
-	pollMu        sync.Mutex
-	options       Options
-	registrations map[string]registration
-	closed        bool
-	degraded      bool
-	nextToken     uint64
+	mu                 sync.Mutex
+	pollMu             sync.Mutex
+	options            Options
+	registrations      map[string]registration
+	closed             bool
+	degraded           bool
+	registrationFailed bool
+	nextToken          uint64
 }
 
 func New(options Options) (*Set, error) {
@@ -58,7 +59,9 @@ func (s *Set) Register(id string, raw json.RawMessage) error {
 func (s *Set) RegisterContext(ctx context.Context, id string, raw json.RawMessage) (resultErr error) {
 	defer func() {
 		if resultErr != nil {
-			s.MarkDegraded()
+			s.mu.Lock()
+			s.registrationFailed = true
+			s.mu.Unlock()
 		}
 	}()
 	if id == "" || len(id) > 256 || len(raw) > 1<<20 {
@@ -278,13 +281,15 @@ func (s *Set) matches(pattern pattern, path string) bool {
 func (s *Set) Status() (registrations, physical int, degraded bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.registrations), 0, s.degraded
+	return len(s.registrations), 0, s.degraded || s.registrationFailed
 }
 func (s *Set) MarkDegraded() { s.mu.Lock(); defer s.mu.Unlock(); s.degraded = true }
 func (s *Set) Close()        { s.mu.Lock(); defer s.mu.Unlock(); s.closed = true; clear(s.registrations) }
 
 // LSP glob operators: *, **, ?, character classes and brace alternatives.
 // Numeric ranges are rejected explicitly rather than silently under-watched.
+var numericGlobRange = regexp.MustCompile(`\{[-+]?[0-9]+\.\.[-+]?[0-9]+\}`)
+
 func compileGlob(glob string) (*regexp.Regexp, error) {
 	if glob == "" || len(glob) > 4096 {
 		return nil, errors.New("invalid glob length")
@@ -345,7 +350,8 @@ func compileGlob(glob string) (*regexp.Regexp, error) {
 			b.WriteString(regexp.QuoteMeta(string(glob[i])))
 		}
 	}
-	if brace || strings.Contains(glob, "..") {
+	parentComponent := slices.Contains(strings.Split(filepath.ToSlash(glob), "/"), "..")
+	if brace || parentComponent || numericGlobRange.MatchString(glob) {
 		return nil, errors.New("unsupported glob range or traversal")
 	}
 	b.WriteString("$")

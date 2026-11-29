@@ -57,25 +57,38 @@ func TestGoplsdNativeSSELifetime(t *testing.T) {
 		session := cache.NewSession(ctx, cache.New(nil))
 		sessions := &goplsdLifetimeSessions{session: session}
 		httpServer := httptest.NewServer(HTTPHandler(sessions, true, nil))
+		t.Cleanup(func() { httpServer.CloseClientConnections(); httpServer.Close() })
 		client := mcp.NewClient(&mcp.Implementation{Name: "goplsd-lifetime-fixture", Version: "1"}, nil)
 		connection, err := client.Connect(ctx, &mcp.SSEClientTransport{Endpoint: httpServer.URL + "/sessions/" + session.ID()}, nil)
 		if err != nil {
 			httpServer.Close()
 			t.Fatal(err)
 		}
-		done := make(chan error, 1)
-		go func() { done <- connection.Wait() }()
+		done := make(chan struct{})
+		var waitErr error
+		go func() { waitErr = connection.Wait(); close(done) }()
+		closeClient := sync.OnceValue(connection.Close)
+		t.Cleanup(func() {
+			if err := closeClient(); err != nil {
+				t.Error(err)
+			}
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Error("SSE client did not join")
+			}
+		})
 		sessions.retire(ctx)
 		select {
-		case err := <-done:
-			t.Fatal("native SSE disposition changed; revisit ledger", err)
+		case <-done:
+			t.Fatal("native SSE disposition changed; revisit ledger", waitErr)
 		case <-time.After(200 * time.Millisecond):
 		}
 		afterRetire := goplsdSSEReaders()
 		if afterRetire <= before {
 			t.Fatal("expected retained native SSE reader not observed", before, afterRetire)
 		}
-		if err := connection.Close(); err != nil {
+		if err := closeClient(); err != nil {
 			t.Fatal(err)
 		}
 		select {

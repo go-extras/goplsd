@@ -62,6 +62,15 @@ type ContextRecord struct {
 	Context workspace.Context
 	Used    time.Time
 	Pins    int
+	token   *recordToken
+}
+
+// Tokens distinguish two cache incarnations with the same context ID.
+type recordToken [1]byte
+
+type scopeGate struct {
+	ready chan struct{}
+	users int
 }
 type RemovedContext struct {
 	ContextID string `json:"contextId"`
@@ -77,6 +86,7 @@ type Service struct {
 	observer        *Observer
 	mu              sync.Mutex
 	contexts        map[string]ContextRecord
+	scopeGates      map[string]*scopeGate
 	removed         []RemovedContext
 	connections     map[net.Conn]struct{}
 	workers         sync.WaitGroup
@@ -89,7 +99,7 @@ type Service struct {
 }
 
 func New(config Config, factory manager.Factory) (*Service, error) {
-	if config.RuntimeDir == "" || config.ConfigDir == "" || config.BackendIdentity == "" {
+	if factory == nil || config.RuntimeDir == "" || config.ConfigDir == "" || config.BackendIdentity == "" {
 		return nil, failure(contract.CodeInvalidConfiguration, nil)
 	}
 	registry, err := project.Open(config.ConfigDir)
@@ -178,13 +188,27 @@ func (s *Service) Serve(ctx context.Context) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, listener.Close()) }()
+	return s.serveConnections(ctx, listener)
+}
+
+// Returning from this loop always joins connection workers. Serve keeps both
+// listener and singleton lock owned until this function has completed.
+func (s *Service) serveConnections(parent context.Context, listener net.Listener) (err error) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	stopped := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
+		defer close(stopped)
 		if err := listener.Close(); err != nil {
 			s.logClose(err)
 		}
 		s.closeConnections()
 	})
-	defer stop()
+	defer func() {
+		if !stop() {
+			<-stopped
+		}
+	}()
 	slots := make(chan struct{}, 64)
 	for {
 		conn, acceptErr := listener.Accept()
@@ -192,7 +216,8 @@ func (s *Service) Serve(ctx context.Context) (err error) {
 			if ctx.Err() != nil {
 				break
 			}
-			return acceptErr
+			err = acceptErr
+			break
 		}
 		select {
 		case slots <- struct{}{}:
@@ -207,9 +232,10 @@ func (s *Service) Serve(ctx context.Context) (err error) {
 			s.closeConnection(conn)
 		}
 	}
+	cancel()
 	s.closeConnections()
 	s.workers.Wait()
-	return nil
+	return err
 }
 
 func (s *Service) closeConnections() {
@@ -274,7 +300,7 @@ func (s *Service) handle(parent context.Context, conn net.Conn) {
 
 func (s *Service) respond(conn net.Conn, response Response) bool {
 	data, err := json.Marshal(response)
-	if err != nil || len(data) > 4<<20 {
+	if err != nil || len(data)+1 > 4<<20 {
 		data, err = json.Marshal(Response{Version: ProtocolVersion, Error: failureData(failure(contract.CodeResourceExhausted, nil))})
 		if err != nil {
 			return false

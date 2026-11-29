@@ -53,6 +53,9 @@ from `golang.org/x/tools/gopls` v0.24.0 at upstream commit
 `1f9922d1dcc5836d5c5bcb552c8fed230f885372`. Upstream code remains under the Go
 Authors' BSD license reproduced below. The build retains that license as
 `LICENSE.upstream` next to the private executable and provenance manifest.
+Original private guard additions retain their MIT headers; the builder also
+emits this repository's license as `LICENSE.goplsd`. Distributions of the private
+backend must retain both notices.
 The [patch ledger](docs/backend-patch.md) records the changes and removal policy.
 
 ```text

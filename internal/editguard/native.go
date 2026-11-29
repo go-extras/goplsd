@@ -91,7 +91,7 @@ func (v *validator) unified(ctx context.Context, text string) error {
 					return err
 				}
 			}
-			if newPath != "/dev/null" {
+			if newPath != "/dev/null" && newPath != oldPath {
 				if _, err := v.disk(ctx, newPath, oldPath != newPath); err != nil {
 					return err
 				}

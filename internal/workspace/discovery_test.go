@@ -125,6 +125,7 @@ func TestWorktreeParserPreservesMachinePathBytesAndMetadata(t *testing.T) {
 	}{
 		{name: "empty", data: ""},
 		{name: "truncated", data: "worktree " + root},
+		{name: "truncated final empty field", data: "worktree " + root + "\x00"},
 		{name: "relative", data: "worktree relative\x00\x00"},
 		{name: "missing record", data: "HEAD deadbeef\x00\x00"},
 		{name: "missing boundary", data: "worktree " + root + "\x00worktree " + bare + "\x00\x00"},
@@ -209,6 +210,33 @@ func TestBareRepositoryAndGitlessMissingRoot(t *testing.T) {
 	checkouts, err = r.Discover(t.Context(), gitless)
 	c.Assert(err, qt.IsNil)
 	c.Assert(checkouts[0].Available, qt.IsFalse)
+}
+
+func TestStaleWorktreeRecordNeverAdmitsAnUnrelatedDirectory(t *testing.T) {
+	t.Parallel()
+	for _, foreignRepository := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ordinary module", true: "different repository"}[foreignRepository], func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			root := repository(t)
+			child := filepath.Join(root, ".worktrees", "stale")
+			gitCommand(t, root, "worktree", "add", "--detach", child, "HEAD")
+			c.Assert(os.RemoveAll(child), qt.IsNil)
+			singleModule(t, child, "example.com/unrelated")
+			if foreignRepository {
+				gitCommand(t, child, "init", "-b", "main")
+			}
+			r := testResolver(t)
+			p := registration(t, root)
+			checkouts, err := r.Discover(t.Context(), p)
+			c.Assert(err, qt.IsNil)
+			stale := checkoutAt(t, checkouts, child)
+			c.Assert(stale.Available, qt.IsFalse)
+			c.Assert(stale.UnavailableReason, qt.Equals, "git_membership_unverified")
+			_, err = r.Resolve(t.Context(), p, child, "", "backend")
+			c.Assert(code(t, err), qt.Equals, contract.CodeUnavailableRoot)
+		})
+	}
 }
 
 func TestDiscoveryFailureIsTypedAndDoesNotDiscardRegistration(t *testing.T) {

@@ -41,9 +41,13 @@ type Doctor struct {
 	Policy        string             `json:"policy"`
 }
 type Detachment struct {
-	Project        *project.Project `json:"project,omitempty"`
-	DetachedLeases int              `json:"detachedLeases"`
-	Action         string           `json:"action"`
+	Project        *project.Project  `json:"project,omitempty"`
+	Committed      bool              `json:"committed"`
+	Durability     string            `json:"durability"`
+	AffectedLeases int               `json:"affectedLeases"`
+	DetachedLeases int               `json:"detachedLeases"`
+	Action         string            `json:"action"`
+	DrainError     *contract.Failure `json:"drainError,omitempty"`
 }
 
 func (s *Service) Control(ctx context.Context, request Request) Response {
@@ -55,6 +59,14 @@ func (s *Service) Control(ctx context.Context, request Request) Response {
 	result, err := s.control(ctx, request)
 	if err != nil {
 		response.Error = failureData(err)
+		// A published mutation cannot be reported as an ordinary failed CAS.
+		// Keep its new revision and the independent retirement outcome visible.
+		if _, committed := errors.AsType[*project.CommittedError](err); committed {
+			response.Result = result
+		}
+		if outcome, ok := result.(Detachment); ok && outcome.Committed {
+			response.Result = outcome
+		}
 		if conflict, ok := errors.AsType[*project.ConflictError](err); ok {
 			details := conflict.Details()
 			response.Conflict = &details
@@ -90,20 +102,16 @@ func (s *Service) control(ctx context.Context, request Request) (any, error) {
 			return nil, failure(contract.CodeInvalidConfiguration, nil)
 		}
 		p, err := s.registry.Update(ctx, request.ID, request.Revision, *request.Config)
-		if err != nil {
+		if _, committed := errors.AsType[*project.CommittedError](err); err != nil && !committed {
 			return nil, err
 		}
-		leases, err := s.detach(ctx, p.ID, "configuration_changed")
-		p = p.Redacted()
-		return Detachment{Project: &p, DetachedLeases: leases, Action: "drained"}, err
+		return s.finishMutation(ctx, p, err, "configuration_changed")
 	case "project.remove":
 		p, err := s.registry.Remove(ctx, request.ID, request.Revision)
-		if err != nil {
+		if _, committed := errors.AsType[*project.CommittedError](err); err != nil && !committed {
 			return nil, err
 		}
-		leases, err := s.detach(ctx, p.ID, "registration_removed")
-		p = p.Redacted()
-		return Detachment{Project: &p, DetachedLeases: leases, Action: "drained"}, err
+		return s.finishMutation(ctx, p, err, "registration_removed")
 	case "project.refresh":
 		p, err := s.registry.Get(ctx, request.ID)
 		if err != nil {
@@ -146,6 +154,22 @@ func (s *Service) control(ctx context.Context, request Request) (any, error) {
 	default:
 		return nil, failure(contract.CodeInvalidConfiguration, nil)
 	}
+}
+
+func (s *Service) finishMutation(ctx context.Context, p project.Project, commitErr error, reason string) (Detachment, error) {
+	leases, drainErr := s.detach(ctx, p.ID, reason)
+	p = p.Redacted()
+	outcome := Detachment{Project: &p, Committed: true, Durability: "confirmed", AffectedLeases: leases, Action: "drained"}
+	if commitErr != nil {
+		outcome.Durability = "unconfirmed"
+	}
+	if drainErr != nil {
+		outcome.Action = "retiring"
+		outcome.DrainError = failureData(drainErr)
+	} else {
+		outcome.DetachedLeases = leases
+	}
+	return outcome, errors.Join(commitErr, drainErr)
 }
 
 func (s *Service) status(ctx context.Context, request Request, redacted bool) (Status, error) {

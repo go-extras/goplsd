@@ -3,6 +3,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -236,7 +237,7 @@ func parse(operation string, args []string) (options, error) {
 	if opt.contextID != "" && (opt.root != "" || opt.profile != "") {
 		return opt, errors.New("--context cannot be combined with --root or --profile")
 	}
-	for _, value := range []*string{&opt.runtimeDir, &opt.configDir, &opt.backend, &opt.manifest} {
+	for _, value := range []*string{&opt.runtimeDir, &opt.configDir, &opt.backend, &opt.manifest, &opt.root} {
 		if *value != "" {
 			absolute, err := filepath.Abs(*value)
 			if err != nil {
@@ -293,8 +294,30 @@ func send(ctx context.Context, runtimeDir string, request service.Request) (conn
 	if err != nil {
 		return nil, nil, response{}, contract.NewError(contract.CodeBackendFailure, contract.Identity{}, err)
 	}
+	return handshake(ctx, conn, request)
+}
+
+func handshake(ctx context.Context, conn net.Conn, request service.Request) (connection net.Conn, buffer *bufio.Reader, reply response, resultErr error) {
 	accepted := false
+	interrupted := make(chan struct{})
+	var interruptErr error
+	stop := context.AfterFunc(ctx, func() {
+		defer close(interrupted)
+		interruptErr = closeSocket(conn)
+	})
 	defer func() {
+		if !stop() {
+			<-interrupted
+		}
+		if ctx.Err() != nil {
+			code := contract.CodeCancelled
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				code = contract.CodeTimeout
+			}
+			resultErr = contract.NewError(code, contract.Identity{}, errors.Join(ctx.Err(), resultErr, interruptErr))
+			accepted = false
+			connection, buffer, reply = nil, nil, response{}
+		}
 		if !accepted {
 			resultErr = errors.Join(resultErr, closeSocket(conn))
 		}
@@ -307,7 +330,7 @@ func send(ctx context.Context, runtimeDir string, request service.Request) (conn
 		return nil, nil, response{}, err
 	}
 	data, err := json.Marshal(request)
-	if err != nil || len(data) > bridge.MaxFrame {
+	if err != nil || len(data)+1 > bridge.MaxFrame {
 		return nil, nil, response{}, errors.New("management request exceeds size limit")
 	}
 	if _, err := conn.Write(append(data, '\n')); err != nil {
@@ -387,18 +410,18 @@ func closeSocket(conn net.Conn) error {
 
 func human(out io.Writer, result response) error {
 	if result.Error != nil {
-		_, err := fmt.Fprintf(out, "%s: %s\n", result.Error.Code, result.Error.Message)
+		if _, err := fmt.Fprintf(out, "%s: %s\n", result.Error.Code, result.Error.Message); err != nil {
+			return err
+		}
+		if len(result.Result) == 0 {
+			return nil
+		}
+	}
+	var data bytes.Buffer
+	if err := json.Indent(&data, result.Result, "", "  "); err != nil {
 		return err
 	}
-	var value any
-	if err := json.Unmarshal(result.Result, &value); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(out, string(data))
+	_, err := fmt.Fprintln(out, data.String())
 	return err
 }
 func write(stdout, stderr io.Writer, text string) int {

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,7 +28,7 @@ func (s *Session) Barrier(ctx context.Context) (resultErr error) {
 	if !filepath.IsAbs(s.spec.GoExecutable) {
 		return failure(contract.CodeInvalidConfiguration, s.Identity(), nil)
 	}
-	overlay, cleanup, err := workspaceChecksumOverlay(s.process.dir, s.spec.Environment)
+	overlay, cleanup, err := workspaceChecksumOverlay(ctx, s.process.dir, s.spec.Environment)
 	if err != nil {
 		return failure(contract.CodeWorkspaceLoadFailed, s.Identity(), err)
 	}
@@ -120,7 +121,7 @@ func validatePackages(parent context.Context, goExecutable, root string, environ
 	cmd.Stdout, cmd.Stderr = output, diagnostics
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
-		return 0, err
+		return 0, errors.Join(err, packageDiagnostic("package command failed", diagnostics.buffer.String()))
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -134,7 +135,7 @@ func validatePackages(parent context.Context, goExecutable, root string, environ
 		var pkg struct {
 			ImportPath string
 			Error      *struct{ Err string }
-			DepsErrors []json.RawMessage
+			DepsErrors []struct{ Err string }
 			Incomplete bool
 		}
 		if err := decoder.Decode(&pkg); errors.Is(err, io.EOF) {
@@ -143,7 +144,13 @@ func validatePackages(parent context.Context, goExecutable, root string, environ
 			return 0, err
 		}
 		if pkg.Error != nil || len(pkg.DepsErrors) > 0 || pkg.Incomplete || pkg.ImportPath == "" {
-			return 0, errors.New("package metadata load failed")
+			detail := ""
+			if pkg.Error != nil {
+				detail = pkg.Error.Err
+			} else if len(pkg.DepsErrors) > 0 {
+				detail = pkg.DepsErrors[0].Err
+			}
+			return 0, packageDiagnostic("package metadata load failed", detail)
 		}
 		count++
 		if count > 100000 {
@@ -151,4 +158,17 @@ func validatePackages(parent context.Context, goExecutable, root string, environ
 		}
 	}
 	return count, nil
+}
+
+// Diagnostics remain a private cause of CodeWorkspaceLoadFailed; public contract
+// serialization does not expose repository paths or native stderr.
+func packageDiagnostic(prefix, detail string) error {
+	detail = strings.TrimSpace(detail)
+	if len(detail) > 4096 {
+		detail = detail[:4096]
+	}
+	if detail == "" {
+		return errors.New(prefix)
+	}
+	return errors.New(prefix + ": " + detail)
 }

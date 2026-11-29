@@ -1,6 +1,6 @@
 --- a/internal/mcp/mcp.go
 +++ b/internal/mcp/mcp.go
-@@ -6,13 +6,17 @@
+@@ -6,15 +6,20 @@
  
  import (
  	"context"
@@ -17,8 +17,11 @@
 +	"runtime"
  	"strings"
  	"sync"
++	"time"
  
-@@ -56,6 +60,18 @@
+ 	"github.com/modelcontextprotocol/go-sdk/mcp"
+ 	"golang.org/x/tools/gopls/internal/cache"
+@@ -56,6 +61,18 @@
  		return fmt.Errorf("address %s implicitly binds all network interfaces; please use an explicit host such as 0.0.0.0 (all interfaces) or localhost (safer)", address)
  	}
  
@@ -37,17 +40,27 @@
  	listener, err := net.Listen("tcp", address)
  	if err != nil {
  		return err
-@@ -72,8 +88,24 @@
+@@ -72,11 +89,46 @@
  		defer log.Printf("Gopls MCP %s: exiting", kind)
  	}
  
 +	handler := HTTPHandler(sessions, isDaemon, rootsHandler)
 +	if token != "" {
++		listener = &privateListener{Listener: listener, pending: make(chan struct{}, 256)}
 +		native := handler
 +		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 +			if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
++				// A rejected body must not retain a pre-authentication slot.
++				r.Close = true
++				w.Header().Set("Connection", "close")
++				if conn, ok := r.Context().Value(privateConnectionKey{}).(*privateConnection); ok {
++					_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
++				}
 +				http.Error(w, "unauthorized", http.StatusUnauthorized)
 +				return
++			}
++			if conn, ok := r.Context().Value(privateConnectionKey{}).(*privateConnection); ok {
++				conn.authenticated()
 +			}
 +			native.ServeHTTP(w, r)
 +		})
@@ -63,10 +76,57 @@
  		BaseContext: func(net.Listener) context.Context {
  			return ctx
  		},
-@@ -85,6 +117,34 @@
++	}
++
++	if token != "" {
++		svr.ReadHeaderTimeout = 5 * time.Second
++		svr.MaxHeaderBytes = 16 << 10
++		svr.IdleTimeout = 30 * time.Second
++		svr.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
++			return context.WithValue(ctx, privateConnectionKey{}, conn)
++		}
+ 	}
+ 
+ 	// Run the server until cancellation.
+@@ -85,6 +137,69 @@
  		svr.Close() // ignore error
  	}()
  	return svr.Serve(listener)
++}
++
++// Only unauthenticated accepted sockets consume this budget. Authentication
++// releases it without a response deadline, so long-lived SSE remains valid.
++type privateListener struct {
++	net.Listener
++	pending chan struct{}
++}
++
++type privateConnectionKey struct{}
++type privateConnection struct {
++	net.Conn
++	pending chan struct{}
++	once    sync.Once
++}
++
++func (l *privateListener) Accept() (net.Conn, error) {
++	for {
++		conn, err := l.Listener.Accept()
++		if err != nil {
++			return nil, err
++		}
++		select {
++		case l.pending <- struct{}{}:
++			return &privateConnection{Conn: conn, pending: l.pending}, nil
++		default:
++			_ = conn.Close()
++		}
++	}
++}
++
++func (c *privateConnection) authenticated() { c.once.Do(func() { <-c.pending }) }
++func (c *privateConnection) Close() error {
++	c.authenticated()
++	return c.Conn.Close()
 +}
 +
 +// privateToken is the narrow goplsd transport patch. The supervisor owns the
@@ -209,7 +269,7 @@
  
  	// Write overlay files for unsaved editor buffers.
 -	overlay, cleanup, err := gocommand.WriteOverlays(s.buildOverlays())
-+	contents, err := s.buildOverlays()
++	contents, err := s.buildOverlays(inv.Env...)
 +	if err != nil {
 +		return nil, nil, err
 +	}
@@ -222,25 +282,46 @@
  // effective content, for each unsaved editor buffer, in the same form
  // as [packages.Cfg]'s Overlay field.
 -func (s *Snapshot) buildOverlays() map[string][]byte {
-+func (s *Snapshot) buildOverlays() (map[string][]byte, error) {
++func (s *Snapshot) buildOverlays(environment ...string) (map[string][]byte, error) {
  	overlays := make(map[string][]byte)
  	for _, overlay := range s.Overlays() {
  		if overlay.saved {
-@@ -501,7 +505,18 @@
+@@ -501,7 +505,39 @@
  		// sure this doesn't matter.
  		overlays[overlay.URI().Path()] = overlay.content
  	}
 -	return overlays
-+	if os.Getenv("GOPLSD_MCP_TOKEN_FILE") != "" && s.view.gowork != "" {
-+		// Workspace mode may update go.work.sum even with -mod=readonly.
-+		// An exact-content overlay makes Go refuse checksum writes while
-+		// preserving the selected workspace and existing checksum contents.
-+		path := s.view.gowork.Path() + ".sum"
-+		contents, err := os.ReadFile(path)
-+		if err != nil && !errors.Is(err, os.ErrNotExist) {
-+			return nil, err
++	if os.Getenv("GOPLSD_MCP_TOKEN_FILE") != "" {
++		work := ""
++		if s.view.typ == GoWorkView {
++			work = s.view.gowork.Path()
 +		}
-+		overlays[path] = contents
++		// The last invocation override wins, including GOWORK=off. A view
++		// can remember an ancestor go.work even when workspace mode is off.
++		for _, item := range environment {
++			if value, ok := strings.CutPrefix(item, "GOWORK="); ok {
++				switch value {
++				case "off":
++					work = ""
++				case "":
++					work = s.view.gowork.Path()
++				default:
++					work = value
++				}
++			}
++		}
++		if work != "" {
++			if !filepath.IsAbs(work) {
++				return nil, fmt.Errorf("private workspace path must be absolute")
++			}
++			// An exact-content overlay makes Go refuse workspace checksum writes.
++			path := work + ".sum"
++			contents, err := privateWorkspaceChecksum(path)
++			if err != nil {
++				return nil, err
++			}
++			overlays[path] = contents
++		}
 +	}
 +	return overlays, nil
  }
@@ -260,20 +341,26 @@
  	pkgs, err := packages.Load(cfg, query...)
  
  	// If the context was canceled, return early. Otherwise, we might be
-@@ -349,7 +352,11 @@
+@@ -349,11 +352,16 @@
  // multiple modules in one config, so buildOverlay needs to filter overlays by
  // module.
  // TODO(rfindley): ^^ is this still true?
 -func (s *Snapshot) config(ctx context.Context, allowNetwork AllowNetwork) *packages.Config {
 +func (s *Snapshot) config(ctx context.Context, allowNetwork AllowNetwork) (*packages.Config, error) {
-+	overlays, err := s.buildOverlays()
++	environment := s.view.Env()
++	overlays, err := s.buildOverlays(environment...)
 +	if err != nil {
 +		return nil, err
 +	}
  	cfg := &packages.Config{
  		Context:    ctx,
  		Dir:        s.view.root.Path(),
-@@ -366,7 +373,7 @@
+-		Env:        s.view.Env(),
++		Env:        environment,
+ 		BuildFlags: slices.Clone(s.view.folder.Options.BuildFlags),
+ 		Mode: packages.NeedName |
+ 			packages.NeedFiles |
+@@ -366,7 +374,7 @@
  			packages.LoadMode(packagesinternal.DepsErrors) |
  			packages.NeedForTest,
  		Fset:    nil, // we do our own parsing
@@ -282,7 +369,7 @@
  		Logf: func(format string, args ...any) {
  			if s.view.folder.Options.VerboseOutput {
  				event.Log(ctx, fmt.Sprintf(format, args...))
-@@ -381,7 +388,7 @@
+@@ -381,7 +389,7 @@
  	if typesinternal.SetUsesCgo(&types.Config{}) {
  		cfg.Mode |= packages.LoadMode(packagesinternal.TypecheckCgo)
  	}
@@ -291,3 +378,88 @@
  }
  
  // buildMetadata populates the updates map with metadata updates to
+--- /dev/null
++++ b/internal/cache/goplsd_checksum.go
+@@ -0,0 +1,60 @@
++// Copyright 2026 The goplsd Authors. All rights reserved.
++// Use of this source code is governed by the goplsd repository MIT license.
++
++package cache
++
++import (
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++)
++
++// privateWorkspaceChecksum reads only one bounded regular file, through a held
++// directory. O_NONBLOCK prevents a last-component FIFO replacement from stalling
++// before descriptor validation. A missing checksum is protected by empty bytes.
++func privateWorkspaceChecksum(path string) (_ []byte, resultErr error) {
++	const maximum = 16 << 20
++	root, err := os.OpenRoot(filepath.Dir(path) + string(os.PathSeparator) + ".")
++	if err != nil {
++		return nil, err
++	}
++	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
++	name := filepath.Base(path)
++	before, err := root.Lstat(name)
++	if errors.Is(err, os.ErrNotExist) {
++		return nil, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	if !before.Mode().IsRegular() || before.Size() > maximum {
++		return nil, fmt.Errorf("private workspace checksum is not a bounded regular file")
++	}
++	file, err := root.OpenFile(name, os.O_RDONLY|privateNonblockingRead, 0)
++	if err != nil {
++		return nil, err
++	}
++	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
++	opened, err := file.Stat()
++	if err != nil {
++		return nil, err
++	}
++	if !opened.Mode().IsRegular() || !os.SameFile(before, opened) || opened.Size() > maximum {
++		return nil, fmt.Errorf("private workspace checksum changed before reading")
++	}
++	content, err := io.ReadAll(io.LimitReader(file, maximum+1))
++	if err != nil {
++		return nil, err
++	}
++	after, statErr := file.Stat()
++	current, pathErr := root.Lstat(name)
++	if err := errors.Join(statErr, pathErr); err != nil {
++		return nil, err
++	}
++	if len(content) > maximum || !current.Mode().IsRegular() || !os.SameFile(opened, current) || !os.SameFile(opened, after) || after.Size() != opened.Size() || int64(len(content)) != after.Size() || !after.ModTime().Equal(opened.ModTime()) {
++		return nil, fmt.Errorf("private workspace checksum changed during bounded read")
++	}
++	return content, nil
++}
+--- /dev/null
++++ b/internal/cache/goplsd_checksum_unix.go
+@@ -0,0 +1,10 @@
++// Copyright 2026 The goplsd Authors. All rights reserved.
++// Use of this source code is governed by the goplsd repository MIT license.
++
++//go:build !windows
++
++package cache
++
++import "syscall"
++
++const privateNonblockingRead = syscall.O_NONBLOCK
+--- /dev/null
++++ b/internal/cache/goplsd_checksum_windows.go
+@@ -0,0 +1,6 @@
++// Copyright 2026 The goplsd Authors. All rights reserved.
++// Use of this source code is governed by the goplsd repository MIT license.
++
++package cache
++
++const privateNonblockingRead = 0

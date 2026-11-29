@@ -46,8 +46,12 @@ remove or check out anything.
 
 The common Git directory is a repository grouping key. A checkout ID additionally
 depends on physical directory and Git metadata identities. Linux uses device,
-inode and filesystem birth time; filesystems without birth time conservatively
-use metadata change time. Darwin uses device, inode and birth time. Windows uses
+inode and filesystem birth time. Both the checkout root and its Git metadata
+directory must expose stable birth time. If Linux cannot obtain this evidence,
+the checkout remains listed as unavailable with
+`unavailableReason: "stable_incarnation_unavailable"`. It does not substitute
+mutable ctime or inode-only identity and does not write a marker into the
+checkout. Darwin uses device, inode and birth time. Windows uses
 volume/file identity and creation time. This evidence is recomputed rather than
 kept only in an in-memory cache, so a deleted checkout recreated at the same path
 cannot inherit an earlier identity after a daemon restart. A move preserves the

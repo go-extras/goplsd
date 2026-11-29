@@ -27,9 +27,22 @@ type fakeFactory struct {
 	epoch                                                uint64
 	sessions                                             []*fakeSession
 	onOpen                                               func(context.Context) error
+	onClose                                              func(context.Context, *fakeSession) error
 	onCall                                               func(context.Context, *fakeSession, *mcp.CallToolParams) (*mcp.CallToolResult, error)
 	register                                             bool
 }
+
+type fakeStats struct {
+	opens, closes, connects, clientCloses, calls, drains int
+	sessions                                             []*fakeSession
+}
+
+func (f *fakeFactory) snapshot() fakeStats {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return fakeStats{f.opens, f.closes, f.connects, f.clientCloses, f.calls, f.drains, append([]*fakeSession(nil), f.sessions...)}
+}
+
 type fakeSession struct {
 	factory       *fakeFactory
 	identity      contract.Identity
@@ -91,9 +104,19 @@ func (s *fakeSession) NotifyChanges(context.Context, []watch.Event) error { retu
 func (s *fakeSession) Barrier(context.Context) error                      { return nil }
 func (s *fakeSession) Done() <-chan struct{}                              { return s.done }
 func (s *fakeSession) Err() error                                         { return errors.New("fixture session ended") }
-func (s *fakeSession) Close(context.Context) error {
-	s.once.Do(func() { close(s.done); s.factory.mu.Lock(); s.factory.closes++; s.factory.mu.Unlock() })
+func (s *fakeSession) Close(ctx context.Context) error {
+	s.factory.mu.Lock()
+	onClose := s.factory.onClose
+	s.factory.mu.Unlock()
+	if onClose != nil {
+		return onClose(ctx, s)
+	}
+	s.completeClose()
 	return nil
+}
+
+func (s *fakeSession) completeClose() {
+	s.once.Do(func() { close(s.done); s.factory.mu.Lock(); s.factory.closes++; s.factory.mu.Unlock() })
 }
 func (s *fakeSession) crash() {
 	s.factory.mu.Lock()
@@ -147,7 +170,7 @@ func fixture(t *testing.T, key string) Spec {
 	qt.New(t).Assert(os.WriteFile(filepath.Join(root, "data.txt"), []byte("initial"), 0o600), qt.IsNil)
 	return Spec{Key: key, ContextID: key, ProjectID: "project", Root: root, ProfileKey: "profile", ShardKey: "shard"}
 }
-func newTestManager(t *testing.T, f *fakeFactory, change func(*Options)) *Manager {
+func newTestManager(t *testing.T, f Factory, change func(*Options)) *Manager {
 	t.Helper()
 	o := DefaultOptions()
 	o.PollInterval = time.Hour
@@ -192,8 +215,8 @@ func TestConcurrentAcquireDeduplicatesAndCancellationIsLocal(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	m := newTestManager(t, f, nil)
 	spec := fixture(t, "one")
+	m := newTestManager(t, f, nil)
 	first, cancel := context.WithCancel(t.Context())
 	firstResult := make(chan error, 1)
 	go func() {
@@ -217,9 +240,7 @@ func TestConcurrentAcquireDeduplicatesAndCancellationIsLocal(t *testing.T) {
 	_, metadata, err := l.InitializeResult(t.Context())
 	c.Assert(err, qt.IsNil)
 	c.Assert(metadata.Fresh, qt.IsTrue)
-	f.mu.Lock()
-	c.Assert(f.opens, qt.Equals, 1)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().opens, qt.Equals, 1)
 	c.Assert(m.Status().Contexts[0].Clients, qt.Equals, 1)
 	c.Assert(m.Status().Contexts[0].ProjectID, qt.Equals, spec.ProjectID)
 	c.Assert(m.Status().Contexts[0].ShardKey, qt.Equals, spec.ShardKey)
@@ -228,17 +249,15 @@ func TestConcurrentAcquireDeduplicatesAndCancellationIsLocal(t *testing.T) {
 func TestDistinctClientsRetainOneKeeperAndCancelIndependently(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
-	m := newTestManager(t, f, nil)
 	spec := fixture(t, "one")
+	m := newTestManager(t, f, nil)
 	a, b := acquire(t, m, spec, "a"), acquire(t, m, spec, "b")
 	_, _, err := a.InitializeResult(t.Context())
 	c.Assert(err, qt.IsNil)
 	_, _, err = b.InitializeResult(t.Context())
 	c.Assert(err, qt.IsNil)
-	f.mu.Lock()
-	c.Assert(f.opens, qt.Equals, 1)
-	c.Assert(f.connects, qt.Equals, 2)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().opens, qt.Equals, 1)
+	c.Assert(f.snapshot().connects, qt.Equals, 2)
 	started := make(chan struct{})
 	var count atomic.Int32
 	f.mu.Lock()
@@ -262,24 +281,20 @@ func TestDistinctClientsRetainOneKeeperAndCancelIndependently(t *testing.T) {
 	c.Assert(<-second, qt.IsNil)
 	c.Assert(a.Release(), qt.IsNil)
 	c.Assert(b.Release(), qt.IsNil)
-	f.mu.Lock()
-	c.Assert(f.closes, qt.Equals, 0)
-	c.Assert(f.clientCloses, qt.Equals, 2)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().closes, qt.Equals, 0)
+	c.Assert(f.snapshot().clientCloses, qt.Equals, 2)
 	reconnected := acquire(t, m, spec, "later")
 	_, _, err = reconnected.InitializeResult(t.Context())
 	c.Assert(err, qt.IsNil)
-	f.mu.Lock()
-	c.Assert(f.opens, qt.Equals, 1)
-	c.Assert(f.connects, qt.Equals, 3)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().opens, qt.Equals, 1)
+	c.Assert(f.snapshot().connects, qt.Equals, 3)
 }
 
 func TestFreshnessReconstructsAndReconnectsIdleLeases(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{register: true}
-	m := newTestManager(t, f, nil)
 	spec := fixture(t, "one")
+	m := newTestManager(t, f, nil)
 	a, b := acquire(t, m, spec, "a"), acquire(t, m, spec, "b")
 	_, before, err := a.InitializeResult(t.Context())
 	c.Assert(err, qt.IsNil)
@@ -294,11 +309,9 @@ func TestFreshnessReconstructsAndReconnectsIdleLeases(t *testing.T) {
 	_, other, err := search(t, b)
 	c.Assert(err, qt.IsNil)
 	c.Assert(other.Identity, qt.Equals, after.Identity)
-	f.mu.Lock()
-	c.Assert(f.opens, qt.Equals, 2)
-	c.Assert(f.connects, qt.Equals, 4)
-	old := f.sessions[0]
-	f.mu.Unlock()
+	c.Assert(f.snapshot().opens, qt.Equals, 2)
+	c.Assert(f.snapshot().connects, qt.Equals, 4)
+	old := f.snapshot().sessions[0]
 	registrations, _, _ := old.subscriptions.Status()
 	c.Assert(registrations, qt.Equals, 0)
 	c.Assert(m.Status().Contexts[0].Registrations, qt.Equals, 1)
@@ -309,8 +322,8 @@ func TestFreshnessReconstructsAndReconnectsIdleLeases(t *testing.T) {
 func TestDiskWriteDuringNativeResultRejectsStaleResponse(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
-	m := newTestManager(t, f, nil)
 	spec := fixture(t, "one")
+	m := newTestManager(t, f, nil)
 	l := acquire(t, m, spec, "client")
 	f.onCall = func(_ context.Context, s *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
 		err := os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("concurrent"), 0o600)
@@ -333,8 +346,8 @@ func TestDiskWriteDuringNativeResultRejectsStaleResponse(t *testing.T) {
 func TestCrashNeverReplaysDispatchedOperationAndChangesEpoch(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
-	m := newTestManager(t, f, nil)
 	spec := fixture(t, "one")
+	m := newTestManager(t, f, nil)
 	l := acquire(t, m, spec, "client")
 	before := l.Metadata()
 	f.onCall = func(_ context.Context, s *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
@@ -345,26 +358,24 @@ func TestCrashNeverReplaysDispatchedOperationAndChangesEpoch(t *testing.T) {
 	code(t, err, contract.CodeBackendFailure)
 	c.Assert(result, qt.IsNil)
 	f.mu.Lock()
-	c.Assert(f.calls, qt.Equals, 1)
 	f.onCall = nil
 	f.mu.Unlock()
+	c.Assert(f.snapshot().calls, qt.Equals, 1)
 	_, after, err := search(t, l)
 	c.Assert(err, qt.IsNil)
 	c.Assert(after.Identity.BackendEpoch > before.Identity.BackendEpoch, qt.IsTrue)
 	c.Assert(after.Identity.Generation > before.Identity.Generation, qt.IsTrue)
-	f.mu.Lock()
-	c.Assert(f.calls, qt.Equals, 2)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().calls, qt.Equals, 2)
 	c.Assert(m.Status().Restarts > 0, qt.IsTrue)
 }
 
 func TestIdleLRUCapacityAndTTLWithClock(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
+	a, b, d := fixture(t, "a"), fixture(t, "b"), fixture(t, "d")
 	m := newTestManager(t, f, func(o *Options) { o.MaxContexts = 2; o.MaxInitializations = 2; o.IdleTTL = time.Minute })
 	clock := time.Unix(1000, 0)
 	m.now = func() time.Time { return clock }
-	a, b, d := fixture(t, "a"), fixture(t, "b"), fixture(t, "d")
 	la, lb := acquire(t, m, a, "a"), acquire(t, m, b, "b")
 	_, err := m.Acquire(t.Context(), d, "blocked", 0)
 	code(t, err, contract.CodeOverloaded)
@@ -381,11 +392,9 @@ func TestIdleLRUCapacityAndTTLWithClock(t *testing.T) {
 	status = m.Status()
 	c.Assert(status.Contexts, qt.HasLen, 0)
 	c.Assert(status.LastEviction, qt.Equals, "idle_ttl")
-	f.mu.Lock()
-	c.Assert(f.opens, qt.Equals, 3)
-	c.Assert(f.closes, qt.Equals, 3)
-	c.Assert(f.drains, qt.Equals, 1)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().opens, qt.Equals, 3)
+	c.Assert(f.snapshot().closes, qt.Equals, 3)
+	c.Assert(f.snapshot().drains, qt.Equals, 1)
 }
 
 func TestAdmissionRoundRobinBytesAndCancellation(t *testing.T) {
@@ -440,17 +449,16 @@ func TestRestartBudgetAndFailureDoesNotPoisonOtherShard(t *testing.T) {
 	f := &fakeFactory{onOpen: func(context.Context) error {
 		return contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil)
 	}}
+	bad, good := fixture(t, "bad"), fixture(t, "good")
 	m := newTestManager(t, f, nil)
-	bad := fixture(t, "bad")
 	_, err := m.Acquire(t.Context(), bad, "one", 0)
 	code(t, err, contract.CodeBackendFailure)
 	_, err = m.Acquire(t.Context(), bad, "two", 0)
 	code(t, err, contract.CodeBackendFailure)
 	f.mu.Lock()
-	c.Assert(f.opens, qt.Equals, 3)
 	f.onOpen = nil
 	f.mu.Unlock()
-	good := fixture(t, "good")
+	c.Assert(f.snapshot().opens, qt.Equals, 3)
 	good.ShardKey = "healthy"
 	lease := acquire(t, m, good, "three")
 	_, _, err = search(t, lease)
@@ -466,8 +474,8 @@ func TestDrainWaitsForDispatchedWorkAndInvalidatesOldLeases(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
 		f := &fakeFactory{}
-		m := newTestManager(t, f, nil)
 		spec := fixture(t, "one")
+		m := newTestManager(t, f, nil)
 		l := acquire(t, m, spec, "client")
 		started, allow := make(chan struct{}), make(chan struct{})
 		f.onCall = func(ctx context.Context, s *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
@@ -494,8 +502,8 @@ func TestDrainWaitsForDispatchedWorkAndInvalidatesOldLeases(t *testing.T) {
 		c.Assert(err, qt.IsNotNil)
 		f.mu.Lock()
 		f.onCall = nil
-		c.Assert(f.drains, qt.Equals, 1)
 		f.mu.Unlock()
+		c.Assert(f.snapshot().drains, qt.Equals, 1)
 		fresh := acquire(t, m, spec, "new")
 		_, _, err = search(t, fresh)
 		c.Assert(err, qt.IsNil)
@@ -506,8 +514,8 @@ func TestOneHundredCyclesReleaseOwnedResourcesAndCacheShard(t *testing.T) {
 	c := qt.New(t)
 	before := runtime.NumGoroutine()
 	f := &fakeFactory{}
-	m := newTestManager(t, f, func(o *Options) { o.MaxContexts = 2; o.MaxInitializations = 2; o.MaxSessionsPerShard = 100 })
 	spec := fixture(t, "cycle")
+	m := newTestManager(t, f, func(o *Options) { o.MaxContexts = 2; o.MaxInitializations = 2; o.MaxSessionsPerShard = 100 })
 	for i := range 100 {
 		current := spec
 		current.Key = fmt.Sprintf("cycle-%d", i)
@@ -525,21 +533,19 @@ func TestOneHundredCyclesReleaseOwnedResourcesAndCacheShard(t *testing.T) {
 	status := m.Status()
 	c.Assert(status.Pending, qt.Equals, 0)
 	c.Assert(status.Initializations, qt.Equals, 0)
-	f.mu.Lock()
-	c.Assert(f.opens, qt.Equals, 100)
-	c.Assert(f.closes, qt.Equals, 100)
-	c.Assert(f.connects, qt.Equals, 100)
-	c.Assert(f.clientCloses, qt.Equals, 100)
-	c.Assert(f.drains, qt.Equals, 100)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().opens, qt.Equals, 100)
+	c.Assert(f.snapshot().closes, qt.Equals, 100)
+	c.Assert(f.snapshot().connects, qt.Equals, 100)
+	c.Assert(f.snapshot().clientCloses, qt.Equals, 100)
+	c.Assert(f.snapshot().drains, qt.Equals, 100)
 	c.Assert(runtime.NumGoroutine() <= before+2, qt.IsTrue)
 }
 
 func TestPreservedMtimeContentChangeStillReconstructs(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
-	m := newTestManager(t, f, nil)
 	spec := fixture(t, "one")
+	m := newTestManager(t, f, nil)
 	path := filepath.Join(spec.Root, "data.txt")
 	oldTime := time.Now().Add(-time.Hour)
 	c.Assert(os.Chtimes(path, oldTime, oldTime), qt.IsNil)
@@ -556,8 +562,8 @@ func TestPreservedMtimeContentChangeStillReconstructs(t *testing.T) {
 func TestSessionBudgetBoundsLoadsAndRotatesIdleClientLeases(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
-	m := newTestManager(t, f, func(o *Options) { o.MaxSessionsPerShard = 2 })
 	spec := fixture(t, "one")
+	m := newTestManager(t, f, func(o *Options) { o.MaxSessionsPerShard = 2 })
 	lease := acquire(t, m, spec, "client")
 	_, before, err := search(t, lease)
 	c.Assert(err, qt.IsNil)
@@ -568,34 +574,29 @@ func TestSessionBudgetBoundsLoadsAndRotatesIdleClientLeases(t *testing.T) {
 	c.Assert(os.WriteFile(path, []byte("third"), 0o600), qt.IsNil)
 	_, _, err = search(t, lease)
 	code(t, err, contract.CodeResourceExhausted)
-	f.mu.Lock()
-	c.Assert(f.opens, qt.Equals, 2)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().opens, qt.Equals, 2)
 	m.sweep()
 	result, after, err := search(t, lease)
 	c.Assert(err, qt.IsNil)
 	c.Assert(resultText(t, result), qt.Equals, "third")
 	c.Assert(after.Identity.BackendEpoch > before.Identity.BackendEpoch, qt.IsTrue)
 	c.Assert(m.Status().Contexts[0].Clients, qt.Equals, 1)
-	f.mu.Lock()
-	c.Assert(f.drains, qt.Equals, 1)
-	c.Assert(f.opens, qt.Equals, 3)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().drains, qt.Equals, 1)
+	c.Assert(f.snapshot().opens, qt.Equals, 3)
 }
 
 func TestExplicitPolicyDenialAndInvalidConfiguration(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
+	spec := fixture(t, "one")
 	m := newTestManager(t, f, nil)
-	l := acquire(t, m, fixture(t, "one"), "client")
+	l := acquire(t, m, spec, "client")
 	for _, name := range []string{"go_vulncheck", "go_future_mutation"} {
 		result, _, err := l.CallTool(t.Context(), &mcp.CallToolParams{Name: name}, 0)
 		c.Assert(result, qt.IsNil)
 		c.Assert(err, qt.IsNotNil)
 	}
-	f.mu.Lock()
-	c.Assert(f.calls, qt.Equals, 0)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().calls, qt.Equals, 0)
 	o := DefaultOptions()
 	o.MaxInitializations = o.MaxContexts + 1
 	_, err := New(f, o)
@@ -606,24 +607,28 @@ func TestDeliveryPinBlocksRefreshAndIgnoresHandlerReturnCancellation(t *testing.
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
 		f := &fakeFactory{}
-		m := newTestManager(t, f, nil)
 		spec := fixture(t, "one")
+		m := newTestManager(t, f, nil)
 		lease := acquire(t, m, spec, "client")
 		_, metadata, err := search(t, lease)
 		c.Assert(err, qt.IsNil)
 		handler, cancelHandler := context.WithCancel(t.Context())
 		delivery, release, err := lease.PinDelivery(handler, metadata)
 		c.Assert(err, qt.IsNil)
+		t.Cleanup(release)
 		cancelHandler()
 		c.Assert(delivery.Err(), qt.IsNil)
 		c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("updated"), 0o600), qt.IsNil)
 		finished := make(chan error, 1)
 		go func() { _, _, err := search(t, lease); finished <- err }()
 		synctest.Wait()
-		f.mu.Lock()
-		c.Assert(f.opens, qt.Equals, 1)
-		f.mu.Unlock()
+		c.Assert(f.snapshot().opens, qt.Equals, 1)
 		c.Assert(m.Status().Deliveries, qt.Equals, 1)
+		_, lateRelease, err := lease.PinDelivery(t.Context(), metadata)
+		if lateRelease != nil {
+			lateRelease()
+		}
+		code(t, err, contract.CodeNotReady)
 		release()
 		c.Assert(<-finished, qt.IsNil)
 		c.Assert(m.Status().Deliveries, qt.Equals, 0)
@@ -635,26 +640,24 @@ func TestDeliveryPinBlocksRefreshAndIgnoresHandlerReturnCancellation(t *testing.
 func TestDeliveryPinProtectsCacheRotationAndRetirementCancelsWrite(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
-	m := newTestManager(t, f, func(o *Options) { o.MaxSessionsPerShard = 1 })
 	spec := fixture(t, "one")
+	m := newTestManager(t, f, func(o *Options) { o.MaxSessionsPerShard = 1 })
 	lease := acquire(t, m, spec, "client")
 	_, metadata, err := search(t, lease)
 	c.Assert(err, qt.IsNil)
 	_, release, err := lease.PinDelivery(t.Context(), metadata)
 	c.Assert(err, qt.IsNil)
+	t.Cleanup(release)
 	m.sweep()
-	f.mu.Lock()
-	c.Assert(f.drains, qt.Equals, 0)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().drains, qt.Equals, 0)
 	release()
 	m.sweep()
-	f.mu.Lock()
-	c.Assert(f.drains, qt.Equals, 1)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().drains, qt.Equals, 1)
 	_, metadata, err = search(t, lease)
 	c.Assert(err, qt.IsNil)
 	delivery, release, err := lease.PinDelivery(t.Context(), metadata)
 	c.Assert(err, qt.IsNil)
+	t.Cleanup(release)
 	removed := make(chan error, 1)
 	go func() { removed <- m.Remove(t.Context(), spec.Key) }()
 	<-delivery.Done()
@@ -668,8 +671,8 @@ func TestDeliveryPinProtectsCacheRotationAndRetirementCancelsWrite(t *testing.T)
 func TestWorkspaceDeclarationChangeRequiresNewResolvedContext(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
-	m := newTestManager(t, f, nil)
 	spec := fixture(t, "one")
+	m := newTestManager(t, f, nil)
 	declaration := filepath.Join(spec.Root, "go.mod")
 	c.Assert(os.WriteFile(declaration, []byte("module before\n"), 0o600), qt.IsNil)
 	spec.ConfigurationFiles = []string{declaration}
@@ -681,23 +684,23 @@ func TestWorkspaceDeclarationChangeRequiresNewResolvedContext(t *testing.T) {
 	result, _, err := search(t, lease)
 	code(t, err, contract.CodeStaleGeneration)
 	c.Assert(result, qt.IsNil)
-	f.mu.Lock()
-	c.Assert(f.opens, qt.Equals, 1)
-	f.mu.Unlock()
+	c.Assert(f.snapshot().opens, qt.Equals, 1)
 	c.Assert(m.Status().Contexts[0].Fresh, qt.IsFalse)
 }
 
 func TestDeliveryDeadlineCancelsWriteWithoutPrematurePinRelease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
+		spec := fixture(t, "one")
 		m := newTestManager(t, &fakeFactory{}, nil)
-		lease := acquire(t, m, fixture(t, "one"), "client")
+		lease := acquire(t, m, spec, "client")
 		_, metadata, err := search(t, lease)
 		c.Assert(err, qt.IsNil)
 		parent, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		delivery, release, err := lease.PinDelivery(parent, metadata)
 		c.Assert(err, qt.IsNil)
+		t.Cleanup(release)
 		<-delivery.Done()
 		c.Assert(delivery.Err(), qt.ErrorIs, context.DeadlineExceeded)
 		c.Assert(m.Status().Deliveries, qt.Equals, 1)
@@ -710,13 +713,14 @@ func TestDrainJoinsRetiringDeliveryAfterRemovalCallerCancels(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
 		f := &fakeFactory{}
-		m := newTestManager(t, f, nil)
 		spec := fixture(t, "one")
+		m := newTestManager(t, f, nil)
 		lease := acquire(t, m, spec, "client")
 		_, metadata, err := search(t, lease)
 		c.Assert(err, qt.IsNil)
 		delivery, release, err := lease.PinDelivery(t.Context(), metadata)
 		c.Assert(err, qt.IsNil)
+		t.Cleanup(release)
 		removal, cancel := context.WithCancel(t.Context())
 		cancel()
 		code(t, m.Remove(removal, spec.Key), contract.CodeCancelled)
@@ -730,14 +734,10 @@ func TestDrainJoinsRetiringDeliveryAfterRemovalCallerCancels(t *testing.T) {
 		drained := make(chan error, 1)
 		go func() { drained <- m.Drain(t.Context(), spec.ShardKey, "backend_upgrade") }()
 		synctest.Wait()
-		f.mu.Lock()
-		c.Assert(f.drains, qt.Equals, 0)
-		f.mu.Unlock()
+		c.Assert(f.snapshot().drains, qt.Equals, 0)
 		release()
 		c.Assert(<-drained, qt.IsNil)
-		f.mu.Lock()
-		c.Assert(f.drains, qt.Equals, 1)
-		f.mu.Unlock()
+		c.Assert(f.snapshot().drains, qt.Equals, 1)
 		c.Assert(m.Status().Contexts, qt.HasLen, 0)
 		c.Assert(m.Status().Closing, qt.Equals, 0)
 		c.Assert(m.Status().Deliveries, qt.Equals, 0)

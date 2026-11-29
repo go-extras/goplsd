@@ -51,28 +51,8 @@ func (w goplsdDiscovery) Write(data []byte) (int, error) {
 func TestGoplsdPrivateTransportAuthentication(t *testing.T) {
 	// Uses only an empty synthetic session registry. The HTTP listener itself is
 	// the patched Serve entry point, not a test copy of its authentication logic.
-	token := strings.Repeat("ab", 32)
-	path := filepath.Join(t.TempDir(), "credential")
-	if err := os.WriteFile(path, []byte(token), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GOPLSD_MCP_TOKEN_FILE", path)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	addresses := make(chan string, 1)
-	previous := log.Writer()
-	log.SetOutput(goplsdDiscovery{addresses})
-	defer log.SetOutput(previous)
-	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, "127.0.0.1:0", goplsdSessions{}, true, nil) }()
-	var address string
-	select {
-	case address = <-addresses:
-	case err := <-done:
-		t.Fatal("startup", err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
+	address, token := goplsdPrivateServer(t, goplsdSessions{})
+	ctx := t.Context()
 	client := &http.Client{Timeout: time.Second}
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut} {
 		for _, authorization := range []string{"", "Bearer wrong", "Bearer " + token} {
@@ -102,15 +82,7 @@ func TestGoplsdPrivateTransportAuthentication(t *testing.T) {
 			}
 		}
 	}
-	cancel()
-	select {
-	case err := <-done:
-		if !errors.Is(err, http.ErrServerClosed) {
-			t.Fatal(err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("MCP listener did not stop")
-	}
+
 }
 
 func TestGoplsdPrivateCredentialRefusals(t *testing.T) {
@@ -147,4 +119,42 @@ func TestGoplsdPrivateCredentialRefusals(t *testing.T) {
 			t.Fatal("credential symlink accepted")
 		}
 	}
+}
+
+func goplsdPrivateServer(t *testing.T, sessions Sessions) (string, string) {
+	t.Helper()
+	token := strings.Repeat("ab", 32)
+	path := filepath.Join(t.TempDir(), "credential")
+	if err := os.WriteFile(path, []byte(token), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOPLSD_MCP_TOKEN_FILE", path)
+	ctx, cancel := context.WithCancel(t.Context())
+	addresses := make(chan string, 1)
+	previous := log.Writer()
+	log.SetOutput(goplsdDiscovery{addresses})
+	done := make(chan struct{})
+	var serveErr error
+	go func() { serveErr = Serve(ctx, "127.0.0.1:0", sessions, true, nil); close(done) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+			if !errors.Is(serveErr, http.ErrServerClosed) {
+				t.Error("MCP listener shutdown", serveErr)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("MCP listener did not join")
+		}
+		log.SetOutput(previous)
+	})
+	select {
+	case address := <-addresses:
+		return address, token
+	case <-done:
+		t.Fatal("startup", serveErr)
+	case <-time.After(10 * time.Second):
+		t.Fatal("MCP listener startup expired")
+	}
+	return "", ""
 }

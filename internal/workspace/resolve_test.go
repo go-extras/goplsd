@@ -81,7 +81,7 @@ func TestAncestorWorkspaceAndExternalReplacementsHaveExplicitAuthority(t *testin
 	singleModule(t, dependency, "example.com/dependency")
 	// The workspace override makes this missing module-local replacement
 	// irrelevant; its relative path must not be interpreted from go.work.
-	writeFixture(t, filepath.Join(a, "go.mod"), "module example.com/a\n\ngo 1.26.0\nreplace example.com/dependency => ../missing\n")
+	writeFixture(t, filepath.Join(a, "go.mod"), "module example.com/a\n\ngo 1.26.0\nrequire example.com/dependency v1.0.0\nreplace example.com/dependency => ../missing\n")
 	workFile := filepath.Join(parent, "go.work")
 	workContent := "go 1.26.0\nuse (\n ./a\n ./b\n)\nreplace example.com/dependency => ./dependency\n"
 	writeFixture(t, workFile, workContent)
@@ -127,7 +127,7 @@ func TestWorkspaceOffAndModuleLocalReplacementResolveFromModule(t *testing.T) {
 	a, dependency := filepath.Join(parent, "a"), filepath.Join(parent, "dependency")
 	singleModule(t, a, "example.com/a")
 	singleModule(t, dependency, "example.com/dependency")
-	writeFixture(t, filepath.Join(a, "go.mod"), "module example.com/a\n\ngo 1.26.0\nreplace example.com/dependency => ../dependency\n")
+	writeFixture(t, filepath.Join(a, "go.mod"), "module example.com/a\n\ngo 1.26.0\nrequire example.com/dependency v1.0.0\nreplace example.com/dependency => ../dependency\n")
 	writeFixture(t, filepath.Join(parent, "go.work"), "this workspace is malformed\n")
 	p := registration(t, a)
 	p.Discovery = "none"
@@ -146,7 +146,7 @@ func TestWorkspaceOffAndModuleLocalReplacementResolveFromModule(t *testing.T) {
 	c.Assert(code(t, err), qt.Equals, contract.CodeWorkspaceLoadFailed)
 	other := filepath.Join(parent, "other")
 	singleModule(t, other, "example.com/dependency")
-	writeFixture(t, filepath.Join(a, "go.mod"), "module example.com/a\n\ngo 1.26.0\nreplace example.com/dependency => ../other\n")
+	writeFixture(t, filepath.Join(a, "go.mod"), "module example.com/a\n\ngo 1.26.0\nrequire example.com/dependency v1.0.0\nreplace example.com/dependency => ../other\n")
 	changed, err := r.Resolve(t.Context(), p, "", "off", "backend")
 	c.Assert(err, qt.IsNil)
 	c.Assert(changed.SourceRoots, qt.DeepEquals, []string{a, other})

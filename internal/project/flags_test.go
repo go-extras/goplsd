@@ -27,6 +27,17 @@ func TestBuildFlagsCannotEnableWritesOrAlternateSourceViews(t *testing.T) {
 		{name: "external compiler", flags: []string{"-toolexec=arbitrary-command"}},
 		{name: "replacement cwd", flags: []string{"-C=elsewhere"}},
 		{name: "output file", flags: []string{"-o=source.go"}},
+		{name: "action graph output", flags: []string{"-debug-actiongraph=go.mod"}},
+		{name: "runtime trace output", flags: []string{"-debug-runtime-trace", "go.sum"}},
+		{name: "trace output in environment", env: "-debug-trace=go.mod"},
+		{name: "boolean flag cannot hide replacement tool", flags: []string{"-buildvcs", "-toolexec=/untrusted/wrapper"}},
+		{name: "boolean flag cannot hide output", env: "-buildvcs -debug-actiongraph=go.mod"},
+		{name: "compiler CPU profile output", flags: []string{"-gcflags=all=-cpuprofile=go.mod"}},
+		{name: "compiler assembly header output", flags: []string{"-gcflags", "all=-asmhdr go.mod"}},
+		{name: "compiler optimization log output", flags: []string{"-gcflags=all=-json=0,/tmp/output"}},
+		{name: "compiler SSA dump output", flags: []string{"-gcflags=-d=ssa/all/dump=main"}},
+		{name: "linker profile output", flags: []string{"-ldflags=-memprofile=go.mod"}},
+		{name: "assembler output", flags: []string{"-asmflags=-o=go.mod"}},
 		{name: "extra package", flags: []string{"elsewhere/..."}},
 		{name: "unterminated environment", env: `"-tags=broken`},
 	}
@@ -41,7 +52,7 @@ func TestBuildFlagsCannotEnableWritesOrAlternateSourceViews(t *testing.T) {
 	t.Run("precedence and legitimate compiler flags", func(t *testing.T) {
 		t.Parallel()
 		c := qt.New(t)
-		mode, err := ModuleMode([]string{"-mod=vendor", "-tags", "one,two", "-gcflags", "all=-N -l"}, `-mod=readonly '-ldflags=-X example.Value=one two'`)
+		mode, err := ModuleMode([]string{"-mod=vendor", "-buildvcs", "-tags", "one,two", "-gcflags", "all=-N -l"}, `-mod=readonly '-ldflags=-X example.Value=one two'`)
 		c.Assert(err, qt.IsNil)
 		c.Assert(mode, qt.Equals, "vendor")
 		c.Assert(ValidateProfile(Profile{BuildFlags: []string{"-mod=readonly"}}), qt.IsNil)

@@ -90,11 +90,13 @@ func TestInventoryBoundsFiltersNestedRootsAndSymlinks(t *testing.T) {
 	limited.MaxBytes = 1
 	_, err = Scan(t.Context(), limited)
 	assertCode(t, err, contract.CodeResourceExhausted)
-	outside := t.TempDir()
-	write(t, filepath.Join(outside, "foreign.go"), "package q\n")
-	c.Assert(os.Symlink(filepath.Join(outside, "foreign.go"), filepath.Join(root, "escape.go")), qt.IsNil)
-	_, err = Scan(t.Context(), options)
-	assertCode(t, err, contract.CodePermissionDenied)
+	t.Run("escaping symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		write(t, filepath.Join(outside, "foreign.go"), "package q\n")
+		symlink(t, filepath.Join(outside, "foreign.go"), filepath.Join(root, "escape.go"))
+		_, err := Scan(t.Context(), options)
+		assertCode(t, err, contract.CodePermissionDenied)
+	})
 }
 
 func TestSubscriptionsRegisterRetryDeliveryAndUnregister(t *testing.T) {
@@ -181,24 +183,31 @@ func TestURIAndGlobValidation(t *testing.T) {
 }
 
 func TestPinnedRootReplacementCannotWidenReadScope(t *testing.T) {
-	c := qt.New(t)
-	parent, outside := t.TempDir(), t.TempDir()
-	root := filepath.Join(parent, "root")
-	c.Assert(os.Mkdir(root, 0o700), qt.IsNil)
-	write(t, filepath.Join(root, "original.go"), "package original\n")
-	write(t, filepath.Join(outside, "foreign.go"), "package foreign\n")
-	options, err := Pin(testOptions(root))
-	c.Assert(err, qt.IsNil)
-	_, err = Scan(t.Context(), options)
-	c.Assert(err, qt.IsNil)
-	c.Assert(os.Rename(root, filepath.Join(parent, "retired")), qt.IsNil)
-	c.Assert(os.Symlink(outside, root), qt.IsNil)
-	_, err = Scan(t.Context(), options)
-	assertCode(t, err, contract.CodeUnavailableRoot)
-	c.Assert(os.Remove(root), qt.IsNil)
-	c.Assert(os.Mkdir(root, 0o700), qt.IsNil)
-	_, err = Scan(t.Context(), options)
-	assertCode(t, err, contract.CodeUnavailableRoot)
+	for _, test := range []struct {
+		name string
+		link bool
+	}{{"symlink replacement", true}, {"new directory", false}} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			parent, outside := t.TempDir(), t.TempDir()
+			root := filepath.Join(parent, "root")
+			c.Assert(os.Mkdir(root, 0o700), qt.IsNil)
+			write(t, filepath.Join(root, "original.go"), "package original\n")
+			write(t, filepath.Join(outside, "foreign.go"), "package foreign\n")
+			options, err := Pin(testOptions(root))
+			c.Assert(err, qt.IsNil)
+			_, err = Scan(t.Context(), options)
+			c.Assert(err, qt.IsNil)
+			c.Assert(os.Rename(root, filepath.Join(parent, "retired")), qt.IsNil)
+			if test.link {
+				symlink(t, outside, root)
+			} else {
+				c.Assert(os.Mkdir(root, 0o700), qt.IsNil)
+			}
+			_, err = Scan(t.Context(), options)
+			assertCode(t, err, contract.CodeUnavailableRoot)
+		})
+	}
 }
 
 func TestPinnedRootSupportsAnotherOpenDirectoryHandle(t *testing.T) {

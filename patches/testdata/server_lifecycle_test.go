@@ -32,6 +32,19 @@ func TestGoplsdNativeWatcherLifetime(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		closed := false
+		closeWatcher := func() error {
+			if closed {
+				return nil
+			}
+			closed = true
+			return watcher.Close()
+		}
+		t.Cleanup(func() {
+			if err := closeWatcher(); err != nil {
+				t.Error(err)
+			}
+		})
 		if err := watcher.WatchDir(dir); err != nil {
 			t.Fatal(err)
 		}
@@ -50,7 +63,7 @@ func TestGoplsdNativeWatcherLifetime(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatal("native watcher lifetime disposition changed; revisit patch ledger")
 		}
-		if err := watcher.Close(); err != nil {
+		if err := closeWatcher(); err != nil {
 			t.Fatal(err)
 		}
 		afterClose := goplsdInotifyDescriptors()

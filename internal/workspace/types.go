@@ -13,21 +13,22 @@ type Runner func(ctx context.Context, executable, directory string, environment,
 
 // Checkout keeps repository grouping separate from one physical incarnation.
 type Checkout struct {
-	ID           string `json:"id"`
-	RepositoryID string `json:"repositoryId,omitempty"`
-	Root         string `json:"root"`
-	OriginalRoot string `json:"originalRoot"`
-	GitDirectory string `json:"gitDirectory,omitempty"`
-	Generation   uint64 `json:"generation"`
-	HEAD         string `json:"head,omitempty"`
-	Branch       string `json:"branch,omitempty"`
-	Bare         bool   `json:"bare,omitempty"`
-	Detached     bool   `json:"detached,omitempty"`
-	Locked       bool   `json:"locked,omitempty"`
-	LockReason   string `json:"lockReason,omitempty"`
-	Prunable     bool   `json:"prunable,omitempty"`
-	PruneReason  string `json:"pruneReason,omitempty"`
-	Available    bool   `json:"available"`
+	ID                string `json:"id"`
+	RepositoryID      string `json:"repositoryId,omitempty"`
+	Root              string `json:"root"`
+	OriginalRoot      string `json:"originalRoot"`
+	GitDirectory      string `json:"gitDirectory,omitempty"`
+	Generation        uint64 `json:"generation"`
+	HEAD              string `json:"head,omitempty"`
+	Branch            string `json:"branch,omitempty"`
+	Bare              bool   `json:"bare,omitempty"`
+	Detached          bool   `json:"detached,omitempty"`
+	Locked            bool   `json:"locked,omitempty"`
+	LockReason        string `json:"lockReason,omitempty"`
+	Prunable          bool   `json:"prunable,omitempty"`
+	PruneReason       string `json:"pruneReason,omitempty"`
+	Available         bool   `json:"available"`
+	UnavailableReason string `json:"unavailableReason,omitempty"`
 }
 
 // Module identifies a source module and its selected directory.

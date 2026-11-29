@@ -3,8 +3,8 @@ package bridge
 
 import (
 	"bufio"
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	segmentjson "github.com/segmentio/encoding/json"
 
 	"github.com/go-extras/goplsd/internal/contract"
 )
@@ -91,6 +92,12 @@ func (t *Transport) Read(ctx context.Context) (jsonrpc.Message, error) {
 		if !ok {
 			return msg, nil
 		}
+		// The SDK rejects unknown/malformed notifications before middleware.
+		// Drop those before charging admission; they have no response on which
+		// a charge could otherwise be released.
+		if !req.ID.IsValid() && !validNotification(req) {
+			continue
+		}
 		extra := &mcp.RequestExtra{Header: http.Header{receivedHeader: []string{strconv.FormatInt(time.Now().UnixNano(), 10)}}}
 		req.Extra = extra
 		t.mu.Lock()
@@ -123,16 +130,12 @@ func (t *Transport) Read(ctx context.Context) (jsonrpc.Message, error) {
 			}
 			if req.Method == "notifications/cancelled" {
 				var params mcp.CancelledParams
-				if err := json.Unmarshal(req.Params, &params); err != nil {
-					t.mu.Unlock()
-					return nil, err
-				}
+				// Already validated using the SDK's case-sensitive decoder.
+				decode := segmentjson.NewDecoder(bytes.NewReader(req.Params))
+				decode.DontMatchCaseInsensitiveStructFields()
+				decodeErr := decode.Decode(&params)
 				id, err := jsonrpc.MakeID(params.RequestID)
-				if err != nil {
-					t.mu.Unlock()
-					return nil, err
-				}
-				if pending, exists := t.pending[id]; exists {
+				if pending, exists := t.pending[id]; exists && decodeErr == nil && err == nil {
 					pending.cancelled = true
 					if pending.delivery != nil {
 						pending.delivery.cancel()
@@ -151,6 +154,44 @@ func (t *Transport) Read(ctx context.Context) (jsonrpc.Message, error) {
 	}
 }
 
+// Keep this list aligned with the four server notifications in the pinned SDK.
+// DecodeMessage has already enforced its JSON nesting bound. Matching the same
+// case-sensitive decoder ensures every charged notification reaches middleware.
+func validNotification(request *jsonrpc.Request) bool {
+	var params any
+	switch request.Method {
+	case "notifications/cancelled":
+		// The SDK cancellation preempter runs before receiving middleware and
+		// rejects missing params or invalid ID types there. Match that path as
+		// well as the ordinary typed-parameter decoder before charging a slot.
+		var cancelled mcp.CancelledParams
+		decoder := segmentjson.NewDecoder(bytes.NewReader(request.Params))
+		decoder.DontMatchCaseInsensitiveStructFields()
+		if err := decoder.Decode(&cancelled); err != nil {
+			return false
+		}
+		_, err := jsonrpc.MakeID(cancelled.RequestID)
+		return err == nil
+	case "notifications/initialized":
+		params = &mcp.InitializedParams{}
+	case "notifications/roots/list_changed":
+		params = &mcp.RootsListChangedParams{} //nolint:staticcheck // Roots notifications are part of the qualified MCP 2025-11-25 protocol.
+	case "notifications/progress":
+		if len(request.Params) == 0 || bytes.Equal(bytes.TrimSpace(request.Params), []byte("null")) {
+			return false
+		}
+		params = &mcp.ProgressNotificationParams{}
+	default:
+		return false
+	}
+	if len(request.Params) == 0 {
+		return true
+	}
+	decoder := segmentjson.NewDecoder(bytes.NewReader(request.Params))
+	decoder.DontMatchCaseInsensitiveStructFields()
+	return decoder.Decode(params) == nil
+}
+
 func (t *Transport) finishNotification(request mcp.Request) {
 	if extra := request.GetExtra(); extra != nil {
 		ticket := extra.Header.Get(ticketHeader)
@@ -165,9 +206,6 @@ func (t *Transport) Write(ctx context.Context, msg jsonrpc.Message) error {
 	if response, ok := msg.(*jsonrpc.Response); ok {
 		t.mu.Lock()
 		pending := t.pending[response.ID]
-		// Cancellation consumes the response without putting it on the wire.
-		// Keep the admission slot until the handler has actually finished.
-		cancelled := pending.cancelled
 		t.mu.Unlock()
 		defer func() {
 			t.mu.Lock()
@@ -179,35 +217,19 @@ func (t *Transport) Write(ctx context.Context, msg jsonrpc.Message) error {
 				delivery.close()
 			}
 		}()
-		if cancelled {
-			return nil
-		}
 		if pending.delivery != nil {
 			ctx = pending.delivery.ctx
-			if err := ctx.Err(); err != nil {
-				t.mu.Lock()
-				cancelled = t.pending[response.ID].cancelled
-				t.mu.Unlock()
-				if cancelled {
-					return nil
-				}
-				code := contract.CodeStaleGeneration
-				if errors.Is(err, context.DeadlineExceeded) {
-					code = contract.CodeTimeout
-				}
-				return t.writeMessage(context.WithoutCancel(ctx), &jsonrpc.Response{ID: response.ID, Error: rpcError(contract.NewError(code, contract.Identity{}, err))})
-			}
 		}
 	}
 	return t.writeMessage(ctx, msg)
 }
 
-func (t *Transport) writeMessage(ctx context.Context, msg jsonrpc.Message) error {
+func (t *Transport) writeMessage(ctx context.Context, msg jsonrpc.Message) (resultErr error) {
 	data, err := jsonrpc.EncodeMessage(msg)
 	if err != nil {
 		return err
 	}
-	if len(data) > maxOutput {
+	if len(data)+1 > maxOutput {
 		response, ok := msg.(*jsonrpc.Response)
 		if !ok {
 			return contract.NewError(contract.CodeResourceExhausted, contract.Identity{}, nil)
@@ -217,20 +239,52 @@ func (t *Transport) writeMessage(ctx context.Context, msg jsonrpc.Message) error
 			return err
 		}
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 	t.mu.Lock()
 	closed := t.closed
+	var pending frame
+	response, isResponse := msg.(*jsonrpc.Response)
+	if isResponse {
+		pending = t.pending[response.ID]
+	}
 	t.mu.Unlock()
+	// A response can wait behind a different request on this client's stream.
+	// Cancellation while waiting consumes it without closing the connection.
+	if pending.cancelled {
+		return nil
+	}
 	if closed {
 		return net.ErrClosed
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		if pending.delivery == nil {
+			return err
+		}
+		code := contract.CodeStaleGeneration
+		if errors.Is(err, context.DeadlineExceeded) {
+			code = contract.CodeTimeout
+		}
+		data, err = jsonrpc.EncodeMessage(&jsonrpc.Response{ID: response.ID, Error: rpcError(contract.NewError(code, contract.Identity{}, err))})
+		if err != nil {
+			return err
+		}
+		ctx = context.WithoutCancel(ctx)
+	}
+	written := 0
+	defer func() {
+		if resultErr != nil && written == 0 && isResponse {
+			t.mu.Lock()
+			cancelled := t.pending[response.ID].cancelled
+			t.mu.Unlock()
+			if cancelled {
+				resultErr = nil
+			}
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
 	}
 	if err := t.conn.SetWriteDeadline(deadline); err != nil {
 		return err
@@ -252,6 +306,7 @@ func (t *Transport) writeMessage(ctx context.Context, msg jsonrpc.Message) error
 	data = append(data, '\n')
 	for len(data) > 0 {
 		n, err := t.conn.Write(data)
+		written += n
 		if err != nil {
 			return err
 		}

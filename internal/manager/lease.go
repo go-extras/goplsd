@@ -110,17 +110,8 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64) (
 	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
 	stop := context.AfterFunc(l.ctx, cancel)
 	cleanup := func() { stop(); cancel() }
-	permit, err := m.admit(ctx, l.clientID, bytes)
+	permit, err := m.admitLane(ctx, l.clientID, bytes, e)
 	if err != nil {
-		cleanup()
-		return nil, nil, Metadata{}, nil, err
-	}
-	select {
-	case e.op <- struct{}{}:
-	case <-ctx.Done():
-		permit.release()
-		identity := l.Metadata().Identity
-		err := requestError(ctx, identity, contract.CodeCancelled, ctx.Err())
 		cleanup()
 		return nil, nil, Metadata{}, nil, err
 	}
@@ -128,7 +119,6 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64) (
 	if m.entries[e.spec.Key] != e || m.closed || e.ctx.Err() != nil || m.draining[e.spec.ShardKey] {
 		identity := e.identity
 		m.mu.Unlock()
-		<-e.op
 		permit.release()
 		err := requestError(ctx, identity, contract.CodeStaleGeneration, nil)
 		cleanup()
@@ -141,7 +131,6 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64) (
 		e.active--
 		e.lastUsed = m.now()
 		m.mu.Unlock()
-		<-e.op
 		permit.release()
 		cleanup()
 	}
@@ -201,12 +190,16 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
 		m.mu.Unlock()
 		return nil
 	}
+	m.mu.Lock()
+	e.fresh = false
+	e.state = "loading"
+	m.mu.Unlock()
+	// Revoke admission for delayed old-result deliveries before observing the
+	// existing pins. Their transport-owned releases remain the completion fence.
 	if err := m.waitDeliveries(ctx, e); err != nil {
 		return err
 	}
 	m.mu.Lock()
-	e.fresh = false
-	e.state = "loading"
 	e.sequence++
 	if session != nil && !healthy {
 		m.restarts++
@@ -232,20 +225,36 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
 	if subscriptions != nil {
 		subscriptions.Close()
 	}
+	closed := session == nil
 	if session != nil {
-		if err := session.Close(ctx); err != nil {
-			failures = append(failures, err)
+		select {
+		case <-session.Done():
+			closed = true
+		default:
+			if err := session.Close(ctx); err != nil {
+				failures = append(failures, err)
+			}
+			select {
+			case <-session.Done():
+				closed = true
+			default:
+			}
 		}
+	}
+	m.mu.Lock()
+	e.subscriptions = nil
+	if closed {
+		e.session = nil
+	}
+	m.mu.Unlock()
+	if !closed && len(failures) == 0 {
+		failures = append(failures, requestError(ctx, e.identity, contract.CodeNotReady, nil))
 	}
 	if len(failures) > 0 {
 		err := requestError(ctx, e.identity, contract.CodeBackendFailure, errors.Join(failures...))
 		m.markDegraded(e, err)
 		return err
 	}
-	m.mu.Lock()
-	e.session = nil
-	e.subscriptions = nil
-	m.mu.Unlock()
 	if err := m.build(ctx, e); err != nil {
 		m.markDegraded(e, err)
 		return err
@@ -355,10 +364,13 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 	m.mu.Lock()
 	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
 	m.mu.Unlock()
-	if err := editguard.ValidateArguments(policy, params.Name, params.Arguments); err != nil {
+	arguments, err := editguard.PrepareArguments(policy, params.Name, params.Arguments)
+	if err != nil {
 		return nil, metadata, err
 	}
-	result, err := client.CallTool(ctx, params)
+	prepared := *params
+	prepared.Arguments = arguments
+	result, err := client.CallTool(ctx, &prepared)
 	if err == nil {
 		proposal, checkErr := editguard.ValidateNative(ctx, policy, params.Name, result)
 		if checkErr != nil {

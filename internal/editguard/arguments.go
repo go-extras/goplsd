@@ -1,0 +1,146 @@
+package editguard
+
+import (
+	"encoding/json"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+// ValidateArguments checks the same audited selectors as PrepareArguments.
+// Native dispatch must use the prepared copy to preserve the keeper's canonical
+// path spelling across macOS ancestor links and Windows short-name aliases.
+func ValidateArguments(policy Policy, name string, arguments any) error {
+	_, err := PrepareArguments(policy, name, arguments)
+	return err
+}
+
+// PrepareArguments validates and canonicalizes only the pinned native tools'
+// file, files, dir and location.uri selectors. Other fields retain their raw
+// JSON values, and malformed native schemas remain for the native tool to reject.
+func PrepareArguments(policy Policy, name string, arguments any) (json.RawMessage, error) {
+	if _, err := Classify(name); err != nil {
+		return nil, err
+	}
+	v, err := newValidator(policy)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(arguments)
+	if err != nil {
+		return nil, v.failure(contract.CodeInvalidConfiguration, err)
+	}
+	if len(data) > policy.MaxBytes {
+		return nil, v.failure(contract.CodeResourceExhausted, nil)
+	}
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(data, &args); err != nil || args == nil {
+		return data, nil
+	}
+	fileTools := []string{"go_context", "go_file_context", "go_file_metadata", "go_file_diagnostics", "go_symbol_references", "go_rename_symbol"}
+	if slices.Contains(fileTools, name) {
+		var file *string
+		if raw, exists := args["file"]; exists && json.Unmarshal(raw, &file) == nil && file != nil {
+			resolved, err := v.target(*file, name == "go_rename_symbol")
+			if err != nil {
+				return nil, err
+			}
+			args["file"], err = json.Marshal(resolved)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if name == "go_diagnostics" {
+		var files []*string
+		if raw, exists := args["files"]; exists && string(raw) != "null" && json.Unmarshal(raw, &files) == nil {
+			for _, file := range files {
+				if file == nil {
+					return data, nil
+				}
+			}
+			if len(files) > policy.MaxFiles {
+				return nil, v.failure(contract.CodeResourceExhausted, nil)
+			}
+			resolved := make([]string, len(files))
+			for index, file := range files {
+				resolved[index], err = v.target(*file, false)
+				if err != nil {
+					return nil, err
+				}
+			}
+			args["files"], err = json.Marshal(resolved)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if name == "go_workspace" {
+		var directory string
+		if raw, exists := args["dir"]; exists && json.Unmarshal(raw, &directory) == nil && directory != "" {
+			uri := strings.HasPrefix(directory, "file://")
+			if uri {
+				directory, err = nativeURIPath(directory)
+				if err != nil {
+					return nil, err
+				}
+			}
+			directory, err = v.target(directory, false)
+			if err != nil {
+				return nil, err
+			}
+			if uri {
+				directory = watch.PathURI(directory)
+			}
+			args["dir"], err = json.Marshal(directory)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if name == "go_references" {
+		var location map[string]json.RawMessage
+		if raw, exists := args["location"]; exists && json.Unmarshal(raw, &location) == nil && location != nil {
+			var uri string
+			if raw, exists := location["uri"]; exists && json.Unmarshal(raw, &uri) == nil && uri != "" {
+				path, err := nativeURIPath(uri)
+				if err != nil {
+					return nil, err
+				}
+				path, err = v.target(path, false)
+				if err != nil {
+					return nil, err
+				}
+				location["uri"], err = json.Marshal(watch.PathURI(path))
+				if err != nil {
+					return nil, err
+				}
+				args["location"], err = json.Marshal(location)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return json.Marshal(args)
+}
+
+// This compatibility spelling is confined to selectors that pinned gopls
+// decodes with protocol.ParseDocumentURI. Watch and structured-edit URIs remain
+// strict. The resulting local path always passes the ordinary scope checks.
+func nativeURIPath(value string) (string, error) {
+	if !strings.HasPrefix(value, "file://") {
+		return "", contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+	}
+	if !strings.HasPrefix(value, "file:///") {
+		value = "file:///" + value[len("file://"):]
+	}
+	path, err := url.PathUnescape(value[len("file://"):])
+	if err != nil {
+		return "", err
+	}
+	return watch.URIPath((&url.URL{Scheme: "file", Path: path}).String())
+}

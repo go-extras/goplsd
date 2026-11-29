@@ -56,41 +56,49 @@ func TestGoplsdCacheSameTimestamp(t *testing.T) {
 }
 
 func TestGoplsdCacheInflightReadDoesNotRepopulate(t *testing.T) {
-	fs := newMemoizedFS()
-	resetter, ok := any(fs).(interface{ invalidate() })
-	if !ok {
-		t.Skip("stock baseline has no invalidation primitive")
-	}
 	path := filepath.Join(t.TempDir(), "source.go")
 	if err := os.WriteFile(path, []byte("package fixture\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	stamp := time.Unix(1600000000, 0)
+	// synctest starts in 2000. A 2020 mtime would exercise the uncached recent
+	// write branch and let a missing epoch guard pass this regression.
+	stamp := time.Unix(0, 0)
 	if err := os.Chtimes(path, stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
-	synctest.Test(t, func(t *testing.T) {
-		previousLimit := ioLimit
-		ioLimit = make(chan struct{}, 128)
-		defer func() { ioLimit = previousLimit }()
-		for range cap(ioLimit) {
-			ioLimit <- struct{}{}
-		}
-		done := make(chan error, 1)
-		go func() { _, err := fs.ReadFile(context.Background(), protocol.URIFromPath(path)); done <- err }()
-		// The old read is now durably blocked at the I/O admission channel after
-		// capturing its cache epoch. No timing assumption or production hook.
-		synctest.Wait()
-		resetter.invalidate()
-		<-ioLimit
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-		for range cap(ioLimit) - 1 {
+	for _, invalidate := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			fs := newMemoizedFS()
+			resetter, ok := any(fs).(interface{ invalidate() })
+			if invalidate && !ok {
+				t.Skip("stock baseline has no invalidation primitive")
+			}
+			previousLimit := ioLimit
+			ioLimit = make(chan struct{}, 128)
+			defer func() { ioLimit = previousLimit }()
+			for range cap(ioLimit) {
+				ioLimit <- struct{}{}
+			}
+			done := make(chan error, 1)
+			go func() { _, err := fs.ReadFile(context.Background(), protocol.URIFromPath(path)); done <- err }()
+			synctest.Wait() // read captured its epoch and is blocked before I/O
+			if invalidate {
+				resetter.invalidate()
+			}
 			<-ioLimit
-		}
-		if files, _, _ := fs.fileStats(); files != 0 {
-			t.Fatal("old in-flight read repopulated invalidated cache", files)
-		}
-	})
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			for range cap(ioLimit) - 1 {
+				<-ioLimit
+			}
+			want := 1
+			if invalidate {
+				want = 0
+			}
+			if files, _, _ := fs.fileStats(); files != want {
+				t.Fatalf("in-flight read: invalidate=%v cached=%d want=%d", invalidate, files, want)
+			}
+		})
+	}
 }

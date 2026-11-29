@@ -57,7 +57,10 @@ func fixtureClient(t *testing.T, watcher Watcher) (*Client, net.Conn) {
 	return client, peer
 }
 
-func readMessage(reader *bufio.Reader) (message, error) {
+func readMessage(conn net.Conn, reader *bufio.Reader) (message, error) {
+	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		return message{}, err
+	}
 	raw, err := readFrame(reader)
 	if err != nil {
 		return message{}, err
@@ -82,7 +85,7 @@ func callback(conn net.Conn, reader *bufio.Reader, method string, params any) (m
 	if err := sendMessage(conn, map[string]any{"jsonrpc": "2.0", "id": "callback-1", "method": method, "params": params}); err != nil {
 		return message{}, err
 	}
-	response, err := readMessage(reader)
+	response, err := readMessage(conn, reader)
 	if err == nil && string(response.ID) != `"callback-1"` {
 		err = errors.New("callback response ID changed")
 	}
@@ -97,7 +100,7 @@ func TestCallbacksDuringPendingRequestAndCleanup(t *testing.T) {
 	go func() {
 		server <- func() error {
 			reader := bufio.NewReaderSize(peer, maxHeader)
-			request, err := readMessage(reader)
+			request, err := readMessage(peer, reader)
 			if err != nil {
 				return err
 			}
@@ -177,7 +180,7 @@ func TestCancellationIsConnectionScoped(t *testing.T) {
 	firstResult := make(chan error, 1)
 	go func() { firstResult <- first.Call(firstCtx, "wait", nil, nil) }()
 	reader := bufio.NewReaderSize(firstPeer, maxHeader)
-	request, err := readMessage(reader)
+	request, err := readMessage(firstPeer, reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +190,7 @@ func TestCancellationIsConnectionScoped(t *testing.T) {
 	secondResult := make(chan error, 1)
 	go func() { secondResult <- second.Call(t.Context(), "same-id", nil, nil) }()
 	secondReader := bufio.NewReaderSize(secondPeer, maxHeader)
-	other, err := readMessage(secondReader)
+	other, err := readMessage(secondPeer, secondReader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +198,7 @@ func TestCancellationIsConnectionScoped(t *testing.T) {
 		t.Fatal("fixture did not reuse numeric IDs")
 	}
 	cancelFirst()
-	cancellation, err := readMessage(reader)
+	cancellation, err := readMessage(firstPeer, reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +226,7 @@ func TestShutdownAnswersCallbackBeforeExit(t *testing.T) {
 	go func() {
 		server <- func() error {
 			reader := bufio.NewReaderSize(peer, maxHeader)
-			shutdown, err := readMessage(reader)
+			shutdown, err := readMessage(peer, reader)
 			if err != nil {
 				return err
 			}
@@ -240,7 +243,7 @@ func TestShutdownAnswersCallbackBeforeExit(t *testing.T) {
 			if err := sendMessage(peer, map[string]any{"jsonrpc": "2.0", "id": shutdown.ID, "result": nil}); err != nil {
 				return err
 			}
-			exit, err := readMessage(reader)
+			exit, err := readMessage(peer, reader)
 			if err != nil {
 				return err
 			}
@@ -270,7 +273,7 @@ func TestMalformedFrameFailsOnlyOwnedPendingCalls(t *testing.T) {
 	k, peer := fixtureClient(t, nil)
 	result := make(chan error, 1)
 	go func() { result <- k.Call(t.Context(), "wait", nil, nil) }()
-	if _, err := readMessage(bufio.NewReaderSize(peer, maxHeader)); err != nil {
+	if _, err := readMessage(peer, bufio.NewReaderSize(peer, maxHeader)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := io.WriteString(peer, "Content-Length: 4194305\r\n\r\n"); err != nil {
@@ -285,5 +288,37 @@ func TestMalformedFrameFailsOnlyOwnedPendingCalls(t *testing.T) {
 	case <-k.Done():
 	case <-time.After(time.Second):
 		t.Fatal("malformed frame did not close transport")
+	}
+}
+
+func TestInitialLoadAtProgressCapacityKeepsCompletedResult(t *testing.T) {
+	for _, failedBeforeEnd := range []bool{false, true} {
+		t.Run(fmt.Sprint(failedBeforeEnd), func(t *testing.T) {
+			k := &Client{progress: make(map[string]string), initialDone: make(chan struct{}), done: make(chan struct{})}
+			for i := range 1024 {
+				k.progress[fmt.Sprint(i)] = ""
+			}
+			notify := func(method, params string) { k.notification(message{Method: method, Params: json.RawMessage(params)}) }
+			notify("$/progress", `{"token":1024,"value":{"kind":"begin","title":"overflow"}}`)
+			if len(k.progress) != 1024 {
+				t.Fatal("new progress token bypassed limit")
+			}
+			notify("$/progress", `{"token":1023,"value":{"kind":"begin","title":"diagnosing initial workspace load"}}`)
+			if failedBeforeEnd {
+				notify("window/showMessage", `{"type":1,"message":"initial error"}`)
+			}
+			notify("$/progress", `{"token":1023,"value":{"kind":"end"}}`)
+			select {
+			case <-k.initialDone:
+			default:
+				t.Fatal("existing token did not complete at capacity")
+			}
+			before := k.AwaitInitialLoad(t.Context())
+			notify("window/showMessage", `{"type":1,"message":"unrelated later error"}`)
+			after := k.AwaitInitialLoad(t.Context())
+			if (before != nil) != failedBeforeEnd || after != before {
+				t.Fatalf("initial result changed after completion: before=%v after=%v", before, after)
+			}
+		})
 	}
 }

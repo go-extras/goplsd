@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/go-extras/goplsd/internal/backend"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/manager"
@@ -37,11 +36,13 @@ func Run(ctx context.Context, config Config, options supervisor.Options) (err er
 	}()
 	s.backendStatus = func() any { return pool.Status() }
 	s.backendIdentity = pool.Identity
-	s.upgrade = func(ctx context.Context, executable, manifest string) error {
+	s.upgrade = func(ctx context.Context, executable, manifest string) (err error) {
 		// Qualification failure must leave the live backend and its leases intact.
-		if _, err := backend.InspectManagedExecutable(ctx, executable, manifest, []string{"GOTELEMETRY=off"}); err != nil {
+		candidate, err := pool.PrepareUpgrade(ctx, executable, manifest)
+		if err != nil {
 			return err
 		}
+		defer func() { err = errors.Join(err, candidate.Close()) }()
 		resume, err := s.pauseAdmission(ctx)
 		if err != nil {
 			return err
@@ -61,7 +62,7 @@ func Run(ctx context.Context, config Config, options supervisor.Options) (err er
 				return err
 			}
 		}
-		if err := pool.Upgrade(ctx, executable, manifest); err != nil {
+		if err := pool.ApplyUpgrade(ctx, candidate); err != nil {
 			return err
 		}
 		var result error

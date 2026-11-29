@@ -65,6 +65,15 @@ reports how many leases were detached and drains their contexts; repository
 files are never deleted. Inspection redacts arbitrary environment, settings and
 flag values. Keep the original explicit configuration file for editing.
 
+Atomic publication and retirement are reported separately. If an update or
+removal has committed but retirement fails, the response retains the project and
+revision with `committed: true`, `affectedLeases`, `action: "retiring"` and a safe
+`drainError`. `detachedLeases` is confirmed only after retirement completes.
+A failure after registry replacement also retains the published result;
+`durability: "unconfirmed"` means directory sync or post-publication cleanup
+failed. Do not retry that operation using its old revision: read current state
+first. These outcomes are visible in both JSON and human-readable CLI output.
+
 ## MCP launcher
 
 Configure an MCP client with a command and arguments:
@@ -88,6 +97,8 @@ canonicalize to one choice; multiple distinct roots return `ambiguous_context`
 with choices. Register a Go project before attaching. Automatic invocation from
 a non-Go directory initializes an inactive session with an empty tools list and
 does not launch gopls. An explicitly selected non-Go root is `unavailable_root`.
+Relative `--root` values are made absolute by the launcher before IPC, using its
+own cwd rather than the daemon's working directory.
 
 MCP roots are queried only after `initialized`. The qualified backend omits
 `InitializeResult.instructions`; the bridge does not invent that field. An
@@ -97,6 +108,8 @@ with `stale_generation` and releases its old lease. Reconnect to select the new
 roots. Explicit launcher selection remains authoritative.
 
 The protocol version is `2025-11-25`, matching the qualified native endpoint.
+The SDK is restricted to that version; requests selecting newer sessionless
+protocol semantics are rejected before tool dispatch.
 Native tools, descriptions, schemas, content, structured content and protocol
 errors are preserved. The broker advertises only its supported capability
 surface. It does not advertise client sampling/elicitation upstream or pretend
@@ -212,6 +225,14 @@ provenance. A client can request an integer minimum sequence using:
 The minimum is a nonnegative JSON integer no greater than `2^53-1`. If it has
 not been observed within policy, the request fails explicitly; the broker does
 not invent a sequence. Native content is not rewritten to add provenance.
+Omitting the minimum and sending zero are valid; an explicit JSON `null` is
+rejected.
+
+Audited file, directory and location selectors are validated against the
+physical context scope, then sent to native tools using canonical filesystem
+paths. This makes aliases such as macOS `/var` and Windows short directory names
+select the same files as the keeper. Other arguments, native schemas and result
+content retain their native form.
 
 Rename and diagnostics quick fixes return proposed edits. The broker never
 applies them and the keeper denies `workspace/applyEdit`. The whole proposal is
@@ -265,8 +286,13 @@ goplsd backend restart --id SHARD_KEY --json
 goplsd backend upgrade --backend /new/gopls --backend-manifest /new/gopls.manifest.json --json
 ```
 
-Replacement qualification precedes draining. Failed validation preserves the
-accepted executable. A later failure does not publish an unverified replacement.
+Replacement preparation copies the binary and manifest into a private owned
+snapshot and qualifies that pair before pausing admission or draining leases.
+The pair is inspected again before and after drain. Changes to the installer
+paths cannot replace this prepared candidate. Failed preparation preserves the
+accepted executable and active leases; a failure after drain keeps the previous
+executable selected but cannot restore already-closed leases. A later failure
+does not publish an unverified replacement.
 The private variant is pinned; arbitrary newer gopls versions are not accepted.
 
 ## Diagnostics and access boundary

@@ -57,21 +57,27 @@ type SessionSpec struct {
 }
 
 type Pool struct {
-	options    Options
-	lock       *localipc.LockFile
-	ctx        context.Context
-	cancel     context.CancelFunc
-	mu         sync.Mutex
-	entries    map[string]*entry
-	closed     bool
-	upgrading  bool
-	executable *backend.Executable
-	identity   string
-	nextEpoch  uint64
-	wg         sync.WaitGroup
-	closeOnce  sync.Once
-	closedDone chan struct{}
-	closeErr   error
+	options        Options
+	lock           *localipc.LockFile
+	ctx            context.Context
+	cancel         context.CancelFunc
+	mu             sync.Mutex
+	entries        map[string]*entry
+	closed         bool
+	upgrading      bool
+	preparing      bool
+	prepared       *Candidate
+	executable     *backend.Executable
+	identity       string
+	nextEpoch      uint64
+	wg             sync.WaitGroup
+	closeOnce      sync.Once
+	closedDone     chan struct{}
+	closeErr       error
+	ownedCandidate *Candidate
+	candidates     map[*Candidate]struct{}
+	cleanupErr     error
+	launchBackend  func(context.Context, Options, SessionSpec, *backend.Executable, uint64) (*process, error)
 }
 
 type entry struct {
@@ -132,7 +138,7 @@ func New(options Options) (*Pool, error) {
 		return nil, errors.Join(err, lock.Close())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Pool{options: options, lock: lock, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), closedDone: make(chan struct{}), executable: executable, identity: backend.PrivateVariant + ":" + executable.SHA256(), nextEpoch: epoch}, nil
+	return &Pool{options: options, lock: lock, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), closedDone: make(chan struct{}), executable: executable, identity: backend.PrivateVariant + ":" + executable.SHA256(), nextEpoch: epoch, launchBackend: launch}, nil
 }
 
 // Identity changes only after an explicitly qualified upgrade is published.
@@ -185,18 +191,11 @@ func (p *Pool) Open(ctx context.Context, spec SessionSpec) (*Session, error) {
 		p.mu.Unlock()
 		return nil, failure(contract.CodeNotReady, spec.Identity, nil)
 	}
+	p.reclaimExitedLocked()
 	e := p.entries[spec.ShardKey]
 	if e != nil && e.draining {
 		p.mu.Unlock()
 		return nil, failure(contract.CodeNotReady, spec.Identity, nil)
-	}
-	if e != nil && e.process != nil {
-		select {
-		case <-e.process.done:
-			delete(p.entries, spec.ShardKey)
-			e = nil
-		default:
-		}
 	}
 	if e == nil {
 		if len(p.entries) >= p.options.MaxBackends {
@@ -234,14 +233,37 @@ func (p *Pool) start(spec SessionSpec, e *entry, options Options, executable *ba
 	defer p.wg.Done()
 	ctx, cancel := context.WithTimeout(p.ctx, startupTimeout)
 	defer cancel()
-	process, err := launch(ctx, options, spec, executable, epoch)
+	process, err := p.launchBackend(ctx, options, spec, executable, epoch)
 	p.mu.Lock()
 	e.process, e.err = process, err
-	if err != nil && p.entries[spec.ShardKey] == e {
+	if err != nil && process == nil && p.entries[spec.ShardKey] == e {
 		delete(p.entries, spec.ShardKey)
+	}
+	if process != nil {
+		p.wg.Add(1)
+		go p.reap(spec.ShardKey, e, process)
 	}
 	close(e.ready)
 	p.mu.Unlock()
+}
+
+// Only process completion releases a slot, including failed startup and drain.
+func (p *Pool) reap(shard string, e *entry, process *process) {
+	defer p.wg.Done()
+	<-process.done
+	p.mu.Lock()
+	if p.entries[shard] == e {
+		delete(p.entries, shard)
+	}
+	p.mu.Unlock()
+}
+
+func (p *Pool) reclaimExitedLocked() {
+	for shard, e := range p.entries {
+		if e.process != nil && channelClosed(e.process.done) {
+			delete(p.entries, shard)
+		}
+	}
 }
 
 func randomMaterial() (uint64, string, error) {
@@ -256,7 +278,7 @@ func randomMaterial() (uint64, string, error) {
 	return epoch, hex.EncodeToString(value[8:]), nil
 }
 
-func launch(ctx context.Context, options Options, spec SessionSpec, executable *backend.Executable, epoch uint64) (_ *process, resultErr error) {
+func launch(ctx context.Context, options Options, spec SessionSpec, executable *backend.Executable, epoch uint64) (proc *process, resultErr error) {
 	if err := executable.Verify(ctx, options.Executable); err != nil {
 		return nil, err
 	}
@@ -269,7 +291,7 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 		return nil, err
 	}
 	defer func() {
-		if resultErr != nil {
+		if resultErr != nil && proc == nil {
 			resultErr = errors.Join(resultErr, os.RemoveAll(dir))
 		}
 	}()
@@ -325,7 +347,7 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 		return nil, failure(contract.CodeBackendFailure, spec.Identity, err)
 	}
 	resultErr = errors.Join(resultErr, closeFile(reader))
-	proc := &process{cmd: cmd, adapter: adapter, epoch: epoch, dir: dir, socket: socket, owner: writer, done: make(chan struct{}), sessions: make(map[*Session]struct{}), stopped: make(chan struct{})}
+	proc = &process{cmd: cmd, adapter: adapter, epoch: epoch, dir: dir, socket: socket, owner: writer, done: make(chan struct{}), sessions: make(map[*Session]struct{}), stopped: make(chan struct{})}
 	go proc.wait()
 	defer func() {
 		if resultErr != nil {
@@ -335,10 +357,10 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 		}
 	}()
 	if err := adapter.ProcessStarted(); err != nil {
-		return nil, err
+		return proc, err
 	}
 	if _, err := adapter.Discovery().Endpoints(ctx); err != nil {
-		return nil, err
+		return proc, err
 	}
 	// The raw socket is private by parent directory from its first instant.
 	// Tighten the inode mode before any connection is admitted by our adapter.
@@ -346,18 +368,18 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 		if _, err := os.Lstat(socket); err == nil {
 			break
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
+			return proc, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return proc, ctx.Err()
 		case <-proc.done:
-			return nil, proc.errValue()
+			return proc, proc.errValue()
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
 	if err := localipc.SecureSocket(socket); err != nil {
-		return nil, err
+		return proc, err
 	}
 	return proc, nil
 }
@@ -379,6 +401,7 @@ func (p *process) wait() {
 	err = errors.Join(err, p.adapter.Discovery().Close())
 	p.mu.Lock()
 	p.err = err
+	p.closing = true
 	sessions := make([]*Session, 0, len(p.sessions))
 	for session := range p.sessions {
 		sessions = append(sessions, session)
@@ -386,6 +409,9 @@ func (p *process) wait() {
 	p.mu.Unlock()
 	for _, session := range sessions {
 		session.abort()
+	}
+	for _, session := range sessions {
+		<-session.keeper.Done()
 	}
 	if closeErr := closeFile(p.owner); closeErr != nil {
 		p.mu.Lock()
@@ -429,10 +455,12 @@ func (p *process) open(ctx context.Context, spec SessionSpec) (_ *Session, resul
 		return nil, err
 	}
 	session := &Session{process: p, keeper: k, spec: spec, done: make(chan struct{}), closed: make(chan struct{})}
+	go session.monitor()
 	p.mu.Lock()
 	if p.closing {
 		p.mu.Unlock()
 		session.abort()
+		<-k.Done()
 		return nil, failure(contract.CodeBackendFailure, spec.Identity, nil)
 	}
 	p.sessions[session] = struct{}{}
@@ -458,10 +486,13 @@ func (p *process) open(ctx context.Context, spec SessionSpec) (_ *Session, resul
 	}
 	// A successful protocol probe is the only point where status can say ready.
 	p.mu.Lock()
+	if channelClosed(k.Done()) || p.closing {
+		p.mu.Unlock()
+		return nil, failure(contract.CodeBackendFailure, spec.Identity, k.Err())
+	}
 	session.ready = true
 	p.mu.Unlock()
 	accepted = true
-	go session.monitor()
 	return session, nil
 }
 
@@ -640,17 +671,36 @@ func (p *Pool) Close(ctx context.Context) error {
 			p.closed = true
 			p.cancel()
 			p.mu.Unlock()
+			p.mu.Lock()
+			entries := make([]*entry, 0, len(p.entries))
+			for _, e := range p.entries {
+				entries = append(entries, e)
+			}
+			p.mu.Unlock()
+			var stops sync.WaitGroup
+			errorsByEntry := make([]error, len(entries))
+			for i, e := range entries {
+				stops.Go(func() {
+					<-e.ready
+					if e.process != nil {
+						// Each process owns its bounded escalation. The pool owns
+						// the final join and lock even if a Close caller stops waiting.
+						errorsByEntry[i] = e.process.stop(context.Background())
+						<-e.process.done
+					}
+				})
+			}
+			stops.Wait()
 			p.wg.Wait()
 			p.mu.Lock()
-			entries := p.entries
-			p.entries = make(map[string]*entry)
+			candidates := make([]*Candidate, 0, len(p.candidates))
+			for candidate := range p.candidates {
+				candidates = append(candidates, candidate)
+			}
+			p.closeErr = errors.Join(append(errorsByEntry, p.cleanupErr)...)
 			p.mu.Unlock()
-			cleanup, cancel := context.WithTimeout(context.Background(), stopTimeout+2*time.Second)
-			defer cancel()
-			for _, e := range entries {
-				if e.process != nil {
-					p.closeErr = errors.Join(p.closeErr, e.process.stop(cleanup))
-				}
+			for _, candidate := range candidates {
+				p.closeErr = errors.Join(p.closeErr, candidate.remove())
 			}
 			p.closeErr = errors.Join(p.closeErr, p.lock.Close())
 		}()
@@ -698,8 +748,14 @@ func (s *Session) NotifyChanges(ctx context.Context, events []keeper.FileEvent) 
 	return s.keeper.NotifyChanges(ctx, events)
 }
 
-func (s *Session) monitor() { <-s.keeper.Done(); s.doneOnce.Do(func() { close(s.done) }) }
-func (s *Session) abort()   { s.keeper.Abort(); s.doneOnce.Do(func() { close(s.done) }) }
+func (s *Session) finish() {
+	s.process.mu.Lock()
+	s.ready = false
+	s.process.mu.Unlock()
+	s.doneOnce.Do(func() { close(s.done) })
+}
+func (s *Session) monitor() { <-s.keeper.Done(); s.finish() }
+func (s *Session) abort()   { s.keeper.Abort() }
 
 func (s *Session) Close(ctx context.Context) error {
 	s.closeOnce.Do(func() {
@@ -708,10 +764,13 @@ func (s *Session) Close(ctx context.Context) error {
 			cleanup, cancel := context.WithTimeout(context.Background(), stopTimeout)
 			defer cancel()
 			s.closeErr = s.keeper.Close(cleanup)
+			// A caller deadline or failed shutdown request does not transfer
+			// ownership of an unfinished reader/callback cleanup to nobody.
+			<-s.keeper.Done()
 			s.process.mu.Lock()
 			delete(s.process.sessions, s)
 			s.process.mu.Unlock()
-			s.doneOnce.Do(func() { close(s.done) })
+			s.finish()
 		}()
 	})
 	select {

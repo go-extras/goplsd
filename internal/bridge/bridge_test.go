@@ -29,6 +29,7 @@ type testRouter struct {
 	started     chan string
 	calls       atomic.Int32
 	onCall      func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error)
+	pinError    error
 	inactive    bool
 	attachError error
 }
@@ -63,7 +64,7 @@ type testBinding struct {
 }
 
 func (b *testBinding) PinDelivery(ctx context.Context, _ manager.Metadata) (context.Context, func(), error) {
-	return ctx, func() {}, nil
+	return ctx, func() {}, b.router.pinError
 }
 
 func (b *testBinding) InitializeResult(context.Context) (*mcp.InitializeResult, manager.Metadata, error) {
@@ -276,7 +277,8 @@ func TestTransportDeliveryPin(t *testing.T) {
 			c := qt.New(t)
 			left, right := net.Pipe()
 			t.Cleanup(func() { c.Check(left.Close(), qt.IsNil); c.Check(right.Close(), qt.IsNil) })
-			wire := NewTransport(left, nil)
+			observed := &deliveryWriteConn{Conn: left, entered: make(chan struct{}), interrupted: make(chan struct{})}
+			wire := NewTransport(observed, nil)
 			sent := make(chan error, 1)
 			go func() {
 				_, err := io.WriteString(right, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
@@ -300,11 +302,17 @@ func TestTransportDeliveryPin(t *testing.T) {
 			}()
 			c.Assert(releases.Load(), qt.Equals, int32(0))
 			if test.cancel {
+				<-observed.entered
 				cancel()
+				select {
+				case <-observed.interrupted:
+				case <-time.After(time.Second):
+					t.Fatal("cancellation did not interrupt the active write deadline")
+				}
 				select {
 				case err := <-written:
 					c.Assert(err, qt.IsNotNil)
-				case <-time.After(6 * time.Second):
+				case <-time.After(time.Second):
 					t.Fatal("cancelled delivery did not stop")
 				}
 			} else {
@@ -327,7 +335,7 @@ func TestMinimumSequence(t *testing.T) {
 		value any
 		want  uint64
 		valid bool
-	}{{"integer", 4, 4, true}, {"decoded number", float64(5), 5, true}, {"zero", 0, 0, true}, {"negative", -1, 0, false}, {"fraction", 1.5, 0, false}, {"string", "4", 0, false}, {"precision", uint64(1 << 53), 0, false}} {
+	}{{"integer", 4, 4, true}, {"decoded number", float64(5), 5, true}, {"zero", 0, 0, true}, {"negative", -1, 0, false}, {"fraction", 1.5, 0, false}, {"string", "4", 0, false}, {"precision", uint64(1 << 53), 0, false}, {"null", nil, 0, false}, {"raw null", json.RawMessage(`null`), 0, false}, {"typed null", (*uint64)(nil), 0, false}} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)

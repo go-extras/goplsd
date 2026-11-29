@@ -21,8 +21,14 @@ func owner(info os.FileInfo) bool {
 	return ok && int64(stat.Uid) == int64(os.Geteuid())
 }
 
+func trustedAncestor(info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && (stat.Uid == 0 || int64(stat.Uid) == int64(os.Geteuid())) && (info.Mode().Perm()&0o022 == 0 || info.Mode()&os.ModeSticky != 0)
+}
+
 // Prepare refuses symlinks in every path component and unsafe writable parent
-// directories. Sticky OS temporary directories are allowed as ancestors; the
+// directories. Ancestors must belong to this user or root. Trusted sticky OS
+// temporary directories are allowed as ancestors; the
 // selected runtime itself must be owned by this user with exact mode 0700.
 func Prepare(dir string) error {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == string(filepath.Separator) {
@@ -48,7 +54,7 @@ func Prepare(dir string) error {
 			if !owner(info) || info.Mode().Perm() != 0o700 {
 				return pathError(nil)
 			}
-		} else if info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
+		} else if !trustedAncestor(info) {
 			return pathError(nil)
 		}
 	}

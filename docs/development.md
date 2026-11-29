@@ -236,13 +236,14 @@ and obsolete runs for the same ref are cancelled.
 | Native tests and CLI smoke | Ubuntu on minimum and preferred Go; macOS and Windows on preferred Go; Python tooling fixtures on each platform |
 | Race detector | Ubuntu on preferred Go; internal packages |
 | Stock gopls worktree feasibility | Ubuntu on preferred Go; every qualified backend version, three real executions per version through the adapter, two same-module-path worktrees, native MCP tools, retention/retirement, and cleanup assertions |
+| Private shared service | Linux, macOS and Windows on preferred Go; qualified private backend, real IPC/process ownership, worktree isolation and CLI; `GOPLSD_REQUIRE_PRIVATE_IPC=1` makes missing IPC capability a failure |
 | `CI` | Aggregate check that succeeds only when every prerequisite job succeeded |
 
 Policy has a five-minute job deadline, lint, native test, and feasibility jobs
-have fifteen minutes, and the aggregate has three. A failed or skipped prerequisite cannot
-turn the aggregate green. Native CLI validation does not establish future
-platform-service or IPC correctness. Those gates belong to the corresponding
-implementation stories. Required branch checks are hosted repository settings;
+have fifteen minutes, private-service jobs have twenty-five, and the aggregate
+has three. A failed or skipped prerequisite cannot turn the aggregate green.
+The private-service matrix is part of the required CI contract. OS service
+installation remains an M2 gate. Required branch checks are hosted repository settings;
 the workflow provides the stable check name `CI` for that configuration.
 See [hosted repository settings](repository-settings.md) for the merge policy,
 private reporting, and dependency-bot setup.

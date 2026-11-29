@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -55,14 +54,10 @@ func privateFixture(t *testing.T) (*Pool, string, []string, string) {
 	if err := probe.Close(); err != nil {
 		t.Fatal(err)
 	}
-	goExecutable := os.Getenv("GO")
-	if goExecutable == "" {
-		goExecutable, err = exec.LookPath("go")
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	goExecutable, err = filepath.Abs(goExecutable)
+	goExecutable := fixtureGoExecutable(t)
+	// Supervisor inputs come from the resolver's canonical paths. Keep alias
+	// acceptance coverage in the service fixture, which exercises that layer.
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +72,6 @@ func privateFixture(t *testing.T) (*Pool, string, []string, string) {
 			t.Error(err)
 		}
 	})
-	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/privatefixture\n\ngo 1.26.0\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -92,10 +86,18 @@ func privateFixture(t *testing.T) (*Pool, string, []string, string) {
 }
 
 func unwrap(err error) error {
-	for errors.Unwrap(err) != nil {
-		err = errors.Unwrap(err)
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		causes := append([]error(nil), wrapped.Unwrap()...)
+		for i, cause := range causes {
+			causes[i] = unwrap(cause)
+		}
+		return errors.Join(causes...)
+	case interface{ Unwrap() error }:
+		return unwrap(wrapped.Unwrap())
+	default:
+		return err
 	}
-	return err
 }
 
 func setEnv(environment []string, key, value string) []string {

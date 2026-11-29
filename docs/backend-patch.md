@@ -14,7 +14,7 @@ comparison path.
 | Upstream commit | `1f9922d1dcc5836d5c5bcb552c8fed230f885372` |
 | Upstream module sum | `h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=` |
 | Private variant | `v0.24.0-goplsd.1` |
-| Patch SHA-256 | `36f222d7d53b0d8c817df54b95c67d6f41ce6175c66154898a405b97920d6291` |
+| Patch SHA-256 | `ae62e3337b14e123ae712dab2d74fbd41b1c3e44344f8910cb2a8f30e87ff28e` |
 | Build | Go 1.27 or newer; preferred compiler from `go.mod` |
 | Authentication | `bearer-file-v1` |
 | Discovery record | `GOPLSD_PRIVATE_MCP_V1` |
@@ -85,6 +85,12 @@ the qualified endpoint and native session path. Ambient credentials, redirects,
 cookies, proxies, and unrelated SSE POST routes are refused. The debug listener
 is disabled. Private mode refuses a non-Unix LSP listener or missing MCP listener.
 
+Private HTTP sets a five-second header deadline, a 16 KiB header limit, and a
+budget of 256 accepted unauthenticated connections. Excess pending connections
+are closed before request goroutines are created. Successful bearer validation
+releases that pending slot; there is no response deadline on authenticated SSE.
+Rejected requests close their connection and have a bounded body-drain deadline.
+
 A versioned discovery record contains only `address` and `authentication`.
 The owned-log parser waits for that record; an earlier stock-style listening log
 does not establish protection or readiness. The supervisor's owned process,
@@ -123,6 +129,12 @@ observed change, validates initial package loading, and rejects a result if its
 post-request observation changed; resetting a cache does not make arbitrary
 filesystem writes atomic.
 
+The in-flight regression uses an mtime before the `synctest` clock's year-2000
+origin. Its no-invalidation control must populate the cache; resetting the epoch
+must prevent the same blocked read from repopulating it. A local mutation check
+that removed the effective epoch comparison failed with `cached=1 want=0`, so
+the test detects the guard's absence rather than the recent-write cache bypass.
+
 P4 adds an exact-content overlay for the active workspace checksum file, including
 an empty overlay when it does not exist. Go then explicitly refuses any necessary
 checksum update. It does not synthesize a different `go.work`, change workspace
@@ -130,6 +142,11 @@ membership, or write a temporary replacement into the project. Both native
 go/packages loading and native Go-command invocations use this guard; the
 supervisor's direct package-validation query applies the same policy with private
 temporary files. Required checksum maintenance remains an explicit user action.
+The guard uses each invocation's effective `GOWORK`, including a final
+`GOWORK=off` override, rather than a remembered ancestor workspace. Both paths
+refuse non-regular checksums and cap reads at 16 MiB through a checked descriptor.
+Unix opens use nonblocking semantics so a FIFO replacement cannot stall before
+the type check. The wrapper shares this guard with workspace-resolution queries.
 
 Source anchors for the pin:
 
@@ -144,7 +161,8 @@ The build pipeline copies the minimal qualification tests into an isolated
 upstream source checkout. These tests use synthetic directories, an empty native
 session registry where sufficient, real fsnotify resources, real SSE framing,
 and owned HTTP listeners. They require no private repository or user credential.
-They are run against pristine upstream and then against the patch.
+The lifecycle and stale-content/checksum baselines run against pristine upstream;
+private transport, mode, read-bound, and cache-epoch tests qualify the patch.
 
 Observed locally on 2026-11-29, Linux amd64, Go 1.27.4, with three cycles per
 candidate:
@@ -187,7 +205,8 @@ are provenance, not fabricated issue numbers.
 The checked-in patch retains upstream copyright context. Upstream Go tools use
 the BSD-style license in their pinned `LICENSE`; redistribution of a patched
 binary must include that notice and disclaimer. The builder copies it verbatim
-as `LICENSE.upstream` beside the executable and manifest. The wrapper and new
-qualification tests use this repository's MIT license. Preserve applicable
+as `LICENSE.upstream` beside the executable and manifest. The wrapper, added
+private guard code, and qualification tests use this repository's MIT license;
+the builder includes that notice as `LICENSE.goplsd` as well. Preserve applicable
 dependency notices when packaging distributions; do not relabel upstream source
 or binary as exclusively MIT. See [third-party notices](../THIRD_PARTY_NOTICES.md).

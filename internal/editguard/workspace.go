@@ -24,17 +24,17 @@ type Document struct {
 }
 
 type position struct {
-	Line      uint32 `json:"line"`
-	Character uint32 `json:"character"`
+	Line      *uint32 `json:"line"`
+	Character *uint32 `json:"character"`
 }
 type textRange struct {
-	Start position `json:"start"`
-	End   position `json:"end"`
+	Start *position `json:"start"`
+	End   *position `json:"end"`
 }
 type textEdit struct {
-	Range        textRange `json:"range"`
-	NewText      string    `json:"newText"`
-	AnnotationID string    `json:"annotationId,omitempty"`
+	Range        *textRange `json:"range"`
+	NewText      *string    `json:"newText"`
+	AnnotationID string     `json:"annotationId,omitempty"`
 }
 type annotation struct {
 	Label             string `json:"label"`
@@ -182,7 +182,7 @@ func ValidateWorkspaceEdit(ctx context.Context, policy Policy, raw json.RawMessa
 			return nil, v.failure(contract.CodeUnsupportedBackend, nil)
 		}
 		for i, uri := range paths {
-			path, err := v.uri(uri, true)
+			path, err := v.resourceTarget(uri)
 			if err != nil {
 				return nil, err
 			}
@@ -190,7 +190,7 @@ func ValidateWorkspaceEdit(ctx context.Context, policy Policy, raw json.RawMessa
 				return nil, v.failure(contract.CodeConflict, nil)
 			}
 			used[path] = true
-			if _, err := v.disk(ctx, path, missing[i]); err != nil {
+			if _, err := v.diskFile(ctx, path, missing[i], true); err != nil {
 				return nil, err
 			}
 			precondition := v.preconditions[watch.PathURI(path)]
@@ -208,7 +208,11 @@ func (v *validator) textEdits(content []byte, edits []textEdit, annotations map[
 	}
 	type interval struct{ start, end int }
 	intervals := make([]interval, 0, len(edits))
+	replacements := make(map[int]bool)
 	for _, edit := range edits {
+		if edit.Range == nil || edit.NewText == nil {
+			return v.failure(contract.CodeInvalidConfiguration, nil)
+		}
 		if edit.AnnotationID != "" {
 			if _, exists := annotations[edit.AnnotationID]; !exists {
 				return v.failure(contract.CodeInvalidConfiguration, nil)
@@ -221,6 +225,12 @@ func (v *validator) textEdits(content []byte, edits []textEdit, annotations map[
 		end, ok := offset(content, edit.Range.End)
 		if !ok || end < start {
 			return v.failure(contract.CodeInvalidConfiguration, nil)
+		}
+		if start == end && replacements[start] {
+			return v.failure(contract.CodeInvalidConfiguration, nil)
+		}
+		if end > start {
+			replacements[start] = true
 		}
 		intervals = append(intervals, interval{start, end})
 	}
@@ -238,9 +248,12 @@ func (v *validator) textEdits(content []byte, edits []textEdit, annotations map[
 	return nil
 }
 
-func offset(content []byte, position position) (int, bool) {
+func offset(content []byte, position *position) (int, bool) {
+	if position == nil || position.Line == nil || position.Character == nil {
+		return 0, false
+	}
 	start := 0
-	for line := uint32(0); line < position.Line; line++ {
+	for line := uint32(0); line < *position.Line; line++ {
 		index := bytes.IndexByte(content[start:], '\n')
 		if index < 0 {
 			return 0, false
@@ -249,7 +262,7 @@ func offset(content []byte, position position) (int, bool) {
 	}
 	units := uint32(0)
 	for start < len(content) && content[start] != '\n' && content[start] != '\r' {
-		if units == position.Character {
+		if units == *position.Character {
 			return start, true
 		}
 		r, size := utf8.DecodeRune(content[start:])
@@ -260,12 +273,12 @@ func offset(content []byte, position position) (int, bool) {
 		if r > 0xffff {
 			units++
 		}
-		if units > position.Character {
+		if units > *position.Character {
 			return 0, false
 		}
 		start += size
 	}
-	return start, units == position.Character
+	return start, units == *position.Character
 }
 
 func decode(raw []byte, target any) error {

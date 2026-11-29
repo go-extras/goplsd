@@ -13,6 +13,7 @@ type admission struct {
 	ready    chan struct{}
 	granted  bool
 	released bool
+	lane     *entry
 }
 type permit struct {
 	manager *Manager
@@ -21,8 +22,13 @@ type permit struct {
 }
 
 // Admission is bounded before allocating workers. Queued clients rotate in
-// round-robin order; each client's own queue remains FIFO.
+// round-robin order. A busy keeper does not consume an execution slot or block
+// another keeper; requests targeting the same lane retain their queue order.
 func (m *Manager) admit(ctx context.Context, client string, bytes int64) (*permit, error) {
+	return m.admitLane(ctx, client, bytes, nil)
+}
+
+func (m *Manager) admitLane(ctx context.Context, client string, bytes int64, lane *entry) (*permit, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, requestError(ctx, contract.Identity{}, contract.CodeCancelled, err)
 	}
@@ -38,7 +44,7 @@ func (m *Manager) admit(ctx context.Context, client string, bytes int64) (*permi
 		m.mu.Unlock()
 		return nil, requestError(ctx, contract.Identity{}, contract.CodeOverloaded, nil)
 	}
-	a := &admission{client: client, bytes: bytes, ready: make(chan struct{})}
+	a := &admission{client: client, bytes: bytes, ready: make(chan struct{}), lane: lane}
 	if len(m.queues[client]) == 0 {
 		m.order = append(m.order, client)
 	}
@@ -67,28 +73,59 @@ func (m *Manager) admit(ctx context.Context, client string, bytes int64) (*permi
 
 func (m *Manager) dispatchLocked() {
 	for m.active < m.options.MaxConcurrent && len(m.order) > 0 {
-		client := m.order[0]
-		m.order = m.order[1:]
-		queue := m.queues[client]
-		if len(queue) == 0 {
-			delete(m.queues, client)
-			continue
+		granted := false
+		for range len(m.order) {
+			client := m.order[0]
+			m.order = m.order[1:]
+			queue := m.queues[client]
+			selected := -1
+			for index, candidate := range queue {
+				if candidate.lane == nil {
+					selected = index
+				} else {
+					select {
+					case candidate.lane.op <- struct{}{}:
+						selected = index
+					default:
+					}
+				}
+				if selected >= 0 {
+					break
+				}
+			}
+			if selected < 0 {
+				if len(queue) > 0 {
+					m.order = append(m.order, client)
+				} else {
+					delete(m.queues, client)
+				}
+				continue
+			}
+			a := queue[selected]
+			queue = append(queue[:selected], queue[selected+1:]...)
+			if len(queue) > 0 {
+				m.queues[client] = queue
+				m.order = append(m.order, client)
+			} else {
+				delete(m.queues, client)
+			}
+			a.granted = true
+			m.active++
+			close(a.ready)
+			granted = true
+			break
 		}
-		a := queue[0]
-		queue = queue[1:]
-		if len(queue) > 0 {
-			m.queues[client] = queue
-			m.order = append(m.order, client)
-		} else {
-			delete(m.queues, client)
+		if !granted {
+			return
 		}
-		if a.released {
-			continue
-		}
-		a.granted = true
-		m.active++
-		close(a.ready)
 	}
+}
+
+func (m *Manager) releaseLane(e *entry) {
+	<-e.op
+	m.mu.Lock()
+	m.dispatchLocked()
+	m.mu.Unlock()
 }
 
 func (p *permit) release() {
@@ -105,6 +142,9 @@ func (p *permit) release() {
 		}
 		if a.granted {
 			m.active--
+			if a.lane != nil {
+				<-a.lane.op
+			}
 		} else {
 			queue := m.queues[a.client]
 			for i, candidate := range queue {

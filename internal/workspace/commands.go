@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/safefs"
 )
 
 const commandLimit = 4 << 20
@@ -35,15 +35,15 @@ func NewResolver(goPath string, environment []string) *Resolver {
 }
 
 type boundedBuffer struct {
-	bytes.Buffer
-	limit int
+	buffer bytes.Buffer
+	limit  int
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
-	if len(p) > b.limit-b.Len() {
+	if len(p) > b.limit-b.buffer.Len() {
 		return 0, errors.New("tool output exceeds its byte budget")
 	}
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }
 
 func runCommand(parent context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
@@ -64,7 +64,7 @@ func runCommand(parent context.Context, executable, directory string, environmen
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return stdout.Bytes(), nil
+	return stdout.buffer.Bytes(), nil
 }
 
 func (r *Resolver) command(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
@@ -174,27 +174,17 @@ func hashStrings(values ...string) string {
 	return hex.EncodeToString(hash[:])
 }
 
-func fileDigest(path string) (digest string, err error) {
-	// #nosec G304 -- Callers pass a canonical, explicitly selected Go executable or a resolved configuration file.
-	file, err := os.Open(path)
+func fileDigest(ctx context.Context, path string, maxBytes int64) (digest string, err error) {
+	root, err := safefs.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return "", err
 	}
-	defer func() { err = errors.Join(err, file.Close()) }()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 256<<20 {
-		return "", errors.New("selected file is not regular or exceeds its byte budget")
-	}
-	hash := sha256.New()
-	n, err := io.Copy(hash, io.LimitReader(file, (256<<20)+1))
+	defer func() { err = errors.Join(err, root.Close()) }()
+	hash, _, err := safefs.HashFile(ctx, root, filepath.Base(path), maxBytes)
 	if err != nil {
 		return "", err
 	}
-	after, err := file.Stat()
-	if err != nil || n > 256<<20 || n != info.Size() || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
-		return "", errors.New("selected file changed while hashing")
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	return hex.EncodeToString(hash[:]), nil
 }
 
 // Contains reports lexical containment of canonical paths; callers resolve

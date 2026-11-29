@@ -24,9 +24,9 @@ func ModuleMode(flags []string, environment string) (string, error) {
 			}
 			name, value, assigned := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(flag, "-"), "-"), "=")
 			switch name {
-			case "modfile", "overlay", "toolexec", "C", "o", "pkgdir", "modcacherw", "compiler", "coverprofile":
+			case "modfile", "overlay", "toolexec", "C", "o", "pkgdir", "modcacherw", "compiler", "coverprofile", "debug-actiongraph", "debug-runtime-trace", "debug-trace":
 				return "", registryError(contract.CodeInvalidConfiguration, nil)
-			case "mod", "tags", "gcflags", "asmflags", "ldflags", "p", "buildvcs", "buildmode", "coverpkg":
+			case "mod", "tags", "gcflags", "asmflags", "ldflags", "gccgoflags", "p", "buildmode", "coverpkg", "covermode", "installsuffix", "pgo":
 				if !assigned {
 					i++
 					if i >= len(group) {
@@ -41,9 +41,56 @@ func ModuleMode(flags []string, environment string) (string, error) {
 				}
 				mode = value
 			}
+			if name == "gcflags" || name == "asmflags" || name == "ldflags" || name == "gccgoflags" {
+				if err := validateToolFlags(value); err != nil {
+					return "", err
+				}
+			}
 		}
 	}
 	return mode, nil
+}
+
+func validateToolFlags(value string) error {
+	// Go accepts either a flag list or pattern=flag-list for per-package tool
+	// flags. Diagnostic output can escape -mod=readonly through these too.
+	value = strings.TrimSpace(value)
+	if value != "" && value[0] != '-' {
+		var assigned bool
+		_, value, assigned = strings.Cut(value, "=")
+		if !assigned {
+			return registryError(contract.CodeInvalidConfiguration, nil)
+		}
+	}
+	flags, err := splitGoFlags(value)
+	if err != nil {
+		return err
+	}
+	for i := 0; i < len(flags); i++ {
+		flag := flags[i]
+		if !strings.HasPrefix(flag, "-") {
+			continue
+		}
+		name, value, assigned := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(flag, "-"), "-"), "=")
+		switch name {
+		case "o", "asmhdr", "linkobj", "cpuprofile", "memprofile", "mutexprofile", "blockprofile", "traceprofile", "json", "benchmarkprofile", "capturehostobjs", "fipso", "tmpdir", "env":
+			return registryError(contract.CodeInvalidConfiguration, nil)
+		case "d":
+			if !assigned {
+				i++
+				if i >= len(flags) {
+					return registryError(contract.CodeInvalidConfiguration, nil)
+				}
+				value = flags[i]
+			}
+			// SSA dump output is a compiler side effect even when no explicit
+			// destination is supplied.
+			if strings.Contains(value, "dump") {
+				return registryError(contract.CodeInvalidConfiguration, nil)
+			}
+		}
+	}
+	return nil
 }
 
 // GOFLAGS permits whole words enclosed in single or double quotes, without

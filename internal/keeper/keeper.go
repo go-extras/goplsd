@@ -89,14 +89,15 @@ type Client struct {
 	writes  chan struct{}
 	done    chan struct{}
 
-	mu          sync.Mutex
-	nextID      int64
-	pending     map[string]chan message
-	readErr     error
-	progress    map[string]string
-	initialDone chan struct{}
-	initialOnce sync.Once
-	initialErr  error
+	mu            sync.Mutex
+	nextID        int64
+	pending       map[string]chan message
+	readErr       error
+	progress      map[string]string
+	initialDone   chan struct{}
+	initialOnce   sync.Once
+	initialErr    error
+	initialResult error // frozen under mu before initialDone is closed
 
 	closeMu  sync.Mutex
 	closed   bool
@@ -617,8 +618,14 @@ func (k *Client) notification(message message) {
 			Message string `json:"message"`
 		}
 		if json.Unmarshal(message.Params, &params) == nil && params.Type == 1 {
+			detail := params.Message
+			if len(detail) > 4096 {
+				detail = detail[:4096]
+			}
 			k.mu.Lock()
-			k.initialErr = errors.New("backend rejected keeper configuration or workspace")
+			// This remains a private cause. The supervisor wraps it in the
+			// fixed workspace_load_failed public contract before delivery.
+			k.initialErr = fmt.Errorf("backend rejected keeper configuration or workspace: %s", detail)
 			k.mu.Unlock()
 		}
 		return
@@ -639,17 +646,21 @@ func (k *Client) notification(message message) {
 	}
 	key := string(params.Token)
 	k.mu.Lock()
-	if params.Value.Kind == "begin" && len(k.progress) < 1024 && validToken(params.Token) {
+	_, existing := k.progress[key]
+	if params.Value.Kind == "begin" && (existing || len(k.progress) < 1024) && validToken(params.Token) {
 		k.progress[key] = params.Value.Title
 	}
 	title := k.progress[key]
 	if params.Value.Kind == "end" {
 		delete(k.progress, key)
 	}
-	k.mu.Unlock()
 	if params.Value.Kind == "end" && title == initialTitle {
-		k.initialOnce.Do(func() { close(k.initialDone) })
+		k.initialOnce.Do(func() {
+			k.initialResult = k.initialErr
+			close(k.initialDone)
+		})
 	}
+	k.mu.Unlock()
 }
 
 // AwaitInitialLoad observes completion, not semantic success. A supervisor must
@@ -659,7 +670,7 @@ func (k *Client) AwaitInitialLoad(ctx context.Context) error {
 	case <-k.initialDone:
 		k.mu.Lock()
 		defer k.mu.Unlock()
-		return k.initialErr
+		return k.initialResult
 	case <-k.done:
 		return fmt.Errorf("initial workspace load interrupted: %w", k.readerError())
 	case <-ctx.Done():

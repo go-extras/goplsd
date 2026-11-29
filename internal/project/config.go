@@ -17,6 +17,17 @@ import (
 
 // Validate normalizes a detached configuration before any durable mutation.
 func Validate(config Config) (Config, error) {
+	return validateConfig(config, true)
+}
+
+// ValidateStored checks an already approved snapshot without following edit
+// grant paths again. Only Add or a revision-checked Update may approve a new
+// canonical target. Runtime resolution separately refuses a substituted grant.
+func ValidateStored(config Config) (Config, error) {
+	return validateConfig(config, false)
+}
+
+func validateConfig(config Config, resolveGrants bool) (Config, error) {
 	data, err := json.Marshal(config)
 	if err != nil || len(data) > registryLimit/2 {
 		return Config{}, registryError(contract.CodeInvalidConfiguration, err)
@@ -70,17 +81,23 @@ func Validate(config Config) (Config, error) {
 		return Config{}, registryError(contract.CodeInvalidConfiguration, nil)
 	}
 	for i, path := range config.PermittedEditRoots {
-		if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+		if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || !resolveGrants && filepath.Clean(path) != path {
 			return Config{}, registryError(contract.CodeInvalidConfiguration, nil)
 		}
-		canonical, err := CanonicalPath(path)
-		if err != nil {
-			return Config{}, registryError(contract.CodeInvalidConfiguration, err)
+		if resolveGrants {
+			canonical, err := CanonicalPath(path)
+			if err != nil {
+				return Config{}, registryError(contract.CodeInvalidConfiguration, err)
+			}
+			config.PermittedEditRoots[i] = canonical
 		}
-		config.PermittedEditRoots[i] = canonical
 	}
 	sort.Strings(config.PermittedEditRoots)
 	config.PermittedEditRoots = slices.Compact(config.PermittedEditRoots)
+	data, err = json.Marshal(config)
+	if err != nil || len(data) > registryLimit/2 {
+		return Config{}, registryError(contract.CodeInvalidConfiguration, err)
+	}
 	return config, nil
 }
 

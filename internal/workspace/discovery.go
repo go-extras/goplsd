@@ -15,6 +15,8 @@ import (
 	"github.com/go-extras/goplsd/internal/project"
 )
 
+var errIncarnationUnavailable = errors.New("filesystem does not expose a stable checkout incarnation; use a filesystem with birth-time support")
+
 // ParseWorktrees parses Git's NUL-delimited machine format without quoting or
 // trimming path characters. Locked/prunable records are descriptive only.
 func ParseWorktrees(data []byte) ([]Checkout, error) {
@@ -23,7 +25,9 @@ func ParseWorktrees(data []byte) ([]Checkout, error) {
 	}
 	var result []Checkout
 	var record *Checkout
-	for field := range bytes.SplitSeq(data, []byte{0}) {
+	// Remove the delimiter, not its preceding record-terminating empty field.
+	// SplitSeq's synthetic trailing field must not accept a truncated record.
+	for field := range bytes.SplitSeq(data[:len(data)-1], []byte{0}) {
 		if len(field) == 0 {
 			if record != nil {
 				result = append(result, *record)
@@ -98,6 +102,8 @@ func (r *Resolver) Discover(ctx context.Context, p project.Project) ([]Checkout,
 		for current := root; ; current = filepath.Dir(current) {
 			if _, markerErr := os.Lstat(filepath.Join(current, ".git")); markerErr == nil {
 				return nil, failure(contract.CodeUnavailableRoot, err)
+			} else if !errors.Is(markerErr, os.ErrNotExist) {
+				return nil, failure(contract.CodeUnavailableRoot, markerErr)
 			}
 			if filepath.Dir(current) == current {
 				break
@@ -125,11 +131,12 @@ func (r *Resolver) Discover(ctx context.Context, p project.Project) ([]Checkout,
 	for i := range checkouts {
 		entry := &checkouts[i]
 		if !entry.Bare {
-			data, err := r.command(ctx, git, entry.Root, environmentList(environment), []string{"rev-parse", "--absolute-git-dir"})
-			if err == nil {
-				entry.GitDirectory = strings.TrimSuffix(string(data), "\n")
-			} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			gitDirectory, err := r.checkoutMembership(ctx, git, entry.Root, commonPath, environmentList(environment))
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return nil, failure(contract.CodeBackendFailure, err)
+			}
+			if err == nil {
+				entry.GitDirectory = gitDirectory
 			}
 		}
 		physical, err := physicalCheckout(p.ID, *entry, commonPath)
@@ -141,6 +148,30 @@ func (r *Resolver) Discover(ctx context.Context, p project.Project) ([]Checkout,
 	return checkouts, nil
 }
 
+func (r *Resolver) checkoutMembership(ctx context.Context, git, root, common string, environment []string) (string, error) {
+	root, err := project.CanonicalPath(root)
+	if err != nil {
+		return "", err
+	}
+	// Query each path separately: Git's rev-parse output is newline terminated,
+	// and newline characters inside legal checkout paths must stay intact.
+	for _, query := range []struct{ flag, expected string }{{"--show-toplevel", root}, {"--git-common-dir", common}} {
+		data, err := r.command(ctx, git, root, environment, []string{"rev-parse", "--path-format=absolute", query.flag})
+		if err != nil {
+			return "", err
+		}
+		path, err := project.CanonicalPath(strings.TrimSuffix(string(data), "\n"))
+		if err != nil || !Contains(path, query.expected) || !Contains(query.expected, path) {
+			return "", errors.New("listed checkout no longer belongs to the registered repository")
+		}
+	}
+	data, err := r.command(ctx, git, root, environment, []string{"rev-parse", "--absolute-git-dir"})
+	if err != nil {
+		return "", err
+	}
+	return project.CanonicalPath(strings.TrimSuffix(string(data), "\n"))
+}
+
 func physicalCheckout(projectID string, checkout Checkout, common string) (Checkout, error) {
 	canonical, err := project.CanonicalPath(checkout.Root)
 	if err != nil {
@@ -148,10 +179,22 @@ func physicalCheckout(projectID string, checkout Checkout, common string) (Check
 	}
 	checkout.Root = canonical
 	checkout.RepositoryID = "r-" + hashStrings(projectID, common)[:32]
+	checkout.ID = "w-" + hashStrings(projectID, canonical)[:32]
+	checkout.Generation = 1
+	if checkout.Bare {
+		checkout.UnavailableReason = "bare_repository"
+		return checkout, nil
+	}
+	if common != "" && checkout.GitDirectory == "" {
+		checkout.UnavailableReason = "git_membership_unverified"
+		return checkout, nil
+	}
 	rootToken, err := incarnation(canonical)
-	if err != nil || checkout.Bare {
-		checkout.ID = "w-" + hashStrings(projectID, canonical)[:32]
-		checkout.Generation = 1
+	if err != nil {
+		checkout.UnavailableReason = "root_unavailable"
+		if errors.Is(err, errIncarnationUnavailable) {
+			checkout.UnavailableReason = "stable_incarnation_unavailable"
+		}
 		return checkout, nil
 	}
 	metadataToken := ""
@@ -162,7 +205,11 @@ func physicalCheckout(projectID string, checkout Checkout, common string) (Check
 		}
 		metadataToken, err = incarnation(checkout.GitDirectory)
 		if err != nil {
-			return Checkout{}, failure(contract.CodeUnavailableRoot, err)
+			checkout.UnavailableReason = "git_metadata_unavailable"
+			if errors.Is(err, errIncarnationUnavailable) {
+				checkout.UnavailableReason = "stable_incarnation_unavailable"
+			}
+			return checkout, nil
 		}
 	}
 	checkout.Available = true

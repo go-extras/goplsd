@@ -7,15 +7,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -144,6 +144,9 @@ func (v *validator) target(path string, edit bool) (string, error) {
 		if err != nil {
 			return "", v.failure(contract.CodeUnavailableRoot, err)
 		}
+		if expected, ok := v.capturedRoot(root); !ok || physical != expected {
+			return "", v.failure(contract.CodeUnavailableRoot, nil)
+		}
 		if (watch.Within(root, path) || withinPhysical(physical, path)) && watch.Within(physical, resolved) {
 			allowed = true
 		}
@@ -171,12 +174,12 @@ func withinPhysical(root, path string) bool {
 	if watch.Within(root, path) {
 		return true
 	}
-	rootInfo, err := os.Stat(root)
+	rootInfo, err := directoryInfo(root)
 	if err != nil {
 		return false
 	}
 	for {
-		if info, err := os.Stat(path); err == nil && os.SameFile(rootInfo, info) {
+		if info, err := directoryInfo(path); err == nil && os.SameFile(rootInfo, info) {
 			return true
 		}
 		parent := filepath.Dir(path)
@@ -185,6 +188,53 @@ func withinPhysical(root, path string) bool {
 		}
 		path = parent
 	}
+}
+
+func directoryInfo(path string) (fs.FileInfo, error) {
+	root, err := safefs.OpenRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	info, statErr := root.Stat(".")
+	return info, errors.Join(statErr, root.Close())
+}
+
+func (v *validator) capturedRoot(path string) (string, bool) {
+	for logical, identity := range v.policy.Snapshot.Roots {
+		if watch.Within(identity.Physical, path) {
+			return filepath.Clean(path), true
+		}
+		if watch.Within(logical, path) {
+			relative, err := filepath.Rel(logical, path)
+			if err == nil {
+				return filepath.Join(identity.Physical, relative), true
+			}
+		}
+	}
+	return "", false
+}
+
+func (v *validator) openRoot(path string) (*os.Root, string, error) {
+	for _, logical := range v.policy.EditRoots {
+		identity, ok := v.policy.Snapshot.Roots[filepath.Clean(logical)]
+		if !ok || !watch.Within(identity.Physical, path) {
+			continue
+		}
+		root, err := safefs.OpenRoot(identity.Physical)
+		if err != nil {
+			return nil, "", v.failure(contract.CodeNotReady, err)
+		}
+		info, err := root.Stat(".")
+		if err != nil || !os.SameFile(identity.Info, info) {
+			return nil, "", v.failure(contract.CodeNotReady, errors.Join(err, root.Close()))
+		}
+		name, err := filepath.Rel(identity.Physical, path)
+		if err != nil {
+			return nil, "", errors.Join(err, root.Close())
+		}
+		return root, name, nil
+	}
+	return nil, "", v.failure(contract.CodePermissionDenied, nil)
 }
 
 func (v *validator) uri(value string, edit bool) (string, error) {
@@ -196,12 +246,20 @@ func (v *validator) uri(value string, edit bool) (string, error) {
 }
 
 func (v *validator) disk(ctx context.Context, path string, mayBeMissing bool) ([]byte, error) {
+	return v.diskFile(ctx, path, mayBeMissing, false)
+}
+
+func (v *validator) diskFile(ctx context.Context, path string, mayBeMissing, namedEntry bool) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, v.failure(contract.CodeCancelled, err)
 	}
-	resolved, err := v.target(path, true)
-	if err != nil {
-		return nil, err
+	resolved := path
+	if !namedEntry {
+		var err error
+		resolved, err = v.target(path, true)
+		if err != nil {
+			return nil, err
+		}
 	}
 	uri := watch.PathURI(resolved)
 	if previous, found := v.aliases[resolved]; found && previous != filepath.Clean(path) {
@@ -235,40 +293,79 @@ func (v *validator) disk(ctx context.Context, path string, mayBeMissing bool) ([
 			}
 		}
 	}
-	info, err := os.Stat(resolved)
+	root, name, err := v.openRoot(resolved)
+	if err != nil {
+		return nil, err
+	}
+	content, after, err := safefs.ReadFile(ctx, root, name, int64(v.policy.MaxBytes))
+	closeErr := root.Close()
 	if errors.Is(err, os.ErrNotExist) && mayBeMissing && !exists {
+		if closeErr != nil {
+			return nil, v.failure(contract.CodeNotReady, closeErr)
+		}
 		v.preconditions[uri] = Precondition{URI: uri}
 		return nil, nil
 	}
-	if err != nil {
+	if err := errors.Join(err, closeErr); err != nil {
+		if errors.Is(err, safefs.ErrTooLarge) {
+			return nil, v.failure(contract.CodeResourceExhausted, err)
+		}
 		return nil, v.failure(contract.CodeNotReady, err)
 	}
-	if !exists || !info.Mode().IsRegular() || expected.Mode.IsDir() {
+	if !exists || expected.Mode.IsDir() {
 		return nil, v.failure(contract.CodeNotReady, nil)
 	}
-	if info.Size() > int64(v.policy.MaxBytes) {
-		return nil, v.failure(contract.CodeResourceExhausted, nil)
-	}
-	// #nosec G304 -- Both path forms are restricted to explicit edit roots; the bounded read verifies the captured revision.
-	file, err := os.Open(resolved)
-	if err != nil {
-		return nil, v.failure(contract.CodeNotReady, err)
-	}
-	content, readErr := io.ReadAll(io.LimitReader(file, int64(v.policy.MaxBytes)+1))
-	after, statErr := file.Stat()
-	closeErr := file.Close()
-	if err := errors.Join(readErr, statErr, closeErr); err != nil {
-		return nil, v.failure(contract.CodeNotReady, err)
-	}
-	if len(content) > v.policy.MaxBytes {
-		return nil, v.failure(contract.CodeResourceExhausted, nil)
-	}
 	digest := sha256.Sum256(content)
-	if !os.SameFile(info, after) || digest != expected.Digest || after.Size() != expected.Size || !after.ModTime().Equal(expected.Modified) {
+	if digest != expected.Digest || after.Size() != expected.Size || !after.ModTime().Equal(expected.Modified) {
 		return nil, v.failure(contract.CodeNotReady, nil)
 	}
 	v.preconditions[uri] = Precondition{URI: uri, Exists: true, SHA256: hex.EncodeToString(digest[:])}
 	return content, nil
+}
+
+// Resource operations refer to a directory entry, not the referent of its last
+// component. Resolve and check the parent, then inspect that entry without
+// following it. Symlink and directory resource operations are unsupported.
+func (v *validator) resourceTarget(uri string) (string, error) {
+	path, err := watch.URIPath(uri)
+	if err != nil {
+		return "", err
+	}
+	parent, err := v.target(filepath.Dir(path), true)
+	if err != nil {
+		return "", err
+	}
+	root, relative, err := v.openRoot(parent)
+	if err != nil {
+		return "", err
+	}
+	directory, _, openErr := safefs.OpenDirectory(root, relative)
+	closeErr := root.Close()
+	if err := errors.Join(openErr, closeErr); err != nil {
+		if directory != nil {
+			err = errors.Join(err, directory.Close())
+		}
+		return "", v.failure(contract.CodeNotReady, err)
+	}
+	name := filepath.Base(path)
+	info, statErr := directory.Lstat(name)
+	closeErr = directory.Close()
+	if closeErr != nil {
+		return "", v.failure(contract.CodeNotReady, closeErr)
+	}
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return "", v.failure(contract.CodeNotReady, statErr)
+	}
+	if statErr == nil && !info.Mode().IsRegular() {
+		return "", v.failure(contract.CodeUnsupportedBackend, nil)
+	}
+	resolved := filepath.Join(parent, name)
+	// The final absent name may itself be a mandatory excluded checkout root.
+	// Parent containment alone does not authorize creating that directory entry.
+	if _, err := v.target(resolved, true); err != nil {
+		return "", err
+	}
+	return resolved, nil
 }
 
 func (v *validator) proposal() *Proposal {
@@ -278,72 +375,4 @@ func (v *validator) proposal() *Proposal {
 	}
 	slices.SortFunc(proposal.Preconditions, func(a, b Precondition) int { return strings.Compare(a.URI, b.URI) })
 	return proposal
-}
-
-// ValidateArguments confines file selectors before dispatch. Type and schema
-// errors remain native errors; this layer only rejects valid paths escaping the
-// selected context. A rename's starting file must itself be editable.
-func ValidateArguments(policy Policy, name string, arguments any) error {
-	if _, err := Classify(name); err != nil {
-		return err
-	}
-	v, err := newValidator(policy)
-	if err != nil {
-		return err
-	}
-	data, err := json.Marshal(arguments)
-	if err != nil {
-		return v.failure(contract.CodeInvalidConfiguration, err)
-	}
-	if len(data) > policy.MaxBytes {
-		return v.failure(contract.CodeResourceExhausted, nil)
-	}
-	var args map[string]json.RawMessage
-	if err := json.Unmarshal(data, &args); err != nil {
-		return nil
-	}
-	if raw, exists := args["file"]; exists {
-		var file string
-		if err := json.Unmarshal(raw, &file); err == nil {
-			if _, err := v.target(file, name == "go_rename_symbol"); err != nil {
-				return err
-			}
-		}
-	}
-	if raw, exists := args["files"]; exists {
-		var files []string
-		if err := json.Unmarshal(raw, &files); err == nil {
-			if len(files) > policy.MaxFiles {
-				return v.failure(contract.CodeResourceExhausted, nil)
-			}
-			for _, file := range files {
-				if _, err := v.target(file, false); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	if raw, exists := args["dir"]; exists {
-		var directory string
-		if err := json.Unmarshal(raw, &directory); err == nil && directory != "" {
-			if strings.HasPrefix(directory, "file:") {
-				if _, err := v.uri(directory, false); err != nil {
-					return err
-				}
-			} else if _, err := v.target(directory, false); err != nil {
-				return err
-			}
-		}
-	}
-	if raw, exists := args["location"]; exists {
-		var location struct {
-			URI string `json:"uri"`
-		}
-		if err := json.Unmarshal(raw, &location); err == nil && location.URI != "" {
-			if _, err := v.uri(location.URI, false); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
