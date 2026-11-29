@@ -496,6 +496,10 @@ def main():
 
 
 if __name__ == "__main__":
+    # Windows pipes can inherit a legacy code page even when filesystem paths
+    # contain Unicode. The release CLI emits UTF-8 independently of that locale.
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         main()
     except (ValueError, OSError, KeyError, zipfile.BadZipFile, subprocess.SubprocessError) as error:

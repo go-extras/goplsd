@@ -4,8 +4,11 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -31,6 +34,16 @@ class ReleaseTests(unittest.TestCase):
         archive = self.root / ("goplsd-" + target.replace("/", "-") + ".zip")
         release.write_archive(archive, contents, manifest, 1795910400)
         return archive, contents, manifest
+
+    def test_extract_cli_reports_unicode_under_legacy_code_page(self):
+        archive, _, _ = self.bundle()
+        destination = self.root / "installation žluťoučký"
+        completed = subprocess.run(
+            [sys.executable, str(Path(release.__file__)), "extract", "--archive", str(archive),
+             "--sha256", release.digest(archive), "--destination", str(destination)],
+            env=dict(os.environ, PYTHONIOENCODING="cp1252"), capture_output=True, check=True,
+        )
+        self.assertEqual(completed.stdout.decode("utf-8").strip(), str(destination))
 
     def test_deterministic_roundtrip_and_unicode_destination(self):
         archive, contents, manifest = self.bundle()

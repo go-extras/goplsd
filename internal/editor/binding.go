@@ -229,7 +229,14 @@ func (b *Binding) CallTool(parent context.Context, params *mcp.CallToolParams, m
 	documents := cloneDocuments(s.documents)
 	s.mu.Unlock()
 	policy := s.policy(inventory, b.clientID)
-	arguments, err := editguard.PrepareArguments(policy, params.Name, params.Arguments)
+	arguments, err := editguard.PrepareEditorArguments(policy, params.Name, params.Arguments, func(path string) string {
+		if doc, ok := documents[watch.PathURI(path)]; ok {
+			if nativePath, err := watch.URIPath(doc.URI); err == nil {
+				return nativePath
+			}
+		}
+		return s.editorPath(path)
+	})
 	if err != nil {
 		return nil, metadata, err
 	}

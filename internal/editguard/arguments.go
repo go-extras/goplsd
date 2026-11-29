@@ -22,6 +22,16 @@ func ValidateArguments(policy Policy, name string, arguments any) error {
 // file, files, dir and location.uri selectors. Other fields retain their raw
 // JSON values, and malformed native schemas remain for the native tool to reject.
 func PrepareArguments(policy Policy, name string, arguments any) (json.RawMessage, error) {
+	return prepareArguments(policy, name, arguments, func(path string) string { return path })
+}
+
+// PrepareEditorArguments validates the same physical scope as disk dispatch,
+// then uses the path spelling owned by the verified native editor session.
+func PrepareEditorArguments(policy Policy, name string, arguments any, editorPath func(string) string) (json.RawMessage, error) {
+	return prepareArguments(policy, name, arguments, editorPath)
+}
+
+func prepareArguments(policy Policy, name string, arguments any, route func(string) string) (json.RawMessage, error) {
 	if _, err := Classify(name); err != nil {
 		return nil, err
 	}
@@ -48,7 +58,7 @@ func PrepareArguments(policy Policy, name string, arguments any) (json.RawMessag
 			if err != nil {
 				return nil, err
 			}
-			args["file"], err = json.Marshal(resolved)
+			args["file"], err = json.Marshal(route(resolved))
 			if err != nil {
 				return nil, err
 			}
@@ -71,6 +81,7 @@ func PrepareArguments(policy Policy, name string, arguments any) (json.RawMessag
 				if err != nil {
 					return nil, err
 				}
+				resolved[index] = route(resolved[index])
 			}
 			args["files"], err = json.Marshal(resolved)
 			if err != nil {
@@ -92,6 +103,7 @@ func PrepareArguments(policy Policy, name string, arguments any) (json.RawMessag
 			if err != nil {
 				return nil, err
 			}
+			directory = route(directory)
 			if uri {
 				directory = watch.PathURI(directory)
 			}
@@ -114,7 +126,7 @@ func PrepareArguments(policy Policy, name string, arguments any) (json.RawMessag
 				if err != nil {
 					return nil, err
 				}
-				location["uri"], err = json.Marshal(watch.PathURI(path))
+				location["uri"], err = json.Marshal(watch.PathURI(route(path)))
 				if err != nil {
 					return nil, err
 				}

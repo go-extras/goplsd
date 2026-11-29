@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -164,7 +165,11 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	} {
 		err := client.Call(ctx, blocked.method, blocked.params, new(json.RawMessage))
 		c.Assert(err, qt.IsNotNil)
-		c.Assert(err.Error(), qt.Contains, "command is not permitted")
+		// keeper.Call exposes a fixed public failure and retains the exact
+		// LSP response as its cause. Verify that the broker sent the refusal.
+		cause := errors.Unwrap(err)
+		c.Assert(cause, qt.IsNotNil)
+		c.Assert(cause.Error(), qt.Contains, "command is not permitted")
 	}
 	c.Assert(client.Call(ctx, "workspace/symbol", map[string]any{"query": marker + "Marker"}, &symbols), qt.IsNil)
 	info := waitEditor(t, ctx, f.s, name)

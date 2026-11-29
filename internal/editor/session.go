@@ -79,6 +79,7 @@ type session struct {
 	documents      map[string]editguard.Document
 	inventory      watch.Snapshot
 	watchOptions   watch.Options
+	editorRoot     string // validated original spelling used by this LSP client
 	bindings       map[*Binding]struct{}
 	pendingCalls   int
 	callBytes      int64

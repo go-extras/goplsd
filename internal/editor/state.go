@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -65,6 +66,7 @@ func (s *session) prepareInitialize(message *envelope) error {
 	if root == "" || !sameRoot(root, s.spec.Root) {
 		return s.failure(contract.CodeConflict, errors.New("editor root must match selected context"))
 	}
+	s.editorRoot = root
 	var client struct {
 		Name string `json:"name"`
 	}
@@ -377,6 +379,9 @@ func offset(content []byte, p point) (int, bool) {
 	return start, units == p.Character
 }
 func (s *session) refresh(ctx context.Context) error {
+	if s.editorRoot != s.spec.Root && !sameRoot(s.editorRoot, s.spec.Root) {
+		return s.failure(contract.CodeStaleGeneration, nil)
+	}
 	snapshot, err := watch.Scan(ctx, s.watchOptions)
 	if err != nil {
 		return err
@@ -392,7 +397,7 @@ func (s *session) refresh(ctx context.Context) error {
 		}
 	}
 	if previous.Revision != snapshot.Revision {
-		events := watch.Diff(previous, snapshot)
+		events := s.diskEvents(previous, snapshot)
 		for len(events) > 0 {
 			n := min(len(events), 1024)
 			if err := s.notify(ctx, "workspace/didChangeWatchedFiles", map[string]any{"changes": events[:n]}); err != nil {
@@ -423,6 +428,39 @@ func (s *session) refresh(ctx context.Context) error {
 	s.mu.Unlock()
 	return nil
 }
+
+// Inventory roots use canonical spelling. Native gopls may key its snapshots
+// by the editor's original root URI, so invalidate both spellings when a
+// validated ancestor alias refers to the same workspace.
+func (s *session) diskEvents(before, after watch.Snapshot) []watch.Event {
+	events := watch.Diff(before, after)
+	if s.editorRoot == s.spec.Root {
+		return events
+	}
+	for _, event := range events {
+		path, err := watch.URIPath(event.URI)
+		if err != nil {
+			continue
+		}
+		alias := watch.PathURI(s.editorPath(path))
+		if alias != event.URI {
+			events = append(events, watch.Event{URI: alias, Type: event.Type})
+		}
+	}
+	return events
+}
+
+func (s *session) editorPath(path string) string {
+	if s.editorRoot == s.spec.Root || !watch.Within(s.spec.Root, path) {
+		return path
+	}
+	relative, err := filepath.Rel(s.spec.Root, path)
+	if err != nil {
+		return path
+	}
+	return filepath.Join(s.editorRoot, relative)
+}
+
 func (s *session) policy(snapshot watch.Snapshot, client string) editguard.Policy {
 	return editguard.Policy{Identity: s.identity(), ProfileKey: s.spec.ProfileKey, OriginClient: client, DiskRevision: snapshot.Revision, ReadRoots: s.spec.ReadRoots, EditRoots: s.spec.EditRoots, ExcludedRoots: s.spec.ExcludedRoots, Snapshot: snapshot, MaxBytes: s.registry.limits.MaxResultBytes, MaxFiles: s.registry.limits.MaxFiles}
 }

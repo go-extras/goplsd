@@ -156,7 +156,7 @@ func (m *Manager) loaded(ctx context.Context, state installation) (bool, error) 
 				values[key] = value
 			}
 		}
-		if fragment := values["FragmentPath"]; fragment != "" && fragment != definitionPath(state) {
+		if fragment := values["FragmentPath"]; fragment != "" && !sameUnitDefinition(fragment, definitionPath(state)) {
 			return false, errors.New("user manager has a conflicting unit definition")
 		}
 		return values["ActiveState"] == "active" || values["ActiveState"] == "activating", nil
@@ -182,6 +182,24 @@ func (m *Manager) loaded(ctx context.Context, state installation) (bool, error) 
 		}
 		return true, nil
 	}
+}
+
+// systemd may report the link created by "systemctl link" as FragmentPath.
+func sameUnitDefinition(fragment, owned string) bool {
+	if fragment == owned {
+		return true
+	}
+	if !filepath.IsAbs(fragment) {
+		return false
+	}
+	// #nosec G703 -- Resolve the reported path solely for comparison. It never
+	// supplies executable arguments or a path to remove.
+	actual, err := filepath.EvalSymlinks(fragment)
+	if err != nil {
+		return false
+	}
+	expected, err := filepath.EvalSymlinks(owned)
+	return err == nil && actual == expected
 }
 
 func (m *Manager) checkTask(data []byte, state installation) error {

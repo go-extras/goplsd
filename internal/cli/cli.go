@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/bridge"
@@ -399,7 +400,10 @@ func attach(parent context.Context, runtimeDir string, request service.Request, 
 		_, err := io.Copy(conn, stdin)
 		if closer, ok := conn.(interface{ CloseWrite() error }); ok {
 			closeErr := closer.CloseWrite()
-			if !errors.Is(closeErr, net.ErrClosed) {
+			// The owning LSP session may close immediately after exit, before
+			// stdin EOF reaches this half-close. The read side still reports
+			// any actual transport failure.
+			if !errors.Is(closeErr, net.ErrClosed) && !errors.Is(closeErr, syscall.ENOTCONN) {
 				err = errors.Join(err, closeErr)
 			}
 		} else {

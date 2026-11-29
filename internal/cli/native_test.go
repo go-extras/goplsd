@@ -53,7 +53,9 @@ func TestNativeCLIStdio(t *testing.T) {
 		goPath, err = exec.LookPath("go")
 		c.Assert(err, qt.IsNil)
 	}
-	serveCtx, stop := context.WithCancel(ctx)
+	// Cleanup stops the packaged daemon through the authenticated broker
+	// command. The test deadline must not kill that process before cleanup.
+	serveCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	var serveErrors strings.Builder
 	serveDone := make(chan struct{})
 	serveCode := 0
