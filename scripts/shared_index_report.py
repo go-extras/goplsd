@@ -81,6 +81,28 @@ def summarize(raw, controls, protocol):
             checks[metric] = {"threshold": threshold, "medianRatio": ratio, "pairs": paired,
                               "pass": ratio <= threshold if ratio is not None else None}
         gates[scenario] = checks
+    reuse_pairs = {}
+    for scenario in scenario_names:
+        pairs = []
+        for repeat in range(comparison["repetitions"]):
+            group = repeated[scenario, repeat]
+            off, on = (group.get(arm, {}) for arm in ("prototype-reuse-off", "prototype-reuse-on"))
+            if not off.get("complete") or not on.get("complete"):
+                continue
+            before, after = (observations(row, comparison) for row in (off, on))
+            paired = {name: {"reuseOff": before[name], "reuseOn": after[name]} for name in before}
+            pairs.append({"run": repeat, "metrics": paired,
+                          "reuseOffArtifacts": off["candidateStats"]["uniquePayloads"],
+                          "reuseOnArtifacts": on["candidateStats"]["uniquePayloads"],
+                          "reuseOffWork": off["boundary"].get("added", {}).get("work"),
+                          "reuseOnWork": on["boundary"].get("added", {}).get("work")})
+        reuse_pairs[scenario] = pairs
+    ten_only = {
+        arm: [repeated["ten-only", repeat][arm]["boundary"]["cpuSeconds"]
+              for repeat in range(comparison["repetitions"])
+              if repeated["ten-only", repeat].get(arm, {}).get("complete")]
+        for arm in comparison["arms"]
+    }
     no_duplicate = []
     for repeat in range(comparison["repetitions"]):
         group = repeated["identical", repeat]
@@ -98,7 +120,7 @@ def summarize(raw, controls, protocol):
     if complete and controls_pass and len(no_duplicate) == comparison["repetitions"] and None not in passes:
         status = "MEETS GATES" if all(passes) and all(no_duplicate) else "MISSES GATES"
     return {"status": status, "complete": complete, "controlsPass": controls_pass, "identicalReuse": no_duplicate,
-            "gates": gates}
+            "gates": gates, "prototypeReusePairs": reuse_pairs, "tenOnlyCPUSeconds": ten_only}
 
 
 def chart(summary):

@@ -165,7 +165,10 @@ def product(args, env, runtime, arm, row=None):
         command = [args.candidate, "--socket", endpoint, "--go", args.go,
                    "--reuse=" + arm.rsplit("-", 1)[-1], "--layout", args.layout]
     started = time.monotonic_ns()
-    with scale.process(command, env, runtime, "product", None) as process:
+    stderr = None
+    if row is not None and args.diagnostics:
+        stderr = args.diagnostics / f"{row['repeat']}-{row['arm']}-{row['scenario']}.log"
+    with scale.process(command, env, runtime, "product", None, stderr_path=stderr) as process:
         scale.wait_for_socket(endpoint, process, args.timeout)
         if row is not None:
             row["workerStartupMs"] = scale_worktrees.ms(started)
@@ -216,9 +219,13 @@ def initial_cell(stack, args, env, runtime, arm, initial, protocol, row, tree):
     started = time.monotonic()
     clients = []
     for number, target in enumerate(initial):
-        time.sleep(max(0, started + number * spacing - time.monotonic()))
+        scheduled = number * spacing
+        time.sleep(max(0, started + scheduled - time.monotonic()))
+        offset = time.monotonic() - started
         client, readiness = admitted(stack, args, env, runtime, arm, target[0].root, f"w{number + 1:02}")
         readiness["firstQueries"] = [verified_request(client, probe) for probe in target]
+        readiness["scheduledOffsetMs"] = scheduled * 1000
+        readiness["actualStartOffsetMs"] = offset * 1000
         row["initial"].append(readiness)
         clients.append(client)
         if number == 0:
@@ -363,6 +370,8 @@ def measure(args):
     header["platform"] = {"os": os.uname().sysname, "arch": os.uname().machine, "release": os.uname().release}
     header["cpuClockTicksPerSecond"] = os.sysconf("SC_CLK_TCK")
     header["oracleSHA256"] = scale.digest(args.oracle)
+    header["harnessSHA256"] = scale.digest(Path(__file__))
+    header["oracleDriverSHA256"] = scale.digest(Path(oracle.__file__))
     header["measureWire"] = args.wire
     if not args.smoke:
         header["cgroup"] = protocol["platform"]
@@ -433,11 +442,15 @@ def cli():
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--wire", action="store_true", help="serialize a layout outside the timing gates")
     parser.add_argument("--layout-study", action="store_true", help="use the fixed frequent-reference probe")
+    parser.add_argument("--diagnostics", type=Path, help="store private backend logs outside published evidence")
     args = parser.parse_args()
     args.prepared = args.prepared.resolve()
     args.go = scale.resolve_go(scale.absolute_program(args.go))
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
+    if args.diagnostics:
+        args.diagnostics.mkdir(parents=True, exist_ok=True)
+        args.diagnostics = args.diagnostics.resolve()
     if not measure(args):
         raise SystemExit(1)
 
