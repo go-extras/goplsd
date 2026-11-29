@@ -103,6 +103,35 @@ def prepare(args):
                                           "manifestSHA256": scale.digest(MANIFEST)})
 
 
+def verify_prepared(prepared, corpus):
+    protocol = manifest()
+    info = json.loads((prepared / "fixture.json").read_text(encoding="utf-8"))
+    fixture = protocol["corpora"][corpus]
+    if (info["corpus"] != corpus or info["manifestSHA256"] != scale.digest(MANIFEST)
+            or ("revision" in fixture and fixture["revision"] != info["revision"])):
+        raise ValueError("prepared fixture differs from the protocol")
+    initial = protocol["comparison"]["initialWorktrees"]
+    cases = {f"w{number:02}": [] for number in range(1, initial + 1)}
+    cases.update(fixture["variants"])
+    git_env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    for name, mutations in cases.items():
+        root = prepared / name
+        revision = scale.git(root, "rev-parse", "HEAD", env=git_env)
+        status = scale.git(root, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=git_env)
+        expected = {mutation["file"] for mutation in mutations}
+        if revision != info["revision"] or {line.strip() for line in status.splitlines()} != {
+                "M " + relative for relative in expected}:
+            raise ValueError("prepared worktree has unexpected changes")
+        for relative in expected:
+            original = subprocess.check_output(["git", "-C", str(root), "show", f"HEAD:{relative}"], env=git_env)
+            for mutation in mutations:
+                if mutation["file"] == relative:
+                    original = original.replace(mutation["old"].encode(), mutation["new"].encode(), 1)
+            if original != (root / relative).read_bytes():
+                raise ValueError("prepared mutation differs from the frozen bytes")
+    return info
+
+
 def source_files(go, root, env, tags, timeout):
     # Discovery is oracle setup. It does not warm a measured arm's build cache.
     output = scale.run(go, "list", "-json=Dir,GoFiles", "-tags=" + ",".join(tags),
@@ -316,6 +345,7 @@ def main():
     if not args.backend or not args.output:
         parser.error("oracle requires --backend and --output")
     tools = validate_tools(args, exact=not args.smoke)
+    verify_prepared(args.prepared, args.corpus)
     with tempfile.TemporaryDirectory(prefix="si-oracle-") as scratch:
         result = precompute(args, Path(scratch))
     scale.dump(args.output, {"tools": tools, "corpus": args.corpus, "manifestSHA256": scale.digest(MANIFEST),

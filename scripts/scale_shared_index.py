@@ -340,7 +340,7 @@ def candidate_stats(runtime, timeout, method="stats"):
 
 
 def validate(args, protocol):
-    fixture = json.loads((args.prepared / "fixture.json").read_text())
+    fixture = oracle.verify_prepared(args.prepared, args.corpus)
     expected = json.loads(args.oracle.read_text())
     tools = oracle.validate_tools(args, exact=not args.smoke)
     layout_probe = scale.digest(oracle.LAYOUT_PROBE) if args.layout_study else None
