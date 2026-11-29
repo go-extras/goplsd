@@ -27,6 +27,13 @@ and reconnects with newly supplied overlays. It records manager queue/active
 counts, inventories, process RSS, descriptors/handles where available, Go heap,
 goroutines, iterations, restarts, and confirmed cleanup.
 
+The `managerUsage`, `goHeapBytes` and `goroutines` samples cover the test
+process, which contains both the service and its scripted editor/MCP clients.
+They are not an isolated production-daemon measurement. `backendUsage` records
+each separate backend child. Explicit client teardown releases the test's
+cleanup ownership before reconnecting; emergency callbacks still run if the
+workload stops early. Heap samples reflect the normal Go collection schedule.
+
 Resource admission is checked against the configured count/byte policy. RSS is
 an observation per backend epoch and platform, not a universal ceiling or a
 claim that shared processes eliminate duplicate analysis. Missing counters are
