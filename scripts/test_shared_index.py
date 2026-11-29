@@ -21,7 +21,9 @@ class EvidenceTests(unittest.TestCase):
         return "101 (native gopls) " + " ".join(values)
 
     def test_cpu_sample_rejects_reap_between_stat_reads(self):
-        tree = measure.ProductTree(101)
+        # The fake procfs fixture also runs on hosts without POSIX sysconf.
+        with patch.object(measure.os, "sysconf", return_value=100, create=True):
+            tree = measure.ProductTree(101)
         with patch.object(Path, "exists", return_value=True), patch.object(Path, "iterdir", return_value=[]):
             with patch.object(Path, "read_text", side_effect=[self.proc_stat(0), self.proc_stat(90)]):
                 self.assertIsNone(tree.sample()["cpuSeconds"])
@@ -67,7 +69,7 @@ class EvidenceTests(unittest.TestCase):
             candidate.reject_stale(request, 7, 1)
 
     def test_layout_probe_keeps_separate_rpc_measurements(self):
-        root = Path("/fixture")
+        root = Path.cwd() / "fixture"
         peer = Mock()
         peer.call.return_value = {"checkout": "check", "generation": 1, "coverage": "complete", "tags": [],
                                   "historical": False, "locations": [["main.go", 0, 0, 0, 4]]}
