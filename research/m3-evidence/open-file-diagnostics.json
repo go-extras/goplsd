@@ -1,0 +1,16 @@
+{
+  "checks": [
+    {
+      "profile": "workspace",
+      "typeErrorClearedAfterEdit": true,
+      "typeErrorPublished": true
+    },
+    {
+      "profile": "on-demand",
+      "typeErrorClearedAfterEdit": true,
+      "typeErrorPublished": true
+    }
+  ],
+  "format": 1,
+  "platform": "darwin/arm64"
+}

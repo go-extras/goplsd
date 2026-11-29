@@ -1,0 +1,1411 @@
+{
+  "backendSHA256": "894b3d802678c8119942d868b56ca8a2c67e8b3293b5b6f5a3404687f6debd50",
+  "format": 1,
+  "go": "go version go1.27.4 linux/amd64",
+  "observations": [
+    {
+      "cleanupFailures": 0,
+      "complete": true,
+      "definitions": [
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.356143
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.468284
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.536082
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.588602
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.320906
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.202702
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.889991
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.72563
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.653324
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.840157
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.555128
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.74616
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.58234
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.384677
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.16425
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 7.554174
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 7.859831
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.148601
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.797566
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 14.602402
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 148.269351
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 222.010909
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 218.290529
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 235.450784
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2344.568181
+        }
+      ],
+      "heap": {
+        "postGCPSSBytes": 29849612288,
+        "top": [
+          "Showing nodes accounting for 12799712022B, 67.67% of 18915236961B total",
+          "Dropped 428 nodes (cum <= 94576184B)",
+          "Showing top 16 nodes out of 165",
+          "      flat  flat%   sum%        cum   cum%",
+          "2777762592B 14.69% 14.69% 2911910232B 15.39%  go/parser.(*parser).parseIdent",
+          "1594030184B  8.43% 23.11% 1594030184B  8.43%  os.readFileContents",
+          "1225841296B  6.48% 29.59% 4005691589B 21.18%  go/parser.(*parser).parseOperand",
+          "1118369400B  5.91% 35.51% 3607880919B 19.07%  go/parser.(*parser).parseCallOrConversion",
+          "848313120B  4.48% 39.99% 848313120B  4.48%  go/scanner.(*Scanner).scanIdentifier",
+          "772108165B  4.08% 44.07% 772108165B  4.08%  go/token.(*File).AddLine",
+          "699464224B  3.70% 47.77% 699464224B  3.70%  go/types.newVar",
+          "595889746B  3.15% 50.92% 595889746B  3.15%  bytes.growSlice",
+          "504388144B  2.67% 53.59% 3111397085B 16.45%  go/parser.(*parser).parseElement",
+          "483155583B  2.55% 56.14% 483155583B  2.55%  go/types.(*Scope).insert",
+          "421012900B  2.23% 58.37% 981276196B  5.19%  go/parser.(*parser).parseSelector",
+          "382538747B  2.02% 60.39% 3308416414B 17.49%  go/parser.(*parser).parseElementList",
+          "367543548B  1.94% 62.33% 1560401475B  8.25%  go/parser.(*parser).parseParameters",
+          "350751833B  1.85% 64.19% 350751833B  1.85%  golang.org/x/tools/gopls/internal/protocol.(*Mapper).initLines.func1",
+          "334514376B  1.77% 65.96% 6005327238B 31.75%  go/parser.(*parser).parseSimpleStmt",
+          "324028164B  1.71% 67.67% 324028164B  1.71%  go/parser.(*parser).parseParameterList.func1 (inline)"
+        ]
+      },
+      "oomKills": 0,
+      "peakPSSBytes": 30432509952,
+      "profile": "on-demand",
+      "pssSamples": [
+        30430715904,
+        30432509952,
+        30432522240
+      ],
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19201.385981,
+          "worktree": 1
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19157.918806,
+          "worktree": 2
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 18903.702957,
+          "worktree": 3
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19278.80136,
+          "worktree": 4
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19094.438069,
+          "worktree": 5
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19119.296376,
+          "worktree": 6
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 20578.001754,
+          "worktree": 7
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 25359.90841,
+          "worktree": 8
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 24648.336941,
+          "worktree": 9
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 24348.452518,
+          "worktree": 10
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 23787.138524,
+          "worktree": 11
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 24957.577568,
+          "worktree": 12
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 16193.992043,
+          "worktree": 13
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 15635.899361,
+          "worktree": 14
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 13427.900407,
+          "worktree": 15
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 15355.200299,
+          "worktree": 16
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14984.49223,
+          "worktree": 17
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14765.742794,
+          "worktree": 18
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12548.85768,
+          "worktree": 19
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 13055.279863,
+          "worktree": 20
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12306.811588,
+          "worktree": 21
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12509.250809,
+          "worktree": 22
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12326.678272,
+          "worktree": 23
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12374.609972,
+          "worktree": 24
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 5819.936143,
+          "worktree": 25
+        }
+      ],
+      "ready": 25,
+      "readyCPUSeconds": 756.970945,
+      "readyWallMs": 74048.553595,
+      "requested": 25,
+      "verified": 25
+    },
+    {
+      "cleanupFailures": 0,
+      "complete": false,
+      "definitions": [
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 15.432283
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.524998
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3.892714
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.857647
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.595992
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.024121
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.305734
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.179114
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.21334
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3.46182
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.454004
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 5.666043
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.872839
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.359545
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.568981
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3.375597
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.08131
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.935106
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.122661
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 6.55329
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 7.72328
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3.141174
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.743572
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.248197
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.474915
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.187551
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.914187
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.901594
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.171253
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.651751
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.61895
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.611184
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.680776
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3.232176
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.969779
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.797155
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.993577
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.806774
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.812593
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3315.133188
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3533.837836
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3337.013672
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3525.186212
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3625.838781
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4591.605754
+        }
+      ],
+      "heap": {
+        "postGCPSSBytes": 45711409152,
+        "top": [
+          "Showing nodes accounting for 14502803855B, 67.59% of 21457682850B total",
+          "Dropped 425 nodes (cum <= 107288414B)",
+          "Showing top 16 nodes out of 169",
+          "      flat  flat%   sum%        cum   cum%",
+          "2894158080B 13.49% 13.49% 3049456804B 14.21%  go/parser.(*parser).parseIdent",
+          "2727277025B 12.71% 26.20% 2727277025B 12.71%  os.readFileContents",
+          "1232713936B  5.74% 31.94% 1232713936B  5.74%  go/types.newVar",
+          "1100544104B  5.13% 37.07% 3763480509B 17.54%  go/parser.(*parser).parseCallOrConversion",
+          "957772584B  4.46% 41.54% 957772584B  4.46%  go/token.(*File).AddLine",
+          "928530780B  4.33% 45.86% 928530780B  4.33%  go/scanner.(*Scanner).scanIdentifier",
+          "783812344B  3.65% 49.52% 783812344B  3.65%  go/types.(*Scope).insert",
+          "573741486B  2.67% 52.19% 573741486B  2.67%  bytes.growSlice",
+          "572024328B  2.67% 54.85% 3553303702B 16.56%  go/parser.(*parser).parseOperand",
+          "508237893B  2.37% 57.22% 540746301B  2.52%  golang.org/x/tools/internal/gcimporter.(*iimporter).decodeFile",
+          "466627000B  2.17% 59.40% 1092926178B  5.09%  go/parser.(*parser).parseSelector",
+          "391136752B  1.82% 61.22% 2239157585B 10.44%  go/parser.(*parser).parseElement",
+          "368967839B  1.72% 62.94% 368967839B  1.72%  golang.org/x/tools/gopls/internal/protocol.(*Mapper).initLines.func1",
+          "347095560B  1.62% 64.56% 1510058916B  7.04%  go/parser.(*parser).parseParameters",
+          "341330240B  1.59% 66.15% 6501193055B 30.30%  go/parser.(*parser).parseSimpleStmt",
+          "308833904B  1.44% 67.59% 308833904B  1.44%  go/types.NewFunc"
+        ]
+      },
+      "oomKills": 0,
+      "peakPSSBytes": 45711429632,
+      "profile": "on-demand",
+      "pssSamples": [
+        45677006848,
+        45678116864,
+        45678161920
+      ],
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19950.602082,
+          "worktree": 1
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19939.876146,
+          "worktree": 2
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19838.606448,
+          "worktree": 3
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19878.060162,
+          "worktree": 4
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 20037.441825,
+          "worktree": 5
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19875.804941,
+          "worktree": 6
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9443.900794,
+          "worktree": 7
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9835.733561,
+          "worktree": 8
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9436.950742,
+          "worktree": 9
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9703.655336,
+          "worktree": 10
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9675.231704,
+          "worktree": 11
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9634.156275,
+          "worktree": 12
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10709.076786,
+          "worktree": 13
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 15005.695514,
+          "worktree": 14
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14345.058422,
+          "worktree": 15
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14293.369566,
+          "worktree": 16
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14116.737284,
+          "worktree": 17
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14089.457433,
+          "worktree": 18
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9248.327174,
+          "worktree": 19
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 13391.681922,
+          "worktree": 20
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14034.128903,
+          "worktree": 21
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14277.515059,
+          "worktree": 22
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14060.239072,
+          "worktree": 23
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 13745.24186,
+          "worktree": 24
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9893.181134,
+          "worktree": 25
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9117.556475,
+          "worktree": 26
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10288.916738,
+          "worktree": 27
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10886.617039,
+          "worktree": 28
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10703.083097,
+          "worktree": 29
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10463.753703,
+          "worktree": 30
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9938.466089,
+          "worktree": 31
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12141.342328,
+          "worktree": 32
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14903.214764,
+          "worktree": 33
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 15027.05886,
+          "worktree": 34
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 15054.643105,
+          "worktree": 35
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14817.332045,
+          "worktree": 36
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 14746.029606,
+          "worktree": 37
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 7548.333377,
+          "worktree": 38
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 8411.425378,
+          "worktree": 39
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12066.276851,
+          "worktree": 40
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12035.933158,
+          "worktree": 41
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 11882.02599,
+          "worktree": 42
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 11930.009946,
+          "worktree": 43
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10726.589701,
+          "worktree": 44
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 7184.09728,
+          "worktree": 45
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 46
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 47
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 48
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 49
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 50
+        }
+      ],
+      "ready": 45,
+      "readyCPUSeconds": 971.25709,
+      "readyWallMs": 98633.697906,
+      "requested": 50,
+      "verified": 45
+    },
+    {
+      "cleanupFailures": 0,
+      "complete": false,
+      "definitions": [
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 5.253763
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.827377
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3.539385
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3.763398
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 11.408818
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.347171
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.329882
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.829454
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 8.579544
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 9.166573
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.003093
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 12.371145
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 16.136347
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 5.364622
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.320303
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 7.26471
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 5.742255
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.826391
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.865745
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.922903
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.076693
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.169317
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 6.328062
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.480014
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.882277
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.765606
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.678629
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.568112
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.803067
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.188571
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 12.425829
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 0.80984
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.204506
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2.124552
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.125626
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 1.702055
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 10.355919
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3029.601472
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3062.907797
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3044.96006
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3045.562928
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3038.185495
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3137.281275
+        }
+      ],
+      "heap": {
+        "postGCPSSBytes": 43574943744,
+        "top": [
+          "Showing nodes accounting for 15666518887B, 67.53% of 23199390078B total",
+          "Dropped 410 nodes (cum <= 115996950B)",
+          "Showing top 16 nodes out of 162",
+          "      flat  flat%   sum%        cum   cum%",
+          "3422132208B 14.75% 14.75% 3581449619B 15.44%  go/parser.(*parser).parseIdent",
+          "2573211076B 11.09% 25.84% 2573211076B 11.09%  os.readFileContents",
+          "1304503448B  5.62% 31.47% 4467116364B 19.26%  go/parser.(*parser).parseCallOrConversion",
+          "1140955136B  4.92% 36.38% 1140955136B  4.92%  go/types.newVar",
+          "1047959308B  4.52% 40.90% 1047959308B  4.52%  go/token.(*File).AddLine",
+          "982533504B  4.24% 45.14% 982533504B  4.24%  go/scanner.(*Scanner).scanIdentifier",
+          "743335033B  3.20% 48.34% 743335033B  3.20%  go/types.(*Scope).insert",
+          "677935392B  2.92% 51.26% 4188213649B 18.05%  go/parser.(*parser).parseOperand",
+          "652939243B  2.81% 54.08% 652939243B  2.81%  bytes.growSlice",
+          "516959800B  2.23% 56.31% 1219644902B  5.26%  go/parser.(*parser).parseSelector",
+          "503675400B  2.17% 58.48% 534610992B  2.30%  golang.org/x/tools/internal/gcimporter.(*iimporter).decodeFile",
+          "465589056B  2.01% 60.48% 2643981352B 11.40%  go/parser.(*parser).parseElement",
+          "443044716B  1.91% 62.39% 1845165285B  7.95%  go/parser.(*parser).parseParameters",
+          "421523547B  1.82% 64.21% 421523547B  1.82%  golang.org/x/tools/gopls/internal/protocol.(*Mapper).initLines.func1",
+          "401102464B  1.73% 65.94% 7660990236B 33.02%  go/parser.(*parser).parseSimpleStmt",
+          "369119556B  1.59% 67.53% 369119556B  1.59%  go/parser.(*parser).parseParameterList.func1 (inline)"
+        ]
+      },
+      "oomKills": 0,
+      "peakPSSBytes": 44238856192,
+      "profile": "on-demand",
+      "pssSamples": [
+        44230905856,
+        44234760192,
+        44215992320
+      ],
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 21243.310711,
+          "worktree": 1
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 21239.03315,
+          "worktree": 2
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 21114.117496,
+          "worktree": 3
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 21169.990604,
+          "worktree": 4
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 20998.747121,
+          "worktree": 5
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 21162.577673,
+          "worktree": 6
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12760.411232,
+          "worktree": 7
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 13066.574881,
+          "worktree": 8
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12552.758416,
+          "worktree": 9
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 13168.524929,
+          "worktree": 10
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12939.452999,
+          "worktree": 11
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 13347.576872,
+          "worktree": 12
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10857.820674,
+          "worktree": 13
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10879.715979,
+          "worktree": 14
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 11132.657259,
+          "worktree": 15
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 11091.980638,
+          "worktree": 16
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 11104.107577,
+          "worktree": 17
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10833.796886,
+          "worktree": 18
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 11791.462422,
+          "worktree": 19
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9635.793685,
+          "worktree": 20
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10937.298101,
+          "worktree": 21
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10887.211095,
+          "worktree": 22
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 11696.919918,
+          "worktree": 23
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 11794.108016,
+          "worktree": 24
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 8681.548818,
+          "worktree": 25
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12450.851934,
+          "worktree": 26
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 13060.855765,
+          "worktree": 27
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 13004.509294,
+          "worktree": 28
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12376.811504,
+          "worktree": 29
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12369.512734,
+          "worktree": 30
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9858.64682,
+          "worktree": 31
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 10715.837773,
+          "worktree": 32
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9608.792314,
+          "worktree": 33
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9499.759557,
+          "worktree": 34
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9912.614545,
+          "worktree": 35
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 9972.650514,
+          "worktree": 36
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 8481.056281,
+          "worktree": 37
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12042.477647,
+          "worktree": 38
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 13219.240321,
+          "worktree": 39
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12868.514779,
+          "worktree": 40
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12558.930168,
+          "worktree": 41
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12757.321472,
+          "worktree": 42
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 12891.627609,
+          "worktree": 43
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 44
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 45
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 46
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 47
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 48
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 49
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 50
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 51
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 52
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 53
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 54
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 55
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 56
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 57
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 58
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 59
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 60
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 61
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 62
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 63
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 64
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 65
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 66
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 67
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 68
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 69
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 70
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 71
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 72
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 73
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 74
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 75
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 76
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 77
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 78
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 79
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 80
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 81
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 82
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 83
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 84
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 85
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 86
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 87
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 88
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 89
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 90
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 91
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 92
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 93
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 94
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 95
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 96
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 97
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 98
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 99
+        },
+        {
+          "failure": "memory admission guard",
+          "worktree": 100
+        }
+      ],
+      "ready": 43,
+      "readyCPUSeconds": 952.695504,
+      "readyWallMs": 94193.044941,
+      "requested": 100,
+      "verified": 43
+    }
+  ],
+  "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+}

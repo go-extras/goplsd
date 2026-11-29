@@ -224,8 +224,9 @@ class Peer:
 
 
 @contextmanager
-def process(argv, env, cwd, role, sampler):
-    with tempfile.TemporaryFile() as log, subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, start_new_session=True) as proc:
+def process(argv, env, cwd, role, sampler, stderr_path=None):
+    log_file = stderr_path.open("w+b") if stderr_path else tempfile.TemporaryFile()
+    with log_file as log, subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, start_new_session=True) as proc:
         if sampler:
             sampler.add(proc.pid, role)
         try:
@@ -255,6 +256,16 @@ def process(argv, env, cwd, role, sampler):
                     proc.wait(timeout=5)
             if sampler:
                 sampler.exited(proc.pid, role)
+
+
+def trace_records(log, origin):
+    for line in log:
+        fields = line.rstrip().split("\t")
+        if len(fields) != 6 or fields[0] != "goplsd_perf":
+            continue
+        stage, start, elapsed, count, entries = fields[1:]
+        yield {"stage": stage, "startMs": (int(start) - origin) / 1e6, "ms": int(elapsed) / 1e6,
+               "bytes": int(count), "entries": int(entries)}
 
 
 def wait_for_socket(path, proc, timeout):

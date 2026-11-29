@@ -1,0 +1,778 @@
+{
+  "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+  "brokerSHA256": "91b9d54f8fffc14326fd2af97a4a3dd60b10728532b2217a04c991600780a3c4",
+  "cgroupCPUQuota": "200000 100000",
+  "cgroupMemoryLimit": "4294967296",
+  "extended": false,
+  "format": 1,
+  "go": "go version go1.27.4 linux/amd64",
+  "goSDKExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+  "mode": "control",
+  "phases": [
+    {
+      "connect": [
+        {
+          "ms": 329.264044
+        }
+      ],
+      "connected": 1,
+      "phase": "same_checkout_agents",
+      "queries": [
+        {
+          "generation": 1,
+          "ms": 26.127991,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 27.366811,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 25.072448,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 25.292183,
+          "sequence": 1
+        }
+      ],
+      "requestedClients": 1,
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 1.666577,
+        "contextStates": {
+          "ready": 1
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 86,
+        "inventoryFiles": 3,
+        "mcpClients": 1,
+        "nativeSessions": 1,
+        "processes": [
+          {
+            "Threads": 7,
+            "descriptors": 16,
+            "logicalReadBytes": 44254279,
+            "pssBytes": 26540032,
+            "readBytes": 4096,
+            "role": "gopls",
+            "rssBytes": 37965824
+          },
+          {
+            "Threads": 6,
+            "descriptors": 8,
+            "logicalReadBytes": 9521,
+            "pssBytes": 18235392,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 29638656
+          }
+        ]
+      },
+      "startMs": 269.406105,
+      "wallMs": 442.174921
+    },
+    {
+      "connect": [
+        {
+          "ms": 180.800274
+        }
+      ],
+      "connected": 1,
+      "phase": "independent_projects",
+      "queries": [
+        {
+          "generation": 2,
+          "ms": 35.280186,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 40.753011,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 38.350663,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 37.841402,
+          "sequence": 1
+        }
+      ],
+      "requestedClients": 1,
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 2.054463,
+        "contextStates": {
+          "idle": 1,
+          "ready": 1
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 178,
+        "inventoryFiles": 6,
+        "mcpClients": 1,
+        "nativeSessions": 2,
+        "processes": [
+          {
+            "Threads": 8,
+            "descriptors": 17,
+            "logicalReadBytes": 44313334,
+            "pssBytes": 28497920,
+            "readBytes": 4096,
+            "role": "gopls",
+            "rssBytes": 39923712
+          },
+          {
+            "Threads": 6,
+            "descriptors": 8,
+            "logicalReadBytes": 9521,
+            "pssBytes": 18235392,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 29638656
+          }
+        ]
+      },
+      "startMs": 711.821631,
+      "wallMs": 345.396298
+    },
+    {
+      "connect": [
+        {
+          "ms": 140.563139
+        },
+        {
+          "ms": 230.953377
+        },
+        {
+          "ms": 171.032239
+        },
+        {
+          "ms": 186.043095
+        },
+        {
+          "ms": 269.865531
+        }
+      ],
+      "connected": 5,
+      "phase": "independent_projects",
+      "queries": [
+        {
+          "generation": 3,
+          "ms": 53.682026,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 107.305893,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 103.191022,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 98.091432,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 103.073511,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 70.665279,
+          "sequence": 1
+        },
+        {
+          "generation": 3,
+          "ms": 70.658135,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 66.198944,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 59.403661,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 66.73137,
+          "sequence": 1
+        },
+        {
+          "generation": 3,
+          "ms": 26.064702,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 75.522511,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 25.730821,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 61.593236,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 59.564986,
+          "sequence": 1
+        },
+        {
+          "generation": 3,
+          "ms": 40.220966,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 65.21198,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 24.933486,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 47.165149,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 25.135698,
+          "sequence": 1
+        }
+      ],
+      "requestedClients": 5,
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 3.807991,
+        "contextStates": {
+          "idle": 1,
+          "ready": 5
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 546,
+        "inventoryFiles": 18,
+        "mcpClients": 5,
+        "nativeSessions": 6,
+        "processes": [
+          {
+            "Threads": 9,
+            "descriptors": 29,
+            "logicalReadBytes": 44552038,
+            "pssBytes": 37124096,
+            "readBytes": 4096,
+            "role": "gopls",
+            "rssBytes": 48549888
+          },
+          {
+            "Threads": 6,
+            "descriptors": 8,
+            "logicalReadBytes": 9521,
+            "pssBytes": 18235392,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 29638656
+          }
+        ]
+      },
+      "startMs": 1057.845464,
+      "wallMs": 1333.372334
+    },
+    {
+      "connect": [
+        {
+          "ms": 101.302415
+        },
+        {
+          "ms": 103.906643
+        },
+        {
+          "ms": 102.149125
+        },
+        {
+          "ms": 102.736023
+        },
+        {
+          "ms": 102.248151
+        }
+      ],
+      "connected": 5,
+      "phase": "same_checkout_agents",
+      "queries": [
+        {
+          "generation": 1,
+          "ms": 67.144349,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 58.808057,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 64.09467,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 67.903102,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 65.490907,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 50.653827,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 55.607132,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 54.142065,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 52.882767,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 51.885464,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 79.774991,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 72.454767,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 74.971591,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 70.431296,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 73.800289,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 58.114898,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 44.863583,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 55.913671,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 63.394538,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 56.978121,
+          "sequence": 1
+        }
+      ],
+      "requestedClients": 5,
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 4.945626,
+        "contextStates": {
+          "idle": 5,
+          "ready": 1
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 546,
+        "inventoryFiles": 18,
+        "mcpClients": 5,
+        "nativeSessions": 6,
+        "processes": [
+          {
+            "Threads": 9,
+            "descriptors": 29,
+            "logicalReadBytes": 44564925,
+            "pssBytes": 40110080,
+            "readBytes": 4096,
+            "role": "gopls",
+            "rssBytes": 51535872
+          },
+          {
+            "Threads": 6,
+            "descriptors": 8,
+            "logicalReadBytes": 9521,
+            "pssBytes": 18235392,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 29638656
+          }
+        ]
+      },
+      "startMs": 2391.698916,
+      "wallMs": 793.501606
+    },
+    {
+      "phase": "warm_request",
+      "queries": [
+        {
+          "generation": 1,
+          "ms": 26.528307,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 26.83627,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 32.561952,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 35.975608,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 33.146556,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 35.671824,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 31.447277,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 28.230061,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 28.243757,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 27.225003,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 25.457015,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 24.949716,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 27.2812,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 27.779671,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 25.784143,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 26.801544,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 26.301749,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 26.391499,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 25.347698,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 26.186241,
+          "sequence": 1
+        }
+      ],
+      "startMs": 3285.145474,
+      "wallMs": 568.282036
+    },
+    {
+      "generation": 7,
+      "ms": 107.216674,
+      "phase": "ordinary_save",
+      "preservedSizeAndMtime": false,
+      "saveToCorrectMs": 107.289171,
+      "sequence": 2,
+      "startMs": 3854.149644,
+      "wallMs": 107.331311
+    },
+    {
+      "generation": 8,
+      "ms": 112.908172,
+      "phase": "same_size_mtime_save",
+      "preservedSizeAndMtime": true,
+      "saveToCorrectMs": 113.026165,
+      "sequence": 3,
+      "startMs": 3962.381235,
+      "wallMs": 113.05537
+    },
+    {
+      "phase": "agent_reconnect",
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 6.655534,
+        "contextStates": {
+          "idle": 6
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 546,
+        "inventoryFiles": 18,
+        "mcpClients": 0,
+        "nativeSessions": 6,
+        "processes": [
+          {
+            "Threads": 9,
+            "descriptors": 20,
+            "logicalReadBytes": 44696085,
+            "pssBytes": 47136768,
+            "readBytes": 4096,
+            "role": "gopls",
+            "rssBytes": 58560512
+          },
+          {
+            "Threads": 6,
+            "descriptors": 8,
+            "logicalReadBytes": 9521,
+            "pssBytes": 18237440,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 29638656
+          }
+        ]
+      },
+      "samples": [
+        {
+          "cycleMs": 115.039908,
+          "initializeMs": 91.092364,
+          "query": {
+            "generation": 8,
+            "ms": 22.784187,
+            "sequence": 3
+          }
+        },
+        {
+          "cycleMs": 148.702849,
+          "initializeMs": 112.53125,
+          "query": {
+            "generation": 8,
+            "ms": 34.943449,
+            "sequence": 3
+          }
+        },
+        {
+          "cycleMs": 181.442486,
+          "initializeMs": 145.516662,
+          "query": {
+            "generation": 8,
+            "ms": 34.735827,
+            "sequence": 3
+          }
+        },
+        {
+          "cycleMs": 186.826613,
+          "initializeMs": 148.484175,
+          "query": {
+            "generation": 8,
+            "ms": 37.140678,
+            "sequence": 3
+          }
+        }
+      ],
+      "startMs": 4077.251071,
+      "wallMs": 639.516419
+    },
+    {
+      "attachedConnectMs": 50.036842,
+      "editor": {
+        "initializeMs": 140.062932,
+        "loadMs": 184.290805,
+        "validatedMs": 190.284483
+      },
+      "phase": "editor_and_agents",
+      "queries": [
+        {
+          "overlay": {
+            "generation": 1,
+            "ms": 34.725668,
+            "sequence": 1
+          },
+          "saved": {
+            "generation": 8,
+            "ms": 22.687114,
+            "sequence": 3
+          }
+        },
+        {
+          "overlay": {
+            "generation": 1,
+            "ms": 35.999373,
+            "sequence": 1
+          },
+          "saved": {
+            "generation": 8,
+            "ms": 24.74524,
+            "sequence": 3
+          }
+        },
+        {
+          "overlay": {
+            "generation": 1,
+            "ms": 24.346908,
+            "sequence": 1
+          },
+          "saved": {
+            "generation": 8,
+            "ms": 35.544254,
+            "sequence": 3
+          }
+        },
+        {
+          "overlay": {
+            "generation": 1,
+            "ms": 24.370642,
+            "sequence": 1
+          },
+          "saved": {
+            "generation": 8,
+            "ms": 38.224605,
+            "sequence": 3
+          }
+        }
+      ],
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 7.271904,
+        "contextStates": {
+          "idle": 5,
+          "ready": 1
+        },
+        "editorSessions": 1,
+        "inventoryBytes": 546,
+        "inventoryFiles": 18,
+        "mcpClients": 1,
+        "nativeSessions": 7,
+        "processes": [
+          {
+            "Threads": 9,
+            "descriptors": 24,
+            "logicalReadBytes": 44757537,
+            "pssBytes": 51482624,
+            "readBytes": 4096,
+            "role": "gopls",
+            "rssBytes": 62906368
+          },
+          {
+            "Threads": 6,
+            "descriptors": 8,
+            "logicalReadBytes": 9521,
+            "pssBytes": 18237440,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 29638656
+          }
+        ]
+      },
+      "savedConnectMs": 93.274295,
+      "startMs": 4717.543245,
+      "wallMs": 495.558599
+    },
+    {
+      "initializeMs": 211.960888,
+      "loadMs": 251.962139,
+      "phase": "editor_reconnect",
+      "startMs": 5214.392883,
+      "validatedMs": 257.574608,
+      "wallMs": 259.423639
+    },
+    {
+      "phase": "configuration_change",
+      "previousBindingRefused": true,
+      "saveToCorrectMs": 230.857824,
+      "startMs": 5474.654986,
+      "wallMs": 328.283587
+    }
+  ],
+  "processMetricScope": "Backend and matching Go processes. The broker executable name exceeded the comm field limit during this pass.",
+  "seed": 8675309
+}

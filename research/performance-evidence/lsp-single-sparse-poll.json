@@ -1,0 +1,243 @@
+{
+  "admissionJobs": 1,
+  "admissionSpacingSeconds": 0,
+  "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+  "brokerPollInterval": "1h",
+  "brokerSHA256": "91b9d54f8fffc14326fd2af97a4a3dd60b10728532b2217a04c991600780a3c4",
+  "brokerTrace": false,
+  "cpuQuota": 12.0,
+  "fixture": "Ptah",
+  "format": 1,
+  "go": "go version go1.27.4 linux/amd64",
+  "goSDKExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+  "manifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+  "memoryLimitBytes": 47244640256,
+  "observations": [
+    {
+      "admissionJobs": 1,
+      "anonymousAdmissionLimitBytes": 40157944217,
+      "cleanupFailures": 0,
+      "complete": true,
+      "mode": "broker",
+      "oomKills": 0,
+      "peakPSSBytes": 6664166400,
+      "queries": [
+        {
+          "ms": 119.634683
+        },
+        {
+          "ms": 145.588426
+        },
+        {
+          "ms": 111.008877
+        },
+        {
+          "ms": 106.106118
+        },
+        {
+          "ms": 265.430189
+        },
+        {
+          "ms": 180.852154
+        },
+        {
+          "ms": 334.310422
+        },
+        {
+          "ms": 188.769124
+        }
+      ],
+      "queryCPUSeconds": 16.174745,
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "initializeMs": 627.26683,
+          "readyMs": 7549.246266,
+          "startOffsetMs": 0.535289,
+          "workspaceLoadedMs": 6602.017517,
+          "worktree": 1
+        }
+      ],
+      "ready": 1,
+      "readyCPUSeconds": 71.561925,
+      "readyPeakPSSBytes": 3236465664,
+      "readyWallMs": 7549.976572,
+      "repeat": 0,
+      "requested": 1,
+      "semanticDigests": [
+        "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2"
+      ],
+      "steadySamples": [
+        {
+          "processes": 4,
+          "pssBytes": 3239263232
+        },
+        {
+          "processes": 4,
+          "pssBytes": 3753907200
+        },
+        {
+          "processes": 4,
+          "pssBytes": 4541470720
+        }
+      ],
+      "worktreesWithAllQueries": 1
+    },
+    {
+      "admissionJobs": 1,
+      "anonymousAdmissionLimitBytes": 40157944217,
+      "cleanupFailures": 0,
+      "complete": true,
+      "mode": "broker",
+      "oomKills": 0,
+      "peakPSSBytes": 6386781184,
+      "queries": [
+        {
+          "ms": 191.839358
+        },
+        {
+          "ms": 260.192079
+        },
+        {
+          "ms": 170.751274
+        },
+        {
+          "ms": 169.415327
+        },
+        {
+          "ms": 222.959308
+        },
+        {
+          "ms": 146.900796
+        },
+        {
+          "ms": 95.560106
+        },
+        {
+          "ms": 150.6758
+        }
+      ],
+      "queryCPUSeconds": 15.727278,
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "initializeMs": 643.086821,
+          "readyMs": 7672.985482,
+          "startOffsetMs": 0.349148,
+          "workspaceLoadedMs": 6666.678854,
+          "worktree": 1
+        }
+      ],
+      "ready": 1,
+      "readyCPUSeconds": 70.687562,
+      "readyPeakPSSBytes": 3512090624,
+      "readyWallMs": 7673.534216,
+      "repeat": 1,
+      "requested": 1,
+      "semanticDigests": [
+        "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2"
+      ],
+      "steadySamples": [
+        {
+          "processes": 4,
+          "pssBytes": 3516279808
+        },
+        {
+          "processes": 4,
+          "pssBytes": 3795110912
+        },
+        {
+          "processes": 4,
+          "pssBytes": 4223683584
+        }
+      ],
+      "worktreesWithAllQueries": 1
+    },
+    {
+      "admissionJobs": 1,
+      "anonymousAdmissionLimitBytes": 40157944217,
+      "cleanupFailures": 0,
+      "complete": true,
+      "mode": "broker",
+      "oomKills": 0,
+      "peakPSSBytes": 7033302016,
+      "queries": [
+        {
+          "ms": 92.499953
+        },
+        {
+          "ms": 116.945054
+        },
+        {
+          "ms": 180.760015
+        },
+        {
+          "ms": 187.885113
+        },
+        {
+          "ms": 197.053623
+        },
+        {
+          "ms": 306.489836
+        },
+        {
+          "ms": 163.845386
+        },
+        {
+          "ms": 136.530487
+        }
+      ],
+      "queryCPUSeconds": 14.871823,
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "initializeMs": 653.972643,
+          "readyMs": 7278.015278,
+          "startOffsetMs": 0.65805,
+          "workspaceLoadedMs": 6427.358089,
+          "worktree": 1
+        }
+      ],
+      "ready": 1,
+      "readyCPUSeconds": 63.529573,
+      "readyPeakPSSBytes": 3825202176,
+      "readyWallMs": 7280.752677,
+      "repeat": 2,
+      "requested": 1,
+      "semanticDigests": [
+        "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2"
+      ],
+      "steadySamples": [
+        {
+          "processes": 4,
+          "pssBytes": 3825263616
+        },
+        {
+          "processes": 4,
+          "pssBytes": 4153873408
+        },
+        {
+          "processes": 4,
+          "pssBytes": 4904158208
+        }
+      ],
+      "worktreesWithAllQueries": 1
+    }
+  ],
+  "platform": "Linux amd64",
+  "queryJobs": 1,
+  "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980",
+  "rounds": 8,
+  "seed": 8675309,
+  "selection": {
+    "counts": [
+      1
+    ],
+    "modes": [
+      "broker"
+    ],
+    "trials": 3
+  },
+  "semanticProbe": "ParseAtlasHCLWithOptions",
+  "timeoutSeconds": 120
+}

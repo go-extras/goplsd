@@ -1,0 +1,192 @@
+diff --git a/internal/manager/lease.go b/internal/manager/lease.go
+index aade6aa..dec8fa2 100644
+--- a/internal/manager/lease.go
++++ b/internal/manager/lease.go
+@@ -153,16 +153,6 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64) (
+ }
+ 
+ func (m *Manager) refresh(ctx context.Context, e *entry) error {
+-	snapshot, err := watch.Scan(ctx, e.watchOptions)
+-	if err != nil {
+-		m.markDegraded(e, err)
+-		return err
+-	}
+-	if !declarationsMatch(e, snapshot) {
+-		err := requestError(ctx, m.entryIdentity(e), contract.CodeStaleGeneration, nil)
+-		m.markDegraded(e, err)
+-		return err
+-	}
+ 	m.mu.Lock()
+ 	session, subscriptions := e.session, e.subscriptions
+ 	healthy := session != nil && subscriptions != nil
+@@ -177,12 +167,35 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
+ 		default:
+ 		}
+ 	}
+-	if healthy && snapshot.Revision == previous {
+-		if err := subscriptions.Poll(ctx, session.NotifyChanges); err != nil {
++	var snapshot watch.Snapshot
++	var err error
++	if healthy {
++		// Capture the registration cut before scanning. A subscription
++		// opened during this scan keeps its own later baseline.
++		snapshot, err = subscriptions.PollSnapshot(ctx, session.NotifyChanges, func(now watch.Snapshot) bool {
++			return now.Revision == previous && declarationsMatch(e, now)
++		})
++		if err != nil {
+ 			m.countWatchFailure()
+-			m.markDegraded(e, err)
+-			return err
+ 		}
++		select {
++		case <-session.Done():
++			healthy = false
++		default:
++		}
++	} else {
++		snapshot, err = watch.Scan(ctx, e.watchOptions)
++	}
++	if err != nil {
++		m.markDegraded(e, err)
++		return err
++	}
++	if !declarationsMatch(e, snapshot) {
++		err := requestError(ctx, m.entryIdentity(e), contract.CodeStaleGeneration, nil)
++		m.markDegraded(e, err)
++		return err
++	}
++	if healthy && snapshot.Revision == previous {
+ 		m.mu.Lock()
+ 		e.fresh = true
+ 		e.failure = nil
+diff --git a/internal/watch/poll_snapshot_experiment_test.go b/internal/watch/poll_snapshot_experiment_test.go
+new file mode 100644
+index 0000000..2071c28
+--- /dev/null
++++ b/internal/watch/poll_snapshot_experiment_test.go
+@@ -0,0 +1,39 @@
++package watch
++
++import (
++	"context"
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"testing"
++
++	qt "github.com/frankban/quicktest"
++)
++
++func TestPollSnapshotDoesNotAdvanceRejectedSubscription(t *testing.T) {
++	c := qt.New(t)
++	root := t.TempDir()
++	path := filepath.Join(root, "source.go")
++	write(t, path, "package a\n")
++	before, err := os.Stat(path)
++	c.Assert(err, qt.IsNil)
++	set, err := New(testOptions(root))
++	c.Assert(err, qt.IsNil)
++	defer set.Close()
++	c.Assert(set.Register("source", json.RawMessage(`{"watchers":[{"globPattern":"**/*.go","kind":2}]}`)), qt.IsNil)
++	write(t, path, "package b\n")
++	c.Assert(os.Chtimes(path, before.ModTime(), before.ModTime()), qt.IsNil)
++
++	var delivered []Event
++	notify := func(_ context.Context, events []Event) error {
++		delivered = append(delivered, events...)
++		return nil
++	}
++	rejected, err := set.PollSnapshot(t.Context(), notify, func(Snapshot) bool { return false })
++	c.Assert(err, qt.IsNil)
++	c.Assert(delivered, qt.HasLen, 0)
++	accepted, err := set.PollSnapshot(t.Context(), notify, func(Snapshot) bool { return true })
++	c.Assert(err, qt.IsNil)
++	c.Assert(accepted.Revision, qt.Equals, rejected.Revision)
++	c.Assert(delivered, qt.DeepEquals, []Event{{PathURI(path), Changed}})
++}
+diff --git a/internal/watch/subscriptions.go b/internal/watch/subscriptions.go
+index 097a89a..1611be4 100644
+--- a/internal/watch/subscriptions.go
++++ b/internal/watch/subscriptions.go
+@@ -192,12 +192,24 @@ func (s *Set) Unregister(id string) error {
+ // Poll advances observations only after the owner successfully delivers all
+ // notifications. Failure preserves the old baseline for reconciliation.
+ func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) error) error {
++	_, err := s.poll(ctx, notify, nil)
++	return err
++}
++
++// PollSnapshot makes the complete observation available for freshness checks.
++// The predicate runs before any delivery or baseline update. A rejected
++// snapshot is returned to the caller so it can rebuild or fail as needed.
++func (s *Set) PollSnapshot(ctx context.Context, notify func(context.Context, []Event) error, accept func(Snapshot) bool) (Snapshot, error) {
++	return s.poll(ctx, notify, accept)
++}
++
++func (s *Set) poll(ctx context.Context, notify func(context.Context, []Event) error, accept func(Snapshot) bool) (Snapshot, error) {
+ 	s.pollMu.Lock()
+ 	defer s.pollMu.Unlock()
+ 	s.mu.Lock()
+ 	if s.closed {
+ 		s.mu.Unlock()
+-		return failure(contract.CodeStaleGeneration, nil)
++		return Snapshot{}, failure(contract.CodeStaleGeneration, nil)
+ 	}
+ 	registrations := make(map[string]registration, len(s.registrations))
+ 	for id, registration := range s.registrations {
+@@ -206,20 +218,25 @@ func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) er
+ 		}
+ 	}
+ 	s.mu.Unlock()
+-	if len(registrations) == 0 {
+-		return nil
++	if len(registrations) == 0 && accept == nil {
++		return Snapshot{}, nil
+ 	}
+ 	now, err := Scan(ctx, s.options)
+ 	if err != nil {
+-		s.MarkDegraded()
+-		return err
++		if accept == nil || len(registrations) > 0 {
++			s.MarkDegraded()
++		}
++		return Snapshot{}, err
++	}
++	if accept != nil && !accept(now) {
++		return now, nil
+ 	}
+ 	unique := make(map[Event]struct{})
+ 	for _, registration := range registrations {
+ 		for _, event := range Diff(registration.baseline, now) {
+ 			path, err := URIPath(event.URI)
+ 			if err != nil {
+-				return err
++				return Snapshot{}, err
+ 			}
+ 			for _, pattern := range registration.patterns {
+ 				bit := 1 << (event.Type - 1)
+@@ -238,13 +255,13 @@ func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) er
+ 	if len(events) > 0 {
+ 		if err := notify(ctx, events); err != nil {
+ 			s.MarkDegraded()
+-			return err
++			return Snapshot{}, err
+ 		}
+ 	}
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+ 	if s.closed {
+-		return failure(contract.CodeStaleGeneration, nil)
++		return Snapshot{}, failure(contract.CodeStaleGeneration, nil)
+ 	}
+ 	for id, old := range registrations {
+ 		if current, exists := s.registrations[id]; exists && current.token == old.token {
+@@ -253,7 +270,7 @@ func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) er
+ 		}
+ 	}
+ 	s.degraded = false
+-	return nil
++	return now, nil
+ }
+ 
+ func (s *Set) matches(pattern pattern, path string) bool {

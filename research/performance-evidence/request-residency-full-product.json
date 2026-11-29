@@ -1,0 +1,965 @@
+{
+  "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+  "brokerSHA256": "91b9d54f8fffc14326fd2af97a4a3dd60b10728532b2217a04c991600780a3c4",
+  "cgroupCPUQuota": "1200000 100000",
+  "cgroupMemoryLimit": "47244640256",
+  "extended": false,
+  "format": 1,
+  "go": "go version go1.27.4 linux/amd64",
+  "goSDKExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+  "mode": "residency",
+  "phases": [
+    {
+      "phase": "one_same_checkout_agent",
+      "snapshots": [
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39080.880798,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 1,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 16,
+              "descriptors": 16,
+              "logicalReadBytes": 307340142,
+              "pssBytes": 12198912,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 17797120
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 5755904,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 16,
+              "logicalReadBytes": 661993797,
+              "pssBytes": 346105856,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357531648
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39080.907271,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 1,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 17,
+              "descriptors": 16,
+              "logicalReadBytes": 307342320,
+              "pssBytes": 12215296,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 17813504
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 5755904,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 16,
+              "logicalReadBytes": 661993797,
+              "pssBytes": 346105856,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357531648
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39080.928793,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 1,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 17,
+              "descriptors": 15,
+              "logicalReadBytes": 307344506,
+              "pssBytes": 13276160,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 18874368
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 5755904,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 661993812,
+              "pssBytes": 346105856,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357531648
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39080.953423,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 1,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 17,
+              "descriptors": 15,
+              "logicalReadBytes": 307346692,
+              "pssBytes": 13136896,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 18735104
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 5755904,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 661993812,
+              "pssBytes": 346105856,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357531648
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39080.976438,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 1,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 17,
+              "descriptors": 15,
+              "logicalReadBytes": 307348878,
+              "pssBytes": 13255680,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 18886656
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 5755904,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 661993812,
+              "pssBytes": 346105856,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357531648
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            }
+          ]
+        }
+      ],
+      "startMs": 378.9437,
+      "wallMs": 8092.725121
+    },
+    {
+      "phase": "five_same_checkout_agents",
+      "snapshots": [
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39081.517782,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 5,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 27,
+              "logicalReadBytes": 652809134,
+              "pssBytes": 15581184,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 22847488
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4163584,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 23,
+              "logicalReadBytes": 661999450,
+              "pssBytes": 346109952,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357535744
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4036608,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11075584
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 3987456,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11026432
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 3835904,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 10928128
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4259840,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11526144
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39081.547585,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 5,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 27,
+              "logicalReadBytes": 652811312,
+              "pssBytes": 15912960,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 23154688
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4177920,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 23,
+              "logicalReadBytes": 661999450,
+              "pssBytes": 346109952,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357535744
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4036608,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11075584
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 3987456,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11026432
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 3840000,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 10928128
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4284416,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11526144
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39081.574702,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 5,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 23,
+              "logicalReadBytes": 652813498,
+              "pssBytes": 16982016,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 24223744
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4177920,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 19,
+              "logicalReadBytes": 661999465,
+              "pssBytes": 346109952,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357535744
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4036608,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11075584
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 3987456,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11026432
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 3840000,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 10928128
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4284416,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11526144
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39081.599607,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 5,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 23,
+              "logicalReadBytes": 652815684,
+              "pssBytes": 16988160,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 24244224
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4163584,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 19,
+              "logicalReadBytes": 661999465,
+              "pssBytes": 346109952,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357535744
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4036608,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11075584
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 3987456,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11026432
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 3835904,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 10928128
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4270080,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11526144
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39081.623269,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 5,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 23,
+              "logicalReadBytes": 652817862,
+              "pssBytes": 17006592,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 24248320
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4177920,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 19,
+              "logicalReadBytes": 661999465,
+              "pssBytes": 346109952,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357535744
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4036608,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11075584
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 3987456,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11026432
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 3840000,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 10928128
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 4284416,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11526144
+            }
+          ]
+        }
+      ],
+      "startMs": 8915.758086,
+      "wallMs": 8102.696648
+    },
+    {
+      "phase": "four_agents_disconnected",
+      "snapshots": [
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39081.660335,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 1,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 652820618,
+              "pssBytes": 18699264,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 24264704
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 5788672,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 661999480,
+              "pssBytes": 346109952,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357535744
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39081.685878,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 1,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 652822796,
+              "pssBytes": 18670592,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 24268800
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 5755904,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 661999503,
+              "pssBytes": 346109952,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357535744
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39081.711485,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 1,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 652824982,
+              "pssBytes": 13988864,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 19587072
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 5755904,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 661999503,
+              "pssBytes": 346109952,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357535744
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39081.738735,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 1,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 652827160,
+              "pssBytes": 14038016,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 19603456
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 5788672,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 661999503,
+              "pssBytes": 346109952,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357535744
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            }
+          ]
+        },
+        {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 39081.763251,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 0,
+          "inventoryBytes": 86,
+          "inventoryFiles": 3,
+          "mcpClients": 1,
+          "nativeSessions": 1,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 652829510,
+              "pssBytes": 14025728,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 19591168
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 4394,
+              "pssBytes": 5788672,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 11354112
+            },
+            {
+              "Threads": 18,
+              "descriptors": 15,
+              "logicalReadBytes": 661999503,
+              "pssBytes": 346109952,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 357535744
+            },
+            {
+              "Threads": 12,
+              "descriptors": 8,
+              "logicalReadBytes": 9464,
+              "pssBytes": 19013632,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30371840
+            }
+          ]
+        }
+      ],
+      "startMs": 17029.153019,
+      "wallMs": 8094.298596
+    }
+  ],
+  "seed": 8675309
+}

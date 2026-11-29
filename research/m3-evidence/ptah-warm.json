@@ -1,0 +1,523 @@
+{
+  "format": 1,
+  "go": "go version go1.27.4 linux/amd64",
+  "kind": "warm-load",
+  "observations": [
+    {
+      "binary": "baseline",
+      "cpuSeconds": 56.998086,
+      "executionOrder": 1,
+      "initializeMs": 15.446143,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 19.370626,
+      "stage": "cold_root",
+      "state": "complete",
+      "trial": 0,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 6351.402433,
+      "workspaceReadyMs": 6331.574913
+    },
+    {
+      "binary": "baseline",
+      "cpuSeconds": 7.354227,
+      "executionOrder": 1,
+      "initializeMs": 13.041141,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 17.800665,
+      "stage": "same_root",
+      "state": "complete",
+      "trial": 0,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 1938.097233,
+      "workspaceReadyMs": 1919.841476
+    },
+    {
+      "binary": "baseline",
+      "cpuSeconds": 27.399866,
+      "executionOrder": 1,
+      "initializeMs": 50.690938,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 33.655008,
+      "stage": "sibling_root",
+      "state": "complete",
+      "trial": 0,
+      "typerefRecords": 4768,
+      "validatedReadyMs": 4168.780921,
+      "workspaceReadyMs": 4134.533622
+    },
+    {
+      "binary": "candidate",
+      "cpuSeconds": 38.338279,
+      "executionOrder": 2,
+      "initializeMs": 15.315173,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 32.775903,
+      "stage": "cold_root",
+      "state": "complete",
+      "trial": 0,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 4613.210513,
+      "workspaceReadyMs": 4579.896152
+    },
+    {
+      "binary": "candidate",
+      "cpuSeconds": 1.480165,
+      "executionOrder": 2,
+      "initializeMs": 13.663638,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 90.391254,
+      "stage": "same_root",
+      "state": "complete",
+      "trial": 0,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 341.549144,
+      "workspaceReadyMs": 250.660198
+    },
+    {
+      "binary": "candidate",
+      "cpuSeconds": 26.746111,
+      "executionOrder": 2,
+      "initializeMs": 14.390132,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 16.188864,
+      "stage": "sibling_root",
+      "state": "complete",
+      "trial": 0,
+      "typerefRecords": 4768,
+      "validatedReadyMs": 3572.147027,
+      "workspaceReadyMs": 3555.352537
+    },
+    {
+      "binary": "candidate",
+      "cpuSeconds": 38.896226,
+      "executionOrder": 1,
+      "initializeMs": 14.65381,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 37.717948,
+      "stage": "cold_root",
+      "state": "complete",
+      "trial": 1,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 4619.231578,
+      "workspaceReadyMs": 4580.995789
+    },
+    {
+      "binary": "candidate",
+      "cpuSeconds": 1.410825,
+      "executionOrder": 1,
+      "initializeMs": 13.051408,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 93.847603,
+      "stage": "same_root",
+      "state": "complete",
+      "trial": 1,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 347.335815,
+      "workspaceReadyMs": 252.965533
+    },
+    {
+      "binary": "candidate",
+      "cpuSeconds": 26.152363,
+      "executionOrder": 1,
+      "initializeMs": 13.491561,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 15.751886,
+      "stage": "sibling_root",
+      "state": "complete",
+      "trial": 1,
+      "typerefRecords": 4768,
+      "validatedReadyMs": 3507.7263,
+      "workspaceReadyMs": 3491.483455
+    },
+    {
+      "binary": "baseline",
+      "cpuSeconds": 38.881243,
+      "executionOrder": 2,
+      "initializeMs": 56.620191,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 21.697481,
+      "stage": "cold_root",
+      "state": "complete",
+      "trial": 1,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 4629.618501,
+      "workspaceReadyMs": 4607.371981
+    },
+    {
+      "binary": "baseline",
+      "cpuSeconds": 7.579234,
+      "executionOrder": 2,
+      "initializeMs": 13.146426,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 19.650198,
+      "stage": "same_root",
+      "state": "complete",
+      "trial": 1,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 1876.900462,
+      "workspaceReadyMs": 1856.777228
+    },
+    {
+      "binary": "baseline",
+      "cpuSeconds": 26.126147,
+      "executionOrder": 2,
+      "initializeMs": 50.996019,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 18.590753,
+      "stage": "sibling_root",
+      "state": "complete",
+      "trial": 1,
+      "typerefRecords": 4768,
+      "validatedReadyMs": 3559.835931,
+      "workspaceReadyMs": 3540.7503
+    },
+    {
+      "binary": "baseline",
+      "cpuSeconds": 38.56993,
+      "executionOrder": 1,
+      "initializeMs": 15.56438,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 19.70976,
+      "stage": "cold_root",
+      "state": "complete",
+      "trial": 2,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 4593.003471,
+      "workspaceReadyMs": 4572.745425
+    },
+    {
+      "binary": "baseline",
+      "cpuSeconds": 7.42603,
+      "executionOrder": 1,
+      "initializeMs": 14.060033,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 19.057836,
+      "stage": "same_root",
+      "state": "complete",
+      "trial": 2,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 1859.952265,
+      "workspaceReadyMs": 1840.41895
+    },
+    {
+      "binary": "baseline",
+      "cpuSeconds": 26.101908,
+      "executionOrder": 1,
+      "initializeMs": 14.164911,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 16.726035,
+      "stage": "sibling_root",
+      "state": "complete",
+      "trial": 2,
+      "typerefRecords": 4768,
+      "validatedReadyMs": 3501.609354,
+      "workspaceReadyMs": 3484.399244
+    },
+    {
+      "binary": "candidate",
+      "cpuSeconds": 38.000512,
+      "executionOrder": 2,
+      "initializeMs": 15.204187,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 16.124436,
+      "stage": "cold_root",
+      "state": "complete",
+      "trial": 2,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 4644.354505,
+      "workspaceReadyMs": 4627.766532
+    },
+    {
+      "binary": "candidate",
+      "cpuSeconds": 1.42356,
+      "executionOrder": 2,
+      "initializeMs": 53.305707,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 93.421389,
+      "stage": "same_root",
+      "state": "complete",
+      "trial": 2,
+      "typerefRecords": 2998,
+      "validatedReadyMs": 384.192036,
+      "workspaceReadyMs": 290.277004
+    },
+    {
+      "binary": "candidate",
+      "cpuSeconds": 26.629702,
+      "executionOrder": 2,
+      "initializeMs": 13.317567,
+      "locations": [
+        [
+          "internal/cli/root/root.go",
+          {
+            "end": {
+              "character": 12,
+              "line": 125
+            },
+            "start": {
+              "character": 5,
+              "line": 125
+            }
+          }
+        ]
+      ],
+      "semanticMs": 19.355967,
+      "stage": "sibling_root",
+      "state": "complete",
+      "trial": 2,
+      "typerefRecords": 4768,
+      "validatedReadyMs": 3598.372061,
+      "workspaceReadyMs": 3578.568477
+    }
+  ],
+  "orderPolicy": "Alternate the first binary across trials. Isolate each binary's persistent cache.",
+  "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980",
+  "tools": {
+    "baseline": {
+      "sha256": "09de3b9a62b01126333eeb21c62db69ef8981b61368e1592670a4423bcc8fa03",
+      "version": "golang.org/x/tools/gopls v0.0.0-20261128195521-03dfcdfadf42"
+    },
+    "candidate": {
+      "sha256": "9f0da5198631667fbba09bc2d415f267fc445b12267a247675e01fa144946c56",
+      "version": "golang.org/x/tools/gopls v0.0.0-20261129145813-80580ebf0da5+dirty"
+    }
+  }
+}

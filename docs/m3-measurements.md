@@ -13,6 +13,11 @@ investigations. The four stories are traced below.
 
 ## Session comparison
 
+The [active-Ptah follow-up](ptah-scale.md) compares resource use at higher
+concurrency and tests experimental cache variants on a real checkout.
+The [performance study](performance-research.md) follows MCP and LSP request
+paths, quantifies their bottlenecks, and defines acceptance tests for improvements.
+
 The four routes use one byte-identical gopls executable. The first three run
 it in ordinary LSP mode. The fourth runs the qualified private backend behind
 the shipped broker. The isolated process handles one editor connection at a

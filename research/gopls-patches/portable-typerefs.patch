@@ -1,0 +1,106 @@
+diff --git a/internal/cache/check.go b/internal/cache/check.go
+index 6c91ef5..29f11ad 100644
+--- a/internal/cache/check.go
++++ b/internal/cache/check.go
+@@ -15,6 +15,7 @@ import (
+ 	"go/scanner"
+ 	"go/token"
+ 	"go/types"
++	"path/filepath"
+ 	"regexp"
+ 	"runtime"
+ 	"slices"
+@@ -1434,7 +1435,22 @@ func (s *Snapshot) typerefData(ctx context.Context, id PackageID, imports map[Im
+ func typerefsKey(id PackageID, imports map[ImportPath]*metadata.Package, compiledGoFiles []file.Handle) file.Hash {
+ 	hasher := sha256.New()
+ 
++	// This experiment shares dependency reachability only. The encoded
++	// classes contain package IDs and declaration names. Editor overlays
++	// and unavailable bytes keep the original URI-scoped cache key.
++	portable := true
++	for _, fh := range compiledGoFiles {
++		identity := fh.Identity()
++		_, isOverlay := fh.(*overlay)
++		if isOverlay || !fh.SameContentsOnDisk() || fh.Version() != 0 || identity.Hash == (file.Hash{}) {
++			portable = false
++			break
++		}
++	}
+ 	fmt.Fprintf(hasher, "typerefs: %s\n", id)
++	if portable {
++		fmt.Fprintln(hasher, "selected-saved-files-v1")
++	}
+ 
+ 	for importPath, imp := range moremaps.Sorted(imports) {
+ 		// TODO(rfindley): strength reduce the typerefs.Export API to guarantee
+@@ -1444,7 +1460,12 @@ func typerefsKey(id PackageID, imports map[ImportPath]*metadata.Package, compile
+ 
+ 	fmt.Fprintf(hasher, "compiledGoFiles: %d\n", len(compiledGoFiles))
+ 	for _, fh := range compiledGoFiles {
+-		fmt.Fprintln(hasher, fh.Identity())
++		identity := fh.Identity()
++		if portable {
++			fmt.Fprintf(hasher, "%q %s\n", filepath.Base(identity.URI.Path()), identity.Hash)
++		} else {
++			fmt.Fprintln(hasher, identity)
++		}
+ 	}
+ 
+ 	var hash [sha256.Size]byte
+diff --git a/internal/cache/goplsd_typerefs_experiment_test.go b/internal/cache/goplsd_typerefs_experiment_test.go
+new file mode 100644
+index 0000000..d7f34e1
+--- /dev/null
++++ b/internal/cache/goplsd_typerefs_experiment_test.go
+@@ -0,0 +1,51 @@
++package cache
++
++import (
++	"testing"
++
++	"golang.org/x/tools/gopls/internal/cache/metadata"
++	"golang.org/x/tools/gopls/internal/file"
++	"golang.org/x/tools/gopls/internal/protocol"
++)
++
++type experimentFile struct {
++	file.Handle
++	identity file.Identity
++	version  int32
++}
++
++func (f experimentFile) Identity() file.Identity { return f.identity }
++func (experimentFile) SameContentsOnDisk() bool  { return true }
++func (f experimentFile) Version() int32          { return f.version }
++
++func TestGoplsdPortableTyperefsKey(t *testing.T) {
++	left := experimentFile{identity: file.Identity{URI: protocol.DocumentURI("file:///left/definitions.go"), Hash: file.HashOf([]byte("package p; type T int"))}}
++	right := left
++	right.identity.URI = protocol.DocumentURI("file:///right/definitions.go")
++	key := func(f experimentFile, imports map[ImportPath]*metadata.Package) file.Hash {
++		return typerefsKey("example.com/p", imports, []file.Handle{f})
++	}
++	imports := map[ImportPath]*metadata.Package{"example.com/dep": {ID: "example.com/dep", Name: "dep"}}
++	original := key(left, imports)
++	if original != key(right, imports) {
++		t.Fatal("identical selected files did not share an entry")
++	}
++	changed := right
++	changed.identity.Hash = file.HashOf([]byte("package p; type T string"))
++	if original == key(changed, imports) {
++		t.Fatal("changed source reused an entry")
++	}
++	if original == key(right, map[ImportPath]*metadata.Package{"example.com/dep": {ID: "example.com/dep", Name: "different"}}) {
++		t.Fatal("changed import metadata reused an entry")
++	}
++	left.version, right.version = 1, 1
++	if key(left, imports) == key(right, imports) {
++		t.Fatal("open editor documents escaped their URI-scoped namespace")
++	}
++	for _, input := range []experimentFile{left, right} {
++		openFile := &overlay{uri: input.identity.URI, hash: input.identity.Hash, saved: true}
++		if original == typerefsKey("example.com/p", imports, []file.Handle{openFile}) {
++			t.Fatal("saved version-zero editor document reused a portable entry")
++		}
++	}
++}

@@ -1,0 +1,22 @@
+{
+  "platform": "darwin/arm64",
+  "managerNativeSessionBudget": 2,
+  "pollIntervalMs": 20,
+  "attempts": [
+    {
+      "attachRefusalMs": 169.877042,
+      "savedFileQueryRefusedAfterDrain": true,
+      "editorOverlayReadable": true
+    },
+    {
+      "attachRefusalMs": 129.031375,
+      "savedFileQueryRefusedAfterDrain": true,
+      "editorOverlayReadable": true
+    },
+    {
+      "attachRefusalMs": 134.589542,
+      "savedFileQueryRefusedAfterDrain": true,
+      "editorOverlayReadable": true
+    }
+  ]
+}

@@ -1,0 +1,361 @@
+{
+  "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+  "brokerSHA256": "91b9d54f8fffc14326fd2af97a4a3dd60b10728532b2217a04c991600780a3c4",
+  "cgroupCPUQuota": "200000 100000",
+  "cgroupMemoryLimit": "4294967296",
+  "complete": true,
+  "extended": false,
+  "format": 1,
+  "go": "go version go1.27.4 linux/amd64",
+  "goSDKExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+  "mode": "capacity",
+  "phases": [
+    {
+      "connect": [
+        {
+          "ms": 216.432038
+        },
+        {
+          "ms": 153.568717
+        },
+        {
+          "ms": 150.240971
+        },
+        {
+          "ms": 143.323517
+        },
+        {
+          "ms": 146.971546
+        },
+        {
+          "ms": 154.495223
+        },
+        {
+          "ms": 150.399821
+        },
+        {
+          "ms": 150.932946
+        },
+        {
+          "failure": "ValueError"
+        },
+        {
+          "failure": "ValueError"
+        },
+        {
+          "failure": "ValueError"
+        },
+        {
+          "failure": "ValueError"
+        },
+        {
+          "failure": "ValueError"
+        },
+        {
+          "failure": "ValueError"
+        },
+        {
+          "failure": "ValueError"
+        },
+        {
+          "failure": "ValueError"
+        },
+        {
+          "failure": "ValueError"
+        },
+        {
+          "failure": "ValueError"
+        },
+        {
+          "failure": "ValueError"
+        },
+        {
+          "failure": "ValueError"
+        }
+      ],
+      "connected": 8,
+      "expectedConnected": 8,
+      "phase": "capacity",
+      "queries": [
+        {
+          "generation": 8,
+          "ms": 35.338197,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 61.428837,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 61.856524,
+          "sequence": 1
+        },
+        {
+          "generation": 3,
+          "ms": 34.532429,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 35.182985,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 61.80687,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 61.619327,
+          "sequence": 1
+        },
+        {
+          "generation": 7,
+          "ms": 33.964277,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 19.655705,
+          "sequence": 1
+        },
+        {
+          "generation": 8,
+          "ms": 92.507393,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 62.504025,
+          "sequence": 1
+        },
+        {
+          "generation": 3,
+          "ms": 42.28692,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 62.533631,
+          "sequence": 1
+        },
+        {
+          "generation": 7,
+          "ms": 92.607421,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 78.562697,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 92.690017,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 66.599448,
+          "sequence": 1
+        },
+        {
+          "generation": 8,
+          "ms": 81.031612,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 66.549895,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 80.660834,
+          "sequence": 1
+        },
+        {
+          "generation": 7,
+          "ms": 80.327645,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 98.500824,
+          "sequence": 1
+        },
+        {
+          "generation": 3,
+          "ms": 49.204616,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 25.303145,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 48.191666,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 86.162808,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 87.70129,
+          "sequence": 1
+        },
+        {
+          "generation": 3,
+          "ms": 23.618288,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 85.569619,
+          "sequence": 1
+        },
+        {
+          "generation": 8,
+          "ms": 85.820704,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 86.728756,
+          "sequence": 1
+        },
+        {
+          "generation": 7,
+          "ms": 70.168267,
+          "sequence": 1
+        }
+      ],
+      "refused": 12,
+      "requestedClients": 20,
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 68.609582,
+        "contextStates": {
+          "ready": 8
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 736,
+        "inventoryFiles": 24,
+        "mcpClients": 8,
+        "nativeSessions": 8,
+        "processes": [
+          {
+            "Threads": 12,
+            "descriptors": 44,
+            "logicalReadBytes": 2258268856,
+            "pssBytes": 21679104,
+            "readBytes": 0,
+            "role": "goplsd",
+            "rssBytes": 29220864
+          },
+          {
+            "Threads": 7,
+            "descriptors": 9,
+            "logicalReadBytes": 4948,
+            "pssBytes": 3176448,
+            "readBytes": 0,
+            "role": "goplsd",
+            "rssBytes": 10567680
+          },
+          {
+            "Threads": 8,
+            "descriptors": 37,
+            "logicalReadBytes": 44667544,
+            "pssBytes": 40415232,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 51924992
+          },
+          {
+            "Threads": 5,
+            "descriptors": 8,
+            "logicalReadBytes": 9521,
+            "pssBytes": 19390464,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 30851072
+          },
+          {
+            "Threads": 7,
+            "descriptors": 9,
+            "logicalReadBytes": 4948,
+            "pssBytes": 3178496,
+            "readBytes": 0,
+            "role": "goplsd",
+            "rssBytes": 10727424
+          },
+          {
+            "Threads": 8,
+            "descriptors": 9,
+            "logicalReadBytes": 4948,
+            "pssBytes": 3180544,
+            "readBytes": 0,
+            "role": "goplsd",
+            "rssBytes": 10571776
+          },
+          {
+            "Threads": 7,
+            "descriptors": 9,
+            "logicalReadBytes": 4948,
+            "pssBytes": 3194880,
+            "readBytes": 0,
+            "role": "goplsd",
+            "rssBytes": 10743808
+          },
+          {
+            "Threads": 8,
+            "descriptors": 9,
+            "logicalReadBytes": 4948,
+            "pssBytes": 3170304,
+            "readBytes": 0,
+            "role": "goplsd",
+            "rssBytes": 10719232
+          },
+          {
+            "Threads": 7,
+            "descriptors": 9,
+            "logicalReadBytes": 4948,
+            "pssBytes": 3024896,
+            "readBytes": 0,
+            "role": "goplsd",
+            "rssBytes": 10416128
+          },
+          {
+            "Threads": 7,
+            "descriptors": 9,
+            "logicalReadBytes": 4948,
+            "pssBytes": 3209216,
+            "readBytes": 0,
+            "role": "goplsd",
+            "rssBytes": 10600448
+          },
+          {
+            "Threads": 7,
+            "descriptors": 9,
+            "logicalReadBytes": 4948,
+            "pssBytes": 3184640,
+            "readBytes": 0,
+            "role": "goplsd",
+            "rssBytes": 10575872
+          }
+        ]
+      },
+      "startMs": 187.543052,
+      "wallMs": 2434.865857
+    }
+  ],
+  "seed": 8675309
+}

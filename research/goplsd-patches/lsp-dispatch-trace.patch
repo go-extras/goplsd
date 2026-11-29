@@ -1,0 +1,16 @@
+--- a/internal/editor/session.go
++++ b/internal/editor/session.go
+@@ -525,8 +525,11 @@
+ 		}
+ 		return io.EOF
+ 	}
+-	if err := s.lock(ctx); err != nil {
+-		return err
++	endDispatchWait := perftrace.Scope("editor.dispatch_lock")
++	lockErr := s.lock(ctx)
++	endDispatchWait()
++	if lockErr != nil {
++		return lockErr
+ 	}
+ 	defer s.unlock()
+ 	s.mu.Lock()

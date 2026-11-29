@@ -1,0 +1,280 @@
+{
+  "backendSHA256": "894b3d802678c8119942d868b56ca8a2c67e8b3293b5b6f5a3404687f6debd50",
+  "format": 1,
+  "go": "go version go1.27.4 linux/amd64",
+  "observations": [
+    {
+      "cleanupFailures": 0,
+      "complete": true,
+      "definitions": [
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 10.164854
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 7.696278
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 9.706007
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 5.611798
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 16.675833
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 6.404446
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 6.294128
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 2293.706591
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 6.04707
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.747845
+        }
+      ],
+      "heap": {
+        "postGCPSSBytes": 29646172160,
+        "top": [
+          "Showing nodes accounting for 9839246122B, 54.42% of 18081341362B total",
+          "Dropped 809 nodes (cum <= 90406706B)",
+          "Showing top 16 nodes out of 253",
+          "      flat  flat%   sum%        cum   cum%",
+          "2335774320B 12.92% 12.92% 2405613750B 13.30%  go/parser.(*parser).parseIdent",
+          "1027651416B  5.68% 18.60% 3348273023B 18.52%  go/parser.(*parser).parseOperand",
+          "897632224B  4.96% 23.57% 2898176712B 16.03%  go/parser.(*parser).parseCallOrConversion",
+          "796737202B  4.41% 27.97% 796737202B  4.41%  os.readFileContents",
+          "609758152B  3.37% 31.34% 609758152B  3.37%  go/scanner.(*Scanner).scanIdentifier",
+          "483249823B  2.67% 34.02% 483249823B  2.67%  go/types.(*Checker).recordTypeAndValue",
+          "479950553B  2.65% 36.67% 487320697B  2.70%  golang.org/x/tools/go/ast/inspector.traverse",
+          "457926745B  2.53% 39.20% 457926745B  2.53%  go/token.(*File).AddLine",
+          "420498224B  2.33% 41.53% 2595604561B 14.36%  go/parser.(*parser).parseElement",
+          "417895109B  2.31% 43.84% 417895109B  2.31%  bytes.growSlice",
+          "352038907B  1.95% 45.79% 512550441B  2.83%  golang.org/x/tools/go/types/objectpath.(*traversal).object",
+          "347223077B  1.92% 47.71% 2786381640B 15.41%  go/parser.(*parser).parseElementList",
+          "338173500B  1.87% 49.58% 810645068B  4.48%  go/parser.(*parser).parseSelector",
+          "295882226B  1.64% 51.22% 295882226B  1.64%  golang.org/x/tools/gopls/internal/protocol.(*Mapper).initLines.func1",
+          "293103824B  1.62% 52.84% 293103824B  1.62%  go/types.newVar",
+          "285750820B  1.58% 54.42% 1166603442B  6.45%  go/parser.(*parser).parseParameters"
+        ]
+      },
+      "oomKills": 0,
+      "peakPSSBytes": 29676797952,
+      "profile": "workspace",
+      "pssSamples": [
+        29061550080,
+        29077299200,
+        29276749824
+      ],
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 37765.931906,
+          "worktree": 1
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 37299.792143,
+          "worktree": 2
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 37666.21182,
+          "worktree": 3
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 37349.341714,
+          "worktree": 4
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 37355.330055,
+          "worktree": 5
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 37669.528219,
+          "worktree": 6
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19264.164982,
+          "worktree": 7
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 22577.52804,
+          "worktree": 8
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 20044.004113,
+          "worktree": 9
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 19567.748298,
+          "worktree": 10
+        }
+      ],
+      "ready": 10,
+      "readyCPUSeconds": 611.192583,
+      "readyWallMs": 59929.741183,
+      "requested": 10,
+      "verified": 10
+    },
+    {
+      "cleanupFailures": 0,
+      "complete": true,
+      "definitions": [
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 9474.957519
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 9478.871997
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 9482.078678
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 9475.599753
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 9474.050264
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 9481.312089
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 4.450251
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 13.536233
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 3.471461
+        },
+        {
+          "digest": "79799b76d0aa8f97487d907d76b0945c85f4b43a8cb2a7e933da37a0628b01d0",
+          "ms": 10.131388
+        }
+      ],
+      "heap": {
+        "postGCPSSBytes": 24327360512,
+        "top": [
+          "Showing nodes accounting for 7553328976B, 69.68% of 10839977552B total",
+          "Dropped 410 nodes (cum <= 54199887B)",
+          "Showing top 16 nodes out of 165",
+          "      flat  flat%   sum%        cum   cum%",
+          "1456516512B 13.44% 13.44% 1537423704B 14.18%  go/parser.(*parser).parseIdent",
+          "1076412264B  9.93% 23.37% 2472813719B 22.81%  go/parser.(*parser).parseOperand",
+          "682024421B  6.29% 29.66% 682024421B  6.29%  os.readFileContents",
+          "671126192B  6.19% 35.85% 1937829303B 17.88%  go/parser.(*parser).parseCallOrConversion",
+          "520526515B  4.80% 40.65% 520526515B  4.80%  go/token.(*File).AddLine",
+          "443555612B  4.09% 44.74% 443555612B  4.09%  go/scanner.(*Scanner).scanIdentifier",
+          "380667936B  3.51% 48.25% 380667936B  3.51%  go/types.newVar",
+          "361750025B  3.34% 51.59% 361750025B  3.34%  go/types.(*Scope).insert",
+          "350240416B  3.23% 54.82% 2228912710B 20.56%  go/parser.(*parser).parseElement",
+          "332555447B  3.07% 57.89% 2404047672B 22.18%  go/parser.(*parser).parseElementList",
+          "320473164B  2.96% 60.85% 320473164B  2.96%  bytes.growSlice",
+          "205006436B  1.89% 62.74% 868803699B  8.01%  go/parser.(*parser).parseParameters",
+          "198185400B  1.83% 64.57% 483184467B  4.46%  go/parser.(*parser).parseSelector",
+          "189364356B  1.75% 66.31% 189364356B  1.75%  golang.org/x/tools/gopls/internal/protocol.(*Mapper).initLines.func1",
+          "185608072B  1.71% 68.03% 185608072B  1.71%  go/parser.(*parser).parseParameterList.func1 (inline)",
+          "179316208B  1.65% 69.68% 3083236282B 28.44%  go/parser.(*parser).parseSimpleStmt"
+        ]
+      },
+      "oomKills": 0,
+      "peakPSSBytes": 24826626048,
+      "profile": "on-demand",
+      "pssSamples": [
+        24826290176,
+        24816050176,
+        24816058368
+      ],
+      "readiness": [
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 20647.24584,
+          "worktree": 1
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 20044.193178,
+          "worktree": 2
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 20447.625437,
+          "worktree": 3
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 20254.32023,
+          "worktree": 4
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 20644.774519,
+          "worktree": 5
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 20223.503575,
+          "worktree": 6
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 8109.139856,
+          "worktree": 7
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 7871.089321,
+          "worktree": 8
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 7803.160883,
+          "worktree": 9
+        },
+        {
+          "digest": "5596aaf840aeadb6674a383fdd6f4534e11476c680e3dae78d431803d3e624a2",
+          "readyMs": 7650.693881,
+          "worktree": 10
+        }
+      ],
+      "ready": 10,
+      "readyCPUSeconds": 306.331324,
+      "readyWallMs": 28156.045621,
+      "requested": 10,
+      "verified": 10
+    }
+  ],
+  "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+}

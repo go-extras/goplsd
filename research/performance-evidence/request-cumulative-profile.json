@@ -1,0 +1,947 @@
+{
+  "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+  "brokerSHA256": "b24b2e8139edbb5284b409281851b60255f8e23e65849480314a06f0a34dbee4",
+  "cgroupCPUQuota": "1200000 100000",
+  "cgroupMemoryLimit": "47244640256",
+  "extended": false,
+  "format": 1,
+  "go": "go version go1.27.4 linux/amd64",
+  "goSDKExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+  "mode": "profile",
+  "phases": [
+    {
+      "connect": [
+        {
+          "ms": 211.171973
+        }
+      ],
+      "connected": 1,
+      "phase": "same_checkout_agents",
+      "queries": [
+        {
+          "generation": 1,
+          "ms": 24.359824,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 21.354658,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 24.694213,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 25.953914,
+          "sequence": 1
+        }
+      ],
+      "requestedClients": 1,
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 38791.601657,
+        "contextStates": {
+          "ready": 1
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 86,
+        "inventoryFiles": 3,
+        "mcpClients": 1,
+        "nativeSessions": 1,
+        "processes": [
+          {
+            "Threads": 17,
+            "descriptors": 16,
+            "logicalReadBytes": 72015413,
+            "pssBytes": 156273664,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 167706624
+          },
+          {
+            "Threads": 13,
+            "descriptors": 8,
+            "logicalReadBytes": 9459,
+            "pssBytes": 19236864,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 30793728
+          }
+        ]
+      },
+      "startMs": 102.768364,
+      "wallMs": 324.951789
+    },
+    {
+      "connect": [
+        {
+          "ms": 183.788519
+        }
+      ],
+      "connected": 1,
+      "phase": "independent_projects",
+      "queries": [
+        {
+          "generation": 2,
+          "ms": 25.802699,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 28.144176,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 34.445715,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 34.407543,
+          "sequence": 1
+        }
+      ],
+      "requestedClients": 1,
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 38794.834723,
+        "contextStates": {
+          "idle": 1,
+          "ready": 1
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 178,
+        "inventoryFiles": 6,
+        "mcpClients": 1,
+        "nativeSessions": 2,
+        "processes": [
+          {
+            "Threads": 18,
+            "descriptors": 17,
+            "logicalReadBytes": 231158710,
+            "pssBytes": 398568448,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 410001408
+          },
+          {
+            "Threads": 13,
+            "descriptors": 8,
+            "logicalReadBytes": 9459,
+            "pssBytes": 19236864,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 30793728
+          }
+        ]
+      },
+      "startMs": 428.09597,
+      "wallMs": 349.803631
+    },
+    {
+      "connect": [
+        {
+          "ms": 162.113238
+        },
+        {
+          "ms": 386.480095
+        },
+        {
+          "ms": 394.162554
+        },
+        {
+          "ms": 459.929076
+        },
+        {
+          "ms": 674.369977
+        }
+      ],
+      "connected": 5,
+      "phase": "independent_projects",
+      "queries": [
+        {
+          "generation": 3,
+          "ms": 83.668291,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 83.493161,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 83.143603,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 82.884085,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 113.595372,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 82.570936,
+          "sequence": 1
+        },
+        {
+          "generation": 3,
+          "ms": 147.713071,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 57.656518,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 126.719361,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 54.077712,
+          "sequence": 1
+        },
+        {
+          "generation": 3,
+          "ms": 75.829197,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 100.955986,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 75.12351,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 100.562876,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 160.75739,
+          "sequence": 1
+        },
+        {
+          "generation": 3,
+          "ms": 77.963765,
+          "sequence": 1
+        },
+        {
+          "generation": 5,
+          "ms": 143.268145,
+          "sequence": 1
+        },
+        {
+          "generation": 2,
+          "ms": 66.230994,
+          "sequence": 1
+        },
+        {
+          "generation": 6,
+          "ms": 143.260952,
+          "sequence": 1
+        },
+        {
+          "generation": 4,
+          "ms": 67.937366,
+          "sequence": 1
+        }
+      ],
+      "requestedClients": 5,
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 38827.022498,
+        "contextStates": {
+          "idle": 1,
+          "ready": 5
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 546,
+        "inventoryFiles": 18,
+        "mcpClients": 5,
+        "nativeSessions": 6,
+        "processes": [
+          {
+            "Threads": 19,
+            "descriptors": 34,
+            "logicalReadBytes": 1339541086,
+            "pssBytes": 999330816,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 1010761728
+          },
+          {
+            "Threads": 13,
+            "descriptors": 8,
+            "logicalReadBytes": 9459,
+            "pssBytes": 19238912,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 30793728
+          }
+        ]
+      },
+      "startMs": 778.436682,
+      "wallMs": 2720.062097
+    },
+    {
+      "connect": [
+        {
+          "ms": 289.978782
+        },
+        {
+          "ms": 205.260014
+        },
+        {
+          "ms": 218.737057
+        },
+        {
+          "ms": 290.645728
+        },
+        {
+          "ms": 225.466723
+        }
+      ],
+      "connected": 5,
+      "phase": "same_checkout_agents",
+      "queries": [
+        {
+          "generation": 1,
+          "ms": 139.977364,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 225.37963,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 329.854229,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 97.695871,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 182.642159,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 150.290443,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 185.360274,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 329.41358,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 339.844772,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 82.296591,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 284.390638,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 360.548297,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 101.12777,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 216.268413,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 131.798963,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 238.80546,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 83.418422,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 199.550432,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 220.199403,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 103.884901,
+          "sequence": 1
+        }
+      ],
+      "requestedClients": 5,
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 38858.158388,
+        "contextStates": {
+          "idle": 5,
+          "ready": 1
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 546,
+        "inventoryFiles": 18,
+        "mcpClients": 5,
+        "nativeSessions": 6,
+        "processes": [
+          {
+            "Threads": 19,
+            "descriptors": 32,
+            "logicalReadBytes": 2371406491,
+            "pssBytes": 1824125952,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 1835556864
+          },
+          {
+            "Threads": 13,
+            "descriptors": 8,
+            "logicalReadBytes": 9459,
+            "pssBytes": 19238912,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 30793728
+          }
+        ]
+      },
+      "startMs": 3499.309735,
+      "wallMs": 2589.484294
+    },
+    {
+      "phase": "warm_request",
+      "queries": [
+        {
+          "generation": 1,
+          "ms": 57.621162,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 44.943643,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 62.490997,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 126.667888,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 61.29131,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 80.355399,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 50.854448,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 54.673736,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 35.99381,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 73.397284,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 56.249822,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 59.364043,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 60.289234,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 60.787312,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 71.520942,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 66.92359,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 60.823419,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 31.352856,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 71.024849,
+          "sequence": 1
+        },
+        {
+          "generation": 1,
+          "ms": 78.742673,
+          "sequence": 1
+        }
+      ],
+      "startMs": 6328.503811,
+      "wallMs": 1265.520895
+    },
+    {
+      "generation": 7,
+      "ms": 523.922475,
+      "phase": "ordinary_save",
+      "preservedSizeAndMtime": false,
+      "saveToCorrectMs": 524.014159,
+      "sequence": 2,
+      "startMs": 7595.14235,
+      "wallMs": 524.054734
+    },
+    {
+      "generation": 8,
+      "ms": 830.372909,
+      "phase": "same_size_mtime_save",
+      "preservedSizeAndMtime": true,
+      "saveToCorrectMs": 830.50606,
+      "sequence": 3,
+      "startMs": 8120.32685,
+      "wallMs": 830.536548
+    },
+    {
+      "phase": "agent_reconnect",
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 38906.313772,
+        "contextStates": {
+          "idle": 6
+        },
+        "editorSessions": 0,
+        "inventoryBytes": 546,
+        "inventoryFiles": 18,
+        "mcpClients": 0,
+        "nativeSessions": 6,
+        "processes": [
+          {
+            "Threads": 19,
+            "descriptors": 20,
+            "logicalReadBytes": 3934266847,
+            "pssBytes": 1669716992,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 1681145856
+          },
+          {
+            "Threads": 13,
+            "descriptors": 8,
+            "logicalReadBytes": 9459,
+            "pssBytes": 19240960,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 30793728
+          }
+        ]
+      },
+      "samples": [
+        {
+          "cycleMs": 275.118878,
+          "initializeMs": 190.375299,
+          "query": {
+            "generation": 8,
+            "ms": 81.393574,
+            "sequence": 3
+          }
+        },
+        {
+          "cycleMs": 375.78875,
+          "initializeMs": 312.012953,
+          "query": {
+            "generation": 8,
+            "ms": 56.349892,
+            "sequence": 3
+          }
+        },
+        {
+          "cycleMs": 272.090861,
+          "initializeMs": 207.750211,
+          "query": {
+            "generation": 8,
+            "ms": 56.94955,
+            "sequence": 3
+          }
+        },
+        {
+          "cycleMs": 236.573136,
+          "initializeMs": 178.278214,
+          "query": {
+            "generation": 8,
+            "ms": 50.809745,
+            "sequence": 3
+          }
+        }
+      ],
+      "startMs": 8959.408761,
+      "wallMs": 1221.604843
+    },
+    {
+      "attachedConnectMs": 134.290158,
+      "editor": {
+        "initializeMs": 188.699908,
+        "loadMs": 330.960325,
+        "validatedMs": 469.90376
+      },
+      "phase": "editor_and_agents",
+      "queries": [
+        {
+          "overlay": {
+            "generation": 1,
+            "ms": 70.692897,
+            "sequence": 1
+          },
+          "saved": {
+            "generation": 8,
+            "ms": 41.232421,
+            "sequence": 3
+          }
+        },
+        {
+          "overlay": {
+            "generation": 1,
+            "ms": 37.439372,
+            "sequence": 1
+          },
+          "saved": {
+            "generation": 8,
+            "ms": 44.875247,
+            "sequence": 3
+          }
+        },
+        {
+          "overlay": {
+            "generation": 1,
+            "ms": 66.464128,
+            "sequence": 1
+          },
+          "saved": {
+            "generation": 8,
+            "ms": 46.046952,
+            "sequence": 3
+          }
+        },
+        {
+          "overlay": {
+            "generation": 1,
+            "ms": 69.373583,
+            "sequence": 1
+          },
+          "saved": {
+            "generation": 8,
+            "ms": 55.457563,
+            "sequence": 3
+          }
+        }
+      ],
+      "resources": {
+        "backendProcesses": 1,
+        "cgroupCPUSeconds": 38919.511561,
+        "contextStates": {
+          "idle": 5,
+          "ready": 1
+        },
+        "editorSessions": 1,
+        "inventoryBytes": 546,
+        "inventoryFiles": 18,
+        "mcpClients": 1,
+        "nativeSessions": 7,
+        "processes": [
+          {
+            "Threads": 19,
+            "descriptors": 25,
+            "logicalReadBytes": 4363332473,
+            "pssBytes": 1575846912,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 1587306496
+          },
+          {
+            "Threads": 13,
+            "descriptors": 8,
+            "logicalReadBytes": 9459,
+            "pssBytes": 19210240,
+            "readBytes": 0,
+            "role": "gopls",
+            "rssBytes": 30793728
+          }
+        ]
+      },
+      "savedConnectMs": 165.288539,
+      "startMs": 10181.938635,
+      "wallMs": 1131.844974
+    },
+    {
+      "initializeMs": 248.333662,
+      "loadMs": 389.029958,
+      "phase": "editor_reconnect",
+      "startMs": 11315.050533,
+      "validatedMs": 433.328118,
+      "wallMs": 511.954777
+    },
+    {
+      "phase": "configuration_change",
+      "previousBindingRefused": true,
+      "saveToCorrectMs": 459.641063,
+      "startMs": 11828.554396,
+      "wallMs": 642.521791
+    }
+  ],
+  "processMetricScope": "Backend and matching Go processes. The broker executable name exceeded the comm field limit during this pass.",
+  "profiles": {
+    "allocs": [
+      "Showing nodes accounting for 172.55MB, 89.60% of 192.57MB total",
+      "Dropped 107 nodes (cum <= 0.96MB)",
+      "Showing top 16 nodes out of 179",
+      "      flat  flat%   sum%        cum   cum%",
+      "   84.07MB 43.66% 43.66%    85.07MB 44.18%  io.copyBuffer",
+      "   38.87MB 20.19% 63.84%    38.87MB 20.19%  bufio.NewReaderSize",
+      "   26.82MB 13.93% 77.77%    26.82MB 13.93%  github.com/segmentio/encoding/json.(*Decoder).readValue",
+      "    3.61MB  1.87% 79.65%     3.61MB  1.87%  net/http.init.func2",
+      "       3MB  1.56% 81.20%        3MB  1.56%  os.lstatNolog",
+      "    2.50MB  1.30% 82.50%     2.50MB  1.30%  io.ReadAll",
+      "       2MB  1.04% 83.54%        2MB  1.04%  runtime.mallocgc",
+      "       2MB  1.04% 84.58%        2MB  1.04%  encoding/json/jsontext.(*decoderState).fetch",
+      "    1.50MB  0.78% 85.36%     1.50MB  0.78%  github.com/go-extras/goplsd/internal/workspace.environmentMap",
+      "    1.50MB  0.78% 86.14%     1.50MB  0.78%  context.(*cancelCtx).propagateCancel",
+      "    1.50MB  0.78% 86.92%     3.50MB  1.82%  context.WithDeadlineCause",
+      "    1.16MB   0.6% 87.52%     1.16MB   0.6%  runtime/pprof.StartCPUProfile",
+      "    1.01MB  0.52% 88.05%     1.01MB  0.52%  os.init.func1",
+      "       1MB  0.52% 88.56%        1MB  0.52%  maps.clone",
+      "       1MB  0.52% 89.08%        1MB  0.52%  bytes.growSlice",
+      "       1MB  0.52% 89.60%        1MB  0.52%  os.lstatatWithName"
+    ],
+    "allocsCumulative": [
+      "Showing nodes accounting for 124.45MB, 64.62% of 192.57MB total",
+      "Dropped 107 nodes (cum <= 0.96MB)",
+      "Showing top 16 nodes out of 179",
+      "      flat  flat%   sum%        cum   cum%",
+      "         0     0%     0%    85.07MB 44.18%  io.Copy (inline)",
+      "   84.07MB 43.66% 43.66%    85.07MB 44.18%  io.copyBuffer",
+      "         0     0% 43.66%    79.15MB 41.10%  github.com/modelcontextprotocol/go-sdk/internal/jsonrpc2.(*Connection).handleAsync.func2",
+      "         0     0% 43.66%    78.14MB 40.58%  github.com/modelcontextprotocol/go-sdk/internal/jsonrpc2.HandlerFunc.Handle",
+      "         0     0% 43.66%    78.14MB 40.58%  github.com/modelcontextprotocol/go-sdk/mcp.(*ServerSession).handle",
+      "         0     0% 43.66%    74.53MB 38.70%  github.com/modelcontextprotocol/go-sdk/mcp.handleReceive[go.shape.*uint8]",
+      "         0     0% 43.66%    68.34MB 35.49%  github.com/go-extras/goplsd/internal/bridge.RunWithLimits.func2.1",
+      "         0     0% 43.66%    56.80MB 29.49%  sync.(*WaitGroup).Go.func1",
+      "         0     0% 43.66%    51.55MB 26.77%  github.com/go-extras/goplsd/internal/safefs.HashFile",
+      "         0     0% 43.66%    51.55MB 26.77%  github.com/go-extras/goplsd/internal/safefs.copyFile",
+      "         0     0% 43.66%    47.43MB 24.63%  github.com/go-extras/goplsd/internal/bridge.(*connection).tools",
+      "         0     0% 43.66%    43.84MB 22.77%  github.com/go-extras/goplsd/internal/service.(*checkedBinding).CallTool",
+      "    0.50MB  0.26% 43.92%    41.92MB 21.77%  github.com/go-extras/goplsd/internal/service.(*Service).handle",
+      "         0     0% 43.92%    41.92MB 21.77%  github.com/go-extras/goplsd/internal/service.(*Service).serveConnections.func4",
+      "   38.87MB 20.19% 64.10%    38.87MB 20.19%  bufio.NewReaderSize (inline)",
+      "       1MB  0.52% 64.62%    37.94MB 19.70%  github.com/go-extras/goplsd/internal/watch.Scan"
+    ],
+    "block": [
+      "Showing nodes accounting for 268.53s, 100% of 268.66s total",
+      "Dropped 159 nodes (cum <= 1.34s)",
+      "Showing top 16 nodes out of 75",
+      "      flat  flat%   sum%        cum   cum%",
+      "   134.13s 49.93% 49.93%    134.13s 49.93%  runtime.chanrecv1",
+      "   132.77s 49.42% 99.35%    132.77s 49.42%  runtime.selectgo",
+      "     1.63s   0.6%   100%      1.63s   0.6%  sync.(*Mutex).Lock",
+      "         0     0%   100%      1.84s  0.68%  github.com/go-extras/goplsd/internal/backend.(*Adapter).ConnectMCP",
+      "         0     0%   100%     20.51s  7.63%  github.com/go-extras/goplsd/internal/backend.(*Adapter).ConnectMCP.gowrap2",
+      "         0     0%   100%      2.91s  1.08%  github.com/go-extras/goplsd/internal/backend.(*MCPConnection).CallTool",
+      "         0     0%   100%     20.51s  7.63%  github.com/go-extras/goplsd/internal/backend.(*MCPConnection).monitor",
+      "         0     0%   100%      3.57s  1.33%  github.com/go-extras/goplsd/internal/backend.(*mcpHTTPTransport).RoundTrip",
+      "         0     0%   100%      4.07s  1.52%  github.com/go-extras/goplsd/internal/backend.validateMCPInitialize.func1.1",
+      "         0     0%   100%      1.53s  0.57%  github.com/go-extras/goplsd/internal/bridge.(*connection).attach",
+      "         0     0%   100%      2.84s  1.06%  github.com/go-extras/goplsd/internal/bridge.(*connection).initialize",
+      "         0     0%   100%      6.17s  2.30%  github.com/go-extras/goplsd/internal/bridge.(*connection).tools",
+      "         0     0%   100%     27.57s 10.26%  github.com/go-extras/goplsd/internal/bridge.RunWithLimits",
+      "         0     0%   100%      9.01s  3.36%  github.com/go-extras/goplsd/internal/bridge.RunWithLimits.func2.1",
+      "         0     0%   100%      1.44s  0.54%  github.com/go-extras/goplsd/internal/keeper.(*Client).AwaitInitialLoad",
+      "         0     0%   100%      5.86s  2.18%  github.com/go-extras/goplsd/internal/manager.(*Lease).CallTool"
+    ],
+    "cpu": [
+      "Showing nodes accounting for 3.41s, 90.45% of 3.77s total",
+      "Dropped 206 nodes (cum <= 0.02s)",
+      "Showing top 16 nodes out of 246",
+      "      flat  flat%   sum%        cum   cum%",
+      "     1.95s 51.72% 51.72%      1.95s 51.72%  crypto/internal/fips140/sha256.blockSHANI",
+      "     1.11s 29.44% 81.17%      1.11s 29.44%  internal/runtime/syscall/linux.Syscall6",
+      "     0.08s  2.12% 83.29%      0.08s  2.12%  runtime.memclrNoHeapPointers",
+      "     0.05s  1.33% 84.62%      0.05s  1.33%  runtime.futex",
+      "     0.05s  1.33% 85.94%      0.05s  1.33%  runtime.rtsigprocmask",
+      "     0.02s  0.53% 86.47%      0.02s  0.53%  internal/runtime/atomic.(*Bool).Load",
+      "     0.02s  0.53% 87.00%      0.02s  0.53%  runtime.casgstatus",
+      "     0.02s  0.53% 87.53%      0.02s  0.53%  runtime.cheaprandu64",
+      "     0.02s  0.53% 88.06%      0.02s  0.53%  runtime.findfunc",
+      "     0.02s  0.53% 88.59%      0.04s  1.06%  runtime.scanObject",
+      "     0.02s  0.53% 89.12%      0.02s  0.53%  runtime.step",
+      "     0.01s  0.27% 89.39%      0.02s  0.53%  encoding/json/jsontext.(*encoderState).WriteToken",
+      "     0.01s  0.27% 89.66%      0.03s   0.8%  encoding/json/v2.makeStructArshaler.func2",
+      "     0.01s  0.27% 89.92%      0.02s  0.53%  fmt.(*pp).doPrintf",
+      "     0.01s  0.27% 90.19%      0.11s  2.92%  github.com/go-extras/goplsd/internal/watch.(*scanner).walkPath",
+      "     0.01s  0.27% 90.45%      2.48s 65.78%  io.copyBuffer"
+    ],
+    "cpuCumulative": [
+      "Showing nodes accounting for 1.96s, 51.99% of 3.77s total",
+      "Dropped 206 nodes (cum <= 0.02s)",
+      "Showing top 16 nodes out of 246",
+      "      flat  flat%   sum%        cum   cum%",
+      "         0     0%     0%      2.70s 71.62%  github.com/modelcontextprotocol/go-sdk/internal/jsonrpc2.(*Connection).handleAsync.func2",
+      "         0     0%     0%      2.69s 71.35%  github.com/go-extras/goplsd/internal/bridge.RunWithLimits.func2.1",
+      "         0     0%     0%      2.69s 71.35%  github.com/modelcontextprotocol/go-sdk/internal/jsonrpc2.HandlerFunc.Handle",
+      "         0     0%     0%      2.69s 71.35%  github.com/modelcontextprotocol/go-sdk/mcp.(*ServerSession).handle",
+      "         0     0%     0%      2.69s 71.35%  github.com/modelcontextprotocol/go-sdk/mcp.handleReceive[go.shape.*uint8]",
+      "         0     0%     0%      2.58s 68.44%  github.com/go-extras/goplsd/internal/workspace.(*Resolver).Resolve",
+      "         0     0%     0%      2.50s 66.31%  github.com/go-extras/goplsd/internal/safefs.HashFile",
+      "         0     0%     0%      2.50s 66.31%  github.com/go-extras/goplsd/internal/safefs.copyFile",
+      "         0     0%     0%      2.48s 65.78%  io.Copy (inline)",
+      "     0.01s  0.27%  0.27%      2.48s 65.78%  io.copyBuffer",
+      "         0     0%  0.27%      2.47s 65.52%  github.com/go-extras/goplsd/internal/workspace.(*Resolver).resolveProfile",
+      "         0     0%  0.27%      2.42s 64.19%  github.com/go-extras/goplsd/internal/workspace.fileDigest",
+      "         0     0%  0.27%      1.95s 51.72%  crypto/internal/fips140/sha256.(*Digest).Write",
+      "         0     0%  0.27%      1.95s 51.72%  crypto/internal/fips140/sha256.block",
+      "     1.95s 51.72% 51.99%      1.95s 51.72%  crypto/internal/fips140/sha256.blockSHANI",
+      "         0     0% 51.99%      1.95s 51.72%  github.com/go-extras/goplsd/internal/service.(*Service).checkResolution"
+    ],
+    "goroutine": [
+      "Showing nodes accounting for 2, 100% of 2 total",
+      "      flat  flat%   sum%        cum   cum%",
+      "         1 50.00% 50.00%          1 50.00%  runtime.goroutineProfileWithLabels",
+      "         1 50.00%   100%          1 50.00%  runtime.notetsleepg",
+      "         0     0%   100%          1 50.00%  github.com/go-extras/goplsd/internal/perftrace.Profiles.func2",
+      "         0     0%   100%          1 50.00%  main.main",
+      "         0     0%   100%          1 50.00%  os/signal.loop",
+      "         0     0%   100%          1 50.00%  os/signal.signal_recv",
+      "         0     0%   100%          1 50.00%  runtime.main",
+      "         0     0%   100%          1 50.00%  runtime.pprof_goroutineProfileWithLabels",
+      "         0     0%   100%          1 50.00%  runtime/pprof.(*Profile).WriteTo",
+      "         0     0%   100%          1 50.00%  runtime/pprof.writeGoroutine",
+      "         0     0%   100%          1 50.00%  runtime/pprof.writeRuntimeProfile"
+    ],
+    "heap": [
+      "Showing nodes accounting for 6475.97kB, 100% of 6475.97kB total",
+      "Showing top 16 nodes out of 35",
+      "      flat  flat%   sum%        cum   cum%",
+      "    2052kB 31.69% 31.69%     2052kB 31.69%  runtime.mallocgc",
+      " 1190.64kB 18.39% 50.07%  1190.64kB 18.39%  bufio.NewReaderSize (inline)",
+      " 1184.27kB 18.29% 68.36%  1184.27kB 18.29%  runtime/pprof.StartCPUProfile",
+      "  512.88kB  7.92% 76.28%   512.88kB  7.92%  regexp/syntax.map.init.1",
+      "  512.08kB  7.91% 84.19%   512.08kB  7.91%  regexp.compile",
+      "  512.05kB  7.91% 92.09%   512.05kB  7.91%  os/exec.(*Cmd).watchCtx",
+      "  512.05kB  7.91%   100%   512.05kB  7.91%  time.NewTicker",
+      "         0     0%   100%   512.08kB  7.91%  github.com/go-extras/goplsd/internal/keeper.(*Client).readLoop",
+      "         0     0%   100%   512.08kB  7.91%  github.com/go-extras/goplsd/internal/keeper.(*Client).register",
+      "         0     0%   100%   512.08kB  7.91%  github.com/go-extras/goplsd/internal/keeper.(*Client).respond",
+      "         0     0%   100%  1184.27kB 18.29%  github.com/go-extras/goplsd/internal/perftrace.Profiles",
+      "         0     0%   100%  1190.64kB 18.39%  github.com/go-extras/goplsd/internal/service.(*Service).handle",
+      "         0     0%   100%  1190.64kB 18.39%  github.com/go-extras/goplsd/internal/service.(*Service).serveConnections.func4",
+      "         0     0%   100%   512.05kB  7.91%  github.com/go-extras/goplsd/internal/supervisor.(*Pool).maintainSessions",
+      "         0     0%   100%   512.08kB  7.91%  github.com/go-extras/goplsd/internal/watch.(*Set).RegisterContext",
+      "         0     0%   100%   512.08kB  7.91%  github.com/go-extras/goplsd/internal/watch.compileGlob"
+    ],
+    "mutex": [
+      "Showing nodes accounting for 1654.13ms, 100% of 1654.15ms total",
+      "Dropped 218 nodes (cum <= 8.27ms)",
+      "      flat  flat%   sum%        cum   cum%",
+      " 1624.66ms 98.22% 98.22%  1624.66ms 98.22%  sync.(*Mutex).Unlock",
+      "   29.47ms  1.78%   100%    29.47ms  1.78%  runtime.unlock (partial-inline)",
+      "         0     0%   100%  1623.45ms 98.14%  bufio.(*Reader).ReadSlice",
+      "         0     0%   100%  1623.45ms 98.14%  bufio.(*Reader).fill",
+      "         0     0%   100%  1623.45ms 98.14%  github.com/modelcontextprotocol/go-sdk/mcp.(*SSEClientTransport).Connect.func2",
+      "         0     0%   100%  1623.45ms 98.14%  github.com/modelcontextprotocol/go-sdk/mcp.readEventLine",
+      "         0     0%   100%  1623.45ms 98.14%  github.com/modelcontextprotocol/go-sdk/mcp.scanEventsLimited.func1",
+      "         0     0%   100%  1623.45ms 98.14%  net/http.(*body).Read",
+      "         0     0%   100%  1623.45ms 98.14%  net/http.(*bodyEOFSignal).Read",
+      "         0     0%   100%    19.27ms  1.17%  runtime.forEachP (inline)",
+      "         0     0%   100%    19.27ms  1.17%  runtime.forEachP.func1",
+      "         0     0%   100%    19.27ms  1.17%  runtime.forEachPInternal",
+      "         0     0%   100%    19.65ms  1.19%  runtime.gcBgMarkWorker",
+      "         0     0%   100%    19.65ms  1.19%  runtime.gcMarkDone",
+      "         0     0%   100%    19.62ms  1.19%  runtime.gcMarkTermination",
+      "         0     0%   100%    21.40ms  1.29%  runtime.systemstack"
+    ]
+  },
+  "seed": 8675309
+}
