@@ -95,7 +95,9 @@ func TestSymlinkedWorkspaceUsesEffectiveWorkspaceDirectory(t *testing.T) {
 			writeFixture(t, filepath.Join(root, "go.mod"), "module example.com/main\ngo 1.26.0\nrequire example.com/dep v1.0.0\nreplace example.com/dep => ../dependency\n")
 			writeFixture(t, filepath.Join(root, "main.go"), "package example\nimport dep \"example.com/dep\"\nvar Value = dep.Value\n")
 			workspaceFile, workspaceAlias := filepath.Join(parent, "config", "go.work"), filepath.Join(root, "go.work")
-			use := strconv.Quote(filepath.ToSlash(root))
+			// Go keeps absolute use paths verbatim and compares them with the
+			// native-separator cwd during ./... matching on Windows.
+			use := strconv.Quote(root)
 			if test.relativeUse {
 				use = "."
 			}
@@ -153,7 +155,11 @@ func TestAutomaticVendorModeMatchesSDKManifest(t *testing.T) {
 			root, dependency := filepath.Join(parent, "main"), filepath.Join(parent, "dependency")
 			singleModule(t, root, "example.com/main")
 			singleModule(t, dependency, "example.com/dep")
-			writeFixture(t, filepath.Join(root, "go.mod"), "module example.com/main\ngo 1.26.0\nrequire example.com/dep v1.0.0\nreplace example.com/dep => ../dependency\n")
+			// A module-generated manifest retains this spelling; workspace
+			// validation rebases with filepath.Rel. Keep both forms equal on
+			// Windows so this fixture isolates the manifest's mode marker.
+			replacement := strconv.Quote(filepath.Join("..", "dependency"))
+			writeFixture(t, filepath.Join(root, "go.mod"), "module example.com/main\ngo 1.26.0\nrequire example.com/dep v1.0.0\nreplace example.com/dep => "+replacement+"\n")
 			writeFixture(t, filepath.Join(root, "main.go"), "package example\nimport dep \"example.com/dep\"\nvar Value = dep.Value\n")
 			workspaceFile := filepath.Join(root, "go.work")
 			writeFixture(t, workspaceFile, "go 1.26.0\nuse .\n")

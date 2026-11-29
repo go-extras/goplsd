@@ -33,6 +33,7 @@ type Options struct {
 	MaxRegistrations   int
 	bindings           map[string]rootBinding
 	configurationBases map[string]string
+	excludedPhysical   []string
 }
 
 type rootBinding struct {
@@ -101,7 +102,38 @@ func Pin(options Options) (Options, error) {
 		}
 		options.configurationBases[filepath.Clean(file)] = filepath.Clean(base)
 	}
+	for _, excluded := range options.ExcludedRoots {
+		physical, err := physicalExclusion(excluded)
+		if err != nil {
+			return Options{}, failure(contract.CodeUnavailableRoot, err)
+		}
+		options.excludedPhysical = append(options.excludedPhysical, physical)
+	}
 	return options, nil
+}
+
+// Exclusions need both their original spelling and a pinned physical spelling:
+// traversal and symlink authorities use physical paths, while selected paths
+// retain logical aliases. Preserve absent exclusions by resolving their nearest
+// existing ancestor; later creation must not silently grant that scope.
+func physicalExclusion(path string) (string, error) {
+	ancestor := filepath.Clean(path)
+	var suffix []string
+	for {
+		physical, err := filepath.EvalSymlinks(ancestor)
+		if err == nil {
+			for _, component := range slices.Backward(suffix) {
+				physical = filepath.Join(physical, component)
+			}
+			return physical, nil
+		}
+		parent := filepath.Dir(ancestor)
+		if !errors.Is(err, os.ErrNotExist) || parent == ancestor {
+			return "", err
+		}
+		suffix = append(suffix, filepath.Base(ancestor))
+		ancestor = parent
+	}
 }
 
 // File.Stat materializes identity while the shared handle is open. On Windows,
@@ -187,6 +219,7 @@ func cloneOptions(o Options) Options {
 	o.IdentityRoots = slices.Clone(o.IdentityRoots)
 	o.Files = slices.Clone(o.Files)
 	o.ExcludedRoots = slices.Clone(o.ExcludedRoots)
+	o.excludedPhysical = slices.Clone(o.excludedPhysical)
 	o.Filters = slices.Clone(o.Filters)
 	o.bindings = maps.Clone(o.bindings)
 	o.configurationBases = maps.Clone(o.configurationBases)
@@ -212,6 +245,11 @@ func validateOptions(o Options) error {
 
 func excludedRoot(o Options, path string) bool {
 	for _, root := range o.ExcludedRoots {
+		if Within(root, path) {
+			return true
+		}
+	}
+	for _, root := range o.excludedPhysical {
 		if Within(root, path) {
 			return true
 		}

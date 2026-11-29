@@ -144,6 +144,19 @@ an OS-denied operation. Such a skip is not runtime qualification. Set
 `GOPLSD_TEST_PRIVATE_GOPLS` to the absolute private binary path to enable the real
 service/CLI tests; the matching manifest must be beside it. Never point these
 tests at a user's running service or repositories.
+
+The Linux and macOS private-service jobs also require a dedicated foreign-UID
+test. CI compiles the local IPC test binary, then runs the focused test twice
+through `sudo -n` with `GOPLSD_TEST_FOREIGN_UID=1` and
+`GOPLSD_REQUIRE_PRIVATE_IPC=1`. Its helper actually changes OS credentials. The
+test makes an owned socket accessible to that helper, checks server rejection,
+then checks successful same-owner admission on the same listener. It also
+checks client rejection of a foreign listener behind an owner-validated socket
+pathname. Missing privilege, credential switching, or socket support fails
+this dedicated gate. Ordinary unprivileged runs explicitly skip this fixture;
+that skip is not evidence of foreign-UID isolation. Elevated privilege is
+needed only to construct the test identities.
+
 Use a wall-time budget for a whole check and retain its exit status if output is
 redirected. Run focused checks while iterating, then the applicable final gate.
 Reuse unchanged results; force an uncached run when testing external state or

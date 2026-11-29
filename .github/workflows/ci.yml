@@ -204,6 +204,17 @@ jobs:
             patches/gopls-v0.24.0-private-mcp.patch
       - name: Download test dependencies
         run: go mod download
+      - name: Require real foreign-UID IPC denial
+        if: runner.os != 'Windows'
+        env:
+          GOPROXY: "off"
+          GOSUMDB: "off"
+        run: |
+          uid_test="$RUNNER_TEMP/goplsd-localipc-uid.test"
+          trap 'rm -f "$uid_test"' EXIT
+          go test -c -o "$uid_test" ./internal/localipc
+          sudo -n env GOPLSD_TEST_FOREIGN_UID=1 GOPLSD_REQUIRE_PRIVATE_IPC=1 "$uid_test" \
+            -test.run='^TestUnixForeignUIDBoundary$' -test.count=2 -test.v -test.timeout=2m
       - name: Build and qualify the pinned private backend
         run: python scripts/build-backend.py --output ".tools/private-gopls/gopls$(go env GOEXE)"
       - name: Exercise native IPC, process ownership and shared worktrees

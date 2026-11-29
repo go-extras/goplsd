@@ -107,7 +107,10 @@ func TestIntermediateLinksRespectNestedCheckoutExclusions(t *testing.T) {
 			target := filepath.Join(root, "nested")
 			c.Assert(os.Mkdir(target, 0o700), qt.IsNil)
 			write(t, filepath.Join(target, "source.go"), "package target\n")
-			symlink(t, target, filepath.Join(root, "redirect"))
+			// A relative intermediate link can be followed by os.Root while
+			// remaining inside its broad authority, which must not bypass the
+			// narrower nested-checkout exclusion.
+			symlink(t, "nested", filepath.Join(root, "redirect"))
 			selected := filepath.Join(root, "redirect", "source.go")
 			options := testOptions(root)
 			options.Filters = []string{"-redirect"}
@@ -123,6 +126,8 @@ func TestIntermediateLinksRespectNestedCheckoutExclusions(t *testing.T) {
 			}
 			snapshot, err := Scan(t.Context(), options)
 			if test.excluded {
+				_, leaked := snapshot.Entries[selected]
+				c.Assert(err, qt.IsNotNil, qt.Commentf("excluded fingerprint present in successful snapshot: %v", leaked))
 				assertCode(t, err, contract.CodePermissionDenied)
 				return
 			}
@@ -142,8 +147,18 @@ func TestDirectoryIdentityIsStableAcrossChildAndTimestampChanges(t *testing.T) {
 	before, err := Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
 	write(t, filepath.Join(directory, "new.go"), "package current\n")
-	past := time.Unix(1000, 0)
-	c.Assert(os.Chtimes(directory, past, past), qt.IsNil)
+	info, err := os.Stat(directory)
+	c.Assert(err, qt.IsNil)
+	modified := time.Now().Add(time.Hour)
+	if !modified.After(info.ModTime()) {
+		modified = info.ModTime().Add(time.Hour)
+	}
+	// Some filesystems lower birth time when atime/mtime predates creation.
+	// Change ordinary timestamps after creation without requesting that change.
+	c.Assert(os.Chtimes(directory, modified, modified), qt.IsNil)
+	updated, err := os.Stat(directory)
+	c.Assert(err, qt.IsNil)
+	c.Assert(updated.ModTime().After(info.ModTime()), qt.IsTrue)
 	after, err := Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
 	c.Assert(after.Entries[directory].DirectoryIdentity, qt.Equals, before.Entries[directory].DirectoryIdentity)
