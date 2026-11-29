@@ -94,7 +94,7 @@ func TestNativeSoak(t *testing.T) {
 	c.Assert(f.s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: other, Discovery: "none"}}).Error, qt.IsNil)
 
 	report := soakReport{Format: 1, Seed: seed, BackendVersion: backend.PrivateVariant, Platform: runtime.GOOS + "/" + runtime.GOARCH, Failures: []string{}, Workload: map[string]int{"projects": 2, "worktrees": 2, "simultaneousEditors": 2, "simultaneousAgents": 5}, Policy: limits,
-		ResourcePolicy: "Counts and queued bytes must remain within the configured limits; idle contexts must be evicted and every owned process/session joined. RSS and descriptors/handles are observations, compared by backend epoch; no universal RSS ceiling is claimed."}
+		ResourcePolicy: "Counts and queued bytes must remain within the configured limits; idle contexts must be evicted and every owned process/session joined. managerUsage, goHeapBytes and goroutines describe the combined in-process service and scripted clients; backendUsage describes each child process. RSS and descriptors/handles are observations, compared by backend epoch; no universal RSS ceiling is claimed."}
 	started := time.Now()
 	var closeClients func()
 	t.Cleanup(func() {
@@ -126,10 +126,9 @@ func TestNativeSoak(t *testing.T) {
 		t.Helper()
 		var alphaInfo, betaInfo struct{ handle string }
 		var closeFunctions []func()
-		var editorA, editorB *keeper.Client
-		editorA, info := openEditor(t, ctx, f, "soak editor A", "Alpha")
+		editorA, info, abortA := openEditor(t, ctx, f, "soak editor A", "Alpha")
 		alphaInfo.handle, shard = info.Handle, info.ShardKey
-		editorB, info = openEditor(t, ctx, f, "soak editor B", "Beta")
+		editorB, info, abortB := openEditor(t, ctx, f, "soak editor B", "Beta")
 		betaInfo.handle = info.Handle
 		alpha, beta = editorA, editorB
 		agents = nil
@@ -146,8 +145,8 @@ func TestNativeSoak(t *testing.T) {
 		closeAgents = disconnectAgents
 		closeClients = func() {
 			disconnectAgents()
-			editorA.Abort()
-			editorB.Abort()
+			abortA()
+			abortB()
 		}
 		report.Workload["reconnects"]++
 	}
