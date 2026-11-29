@@ -177,7 +177,7 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
     )
     earlier_attempts = raw.get("earlierAttempts", [])
     status = "INCOMPLETE"
-    if (qualified_method and complete and controls_pass and metadata_pass and not earlier_attempts
+    if (not pilot and qualified_method and complete and controls_pass and metadata_pass and not earlier_attempts
             and len(no_duplicate) == comparison["repetitions"] and None not in passes):
         status = "MEETS GATES" if all(passes) and all(no_duplicate) else "MISSES GATES"
     resource_rows = [{"run": row["repeat"], "scenario": row["scenario"], "arm": row["arm"],

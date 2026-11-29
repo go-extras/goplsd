@@ -217,6 +217,8 @@ checkout-relative data. The first ten use the identical inputs. The
 [materialized coordinates](../research/shared-index/evidence/query-coordinates.json)
 include both primary probes and the frequent-reference layout probe.
 The report accepts the published gzip-compressed inputs directly.
+Use `--pilot` to chart the first trial. Pilot mode always leaves the
+aggregate decision incomplete.
 
 For layout comparisons, run `scripts/scale_shared_index.py` with the same
 prepared and oracle inputs, `--arms prototype-reuse-on`, and a separate output

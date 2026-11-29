@@ -101,7 +101,7 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "warm queries differs from the oracle"):
             evidence.verify(raw, independent, protocol["comparison"], query_count)
 
-    def test_successful_retry_keeps_prior_failure_visible_to_gates(self):
+    def test_pilot_and_retried_failure_cannot_emit_gate_success(self):
         root = report.oracle.MANIFEST.parent / "evidence"
         first = evidence.read_json(root / "ptah" / "observations.json.gz")
         controls = evidence.read_json(root / "controls-fixed.json.gz")
@@ -113,6 +113,7 @@ class EvidenceTests(unittest.TestCase):
             dict(row, repeat=number) for row in rows for number in range(protocol["comparison"]["repetitions"])
         ])
         self.assertEqual(report.summarize(raw, controls, protocol, digest)["status"], "MEETS GATES")
+        self.assertEqual(report.summarize(raw, controls, protocol, digest, pilot=True)["status"], "INCOMPLETE")
         failed = {"repeat": 0, "scenario": "identical", "arm": "prototype-reuse-on",
                   "complete": False, "failure": "reference differs from independent oracle"}
         result = report.summarize(dict(raw, earlierAttempts=[failed]), controls, protocol, digest)

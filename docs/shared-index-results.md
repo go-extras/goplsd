@@ -180,6 +180,28 @@ with each binary against the same prepared inputs and independent gopls.
 [oracle answers](../research/shared-index/evidence/ptah-pilot/oracle.json.gz) ·
 [controls on the same binary](../research/shared-index/evidence/ptah-pilot/controls.json.gz)
 
+## Review trail
+
+The protocol review identified fixture assertions that needed stable query
+targets and called for an explicit rule to reduce five paired observations.
+Those changes appear in the frozen manifest before the prototype commit.
+[Protocol review](https://github.com/go-extras/goplsd/pull/54#pullrequestreview-6104861008)
+
+The pilot review asked for the full matrix, finer attribution of admission
+costs, churn with surviving snapshots, independent correctness controls, and
+explicit separation of reuse from feature coverage. The completed checks
+include independent gopls answers across divergent source configurations and
+rejection of source-mapped results by all three layouts. The executable
+test checks named Go type identity after rehydrating multiple cached
+dependencies. [Pilot review](https://github.com/go-extras/goplsd/pull/54#issuecomment-7263485464) ·
+[mapped-source review](https://github.com/go-extras/goplsd/pull/54#discussion_r4733471096) ·
+[type and coverage tests](../research/shared-index/facts_test.go)
+
+The reducer keeps pilot charts outside the decision path. A complete decision
+report replays the saved answers against the exact oracle file. The final
+result review will apply to the full data set.
+[Decision-status review](https://github.com/go-extras/goplsd/pull/54#discussion_r4733725698)
+
 ## Evidence and reproduction
 
 - Full comparison and oracle answers.
