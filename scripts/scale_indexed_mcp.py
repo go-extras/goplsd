@@ -226,9 +226,10 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                     if editor_start:
                         row["editor"] = editor_start
                     attach = tree.cpu_seconds()
+                    client_targets = [probes for probes in targets for _ in range(args.clients_per_worktree)]
                     with ExitStack() as stack:
                         clients = []
-                        for probes in targets:
+                        for probes in client_targets:
                             started = time.monotonic_ns()
                             client = stack.enter_context(agent(args, env, runtime, arm, probes[0].root, tree))
                             handshake, ready = client.initialize()
@@ -244,7 +245,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             row["warmTraceStartUnixNs"] = time.time_ns()
                         with ThreadPoolExecutor(max_workers=len(clients) + int(view is not None)) as pool:
                             jobs = [pool.submit(burst, client, probes, args.rounds)
-                                    for client, probes in zip(clients, targets, strict=True)]
+                                    for client, probes in zip(clients, client_targets, strict=True)]
                             view_job = pool.submit(lambda: [view.query() for _ in range(args.rounds)]) if view else None
                             row["warm"] = [job.result() for job in jobs]
                             if view_job:
@@ -259,12 +260,15 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             row["service"] = state
                             requested = len(targets)
                             expected_editor_sessions = int(view is not None)
-                            if (state["indexedContexts"] != requested or state["mcpClients"] != requested
+                            if (state["indexedContexts"] != requested or state["mcpClients"] != len(client_targets)
                                     or any(state[name] != expected_editor_sessions for name in
                                            ("editorSessions", "nativeSessions", "nativeBackends"))):
                                 raise ValueError("indexed MCP did not preserve the requested service topology")
-                            if len({client.identity["contextId"] for client in clients}) != requested:
-                                raise ValueError("distinct worktrees shared an indexed context identity")
+                            context_ids = [client.identity["contextId"] for client in clients]
+                            by_worktree = context_ids[::args.clients_per_worktree]
+                            expected_ids = [identity for identity in by_worktree for _ in range(args.clients_per_worktree)]
+                            if len(set(by_worktree)) != requested or context_ids != expected_ids:
+                                raise ValueError("indexed client identities do not match the requested worktrees")
                         if args.save_body:
                             source_save(row, registration_root, fixture, expected, clients[0])
                     row["afterAgentsExit"] = tree.sample(memory=True)
@@ -297,7 +301,8 @@ def evaluate(args):
               "brokerVCS": broker_vcs,
               "backendManifestSHA256": scale.digest(args.manifest), "harnessSHA256": scale.digest(Path(__file__)),
               "oracleSHA256": scale.digest(args.oracle), "platform": {"os": os.uname().sysname, "arch": os.uname().machine},
-              "samples": {"memoryIntervalSeconds": .5, "warmRoundsPerContext": args.rounds},
+              "samples": {"memoryIntervalSeconds": .5, "warmRoundsPerContext": args.rounds,
+                          "clientsPerWorktree": args.clients_per_worktree},
               "cache": {"goBuild": "copied prepared fixture cache", "goModule": "copied offline cache",
                         "goplsDisk": "empty per cell", "os": "uncontrolled"},
               "requestedContexts": args.contexts, "scenarios": args.scenarios, "arms": args.arms, "repeats": args.repeats,
@@ -337,7 +342,8 @@ def evaluate(args):
                             row.update(scale_worktrees.failure(exc))
                     after_oom = shared.oom()
                     row["oomKills"] = after_oom - before_oom if before_oom is not None and after_oom is not None else None
-                    row["complete"] = "failure" not in row and len(row["initial"]) == count and not row["oomKills"]
+                    row["complete"] = ("failure" not in row and len(row["initial"]) == count * args.clients_per_worktree
+                                       and not row["oomKills"])
                     result["observations"].append(row)
                     temporary = args.output.with_suffix(".pending")
                     scale.dump(temporary, result)
@@ -361,6 +367,8 @@ def main():
     parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--contexts", nargs="+", type=int, default=[1, 5, 10])
+    parser.add_argument("--clients-per-worktree", type=int, default=1, metavar="N",
+                        help="connect N independent indexed MCP clients to every worktree")
     parser.add_argument("--variant", choices=("identical", "body", "api"), default="identical")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--rounds", type=int, default=8)
@@ -377,6 +385,9 @@ def main():
         parser.error(f"context counts must be between 1 and {maximum}; repeats, rounds, and timeout must be positive")
     if any(len(values) != len(set(values)) for values in (args.arms, args.scenarios, args.contexts)):
         parser.error("select unique arms, scenarios, and context counts")
+    if not 1 <= args.clients_per_worktree <= 16 or (args.clients_per_worktree > 1 and
+                                                   (args.arms != [INDEXED] or args.save_body or args.trace_log)):
+        parser.error("multiple clients require 2–16 clients per worktree and an indexed-only timing run")
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
     if args.save_body and (args.contexts != [1] or args.variant != "identical"):

@@ -31,6 +31,8 @@ type entry struct {
 	sequence         uint64
 	state            string
 	watchOptions     watch.Options
+	indexedInventory *watch.Observation[watch.Snapshot]
+	indexedReaders   sync.WaitGroup
 	declarations     map[string]declaration
 	fresh            bool
 	failure          error
@@ -279,6 +281,11 @@ func (m *Manager) initialize(e *entry) {
 	options, err := watch.Pin(m.watchOptions(e.spec))
 	if err == nil {
 		e.watchOptions = options
+		if e.spec.Indexed {
+			e.indexedInventory = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
+				return watch.Scan(ctx, options)
+			})
+		}
 		err = m.build(ctx, e)
 	}
 	m.mu.Lock()
@@ -526,6 +533,10 @@ func (m *Manager) retire(e *entry) {
 		// A caller timeout never abandons the one charged retirement worker.
 		// An operation that returns later must still release all owned resources.
 		e.op <- struct{}{}
+	}
+	if e.indexedInventory != nil {
+		e.indexedInventory.Close()
+		e.indexedReaders.Wait()
 	}
 	m.mu.Lock()
 	leases := make([]*Lease, 0, len(e.leases))

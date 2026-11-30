@@ -87,6 +87,7 @@ type SnapshotReconciler interface {
 
 // Client belongs to exactly one downstream lease. Native fields and errors are
 // preserved; close must cancel and join the native connection within a bound.
+// Indexed clients serve immutable queries that can overlap one another and Close.
 type Client interface {
 	InitializeResult() *mcp.InitializeResult
 	ListTools(context.Context, *mcp.ListToolsParams) (*mcp.ListToolsResult, error)

@@ -13,7 +13,7 @@ import (
 type externalWitness struct {
 	options      watch.Options
 	revision     string
-	observations observationBatcher
+	observations *watch.Observation[bool]
 }
 
 func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64) (*externalWitness, watch.Snapshot, error) {
@@ -49,14 +49,16 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 	if err != nil {
 		return nil, watch.Snapshot{}, err
 	}
-	return &externalWitness{options: options, revision: snapshot.Revision}, snapshot, nil
+	witness := &externalWitness{options: options, revision: snapshot.Revision}
+	witness.observations = watch.NewObservation(witness.scan)
+	return witness, snapshot, nil
 }
 
 func (w *externalWitness) current(ctx context.Context) (bool, error) {
 	if w == nil {
 		return true, ctx.Err()
 	}
-	return w.observations.observe(ctx, w.scan)
+	return w.observations.Observe(ctx)
 }
 
 func (w *externalWitness) scan(ctx context.Context) (bool, error) {

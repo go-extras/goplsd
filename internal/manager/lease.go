@@ -134,6 +134,7 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 		}
 	}
 	m.mu.Unlock()
+	detached := false
 	finish := func() {
 		m.mu.Lock()
 		e.active--
@@ -141,6 +142,9 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 		m.mu.Unlock()
 		permit.release()
 		cleanup()
+		if detached {
+			e.indexedReaders.Done()
+		}
 	}
 	if !published {
 		if err := m.refresh(ctx, e); err != nil {
@@ -158,6 +162,13 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 	if err != nil {
 		finish()
 		return nil, nil, Metadata{}, nil, err
+	}
+	if usePublished {
+		// Add before releasing the lane. Retirement owns that lane before
+		// joining readers and no new reader can start after removal.
+		e.indexedReaders.Add(1)
+		detached = true
+		permit.leaveLane()
 	}
 	return ctx, client, metadata, finish, nil
 }
@@ -358,9 +369,14 @@ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error
 	return l.acceptObserved(ctx, metadata, result, nil)
 }
 
-// acceptObserved optionally returns the observation that rejected a read for
-// changed content. A failed or incompatible scan cannot drive a rebuild.
-func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result any, changed *watch.Snapshot) error {
+type indexedRetry struct {
+	possible bool
+	changed  watch.Snapshot
+}
+
+// acceptObserved attaches each result to its checkout and external observations.
+// An incompatible or failed inventory cannot drive a rebuild.
+func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result any, retry *indexedRetry) error {
 	m, e := l.manager, l.entry
 	if err := ctx.Err(); err != nil {
 		return requestError(ctx, metadata.Identity, contract.CodeCancelled, err)
@@ -370,29 +386,35 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		return requestError(ctx, metadata.Identity, contract.CodeBackendFailure, err)
 	}
 	oversized := len(data) > m.options.MaxResultBytes
-	if changed == nil && oversized {
+	if retry == nil && oversized {
 		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
-	}
-	snapshot, err := watch.Scan(ctx, e.watchOptions)
-	if err != nil {
-		m.markDegraded(e, err)
-		return err
 	}
 	m.mu.Lock()
 	session := e.session
+	err = l.checkObservationLocked(ctx, session, metadata, retry)
 	m.mu.Unlock()
-	current, err := snapshotCurrent(ctx, session)
 	if err != nil {
-		m.markDegraded(e, err)
 		return err
+	}
+	var snapshot watch.Snapshot
+	if retry != nil {
+		snapshot, err = e.indexedInventory.Observe(ctx)
+	} else {
+		snapshot, err = watch.Scan(ctx, e.watchOptions)
+	}
+	current := false
+	if err == nil {
+		current, err = snapshotCurrent(ctx, session)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.entries[e.spec.Key] != e || e.identity != metadata.Identity || e.ctx.Err() != nil {
-		return requestError(ctx, metadata.Identity, contract.CodeStaleGeneration, nil)
+	if checkErr := l.checkObservationLocked(ctx, session, metadata, retry); checkErr != nil {
+		return checkErr
 	}
-	if ctx.Err() != nil {
-		return requestError(ctx, metadata.Identity, contract.CodeCancelled, ctx.Err())
+	if err != nil {
+		m.freshnessFailures++
+		e.fresh, e.state, e.failure = false, "degraded", err
+		return err
 	}
 	select {
 	case <-e.session.Done():
@@ -409,13 +431,33 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		code := contract.CodeNotReady
 		if !declarationsMatch(e, snapshot) {
 			code = contract.CodeStaleGeneration
-		} else if changed != nil {
-			*changed = snapshot
+		} else if retry != nil {
+			retry.possible = true
+			retry.changed = snapshot
 		}
 		return requestError(ctx, metadata.Identity, code, nil)
 	}
 	if oversized {
 		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
+	}
+	return nil
+}
+
+func (l *Lease) checkObservationLocked(ctx context.Context, session Session, metadata Metadata, retry *indexedRetry) error {
+	m, e := l.manager, l.entry
+	if m.entries[e.spec.Key] != e || l.ctx.Err() != nil {
+		return requestError(ctx, metadata.Identity, contract.CodeStaleGeneration, nil)
+	}
+	if ctx.Err() != nil {
+		return requestError(ctx, metadata.Identity, contract.CodeCancelled, ctx.Err())
+	}
+	if e.identity != metadata.Identity || e.sequence != metadata.Sequence || session == nil || e.session == nil ||
+		e.spec.Indexed && (!e.fresh || session.Identity() != metadata.Identity || e.session.Identity() != metadata.Identity) {
+		if retry != nil {
+			retry.possible = true
+			return requestError(ctx, metadata.Identity, contract.CodeNotReady, nil)
+		}
+		return requestError(ctx, metadata.Identity, contract.CodeStaleGeneration, nil)
 	}
 	return nil
 }
@@ -494,27 +536,53 @@ func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadat
 	// Index tools only read an immutable generation. Fence both successful and
 	// failed lookups against disk before making the result visible to the peer.
 	result, err := client.CallTool(ctx, params)
-	var changed watch.Snapshot
-	if checkErr := l.acceptObserved(ctx, metadata, result, &changed); checkErr != nil {
-		if changed.Revision == "" || ctx.Err() != nil {
+	var retry indexedRetry
+	if checkErr := l.acceptObserved(ctx, metadata, result, &retry); checkErr != nil {
+		if !retry.possible || ctx.Err() != nil {
 			return nil, metadata, checkErr
 		}
 		// Retry a side-effect-free read once after publishing a successor under
 		// the same admission permit and deadline. Reuse the rejecting inventory.
-		if err := l.manager.refreshObserved(ctx, l.entry, changed, true); err != nil {
-			return nil, metadata, err
-		}
-		metadata = l.Metadata()
-		client, err = l.native(ctx)
+		client, metadata, err = l.retryIndexed(ctx, metadata, retry.changed)
 		if err != nil {
 			return nil, metadata, err
 		}
 		result, err = client.CallTool(ctx, params)
-		if checkErr := l.acceptObserved(ctx, metadata, result, &changed); checkErr != nil {
+		if checkErr := l.acceptObserved(ctx, metadata, result, &indexedRetry{}); checkErr != nil {
 			return nil, metadata, checkErr
 		}
 	}
 	return result, metadata, err
+}
+
+func (l *Lease) retryIndexed(ctx context.Context, previous Metadata, rejected watch.Snapshot) (Client, Metadata, error) {
+	m, e := l.manager, l.entry
+	select {
+	case e.op <- struct{}{}:
+		defer m.releaseLane(e)
+	case <-ctx.Done():
+		return nil, previous, requestError(ctx, previous.Identity, contract.CodeCancelled, ctx.Err())
+	}
+	m.mu.Lock()
+	retired := m.entries[e.spec.Key] != e || m.closed || e.ctx.Err() != nil || m.draining[e.spec.ShardKey]
+	sameGeneration := e.identity == previous.Identity && e.sequence == previous.Sequence
+	fresh := e.fresh
+	m.mu.Unlock()
+	if retired || ctx.Err() != nil {
+		return nil, previous, requestError(ctx, previous.Identity, contract.CodeStaleGeneration, ctx.Err())
+	}
+	if rejected.Revision != "" && sameGeneration {
+		if err := m.refreshObserved(ctx, e, rejected, true); err != nil {
+			return nil, previous, err
+		}
+	} else if !fresh {
+		if err := m.refresh(ctx, e); err != nil {
+			return nil, previous, err
+		}
+	}
+	metadata := l.Metadata()
+	client, err := l.native(ctx)
+	return client, metadata, err
 }
 
 // Refresh establishes the latest stable observed disk inventory without

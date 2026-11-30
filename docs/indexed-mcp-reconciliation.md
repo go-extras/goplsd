@@ -114,7 +114,7 @@ and verifies the next query returns the changed content. These tests check
 ordering and freshness. The process-tree comparison measures the runtime cost
 separately.
 
-## Product A/B for shared external checks
+## Product comparison of content verification
 
 One Linux amd64 process-tree trial per build and scenario used 1, 5, or 10
 simultaneously active MCP worktrees. The mixed workload added one native
@@ -144,19 +144,62 @@ zero OOM kills and contributes no point to the graph. The trials quantify
 CPU work and show that latency depends on load. More repetitions are needed to
 estimate run-to-run variation.
 
+The next build ran one full verification after each warm indexed lookup and
+checked the published generation before delivering the result. Compared with
+the shared external checks build, its median pair latency fell in every
+matched cell. `4c84712` was measured before the Git routing and maintenance
+priority changes.
+
+| Worktrees | Workload | Shared checks median pair | Single check median pair | Shared checks warm CPU | Single check warm CPU |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Saved files | 4.67 s | 2.19 s | 19.4 s | 10.1 s |
+| 1 | Editor and agents | 4.23 s | 2.33 s | 34.9 s | 22.7 s |
+| 5 | Saved files | 5.48 s | 2.81 s | 56.9 s | 35.6 s |
+| 5 | Editor and agents | 5.78 s | 3.13 s | 83.1 s | 53.5 s |
+| 10 | Saved files | 5.95 s | 3.01 s | 127.6 s | 67.1 s |
+| 10 | Editor and agents | 6.18 s | 3.10 s | 175.0 s | 87.6 s |
+
+At ten saved-file worktrees, steady product PSS was 428 MiB with shared checks
+and 431 MiB with one check. The earlier [matched pilot](indexed-mcp-pilot.md)
+reported about 94 ms for the independent gopls pair on that workload. The
+remaining indexed request latency is about 32 times that control.
+
 The [raw observations](../research/performance-evidence/indexed-observations)
 preserve the failure, all warm pairs, memory snapshots, and executable and
 oracle hashes. To reproduce, use the pilot benchmark with `--contexts 1`,
 `--contexts 5`, or `--contexts 10`, and `--scenarios saved mixed-editor --repeats
-1 --rounds 4 --extended --arms indexed-mcp`. Compare `5feaba0` and `65fb705`
-using the harness from `fcaf55f` for both binaries. Generate the plot from the
-repository root with Matplotlib installed.
+1 --rounds 4 --extended --arms indexed-mcp`. Use the harness from `fcaf55f`
+for the `5feaba0`, `65fb705`, and `4c84712` binaries. Generate the plot from
+the repository root with Matplotlib installed.
 
 ```sh
 raw=research/performance-evidence/indexed-observations
 python3 scripts/compare_indexed_observations.py \
   --variant 'Original verification' "$raw"/observation-before-*.json \
   --variant 'Shared external checks' "$raw"/observation-batched-*.json \
+  --variant 'Single content check' "$raw"/observation-one-scan.json \
   --summary indexed-observations-summary.json \
   --figure docs/scale-figures/indexed-mcp-shared-checks.svg
 ```
+
+## Multiple indexed agents in one worktree
+
+An indexed semantic request takes the context lane to capture its generation
+and client. Its lookup and content checks release the lane while retaining the
+original global admission slot and deadline. Concurrent callers can share a
+checkout scan that starts after every participant registered. Any arrival
+during a scan waits for the next observation. A result can be delivered only
+while the recorded generation, sequence, and freshness still agree. When
+another caller publishes a newer generation, an old pure read can retry once.
+Retirement cancels and joins indexed readers and their checkout observation.
+
+A controlled test pauses a reader, writes a file, and lets a second reader
+publish and verify the successor before the first reader resumes. Both readers
+must return the new content from the same generation. A separate test holds a
+canceled reader to check that retirement remains charged until it returns.
+
+Use the pilot benchmark with `--arms indexed-mcp --contexts 1
+--clients-per-worktree 5 --scenarios saved --repeats 1 --rounds 4 --extended`
+to exercise shared checkout access. The harness verifies five distinct MCP
+clients on one context, validates each answer against the same native oracle,
+and includes all client launchers in process-tree memory sampling.

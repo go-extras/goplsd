@@ -33,8 +33,9 @@ def distribution(values, *, latency=False):
 def validated(row, raw):
     count = row["contexts"]
     rounds = raw["samples"]["warmRoundsPerContext"]
+    clients = count * raw["samples"].get("clientsPerWorktree", 1)
     mixed = row["scenario"] == "mixed-editor"
-    if (len(row["initial"]) != count or len(row["warm"]) != count
+    if (len(row["initial"]) != clients or len(row["warm"]) != clients
             or (mixed and len(row["editor"]["warmOverlayMs"]) != rounds)):
         raise ValueError("complete observation has an incomplete workload")
     for initial, warm in zip(row["initial"], row["warm"], strict=True):
@@ -45,7 +46,7 @@ def validated(row, raw):
     median = statistics.median(memory) if memory and None not in memory else None
     if median != row["steadyPSSBytes"] or (median is not None and row["peakPSSBytes"] < max(memory)):
         raise ValueError("recorded memory values disagree with raw PSS samples")
-    roots = {benchmark.INDEXED: 1 + count + int(mixed), benchmark.SHARED: 1,
+    roots = {benchmark.INDEXED: 1 + clients + int(mixed), benchmark.SHARED: 1,
              "independent-gopls": count + int(mixed)}[row["arm"]]
     if any(sample["rootProcessCount"] is not None and sample["rootProcessCount"] != roots for sample in row["steady"]):
         raise ValueError("steady PSS sampling missed a product root")

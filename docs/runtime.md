@@ -250,7 +250,10 @@ this reconstruction. Polling also discovers package additions, atomic file
 replacement, embedded resources, local dependencies and bulk Git changes.
 
 An opt-in indexed query can read the published immutable snapshot immediately.
-The broker verifies checkout and external content before delivering the answer.
+Indexed lookups and checkout verification can overlap within a context under
+the normal global request budget. A full checkout observation can serve the
+requests that registered before that observation started. The broker also
+verifies external content and the published generation before delivery.
 Ordinary saved-source changes can reconcile the index and trigger one retry
 within the original request deadline. Indexed maintenance checks readiness in
 the background when the request queue is empty. A new query in the same index

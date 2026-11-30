@@ -157,6 +157,17 @@ func (m *Manager) releaseLane(e *entry) {
 	m.mu.Unlock()
 }
 
+// leaveLane keeps the admitted execution and byte budgets charged while an
+// immutable reader works without holding the context's publication lane.
+func (p *permit) leaveLane() {
+	m, a := p.manager, p.request
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	<-a.lane.op
+	a.lane = nil
+	m.dispatchLocked()
+}
+
 func (p *permit) release() {
 	p.once.Do(func() {
 		m, a := p.manager, p.request
