@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func BenchmarkScanManySmallFiles(b *testing.B) {
@@ -62,6 +63,139 @@ func BenchmarkScanManySmallFilesReuse(b *testing.B) {
 		previous, err = ScanReuse(b.Context(), options, previous)
 		if err != nil || previous.HashedBytes != 0 || previous.ReusedBytes != options.MaxBytes {
 			b.Fatalf("scan hashed %d, reused %d, and returned %v", previous.HashedBytes, previous.ReusedBytes, err)
+		}
+	}
+}
+
+// BenchmarkScanExistingTreeReuse measures a caller-supplied, owned checkout.
+// It is skipped during ordinary test runs and never selects a developer tree
+// implicitly.
+func BenchmarkScanExistingTreeReuse(b *testing.B) {
+	root := os.Getenv("GOPLSD_WATCH_BENCH_ROOT")
+	if root == "" {
+		b.Skip("GOPLSD_WATCH_BENCH_ROOT is not set")
+	}
+	options, err := Pin(Options{Roots: []string{root}, MaxFiles: 100_000, MaxBytes: 2 << 30, MaxRegistrations: 1})
+	if err != nil {
+		b.Fatal(err)
+	}
+	previous, err := Scan(b.Context(), options)
+	if err != nil {
+		b.Fatal(err)
+	}
+	entries := len(previous.Entries)
+	aliases := 0
+	if previous.HasAliases {
+		aliases = 1
+	}
+	zeroIdentities := 0
+	for _, entry := range previous.Entries {
+		if entry.Mode.IsRegular() && entry.ReuseIdentity == ([reuseIdentitySize]byte{}) {
+			zeroIdentities++
+		}
+	}
+	var frontierCount, prefixCount int
+	var largest int32
+	if previous.reuseTree != nil {
+		frontier, prefixes := manifestFrontier(previous.reuseTree, min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers)*4)
+		for _, index := range frontier {
+			largest = max(largest, previous.reuseTree.nodes[index].subtreeSize)
+		}
+		frontierCount, prefixCount = len(frontier), len(prefixes)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		previous, err = ScanReuse(b.Context(), options, previous)
+		if err != nil || previous.HashedBytes != 0 {
+			b.Fatalf("scan hashed %d bytes and returned %v", previous.HashedBytes, err)
+		}
+	}
+	b.ReportMetric(float64(entries), "entries")
+	b.ReportMetric(float64(aliases), "aliases")
+	b.ReportMetric(float64(frontierCount), "frontier")
+	b.ReportMetric(float64(prefixCount), "prefixes")
+	b.ReportMetric(float64(largest), "largest-subtree")
+	b.ReportMetric(float64(zeroIdentities), "zero-identities")
+}
+
+func BenchmarkScanExistingTreeCold(b *testing.B) {
+	root := os.Getenv("GOPLSD_WATCH_BENCH_ROOT")
+	if root == "" {
+		b.Skip("GOPLSD_WATCH_BENCH_ROOT is not set")
+	}
+	options, err := Pin(Options{Roots: []string{root}, MaxFiles: 100_000, MaxBytes: 2 << 30, MaxRegistrations: 1})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		snapshot, err := Scan(b.Context(), options)
+		if err != nil || len(snapshot.Entries) == 0 {
+			b.Fatalf("scan returned %d entries and %v", len(snapshot.Entries), err)
+		}
+	}
+}
+
+func BenchmarkScanExistingTreeChanged(b *testing.B) {
+	root := os.Getenv("GOPLSD_WATCH_BENCH_ROOT")
+	if root == "" {
+		b.Skip("GOPLSD_WATCH_BENCH_ROOT is not set")
+	}
+	options, err := Pin(Options{Roots: []string{root}, MaxFiles: 100_000, MaxBytes: 2 << 30, MaxRegistrations: 1})
+	if err != nil {
+		b.Fatal(err)
+	}
+	previous, err := Scan(b.Context(), options)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var target string
+	for path, entry := range previous.Entries {
+		if entry.Mode.IsRegular() && entry.Size != 0 && (target == "" || path < target) {
+			target = path
+		}
+	}
+	if target == "" {
+		b.Fatal("fixture has no non-empty regular file")
+	}
+	// #nosec G304 -- target is selected from the benchmark-owned root above.
+	original, err := os.ReadFile(target)
+	if err != nil {
+		b.Fatal(err)
+	}
+	changed := append([]byte(nil), original...)
+	changed[len(changed)-1] ^= 1
+	info, err := os.Stat(target)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() {
+		// #nosec G703 -- target is selected from the benchmark-owned root above.
+		if err := os.WriteFile(target, original, info.Mode()); err != nil {
+			b.Errorf("restore benchmark input: %v", err)
+		}
+		if err := os.Chtimes(target, time.Now(), info.ModTime()); err != nil {
+			b.Errorf("restore benchmark timestamp: %v", err)
+		}
+	})
+	b.ReportAllocs()
+	iteration := 0
+	for b.Loop() {
+		b.StopTimer()
+		contents := original
+		if iteration%2 == 0 {
+			contents = changed
+		}
+		// #nosec G703 -- target is selected from the benchmark-owned root above.
+		if err := os.WriteFile(target, contents, info.Mode()); err != nil {
+			b.Fatal(err)
+		}
+		iteration++
+		b.StartTimer()
+		previous, err = ScanReuse(b.Context(), options, previous)
+		if err != nil || previous.HashedBytes != int64(len(contents)) {
+			b.Fatalf("scan hashed %d bytes and returned %v", previous.HashedBytes, err)
 		}
 	}
 }

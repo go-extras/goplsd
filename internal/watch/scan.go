@@ -61,6 +61,11 @@ func scan(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, 
 	if err != nil {
 		return Snapshot{}, err
 	}
+	if snapshot, reused, err := reuseUnchangedSnapshot(ctx, options, previous); err != nil {
+		return Snapshot{}, err
+	} else if reused {
+		return snapshot, nil
+	}
 	filters, err := parseFilters(options.Filters)
 	if err != nil {
 		return Snapshot{}, err
@@ -176,6 +181,7 @@ func scan(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, 
 		}
 	}
 	s.result.Revision = hex.EncodeToString(hash.Sum(nil))
+	s.result.reuseTree = buildReuseManifest(s.options, s.result, paths)
 	return s.result, nil
 }
 
@@ -289,7 +295,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 			if err != nil {
 				return failure(contract.CodeUnavailableRoot, err)
 			}
-			if err := s.add(logical, Fingerprint{Mode: opened.Mode(), DirectoryIdentity: identity}); err != nil {
+			reuseIdentity, _ := s.contentReuseIdentity(physical, opened)
+			if err := s.add(logical, Fingerprint{Mode: opened.Mode(), DirectoryIdentity: identity,
+				ReuseIdentity: reuseIdentity}); err != nil {
 				return err
 			}
 		}

@@ -405,6 +405,49 @@ through the broker, with p95 of 258.76 ms and 1,075.24 ms respectively.
 The first cohort's 444 ms gap therefore reproduces with a larger observed
 gap in the repeat.
 
+### Exact-head polling attribution
+
+The parallel-manifest branch repeated the direct shared-gopls control at
+`32eeb2d` after the filesystem fast path was implemented. Both arms used the
+same qualified backend, pinned source revision, build profile, prepared
+caches, semantic probe, six-way admission and query concurrency, 12-CPU
+quota, and 44 GiB memory limit. Each cell below contains three complete
+trials. That yields 24 verified queries per one-worktree arm, 120 per
+five-worktree arm, and 240 per ten-worktree arm.
+
+| Worktrees | Mode | Ready | Initialization CPU | Steady PSS | Query p50 | Query p95 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Shared gopls | 7.59 s | 68.54 s | 3.67 GiB | 181 ms | 408 ms |
+| 1 | goplsd, 1 s poll | 9.19 s | 79.48 s | 4.15 GiB | 664 ms | 1,145 ms |
+| 1 | goplsd, 1 h poll | 9.70 s | 73.80 s | 3.44 GiB | 192 ms | 331 ms |
+| 5 | Shared gopls | 36.64 s | 352.85 s | 12.85 GiB | 574 ms | 985 ms |
+| 5 | goplsd, 1 s poll | 56.45 s | 509.56 s | 11.66 GiB | 1,285 ms | 2,004 ms |
+| 5 | goplsd, 1 h poll | 39.91 s | 358.36 s | 12.76 GiB | 580 ms | 836 ms |
+| 10 | Shared gopls | 78.26 s | 625.24 s | 24.22 GiB | 845 ms | 2,504 ms |
+| 10 | goplsd, 1 s poll | 116.64 s | 1,094.91 s | 21.31 GiB | 1,602 ms | 4,001 ms |
+| 10 | goplsd, 1 h poll | 77.55 s | 647.05 s | 26.35 GiB | 709 ms | 1,800 ms |
+
+The default broker is 3.67x, 2.24x, and 1.90x slower than shared gopls at
+one, five, and ten worktrees. Deferring the periodic poll changes those p50
+ratios to 1.06x, 1.01x, and 0.84x. Its p95 is 19%, 15%, and 28% lower than
+the corresponding shared-gopls result. Initialization CPU is within 8% at
+one worktree and within 4% at five and ten.
+
+The one-hour interval is an attribution control, not a production policy. It
+delays external file observation and therefore does not meet the freshness
+contract. The result isolates the per-context polling loop as the dominant
+warm latency and scaling cost. The production replacement must feed a bounded
+dirty bitmap from platform change journals, validate only dirty manifest
+indexes, and fall back to complete reconciliation after overflow, gaps, or an
+unsupported filesystem. The final response fence remains mandatory.
+
+The sparse-poll PSS values are not evidence of semantic sharing. Changing the
+background work and readiness duration also changes garbage-collection and
+page-reclamation phase. A settled-memory cohort is still required. The raw
+[default](../research/performance-evidence/pr67-direct-confirm.json) and
+[sparse-poll](../research/performance-evidence/pr67-poll-1h.json) runs retain
+all observations and workload headers.
+
 ### Why the initial shared process reached fewer worktrees
 
 The [paced shared trial](../research/performance-evidence/ptah-shared-paced.json)

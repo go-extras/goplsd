@@ -58,6 +58,10 @@ python3 scripts/scale_indexed_report.py "$output" --summary "$summary" --figure 
 
 The report verifies the raw PSS samples and query counts before computing
 medians and ranges. Matplotlib is required only for rendering the figure.
+Use `--memory-settle-seconds` to record an explicit delay between the initial
+workload and steady PSS sampling. The selected value is part of the workload
+header, so the comparison reducer rejects samples taken with different settle
+intervals.
 For a saved body edit, use `--contexts 1 --save-body` to apply the frozen edit in
 an owned clone and measure from the completed write to an answer that matches
 the post-edit oracle. The evidence keeps failed attempts and records whether
@@ -121,6 +125,16 @@ enabled only for qualified macOS generation counters and qualified Linux
 mounts with multigrain change timestamps, and otherwise reads and hashes the
 file. The [reconciliation report](indexed-mcp-reconciliation.md#reusing-qualified-content-identities)
 documents the safety boundary, measured result, and raw evidence.
+On qualified Linux and macOS hosts, the scanner also retains a compact directory
+validation manifest for an immutable snapshot. An unchanged observation
+validates path-contiguous subtrees with at most four workers, hashes inputs that
+do not have a safe content identity, and shares the previous fingerprint map
+instead of cloning it. Directory membership, shallow roots, explicit files,
+Go-provider presence, root identity, and the final revision remain part of the
+proof. Unsupported platforms and layouts, any mismatch, or any I/O failure
+fall back to a complete scan. The
+[parallel-validation result](indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory)
+records the production comparison and raw evidence.
 
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths

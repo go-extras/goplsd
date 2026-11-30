@@ -1,0 +1,705 @@
+package watch
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
+	"maps"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/go-extras/goplsd/internal/safefs"
+)
+
+const (
+	minimumParallelReuseEntries = 256
+	maximumParallelReuseWorkers = 4
+	maximumCachedReuseRoots     = 32
+)
+
+type reuseManifest struct {
+	nodes       []reuseManifestNode
+	roots       []int
+	shallow     []reuseShallowRoot
+	hashedBytes int64
+	reusedBytes int64
+}
+
+type reuseManifestNode struct {
+	path        string
+	base        string
+	firstChild  int32
+	nextSibling int32
+	childCount  int32
+	subtreeSize int32
+}
+
+type reuseShallowRoot struct {
+	path     string
+	children []string
+}
+
+// PrepareReuse attaches an in-memory validation plan to a restored immutable
+// snapshot. Invalid or unsupported plans simply preserve the full-scan path.
+func PrepareReuse(options Options, snapshot Snapshot) Snapshot {
+	options, err := Pin(options)
+	if err != nil {
+		return snapshot
+	}
+	paths := slices.Sorted(maps.Keys(snapshot.Entries))
+	snapshot.reuseTree = buildReuseManifest(options, snapshot, paths)
+	return snapshot
+}
+
+// buildReuseManifest retains only tree links and existing path strings. The
+// fingerprints remain canonical in Snapshot.Entries, so an unchanged
+// generation does not duplicate content identities or semantic input hashes.
+func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reuseManifest {
+	if !parallelReuseLayout(options, snapshot) || len(paths) < minimumParallelReuseEntries || len(paths) > math.MaxInt32 {
+		return nil
+	}
+	manifest := &reuseManifest{nodes: make([]reuseManifestNode, len(paths))}
+	indexByPath := make(map[string]int, len(paths))
+	lastChild := make([]int32, len(paths))
+	for index := range lastChild {
+		lastChild[index] = -1
+	}
+	for index, path := range paths {
+		entry := snapshot.Entries[path]
+		base := reuseBase(options, path)
+		if base == "" {
+			return nil
+		}
+		manifest.nodes[index] = reuseManifestNode{path: path, base: base, firstChild: -1, nextSibling: -1}
+		indexByPath[path] = index
+		if !entry.Mode.IsDir() {
+			if !entry.Mode.IsRegular() {
+				return nil
+			}
+			validated := entry.Size
+			if entry.HeaderBytes > 0 {
+				validated = int64(entry.HeaderBytes)
+			}
+			if entry.ReuseIdentity == ([reuseIdentitySize]byte{}) {
+				manifest.hashedBytes += validated
+			} else {
+				manifest.reusedBytes += validated
+			}
+		}
+	}
+	for index, path := range paths {
+		parentIndex, ok := indexByPath[filepath.Dir(path)]
+		if index == 0 || !ok || !snapshot.Entries[paths[parentIndex]].Mode.IsDir() {
+			manifest.roots = append(manifest.roots, index)
+			continue
+		}
+		if manifest.nodes[parentIndex].firstChild < 0 {
+			manifest.nodes[parentIndex].firstChild = int32(index) // #nosec G115 -- len(paths) was bounded by MaxInt32.
+		} else {
+			manifest.nodes[lastChild[parentIndex]].nextSibling = int32(index) // #nosec G115 -- len(paths) was bounded by MaxInt32.
+		}
+		lastChild[parentIndex] = int32(index) // #nosec G115 -- len(paths) was bounded by MaxInt32.
+		manifest.nodes[parentIndex].childCount++
+	}
+	for index := len(manifest.nodes) - 1; index >= 0; index-- {
+		size := int32(1)
+		for child := manifest.nodes[index].firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
+			size += manifest.nodes[child].subtreeSize
+		}
+		manifest.nodes[index].subtreeSize = size
+	}
+	shallowByPath := make(map[string]int, len(options.ShallowRoots))
+	for _, path := range options.ShallowRoots {
+		path = filepath.Clean(path)
+		shallowByPath[path] = len(manifest.shallow)
+		manifest.shallow = append(manifest.shallow, reuseShallowRoot{path: path})
+	}
+	for _, node := range manifest.nodes {
+		if index, ok := shallowByPath[filepath.Dir(node.path)]; ok {
+			manifest.shallow[index].children = append(manifest.shallow[index].children, filepath.Base(node.path))
+		}
+	}
+	for index := range manifest.shallow {
+		slices.Sort(manifest.shallow[index].children)
+	}
+	return manifest
+}
+
+func parallelReuseLayout(options Options, snapshot Snapshot) bool {
+	return parallelReuseSupported() && !snapshot.HasAliases && len(options.ExcludedRoots) == 0 && len(options.Filters) == 0
+}
+
+func reuseBase(options Options, path string) string {
+	for {
+		if _, ok := options.bindings[path]; ok {
+			return path
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return ""
+		}
+		path = parent
+	}
+}
+
+// reuseUnchangedSnapshot proves a previous forest in parallel. It avoids the
+// serial descriptor walk by checking safe change identities and hashing the
+// remaining files concurrently. Deep directories must keep their exact names,
+// shallow roots must gain no relevant files, and Go-provider presence remains
+// part of the same revision.
+func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, false, failure(contextCode(err), err)
+	}
+	manifest := previous.reuseTree
+	if !parallelReuseLayout(options, previous) || manifest == nil || len(manifest.nodes) != len(previous.Entries) || previous.Revision == "" {
+		return Snapshot{}, false, nil
+	}
+	for path, entry := range previous.Entries {
+		if !entry.Mode.IsDir() {
+			if limit := options.goHeaderLimit(path); limit == 0 && entry.HeaderBytes != 0 || limit > 0 && entry.HeaderBytes != limit {
+				return Snapshot{}, false, nil
+			}
+		}
+	}
+
+	workerLimit := min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers)
+	frontier, prefixes := manifestFrontier(manifest, workerLimit*4)
+	reusePath := newContentReuseDomains()
+	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) {
+		return Snapshot{}, false, nil
+	}
+	if !validateReuseShallow(ctx, options, manifest) {
+		return Snapshot{}, false, nil
+	}
+	if !validateReuseExplicit(ctx, options, previous.Entries) {
+		if err := ctx.Err(); err != nil {
+			return Snapshot{}, false, failure(contextCode(err), err)
+		}
+		return Snapshot{}, false, nil
+	}
+	workers := min(workerLimit, len(frontier))
+	partitions := manifestPartitions(manifest, frontier, workers)
+	var changed atomic.Bool
+	var group sync.WaitGroup
+	group.Add(len(partitions))
+	for _, partition := range partitions {
+		go func() {
+			defer group.Done()
+			parents := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
+				reusePath: reusePath, reuseFS: make(map[uint64]bool)}
+			defer parents.close()
+			for _, index := range partition {
+				if changed.Load() {
+					return
+				}
+				if !parents.validate(ctx, previous.Entries, index) {
+					changed.Store(true)
+					return
+				}
+			}
+		}()
+	}
+	group.Wait()
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, false, failure(contextCode(err), err)
+	}
+	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) ||
+		!validateReuseShallow(ctx, options, manifest) || !validateReuseExplicit(ctx, options, previous.Entries) {
+		return Snapshot{}, false, nil
+	}
+	providers, ok := reuseGoProviders(ctx, options)
+	revision := reuseRevision(providers, manifest, previous.Entries)
+	if !ok || revision != previous.Revision {
+		return Snapshot{}, false, nil
+	}
+	for path, pinned := range options.bindings {
+		checked, err := checkPinnedPath(path, pinned)
+		if err != nil || !checked {
+			return Snapshot{}, false, nil
+		}
+	}
+
+	roots := make(map[string]RootIdentity, len(options.Roots)+len(options.IdentityRoots)+len(options.ShallowRoots))
+	for _, path := range slices.Concat(options.Roots, options.IdentityRoots, options.ShallowRoots) {
+		path = filepath.Clean(path)
+		pinned, ok := options.bindings[path]
+		if !ok {
+			return Snapshot{}, false, nil
+		}
+		roots[path] = RootIdentity{Physical: pinned.physical, Info: pinned.info}
+	}
+	return Snapshot{
+		// Fingerprint maps are immutable after publication, so an unchanged
+		// observation can share the exact map and compact validation plan.
+		Entries:     previous.Entries,
+		Revision:    previous.Revision,
+		Bytes:       previous.Bytes,
+		HashedBytes: manifest.hashedBytes,
+		ReusedBytes: manifest.reusedBytes,
+		Roots:       roots,
+		reuseTree:   manifest,
+	}, true, nil
+}
+
+func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, entries map[string]Fingerprint, index int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	node := c.manifest.nodes[index]
+	entry := entries[node.path]
+	name := filepath.Base(node.path)
+	info, err := parent.Lstat(name)
+	if err != nil || info.Mode() != entry.Mode {
+		return false
+	}
+	if entry.Mode.IsDir() {
+		directory, opened, err := safefs.OpenDirectory(parent, name)
+		if err != nil {
+			return false
+		}
+		valid := os.SameFile(info, opened) && c.validateDirectory(ctx, directory, opened, entries, index)
+		if valid {
+			for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
+				if !c.validateNode(ctx, directory, entries, int(child)) {
+					valid = false
+					break
+				}
+			}
+		}
+		if valid {
+			after, err := parent.Lstat(name)
+			valid = err == nil && os.SameFile(opened, after) && c.validateDirectoryFence(ctx, directory, after, entries, index)
+		}
+		return directory.Close() == nil && valid
+	}
+	return c.validateFile(ctx, parent, name, node.path, info, entry)
+}
+
+func (c *reuseParentCache) validateFile(ctx context.Context, parent *os.Root, name, path string, info fs.FileInfo, entry Fingerprint) bool {
+	if info.Size() != entry.Size || !info.ModTime().Equal(entry.Modified) {
+		return false
+	}
+	if entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
+		identity, ok := c.contentReuseIdentity(path, info)
+		if !ok || identity != entry.ReuseIdentity {
+			return false
+		}
+		after, err := parent.Lstat(name)
+		if err != nil || !os.SameFile(info, after) || after.Size() != entry.Size || after.Mode() != entry.Mode ||
+			!after.ModTime().Equal(entry.Modified) {
+			return false
+		}
+		identity, ok = c.contentReuseIdentity(path, after)
+		return ok && identity == entry.ReuseIdentity
+	}
+	var digest [sha256.Size]byte
+	var after fs.FileInfo
+	var headerBytes int
+	var err error
+	headerLimit := c.options.goHeaderLimit(path)
+	if headerLimit == 0 {
+		digest, after, err = safefs.HashObservedFile(ctx, parent, name, info, entry.Size, c.buffer[:])
+	} else {
+		var selectPrefix func([]byte) int
+		if headerLimit < 0 {
+			headerLimit, selectPrefix = goHeaderProbeSize, goHeaderLength
+		}
+		if headerLimit > len(c.buffer) {
+			return false
+		}
+		digest, after, headerBytes, err = safefs.HashObservedPrefix(ctx, parent, name, info, entry.Size,
+			c.buffer[:headerLimit], c.buffer[:], selectPrefix)
+	}
+	return err == nil && digest == entry.Digest && after.Size() == entry.Size && after.Mode() == entry.Mode &&
+		after.ModTime().Equal(entry.Modified) && headerBytes == entry.HeaderBytes
+}
+
+func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, entries map[string]Fingerprint, index int) bool {
+	node := c.manifest.nodes[index]
+	entry := entries[node.path]
+	info, err := root.Stat(".")
+	if err != nil || !entry.Mode.IsDir() || info.Mode() != entry.Mode || !c.validateDirectory(ctx, root, info, entries, index) {
+		return false
+	}
+	for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
+		if !c.validateNode(ctx, root, entries, int(child)) {
+			return false
+		}
+	}
+	after, err := root.Stat(".")
+	return err == nil && os.SameFile(info, after) && c.validateDirectoryFence(ctx, root, after, entries, index)
+}
+
+func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.FileInfo, manifest *reuseManifest, entries map[string]Fingerprint, index int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	node := manifest.nodes[index]
+	entry := entries[node.path]
+	if opened.Mode() != entry.Mode {
+		return false
+	}
+	identity, err := directoryIdentity(directory, opened)
+	if err != nil || identity != entry.DirectoryIdentity {
+		return false
+	}
+	names := make([]string, 0, node.childCount)
+	if err := readDirectory(directory, func(name string) error {
+		if name != ".git" {
+			names = append(names, name)
+		}
+		return nil
+	}); err != nil {
+		return false
+	}
+	if len(names) != int(node.childCount) {
+		return false
+	}
+	slices.Sort(names)
+	child := node.firstChild
+	for _, name := range names {
+		if child < 0 || filepath.Base(manifest.nodes[child].path) != name {
+			return false
+		}
+		child = manifest.nodes[child].nextSibling
+	}
+	return child < 0
+}
+
+func validateReuseShallow(ctx context.Context, options Options, manifest *reuseManifest) bool {
+	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root)}
+	defer cache.close()
+	for _, shallow := range manifest.shallow {
+		if ctx.Err() != nil {
+			return false
+		}
+		root, ok := cache.base(shallow.path)
+		if !ok {
+			return false
+		}
+		if err := readDirectory(root, func(name string) error {
+			_, expected := slices.BinarySearch(shallow.children, name)
+			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || expected {
+				return nil
+			}
+			info, err := root.Lstat(name)
+			if err != nil || !info.IsDir() {
+				return fs.ErrInvalid
+			}
+			return nil
+		}); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func validateReuseExplicit(ctx context.Context, options Options, entries map[string]Fingerprint) bool {
+	cache := reuseParentCache{options: options, opened: make(map[string]*os.Root)}
+	defer cache.close()
+	for _, path := range options.Files {
+		if ctx.Err() != nil {
+			return false
+		}
+		path = filepath.Clean(path)
+		if _, exists := entries[path]; exists {
+			continue
+		}
+		basePath := options.configurationBases[path]
+		root, ok := cache.base(basePath)
+		if !ok {
+			return false
+		}
+		name, err := filepath.Rel(basePath, path)
+		if err != nil {
+			return false
+		}
+		if _, err := root.Lstat(name); err == nil || !os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
+}
+
+func reuseGoProviders(ctx context.Context, options Options) ([]string, bool) {
+	cache := reuseParentCache{options: options, opened: make(map[string]*os.Root)}
+	defer cache.close()
+	providers := make([]string, 0, len(options.GoCandidates))
+	for _, path := range options.GoCandidates {
+		if ctx.Err() != nil {
+			return nil, false
+		}
+		path = filepath.Clean(path)
+		basePath := options.configurationBases[path]
+		root, ok := cache.base(basePath)
+		if !ok {
+			return nil, false
+		}
+		name, err := filepath.Rel(basePath, path)
+		if err != nil {
+			return nil, false
+		}
+		found, err := hasGoSource(ctx, root, name)
+		if err != nil {
+			return nil, false
+		}
+		if found {
+			providers = append(providers, path)
+		}
+	}
+	return providers, true
+}
+
+func reuseRevision(providers []string, manifest *reuseManifest, entries map[string]Fingerprint) string {
+	hash := sha256.New()
+	record := make([]byte, 0, 256)
+	for _, path := range providers {
+		record = strconv.AppendQuote(append(record[:0], "go-provider:"...), path)
+		_, _ = hash.Write(append(record, '\n'))
+	}
+	for _, node := range manifest.nodes {
+		record = appendFingerprint(record[:0], node.path, entries[node.path])
+		_, _ = hash.Write(record)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func manifestChildren(manifest *reuseManifest, index int) []int {
+	children := make([]int, 0, manifest.nodes[index].childCount)
+	for child := manifest.nodes[index].firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
+		children = append(children, int(child))
+	}
+	return children
+}
+
+func manifestFrontier(manifest *reuseManifest, limit int) ([]int, []int) {
+	frontier := slices.Clone(manifest.roots)
+	prefixes := make([]int, 0, limit)
+	total := int32(len(manifest.nodes))                   // #nosec G115 -- manifest construction bounded the node count by MaxInt32.
+	target := max(int32(1), total/int32(max(1, limit/2))) // #nosec G115 -- limit is at most 64.
+	for {
+		largestAt := -1
+		var largest int32
+		for position, index := range frontier {
+			node := manifest.nodes[index]
+			if node.childCount != 0 && node.subtreeSize > largest {
+				largestAt, largest = position, node.subtreeSize
+			}
+		}
+		if largestAt < 0 || largest <= target {
+			break
+		}
+		index := frontier[largestAt]
+		prefixes = append(prefixes, index)
+		frontier = slices.Delete(frontier, largestAt, largestAt+1)
+		frontier = append(frontier, manifestChildren(manifest, index)...)
+	}
+	slices.SortFunc(frontier, func(left, right int) int {
+		if order := strings.Compare(manifest.nodes[left].base, manifest.nodes[right].base); order != 0 {
+			return order
+		}
+		return strings.Compare(manifest.nodes[left].path, manifest.nodes[right].path)
+	})
+	return frontier, prefixes
+}
+
+func manifestPartitions(manifest *reuseManifest, frontier []int, workers int) [][]int {
+	if workers <= 0 || len(frontier) == 0 {
+		return nil
+	}
+	var total int64
+	for _, index := range frontier {
+		total += int64(manifest.nodes[index].subtreeSize)
+	}
+	target := max(int64(1), (total+int64(workers)-1)/int64(workers))
+	partitions := make([][]int, 1, workers)
+	var weight int64
+	for _, index := range frontier {
+		if weight >= target && len(partitions) < workers {
+			partitions = append(partitions, nil)
+			weight = 0
+		}
+		position := len(partitions) - 1
+		partitions[position] = append(partitions[position], index)
+		weight += int64(manifest.nodes[index].subtreeSize)
+	}
+	return partitions
+}
+
+func validateReusePrefixes(ctx context.Context, options Options, manifest *reuseManifest, entries map[string]Fingerprint,
+	prefixes []int, reusePath contentReuseDomains,
+) bool {
+	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
+		reusePath: reusePath, reuseFS: make(map[uint64]bool)}
+	defer cache.close()
+	for _, index := range prefixes {
+		if !cache.validateShallowNode(ctx, entries, index) {
+			return false
+		}
+	}
+	return true
+}
+
+type reuseParentCache struct {
+	options   Options
+	manifest  *reuseManifest
+	opened    map[string]*os.Root
+	reusePath contentReuseDomains
+	reuseFS   map[uint64]bool
+	buffer    [32 << 10]byte
+}
+
+func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fingerprint, index int) bool {
+	node := c.manifest.nodes[index]
+	if node.path == node.base {
+		root, ok := c.base(node.base)
+		return ok && c.validateRootNode(ctx, root, entries, index)
+	}
+	parent, ok := c.parent(index)
+	return ok && c.validateNode(ctx, parent, entries, index)
+}
+
+func (c *reuseParentCache) contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byte, bool) {
+	domain, ok := c.reusePath.lookup(path)
+	if !ok {
+		return [reuseIdentitySize]byte{}, false
+	}
+	supported, known := c.reuseFS[domain]
+	if !known {
+		supported = contentReuseFilesystem(path)
+		c.reuseFS[domain] = supported
+	}
+	if !supported {
+		return [reuseIdentitySize]byte{}, false
+	}
+	return contentReuseIdentity(path, info)
+}
+
+func (c *reuseParentCache) validateDirectory(ctx context.Context, directory *os.Root, info fs.FileInfo,
+	entries map[string]Fingerprint, index int,
+) bool {
+	entry := entries[c.manifest.nodes[index].path]
+	if entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
+		identity, ok := c.contentReuseIdentity(c.manifest.nodes[index].path, info)
+		if !ok || identity != entry.ReuseIdentity {
+			return false
+		}
+	}
+	return validateReuseDirectory(ctx, directory, info, c.manifest, entries, index)
+}
+
+func (c *reuseParentCache) validateDirectoryFence(ctx context.Context, directory *os.Root, info fs.FileInfo,
+	entries map[string]Fingerprint, index int,
+) bool {
+	entry := entries[c.manifest.nodes[index].path]
+	if entry.ReuseIdentity == ([reuseIdentitySize]byte{}) {
+		return validateReuseDirectory(ctx, directory, info, c.manifest, entries, index)
+	}
+	identity, ok := c.contentReuseIdentity(c.manifest.nodes[index].path, info)
+	return ok && identity == entry.ReuseIdentity
+}
+
+func (c *reuseParentCache) validateShallowNode(ctx context.Context, entries map[string]Fingerprint, index int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	node := c.manifest.nodes[index]
+	if node.path == node.base {
+		root, ok := c.base(node.base)
+		if !ok {
+			return false
+		}
+		info, err := root.Stat(".")
+		return err == nil && c.validateDirectory(ctx, root, info, entries, index)
+	}
+	parent, ok := c.parent(index)
+	if !ok {
+		return false
+	}
+	entry := entries[node.path]
+	name := filepath.Base(node.path)
+	info, err := parent.Lstat(name)
+	if err != nil || info.Mode() != entry.Mode || !entry.Mode.IsDir() {
+		return false
+	}
+	directory, opened, err := safefs.OpenDirectory(parent, name)
+	if err != nil {
+		return false
+	}
+	valid := os.SameFile(info, opened) && c.validateDirectory(ctx, directory, opened, entries, index)
+	return directory.Close() == nil && valid
+}
+
+func (c *reuseParentCache) parent(index int) (*os.Root, bool) {
+	node := c.manifest.nodes[index]
+	root, ok := c.base(node.base)
+	if !ok {
+		return nil, false
+	}
+	parentPath := filepath.Dir(node.path)
+	if parentPath == node.base {
+		return root, true
+	}
+	if parent, ok := c.opened[parentPath]; ok {
+		return parent, true
+	}
+	relative, err := filepath.Rel(node.base, parentPath)
+	if err != nil || filepath.IsAbs(relative) || relative == ".." || len(relative) > 2 && relative[:3] == ".."+string(filepath.Separator) {
+		return nil, false
+	}
+	parent, err := root.OpenRoot(relative + string(filepath.Separator) + ".")
+	if err != nil {
+		return nil, false
+	}
+	c.remember(parentPath, parent)
+	return parent, true
+}
+
+func (c *reuseParentCache) base(path string) (*os.Root, bool) {
+	if root, ok := c.opened[path]; ok {
+		return root, true
+	}
+	binding, ok := c.options.bindings[path]
+	if !ok || path != binding.physical {
+		return nil, false
+	}
+	root, err := safefs.OpenRoot(binding.physical)
+	if err != nil {
+		return nil, false
+	}
+	info, err := root.Stat(".")
+	if err != nil || !os.SameFile(binding.info, info) {
+		if closeErr := root.Close(); closeErr != nil {
+			return nil, false
+		}
+		return nil, false
+	}
+	c.remember(path, root)
+	return root, true
+}
+
+func (c *reuseParentCache) remember(path string, root *os.Root) {
+	if len(c.opened) >= maximumCachedReuseRoots {
+		c.close()
+		c.opened = make(map[string]*os.Root)
+	}
+	c.opened[path] = root
+}
+
+func (c *reuseParentCache) close() {
+	for _, root := range c.opened {
+		if err := root.Close(); err != nil {
+			continue
+		}
+	}
+	clear(c.opened)
+}

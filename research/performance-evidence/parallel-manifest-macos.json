@@ -1,0 +1,71 @@
+{
+  "format": "goplsd-parallel-manifest-macos-v1",
+  "platform": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M3 Pro",
+    "filesystem": "APFS"
+  },
+  "fixture": {
+    "sourceRevision": "175a33118e9288b70dcf7dcf26b70fb49613bd35",
+    "tree": "d406c24a86905bc2bb48d5338adf8f3eadc99c6d",
+    "selectedEntries": 772
+  },
+  "method": {
+    "benchmark": "BenchmarkScanExistingTreeReuse and BenchmarkScanExistingTreeCold",
+    "iterationsPerProcess": 5,
+    "processesPerArm": 5,
+    "filesystemCache": "uncontrolled",
+    "baselineHarnessSHA256": "1892353566678c16f2e1287c1c8ab1d00fc4b3469fae4134baf8fc8531404a11",
+    "candidateHarnessSHA256": "82754e4bbb4661ebe3cb654012d67f6ddff388a71bdcb61d7585132788808e23"
+  },
+  "arms": {
+    "serialContentIdentity": {
+      "sourceRevision": "34436d2efda252820e4a09e044ab3e8794a8ff9d",
+      "unchanged": {
+        "nsPerOp": [9755300, 9845142, 9584175, 10349058, 9750792],
+        "bytesPerOp": [1294606, 1292574, 1292526, 1292654, 1292529],
+        "allocationsPerOp": [10793, 10792, 10791, 10793, 10792]
+      },
+      "cold": {
+        "nsPerOp": [22051333, 22371550, 22098067, 22169742, 22067525],
+        "bytesPerOp": [1682022, 1682220, 1682140, 1682086, 1682240],
+        "allocationsPerOp": [16472, 16475, 16474, 16473, 16475]
+      }
+    },
+    "parallelManifest": {
+      "sourceRevision": "175a33118e9288b70dcf7dcf26b70fb49613bd35",
+      "unchanged": {
+        "nsPerOp": [4209292, 4460283, 4216508, 4120308, 4319383],
+        "bytesPerOp": [1013888, 1014484, 1011508, 1011476, 1011675],
+        "allocationsPerOp": [9458, 9459, 9452, 9449, 9453]
+      },
+      "cold": {
+        "nsPerOp": [22889717, 22611425, 22523875, 22631717, 22583808],
+        "bytesPerOp": [1758033, 1757998, 1757976, 1757905, 1758272],
+        "allocationsPerOp": [16544, 16543, 16543, 16542, 16543]
+      }
+    }
+  },
+  "medians": {
+    "serialContentIdentity": {
+      "unchangedNs": 9755300,
+      "unchangedBytes": 1292574,
+      "unchangedAllocations": 10792,
+      "coldNs": 22098067
+    },
+    "parallelManifest": {
+      "unchangedNs": 4216508,
+      "unchangedBytes": 1011675,
+      "unchangedAllocations": 9453,
+      "coldNs": 22611425
+    },
+    "changePercent": {
+      "unchangedNs": -56.8,
+      "unchangedBytes": -21.7,
+      "unchangedAllocations": -12.4,
+      "coldNs": 2.3
+    }
+  },
+  "scope": "Scanner microbenchmark only; not a full macOS product-scale measurement."
+}

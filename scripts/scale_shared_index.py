@@ -377,8 +377,11 @@ def qualification(args):
 
 
 def steady(args, tree):
-    if not qualification(args):
-        time.sleep(3)
+    settle = args.memory_settle_seconds
+    if settle is None:
+        settle = 0 if qualification(args) else 3
+    if settle:
+        time.sleep(settle)
     samples = []
     for number in range(1 if qualification(args) else 5):
         if number:

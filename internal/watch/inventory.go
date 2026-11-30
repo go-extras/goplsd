@@ -206,6 +206,7 @@ type Snapshot struct {
 	ReusedBytes int64
 	Roots       map[string]RootIdentity
 	HasAliases  bool
+	reuseTree   *reuseManifest
 }
 
 // RootIdentity is an in-memory observation used by proposal validation. It is
@@ -388,7 +389,7 @@ func Diff(before, after Snapshot) []Event {
 		old, exists := before.Entries[path]
 		if !exists {
 			events = append(events, Event{URI: PathURI(path), Type: Created})
-		} else if old != now {
+		} else if !equalObservedFingerprint(old, now) {
 			events = append(events, Event{URI: PathURI(path), Type: Changed})
 		}
 	}
@@ -399,6 +400,15 @@ func Diff(before, after Snapshot) []Event {
 	}
 	slices.SortFunc(events, func(a, b Event) int { return strings.Compare(a.URI, b.URI) })
 	return events
+}
+
+func equalObservedFingerprint(left, right Fingerprint) bool {
+	// ReuseIdentity is a private validation accelerator, not observable file
+	// state. In particular, a child change advances its parent directory's
+	// change identity without changing that directory's semantic fingerprint.
+	left.ReuseIdentity = [reuseIdentitySize]byte{}
+	right.ReuseIdentity = [reuseIdentitySize]byte{}
+	return left == right
 }
 
 func failure(code contract.Code, cause error) error {
