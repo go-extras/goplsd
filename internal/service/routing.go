@@ -74,18 +74,27 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 		return nil, err
 	}
 	defer release()
-	if err := s.retireSuperseded(ctx, *resolved); err != nil {
-		return nil, err
+	spec, specErr := contextSpec(*resolved)
+	if specErr == nil && selection.Indexed {
+		spec, specErr = indexedSpec(*resolved, spec)
 	}
-	spec, err := contextSpec(*resolved)
-	if err != nil {
-		return nil, err
-	}
-	if selection.Indexed {
-		spec, err = indexedSpec(*resolved, spec)
-		if err != nil {
-			return nil, err
+	var beforeClose func([]string)
+	if specErr == nil && spec.Indexed {
+		var releaseArtifacts func()
+		beforeClose = func(ids []string) {
+			releaseArtifacts = s.index.pinReplacement(spec.ShardKey, ids)
 		}
+		defer func() {
+			if releaseArtifacts != nil {
+				releaseArtifacts()
+			}
+		}()
+	}
+	if err := s.retireSuperseded(ctx, *resolved, beforeClose); err != nil {
+		return nil, err
+	}
+	if specErr != nil {
+		return nil, specErr
 	}
 	lease, err := s.manager.Acquire(ctx, spec, clientID, 0)
 	if err != nil {
@@ -98,7 +107,7 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 	return binding, nil
 }
 
-func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Context) error {
+func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Context, beforeClose func([]string)) error {
 	if err := s.checkResolution(ctx, resolved); err != nil {
 		return err
 	}
@@ -111,6 +120,9 @@ func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Conte
 		}
 	}
 	s.mu.Unlock()
+	if beforeClose != nil {
+		beforeClose(ids)
+	}
 	for _, id := range ids {
 		if err := s.closeContext(ctx, id); err != nil {
 			return err
@@ -191,6 +203,10 @@ func contextSpec(resolved workspace.Context) (manager.Spec, error) {
 }
 
 func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*workspace.Context, error) {
+	resolve := s.resolver.Resolve
+	if selection.Indexed {
+		resolve = s.resolver.ResolveIndexed
+	}
 	if selection.ContextID != "" {
 		if selection.Root != "" || selection.Profile != "" || len(selection.Roots) > 0 {
 			return nil, failure(contract.CodeInvalidConfiguration, nil)
@@ -205,7 +221,7 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 		if err != nil {
 			return nil, failure(contract.CodeUnknownContext, err)
 		}
-		resolved, err := s.resolver.Resolve(ctx, p, record.Context.Root, record.Context.Profile.Name, s.identity())
+		resolved, err := resolve(ctx, p, record.Context.Root, record.Context.Profile.Name, s.identity())
 		if err != nil {
 			return nil, err
 		}
@@ -268,7 +284,7 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 	}
 	var candidates []candidate
 	for _, p := range projects {
-		checkouts, err := s.resolver.Discover(ctx, p)
+		checkouts, err := s.resolver.DiscoverContaining(ctx, p, canonical)
 		if err != nil {
 			if workspace.Contains(p.ResolvedRoot, canonical) {
 				return nil, err
@@ -276,9 +292,7 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 			continue
 		}
 		for _, checkout := range checkouts {
-			if checkout.Available && !checkout.Bare && workspace.Contains(checkout.Root, canonical) {
-				candidates = append(candidates, candidate{p, checkout.Root})
-			}
+			candidates = append(candidates, candidate{p, checkout.Root})
 		}
 	}
 	if len(candidates) == 0 {
@@ -294,7 +308,7 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 	if len(candidates) > 1 && candidates[0].root == candidates[1].root && candidates[0].project.ID != candidates[1].project.ID {
 		return nil, failure(contract.CodeAmbiguousContext, nil)
 	}
-	resolved, err := s.resolver.Resolve(ctx, candidates[0].project, canonical, selection.Profile, s.identity())
+	resolved, err := resolve(ctx, candidates[0].project, canonical, selection.Profile, s.identity())
 	if err != nil {
 		if !explicit {
 			if typed, ok := errors.AsType[*contract.Error](err); ok && typed.Data().Code == contract.CodeUnavailableRoot && !goMarker(canonical) {
@@ -436,17 +450,7 @@ func (s *Service) checkResolution(ctx context.Context, previous workspace.Contex
 	if err != nil {
 		return failure(contract.CodeUnknownContext, err)
 	}
-	if p.Revision != previous.ProjectRevision {
-		return failure(contract.CodeStaleGeneration, nil)
-	}
-	resolved, err := s.resolver.Resolve(ctx, p, previous.Root, previous.Profile.Name, s.identity())
-	if err != nil {
-		return err
-	}
-	if resolved.ID != previous.ID {
-		return failure(contract.CodeStaleGeneration, nil)
-	}
-	return nil
+	return s.resolver.Revalidate(ctx, p, previous, s.identity())
 }
 
 func (b *checkedBinding) InitializeResult(ctx context.Context) (*mcp.InitializeResult, manager.Metadata, error) {

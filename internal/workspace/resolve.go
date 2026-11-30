@@ -41,6 +41,15 @@ type workFile struct {
 // Resolve selects a checkout and Go build without creating contexts, downloading
 // modules/toolchains, changing process globals, or rewriting Go configuration.
 func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profileName, backendIdentity string) (Context, error) {
+	return r.resolve(ctx, p, root, profileName, backendIdentity, false)
+}
+
+// ResolveIndexed can retain evidence for repeated checks of a bound build.
+func (r *Resolver) ResolveIndexed(ctx context.Context, p project.Project, root, profileName, backendIdentity string) (Context, error) {
+	return r.resolve(ctx, p, root, profileName, backendIdentity, true)
+}
+
+func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profileName, backendIdentity string, retainEvidence bool) (Context, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	config, err := project.ValidateStored(p.Config)
@@ -62,17 +71,11 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 	if err != nil || !info.IsDir() {
 		return Context{}, failure(contract.CodeUnavailableRoot, err)
 	}
-	checkouts, err := r.Discover(ctx, p)
+	checkouts, err := r.discover(ctx, p, checkoutScope{target: root, includeNested: true})
 	if err != nil {
 		return Context{}, err
 	}
-	var selected *Checkout
-	for i := range checkouts {
-		candidate := &checkouts[i]
-		if !candidate.Bare && Contains(candidate.Root, root) && (selected == nil || len(candidate.Root) > len(selected.Root)) {
-			selected = candidate
-		}
-	}
+	selected := deepestCheckout(checkouts, root)
 	if selected == nil || !selected.Available {
 		return Context{}, failure(contract.CodeUnavailableRoot, nil)
 	}
@@ -83,10 +86,11 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 	if !ok {
 		return Context{}, failure(contract.CodeInvalidConfiguration, nil)
 	}
-	profile, effective, err := r.resolveProfile(ctx, root, profileName, backendIdentity, configured)
+	build, err := r.resolveProfile(ctx, root, profileName, backendIdentity, configured, retainEvidence)
 	if err != nil {
 		return Context{}, err
 	}
+	profile, effective, sdk := build.profile, build.effective, build.sdk
 	resolved := Context{ProjectID: p.ID, ProjectRevision: p.Revision, Checkout: *selected, Root: root, Profile: profile, EditRoots: []string{selected.Root}}
 	mode := configured.GOWORK
 	if mode == "" {
@@ -201,7 +205,8 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 	if err != nil {
 		return Context{}, err
 	}
-	if moduleMode == "" {
+	automaticVendor := moduleMode == ""
+	if automaticVendor {
 		moduleMode, err = automaticModuleMode(ctx, vendorRoot, vendorGo, resolved.WorkspaceFile != "")
 		if err != nil {
 			return Context{}, err
@@ -337,6 +342,14 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 	resolved.Revision = hashStrings(append(revisions, strings.Join(resolved.ExcludedRoots, "\x00"), strings.Join(resolved.EditRoots, "\x00"), string(settings))...)
 	resolved.Profile.Fingerprint = hashStrings(profile.Fingerprint, string(settings), strings.Join(resolved.Profile.BuildFlags, "\x00"))
 	resolved.ID = "c-" + hashStrings(p.ID, selected.ID, root, profileName, resolved.WorkspaceMode, resolved.Profile.Fingerprint, resolved.Revision)[:40]
+	simpleFlags := effective["GOFLAGS"] == "" || effective["GOFLAGS"] == "-mod=readonly"
+	if sdk != nil && simpleFlags && resolved.WorkspaceMode == "off" && resolved.WorkspaceFile == "" && moduleMode == "readonly" &&
+		!hasLocalReplacements && len(resolved.Modules) == 1 && effective["GOMOD"] == filepath.Join(root, "go.mod") &&
+		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && len(resolved.Profile.Settings) == 0 {
+		resolved.evidence = &resolutionEvidence{owner: r, sdk: *sdk, backend: backendIdentity,
+			projectRoot: p.ResolvedRoot, config: configDigest(config), moduleDigest: declarations[effective["GOMOD"]],
+			automaticVendor: automaticVendor, vendorGo: vendorGo}
+	}
 	resolved.ConfigurationFiles = uniquePaths(append(resolved.ConfigurationFiles, auxiliaryPaths...))
 	return resolved, nil
 }

@@ -80,6 +80,13 @@ type Context struct {
 	ConfigurationFiles []string        `json:"configurationFiles"`
 	Revision           string          `json:"revision"`
 	Profile            ResolvedProfile `json:"profile"`
+	evidence           *resolutionEvidence
+}
+
+// HasDirectGoSDK reports whether indexed resolution verified the actual Go
+// executable and its SDK defaults. Wrappers use ordinary resolution.
+func (c Context) HasDirectGoSDK() bool {
+	return c.evidence != nil && c.evidence.sdk.version == c.Profile.GoVersion
 }
 
 // Inspection returns a detached status view with arbitrary build inputs
@@ -102,6 +109,7 @@ func (p ResolvedProfile) Inspection() ResolvedProfile {
 
 // Inspection returns a context suitable for management and doctor output.
 func (c Context) Inspection() Context {
+	c.evidence = nil
 	c.Profile = c.Profile.Inspection()
 	c.Modules = slices.Clone(c.Modules)
 	c.SourceRoots = slices.Clone(c.SourceRoots)

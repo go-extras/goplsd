@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 	"github.com/go-extras/goplsd/internal/project"
 )
 
-func testResolver(t *testing.T) *Resolver {
+func testResolver(t testing.TB) *Resolver {
 	t.Helper()
 	c := qt.New(t)
 	goName := os.Getenv("GO")
@@ -37,7 +38,7 @@ func testResolver(t *testing.T) *Resolver {
 	return NewResolver(sdk, environmentList(environment))
 }
 
-func canonical(t *testing.T, path string) string {
+func canonical(t testing.TB, path string) string {
 	t.Helper()
 	c := qt.New(t)
 	resolved, err := project.CanonicalPath(path)
@@ -45,7 +46,7 @@ func canonical(t *testing.T, path string) string {
 	return resolved
 }
 
-func registration(t *testing.T, root string) project.Project {
+func registration(t testing.TB, root string) project.Project {
 	t.Helper()
 	c := qt.New(t)
 	config, err := project.Validate(project.Config{Root: root})
@@ -53,7 +54,7 @@ func registration(t *testing.T, root string) project.Project {
 	return project.Project{Config: config, ID: "p-fixture", ResolvedRoot: canonical(t, root), Revision: 1, Available: true}
 }
 
-func gitCommand(t *testing.T, directory string, arguments ...string) string {
+func gitCommand(t testing.TB, directory string, arguments ...string) string {
 	t.Helper()
 	c := qt.New(t)
 	git, err := exec.LookPath("git")
@@ -69,7 +70,7 @@ func gitCommand(t *testing.T, directory string, arguments ...string) string {
 	return string(data)
 }
 
-func writeFixture(t *testing.T, path, content string) {
+func writeFixture(t testing.TB, path, content string) {
 	t.Helper()
 	c := qt.New(t)
 	c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
@@ -77,7 +78,7 @@ func writeFixture(t *testing.T, path, content string) {
 	c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
 }
 
-func repository(t *testing.T) string {
+func repository(t testing.TB) string {
 	t.Helper()
 	root := canonical(t, t.TempDir())
 	gitCommand(t, root, "init", "-b", "main")
@@ -86,6 +87,33 @@ func repository(t *testing.T) string {
 	gitCommand(t, root, "add", ".")
 	gitCommand(t, root, "-c", "commit.gpgsign=false", "commit", "-m", "fixture")
 	return root
+}
+
+func BenchmarkResolveWithSiblingWorktrees(b *testing.B) {
+	for _, count := range []int{1, 5, 10} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			root := repository(b)
+			siblings := canonical(b, b.TempDir())
+			for i := 1; i < count; i++ {
+				gitCommand(b, root, "worktree", "add", "--detach", filepath.Join(siblings, strconv.Itoa(i)), "HEAD")
+			}
+			p, r := registration(b, root), testResolver(b)
+			run := r.Run
+			var gitCalls int
+			r.Run = func(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
+				if arguments[0] == "rev-parse" || arguments[0] == "worktree" {
+					gitCalls++
+				}
+				return run(ctx, executable, directory, environment, arguments)
+			}
+			for b.Loop() {
+				if _, err := r.Resolve(b.Context(), p, root, "", "backend"); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(gitCalls)/float64(b.N), "git-cmds/op")
+		})
+	}
 }
 
 func code(t *testing.T, err error) contract.Code {

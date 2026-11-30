@@ -5,12 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -36,6 +36,7 @@ type scanner struct {
 	result    Snapshot
 	scopes    []scanScope
 	traversed map[string]bool
+	buffer    [32 << 10]byte
 }
 
 // Scan reads through checked directory handles and their relative descendants.
@@ -61,15 +62,14 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, failure(contextCode(err), err)
 		}
-		physical, err := filepath.EvalSymlinks(path)
-		if err != nil || physical != binding.physical {
-			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
+		if _, err := checkPinnedPath(path, binding); err != nil {
+			return Snapshot{}, err
 		}
-		root, err := safefs.OpenRoot(physical)
+		root, err := safefs.OpenRoot(binding.physical)
 		if err != nil {
 			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
 		}
-		roots[path] = scanRoot{root: root, physical: physical, logical: path}
+		roots[path] = scanRoot{root: root, physical: binding.physical, logical: path}
 		info, err := root.Stat(".")
 		if err != nil || !os.SameFile(binding.info, info) {
 			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
@@ -98,7 +98,7 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	}
 	for index, scope := range s.scopes {
 		forced := index >= len(options.Roots)
-		if err := s.walkPath(scope.base.root, scope.name, scope.logical, scope.physical, nil, forced, 0, forced); err != nil {
+		if err := s.walkPath(scope.base.root, scope.name, scope.logical, scope.physical, nil, forced, 0, forced, 0); err != nil {
 			return Snapshot{}, err
 		}
 	}
@@ -114,21 +114,28 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 			if entry.IsDir() || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
 				return nil
 			}
-			return s.walk(base.root, name, filepath.Join(path, name), filepath.Join(base.physical, name), nil, true, 0)
+			logical := filepath.Join(path, name)
+			return s.walkPath(base.root, name, logical, filepath.Join(base.physical, name), nil, true, 0, false, options.goHeaderLimit(logical))
 		}); err != nil {
 			return Snapshot{}, err
 		}
 	}
+	providers, err := s.goProviders(roots)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	// A renamed root still has a safe descriptor, but no longer denotes the
 	// configured pathname. Refuse to publish its contents as a current snapshot.
 	for path, binding := range options.bindings {
-		physical, err := filepath.EvalSymlinks(path)
-		if err != nil || physical != binding.physical {
-			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
+		checked, err := checkPinnedPath(path, binding)
+		if err != nil {
+			return Snapshot{}, err
 		}
-		info, err := rootInfo(physical)
-		if err != nil || !os.SameFile(binding.info, info) {
-			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
+		if !checked {
+			info, err := rootInfo(binding.physical)
+			if err != nil || !os.SameFile(binding.info, info) {
+				return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
+			}
 		}
 	}
 	paths := make([]string, 0, len(s.result.Entries))
@@ -137,14 +144,58 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	}
 	slices.Sort(paths)
 	hash := sha256.New()
+	record := s.buffer[:0]
+	for _, path := range providers {
+		record = strconv.AppendQuote(append(record[:0], "go-provider:"...), path)
+		_, _ = hash.Write(append(record, '\n'))
+	}
 	for _, path := range paths {
-		entry := s.result.Entries[path]
-		if _, err := fmt.Fprintf(hash, "%d:%s:%x:%d:%d:%d:%s\n", len(path), path, entry.Digest, entry.Size, entry.Mode, entry.Modified.UnixNano(), entry.DirectoryIdentity); err != nil {
+		record = appendFingerprint(record[:0], path, s.result.Entries[path])
+		if _, err := hash.Write(record); err != nil {
 			return Snapshot{}, failure(contract.CodeBackendFailure, err)
 		}
 	}
 	s.result.Revision = hex.EncodeToString(hash.Sum(nil))
 	return s.result, nil
+}
+
+// checkPinnedPath verifies the spelling of the root and reports whether the
+// same operation also verified its identity.
+func checkPinnedPath(path string, binding rootBinding) (bool, error) {
+	if path == binding.physical {
+		if same, checked := sameDirectRoot(path, binding.info); checked {
+			if !same {
+				return false, failure(contract.CodeUnavailableRoot, nil)
+			}
+			return true, nil
+		}
+	}
+	physical, err := filepath.EvalSymlinks(path)
+	if err != nil || physical != binding.physical {
+		return false, failure(contract.CodeUnavailableRoot, err)
+	}
+	return false, nil
+}
+
+// Keep the revision preimage byte-for-byte compatible with the existing
+// length-prefixed path, lowercase digest, and decimal metadata encoding.
+func appendFingerprint(record []byte, path string, entry Fingerprint) []byte {
+	record = strconv.AppendInt(record, int64(len(path)), 10)
+	record = append(record, ':')
+	record = append(record, path...)
+	record = append(record, ':')
+	size, modified := entry.Size, entry.Modified.UnixNano()
+	if entry.HeaderBytes > 0 {
+		record = append(record, 'h')
+		size, modified = int64(entry.HeaderBytes), 0
+	}
+	record = hex.AppendEncode(record, entry.Digest[:])
+	record = strconv.AppendInt(append(record, ':'), size, 10)
+	record = strconv.AppendUint(append(record, ':'), uint64(entry.Mode), 10)
+	record = strconv.AppendInt(append(record, ':'), modified, 10)
+	record = append(record, ':')
+	record = append(record, entry.DirectoryIdentity...)
+	return append(record, '\n')
 }
 
 func (s *scanner) add(path string, fingerprint Fingerprint) error {
@@ -156,10 +207,10 @@ func (s *scanner) add(path string, fingerprint Fingerprint) error {
 }
 
 func (s *scanner) walk(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int) error {
-	return s.walkPath(parent, name, logical, physical, ancestors, forced, links, false)
+	return s.walkPath(parent, name, logical, physical, ancestors, forced, links, false, 0)
 }
 
-func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int, missingRoot bool) (resultErr error) {
+func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int, missingRoot bool, headerLimit int) (resultErr error) {
 	if err := s.ctx.Err(); err != nil {
 		return failure(contextCode(err), err)
 	}
@@ -243,7 +294,19 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if len(s.result.Entries) >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
-	digest, after, err := safefs.HashFile(s.ctx, parent, name, s.options.MaxBytes-s.result.Bytes)
+	budget := s.options.MaxBytes - s.result.Bytes
+	var digest [sha256.Size]byte
+	var after fs.FileInfo
+	var headerBytes int
+	if headerLimit == 0 {
+		digest, after, err = safefs.HashObservedFile(s.ctx, parent, name, info, budget, s.buffer[:])
+	} else {
+		var selectPrefix func([]byte) int
+		if headerLimit < 0 {
+			headerLimit, selectPrefix = goHeaderProbeSize, goHeaderLength
+		}
+		digest, after, headerBytes, err = safefs.HashObservedPrefix(s.ctx, parent, name, info, budget, s.buffer[:headerLimit], s.buffer[:], selectPrefix)
+	}
 	if err != nil {
 		code := contract.CodeUnavailableRoot
 		switch {
@@ -258,16 +321,15 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 		return failure(code, err)
 	}
-	if !os.SameFile(info, after) {
-		return failure(contract.CodeNotReady, nil)
-	}
-	if err := unchangedEntry(parent, name, after); err != nil {
-		return err
-	}
-	if err := s.add(logical, Fingerprint{Digest: digest, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime()}); err != nil {
+	if err := s.add(logical, Fingerprint{Digest: digest, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}); err != nil {
 		return err
 	}
 	s.result.Bytes += after.Size()
+	hashed := after.Size()
+	if headerBytes > 0 {
+		hashed = int64(headerBytes)
+	}
+	s.result.HashedBytes += hashed
 	return nil
 }
 

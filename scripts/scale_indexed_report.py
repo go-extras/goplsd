@@ -33,8 +33,9 @@ def distribution(values, *, latency=False):
 def validated(row, raw):
     count = row["contexts"]
     rounds = raw["samples"]["warmRoundsPerContext"]
+    clients = count * raw["samples"].get("clientsPerWorktree", 1)
     mixed = row["scenario"] == "mixed-editor"
-    if (len(row["initial"]) != count or len(row["warm"]) != count
+    if (len(row["initial"]) != clients or len(row["warm"]) != clients
             or (mixed and len(row["editor"]["warmOverlayMs"]) != rounds)):
         raise ValueError("complete observation has an incomplete workload")
     for initial, warm in zip(row["initial"], row["warm"], strict=True):
@@ -45,10 +46,22 @@ def validated(row, raw):
     median = statistics.median(memory) if memory and None not in memory else None
     if median != row["steadyPSSBytes"] or (median is not None and row["peakPSSBytes"] < max(memory)):
         raise ValueError("recorded memory values disagree with raw PSS samples")
-    roots = {benchmark.INDEXED: 1 + count + int(mixed), benchmark.SHARED: 1,
+    if raw["samples"].get("pssByRole") and any(
+            not sample.get("pssByRoleBytes") or sum(sample["pssByRoleBytes"].values()) != sample["pssBytes"]
+            for sample in row["steady"] if sample["pssBytes"] is not None):
+        raise ValueError("memory attribution does not add up to the measured tree")
+    roots = {benchmark.INDEXED: 1 + clients + int(mixed), benchmark.SHARED: 1,
              "independent-gopls": count + int(mixed)}[row["arm"]]
     if any(sample["rootProcessCount"] is not None and sample["rootProcessCount"] != roots for sample in row["steady"]):
         raise ValueError("steady PSS sampling missed a product root")
+    if raw.get("saveVariant") and ("firstCorrectMs" not in row.get("save", {}) or not row["save"].get("answerSHA256")):
+        raise ValueError("complete observation has no verified post-save answer")
+    if raw.get("saveVariant") == "module-comment-reconnect":
+        saved = row["save"]
+        if saved["answerSHA256"] != row["initial"][0]["pairs"][0]["answerSHA256"]:
+            raise ValueError("reconnect changed the answer for the comment-only edit")
+        if row["arm"] == benchmark.INDEXED and not isinstance(saved.get("sameIndexEpoch"), bool):
+            raise ValueError("indexed reconnect lacks epoch evidence")
     return row
 
 
@@ -63,7 +76,7 @@ def summarize(raw):
             raise ValueError("more than one complete observation for a repeat")
         queries = [query["ms"] for row in passed for client in row["warm"] for query in client]
         editor = [sample for row in passed for sample in row.get("editor", {}).get("warmOverlayMs", [])]
-        rows.append({"scenario": scenario, "contexts": count, "arm": arm, "completeTrials": len(passed),
+        summary = {"scenario": scenario, "contexts": count, "arm": arm, "completeTrials": len(passed),
                      "attempts": len(trials), "failures": [row["failure"] for row in trials if "failure" in row],
                      "oomKills": sum(row.get("oomKills") or 0 for row in trials),
                      "steadyPSSMiB": distribution(row["steadyPSSBytes"] / MIB for row in passed if row["steadyPSSBytes"] is not None),
@@ -72,8 +85,23 @@ def summarize(raw):
                      "editorDefinitionMs": distribution(editor, latency=True),
                      "attachSeconds": distribution(item["elapsedMs"] / 1000 for row in passed for item in row["initial"]),
                      "attachCPUSeconds": distribution(row["attachCPUSeconds"] for row in passed),
+                     "warmWallSeconds": distribution(row["warmWallMs"] / 1000 for row in passed),
                      "warmCPUSeconds": distribution(row["warmCPUSeconds"] for row in passed),
-                     "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])})
+                     "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])}
+        if raw.get("saveVariant"):
+            summary["saveToCorrectMs"] = distribution(row["save"]["firstCorrectMs"] for row in passed)
+            summary["saveFailedAttempts"] = sum(len(row.get("save", {}).get("failedAttempts", [])) for row in trials)
+            if arm == benchmark.INDEXED:
+                summary["savesRetainingIndexEpoch"] = sum(row["save"]["sameIndexEpoch"] for row in passed)
+            if raw["saveVariant"] == "module-comment-reconnect":
+                summary["reconnectCPUSeconds"] = distribution(row["save"]["reconnectCPUSeconds"] for row in passed)
+        if raw["samples"].get("pssByRole"):
+            attributed = [sample["pssByRoleBytes"] for row in passed for sample in row["steady"]
+                          if sample["pssBytes"] is not None]
+            roles = {role for sample in attributed for role in sample}
+            summary["steadyPSSByRoleMiB"] = {role: distribution(sample.get(role, 0) / MIB for sample in attributed)
+                                             for role in sorted(roles)}
+        rows.append(summary)
     return rows
 
 
@@ -128,7 +156,7 @@ def trace_attribution(raw, path):
                                     for stage in sorted({span["stage"] for span in spans if span["stage"].startswith("resolve.command")})}}
 
 
-def plot(rows, destination):
+def plot(rows, destination, *, styles=STYLE, title="Semantic query latency and process-tree resources"):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -142,7 +170,7 @@ def plot(rows, destination):
         data = [row for row in rows if row["scenario"] == scenario]
         for j, (metric, label, axis_scale) in enumerate(columns):
             ax = axes[i][j]
-            for arm, (name, color, marker) in STYLE.items():
+            for arm, (name, color, marker) in styles.items():
                 points = [row for row in data if row["arm"] == arm and row[metric]["median"] is not None]
                 if points:
                     ax.plot([row["contexts"] for row in points], [row[metric]["median"] for row in points],
@@ -156,7 +184,7 @@ def plot(rows, destination):
     handles, labels = axes[0][0].get_legend_handles_labels()
     if handles:
         fig.legend(handles, labels, loc="outside lower center", ncol=len(handles), frameon=False)
-    fig.suptitle("Semantic query latency and process-tree resources", fontweight="bold")
+    fig.suptitle(title, fontweight="bold")
     fig.tight_layout(rect=(0, .07, 1, .95))
     save_chart(fig, destination, "Indexed MCP comparison on the frozen worktree corpus")
     plt.close(fig)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,6 +43,7 @@ type packageInput struct {
 type source struct {
 	name string
 	data []byte
+	path string // Nonempty when the data still needs to be read for analysis.
 }
 
 type packageVersion struct {
@@ -53,17 +55,34 @@ type packageVersion struct {
 
 // Work records the verified inputs and analysis performed for one publication.
 type Work struct {
-	MetadataJobs     int              `json:"metadataJobs"`
-	LogicalBytesRead int64            `json:"logicalBytesRead"`
-	BytesHashed      int64            `json:"bytesHashed"`
-	Parses           int              `json:"parseActions"`
-	TypeChecks       int              `json:"typeCheckActions"`
-	Hits             int              `json:"cacheHits"`
-	Misses           int              `json:"cacheMisses"`
-	FactBytes        int64            `json:"encodedFactBytes"`
-	SerialBytes      int64            `json:"serializedBytes"`
-	StageNanos       map[string]int64 `json:"stageNanos"`
-	MissReasons      map[string]int   `json:"missReasons"`
+	MetadataJobs        int              `json:"metadataJobs"`
+	MetadataMatches     int              `json:"metadataMatches"`
+	LogicalBytesRead    int64            `json:"logicalBytesRead"`
+	ObservedKeyBytes    int64            `json:"observedKeyBytes"`
+	ExternalBytes       int64            `json:"externalBytes"`
+	ExternalHashedBytes int64            `json:"externalHashedBytes"`
+	BytesHashed         int64            `json:"bytesHashed"`
+	Parses              int              `json:"parseActions"`
+	TypeChecks          int              `json:"typeCheckActions"`
+	Hits                int              `json:"cacheHits"`
+	Misses              int              `json:"cacheMisses"`
+	FactBytes           int64            `json:"encodedFactBytes"`
+	SerialBytes         int64            `json:"serializedBytes"`
+	StageNanos          map[string]int64 `json:"stageNanos"`
+	MissReasons         map[string]int   `json:"missReasons"`
+}
+
+// graphDigest identifies the ordered metadata from the qualified Go command.
+// It includes checkout-specific paths and every field consumed by the builder.
+func graphDigest(order []packageInput) ([sha256.Size]byte, error) {
+	hash := sha256.New()
+	encoder := json.NewEncoder(hash)
+	for _, input := range order {
+		if err := encoder.Encode(input); err != nil {
+			return [sha256.Size]byte{}, err
+		}
+	}
+	return [sha256.Size]byte(hash.Sum(nil)), nil
 }
 
 func (m *Work) elapsed(stage string, start time.Time) {
@@ -85,6 +104,25 @@ func logical(root, path string) string {
 		return filepath.ToSlash(name)
 	}
 	return "external:" + filepath.ToSlash(path)
+}
+
+// The Go tool's module index assumes downloaded module inputs are immutable
+// and can return an old package graph after our inventory detects an edit.
+// Builds tied to a disk observation load metadata from that disk instead.
+func freshMetadataEnvironment(environment []string) []string {
+	if environment == nil {
+		environment = os.Environ()
+	}
+	debug := ""
+	for _, entry := range environment {
+		if value, ok := strings.CutPrefix(entry, "GODEBUG="); ok {
+			debug = value
+		}
+	}
+	if debug != "" {
+		debug += ","
+	}
+	return append(slices.Clone(environment), "GODEBUG="+debug+"goindex=0")
 }
 
 type limitedOutput struct {
@@ -149,23 +187,103 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 }
 
 type moduleKey struct {
-	Path, Version, Dir, ConfigHash, GoVersion string
-	Replace                                   *moduleKey
+	Path, Version, Dir, GoMod, GoVersion string
+	Main                                 bool
+	Replace                              *moduleKey
 }
 
 type keyBuilder struct {
-	ctx       context.Context
-	maxBytes  int64
-	root      string
-	stats     *Work
-	configs   map[string]string
-	external  map[string]watch.Fingerprint
-	toolchain string
-	namespace string
-	tags      []string
+	ctx        context.Context
+	maxBytes   int64
+	inputBytes int64
+	root       string
+	stats      *Work
+	checked    map[string]struct{}
+	workspace  map[string]watch.Fingerprint
+	external   map[string]watch.Fingerprint
+	toolchain  string
+	namespace  string
+	tags       []string
+}
+
+// workspaceMetadataDigest compares the observed checkout with the prior
+// checkout. Whole-line ASCII comments and blank lines after the last go.mod
+// directive have no metadata effect. File keys still use their actual bytes.
+func (b *keyBuilder) workspaceMetadataDigest() ([sha256.Size]byte, error) {
+	mod := filepath.Join(b.root, "go.mod")
+	data, err := b.read(mod)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	b.checked[mod] = struct{}{}
+	hash := sha256.New()
+	encoder := json.NewEncoder(hash)
+	for _, path := range slices.Sorted(maps.Keys(b.workspace)) {
+		entry := b.workspace[path]
+		if path == mod {
+			trimmed := trimModuleTrailer(data)
+			entry.Digest = sha256.Sum256(trimmed)
+			entry.Size = int64(len(trimmed))
+			entry.Modified = time.Time{}
+		}
+		if err := encoder.Encode(struct {
+			Path []byte
+			File watch.Fingerprint
+		}{[]byte(path), entry}); err != nil {
+			return [sha256.Size]byte{}, err
+		}
+	}
+	return [sha256.Size]byte(hash.Sum(nil)), nil
+}
+
+func trimModuleTrailer(data []byte) []byte {
+	for len(data) != 0 && data[len(data)-1] == '\n' {
+		end := len(data) - 1
+		begin := bytes.LastIndexByte(data[:end], '\n') + 1
+		line := bytes.Trim(data[begin:end], " \t\r")
+		if len(line) != 0 && (!bytes.HasPrefix(line, []byte("//")) || slices.ContainsFunc(line, func(b byte) bool {
+			return b != '\t' && (b < ' ' || b > '~')
+		})) {
+			break
+		}
+		data = data[:begin]
+	}
+	return data
+}
+
+func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
+	if watch.Within(b.root, path) {
+		return b.workspace
+	}
+	return b.external
+}
+
+func (b *keyBuilder) verifyInput(path string, data []byte) error {
+	scope := b.inputScope(path)
+	if scope == nil {
+		return nil
+	}
+	entry, ok := scope[path]
+	if !ok || !entry.Mode.IsRegular() || entry.HeaderBytes != 0 || sha256.Sum256(data) != entry.Digest {
+		return ErrInputsChanged
+	}
+	return nil
 }
 
 func (b *keyBuilder) read(path string) ([]byte, error) {
+	limit := int64(-1)
+	if b.maxBytes > 0 {
+		limit = b.maxBytes - b.inputBytes
+		if limit <= 0 {
+			return nil, ErrInputBudget
+		}
+	}
+	data, err := b.readInput(path, limit)
+	b.inputBytes += int64(len(data))
+	return data, err
+}
+
+func (b *keyBuilder) readInput(path string, limit int64) ([]byte, error) {
 	start := time.Now()
 	defer b.stats.elapsed("verified-input-read", start)
 	if err := b.ctx.Err(); err != nil {
@@ -173,19 +291,15 @@ func (b *keyBuilder) read(path string) ([]byte, error) {
 	}
 	var data []byte
 	var err error
-	if b.maxBytes <= 0 {
+	if limit < 0 {
 		// #nosec G304 -- The standalone research driver uses a prepared fixture and the selected Go metadata.
 		data, err = os.ReadFile(path)
 	} else {
-		remaining := b.maxBytes - b.stats.LogicalBytesRead
-		if remaining <= 0 {
-			return nil, ErrInputBudget
-		}
 		root, openErr := safefs.OpenRoot(filepath.Dir(path))
 		if openErr != nil {
 			return nil, openErr
 		}
-		data, _, err = safefs.ReadFile(b.ctx, root, filepath.Base(path), remaining)
+		data, _, err = safefs.ReadFile(b.ctx, root, filepath.Base(path), limit)
 		if errors.Is(err, safefs.ErrTooLarge) {
 			err = ErrInputBudget
 		}
@@ -193,58 +307,101 @@ func (b *keyBuilder) read(path string) ([]byte, error) {
 	}
 	b.stats.LogicalBytesRead += int64(len(data))
 	if err == nil {
-		err = b.verifyExternal(path, data)
+		err = b.verifyInput(path, data)
 	}
 	return data, err
 }
 
-func (b *keyBuilder) config(path string, optional bool) (string, error) {
-	if cached, ok := b.configs[path]; ok {
-		return cached, nil
+// fileKey uses a byte digest from the observation that the publication must
+// subsequently validate. Unobserved builds still read inputs as they key them.
+func (b *keyBuilder) fileKey(path string) (string, source, error) {
+	if err := b.ctx.Err(); err != nil {
+		return "", source{}, err
 	}
-	data, err := b.read(path)
+	scope := b.inputScope(path)
+	if b.workspace == nil || scope == nil {
+		data, err := b.read(path)
+		if err != nil {
+			return "", source{}, err
+		}
+		return b.stats.digest(data), source{data: data}, nil
+	}
+	entry, ok := scope[path]
+	if !ok || !entry.Mode.IsRegular() || entry.HeaderBytes != 0 {
+		return "", source{}, ErrInputsChanged
+	}
+	if b.maxBytes > 0 {
+		remaining := b.maxBytes - b.inputBytes
+		if remaining <= 0 || entry.Size > remaining {
+			return "", source{}, ErrInputBudget
+		}
+	}
+	b.inputBytes += entry.Size
+	b.stats.ObservedKeyBytes += entry.Size
+	return hex.EncodeToString(entry.Digest[:]), source{path: path}, nil
+}
+
+func (b *keyBuilder) readSources(sources []source) error {
+	for i := range sources {
+		if sources[i].path == "" {
+			continue
+		}
+		path := sources[i].path
+		data, err := b.readInput(path, b.inputScope(path)[path].Size)
+		if errors.Is(err, ErrInputBudget) || errors.Is(err, os.ErrNotExist) {
+			return ErrInputsChanged
+		}
+		if err != nil {
+			return err
+		}
+		sources[i].data = data
+	}
+	return nil
+}
+
+// Declaration bytes must agree with the input observation even when their
+// selected package metadata and resulting artifacts are unchanged.
+func (b *keyBuilder) verifyDeclaration(path string, optional bool) error {
+	if _, ok := b.checked[path]; ok {
+		return nil
+	}
+	_, err := b.read(path)
 	if optional && errors.Is(err, os.ErrNotExist) {
-		return "", nil
+		if _, existed := b.inputScope(path)[path]; existed {
+			return ErrInputsChanged
+		}
+		err = nil
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
-	key := b.stats.digest(data)
-	b.configs[path] = key
-	return key, nil
+	b.checked[path] = struct{}{}
+	return nil
 }
 
 func (b *keyBuilder) module(m *module) (*moduleKey, error) {
 	if m == nil {
 		return nil, nil
 	}
-	var hash string
+	var declaration string
 	if m.GoMod != "" {
-		digest, err := b.config(m.GoMod, false)
-		if err != nil {
+		if err := b.verifyDeclaration(m.GoMod, false); err != nil {
 			return nil, err
 		}
-		hash = digest
+		declaration = logical(b.root, m.GoMod)
 	}
 	replacement, err := b.module(m.Replace)
 	if err != nil {
 		return nil, err
 	}
-	return &moduleKey{m.Path, m.Version, logical(b.root, m.Dir), hash, m.GoVersion, replacement}, nil
+	return &moduleKey{Path: m.Path, Version: m.Version, Dir: logical(b.root, m.Dir), GoMod: declaration,
+		GoVersion: m.GoVersion, Main: m.Main, Replace: replacement}, nil
 }
 
 func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (packageVersion, error) {
 	start := time.Now()
 	defer b.stats.elapsed("verified-input-hashing", start)
 	config, err := b.module(pkg.Module)
-	if err != nil {
-		return packageVersion{}, err
-	}
-	modHash, err := b.config(filepath.Join(b.root, "go.mod"), false)
-	if err != nil {
-		return packageVersion{}, err
-	}
-	sumHash, err := b.config(filepath.Join(b.root, "go.sum"), true)
 	if err != nil {
 		return packageVersion{}, err
 	}
@@ -257,14 +414,15 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 	for fileSet, names := range [][]string{pkg.GoFiles, pkg.EmbedFiles, pkg.SFiles, pkg.SysoFiles} {
 		for _, name := range names {
 			path := filepath.Join(pkg.Dir, name)
-			data, err := b.read(path)
+			digest, src, err := b.fileKey(path)
 			if err != nil {
 				return packageVersion{}, err
 			}
 			logicalName := logical(b.root, path)
-			files = append(files, inputKey{logicalName, b.stats.digest(data), fileSet == 0})
+			files = append(files, inputKey{logicalName, digest, fileSet == 0})
 			if fileSet == 0 {
-				sources = append(sources, source{logicalName, data})
+				src.name = logicalName
+				sources = append(sources, src)
 			}
 		}
 	}
@@ -283,13 +441,17 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 		}
 		imports[alias] = key
 	}
+	// The artifact depends on the selected Go graph and bytes, including
+	// language version and source positions. Declaration text is verified
+	// separately and may differ between equivalent builds.
 	value := struct {
-		Toolchain, Namespace, Name, ImportPath, Directory, GoMod, GoSum string
-		Module                                                          *moduleKey
-		Tags                                                            []string
-		Files                                                           []inputKey
-		ImportMap                                                       map[string]string
-	}{b.toolchain, b.namespace, pkg.Name, pkg.ImportPath, logical(b.root, pkg.Dir), modHash, sumHash,
+		Toolchain, Namespace, Name, ImportPath, Directory string
+		DependencyOnly                                    bool
+		Module                                            *moduleKey
+		Tags                                              []string
+		Files                                             []inputKey
+		ImportMap                                         map[string]string
+	}{b.toolchain, b.namespace, pkg.Name, pkg.ImportPath, logical(b.root, pkg.Dir), pkg.DepOnly,
 		config, b.tags, files, pkg.ImportMap}
 	encoded, err := json.Marshal(value)
 	if err != nil {

@@ -1,0 +1,44 @@
+{
+  "baseRevision": "4163b522731dd8923a0b3e515a474ccee9f27110",
+  "traceBrokerSHA256": "e77d0bbbcadc24b2b7e4d9f605b371b83ee043f3433e0cd9823584735a8ccecf",
+  "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+  "harnessSHA256": "952d9a859d3b507d9de2ae436dd153eb024f0e4ee7d5ce90c009d1105b2e4c33",
+  "platform": {
+    "arch": "x86_64",
+    "os": "Linux"
+  },
+  "metadataJobs": {
+    "cold": {
+      "commands": 2,
+      "matches": 0,
+      "discoveryNanoseconds": 2995890832
+    },
+    "reconnect": {
+      "commands": 1,
+      "matches": 1,
+      "discoveryNanoseconds": 1558817468
+    }
+  },
+  "externalInventory": {
+    "embed-scope": {
+      "bytes": 6349746,
+      "files": 696
+    },
+    "other-go": {
+      "bytes": 99355463,
+      "files": 2068
+    },
+    "other-non-go": {
+      "bytes": 9764367,
+      "files": 1353
+    },
+    "selected": {
+      "bytes": 95449017,
+      "files": 6800
+    },
+    "unselected-test-go": {
+      "bytes": 44575786,
+      "files": 3969
+    }
+  }
+}

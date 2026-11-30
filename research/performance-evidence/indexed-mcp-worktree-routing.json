@@ -1,0 +1,297 @@
+{
+  "benchtime": "8x",
+  "baseline": "4c84712167409a6947f721b01b040d13f6af80ef",
+  "candidate": "b35439ffaa542cafc54b34faa1aafcbf2dddb043",
+  "platform": "darwin/arm64",
+  "go": "go1.27.4",
+  "samples": [
+    {
+      "block": 1,
+      "arm": "before",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 70853047.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 174853453.0,
+          "gitCommandsPerOp": 17.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 304893286.0,
+          "gitCommandsPerOp": 32.0
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "arm": "after",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 74342135.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 71429724.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 72937161.0,
+          "gitCommandsPerOp": 5.0
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "arm": "after",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 70113057.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 73989344.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 79338469.0,
+          "gitCommandsPerOp": 5.0
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "arm": "before",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 82865823.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 215293818.0,
+          "gitCommandsPerOp": 17.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 347385614.0,
+          "gitCommandsPerOp": 32.0
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "arm": "before",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 72928359.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 176728958.0,
+          "gitCommandsPerOp": 17.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 303748662.0,
+          "gitCommandsPerOp": 32.0
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "arm": "after",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 72957240.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 75812323.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 74703224.0,
+          "gitCommandsPerOp": 5.0
+        }
+      ]
+    },
+    {
+      "block": 4,
+      "arm": "after",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 72302412.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 77803932.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 74422724.0,
+          "gitCommandsPerOp": 5.0
+        }
+      ]
+    },
+    {
+      "block": 4,
+      "arm": "before",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 71455552.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 176604089.0,
+          "gitCommandsPerOp": 17.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 307138281.0,
+          "gitCommandsPerOp": 32.0
+        }
+      ]
+    },
+    {
+      "block": 5,
+      "arm": "before",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 72012172.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 179919260.0,
+          "gitCommandsPerOp": 17.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 303757630.0,
+          "gitCommandsPerOp": 32.0
+        }
+      ]
+    },
+    {
+      "block": 5,
+      "arm": "after",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 70155609.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 72370344.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 73019292.0,
+          "gitCommandsPerOp": 5.0
+        }
+      ]
+    },
+    {
+      "block": 6,
+      "arm": "after",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 70542188.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 78976698.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 72568109.0,
+          "gitCommandsPerOp": 5.0
+        }
+      ]
+    },
+    {
+      "block": 6,
+      "arm": "before",
+      "observations": [
+        {
+          "registered": 1,
+          "operations": 8,
+          "nsPerOp": 70542776.0,
+          "gitCommandsPerOp": 5.0
+        },
+        {
+          "registered": 5,
+          "operations": 8,
+          "nsPerOp": 174464047.0,
+          "gitCommandsPerOp": 17.0
+        },
+        {
+          "registered": 10,
+          "operations": 8,
+          "nsPerOp": 311192797.0,
+          "gitCommandsPerOp": 32.0
+        }
+      ]
+    }
+  ]
+}

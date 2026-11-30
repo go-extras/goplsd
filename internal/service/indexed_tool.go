@@ -24,8 +24,9 @@ const (
 )
 
 type indexedClient struct {
-	session *indexedSession
-	closed  atomic.Bool
+	session  *indexedSession
+	snapshot *indexedSnapshot
+	closed   atomic.Bool
 }
 
 func (c *indexedClient) Close() error {
@@ -34,8 +35,8 @@ func (c *indexedClient) Close() error {
 }
 
 func (c *indexedClient) available(ctx context.Context) error {
-	if c.closed.Load() {
-		return contract.NewError(contract.CodeStaleGeneration, c.session.identity, nil)
+	if c.closed.Load() || c.snapshot != c.session.snapshot.Load() {
+		return contract.NewError(contract.CodeStaleGeneration, c.snapshot.identity, nil)
 	}
 	return c.session.available(ctx)
 }
@@ -62,7 +63,7 @@ func (c *indexedClient) ListTools(ctx context.Context, params *mcp.ListToolsPara
 		return nil, err
 	}
 	if params != nil && params.Cursor != "" {
-		return nil, contract.NewError(contract.CodeInvalidConfiguration, c.session.identity, nil)
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, c.snapshot.identity, nil)
 	}
 	return &mcp.ListToolsResult{Tools: []*mcp.Tool{
 		indexedTool(indexDefinition, "Find an indexed definition using saved Go sources.", false),
@@ -102,41 +103,47 @@ func (c *indexedClient) CallTool(ctx context.Context, params *mcp.CallToolParams
 		return nil, err
 	}
 	s := c.session
+	return s.lookupIndexedTool(ctx, c.snapshot.identity, params, func(ctx context.Context, query semanticindex.Query, references bool) (semanticindex.Result, error) {
+		query.Checkout, query.Generation = s.checkout, c.snapshot.generation
+		return s.group.engine.Lookup(ctx, query, references)
+	})
+}
+
+func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contract.Identity, params *mcp.CallToolParams, lookup semanticindex.SnapshotLookup) (*mcp.CallToolResult, error) {
 	references := params.Name == indexReferences
 	if !references && params.Name != indexDefinition {
-		return nil, contract.NewError(contract.CodeIndexQuery, s.identity, nil)
+		return nil, contract.NewError(contract.CodeIndexQuery, identity, nil)
 	}
 	payload, err := json.Marshal(params.Arguments)
 	if err != nil {
-		return nil, contract.NewError(contract.CodeInvalidConfiguration, s.identity, err)
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
 	var args indexArguments
 	parser := json.NewDecoder(bytes.NewReader(payload))
 	parser.DisallowUnknownFields()
 	if err := parser.Decode(&args); err != nil || !errors.Is(parser.Decode(new(any)), io.EOF) ||
 		args.ByteOffset == nil || *args.ByteOffset < 0 || (!references && args.IncludeDeclaration != nil) {
-		return nil, contract.NewError(contract.CodeInvalidConfiguration, s.identity, err)
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
 	path, err := watch.URIPath(args.URI)
 	if err != nil {
-		return nil, contract.NewError(contract.CodeInvalidConfiguration, s.identity, err)
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
 	path, err = project.CanonicalPath(path)
 	if err != nil || !watch.Within(s.root, path) {
-		return nil, contract.NewError(contract.CodePermissionDenied, s.identity, err)
+		return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
 	}
 	relative, err := filepath.Rel(s.root, path)
 	if err != nil || relative == "." || !filepath.IsLocal(relative) {
-		return nil, contract.NewError(contract.CodePermissionDenied, s.identity, err)
+		return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
 	}
-	result, err := s.group.engine.Lookup(ctx, semanticindex.Query{Checkout: s.checkout,
-		Generation: s.generation, File: filepath.ToSlash(relative), Offset: *args.ByteOffset,
+	result, err := lookup(ctx, semanticindex.Query{File: filepath.ToSlash(relative), Offset: *args.ByteOffset,
 		IncludeDeclaration: args.IncludeDeclaration == nil || *args.IncludeDeclaration}, references)
 	switch {
 	case errors.Is(err, semanticindex.ErrUnsupported):
-		return nil, contract.NewError(contract.CodeIndexQuery, s.identity, err)
+		return nil, contract.NewError(contract.CodeIndexQuery, identity, err)
 	case errors.Is(err, semanticindex.ErrStaleGeneration):
-		return nil, contract.NewError(contract.CodeStaleGeneration, s.identity, err)
+		return nil, contract.NewError(contract.CodeStaleGeneration, identity, err)
 	case err != nil:
 		return nil, err
 	}
@@ -144,7 +151,7 @@ func (c *indexedClient) CallTool(ctx context.Context, params *mcp.CallToolParams
 	for _, span := range result.Locations {
 		logical := filepath.FromSlash(span.File)
 		if !filepath.IsLocal(logical) || strings.HasPrefix(logical, "external:") {
-			return nil, contract.NewError(contract.CodeIndexQuery, s.identity, nil)
+			return nil, contract.NewError(contract.CodeIndexQuery, identity, nil)
 		}
 		locations = append(locations, indexLocation{URI: watch.PathURI(filepath.Join(s.root, logical)),
 			Range: indexRange{Start: indexPoint{Line: span.StartLine, Character: span.StartColumn},

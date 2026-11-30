@@ -1,0 +1,1184 @@
+# Indexed source reconciliation
+
+After a normal body edit, the indexed service can publish a new snapshot
+inside the current index. It retains the predecessor while building from
+unchanged package artifacts, verifies source reads against the workspace
+observation, and fences prior deliveries before publishing. A failed
+validation leaves the predecessor owned and the context degraded until its
+inputs can be verified again.
+
+## Save to first correct answer
+
+Four paired single-worktree trials timed the first definition/reference pair
+that matched the distinct post-edit answer. The trials alternated the order
+of the indexed builds, using the frozen body edit and the same pinned Go SDK
+and gopls. All twelve observations returned the same post-edit answer digest.
+
+| Product | Trials | Median | Range | Saves preserving the index epoch |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 4 | 68.4 ms | 65.4–70.4 ms | — |
+| Indexed MCP, `85cda6a` | 4 | 21.36 s | 21.11–21.52 s | 0/4 |
+| Indexed MCP, `5feaba0` | 4 | 8.58 s | 7.94–8.91 s | 4/4 |
+
+The same-session update reduced median save-to-correct time by 59.8%.
+Its median remained about 126 times the independent gopls control. This
+trial covers one ordinary body edit. The [raw runs](../research/performance-evidence/indexed-mcp-save-replays.json)
+include executable hashes, timings, attempt outcomes, answer digests, and
+the exact order.
+
+Use the [indexed benchmark commands](development.md#implemented-scope) with
+`--contexts 1 --scenarios saved --repeats 1 --rounds 2 --extended --save-body`
+to reproduce one trial. Build the two broker revisions separately. Use the
+same harness and oracle for both binaries. The worktree is cloned before
+each trial and the mutation stays inside that clone.
+
+## Filesystem observation control
+
+The [Linux notification probe](../scripts/probe_linux_file_notifications.py)
+recorded modify and attribute events for `pwrite` with the original size and
+mtime restored. A second store to the same writable mapped page changed the
+byte that `pread` returned while size, mtime, and ctime stayed equal and the
+inotify queue remained empty. The kernel documents mmap writes, remote writes,
+mount replacement, and queue overflow as gaps in inotify coverage.
+[Linux inotify documentation](https://www.man7.org/linux/man-pages/man7/inotify.7.html#NOTES)
+
+The shared verification worker uses only observations that begin after all
+members of the batch have registered. The pinned physical roots and input
+revision must match, and the worker drains unused observations on cancellation.
+Full content verification still covers silently modified input. An observer
+driven by filesystem events needs a separate coverage and recovery contract
+before it can certify an unchanged generation on its own.
+
+## Full verification cost
+
+An inventory scan reuses a single scratch buffer for the files it hashes. In
+five runs of a macOS arm64 microbenchmark with 512 files of 4 KiB, the median
+fell from 19.18 to 14.68 ms per scan. Median allocation fell from 17.48 to
+1.50 MiB per scan. This measures inventory work on the synthetic fixture.
+[Raw buffer trials](../research/performance-evidence/indexed-mcp-scan-buffers.json)
+
+Run `go test ./internal/watch -run '^$' -bench '^BenchmarkScanManySmallFiles$'
+-benchtime=400ms -count=5`. To isolate the buffer change, use the same benchmark
+with `internal/safefs/read.go` and `internal/watch/scan.go` from `fcaf55f` in a
+Go build overlay for the baseline.
+
+A scan can pass its existing pathname observation to the safe file reader.
+The reader still checks the opened descriptor against the original observation
+and the pathname before hashing. The scanner checks the pathname once more
+after hashing. The revision encoder uses the same scratch buffer and preserves
+the previous byte representation of the sorted entries. Regression tests cover
+an entry substituted between lookup and open, and a content change that keeps
+the same size and modification time.
+
+Six blocks on macOS arm64 with Go 1.27.4 ran all six orders of the three
+variants. Each sample measured 16 scans of the same synthetic fixture shape.
+
+| Scan variant | Median time (range) | Median MiB allocated | Median allocations |
+| --- | ---: | ---: | ---: |
+| Starting implementation, `7ef907e` | 14.38 ms (13.70–16.33) | 1.50 | 18,121 |
+| Reuse the pathname observation | 13.30 ms (12.61–15.25) | 1.39 | 16,584 |
+| Also encode revisions directly, `ffe85d1` | 13.09 ms (12.24–14.71) | 1.34 | 13,505 |
+
+The combined changes reduced median scan time by 9.0% and allocation count
+by 25.5% for this fixture. The timing ranges overlap. Use the benchmark above
+with `-benchtime=16x -count=1` per sample. For the middle variant, build
+`ffe85d1` with the revision-formatting loop and imports from `7ef907e`.
+[Raw scan trials](../research/performance-evidence/indexed-mcp-scan-metadata.json)
+
+Two paired Linux amd64 blocks compared the scan changes through five MCP
+clients on one worktree. Each of the four trials checked 20 warm pairs
+against the independent oracle. Every trial completed without an OOM kill.
+
+| Five clients on one worktree | Existing scanner, `374995e` | Updated scanner, `ffe85d1` |
+| --- | ---: | ---: |
+| Median pair latency by trial | 2.70, 2.70 s | 2.48, 2.52 s |
+| Warm burst elapsed | 10.83, 10.82 s | 9.95, 10.11 s |
+| Warm burst CPU | 20.04, 20.04 s | 18.38, 18.64 s |
+| Steady PSS | 365, 362 MiB | 369, 371 MiB |
+| Peak PSS | 897, 869 MiB | 937, 895 MiB |
+
+![Warm query latency, duration, and CPU for the two paired scanner trials](scale-figures/indexed-mcp-file-metadata.svg)
+
+The per-trial latency median fell by 8.4% in the first block and 6.7% in the
+second. Warm CPU fell by 8.3% and 7.0%. Steady PSS was 5–9 MiB higher in the
+updated build. The experiment measures a reduction in the cost of exact
+validation. Full-content validation remains on each observation.
+
+Use `--contexts 1 --clients-per-worktree 5 --scenarios saved --repeats 1
+--rounds 4 --extended --arms indexed-mcp` in the five-client workload. Run
+the original, updated, updated, and original binaries in order. Supply the
+four `observation-file-metadata-*.json` [raw files](../research/performance-evidence/indexed-observations)
+as separate variants to `compare_indexed_observations.py` to plot the trials.
+
+## Git worktree routing
+
+The resolver used to prove Git membership for every registered worktree each
+time it checked a binding. Both routing and resolution now canonicalize the
+full Git list, then run membership commands for the applicable boundaries.
+Routing considers all containing checkouts. Resolution keeps the deepest
+containing checkout and its descendants, including unavailable descendants
+that remain listed by Git. Listing still verifies the full worktree inventory.
+
+Six alternating blocks on macOS arm64 and Go 1.27.4 measured direct workspace
+resolution with eight operations per sample. The worktrees were real sibling
+checkouts of a small module. A single resolution also ran the usual Go SDK
+and module checks.
+
+| Registered worktrees | Git commands per resolution | Baseline median (range) | Scoped median (range) |
+| ---: | ---: | ---: | ---: |
+| 1 | 5 → 5 | 71.7 ms (70.5–82.9) | 71.4 ms (70.1–74.3) |
+| 5 | 17 → 5 | 176.7 ms (174.5–215.3) | 74.9 ms (71.4–79.0) |
+| 10 | 32 → 5 | 306.0 ms (303.7–347.4) | 73.7 ms (72.6–79.3) |
+
+![Git commands and median workspace resolution latency with observed ranges](scale-figures/indexed-mcp-worktree-routing.svg)
+
+The 75.9% reduction at ten worktrees applies to workspace resolution. The
+semantic request still verifies the input content before delivery. Native
+editor and indexed MCP isolation passed together. Direct resolver tests also
+covered a nested worktree, an unavailable listed root, and an alias that
+resolves inside another checkout.
+
+Run `go test ./internal/workspace -run '^$' -bench
+'^BenchmarkResolveWithSiblingWorktrees$' -benchtime=8x` on `b35439f`.
+For the baseline, use `4c84712` with the same `discovery_test.go` from
+`b35439f`. The [raw samples](../research/performance-evidence/indexed-mcp-worktree-routing.json)
+record all twelve measurements and both full revisions. Rebuild the figure
+with `python3 scripts/plot_indexed_routing.py <samples.json> <figure.svg>`
+using Matplotlib.
+
+## Foreground requests during background checks
+
+Previously, indexed maintenance acquired the same workspace lane as semantic
+requests, then retained it while it scanned checkout and external files. It
+now makes a read-only readiness observation without that lane. The manager
+starts at most one such observation while there is no admitted demand. An
+indexed request in the same shard cancels it, and the manager discards its
+outcome even if that I/O returns after the request verified its result.
+
+A regression test pauses that I/O and waits for an indexed query to finish
+its independent content checks before releasing the original operation. A
+second test changes a saved file while idle, observes a degraded generation,
+and verifies the next query returns the changed content. These tests check
+ordering and freshness. The process-tree comparison measures the runtime cost
+separately.
+
+## Product comparison of content verification
+
+One Linux amd64 process-tree trial per build and scenario used 1, 5, or 10
+simultaneously active MCP worktrees. The mixed workload added one native
+editor and verified its unsaved overlay. Each worktree issued four warm
+definition/reference pairs against the same oracle as the [pilot](indexed-mcp-pilot.md).
+The order was original and shared at five worktrees, shared and original at
+one, then original and shared at ten. Both builds used the same pinned Go
+toolchain, backend binary, offline caches, and extended limits.
+The shared build includes the reusable scan buffer as well as batching.
+
+| Worktrees | Workload | Original median warm pair | Shared median warm pair | Original warm CPU | Shared warm CPU |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Saved files | 4.43 s | 4.67 s | 21.8 s | 19.4 s |
+| 1 | Editor and agents | 4.65 s | 4.23 s | 39.4 s | 34.9 s |
+| 5 | Saved files | 5.19 s | 5.48 s | 123.3 s | 56.9 s |
+| 5 | Editor and agents | 5.57 s | 5.78 s | 160.9 s | 83.1 s |
+| 10 | Saved files | Request timed out | 5.95 s | — | 127.6 s |
+| 10 | Editor and agents | 7.94 s | 6.18 s | 413.8 s | 175.0 s |
+
+![Product process-tree memory, pair latency, and CPU usage from 1 to 10 active worktrees](scale-figures/indexed-mcp-shared-checks.svg)
+
+At ten worktrees with an editor, warm CPU fell 57.7% and median latency
+fell 22.1%. Steady product PSS was 3,143 MiB before and 3,160 MiB after.
+At five worktrees, CPU fell about half while median latency rose 3.8–5.6%.
+The ten-worktree saved-files baseline attempt hit its request timeout with
+zero OOM kills and contributes no point to the graph. The trials quantify
+CPU work and show that latency depends on load. More repetitions are needed to
+estimate run-to-run variation.
+
+The next build ran one full verification after each warm indexed lookup and
+checked the published generation before delivering the result. Compared with
+the shared external checks build, its median pair latency fell in every
+matched cell. `4c84712` was measured before the Git routing and maintenance
+priority changes.
+
+| Worktrees | Workload | Shared checks median pair | Single check median pair | Shared checks warm CPU | Single check warm CPU |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Saved files | 4.67 s | 2.19 s | 19.4 s | 10.1 s |
+| 1 | Editor and agents | 4.23 s | 2.33 s | 34.9 s | 22.7 s |
+| 5 | Saved files | 5.48 s | 2.81 s | 56.9 s | 35.6 s |
+| 5 | Editor and agents | 5.78 s | 3.13 s | 83.1 s | 53.5 s |
+| 10 | Saved files | 5.95 s | 3.01 s | 127.6 s | 67.1 s |
+| 10 | Editor and agents | 6.18 s | 3.10 s | 175.0 s | 87.6 s |
+
+At ten saved-file worktrees, steady product PSS was 428 MiB with shared checks
+and 431 MiB with one check. The earlier [matched pilot](indexed-mcp-pilot.md)
+reported about 94 ms for the independent gopls pair on that workload. The
+remaining indexed request latency is about 32 times that control.
+
+The next two builds isolated scoped Git routing and foreground priority at
+ten active worktrees. The table separates individual query latency from the
+elapsed time and CPU work of the entire concurrent burst.
+
+| Build | Saved median pair | Saved burst / CPU | Editor and agents median pair | Editor and agents burst / CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Single content check, `4c84712` | 3.01 s | 17.58 s / 67.09 s | 3.10 s | 18.35 s / 87.62 s |
+| Scoped Git routing, `b35439f` | 2.94 s | 17.89 s / 62.17 s | 3.22 s | 20.78 s / 87.51 s |
+| Foreground priority, `f839643` | 3.28 s | 16.20 s / 54.08 s | 3.64 s | 17.41 s / 74.46 s |
+
+Foreground priority used 13–15% less CPU and completed the bursts 9–16%
+sooner than the previous build. Individual medians rose 11–13%. Each cell
+was measured once. The controlled regression test establishes that blocked maintenance can
+no longer own the request lane, while these product trials show the observed
+throughput and latency tradeoff.
+
+The [raw observations](../research/performance-evidence/indexed-observations)
+preserve the failure, all warm pairs, memory snapshots, and executable and
+oracle hashes. To reproduce, use the pilot benchmark with `--contexts 1`,
+`--contexts 5`, or `--contexts 10`, and `--scenarios saved mixed-editor --repeats
+1 --rounds 4 --extended --arms indexed-mcp`. Use the harness from `fcaf55f`
+for all five binaries in this comparison. The scoped and foreground-priority
+variants each ran at ten contexts. Generate the plot from the repository root
+with Matplotlib installed.
+
+```sh
+raw=research/performance-evidence/indexed-observations
+python3 scripts/compare_indexed_observations.py \
+  --variant 'Original verification' "$raw"/observation-before-*.json \
+  --variant 'Shared external checks' "$raw"/observation-batched-*.json \
+  --variant 'Single content check' "$raw"/observation-one-scan.json \
+  --variant 'Scoped Git routing' "$raw"/observation-scoped-git-10.json \
+  --variant 'Foreground priority' "$raw"/observation-prioritized-10.json \
+  --summary indexed-observations-summary.json \
+  --figure docs/scale-figures/indexed-mcp-shared-checks.svg
+```
+
+## Multiple indexed agents in one worktree
+
+An indexed semantic request takes the context lane to capture its generation
+and client. Its lookup and content checks release the lane while retaining the
+original global admission slot and deadline. Concurrent callers can share a
+checkout scan that starts after every participant registered. Any arrival
+during a scan waits for the next observation. A result can be delivered only
+while the recorded generation, sequence, and freshness still agree. When
+another caller publishes a newer generation, an old pure read can retry once.
+Retirement cancels and joins indexed readers and their checkout observation.
+
+A controlled test pauses a reader, writes a file, and lets a second reader
+publish and verify the successor before the first reader resumes. Both readers
+must return the new content from the same generation. A separate test holds a
+canceled reader to check that retirement remains charged until it returns.
+
+Use the pilot benchmark with `--arms indexed-mcp --contexts 1
+--clients-per-worktree 5 --scenarios saved --repeats 1 --rounds 4 --extended`
+to exercise shared checkout access. The harness verifies five distinct MCP
+clients on one context, validates each answer against the same native oracle,
+and includes all client launchers in process-tree memory sampling.
+
+| Five clients on one worktree | Serialized reads, `f839643` | Shared observations, `e8f5edb` |
+| --- | ---: | ---: |
+| Median definition/reference pair | 9.82 s | 3.35 s |
+| 95th percentile of 20 pairs | 9.92 s | 4.04 s |
+| Elapsed time for all 20 pairs | 39.39 s | 14.76 s |
+| CPU time for the burst | 41.77 s | 24.88 s |
+| Steady product PSS | 364.92 MiB | 364.43 MiB |
+
+![Latency, burst duration and CPU time with five clients sharing one worktree](scale-figures/indexed-mcp-five-clients.svg)
+
+Both builds completed one Linux amd64 trial. Each trial had five independent
+MCP launchers, one indexed context, and four pairs per client. The 20 pairs
+are observations within one concurrent burst. Baseline ran first. The
+[raw observations](../research/performance-evidence/indexed-observations)
+record the exact workload and build identities. Generate the figure with
+`compare_indexed_observations.py` using `observation-five-clients-baseline.json`
+and `observation-five-clients-concurrent.json` as separate variants.
+
+## Bound Go build facts
+
+An explicit indexed single-module binding can retain validated resolution
+evidence for a direct Go 1.26 or 1.27 SDK built with trimpath and cgo disabled.
+The resolver checks the same physical checkout and exclusion boundaries,
+registry configuration, Go executable and `go.env` bytes, `go.mod` bytes,
+and automatic vendor selection before reusing the bound build facts. Cases
+outside that scope use complete Go resolution. The tests exercise changing
+bytes without changing size or mtime, a removed SDK tool directory, changes
+to vendor selection, and a newly nested registered checkout.
+
+Six alternating blocks on macOS arm64 with Go 1.27.4 measured eight
+revalidations per sample. Both paths verified worktree membership and checked
+the Go executable digest. The experiment used a single-module Git fixture and
+measured the binding check independently of a semantic query.
+
+| Binding check | Median and observed range | Go subprocesses per check |
+| --- | ---: | ---: |
+| Full resolution | 73.0 ms (70.1–79.1) | 3 |
+| Retained evidence | 49.7 ms (49.1–56.7) | 0 |
+
+The [raw samples](../research/performance-evidence/indexed-mcp-bound-resolution.json)
+include the measured source revision. Run `go test ./internal/workspace
+-run '^$' -bench '^BenchmarkRevalidateIndexedResolution$' -benchtime=8x`
+with a qualifying SDK.
+
+The process-tree A/B used five MCP clients on one worktree and the same workload
+as the concurrency comparison. Both builds completed 20 verified warm pairs.
+The retained variant ran first. The full-resolution and retained variants
+measured median pair latency of 3.33 and 3.28 s, total warm elapsed time of
+14.70 and 13.49 s, and warm CPU of 24.60 and 23.27 s. Steady PSS was 361 and
+367 MiB. These two trials show a much smaller change than the resolver-only
+benchmark. The [raw observations](../research/performance-evidence/indexed-observations)
+are named `observation-sdk-fresh.json` and `observation-sdk-retained.json`.
+
+## Package reuse after declaration edits
+
+Package artifact keys use the selected modules and replacements, Go language
+version, target and tags, source and resource bytes, and dependency keys.
+The builder still verifies `go.mod` and `go.sum` against the input observation.
+A declaration edit that keeps the selected graph equivalent can reuse verified
+package artifacts. The broker still requires a new binding when the declaration
+revision changes.
+
+Regression tests cover comment edits, changes to an unused checksum entry,
+rejection of declaration bytes that differ from the observation, a changed
+dependency language version, and different definition positions after a
+replacement. The MCP integration test also reconnects the edited worktree and
+verifies that the neighboring worktree continues to answer against its own
+sources in the same shared index epoch.
+
+An indexed attach replacing a binding in the same profile can hold the prior
+package facts across retirement, even when the prior binding was the only
+resident context. The predecessor's routes and generation still retire. The
+new build must prove the complete package keys before reusing those facts.
+The handoff holds immutable package maps for the duration of the replacement
+and uses a separate capacity equal to the initialization limit. If that
+capacity is full, the ordinary reopen path proceeds. A native MCP test
+performs four declaration replacements and checks that only the first
+binding type-checks, while the superseded bindings reject tool requests and
+the last retirement releases the shard.
+
+During indexed startup and same-session reconciliation, the builder can form
+package keys from SHA-256 digests in the checkout and external inventories.
+It reads declaration bytes as before. Cache misses also read and verify the
+Go source before analysis. Package inputs still count against the same byte
+budget. Both publication paths still require complete checkout and external
+validation. The startup regression changes a file after the first inventory
+while preserving its size and modification time. The manager retires that
+attempt and delivers a binding built from the new inventory.
+
+Six alternating blocks used an isolated macOS arm64 fixture with 160 Go
+packages and Go 1.27.4. Each sample covered eight reconciliations with a new
+`go.mod` annotation. The timer covers package discovery, verification,
+analysis, and publication after the driver records the edited inputs.
+
+| Package key | Median reconciliation (range) | Parses per edit | Type checks per edit |
+| --- | ---: | ---: | ---: |
+| With declaration bytes, `2982d5d` | 134.6 ms (132.1–137.9) | 160 | 160 |
+| With selected inputs, `b1167e4` | 69.1 ms (66.2–74.3) | 0 | 0 |
+
+![Reconciliation time and type checks after adding a Go module annotation](scale-figures/indexed-mcp-module-reconciliation.svg)
+
+The standalone benchmark retains a predecessor generation during each
+reconciliation. In the MCP reconnect path, the observed reuse has a resident
+sibling worktree.
+
+Run `go test ./internal/semanticindex -run '^$' -bench
+'^BenchmarkReconcileModuleAnnotation$' -benchtime=8x`. Use the same
+`declarations_test.go` from `b1167e4` in the baseline checkout. The
+[raw samples](../research/performance-evidence/indexed-mcp-module-reconciliation.json)
+identify both revisions. Rebuild the figure with
+`python3 scripts/plot_module_reconciliation.py <samples.json> <figure.svg>`.
+
+The same candidate engines also replayed the comment edit in the frozen
+2,045-package graph on Linux amd64. Each replay first changes source and
+positions, then adds a `go.mod` annotation to the live survivor. A fresh
+control and an independently launched gopls verify the final saved-file
+answers. Both builds matched the same normalized oracle digests in both
+blocks. The order was original, candidate, candidate, original.
+
+| Package key | Edit-to-publication observations | Median | Package hits | Parses | Type checks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| With declaration bytes, `2982d5d` | 13.11, 13.06 s | 13.09 s | 0 | 9,222 | 2,044 |
+| With selected inputs, `b1167e4` | 1.26, 1.19 s | 1.22 s | 2,045 | 0 | 0 |
+
+![Measured publication time and analysis work for the Go module annotation replay](scale-figures/indexed-mcp-module-replay.svg)
+
+The annotation stage was about 10.7 times faster in these two paired blocks.
+This measures the index publication after an edit with its previous generation
+retained. The [raw replays](../research/performance-evidence/indexed-declaration-replays)
+include the full churn and fresh-control stages, both exact binary identities,
+and the oracle digests. Build `./research/shared-index` from each measured
+revision. Use `scripts/shared_index_retention.py` from `b1167e4` for both
+builds, with the [frozen fixture and pinned tools](shared-index-experiment.md#reproduce-the-experiment)
+and `--repetitions 1` per run. Reduce and plot the timed stage with Matplotlib
+installed.
+
+```sh
+raw=research/performance-evidence/indexed-declaration-replays
+python3 scripts/reduce_module_reconciliation.py \
+  --before "$raw"/declaration-before-1.json "$raw"/declaration-before-2.json \
+  --after "$raw"/declaration-after-1.json "$raw"/declaration-after-2.json \
+  --summary declaration-replay-summary.json
+python3 scripts/plot_module_reconciliation.py declaration-replay-summary.json \
+  docs/scale-figures/indexed-mcp-module-replay.svg
+```
+
+### Reconnecting the last indexed context
+
+Two paired Linux amd64 blocks used one checkout of the frozen 2,045-package
+fixture. The harness added a comment to `go.mod` in an owned clone and
+opened a new connection while the old client was still connected. For the
+independent control, the new connection started its own gopls process. Each
+cell measured from the completed write to the first verified definition and
+reference pair. The native control and both indexed builds matched the same
+answer digest in all six observations. The indexed harness required a new
+context ID and recorded whether it kept the underlying index epoch.
+
+| Mode | Median to verified answer (range) | Reconnect CPU (median) | Peak product PSS (range) | Same index epoch |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 1.80 s (1.77–1.83) | 6.56 s | 3,178–3,404 MiB | — |
+| Indexed MCP, `ffe85d1` | 19.71 s (19.69–19.74) | 26.79 s | 862–885 MiB | 0/2 |
+| Indexed MCP, `4a911b7` | 7.41 s (7.36–7.46) | 9.66 s | 823–843 MiB | 2/2 |
+
+![Time to the verified answer and CPU for reconnects after a Go module comment edit](scale-figures/indexed-mcp-module-reconnect.svg)
+
+Keeping the predecessor's artifacts cut median reconnect latency by 62%
+and CPU by 64%. The indexed reconnect still took about 4.1 times as long as
+the independent control in this scenario. Peak PSS covers the entire trial,
+including the interval with both client processes present. All observations
+completed without a failed attempt or an OOM kill.
+
+Build `ffe85d1` and `4a911b7` separately. Use `scripts/scale_indexed_mcp.py`
+from `4a911b7` for both, with `--contexts 1 --scenarios saved --rounds 2
+--extended --reconnect-module`. Use `--arms indexed-mcp --repeats 1` for each
+indexed cell and `--arms independent-gopls --repeats 2` for the native control.
+Run before, after, independent, after, before. To rebuild the chart, supply
+each `module-reconnect-*.json` [raw file](../research/performance-evidence/indexed-observations)
+as one variant to `compare_indexed_observations.py`.
+
+### Reusing the input digests during indexing
+
+The same reconnect protocol compared the last-context handoff build with the
+build that derives file keys from inventory digests. Two trials per mode ran
+on Linux amd64 in the same before, after, independent, after, before order.
+All six trials returned the oracle's answer and completed without a failed
+attempt or OOM kill. Both indexed builds preserved the index epoch in both
+blocks.
+
+| Mode | Save to verified answer (median and range) | Reconnect CPU (median) | Initial connection (range) | Peak PSS (range) |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 1.75 s (1.75–1.76) | 6.45 s | 5.35–5.35 s | 3,214–3,369 MiB |
+| Indexed, read and hash sources again, `4a911b7` | 7.43 s (7.42–7.44) | 9.70 s | 21.29–21.77 s | 823–833 MiB |
+| Indexed, inventory digests, `30ed0aa` | 6.98 s (6.98–6.99) | 9.16 s | 21.76–21.79 s | 834–951 MiB |
+
+![Reconnect and initial connection measurements for the inventory digest comparison](scale-figures/indexed-mcp-inventory-key-reconnect.svg)
+
+The digest reuse saved about 0.44 s in both blocks, or 6.0% of the prior
+reconnect latency. In this workload the indexed reconnect still took four
+times as long as the independent control. The initial connection includes a
+cold index build and the first verified answer pair. Its ranges overlap, and
+peak PSS varied by 117 MiB between the two candidate trials.
+
+Use the same reconnect commands and harness revision as above with `4a911b7`
+and `30ed0aa`. Rebuild the chart with `compare_indexed_observations.py` using
+each `inventory-digest-reconnect-*.json`
+[raw file](../research/performance-evidence/indexed-observations) as a variant.
+
+One separately instrumented run on `30ed0aa` recorded 6.92 s from save to the
+first verified pair. The attach span lasted 3.85 s. The remaining client
+initialization interval and both query spans are shown separately.
+
+| Phase | Wall time in the trace |
+| --- | ---: |
+| Attach and workspace readiness | 3.85 s |
+| Within attach, two `go list` calls | 1.85 s |
+| Within attach, external inventory and readiness verification | 1.26 s |
+| Within attach, checkout inventories before and after indexing | 598 ms |
+| Within attach, package keys and analysis | 35 ms |
+| Attach completion to first tool call | 1.82 s |
+| Both verified tool calls | 1.24 s |
+
+![Separate attach, initialization interval, and overlapping verification spans](scale-figures/indexed-mcp-reconnect-trace.svg)
+
+The package phase reused all 2,045 artifacts and read 138,489 bytes. Each
+tool call spent about 0.60 s verifying external inputs while its checkout
+verification ran concurrently. The interval between attach and the first
+tool call includes the independent MCP initialization handler, whose indexed
+instructions are static. That handler previously refreshed and verified the
+workspace despite returning capability text. The indexed handler now uses
+the published binding for its instructions. The first semantic request still
+verifies checkout and external content. A regression changes a same-size file
+before `initialize`, then checks that the first tool request obtains the
+updated semantic result.
+
+To reproduce the trace, apply the `internal/perftrace/trace.go` path from the
+[request trace patch](../research/goplsd-patches/request-trace.patch) and the
+[reconnect trace patch](../research/goplsd-patches/indexed-reconnect-trace.patch)
+to a scratch copy of `30ed0aa`. Build with `go build -trimpath -buildvcs=false
+./cmd/goplsd`. Run the reconnect command above with `--arms indexed-mcp
+--repeats 1 --trace-log "$trace"`. The
+[recorded spans](../research/performance-evidence/indexed-reconnect-spans.tsv)
+contain only normalized intervals and counts from the second attach through
+the first definition/reference pair. Render them with `python3
+scripts/plot_indexed_reconnect_trace.py <spans.tsv> <figure.svg>`. The
+instrumented trial is separate from the latency A/B.
+
+### Avoiding workspace scans during the indexed handshake
+
+Two paired Linux amd64 blocks compared clean builds before and after the
+indexed initialization change. The fresh independent gopls control ran twice between
+the blocks. All six trials matched the independent oracle. Each indexed run
+preserved the index epoch across the `go.mod` comment edit.
+
+| Mode | Save to verified answer (median and range) | Reconnect CPU (median) | Initial connection and verified pair (median) | Steady PSS (median) |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 1.82 s (1.79–1.84) | 6.57 s | 5.15 s | 3,029 MiB |
+| Indexed, workspace scans during initialize, `30ed0aa` | 7.06 s (7.02–7.10) | 9.22 s | 21.86 s | 351 MiB |
+| Indexed, published capabilities, `18984ee` | 5.17 s (5.14–5.21) | 7.24 s | 19.88 s | 352 MiB |
+
+![Reconnect, CPU, and first connection after reducing indexed handshake work](scale-figures/indexed-mcp-published-initialize.svg)
+
+Removing redundant validation from `initialize` lowered the indexed
+reconnect median by 27% and CPU by 21%. The `initialize` request, including
+attach, fell from 5.79 to 3.91 s. Steady product PSS stayed near 351 MiB in
+both indexed modes. The independent process still delivered its first pair
+2.8 times faster after the edit.
+
+Use the same reconnect harness and run order with `30ed0aa` and `18984ee`.
+Pass each `initialize-published-reconnect-*.json`
+[raw file](../research/performance-evidence/indexed-observations) as a
+variant to `compare_indexed_observations.py` to render the chart.
+
+### Confirming retained Go metadata
+
+The index can confirm a replacement for the same checkout with one `go list`
+when three things match the prior build. These are the full ordered Go
+metadata, the current content revision of the pinned external scope, and
+the checksum of the observed checkout. The checkout checksum normalizes
+standalone ASCII comments and blank lines at the end of the root `go.mod`.
+The actual declaration and source bytes still participate in the normal input
+validation and package keys. The builder keeps the second Go command when
+any of the evidence changes. Readiness still verifies the current checkout
+and external scope before allowing a semantic response.
+
+The regression covers reopening the last checkout after a comment edit,
+editing an external dependency with the same size and mtime, editing only
+the body of a checkout file, and adding a new Go file. It checks the number
+of Go commands and verifies the resulting index and external witness.
+
+Two paired Linux amd64 blocks measured the metadata check after appending a
+comment to `go.mod`. The independent gopls control ran twice between the
+blocks. All six trials returned the same oracle answer. The indexed builds
+retained their index epochs across the edit.
+
+| Mode | Save to verified answer (median and range) | Reconnect CPU (median) | Initial connection and verified pair (median) | Steady PSS (median) |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 1.96 s (1.79–2.13) | 6.82 s | 5.25 s | 3,077 MiB |
+| Indexed, two Go commands, `18984ee` | 5.16 s (5.16–5.17) | 7.27 s | 19.75 s | 354 MiB |
+| Indexed, verified metadata match, `4163b52` | 4.21 s (4.19–4.22) | 5.68 s | 20.05 s | 353 MiB |
+
+![Reconnect performance after confirming retained Go metadata](scale-figures/indexed-mcp-metadata-proof.svg)
+
+The indexed median fell by 19% and reconnect CPU fell by 22%. The indexed
+reconnect still took 2.1 times as long as the independent control. The cold
+connection has no matching previous graph and ran both Go commands. Its
+median rose by 0.30 s in these trials.
+
+Reproduce with the same harness and sequence as the handshake comparison,
+using `18984ee` and `4163b52`. Supply each `metadata-proof-reconnect-*.json`
+[raw file](../research/performance-evidence/indexed-observations) as a variant
+to `compare_indexed_observations.py`.
+
+An ordinary function-body edit exercised the fallback in one additional
+trial per mode. The time to a verified pair was 5.39 s on `18984ee`,
+5.40 s on `4163b52`, and 67 ms on independent gopls. Both indexed trials
+preserved the epoch. All three trials matched the same post-save answer.
+Reproduce these cells with `--save-body` in place of `--reconnect-module` and
+one trial per mode. The `metadata-proof-body-*.json`
+[raw files](../research/performance-evidence/indexed-observations) record the
+timings and digest.
+
+### External input coverage
+
+A separate instrumented run on `4163b52` confirmed two Go commands on cold
+attach and one on reconnect. Its cold external inventory hashed 255,494,379
+bytes in 14,886 regular files. The classification uses the actual Go metadata
+and keeps all files under an external package with an embed pattern together.
+
+| External file group | Files | Bytes | Share of bytes |
+| --- | ---: | ---: | ---: |
+| Selected files and module declarations | 6,800 | 95,449,017 | 37.36% |
+| Other files under an embedded package | 696 | 6,349,746 | 2.49% |
+| Unselected `_test.go` files outside those scopes | 3,969 | 44,575,786 | 17.45% |
+| Other Go files outside those scopes | 2,068 | 99,355,463 | 38.89% |
+| Other non-Go files outside those scopes | 1,353 | 9,764,367 | 3.82% |
+
+The last three groups account for 60% of the bytes. Scope reductions need
+separate verification of effects on package loading, including changes to
+build constraints, test package declarations, and non-Go inputs selected
+after a filesystem change.
+
+A two-module fixture tested the same selected `go list` fields against an
+external local replacement. With Go 1.26.11 and 1.27.4 targeting Linux amd64,
+changing a test body or its imports left those fields unchanged. An unrelated
+test package name and malformed test imports both failed loading. Editing the
+body of a build-excluded file left metadata unchanged, while enabling the file
+by changing its build constraint changed the selected graph. These cases
+identify which parts of such files a narrower check must still observe.
+Run `python3 scripts/probe_go_metadata_coverage.py --go <sdk>/bin/go` with
+each compiler to reproduce. [Probe results](../research/performance-evidence/indexed-go-metadata-probe.json)
+
+Apply the tracer source from the [request trace patch](../research/goplsd-patches/request-trace.patch)
+and the [coverage patch](../research/goplsd-patches/indexed-external-coverage.patch)
+to `4163b52`. Build with `go build -trimpath -buildvcs=false ./cmd/goplsd` and
+run the reconnect command with `--arms indexed-mcp --repeats 1 --trace-log
+"$trace"`. The `metadata.jobs` events record the number of commands and
+matches. The `external.coverage.*` events record file and byte totals.
+[Aggregate diagnostic evidence](../research/performance-evidence/indexed-external-coverage.json)
+
+### Checking only the Go header where it determines selection
+
+With a verified direct Go 1.26.11 or 1.27.4 SDK, indexed verification can hash
+only the package and import header of a Go file that the loader left outside
+the selected inputs of every package. It establishes a boundary by parsing
+the header and seeing the first declaration and its following delimiter.
+Warm observations compare the same prefix. The next discovery calculates a
+new boundary when the file set or prefix changes. Full hashes still cover
+selected inputs, embed scopes, symlinks, and headers whose boundary or imports
+require more evidence. The byte budget still counts complete file sizes.
+
+The engine regression checks a changed test body, a changed test package,
+and a build constraint that activates a file while preserving size and
+mtime. The MCP fixture verifies that an unchanged semantic answer survives a
+test-body edit and that changed selected dependency bytes still force a new
+generation. These are Linux target fixtures. Other Go SDKs keep the full
+hash policy.
+
+An additional MCP regression changes the tag of a file in an extracted Go
+module while preserving size and mtime. This brings a second declaration
+into the package. Before the fix, the toolchain's cached module metadata
+omitted the newly selected file and the MCP query succeeded. Indexed builds
+bound to disk observations now set `goindex=0` for package discovery, so Go
+reads the current selection and the index refuses the invalid package. The
+test also restores the file and verifies recovery to the previous answer.
+
+Two paired Linux amd64 blocks isolated the header proof with the original Go
+metadata loader. Each trial measured six warm definition/reference pairs
+and one function-body save. Two independent gopls trials used the same input
+and ran between the blocks. All trials matched the appropriate oracle, and
+both indexed builds retained their epoch after the save.
+
+| Mode | Warm pair (median by block) | Warm burst CPU by block | Save to verified answer by block |
+| --- | ---: | ---: | ---: |
+| Independent gopls | 47.6, 45.4 ms | 0.47, 0.44 s | 66.1, 64.7 ms |
+| Full hashes, `7b069c2` | 1.257, 1.263 s | 11.69, 11.79 s | 5.34, 5.37 s |
+| Header proof, `e5f2a9b` | 1.145, 1.149 s | 11.09, 10.92 s | 5.03, 5.08 s |
+
+![Warm queries, save response, and warm CPU after projecting Go headers](scale-figures/indexed-mcp-go-header-proof.svg)
+
+The initial external inventory hashed 142,428,167 of 255,494,379 bytes in
+the candidate, a 44% reduction. The median warm pair fell about 9% in both
+blocks and time to the first verified answer after a function-body edit fell
+5–6%. The independent gopls warm pair remained about 25 times faster.
+
+Use `scripts/scale_indexed_mcp.py` from `e5f2a9b`, with the accompanying
+`scale_shared_index.py`, and the same sequence as the reconnect comparison.
+Set `--contexts 1 --scenarios saved --rounds 6 --extended --save-body`. The
+`go-header-verify-*.json` [raw files](../research/performance-evidence/indexed-observations)
+include all verified pairs and the candidate's actual hash counters. Rebuild
+the chart with `compare_indexed_observations.py`.
+
+The final build `cd33e72` also bypasses the Go toolchain's module index for
+observed inputs. Two later trials used the identical harness and fixture.
+The pooled median warm pair was **1.137 s**, the median to the verified
+post-save pair was **5.144 s**, and median burst CPU was **10.92 s**. Median
+steady PSS was **354 MiB** versus **2,929 MiB** in the independent control.
+The median initial connection and checked pair took **18.81 s**. It took
+19.74 s across the two earlier header-proof trials. The final build hashed
+the same 142,428,167 bytes and retained the epoch in both saves. The two
+later trials show the combined behavior under this workload.
+
+![Current indexed build and independent gopls on the warm and save workload](scale-figures/indexed-mcp-go-header-current.svg)
+
+The two sequential trials are in `go-header-verify-fresh-loader.json`.
+Run `cd33e72` with `--repeats 2` and otherwise identical arguments. The chart
+uses that file, both full-hash trials, and the independent control.
+
+### Pinned directory path resolution
+
+Every observation verifies that each bound logical root still resolves to its
+original physical directory, before reading and again before publishing. For
+an already physical path, the kernel can reject symlinks in every component
+and open the directory in one operation. The returned descriptor supplies the
+device and inode. The scanner also verifies the separate retained descriptor
+used for traversal. Aliases and unavailable kernel operations use ordinary
+path resolution and identity checks. The regression replaces a parent directory
+with a symlink to its new location, preserving the leaf inode, and confirms
+that the scanner rejects it. [Linux `openat2`](https://man7.org/linux/man-pages/man2/openat2.2.html)
+and [macOS XNU `O_NOFOLLOW_ANY`](https://github.com/apple-oss-distributions/xnu/blob/xnu-8019.41.5/bsd/vfs/vfs_vnops.c)
+provide the path resolution primitives.
+
+On a synthetic fixture of 512 shallow package directories with one file each,
+median time per scan fell from 58.00 to 35.21 ms on Linux amd64 and from 63.87
+to 42.84 ms on macOS arm64. Median allocations fell from 59,451 to 22,073 per
+scan on Linux and from 81,972 to 24,115 on macOS. Each result uses two blocks
+of 12 scans per implementation, ordered portable, kernel, kernel, portable.
+Go 1.27.4 compiled both variants. The portable variant uses `scan.go` from
+`cd33e72` in a Go build overlay. Run `go test ./internal/watch -run '^$'
+-bench '^BenchmarkScanManyShallowRoots$' -benchtime=12x` for one block.
+[Synthetic scan samples](../research/performance-evidence/indexed-direct-root-scans.json)
+
+Two paired Linux amd64 product trials per build used the same worktrees,
+Go 1.27.4, qualified gopls binary, and frozen save oracle. The saved-only body
+trial had one active worktree and six warm definition/reference pairs per
+trial. The order was portable, kernel, two independent gopls trials, kernel,
+portable. Every answer matched its oracle, there were zero failures or OOM
+kills, and both indexed builds retained their epoch after each save.
+
+| Mode | Warm pair by block | Warm burst CPU by block | Save to verified answer by block | Steady tree PSS by block | Peak tree PSS by block |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 52.9 ms pooled | 0.51 s pooled | 69.4 ms pooled | 2,950 MiB pooled | 2,950 MiB pooled |
+| Portable, `cd33e72` | 1.148, 1.142 s | 11.03, 10.96 s | 5.162, 5.106 s | 350, 357 MiB | 810, 857 MiB |
+| Kernel, `8394c56` | 1.056, 1.043 s | 10.53, 10.33 s | 4.831, 4.824 s | 359, 360 MiB | 925, 868 MiB |
+
+![Warm MCP pairs, post-save answers, and CPU time with native root verification](scale-figures/indexed-mcp-direct-root.svg)
+
+Warm pairs were 8–9% faster and the first correct pair after a save was 6%
+faster. Kernel verification removed repeated userspace path walking, while
+the scanner still hashes files and checks the complete scope. The direct
+path retains the prior memory advantage over separate processes, with higher
+sampled peak PSS than the portable checks in both blocks. The small sample
+does not establish the source of the peak increase. The remaining latency gap
+is about 20 times for a warm pair and 70 times after a save. macOS evidence
+covers the synthetic scan and native MCP/editor regressions. Windows uses the
+portable path, and the watch test binary cross-compiled for Windows amd64.
+
+Run the same `--contexts 1 --scenarios saved --rounds 6 --extended --save-body`
+sequence with the matching harness from the Go header trials. The
+`direct-root-*.json` [product samples](../research/performance-evidence/indexed-observations)
+preserve timings, process-tree measurements, and answer verification.
+Render the figure with `compare_indexed_observations.py`.
+
+### Reusing Go metadata after a body edit
+
+The isolated prototype retains a compressed Go package graph and bounded
+loader-header proofs alongside package artifacts. It tries the retained graph
+after a save when the previous checkout inventory matches the published
+generation. Paths and file modes must still match, and every changed file must
+be a selected, regular Go file whose loader header is byte-identical. The
+prototype verifies the whole changed file before analysis, observes the
+previous external scope, and validates the successor before publication.
+The positive MCP fixture moves a definition by editing an earlier function
+body. The new location matches, with zero additional metadata commands.
+Changing an import in the same fixture causes two metadata commands to run.
+
+Two paired Linux amd64 trials used one active checkout, one MCP client, six
+warm definition/reference pairs, and the frozen body edit. Both builds used
+Go 1.27.4 and the same qualified gopls binary. The sequence was current
+discovery, prototype, two independent gopls trials, prototype, current
+discovery. All six trials matched the body-edit oracle. There were zero failed
+queries, failed attempts, or OOM kills in this timing series.
+
+| Mode | Warm pair by block | Save to verified answer by block | Metadata commands during the save | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 49.3 ms pooled | 68.7 ms pooled | — | 2,615 MiB pooled |
+| Current discovery, `e89b92e` | 1.044, 1.040 s | 4.891, 4.891 s | 2, 2 | 361, 354 MiB |
+| Experimental reuse, `db55914` | 1.042, 1.049 s | 2.934, 2.913 s | 0, 0 | 359, 360 MiB |
+
+![Warm MCP pairs, post-save answers, and CPU time in the Go graph reuse experiment](scale-figures/indexed-mcp-retained-metadata.svg)
+
+The prototype cut post-save latency by 40% in this workload. Warm latency
+stayed near 1.04 seconds. Status recorded one graph reuse and a 256 KiB
+retained graph buffer per trial. It took 42 times as long to return the first
+correct pair after a save as the independent gopls control. The
+`retained-metadata-*.json` [raw samples](../research/performance-evidence/indexed-observations)
+include the service counters and all answer digests.
+
+The production path still runs metadata discovery after a save. The baseline
+inventory covered the package selected by Go and missed some directories where
+Go looked for a competing provider. Go considers all build-list modules whose
+paths are prefixes of the package path. For this check, a Go source file can
+make a directory a provider even when build constraints exclude it later.
+[Go module resolution reference](https://go.dev/ref/mod#resolve-pkg-mod)
+
+The offline correctness fixture imports a package from a parent module. A
+nested module with the same import-path prefix is already installed but has no
+package at that path. Adding a Go file there leaves the original package and
+both module declarations unchanged. The independent `go list` command reports
+`ambiguous import` with `goindex=0`.
+
+| Change before the next indexed query | Baseline `e89b92e` | Research `db55914` |
+| --- | --- | --- |
+| Add competing package, checkout unchanged | Accepted the stale result | Accepted the stale result |
+| Add competing package and save a body edit | Rejected the ambiguous graph | Accepted the stale result |
+
+The second row rules out promoting the prototype. The first row identifies a
+freshness gap in the baseline warm path. A reusable graph needs a complete
+record of relevant dependency resolution inputs, including absence of
+competing package directories and source files, selected module versions and
+replacements, module declarations, and SDK inputs. Observe those facts before
+publishing metadata and when checking each response. If their authority is
+unknown or changes, use fresh Go discovery or return an explicit freshness
+failure. Verify the recovery with creation and removal of alternate packages,
+including an existing empty directory and module graph changes.
+
+The SDK has an internal filesystem trace. With `goindex=0,gofsystrace=1`,
+Go 1.26.11 and 1.27.4 recorded an `IsGoDir` operation for the missing
+competing directory in the fixture. The trace records operations and paths.
+It does not attest to the outcome of each operation or complete module-cache
+coverage. [Go filesystem tracer](https://go.dev/src/cmd/go/internal/fsys/fsys.go)
+
+On the frozen large checkout, the Linux probe emitted 78,471 events across
+all operations. Its package metadata matched the uninstrumented command
+byte for byte. The trace showed 1,022 distinct `IsGoDir` paths inside the
+module cache. Of those, 77 were outside the selected package graph, and all 77
+were still absent after the run. This is a bounded set of additional candidate
+directories for that checkout. The full trace was 7.1 MB and was discarded
+after reducing it to counts. [Path-free trace evidence](../research/performance-evidence/indexed-go-import-trace.json)
+
+Run `python3 scripts/probe_go_import_trace.py --go "$go" --prepared
+"$fixture" --worktree "$worktree"` on the same prepared fixture to reproduce
+the count. Keep this instrumented run separate from product timings.
+
+Use `e89b92e` in two isolated checkouts. Apply the [fixture-only patch](../research/goplsd-patches/indexed-alternate-module-fixture.patch)
+for the baseline or the [prototype patch](../research/goplsd-patches/indexed-retained-metadata.patch)
+for the experiment. Run `go test ./internal/service -run
+'^TestIndexedMCPRejectsNewAlternateModulePackage$' -count=1 -v`. The test
+asserts correct behavior, so the stale-result cases fail at the MCP error
+assertion. Run `TestIndexedMCPBodyMetadataReuse` on the prototype for the
+positive body-save and changed-import cases. Fixture dependencies come from
+local test proxies.
+
+For the timed comparison, use `scale_indexed_mcp.py` from the prototype with
+`scale_shared_index.py` from the same tree and
+`--contexts 1 --scenarios saved --rounds 6 --extended --save-body`. Capture
+the independent arm with the same SDK, qualified backend, and oracle. The
+prototype harness records `status.index` before and after the save outside
+the measured interval. Render the chart with `compare_indexed_observations.py`.
+
+### Observing competing module providers
+
+The indexed runtime now derives candidate package directories from the
+selected import paths, the main module's verified `go.sum`, and its `replace`
+directives. Offline read-only module resolution requires a full recorded
+module checksum to fetch a downloadable provider. The planner considers
+distinct module prefixes, encodes cache paths using Go's module escaping,
+and retains possible versions from the observed checksums. A local
+replacement also contributes intervening `go.mod` paths because those can
+hide a directory from Go's package lookup. This may check historical versions
+outside the current build list. [Go package and module resolution](https://go.dev/ref/mod#resolve-pkg-mod)
+
+The scanner observes source-file presence through pinned directory handles.
+Absent and empty directories mean no provider. A non-directory Go source
+entry can establish a provider even with an inactive build tag. The scanner
+records this fact in the existing external revision and reads no source bytes
+from candidate directories. A changed revision triggers normal Go discovery.
+The retained graph prototype still requires a complete proof of metadata
+resolution before it can skip any Go commands.
+
+The MCP regression covers a newly created directory, an existing empty
+directory, an edit concurrent with a body save, and a versioned replacement.
+For each case, the direct `go list` oracle reports ambiguity, the indexed
+query refuses the result, and removing the competing source restores the
+original answer. The fixture runs under Go 1.26.11 and Go 1.27.4. A separate
+watch test verifies that a directory named `.go` has no effect and edits to
+an existing provider's bytes do not change the presence record.
+
+Two paired Linux amd64 blocks on one worktree compared `e89b92e` with
+`b55f721` using the same qualified Go 1.27.4 SDK, backend, and answer oracle.
+The sequence was prior, provider checks, two independent gopls trials,
+provider checks, prior. Every trial matched the oracle with no failed
+queries, failed saves, or OOM kills. Both indexed builds retained their epoch
+after the save. The candidate reported 108 directory probes per snapshot in
+both trials. The earlier trace observed 77 missing candidate paths for the
+same workload. The checksum-based plan also includes historical versions
+whose presence could be relevant to a later load.
+
+| Mode | Warm pair by block | Warm burst CPU by block | Save to verified answer by block | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 47.0 ms pooled | 0.47 s pooled | 67.1 ms pooled | 2,801 MiB pooled |
+| Prior indexed, `e89b92e` | 1.043, 1.051 s | 10.28, 10.47 s | 4.859, 4.862 s | 354, 359 MiB |
+| Provider checks, `b55f721` | 1.045, 1.039 s | 10.48, 10.23 s | 4.847, 4.875 s | 361, 353 MiB |
+
+![Warm MCP pairs, post-save answers, and CPU time with competing provider checks](scale-figures/indexed-mcp-alternate-modules.svg)
+
+The timings stayed in the same range in these two blocks. The measurements
+do not establish a throughput or memory improvement from this correctness
+check. Steady PSS in the new build was about eight times lower than in
+independent gopls, while a warm pair and a post-save answer remained about
+22 and 72 times slower, respectively.
+
+One follow-up cohort ran five distinct worktrees and five simultaneous
+clients, with five warm pairs per client. The order was prior, independent,
+provider checks. All 25 answers per arm matched the oracle. There were no
+failed operations or OOM kills. Tree PSS includes the launchers and other
+descendants. Each cell is one burst.
+
+| Mode | Median warm pair and range | Warm burst CPU | Steady tree PSS | Peak tree PSS | Steady processes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 64.1 ms (57.0–87.6 ms) | 2.41 s | 11,959 MiB | 11,959 MiB | 10 |
+| Prior indexed, `e89b92e` | 2.047 s (1.574–2.080 s) | 27.87 s | 381 MiB | 841 MiB | 6 |
+| Provider checks, `b55f721` | 2.063 s (1.581–2.087 s) | 28.07 s | 391 MiB | 825 MiB | 6 |
+
+The service counted 540 candidate paths across the five snapshots. The
+indexed build used 30.6 times less steady tree PSS than separate processes
+and took 32.2 times as long for the median warm pair. The single burst shows
+the tradeoff at this cohort size. Additional repetitions would be needed to
+attribute the small before/after differences to the new probes.
+
+The final implementation checks cancellation between directory pages and
+stops reading when it finds a provider. One same-fixture Linux run of
+`0a31e31` retained 108 probes, matched the save oracle, and preserved the
+index epoch. It measured 1.038 s per warm pair, 4.850 s to the verified
+post-save answer, 10.41 s of warm CPU, 359 MiB steady tree PSS, and 906 MiB
+peak. This was a single follow-up run.
+
+Use `scale_indexed_mcp.py` from `b55f721` with `--contexts 1 --scenarios
+saved --rounds 6 --extended --save-body`. For the five-worktree cohort, use
+`--contexts 5 --scenarios saved --rounds 5 --extended`, with one repetition
+per arm. The `alternate-module-*.json`
+[raw runs](../research/performance-evidence/indexed-observations) retain
+query timings, corroborating service counters, and process-tree samples.
+Render the chart with `compare_indexed_observations.py`.
+
+### Consolidating scanned file metadata checks
+
+An inventory now compares the opened descriptor with the scanner's initial
+`Lstat` before reading any bytes. One final `Lstat`, while the descriptor
+remains open, verifies pathname identity, regular-file type, size, mode, and
+mtime. This reduces five explicit metadata observations to three per observed
+regular file. The final check applies to complete hashes and projected Go
+headers. A same-stat atomic replacement or a size change during a prefix read
+rejects the observation. Ordinary non-inventory safe reads retain their
+pre-read pathname checks. [Go file identity](https://pkg.go.dev/os#SameFile)
+and [Go root-relative operations](https://pkg.go.dev/os#Root).
+
+On macOS arm64, four alternating blocks of 16 scans yielded 10.07 → 9.55 ms
+and approximately 13,505 → 11,456 allocations per scan on the 512-file
+fixture. The 512-shallow-root fixture measured 38.06 → 37.58 ms. Run
+`go test ./internal/watch -run '^$' -bench '^BenchmarkScanMany(SmallFiles|ShallowRoots)$'
+-benchtime=16x`. For the prior variant, overlay `internal/safefs/read.go` and
+`internal/watch/scan.go` from `19d532f`. [Raw scan data](../research/performance-evidence/indexed-file-fence-scans.json)
+
+The paired Linux amd64 product comparison used one active worktree and six
+warm pairs followed by one body save per trial. It ran prior, consolidated,
+two independent gopls controls, consolidated, prior. All six trials returned
+the expected answer digests with no failed attempts or OOM kills. Indexed
+saves retained their epoch. Both builds used the same SDK, backend, fixture,
+and oracle.
+
+| Mode | Warm pair by block | Warm burst CPU by block | Save to correct pair by block | Save cycle CPU by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 48.8 ms pooled | 0.475 s pooled | 72.1 ms pooled | 0.60 s pooled |
+| Prior, `0a31e31` | 1.043, 1.035 s | 10.46, 10.28 s | 4.859, 4.869 s | 9.56, 9.52 s |
+| Consolidated, `63d22d4` | 0.908, 0.917 s | 8.93, 9.31 s | 4.528, 4.530 s | 9.13, 9.10 s |
+
+![Warm MCP pairs, post-save answers, and CPU time after consolidating file checks](scale-figures/indexed-mcp-file-fence.svg)
+
+Warm pairs fell 11–13% and warm burst CPU fell 9–15%. Save latency fell 7%.
+Steady tree PSS ranged from 354 to 355 MiB in the revised build, 357 to 360
+MiB in the preceding build, and had a pooled median of 2,965 MiB for the
+independent controls. Use the same saved-file workload with the harness
+from `63d22d4`. Its save CPU window starts before the fixture edit and ends
+at the first correct pair. [Raw product samples](../research/performance-evidence/indexed-observations)
+are named `scan-leaf-*.json`.
+
+### Overlapping independent checks after a save
+
+Reconciliation on a qualified profile can observe the previous pinned
+external scope while Go loads the package graph. The build consumes that
+early observation only if the whole graph, alternate-provider scope, and
+prior external revision all match. On a mismatch, reconciliation discards
+the early work and observes the new scope. It still runs the required Go
+confirmation before analysis. After analysis, the final checkout and
+external observations run concurrently. Both must complete successfully
+before the successor becomes visible.
+
+The deterministic tests make each checkout check wait for the external
+check to start. They cover a successful publication gate, an external
+revision mismatch, and cancellation of an external observer after a
+checkout failure. Native MCP regressions cover dependency topology changes
+and recovery, and the live editor test checks overlay isolation.
+
+Two paired Linux amd64 blocks repeated the single-worktree body save with the
+scanner change present in both builds. The order was sequential, overlapping,
+two fresh independent gopls controls, overlapping, sequential. All checked
+answers matched the oracle, both indexed builds retained the epoch, and
+there were no failed attempts or OOM kills.
+
+| Mode | Warm pair by block | Save to correct pair by block | Save cycle CPU by block | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 52.3 ms pooled | 75.8 ms pooled | 0.595 s pooled | 2,905 MiB pooled |
+| Sequential, `63d22d4` | 0.908, 0.913 s | 4.478, 4.478 s | 9.00, 9.02 s | 358, 359 MiB |
+| Overlapping, `441f322` | 0.907, 0.907 s | 3.790, 3.773 s | 9.04, 9.01 s | 358, 353 MiB |
+
+![Warm MCP pairs, post-save answers, and CPU time after overlapping save checks](scale-figures/indexed-mcp-overlapping-save.svg)
+
+Overlapping reduced elapsed save latency by 15–16%, with about 9 CPU
+seconds per save in both builds. These trials isolate scheduling savings.
+The final indexed build took about 50 times as long after a save as the
+independent control. The `save-fences-*.json`
+[raw product samples](../research/performance-evidence/indexed-observations)
+retain the measurements and exact binary identities. Reuse the same harness
+and sequence as for the scanned-file comparison and build `441f322` for the
+overlapping variant.
+
+One final Linux trial per arm ran five simultaneously active worktrees and
+five clients with `--contexts 5 --scenarios saved --rounds 5 --extended`.
+Each arm returned all 25 correct pairs without failures or OOM kills. The
+indexed arm used `441f322` and the control started five independent gopls
+processes. Steady PSS includes every descendant, including launchers.
+
+| Mode | Median warm pair and range | Full warm burst | Warm burst CPU | Steady tree PSS | Peak tree PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 61.8 ms (54.2–90.8 ms) | 0.346 s | 2.37 s | 11,934 MiB | 11,934 MiB |
+| Current indexed build | 1.804 s (1.383–1.828 s) | 9.014 s | 24.64 s | 383 MiB | 846 MiB |
+
+The indexed arm used 31 times less steady tree PSS and took 29 times as
+long per pair in this cohort. The result represents one burst per mode.
+See `save-fences-five-*.json` in the raw runs linked above.
+
+### Reusing the successor checks for the replayed query
+
+Previously, the query that rebuilt its snapshot opened a new indexed client
+after publication, looked up the answer again, and ran another checkout and
+external verification. The broker now runs the replay against the analyzed
+candidate before either final check starts. It releases the result after both
+input checks pass and the broker confirms the generation, session, result
+size, and delivery pin. A query that uses a successor published by a different
+request still runs its own verification after lookup.
+
+The index regression performs a second write after the private lookup while
+preserving the file's size and modification time. That write rejects the
+candidate, and the old generation remains owned. Reversing the order so that
+the final checks run before the lookup makes the same regression fail at the
+publication assertion. Native MCP worktree and external dependency tests
+exercise the request path. The native editor test compares definition and
+reference locations and covers overlay isolation.
+
+Two paired Linux amd64 blocks used one active worktree and one client. Each
+trial ran six warm definition/reference pairs and one function-body save. The
+order was prior, private replay, two independent gopls trials, private replay,
+prior. All six post-save answers matched the oracle. There were zero failed
+attempts and OOM kills, and the four indexed trials retained their epoch.
+Each arm had two steady product processes, including its launcher. The
+12-CPU, 44-GiB cgroup used the same Go 1.27.4 executable, backend, and offline
+fixture caches in all trials. The gopls disk cache began empty per trial.
+The OS file cache was uncontrolled.
+
+| Mode | Warm pair by block | Save to correct pair by block | Save cycle CPU by block | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 47.7 ms pooled | 73.4 ms pooled (68.9–78.0 ms) | 0.60, 0.62 s | 2,952, 3,087 MiB |
+| Prior replay, `441f322` | 0.906, 0.913 s | 3.839, 3.835 s | 9.11, 9.14 s | 353, 361 MiB |
+| Private replay, `8824b9a` | 0.914, 0.920 s | 3.349, 3.432 s | 8.36, 8.43 s | 358, 361 MiB |
+
+![Warm MCP pairs, post-save answers, and warm CPU with private replay](scale-figures/indexed-mcp-replay.svg)
+
+The triggering request reached a correct answer 10–13% sooner. Its save
+cycle used about 8% less CPU. Routine warm requests still verified both
+input scopes after each lookup. On this workload, the candidate took
+about 19 times as long for a warm pair and 46 times as long after a save
+as independent gopls. The candidate used about one-eighth of the steady
+process-tree PSS.
+
+Reproduce with the [indexed benchmark commands](development.md#implemented-scope)
+and `--contexts 1 --scenarios saved --rounds 6 --extended --save-body`. Build
+`441f322` and `8824b9a` separately. For the two native control trials, use
+`--arms independent-gopls --repeats 2`. Use one repetition for each indexed
+block. The five `replay-fence-*.json`
+[raw runs](../research/performance-evidence/indexed-observations) contain the
+samples and exact binary identities. Give each file its own variant when
+rendering the chart with `compare_indexed_observations.py`.
+
+## Overlapping checkout and dependency checks
+
+Immutable indexed queries can start the checkout and dependency observations
+together under one request slot and deadline. Delivery requires both proofs
+and the original generation and sequence. A failed check cancels the
+request's participation in the other observation. A shared observation can
+continue for its other callers.
+
+A regression test holds the external check open while the checkout check
+finishes. The query returns only after the external proof completes. A
+second test verifies that external I/O failure cancels an unshared checkout
+observation and prevents delivery.
+
+One paired Linux amd64 run compared the scheduling change with five MCP
+clients on one worktree. Each build completed 20 warm pairs verified against
+the same oracle. The serial build ran first.
+
+| Five clients on one worktree | Serial checks, `427de0d` | Parallel checks, `374995e` |
+| --- | ---: | ---: |
+| Median definition/reference pair | 3.25 s | 2.63 s |
+| Elapsed time for all 20 pairs | 13.32 s | 10.57 s |
+| CPU time for the burst | 22.88 s | 19.48 s |
+| Steady product PSS | 361.0 MiB | 362.8 MiB |
+| Peak product PSS | 809.5 MiB | 839.9 MiB |
+
+![Latency, burst duration and CPU time with serial and parallel observations](scale-figures/indexed-mcp-parallel-proof.svg)
+
+The median pair fell 19% and the burst finished 21% sooner in this run.
+The [raw observations](../research/performance-evidence/indexed-observations)
+are `observation-parallel-proof-serial-1-5.json` and
+`observation-parallel-proof-parallel-1-5.json`. Use the same five-client
+benchmark command above and pass those files as separate variants to
+`compare_indexed_observations.py`.
+
+The order was reversed in the ten-worktree runs. Each build completed one
+trial per workload, with one client per worktree and 40 oracle-verified warm
+pairs. The mixed workload added one native editor and verified four unsaved
+overlay queries per build. There were no timeouts or OOM kills.
+
+| Ten worktrees | Median warm pair | Warm burst elapsed | Warm CPU | Steady PSS | Peak PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Saved files, serial checks | 3.18 s | 15.86 s | 51.26 s | 436 MiB | 870 MiB |
+| Saved files, parallel checks | 2.79 s | 15.14 s | 48.16 s | 430 MiB | 808 MiB |
+| Editor and agents, serial checks | 3.60 s | 17.49 s | 74.29 s | 3,131 MiB | 6,931 MiB |
+| Editor and agents, parallel checks | 3.32 s | 15.92 s | 66.16 s | 4,151 MiB | 5,938 MiB |
+
+![Memory, pair latency, and CPU on ten active worktrees with and without a native editor](scale-figures/indexed-mcp-parallel-proof-10.svg)
+
+Median latency fell 12% for saved files and 8% with an editor. With an
+editor, the parallel build used 11% less warm CPU and had a 14% lower peak
+PSS, while steady PSS increased by about 1,020 MiB. The five steady samples
+within each trial agreed. Their process-tree totals leave the source of the
+increase unresolved. A repeat with memory attributed to the broker, backend,
+and launchers is needed to explain it. The `--pss-by-role` option records root
+and descendant groups in each steady sample. The reducer rejects a breakdown
+whose sum differs from the process-tree total.
+
+The repeat used the same ten-worktree editor workload. Serial verification
+ran first, followed by parallel verification and ten independent agent
+backends plus the editor's backend. Each trial completed 40 verified warm
+pairs and four editor overlay requests. The five PSS samples in each trial
+are summarized below in MiB.
+
+| Mode | Broker | Broker descendants | MCP and editor launchers | Independent gopls and descendants | Whole tree | Peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Serial verification | 405 | 4,867 | 39 | — | 5,311 | 6,669 |
+| Parallel verification | 400 | 4,877 | 39 | — | 5,316 | 6,835 |
+| Independent gopls | — | — | — | 26,283 | 26,283 | 26,288 |
+
+![Steady process-tree PSS by role with ten worktrees and a native editor](scale-figures/indexed-mcp-memory-roles.svg)
+
+The 1,020 MiB steady difference in the first pair was 4 MiB in this repeat.
+Broker descendants, which include the native editor backend, contributed
+about 92% of indexed product PSS. The broker itself stayed near 400 MiB in
+both arms. Median MCP pair latency still fell from 3.37 to 3.09 s, while warm
+CPU rose from 62.66 to 68.05 s. The independent control answered in 153 ms
+and used 7.77 CPU seconds for its warm burst. These single trials show where
+most of the mixed-workload memory resides and leave the source of the first
+pair's difference unresolved.
+
+Reproduce with the ten-worktree command below, selecting only
+`--scenarios mixed-editor --pss-by-role`. Run the indexed and
+`--arms independent-gopls` controls separately with the harness and sampler
+from `df25a76`. Pass the three `memory-role-10-*.json`
+[raw files](../research/performance-evidence/indexed-observations) as variants
+to `compare_indexed_observations.py` to reproduce the stacked chart.
+
+For context, the earlier [independent gopls control](indexed-mcp-pilot.md)
+on the same frozen ten-worktree workloads recorded 94 ms for saved files and
+197 ms with a native editor, with steady PSS of 23,778 and 25,837 MiB,
+respectively. It used an earlier harness revision. The indexed service still
+has a large warm latency gap in both workloads.
+
+Use `--contexts 10 --clients-per-worktree 1 --scenarios saved mixed-editor`
+with the same four rounds and extended limits to reproduce this comparison.
+The two [raw files](../research/performance-evidence/indexed-observations)
+end in `serial-10-1.json` and `parallel-10-1.json`. Pass each to
+`compare_indexed_observations.py` as a separate variant to rebuild the figure.

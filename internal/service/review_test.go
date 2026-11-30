@@ -71,7 +71,7 @@ func TestOldResolutionCannotRetireCurrentContext(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	_, err = s.manager.Acquire(t.Context(), spec, "client", 0)
 	c.Assert(err, qt.IsNotNil)
-	err = s.retireSuperseded(t.Context(), *old)
+	err = s.retireSuperseded(t.Context(), *old, nil)
 	typed, ok := errors.AsType[*contract.Error](err)
 	c.Assert(ok, qt.IsTrue)
 	c.Assert(typed.Data().Code, qt.Equals, contract.CodeStaleGeneration)

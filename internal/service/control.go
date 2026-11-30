@@ -30,6 +30,7 @@ type Status struct {
 	Projects         []ProjectStatus  `json:"projects"`
 	NextOffset       int              `json:"nextOffset,omitempty"`
 	Manager          manager.Status   `json:"manager"`
+	Index            IndexStatus      `json:"index"`
 	Removed          []RemovedContext `json:"removed"`
 	Metrics          Metrics          `json:"metrics"`
 	Editors          []editor.Info    `json:"editors,omitempty"`
@@ -216,7 +217,11 @@ func (s *Service) status(ctx context.Context, request Request, redacted bool) (S
 	if request.Offset < 0 || limit < 1 || limit > 1000 || request.Offset > len(projects) {
 		return Status{}, failure(contract.CodeInvalidConfiguration, nil)
 	}
-	result := Status{SchemaVersion: ProtocolVersion, InstanceID: s.config.InstanceID, Backend: s.identity(), Manager: s.manager.Status(), Metrics: s.observer.Snapshot(), Projects: []ProjectStatus{}, Removed: []RemovedContext{}}
+	result := Status{
+		SchemaVersion: ProtocolVersion, InstanceID: s.config.InstanceID, Backend: s.identity(),
+		Manager: s.manager.Status(), Index: s.index.status(), Metrics: s.observer.Snapshot(),
+		Projects: []ProjectStatus{}, Removed: []RemovedContext{},
+	}
 	if s.editors != nil && !redacted {
 		result.Editors = s.editors.List()
 	}

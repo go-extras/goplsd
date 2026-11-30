@@ -299,6 +299,29 @@ func TestDistinctClientsRetainOneKeeperAndCancelIndependently(t *testing.T) {
 	c.Assert(f.snapshot().connects, qt.Equals, 3)
 }
 
+func TestIndexedReadRetriesOnlyOnceWhenBothObservationsChange(t *testing.T) {
+	c := qt.New(t)
+	spec := fixture(t, "indexed")
+	spec.Indexed = true
+	writes := 0
+	f := &fakeFactory{onCall: func(_ context.Context, session *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+		writes++
+		// #nosec G703 -- This path is fixed within the test-owned temporary workspace.
+		if err := os.WriteFile(filepath.Join(spec.Root, "data.txt"), fmt.Appendf(nil, "saved %d", writes), 0o600); err != nil {
+			return nil, err
+		}
+		return nativeResult(session.loaded), nil
+	}}
+	m := newTestManager(t, f, nil)
+	lease := acquire(t, m, spec, "reader")
+	result, _, err := lease.CallTool(t.Context(), &mcp.CallToolParams{Name: "goplsd_index_definition"}, 0)
+	c.Assert(result, qt.IsNil)
+	code(t, err, contract.CodeNotReady)
+	c.Assert(f.snapshot().calls, qt.Equals, 2)
+	c.Assert(f.snapshot().opens, qt.Equals, 2)
+	c.Assert(lease.Metadata().Fresh, qt.IsFalse)
+}
+
 func TestFreshnessReconstructsAndReconnectsIdleLeases(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{register: true}

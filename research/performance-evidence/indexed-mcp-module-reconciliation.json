@@ -1,0 +1,107 @@
+{
+  "before": "2982d5d99e596440e71bf2d14dcc0c0828193b59",
+  "after": "b1167e4ffe3189fc8a7c235f2ac55479ea200cf6",
+  "go": "go1.27.4",
+  "platform": "darwin/arm64",
+  "source": "BenchmarkReconcileModuleAnnotation",
+  "packages": 160,
+  "benchtime": "8x",
+  "samples": [
+    {
+      "block": 1,
+      "variant": "before",
+      "operations": 8,
+      "nsPerOp": 135525938.0,
+      "parsesPerOp": 160.0,
+      "typeChecksPerOp": 160.0
+    },
+    {
+      "block": 1,
+      "variant": "after",
+      "operations": 8,
+      "nsPerOp": 67370708.0,
+      "parsesPerOp": 0.0,
+      "typeChecksPerOp": 0.0
+    },
+    {
+      "block": 2,
+      "variant": "after",
+      "operations": 8,
+      "nsPerOp": 74252417.0,
+      "parsesPerOp": 0.0,
+      "typeChecksPerOp": 0.0
+    },
+    {
+      "block": 2,
+      "variant": "before",
+      "operations": 8,
+      "nsPerOp": 134877354.0,
+      "parsesPerOp": 160.0,
+      "typeChecksPerOp": 160.0
+    },
+    {
+      "block": 3,
+      "variant": "before",
+      "operations": 8,
+      "nsPerOp": 134260755.0,
+      "parsesPerOp": 160.0,
+      "typeChecksPerOp": 160.0
+    },
+    {
+      "block": 3,
+      "variant": "after",
+      "operations": 8,
+      "nsPerOp": 66208578.0,
+      "parsesPerOp": 0.0,
+      "typeChecksPerOp": 0.0
+    },
+    {
+      "block": 4,
+      "variant": "after",
+      "operations": 8,
+      "nsPerOp": 66474901.0,
+      "parsesPerOp": 0.0,
+      "typeChecksPerOp": 0.0
+    },
+    {
+      "block": 4,
+      "variant": "before",
+      "operations": 8,
+      "nsPerOp": 132056948.0,
+      "parsesPerOp": 160.0,
+      "typeChecksPerOp": 160.0
+    },
+    {
+      "block": 5,
+      "variant": "before",
+      "operations": 8,
+      "nsPerOp": 137886245.0,
+      "parsesPerOp": 160.0,
+      "typeChecksPerOp": 160.0
+    },
+    {
+      "block": 5,
+      "variant": "after",
+      "operations": 8,
+      "nsPerOp": 71424167.0,
+      "parsesPerOp": 0.0,
+      "typeChecksPerOp": 0.0
+    },
+    {
+      "block": 6,
+      "variant": "after",
+      "operations": 8,
+      "nsPerOp": 70783594.0,
+      "parsesPerOp": 0.0,
+      "typeChecksPerOp": 0.0
+    },
+    {
+      "block": 6,
+      "variant": "before",
+      "operations": 8,
+      "nsPerOp": 134167203.0,
+      "parsesPerOp": 160.0,
+      "typeChecksPerOp": 160.0
+    }
+  ]
+}

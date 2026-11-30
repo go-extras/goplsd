@@ -31,6 +31,8 @@ type entry struct {
 	sequence         uint64
 	state            string
 	watchOptions     watch.Options
+	indexedInventory *watch.Observation[watch.Snapshot]
+	indexedReaders   sync.WaitGroup
 	declarations     map[string]declaration
 	fresh            bool
 	failure          error
@@ -73,6 +75,7 @@ type Manager struct {
 	restarts          uint64
 	freshnessFailures uint64
 	watcherFailures   uint64
+	indexedPoll       *indexedPoll
 	joined            chan struct{}
 	shutdownOnce      sync.Once
 	now               func() time.Time
@@ -278,6 +281,11 @@ func (m *Manager) initialize(e *entry) {
 	options, err := watch.Pin(m.watchOptions(e.spec))
 	if err == nil {
 		e.watchOptions = options
+		if e.spec.Indexed {
+			e.indexedInventory = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
+				return watch.Scan(ctx, options)
+			})
+		}
 		err = m.build(ctx, e)
 	}
 	m.mu.Lock()
@@ -357,7 +365,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			m.restarts++
 		}
 		m.mu.Unlock()
-		session, err := m.factory.Open(ctx, e.spec, generation, subscriptions)
+		session, err := m.openSession(ctx, e.spec, generation, subscriptions, before)
 		if err == nil && session == nil {
 			err = requestError(ctx, e.identity, contract.CodeBackendFailure, nil)
 		}
@@ -436,6 +444,13 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 		}
 	}
 	return requestError(ctx, e.identity, contract.CodeBackendFailure, nil)
+}
+
+func (m *Manager) openSession(ctx context.Context, spec Spec, generation uint64, subscriptions *watch.Set, before watch.Snapshot) (Session, error) {
+	if factory, ok := m.factory.(IndexedFactory); spec.Indexed && ok {
+		return factory.OpenIndexed(ctx, spec, generation, before)
+	}
+	return m.factory.Open(ctx, spec, generation, subscriptions)
 }
 
 func retryableBuild(err error) bool {
@@ -526,6 +541,10 @@ func (m *Manager) retire(e *entry) {
 		// An operation that returns later must still release all owned resources.
 		e.op <- struct{}{}
 	}
+	if e.indexedInventory != nil {
+		e.indexedInventory.Close()
+		e.indexedReaders.Wait()
+	}
 	m.mu.Lock()
 	leases := make([]*Lease, 0, len(e.leases))
 	for lease := range e.leases {
@@ -610,6 +629,10 @@ func (m *Manager) sweep() {
 		m.startRetirement(e)
 	}
 	for _, e := range entries {
+		if e.spec.Indexed {
+			m.pollIndexed(e)
+			continue
+		}
 		select {
 		case e.op <- struct{}{}:
 		default:

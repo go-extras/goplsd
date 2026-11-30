@@ -1,0 +1,846 @@
+diff --git a/internal/manager/lease.go b/internal/manager/lease.go
+index 64904e3..8526795 100644
+--- a/internal/manager/lease.go
++++ b/internal/manager/lease.go
+@@ -307,6 +307,7 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
+ 	}
+ 	m.mu.Lock()
+ 	previous := e.identity
++	previousInputs := e.inventory
+ 	m.nextGeneration++
+ 	generation := m.nextGeneration
+ 	m.mu.Unlock()
+@@ -325,7 +326,7 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
+ 		}
+ 		return nil
+ 	}
+-	if err := reconciler.ReconcileSnapshot(ctx, generation, before, validate); err != nil {
++	if err := reconciler.ReconcileSnapshot(ctx, generation, previousInputs, before, validate); err != nil {
+ 		m.markDegraded(e, err)
+ 		return err
+ 	}
+diff --git a/internal/manager/types.go b/internal/manager/types.go
+index 2a0103b..1d7b0eb 100644
+--- a/internal/manager/types.go
++++ b/internal/manager/types.go
+@@ -89,7 +89,7 @@ type SnapshotFreshness interface {
+ // the manager has fenced all deliveries. Failure leaves the exact predecessor
+ // owned by the session and available for a future reconciliation.
+ type SnapshotReconciler interface {
+-	ReconcileSnapshot(context.Context, uint64, watch.Snapshot, func(context.Context) error) error
++	ReconcileSnapshot(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context) error) error
+ }
+ 
+ // Client belongs to exactly one downstream lease. Native fields and errors are
+diff --git a/internal/semanticindex/declarations_test.go b/internal/semanticindex/declarations_test.go
+index 9f8bf48..665df48 100644
+--- a/internal/semanticindex/declarations_test.go
++++ b/internal/semanticindex/declarations_test.go
+@@ -45,7 +45,7 @@ func TestEquivalentModuleMetadataKeepsArtifactsButRequiresObservedBytes(t *testi
+ 	writeDeclarationFixture(t, root, "go.mod", mainMod+"\n// Root annotation.\n")
+ 	writeDeclarationFixture(t, root, "go.sum", strings.Replace(sum, "h1:A", "h1:B", 1))
+ 	writeDeclarationFixture(t, root, "dep/go.mod", depMod+"\n// Dependency annotation.\n")
+-	_, err = engine.Reconcile(ctx, initial.Checkout, initial.Generation, previous, func(context.Context) error {
++	_, err = engine.Reconcile(ctx, initial.Checkout, initial.Generation, watch.Snapshot{}, previous, func(context.Context) error {
+ 		t.Fatal("verification accepted declarations that changed after observation")
+ 		return nil
+ 	})
+@@ -56,7 +56,7 @@ func TestEquivalentModuleMetadataKeepsArtifactsButRequiresObservedBytes(t *testi
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	next, err := engine.Reconcile(ctx, initial.Checkout, initial.Generation, current, func(ctx context.Context) error { return ctx.Err() })
++	next, err := engine.Reconcile(ctx, initial.Checkout, initial.Generation, watch.Snapshot{}, current, func(ctx context.Context) error { return ctx.Err() })
+ 	if err != nil || next.Work.Hits != 2 || next.Work.TypeChecks != 0 || next.Work.Parses != 0 || next.Work.Misses != 0 {
+ 		t.Fatalf("equivalent selected graph got work %+v, %v", next.Work, err)
+ 	}
+@@ -116,7 +116,7 @@ func BenchmarkReconcileModuleAnnotation(b *testing.B) {
+ 			b.Fatal(err)
+ 		}
+ 		b.StartTimer()
+-		current, err = engine.Reconcile(ctx, current.Checkout, current.Generation, inputs, func(ctx context.Context) error { return ctx.Err() })
++		current, err = engine.Reconcile(ctx, current.Checkout, current.Generation, watch.Snapshot{}, inputs, func(ctx context.Context) error { return ctx.Err() })
+ 		if err != nil {
+ 			b.Fatal(err)
+ 		}
+diff --git a/internal/semanticindex/engine.go b/internal/semanticindex/engine.go
+index 24339d1..0645485 100644
+--- a/internal/semanticindex/engine.go
++++ b/internal/semanticindex/engine.go
+@@ -91,14 +91,16 @@ func deltaFrom(base, current packageSet) packageSet {
+ 
+ type snapshot struct {
+ 	packageSnapshot
+-	checkout  string
+-	root      string
+-	tags      []string
+-	number    uint64
+-	external  *externalWitness
+-	graph     [sha256.Size]byte
+-	workspace [sha256.Size]byte
+-	goHeaders bool
++	checkout      string
++	root          string
++	tags          []string
++	number        uint64
++	external      *externalWitness
++	graph         [sha256.Size]byte
++	workspace     [sha256.Size]byte
++	goHeaders     bool
++	metadata      []byte
++	inputRevision string
+ }
+ 
+ type checkout struct {
+@@ -127,13 +129,16 @@ type Engine struct {
+ }
+ 
+ type publishRequest struct {
+-	Checkout   string
+-	Root       string
+-	Tags       []string
+-	Generation uint64
+-	inputs     map[string]watch.Fingerprint
+-	validate   func(context.Context) error
+-	goHeaders  bool
++	Checkout      string
++	Root          string
++	Tags          []string
++	Generation    uint64
++	inputs        map[string]watch.Fingerprint
++	inputRevision string
++	unaliased     bool
++	previous      watch.Snapshot
++	validate      func(context.Context) error
++	goHeaders     bool
+ }
+ 
+ // Config fixes the compiler environment for all checkouts in the Engine.
+@@ -178,7 +183,8 @@ func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags
+ 	if inputs.Entries == nil {
+ 		return Publication{}, errors.New("observed attach requires checkout inputs")
+ 	}
+-	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, inputs: inputs.Entries, goHeaders: goHeaders}, false)
++	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, inputs: inputs.Entries,
++		inputRevision: inputs.Revision, unaliased: !inputs.HasAliases, goHeaders: goHeaders}, false)
+ }
+ 
+ // HoldForReplacement retains the current package facts and input witness for a
+@@ -212,11 +218,12 @@ func (e *Engine) Update(ctx context.Context, checkout string, generation uint64,
+ // Reconcile validates the successor before replacing an unpinned generation.
+ // The caller must fence the predecessor's deliveries and cancel admission of
+ // requests that still name it. A failed validation preserves the old snapshot.
+-func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, inputs watch.Snapshot, validate func(context.Context) error) (Publication, error) {
++func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, previous, inputs watch.Snapshot, validate func(context.Context) error) (Publication, error) {
+ 	if inputs.Entries == nil || validate == nil {
+ 		return Publication{}, errors.New("replacement requires checkout validation")
+ 	}
+-	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries, validate: validate}, true)
++	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries,
++		inputRevision: inputs.Revision, unaliased: !inputs.HasAliases, previous: previous, validate: validate}, true)
+ }
+ 
+ // Query identifies a source position by checkout-relative filename and UTF-8 byte offset.
+@@ -306,7 +313,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
+ 	}
+ 	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
+ 	builder.external = discovery.inputs.Entries
+-	built, err := e.build(ctx, discovery.order, handoffs, &builder)
++	built, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && p.unaliased)
+ 	if err != nil {
+ 		return Publication{}, err
+ 	}
+@@ -341,7 +348,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
+ 		live = &checkout{versions: make(map[uint64]*snapshot)}
+ 		e.checkouts[p.Checkout] = live
+ 	}
+-	live.versions[e.number] = &snapshot{set, p.Checkout, p.Root, p.Tags, e.number, external, discovery.graph, discovery.workspace, p.goHeaders}
++	live.versions[e.number] = &snapshot{packageSnapshot: set, checkout: p.Checkout, root: p.Root, tags: p.Tags,
++		number: e.number, external: external, graph: discovery.graph, workspace: discovery.workspace,
++		goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision}
+ 	live.current = e.number
+ 	if p.validate != nil {
+ 		delete(live.versions, p.Generation)
+@@ -351,7 +360,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
+ 	return Publication{Checkout: p.Checkout, Generation: e.number, Tags: slices.Clone(p.Tags), Work: stats}, nil
+ }
+ 
+-func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder) (packageSet, error) {
++func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder, goHeaders bool) (packageSet, error) {
+ 	if err := builder.verifyDeclaration(filepath.Join(builder.root, "go.mod"), false); err != nil {
+ 		return nil, err
+ 	}
+@@ -359,7 +368,8 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
+ 		return nil, err
+ 	}
+ 	stats := builder.stats
+-	batch := packageBatch{token.NewFileSet(), make(map[string]*types.Package), make(map[string]*artifact), stats, e.layout}
++	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact),
++		stats: stats, layout: e.layout, goHeaders: goHeaders}
+ 	keys := make(map[string]string, len(order))
+ 	set := make(packageSet, len(order))
+ 	for _, input := range order {
+@@ -421,6 +431,7 @@ func (e *Engine) addMetrics(stats Work) {
+ 	e.builds++
+ 	e.totals.MetadataJobs += stats.MetadataJobs
+ 	e.totals.MetadataMatches += stats.MetadataMatches
++	e.totals.MetadataReuses += stats.MetadataReuses
+ 	e.totals.LogicalBytesRead += stats.LogicalBytesRead
+ 	e.totals.ObservedKeyBytes += stats.ObservedKeyBytes
+ 	e.totals.ExternalBytes += stats.ExternalBytes
+@@ -654,6 +665,8 @@ type Ownership struct {
+ 	BusySlots           int   `json:"busySlots"`
+ 	MetadataJobs        int   `json:"metadataJobs"`
+ 	MetadataMatches     int   `json:"metadataMatches"`
++	MetadataReuses      int   `json:"metadataReuses"`
++	RetainedGraphBytes  int   `json:"retainedGraphBytes"`
+ 	ArtifactHits        int   `json:"artifactHits"`
+ 	TypeChecks          int   `json:"typeChecks"`
+ 	ExternalBytes       int64 `json:"externalBytes"`
+@@ -665,10 +678,17 @@ func (e *Engine) Ownership() Ownership {
+ 	defer e.mu.RUnlock()
+ 	status := Ownership{Checkouts: len(e.checkouts), ArtifactEntries: len(e.artifacts),
+ 		Handoffs: len(e.handoffs), BusySlots: len(e.buildSlot), MetadataJobs: e.totals.MetadataJobs,
+-		MetadataMatches: e.totals.MetadataMatches, ArtifactHits: e.totals.Hits, TypeChecks: e.totals.TypeChecks,
++		MetadataMatches: e.totals.MetadataMatches, MetadataReuses: e.totals.MetadataReuses,
++		ArtifactHits: e.totals.Hits, TypeChecks: e.totals.TypeChecks,
+ 		ExternalBytes: e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
+ 	for _, live := range e.checkouts {
+ 		status.Snapshots += len(live.versions)
++		for _, snapshot := range live.versions {
++			status.RetainedGraphBytes += cap(snapshot.metadata)
++		}
++	}
++	for snapshot := range e.handoffs {
++		status.RetainedGraphBytes += cap(snapshot.metadata)
+ 	}
+ 	return status
+ }
+@@ -708,7 +728,7 @@ func (e *Engine) Stats() any {
+ 		for _, generation := range checkout.versions {
+ 			generations++
+ 			deltas += int64(len(generation.delta))
+-			checkoutMetadata += int(unsafe.Sizeof(*generation)) + 2*mapBytes + len(generation.checkout) + len(generation.root)
++			checkoutMetadata += int(unsafe.Sizeof(*generation)) + 2*mapBytes + len(generation.checkout) + len(generation.root) + cap(generation.metadata)
+ 			for _, tag := range generation.tags {
+ 				checkoutMetadata += int(unsafe.Sizeof(tag)) + len(tag)
+ 			}
+diff --git a/internal/semanticindex/engine_test.go b/internal/semanticindex/engine_test.go
+index b8f6bc3..0e29de4 100644
+--- a/internal/semanticindex/engine_test.go
++++ b/internal/semanticindex/engine_test.go
+@@ -134,7 +134,7 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
+ 	}
+ 	edited := strings.Replace(base, "func Lookup", "\nfunc Lookup", 1)
+ 	writeIndexedFile(t, root, edited)
+-	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, oldInputs, func(ctx context.Context) error {
++	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, watch.Snapshot{}, oldInputs, func(ctx context.Context) error {
+ 		current, err := watch.Scan(ctx, options)
+ 		if err != nil {
+ 			return err
+@@ -151,7 +151,7 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, newInputs, func(context.Context) error { return ErrInputsChanged })
++	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, watch.Snapshot{}, newInputs, func(context.Context) error { return ErrInputsChanged })
+ 	if !errors.Is(err, ErrInputsChanged) || engine.number != initial.Generation || len(engine.artifacts) != 2 {
+ 		t.Fatalf("failed validation changed live index: generation=%d, artifacts=%d, error=%v", engine.number, len(engine.artifacts), err)
+ 	}
+@@ -159,7 +159,7 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
+ 	if err != nil || len(prior.Locations) != 1 || prior.Locations[0].StartLine != 2 {
+ 		t.Fatalf("failed validation did not retain the owned predecessor: result=%+v, error=%v", prior, err)
+ 	}
+-	updated, err := engine.Reconcile(t.Context(), "root", initial.Generation, newInputs, func(ctx context.Context) error { return ctx.Err() })
++	updated, err := engine.Reconcile(t.Context(), "root", initial.Generation, watch.Snapshot{}, newInputs, func(ctx context.Context) error { return ctx.Err() })
+ 	if err != nil || updated.Work.Hits != 1 || updated.Work.TypeChecks != 1 || updated.Work.Parses != 1 {
+ 		t.Fatalf("successor got work %+v and error %v", updated.Work, err)
+ 	}
+diff --git a/internal/semanticindex/external.go b/internal/semanticindex/external.go
+index 145d6b3..85fb72c 100644
+--- a/internal/semanticindex/external.go
++++ b/internal/semanticindex/external.go
+@@ -19,10 +19,15 @@ type discoveredInputs struct {
+ 	external  *externalWitness
+ 	graph     [sha256.Size]byte
+ 	workspace [sha256.Size]byte
++	metadata  []byte
+ }
+ 
+ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, error) {
+ 	stats := builder.stats
++	if retained, ok := reuseMetadata(ctx, p, prior, builder); ok {
++		stats.MetadataReuses++
++		return retained, nil
++	}
+ 	environment := e.environment
+ 	if p.inputs != nil {
+ 		environment = freshMetadataEnvironment(environment)
+@@ -47,6 +52,15 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
+ 		if err != nil {
+ 			return discoveredInputs{}, err
+ 		}
++		if p.goHeaders && p.unaliased {
++			if prior != nil && discovery.graph == prior.graph && prior.metadata != nil {
++				discovery.metadata = prior.metadata
++			} else {
++				start := time.Now()
++				discovery.metadata = retainMetadata(order)
++				stats.elapsed("retain-metadata", start)
++			}
++		}
+ 	}
+ 	start = time.Now()
+ 	if p.inputs != nil && prior != nil && prior.external != nil && p.goHeaders == prior.goHeaders && discovery.graph == prior.graph && slices.Equal(prior.tags, p.Tags) {
+diff --git a/internal/semanticindex/external_test.go b/internal/semanticindex/external_test.go
+index 18d2e8e..376529d 100644
+--- a/internal/semanticindex/external_test.go
++++ b/internal/semanticindex/external_test.go
+@@ -59,14 +59,14 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
+ 	}
+ 	replaceSameStat("tag.go", strings.Replace(ignored, "freebsd", "linux  ", 1))
+ 	checkCurrent(false)
+-	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, func(ctx context.Context) error { return ctx.Err() })
++	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, watch.Snapshot{}, inputs, func(ctx context.Context) error { return ctx.Err() })
+ 	if err != nil || pub.Work.MetadataJobs != 2 || pub.Work.TypeChecks != 2 {
+ 		t.Fatalf("activated source must be loaded and analyzed: work=%+v error=%v", pub.Work, err)
+ 	}
+ 	checkCurrent(true)
+ 	replaceSameStat("dep_test.go", strings.Replace(test, "package dep", "package bad", 1)+"// Smaller body.\n}\n")
+ 	checkCurrent(false)
+-	if _, err := engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, func(ctx context.Context) error { return ctx.Err() }); err == nil {
++	if _, err := engine.Reconcile(ctx, pub.Checkout, pub.Generation, watch.Snapshot{}, inputs, func(ctx context.Context) error { return ctx.Err() }); err == nil {
+ 		t.Fatal("malformed test package was accepted")
+ 	}
+ }
+@@ -139,7 +139,7 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T)
+ 	}
+ 	update := func(base Publication, wantJobs, wantMatches int) Publication {
+ 		t.Helper()
+-		next, err := engine.Reconcile(ctx, base.Checkout, base.Generation, observe(), func(ctx context.Context) error { return ctx.Err() })
++		next, err := engine.Reconcile(ctx, base.Checkout, base.Generation, watch.Snapshot{}, observe(), func(ctx context.Context) error { return ctx.Err() })
+ 		if err != nil || next.Work.MetadataJobs != wantJobs || next.Work.MetadataMatches != wantMatches {
+ 			t.Fatalf("reconcile got work %+v and error %v", next.Work, err)
+ 		}
+diff --git a/internal/semanticindex/facts.go b/internal/semanticindex/facts.go
+index b0d5a3b..bdabd52 100644
+--- a/internal/semanticindex/facts.go
++++ b/internal/semanticindex/facts.go
+@@ -14,6 +14,8 @@ import (
+ 	"unicode/utf8"
+ 
+ 	"golang.org/x/tools/go/gcexportdata"
++
++	"github.com/go-extras/goplsd/internal/watch"
+ 	"golang.org/x/tools/go/types/objectpath"
+ )
+ 
+@@ -35,6 +37,7 @@ type artifact struct {
+ 	local   string
+ 	exports []byte
+ 	facts   factIndex
++	headers map[string]watch.GoHeader
+ }
+ 
+ type factIndex interface {
+@@ -57,6 +60,7 @@ type packageBatch struct {
+ 	artifacts map[string]*artifact
+ 	stats     *Work
+ 	layout    string
++	goHeaders bool
+ }
+ 
+ type importer struct {
+@@ -104,6 +108,14 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
+ 			return nil, err
+ 		}
+ 		files = append(files, file)
++		if b.goHeaders && !strings.HasPrefix(src.name, "external:") {
++			if header := watch.ProveGoHeader(src.data); header.Bytes != 0 {
++				if result.headers == nil {
++					result.headers = make(map[string]watch.GoHeader, len(version.sources))
++				}
++				result.headers[src.name] = header
++			}
++		}
+ 	}
+ 	b.stats.elapsed("parse", start)
+ 	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: types.SizesFor("gc", "amd64")}
+diff --git a/internal/semanticindex/inputs.go b/internal/semanticindex/inputs.go
+index 25811ba..028b6f6 100644
+--- a/internal/semanticindex/inputs.go
++++ b/internal/semanticindex/inputs.go
+@@ -57,6 +57,7 @@ type packageVersion struct {
+ type Work struct {
+ 	MetadataJobs        int              `json:"metadataJobs"`
+ 	MetadataMatches     int              `json:"metadataMatches"`
++	MetadataReuses      int              `json:"metadataReuses"`
+ 	LogicalBytesRead    int64            `json:"logicalBytesRead"`
+ 	ObservedKeyBytes    int64            `json:"observedKeyBytes"`
+ 	ExternalBytes       int64            `json:"externalBytes"`
+@@ -168,7 +169,11 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
+ 	}
+ 	decodeStart := time.Now()
+ 	defer stats.elapsed("metadata-decode", decodeStart)
+-	decoder := json.NewDecoder(&stdout.buffer)
++	return decodePackageOrder(&stdout.buffer)
++}
++
++func decodePackageOrder(input io.Reader) ([]packageInput, error) {
++	decoder := json.NewDecoder(input)
+ 	var packages []packageInput
+ 	for {
+ 		var pkg packageInput
+@@ -193,17 +198,18 @@ type moduleKey struct {
+ }
+ 
+ type keyBuilder struct {
+-	ctx        context.Context
+-	maxBytes   int64
+-	inputBytes int64
+-	root       string
+-	stats      *Work
+-	checked    map[string]struct{}
+-	workspace  map[string]watch.Fingerprint
+-	external   map[string]watch.Fingerprint
+-	toolchain  string
+-	namespace  string
+-	tags       []string
++	ctx             context.Context
++	maxBytes        int64
++	inputBytes      int64
++	root            string
++	stats           *Work
++	checked         map[string]struct{}
++	verifiedSources map[string][]byte
++	workspace       map[string]watch.Fingerprint
++	external        map[string]watch.Fingerprint
++	toolchain       string
++	namespace       string
++	tags            []string
+ }
+ 
+ // workspaceMetadataDigest compares the observed checkout with the prior
+@@ -347,6 +353,10 @@ func (b *keyBuilder) readSources(sources []source) error {
+ 			continue
+ 		}
+ 		path := sources[i].path
++		if data, ok := b.verifiedSources[path]; ok {
++			sources[i].data = data
++			continue
++		}
+ 		data, err := b.readInput(path, b.inputScope(path)[path].Size)
+ 		if errors.Is(err, ErrInputBudget) || errors.Is(err, os.ErrNotExist) {
+ 			return ErrInputsChanged
+diff --git a/internal/semanticindex/metadata_retained.go b/internal/semanticindex/metadata_retained.go
+new file mode 100644
+index 0000000..5b1b31b
+--- /dev/null
++++ b/internal/semanticindex/metadata_retained.go
+@@ -0,0 +1,131 @@
++package semanticindex
++
++import (
++	"bytes"
++	"compress/gzip"
++	"context"
++	"crypto/sha256"
++	"encoding/json"
++	"path/filepath"
++	"slices"
++	"strings"
++	"time"
++
++	"github.com/go-extras/goplsd/internal/watch"
++)
++
++// Keep resident graph data bounded independently of the transient Go output
++// budget. A larger graph still works through ordinary discovery.
++const maxRetainedGraph = 2 << 20
++
++func retainMetadata(order []packageInput) []byte {
++	output := limitedOutput{max: maxRetainedGraph}
++	compressed, err := gzip.NewWriterLevel(&output, gzip.BestSpeed)
++	if err != nil {
++		return nil
++	}
++	encoder := json.NewEncoder(compressed)
++	for _, input := range order {
++		if err := encoder.Encode(input); err != nil {
++			_ = compressed.Close()
++			return nil
++		}
++	}
++	if err := compressed.Close(); err != nil {
++		return nil
++	}
++	return output.buffer.Bytes()
++}
++
++// reuseMetadata applies only to a validated reconciliation of a qualified
++// checkout. It permits changes to selected Go bodies whose bounded loader
++// prefix still matches. Full file digests continue to key package artifacts.
++func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, b *keyBuilder) (discoveredInputs, bool) {
++	if !p.goHeaders || !p.unaliased || p.validate == nil || prior == nil || len(prior.metadata) == 0 ||
++		p.previous.HasAliases || p.previous.Revision == "" || p.previous.Revision != prior.inputRevision || !slices.Equal(p.Tags, prior.tags) {
++		return discoveredInputs{}, false
++	}
++	start := time.Now()
++	defer b.stats.elapsed("retained-metadata-proof", start)
++	changed, ok := changedGoSources(p.previous.Entries, p.inputs)
++	if !ok || len(changed) == 0 {
++		return discoveredInputs{}, false
++	}
++	reader, err := gzip.NewReader(bytes.NewReader(prior.metadata))
++	if err != nil {
++		return discoveredInputs{}, false
++	}
++	order, decodeErr := decodePackageOrder(reader)
++	closeErr := reader.Close()
++	if decodeErr != nil || closeErr != nil || len(order) == 0 || !verifyChangedGoHeaders(order, prior, changed, b) {
++		return discoveredInputs{}, false
++	}
++	d := discoveredInputs{order: order, metadata: prior.metadata, external: prior.external, graph: prior.graph}
++	if prior.external != nil {
++		observed, err := watch.Scan(ctx, prior.external.options)
++		if err != nil || observed.Revision != prior.external.revision {
++			return discoveredInputs{}, false
++		}
++		d.inputs = observed
++	}
++	d.workspace, err = b.workspaceMetadataDigest()
++	return d, err == nil
++}
++
++func changedGoSources(previous, observed map[string]watch.Fingerprint) (map[string]struct{}, bool) {
++	if len(previous) != len(observed) {
++		return nil, false
++	}
++	changed := make(map[string]struct{})
++	for path, old := range previous {
++		current, present := observed[path]
++		if !present {
++			return nil, false
++		}
++		if old == current {
++			continue
++		}
++		if !old.Mode.IsRegular() || old.Mode != current.Mode || !strings.HasSuffix(path, ".go") ||
++			old.HeaderBytes != 0 || current.HeaderBytes != 0 {
++			return nil, false
++		}
++		changed[path] = struct{}{}
++	}
++	return changed, true
++}
++
++func verifyChangedGoHeaders(order []packageInput, prior *snapshot, changed map[string]struct{}, b *keyBuilder) bool {
++	verified := make(map[string][]byte, len(changed))
++	for _, pkg := range order {
++		if !watch.Within(b.root, pkg.Dir) {
++			continue
++		}
++		for _, name := range pkg.GoFiles {
++			path := filepath.Join(pkg.Dir, name)
++			if _, ok := changed[path]; !ok {
++				continue
++			}
++			old, replaced := prior.delta[pkg.ImportPath]
++			if !replaced {
++				old = prior.base[pkg.ImportPath]
++			}
++			if old.artifact == nil {
++				return false
++			}
++			header, ok := old.artifact.headers[logical(b.root, path)]
++			if !ok {
++				return false
++			}
++			data, err := b.readInput(path, b.workspace[path].Size)
++			if err != nil || len(data) < header.Bytes || sha256.Sum256(data[:header.Bytes]) != header.Digest {
++				return false
++			}
++			verified[path] = data
++		}
++	}
++	if len(verified) != len(changed) {
++		return false
++	}
++	b.verifiedSources = verified
++	return true
++}
+diff --git a/internal/service/indexed.go b/internal/service/indexed.go
+index 9569542..95e0b15 100644
+--- a/internal/service/indexed.go
++++ b/internal/service/indexed.go
+@@ -104,6 +104,8 @@ func (p *indexPool) status() IndexStatus {
+ 		status.BusySlots += owned.BusySlots
+ 		status.MetadataJobs += owned.MetadataJobs
+ 		status.MetadataMatches += owned.MetadataMatches
++		status.MetadataReuses += owned.MetadataReuses
++		status.RetainedGraphBytes += owned.RetainedGraphBytes
+ 		status.ArtifactHits += owned.ArtifactHits
+ 		status.TypeChecks += owned.TypeChecks
+ 		status.ExternalBytes += owned.ExternalBytes
+@@ -278,7 +280,7 @@ func (s *indexedSession) Connect(ctx context.Context) (manager.Client, error) {
+ 	return &indexedClient{session: s, snapshot: s.snapshot.Load()}, nil
+ }
+ 
+-func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint64, before watch.Snapshot, validate func(context.Context) error) error {
++func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint64, previous, observed watch.Snapshot, validate func(context.Context) error) error {
+ 	select {
+ 	case <-s.done:
+ 		return contract.NewError(contract.CodeStaleGeneration, s.Identity(), nil)
+@@ -291,7 +293,7 @@ func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint6
+ 		return err
+ 	}
+ 	prior := s.snapshot.Load()
+-	publication, err := s.group.engine.Reconcile(ctx, s.checkout, prior.generation, before, validate)
++	publication, err := s.group.engine.Reconcile(ctx, s.checkout, prior.generation, previous, observed, validate)
+ 	if err != nil {
+ 		return indexLoadError(prior.identity, err)
+ 	}
+diff --git a/internal/service/indexed_body_metadata_test.go b/internal/service/indexed_body_metadata_test.go
+new file mode 100644
+index 0000000..e69c459
+--- /dev/null
++++ b/internal/service/indexed_body_metadata_test.go
+@@ -0,0 +1,135 @@
++package service
++
++import (
++	"context"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	qt "github.com/frankban/quicktest"
++	"github.com/modelcontextprotocol/go-sdk/mcp"
++
++	"github.com/go-extras/goplsd/internal/bridge"
++	"github.com/go-extras/goplsd/internal/project"
++	"github.com/go-extras/goplsd/internal/testmodule"
++	"github.com/go-extras/goplsd/internal/watch"
++)
++
++func TestIndexedMCPBodyMetadataReuse(t *testing.T) {
++	c := qt.New(t)
++	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
++	t.Cleanup(stop)
++	root, err := filepath.EvalSymlinks(t.TempDir())
++	c.Assert(err, qt.IsNil)
++	name := filepath.Join(root, "fixture.go")
++	const source = "package fixture\nimport \"strings\"\nfunc A() { _ = strings.Builder{} }\nfunc Lookup() int { return 1 }\nfunc Use() int { return Lookup() }\n"
++	c.Assert(os.WriteFile(name, []byte(source), 0o600), qt.IsNil)
++	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/body\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
++	s, _, runtimeDir := serveIndexedFixture(t, ctx)
++	registered := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
++		Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": {
++			GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off",
++		}},
++	}})
++	c.Assert(registered.Error, qt.IsNil)
++	client, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
++	definition := func(text string) indexPoint {
++		t.Helper()
++		result := callIndexedTool(t, ctx, client, indexDefinition,
++			map[string]any{"uri": watch.PathURI(name), "byteOffset": strings.LastIndex(text, "Lookup")})
++		c.Assert(result.Locations, qt.HasLen, 1)
++		return result.Locations[0].Range.Start
++	}
++	c.Assert(definition(source), qt.Equals, indexPoint{Line: 3, Character: 5})
++	initial := s.index.status()
++	if initial.ExternalHashedBytes == initial.ExternalBytes {
++		t.Skip("requires qualified direct Go SDK with header evidence")
++	}
++	changed := strings.Replace(source, "func A() { _", "func A() {\n _", 1)
++	c.Assert(os.WriteFile(name, []byte(changed), 0o600), qt.IsNil)
++	c.Assert(definition(changed), qt.Equals, indexPoint{Line: 4, Character: 5})
++	reused := s.index.status()
++	c.Assert(reused.MetadataJobs, qt.Equals, initial.MetadataJobs)
++	c.Assert(reused.MetadataReuses, qt.Equals, initial.MetadataReuses+1)
++	c.Assert(reused.RetainedGraphBytes, qt.Equals, initial.RetainedGraphBytes)
++
++	changed = strings.ReplaceAll(changed, "strings", "bytes")
++	changed = strings.ReplaceAll(changed, "Builder", "Buffer")
++	c.Assert(os.WriteFile(name, []byte(changed), 0o600), qt.IsNil)
++	c.Assert(definition(changed), qt.Equals, indexPoint{Line: 4, Character: 5})
++	after := s.index.status()
++	c.Assert(after.MetadataJobs, qt.Equals, reused.MetadataJobs+2)
++	c.Assert(after.MetadataReuses, qt.Equals, reused.MetadataReuses)
++}
++
++func TestIndexedMCPRejectsNewAlternateModulePackage(t *testing.T) {
++	for _, kind := range []string{"unchanged checkout", "body save"} {
++		t.Run(kind, func(t *testing.T) {
++			checkAlternateModule(t, kind == "body save")
++		})
++	}
++}
++
++func checkAlternateModule(t *testing.T, save bool) {
++	t.Helper()
++	c := qt.New(t)
++	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
++	t.Cleanup(stop)
++	root, err := filepath.EvalSymlinks(t.TempDir())
++	c.Assert(err, qt.IsNil)
++	moduleCache := t.TempDir()
++	goPath := testGo(t)
++	const parentModule = "example.test/outer"
++	const nestedModule = parentModule + "/sub"
++	const mod = "module example.test/topology\n\ngo 1.26.11\n\nrequire (\n" + parentModule + " v1.0.0\n" + nestedModule + " v1.0.0\n)\n"
++	const source = "package fixture\nimport \"" + nestedModule + "/pkg\"\nfunc Read() int { return pkg.Value }\nfunc Use() int { return Read() }\n"
++	name := filepath.Join(root, "fixture.go")
++	c.Assert(os.WriteFile(name, []byte(source), 0o600), qt.IsNil)
++	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte(mod), 0o600), qt.IsNil)
++	env := append(os.Environ(), "GOTOOLCHAIN=local", "GOWORK=off", "GOENV=off", "GOFLAGS=", "GOSUMDB=off",
++		"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GONOPROXY=none", "GOMODCACHE="+moduleCache, "GODEBUG=goindex=0")
++	for path, files := range map[string]map[string]string{
++		parentModule: {"sub/pkg/value.go": "package pkg\nconst Value = 1\n"},
++		nestedModule: {"placeholder.go": "package sub\n"},
++	} {
++		proxy := testmodule.Proxy(t, path, files)
++		// #nosec G204 -- The SDK reads only a local fixture proxy.
++		command := exec.CommandContext(ctx, goPath, "mod", "download", "-modcacherw", path)
++		command.Dir, command.Env = root, append(append([]string{}, env...), "GOPROXY="+watch.PathURI(proxy))
++		output, err := command.CombinedOutput()
++		c.Assert(err, qt.IsNil, qt.Commentf("download %s: %s", path, output))
++	}
++	s, _, runtimeDir := serveIndexedFixture(t, ctx)
++	registered := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
++		Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": {
++			GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off", Env: map[string]string{"GOMODCACHE": moduleCache},
++		}},
++	}})
++	c.Assert(registered.Error, qt.IsNil)
++	client, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
++	lookup := func(text string) map[string]any {
++		return map[string]any{"uri": watch.PathURI(name), "byteOffset": strings.LastIndex(text, "Read")}
++	}
++	answer := callIndexedTool(t, ctx, client, indexDefinition, lookup(source))
++	c.Assert(answer.Locations, qt.HasLen, 1)
++	newPackage := filepath.Join(moduleCache, nestedModule+"@"+testmodule.Version, "pkg")
++	c.Assert(os.Mkdir(newPackage, 0o700), qt.IsNil)
++	c.Assert(os.WriteFile(filepath.Join(newPackage, "value.go"), []byte("package pkg\nconst Value = 2\n"), 0o600), qt.IsNil)
++	current := source
++	if save {
++		current = strings.Replace(source, "return pkg.Value", "return 0 + pkg.Value", 1)
++		c.Assert(os.WriteFile(name, []byte(current), 0o600), qt.IsNil)
++	}
++	// #nosec G204 -- The frozen SDK checks the same owned, offline fixture.
++	oracle := exec.CommandContext(ctx, goPath, "list", "-mod=readonly", "-deps", "./...")
++	oracle.Dir, oracle.Env = root, append(env, "GOPROXY=off")
++	output, err := oracle.CombinedOutput()
++	c.Assert(err, qt.IsNotNil)
++	c.Assert(string(output), qt.Contains, "ambiguous import")
++	wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: lookup(current)})
++	c.Assert(err, qt.IsNil)
++	c.Assert(wire.IsError, qt.IsTrue, qt.Commentf("accepted graph Go considers ambiguous, body save = %t", save))
++}
+diff --git a/internal/watch/go_headers.go b/internal/watch/go_headers.go
+index 0784080..8870b48 100644
+--- a/internal/watch/go_headers.go
++++ b/internal/watch/go_headers.go
+@@ -2,6 +2,7 @@ package watch
+ 
+ import (
+ 	"bytes"
++	"crypto/sha256"
+ 	"go/ast"
+ 	"go/parser"
+ 	goscan "go/scanner"
+@@ -12,6 +13,22 @@ import (
+ 
+ const goHeaderProbeSize = 4096
+ 
++// GoHeader identifies the loader-visible prefix of a regular Go source file.
++type GoHeader struct {
++	Bytes  int
++	Digest [sha256.Size]byte
++}
++
++// ProveGoHeader returns a bounded prefix proof for a qualified Go loader.
++// A zero result requires ordinary metadata discovery.
++func ProveGoHeader(data []byte) GoHeader {
++	length := goHeaderLength(data[:min(len(data), goHeaderProbeSize)])
++	if length == 0 {
++		return GoHeader{}
++	}
++	return GoHeader{Bytes: length, Digest: sha256.Sum256(data[:length])}
++}
++
+ type goHeaderPlan struct {
+ 	full   map[string]bool
+ 	prefix map[string]int
+diff --git a/internal/watch/inventory.go b/internal/watch/inventory.go
+index 3eb8c91..d81bf7e 100644
+--- a/internal/watch/inventory.go
++++ b/internal/watch/inventory.go
+@@ -192,6 +192,7 @@ type Snapshot struct {
+ 	Bytes       int64
+ 	HashedBytes int64
+ 	Roots       map[string]RootIdentity
++	HasAliases  bool
+ }
+ 
+ // RootIdentity is an in-memory observation used by proposal validation. It is
+diff --git a/internal/watch/path.go b/internal/watch/path.go
+index cb14bb7..b55b5a1 100644
+--- a/internal/watch/path.go
++++ b/internal/watch/path.go
+@@ -69,6 +69,7 @@ func (s *scanner) walkResolved(parent *os.Root, name, logical, physical string,
+ 	if location.missing {
+ 		return nil
+ 	}
++	s.result.HasAliases = s.result.HasAliases || resolver.links != links
+ 	return s.walkPath(location.parent, location.name, logical, location.physical, ancestors, forced, resolver.links, false, 0)
+ }
+ 
+diff --git a/internal/watch/scan.go b/internal/watch/scan.go
+index 866941e..a655137 100644
+--- a/internal/watch/scan.go
++++ b/internal/watch/scan.go
+@@ -70,6 +70,7 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
+ 			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
+ 		}
+ 		roots[path] = scanRoot{root: root, physical: binding.physical, logical: path}
++		s.result.HasAliases = s.result.HasAliases || path != binding.physical
+ 		info, err := root.Stat(".")
+ 		if err != nil || !os.SameFile(binding.info, info) {
+ 			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
+@@ -140,6 +141,9 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
+ 	}
+ 	slices.Sort(paths)
+ 	hash := sha256.New()
++	if s.result.HasAliases {
++		_, _ = io.WriteString(hash, "aliases\n")
++	}
+ 	record := s.buffer[:0]
+ 	for _, path := range paths {
+ 		record = appendFingerprint(record[:0], path, s.result.Entries[path])
+diff --git a/scripts/scale_indexed_mcp.py b/scripts/scale_indexed_mcp.py
+index 0dcc9f9..a673f0d 100644
+--- a/scripts/scale_indexed_mcp.py
++++ b/scripts/scale_indexed_mcp.py
+@@ -162,7 +162,7 @@ def service_state(args, runtime, env):
+              "mcpClients": sum(item["clients"] for item in contexts), "editorSessions": len(status.get("editors") or []),
+              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends)}
+     index = status.get("index") or {}
+-    for key in ("externalBytes", "externalHashedBytes"):
++    for key in ("externalBytes", "externalHashedBytes", "metadataJobs", "metadataReuses", "retainedGraphBytes"):
+         if key in index:
+             state[key] = index[key]
+     return state
+@@ -302,6 +302,8 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
+                                 raise ValueError("indexed client identities do not match the requested worktrees")
+                         if args.save_body:
+                             source_save(row, registration_root, fixture, expected, clients[0])
++                            if arm == INDEXED:
++                                row["serviceAfterSave"] = service_state(args, runtime, env)
+                         if args.reconnect_module:
+                             module_reconnect(args, env, runtime, tree, row, clients[0], client_targets[0][0])
+                     row["afterAgentsExit"] = tree.sample(memory=True)

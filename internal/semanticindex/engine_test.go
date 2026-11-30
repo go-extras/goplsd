@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 func TestMetadataOutputBudgetAppliesToStreamCopy(t *testing.T) {
@@ -95,6 +97,159 @@ func TestPublishedSnapshotsShareIdenticalPackagesAndKeepOwnPositions(t *testing.
 	}
 	if len(index.artifacts) != 0 || len(index.checkouts) != 0 {
 		t.Fatal("releasing both checkouts left live artifacts")
+	}
+}
+
+func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T) {
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings",
+		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
+			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/update\n\ngo 1.26.11\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stable := filepath.Join(root, "stable")
+	if err := os.Mkdir(stable, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeIndexedFile(t, stable, "package stable\nfunc Value() int { return 2 }\n")
+	base := "package fixture\nimport \"example.test/update/stable\"\nfunc Lookup() int { return stable.Value() }\nfunc Use() int { return Lookup() }\n"
+	writeIndexedFile(t, root, base)
+	initial, err := engine.Attach(t.Context(), "root", root, nil)
+	if err != nil || initial.Work.TypeChecks != 2 {
+		t.Fatalf("initial attach got %d type checks and %v", initial.Work.TypeChecks, err)
+	}
+	query := Query{Checkout: "root", Generation: initial.Generation, File: "fixture.go", Offset: strings.LastIndex(base, "Lookup")}
+	options := watch.Options{Roots: []string{root}, MaxFiles: 30, MaxBytes: 1 << 20, MaxRegistrations: 1}
+	oldInputs, err := watch.Scan(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(base, "func Lookup", "\nfunc Lookup", 1)
+	writeIndexedFile(t, root, edited)
+	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, oldInputs, nil, func(ctx context.Context) error {
+		current, err := watch.Scan(ctx, options)
+		if err != nil {
+			return err
+		}
+		if current.Revision != oldInputs.Revision {
+			return ErrInputsChanged
+		}
+		return nil
+	})
+	if !errors.Is(err, ErrInputsChanged) {
+		t.Fatalf("unobserved source edit returned %v", err)
+	}
+	newInputs, err := watch.Scan(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editedQuery := Query{Checkout: "root", File: "fixture.go", Offset: strings.LastIndex(edited, "Lookup")}
+	var candidate Result
+	inspect := func(ctx context.Context, lookup SnapshotLookup) {
+		t.Helper()
+		var err error
+		candidate, err = lookup(ctx, editedQuery, false)
+		if err != nil || candidate.Checkout != "root" || len(candidate.Locations) != 1 || candidate.Locations[0].StartLine != 3 {
+			t.Fatalf("unexpected private candidate: result=%+v, error=%v", candidate, err)
+		}
+	}
+	editedFile := filepath.Join(root, "fixture.go")
+	fileInfo, err := os.Stat(editedFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateEdited := func(ctx context.Context) error {
+		current, err := watch.Scan(ctx, options)
+		if err != nil {
+			return err
+		}
+		if current.Revision != newInputs.Revision {
+			return ErrInputsChanged
+		}
+		return nil
+	}
+	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, newInputs, func(ctx context.Context, lookup SnapshotLookup) {
+		inspect(ctx, lookup)
+		writeIndexedFile(t, root, strings.Replace(edited, "func Use", "func Run", 1))
+		if err := os.Chtimes(editedFile, fileInfo.ModTime(), fileInfo.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}, validateEdited)
+	if !errors.Is(err, ErrInputsChanged) || engine.number != initial.Generation || len(engine.artifacts) != 2 {
+		t.Fatalf("failed validation changed live index: generation=%d, artifacts=%d, error=%v", engine.number, len(engine.artifacts), err)
+	}
+	editedQuery.Generation = candidate.Generation
+	if _, err := engine.Lookup(t.Context(), editedQuery, false); !errors.Is(err, ErrStaleGeneration) {
+		t.Fatalf("failed candidate is publicly accessible: %v", err)
+	}
+	prior, err := engine.Lookup(t.Context(), query, false)
+	if err != nil || len(prior.Locations) != 1 || prior.Locations[0].StartLine != 2 {
+		t.Fatalf("failed validation did not retain the owned predecessor: result=%+v, error=%v", prior, err)
+	}
+	writeIndexedFile(t, root, edited)
+	newInputs, err = watch.Scan(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := engine.Reconcile(t.Context(), "root", initial.Generation, newInputs, inspect, validateEdited)
+	if err != nil || updated.Work.Hits != 1 || updated.Work.TypeChecks != 1 || updated.Work.Parses != 1 {
+		t.Fatalf("successor got work %+v and error %v", updated.Work, err)
+	}
+	if candidate.Generation != updated.Generation {
+		t.Fatalf("candidate generation = %d, published generation = %d", candidate.Generation, updated.Generation)
+	}
+	query.Historical = true
+	if _, err := engine.Lookup(t.Context(), query, false); !errors.Is(err, ErrStaleGeneration) {
+		t.Fatalf("predecessor retained after successful transition: %v", err)
+	}
+	query.Historical, query.Generation, query.Offset = false, updated.Generation, strings.LastIndex(edited, "Lookup")
+	next, err := engine.Lookup(t.Context(), query, false)
+	if err != nil || len(next.Locations) != 1 || next.Locations[0].StartLine != 3 || len(engine.artifacts) != 2 {
+		t.Fatalf("unexpected successor: result=%+v, artifacts=%d, error=%v", next, len(engine.artifacts), err)
+	}
+}
+
+func TestObservedAttachReadsMissesAndUsesDigestsForHits(t *testing.T) {
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings",
+		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
+			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const declaration = "module example.test/observed\n\ngo 1.26.11\n"
+	writeDeclarationFixture(t, root, "go.mod", declaration)
+	const source = "package fixture\nfunc Lookup() int { return 1 }\nfunc Use() int { return Lookup() }\n"
+	writeIndexedFile(t, root, source)
+	inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 5, MaxBytes: 1 << 20, MaxRegistrations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeIndexedFile(t, root, strings.Replace(source, "return 1", "return 2", 1))
+	_, err = engine.AttachObserved(t.Context(), "changed-miss", root, nil, inputs, false)
+	if !errors.Is(err, ErrInputsChanged) {
+		t.Fatalf("cache miss parsed input that differed from the observation: %v", err)
+	}
+	writeIndexedFile(t, root, source)
+	cold, err := engine.AttachObserved(t.Context(), "cold", root, nil, inputs, false)
+	if err != nil || cold.Work.TypeChecks != 1 || cold.Work.LogicalBytesRead != int64(len(source)+len(declaration)) {
+		t.Fatalf("cache miss did not read and verify source bytes: work=%+v, error=%v", cold.Work, err)
+	}
+	warm, err := engine.AttachObserved(t.Context(), "warm", root, nil, inputs, false)
+	if err != nil || warm.Work.Hits != 1 || warm.Work.TypeChecks != 0 || warm.Work.ObservedKeyBytes != int64(len(source)) || warm.Work.LogicalBytesRead != int64(len(declaration)) {
+		t.Fatalf("cache hit reread selected source bytes: work=%+v, error=%v", warm.Work, err)
 	}
 }
 

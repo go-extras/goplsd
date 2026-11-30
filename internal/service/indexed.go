@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
@@ -59,27 +64,59 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 	spec.Key = indexedKey(spec.Key)
 	spec.ShardKey = indexedPrefix + spec.ProfileKey
 	spec.Indexed, spec.IndexTags = true, tags
+	spec.IndexGoHeaders = resolved.HasDirectGoSDK() && (profile.GoVersion == "go1.26.11" || profile.GoVersion == "go1.27.4")
 	return spec, nil
 }
 
 type indexGroup struct {
-	engine *semanticindex.Engine
-	epoch  uint64
-	users  int
-}
-
-// The manager owns all indexed leases. Groups keep only engines with an
-// opening or live session, and use the same active-context budget as gopls.
-type indexPool struct {
-	mu       sync.Mutex
-	groups   map[string]*indexGroup
+	engine   *semanticindex.Engine
+	sessions map[string]*indexedSession
 	epoch    uint64
-	maxBytes int64
-	maxFiles int
+	users    int
 }
 
-func newIndexPool(maxFiles int, maxBytes int64) *indexPool {
-	return &indexPool{groups: make(map[string]*indexGroup), maxFiles: maxFiles, maxBytes: maxBytes}
+// The manager owns all indexed leases. Groups live while they have a session
+// or a bounded replacement handoff.
+type indexPool struct {
+	mu           sync.Mutex
+	groups       map[string]*indexGroup
+	handoffSlots chan struct{}
+	epoch        uint64
+	maxBytes     int64
+	maxFiles     int
+}
+
+type IndexStatus struct {
+	Groups int `json:"groups"`
+	semanticindex.Ownership
+}
+
+// status samples resident shards. Build counters expire with their shard.
+func (p *indexPool) status() IndexStatus {
+	p.mu.Lock()
+	groups := slices.Collect(maps.Values(p.groups))
+	p.mu.Unlock()
+	status := IndexStatus{Groups: len(groups)}
+	for _, group := range groups {
+		owned := group.engine.Ownership()
+		status.Checkouts += owned.Checkouts
+		status.Snapshots += owned.Snapshots
+		status.ArtifactEntries += owned.ArtifactEntries
+		status.Handoffs += owned.Handoffs
+		status.BusySlots += owned.BusySlots
+		status.MetadataJobs += owned.MetadataJobs
+		status.MetadataMatches += owned.MetadataMatches
+		status.ArtifactHits += owned.ArtifactHits
+		status.TypeChecks += owned.TypeChecks
+		status.ExternalBytes += owned.ExternalBytes
+		status.ExternalHashedBytes += owned.ExternalHashedBytes
+		status.ExternalGoCandidates += owned.ExternalGoCandidates
+	}
+	return status
+}
+
+func newIndexPool(maxFiles int, maxBytes int64, maxHandoffs int) *indexPool {
+	return &indexPool{groups: make(map[string]*indexGroup), handoffSlots: make(chan struct{}, max(0, maxHandoffs)), maxFiles: maxFiles, maxBytes: maxBytes}
 }
 
 func (p *indexPool) acquire(spec manager.Spec) *indexGroup {
@@ -92,7 +129,7 @@ func (p *indexPool) acquire(spec manager.Spec) *indexGroup {
 			GoExecutable: spec.GoExecutable, BuildKey: spec.ProfileKey,
 			Environment: append(append([]string{}, spec.Environment...), "GOFLAGS=-mod=readonly", "GOPACKAGESDRIVER=off"),
 			Reuse:       true, Layout: "postings", MaxInputBytes: p.maxBytes, MaxInputFiles: p.maxFiles,
-		})}
+		}), sessions: make(map[string]*indexedSession)}
 		p.groups[spec.ShardKey] = group
 	}
 	group.users++
@@ -102,57 +139,113 @@ func (p *indexPool) acquire(spec manager.Spec) *indexGroup {
 func (p *indexPool) release(shard string, group *indexGroup) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.releaseLocked(shard, group)
+}
+
+func (p *indexPool) releaseLocked(shard string, group *indexGroup) {
 	group.users--
 	if group.users == 0 {
 		delete(p.groups, shard)
 	}
 }
 
-func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint64) (manager.Session, error) {
+// pinReplacement keeps one predecessor's facts in the same profile shard.
+// Handoffs consume their own slots and expire when the replacing attach exits.
+// A saturated pool continues the ordinary retiring and opening path.
+func (p *indexPool) pinReplacement(shard string, ids []string) func() {
+	if len(ids) == 0 {
+		return nil
+	}
+	select {
+	case p.handoffSlots <- struct{}{}:
+	default:
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if group := p.groups[shard]; group != nil {
+		for _, id := range ids {
+			session := group.sessions[id]
+			if session == nil {
+				continue
+			}
+			if release := group.engine.HoldForReplacement(session.checkout); release != nil {
+				group.users++
+				return func() {
+					release()
+					p.release(shard, group)
+					<-p.handoffSlots
+				}
+			}
+		}
+	}
+	<-p.handoffSlots
+	return nil
+}
+
+func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint64, inputs watch.Snapshot) (manager.Session, error) {
 	group := p.acquire(spec)
 	identity := contract.Identity{ContextID: spec.ContextID, BackendEpoch: group.epoch, Generation: generation}
 	checkout := fmt.Sprintf("%s/%d", spec.Key, generation)
-	publication, err := group.engine.Attach(ctx, checkout, spec.Root, spec.IndexTags)
+	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs, spec.IndexGoHeaders)
 	if err != nil {
 		p.release(spec.ShardKey, group)
-		code := contract.CodeWorkspaceLoadFailed
-		switch {
-		case errors.Is(err, semanticindex.ErrInputBudget):
-			code = contract.CodeResourceExhausted
-		case errors.Is(err, semanticindex.ErrInputsChanged):
-			code = contract.CodeNotReady
-		default:
-			if typed, ok := errors.AsType[*contract.Error](err); ok {
-				code = typed.Data().Code
-			}
-		}
-		return nil, failure(code, err)
+		return nil, indexLoadError(identity, err)
 	}
-	return &indexedSession{pool: p, group: group, shard: spec.ShardKey, root: spec.Root,
-		identity: identity, checkout: publication.Checkout, generation: publication.Generation,
-		done: make(chan struct{}), closing: make(chan struct{}, 1)}, nil
+	session := &indexedSession{pool: p, group: group, shard: spec.ShardKey, root: spec.Root, checkout: publication.Checkout,
+		done: make(chan struct{}), closing: make(chan struct{}, 1)}
+	session.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
+	p.mu.Lock()
+	group.sessions[spec.ContextID] = session
+	p.mu.Unlock()
+	return session, nil
+}
+
+func indexLoadError(identity contract.Identity, err error) error {
+	code := contract.CodeWorkspaceLoadFailed
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		code = contract.CodeTimeout
+	case errors.Is(err, context.Canceled):
+		code = contract.CodeCancelled
+	case errors.Is(err, semanticindex.ErrInputBudget):
+		code = contract.CodeResourceExhausted
+	case errors.Is(err, semanticindex.ErrInputsChanged):
+		code = contract.CodeNotReady
+	case errors.Is(err, semanticindex.ErrStaleGeneration):
+		code = contract.CodeStaleGeneration
+	default:
+		if typed, ok := errors.AsType[*contract.Error](err); ok {
+			return typed
+		}
+	}
+	return contract.NewError(code, identity, err)
+}
+
+type indexedSnapshot struct {
+	identity   contract.Identity
+	generation uint64
 }
 
 type indexedSession struct {
-	pool       *indexPool
-	group      *indexGroup
-	shard      string
-	root       string
-	identity   contract.Identity
-	checkout   string
-	generation uint64
-	done       chan struct{}
-	closing    chan struct{}
+	pool     *indexPool
+	group    *indexGroup
+	shard    string
+	root     string
+	checkout string
+	snapshot atomic.Pointer[indexedSnapshot]
+	done     chan struct{}
+	closing  chan struct{}
 }
 
-func (s *indexedSession) Identity() contract.Identity { return s.identity }
+func (s *indexedSession) Identity() contract.Identity { return s.snapshot.Load().identity }
 func (s *indexedSession) Done() <-chan struct{}       { return s.done }
 func (s *indexedSession) Err() error                  { return nil }
 
 func (s *indexedSession) available(ctx context.Context) error {
 	select {
 	case <-s.done:
-		return contract.NewError(contract.CodeStaleGeneration, s.identity, nil)
+		return contract.NewError(contract.CodeStaleGeneration, s.Identity(), nil)
 	default:
 		return ctx.Err()
 	}
@@ -162,7 +255,7 @@ func (s *indexedSession) SnapshotCurrent(ctx context.Context) (bool, error) {
 	if err := s.available(ctx); err != nil {
 		return false, err
 	}
-	current, err := s.group.engine.Current(ctx, s.checkout, s.generation)
+	current, err := s.group.engine.Current(ctx, s.checkout, s.snapshot.Load().generation)
 	if typed, ok := errors.AsType[*contract.Error](err); ok && typed.Data().Code == contract.CodeUnavailableRoot {
 		return false, nil // The manager may rebuild against the new graph.
 	}
@@ -172,7 +265,7 @@ func (s *indexedSession) SnapshotCurrent(ctx context.Context) (bool, error) {
 func (s *indexedSession) Barrier(ctx context.Context) error {
 	current, err := s.SnapshotCurrent(ctx)
 	if err == nil && !current {
-		err = contract.NewError(contract.CodeNotReady, s.identity, nil)
+		err = contract.NewError(contract.CodeNotReady, s.Identity(), nil)
 	}
 	return err
 }
@@ -185,7 +278,38 @@ func (s *indexedSession) Connect(ctx context.Context) (manager.Client, error) {
 	if err := s.available(ctx); err != nil {
 		return nil, err
 	}
-	return &indexedClient{session: s}, nil
+	return &indexedClient{session: s, snapshot: s.snapshot.Load()}, nil
+}
+
+func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint64, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+	select {
+	case <-s.done:
+		return contract.NewError(contract.CodeStaleGeneration, s.Identity(), nil)
+	case <-ctx.Done():
+		return ctx.Err()
+	case s.closing <- struct{}{}:
+	}
+	defer func() { <-s.closing }()
+	if err := s.available(ctx); err != nil {
+		return err
+	}
+	prior := s.snapshot.Load()
+	identity := prior.identity
+	identity.Generation = generation
+	var prepare func(context.Context, semanticindex.SnapshotLookup)
+	if inspect != nil {
+		prepare = func(ctx context.Context, lookup semanticindex.SnapshotLookup) {
+			inspect(ctx, func(ctx context.Context, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+				return s.lookupIndexedTool(ctx, identity, params, lookup)
+			})
+		}
+	}
+	publication, err := s.group.engine.Reconcile(ctx, s.checkout, prior.generation, before, prepare, validate)
+	if err != nil {
+		return indexLoadError(prior.identity, err)
+	}
+	s.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
+	return nil
 }
 
 func (s *indexedSession) Close(ctx context.Context) error {
@@ -202,11 +326,17 @@ func (s *indexedSession) Close(ctx context.Context) error {
 		return nil
 	default:
 	}
-	if err := s.group.engine.Release(ctx, s.checkout, s.generation); err != nil {
+	if err := s.group.engine.Release(ctx, s.checkout, s.snapshot.Load().generation); err != nil {
 		return err
 	}
 	p := s.pool
-	p.release(s.shard, s.group)
+	p.mu.Lock()
+	id := s.Identity().ContextID
+	if s.group.sessions[id] == s {
+		delete(s.group.sessions, id)
+	}
+	p.releaseLocked(s.shard, s.group)
+	p.mu.Unlock()
 	close(s.done)
 	return nil
 }

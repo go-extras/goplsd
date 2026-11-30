@@ -145,6 +145,18 @@ return `unsupported_index_query`. Unsupported profiles return
 return a readiness, load, or resource error. Save edits to include them in an
 indexed generation.
 
+Ordinary saved-file changes can replace an indexed generation within the same
+session. Unchanged package artifacts stay available while the broker builds and
+validates the successor. The broker waits for prior result deliveries before
+replacing a generation and prunes unreferenced artifacts after publication.
+Indexed callers can share a dependency scan when they use the same pinned
+scope and were waiting before the scan began. Each later caller waits for its
+own observation window.
+For a ready generation the indexed tool can perform its read before the
+filesystem scan and validate the result before delivery. If the scan detects a
+compatible source change, the broker can publish a successor and retry the
+read once using the same request deadline.
+
 Use a separate native `goplsd mcp` connection for broader Go tools or explicit
 attachment to an editor's unsaved buffers. An indexed request uses its selected
 checkout and profile throughout and does not automatically open a native keeper.
@@ -229,13 +241,28 @@ a child remains independently selectable despite the parent's filters.
 
 ## Freshness and edit proposals
 
-Every admitted semantic operation reconciles a bounded content-hash inventory
+Every admitted native semantic operation reconciles a bounded content-hash inventory
 before dispatch and checks it again before accepting the result. A detected
 change rebuilds the keeper, waits for initial load, validates package metadata,
 and reconnects that client's native MCP transport. The private backend's
 filesystem-cache generation patch prevents unchanged inode/mtime from defeating
 this reconstruction. Polling also discovers package additions, atomic file
 replacement, embedded resources, local dependencies and bulk Git changes.
+
+An opt-in indexed query can read the published immutable snapshot immediately.
+Indexed lookups and checkout verification can overlap within a context under
+the normal global request budget. A full checkout observation can serve the
+requests that registered before that observation started. The broker also
+verifies external content alongside the checkout observation. Both checks
+and the published generation must agree before delivery.
+Ordinary saved-source changes can reconcile the index and trigger one retry
+within the original request deadline. Indexed maintenance checks readiness in
+the background when the request queue is empty. A new query in the same index
+shard cancels the background check and verifies the result on its own path.
+
+Repeated checks of a bound single-module index can reuse Go build facts after
+verifying the checkout, configuration, and supported direct SDK by content.
+Changes to a selection input fall back to full workspace resolution.
 
 A delivered LSP notification is not a flush acknowledgement. Freshness means
 the broker accepted matching bounded disk observations around the operation.
@@ -337,6 +364,17 @@ The private variant is pinned; arbitrary newer gopls versions are not accepted.
 Context state, generation, epoch, lease/request counts, freshness, queues,
 watch registrations, configured budgets and recent removal events are distinct
 from process state. A live PID alone never means ready.
+
+The `index` section counts resident profile groups, checkouts, snapshots,
+package artifact entries, replacement handoffs, and occupied engine slots.
+It also totals metadata commands, verified metadata matches, artifact hits,
+and type checks from successful publications in the resident groups. These
+counters expire with a group. Use the manager's activity and queue fields
+alongside them when checking cleanup under load.
+
+`index.externalBytes` and `index.externalHashedBytes` describe the external
+inventories used during successful index builds. The former counts the full
+file sizes charged to the inventory budget. The latter counts hashed bytes.
 
 `doctor` resolves a selected workspace and reports a concrete remediation on
 failure. `support --json` emits a local support bundle with project names and

@@ -1,0 +1,655 @@
+{
+  "allocatorProbe": false,
+  "candidateSHA256": "29fd011c9bcbb17e1b89c7b32f5ff0fe6e2102e75f3cdb35f6fdcec2d907db02",
+  "candidateVCS": {
+    "vcs.modified": "false",
+    "vcs.revision": "2982d5d99e596440e71bf2d14dcc0c0828193b59",
+    "vcs.time": "2026-11-30T04:52:49Z"
+  },
+  "fixture": {
+    "corpus": "ptah",
+    "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "harnessSHA256": "a331f6094e3d59fbe9887bddba0635e1346c5ea3ab97cb7588f2909c6cce50e1",
+  "observations": [
+    {
+      "churn": {
+        "configurationUpdate": {
+          "elapsedMs": 13113.428826,
+          "work": {
+            "bytesHashed": 130079308,
+            "cacheHits": 0,
+            "cacheMisses": 2045,
+            "encodedFactBytes": 0,
+            "logicalBytesRead": 125072504,
+            "metadataJobs": 1,
+            "missReasons": {
+              "local-input": 2037,
+              "new-package": 8
+            },
+            "parseActions": 9222,
+            "serializedBytes": 56619333,
+            "stageNanos": {
+              "discovery": 975632367,
+              "export-serialization": 1195258723,
+              "fact-index": 5701627468,
+              "go-list-command": 966896003,
+              "metadata-decode": 8727407,
+              "metadata-load": 975631656,
+              "parse": 1350784136,
+              "sha256-and-encoding": 57796797,
+              "type-check": 3592846050,
+              "verified-input-hashing": 288349356,
+              "verified-input-read": 186003946
+            },
+            "typeCheckActions": 2044
+          }
+        },
+        "divergedLivingSiblings": {
+          "basePackages": 2045,
+          "builds": 5,
+          "declarations": 148996,
+          "deltaEntries": 0,
+          "exportPayloadBytes": 56619333,
+          "generations": 2,
+          "heapAllocBytes": 1381705488,
+          "heapInuseBytes": 1435623424,
+          "liveCheckouts": 2,
+          "liveUniquePayloads": 2045,
+          "maxCheckoutMetadataEstimateBytes": 678,
+          "occurrences": 1144510,
+          "postingsBytes": 0,
+          "pssBytes": 1470902272,
+          "referencedPayloads": 4090,
+          "references": 518571,
+          "samples": [
+            {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 1470902272,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 1470902272,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 1470902272,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 1470902272,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 1470902272,
+              "rootProcessCount": 1
+            }
+          ],
+          "sharedBaseMetadataEstimateBytes": 336007,
+          "snapshotMetadataEstimateBytes": 1341,
+          "totalAllocBytes": 10950505416,
+          "uniquePayloads": 2045,
+          "unreferencedBaseExportBytes": 0,
+          "unreferencedBasePayloads": 0,
+          "work": {
+            "bytesHashed": 650397969,
+            "cacheHits": 6128,
+            "cacheMisses": 4099,
+            "encodedFactBytes": 0,
+            "logicalBytesRead": 625362479,
+            "metadataJobs": 5,
+            "missReasons": {
+              "dependency": 7,
+              "local-input": 2038,
+              "new-package": 2054
+            },
+            "parseActions": 18455,
+            "serializedBytes": 113358900,
+            "stageNanos": {
+              "discovery": 5994939196,
+              "export-serialization": 2385255501,
+              "fact-index": 11423751269,
+              "go-list-command": 5953251887,
+              "metadata-decode": 41645570,
+              "metadata-load": 5994935828,
+              "parse": 2724966448,
+              "rehydration": 6425101,
+              "sha256-and-encoding": 282285013,
+              "type-check": 7339141974,
+              "verified-input-hashing": 1345487564,
+              "verified-input-read": 893231296
+            },
+            "typeCheckActions": 4097
+          }
+        },
+        "newCheckout": {
+          "work": {
+            "bytesHashed": 130079308,
+            "cacheHits": 2045,
+            "cacheMisses": 0,
+            "encodedFactBytes": 0,
+            "logicalBytesRead": 125072504,
+            "metadataJobs": 1,
+            "missReasons": {},
+            "parseActions": 0,
+            "serializedBytes": 0,
+            "stageNanos": {
+              "discovery": 1183608485,
+              "go-list-command": 1176484295,
+              "metadata-decode": 7115133,
+              "metadata-load": 1183607803,
+              "sha256-and-encoding": 55233218,
+              "verified-input-hashing": 248536508,
+              "verified-input-read": 167737342
+            },
+            "typeCheckActions": 0
+          }
+        },
+        "ownerAndPinnedSibling": {
+          "basePackages": 2046,
+          "builds": 2,
+          "declarations": 148997,
+          "deltaEntries": 0,
+          "exportPayloadBytes": 56619398,
+          "generations": 2,
+          "heapAllocBytes": 901437496,
+          "heapInuseBytes": 981032960,
+          "liveCheckouts": 2,
+          "liveUniquePayloads": 2046,
+          "maxCheckoutMetadataEstimateBytes": 678,
+          "occurrences": 1144514,
+          "postingsBytes": 0,
+          "pssBytes": 1022918656,
+          "referencedPayloads": 4092,
+          "references": 518571,
+          "samples": [
+            {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 1022918656,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 1022918656,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 1022918656,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 1022918656,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 1022918656,
+              "rootProcessCount": 1
+            }
+          ],
+          "sharedBaseMetadataEstimateBytes": 336158,
+          "snapshotMetadataEstimateBytes": 1347,
+          "totalAllocBytes": 5384449880,
+          "uniquePayloads": 2046,
+          "unreferencedBaseExportBytes": 0,
+          "unreferencedBasePayloads": 0,
+          "work": {
+            "bytesHashed": 260160084,
+            "cacheHits": 2046,
+            "cacheMisses": 2046,
+            "encodedFactBytes": 0,
+            "logicalBytesRead": 250145006,
+            "metadataJobs": 2,
+            "missReasons": {
+              "new-package": 2046
+            },
+            "parseActions": 9223,
+            "serializedBytes": 56619398,
+            "stageNanos": {
+              "discovery": 2875671613,
+              "export-serialization": 1187837967,
+              "fact-index": 5720850702,
+              "go-list-command": 2858148834,
+              "metadata-decode": 17505207,
+              "metadata-load": 2875670330,
+              "parse": 1373668658,
+              "sha256-and-encoding": 113077427,
+              "type-check": 3738900764,
+              "verified-input-hashing": 539472072,
+              "verified-input-read": 354327148
+            },
+            "typeCheckActions": 2045
+          }
+        },
+        "positionShiftAndRemoval": {
+          "unsupportedTargetRejected": true,
+          "work": {
+            "bytesHashed": 130079269,
+            "cacheHits": 2037,
+            "cacheMisses": 8,
+            "encodedFactBytes": 0,
+            "logicalBytesRead": 125072465,
+            "metadataJobs": 1,
+            "missReasons": {
+              "dependency": 7,
+              "local-input": 1
+            },
+            "parseActions": 10,
+            "serializedBytes": 120169,
+            "stageNanos": {
+              "discovery": 960026731,
+              "export-serialization": 2158811,
+              "fact-index": 1273099,
+              "go-list-command": 951722755,
+              "metadata-decode": 8297823,
+              "metadata-load": 960026039,
+              "parse": 513654,
+              "rehydration": 6425101,
+              "sha256-and-encoding": 56177571,
+              "type-check": 7395160,
+              "verified-input-hashing": 269129628,
+              "verified-input-read": 185162860
+            },
+            "typeCheckActions": 8
+          }
+        },
+        "prunedHistoricalSibling": {
+          "basePackages": 2037,
+          "builds": 3,
+          "declarations": 148996,
+          "deltaEntries": 8,
+          "exportPayloadBytes": 56618296,
+          "generations": 1,
+          "heapAllocBytes": 281163368,
+          "heapInuseBytes": 395583488,
+          "liveCheckouts": 1,
+          "liveUniquePayloads": 2045,
+          "maxCheckoutMetadataEstimateBytes": 1927,
+          "occurrences": 1144510,
+          "postingsBytes": 0,
+          "pssBytes": 1148649472,
+          "referencedPayloads": 2045,
+          "references": 518571,
+          "samples": [
+            {
+              "cpuSeconds": null,
+              "descriptors": 8,
+              "processCount": 1,
+              "pssBytes": 1148649472,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 8,
+              "processCount": 1,
+              "pssBytes": 1148649472,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 8,
+              "processCount": 1,
+              "pssBytes": 1148649472,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 8,
+              "processCount": 1,
+              "pssBytes": 1148649472,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 8,
+              "processCount": 1,
+              "pssBytes": 1148649472,
+              "rootProcessCount": 1
+            }
+          ],
+          "sharedBaseMetadataEstimateBytes": 334758,
+          "snapshotMetadataEstimateBytes": 1927,
+          "totalAllocBytes": 5566175992,
+          "uniquePayloads": 2045,
+          "unreferencedBaseExportBytes": 0,
+          "unreferencedBasePayloads": 0,
+          "work": {
+            "bytesHashed": 390239353,
+            "cacheHits": 4083,
+            "cacheMisses": 2054,
+            "encodedFactBytes": 0,
+            "logicalBytesRead": 375217471,
+            "metadataJobs": 3,
+            "missReasons": {
+              "dependency": 7,
+              "local-input": 1,
+              "new-package": 2046
+            },
+            "parseActions": 9233,
+            "serializedBytes": 56739567,
+            "stageNanos": {
+              "discovery": 3835698344,
+              "export-serialization": 1189996778,
+              "fact-index": 5722123801,
+              "go-list-command": 3809871589,
+              "metadata-decode": 25803030,
+              "metadata-load": 3835696369,
+              "parse": 1374182312,
+              "rehydration": 6425101,
+              "sha256-and-encoding": 169254998,
+              "type-check": 3746295924,
+              "verified-input-hashing": 808601700,
+              "verified-input-read": 539490008
+            },
+            "typeCheckActions": 2053
+          }
+        },
+        "releasedAll": {
+          "basePackages": 0,
+          "builds": 5,
+          "declarations": 0,
+          "deltaEntries": 0,
+          "exportPayloadBytes": 0,
+          "generations": 0,
+          "heapAllocBytes": 1382267552,
+          "heapInuseBytes": 1435795456,
+          "liveCheckouts": 0,
+          "liveUniquePayloads": 0,
+          "maxCheckoutMetadataEstimateBytes": 0,
+          "occurrences": 0,
+          "postingsBytes": 0,
+          "pssBytes": 1471373312,
+          "referencedPayloads": 0,
+          "references": 0,
+          "samples": [
+            {
+              "cpuSeconds": null,
+              "descriptors": 7,
+              "processCount": 1,
+              "pssBytes": 1471373312,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 7,
+              "processCount": 1,
+              "pssBytes": 1471373312,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 7,
+              "processCount": 1,
+              "pssBytes": 1471373312,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 7,
+              "processCount": 1,
+              "pssBytes": 1471373312,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 7,
+              "processCount": 1,
+              "pssBytes": 1471373312,
+              "rootProcessCount": 1
+            }
+          ],
+          "sharedBaseMetadataEstimateBytes": 128,
+          "snapshotMetadataEstimateBytes": 0,
+          "totalAllocBytes": 10951067480,
+          "uniquePayloads": 0,
+          "unreferencedBaseExportBytes": 0,
+          "unreferencedBasePayloads": 0,
+          "work": {
+            "bytesHashed": 650397969,
+            "cacheHits": 6128,
+            "cacheMisses": 4099,
+            "encodedFactBytes": 0,
+            "logicalBytesRead": 625362479,
+            "metadataJobs": 5,
+            "missReasons": {
+              "dependency": 7,
+              "local-input": 2038,
+              "new-package": 2054
+            },
+            "parseActions": 18455,
+            "serializedBytes": 113358900,
+            "stageNanos": {
+              "discovery": 5994939196,
+              "export-serialization": 2385255501,
+              "fact-index": 11423751269,
+              "go-list-command": 5953251887,
+              "metadata-decode": 41645570,
+              "metadata-load": 5994935828,
+              "parse": 2724966448,
+              "rehydration": 6425101,
+              "sha256-and-encoding": 282285013,
+              "type-check": 7339141974,
+              "verified-input-hashing": 1345487564,
+              "verified-input-read": 893231296
+            },
+            "typeCheckActions": 4097
+          }
+        },
+        "releasedOwnerWithUnchangedSibling": {
+          "basePackages": 2046,
+          "builds": 2,
+          "declarations": 148997,
+          "deltaEntries": 0,
+          "exportPayloadBytes": 56619398,
+          "generations": 1,
+          "heapAllocBytes": 902384704,
+          "heapInuseBytes": 981368832,
+          "liveCheckouts": 1,
+          "liveUniquePayloads": 2046,
+          "maxCheckoutMetadataEstimateBytes": 678,
+          "occurrences": 1144514,
+          "postingsBytes": 0,
+          "pssBytes": 1025318912,
+          "referencedPayloads": 2046,
+          "references": 518571,
+          "samples": [
+            {
+              "cpuSeconds": null,
+              "descriptors": 8,
+              "processCount": 1,
+              "pssBytes": 1025318912,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 8,
+              "processCount": 1,
+              "pssBytes": 1025318912,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 8,
+              "processCount": 1,
+              "pssBytes": 1025318912,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 8,
+              "processCount": 1,
+              "pssBytes": 1025318912,
+              "rootProcessCount": 1
+            },
+            {
+              "cpuSeconds": null,
+              "descriptors": 8,
+              "processCount": 1,
+              "pssBytes": 1025318912,
+              "rootProcessCount": 1
+            }
+          ],
+          "sharedBaseMetadataEstimateBytes": 336158,
+          "snapshotMetadataEstimateBytes": 678,
+          "totalAllocBytes": 5385397088,
+          "uniquePayloads": 2046,
+          "unreferencedBaseExportBytes": 0,
+          "unreferencedBasePayloads": 0,
+          "work": {
+            "bytesHashed": 260160084,
+            "cacheHits": 2046,
+            "cacheMisses": 2046,
+            "encodedFactBytes": 0,
+            "logicalBytesRead": 250145006,
+            "metadataJobs": 2,
+            "missReasons": {
+              "new-package": 2046
+            },
+            "parseActions": 9223,
+            "serializedBytes": 56619398,
+            "stageNanos": {
+              "discovery": 2875671613,
+              "export-serialization": 1187837967,
+              "fact-index": 5720850702,
+              "go-list-command": 2858148834,
+              "metadata-decode": 17505207,
+              "metadata-load": 2875670330,
+              "parse": 1373668658,
+              "sha256-and-encoding": 113077427,
+              "type-check": 3738900764,
+              "verified-input-hashing": 539472072,
+              "verified-input-read": 354327148
+            },
+            "typeCheckActions": 2045
+          }
+        }
+      },
+      "finalOracleDigests": [
+        "8c332f2f9d5e7ac4e16034d5f6702a80c5d847392ceb0eabd2456451c8b9ed92",
+        "aaf962af1ce0ddc195680d28e50712cabaccd29438d75c4a794425cf8902d91b"
+      ],
+      "freshControl": {
+        "basePackages": 2045,
+        "builds": 2,
+        "declarations": 148996,
+        "deltaEntries": 0,
+        "exportPayloadBytes": 56513265,
+        "generations": 2,
+        "heapAllocBytes": 861658136,
+        "heapInuseBytes": 946503680,
+        "liveCheckouts": 2,
+        "liveUniquePayloads": 2045,
+        "maxCheckoutMetadataEstimateBytes": 676,
+        "occurrences": 1144510,
+        "postingsBytes": 0,
+        "pssBytes": 1027526656,
+        "referencedPayloads": 4090,
+        "references": 518571,
+        "samples": [
+          {
+            "cpuSeconds": null,
+            "descriptors": 9,
+            "processCount": 1,
+            "pssBytes": 1027526656,
+            "rootProcessCount": 1
+          },
+          {
+            "cpuSeconds": null,
+            "descriptors": 9,
+            "processCount": 1,
+            "pssBytes": 1027526656,
+            "rootProcessCount": 1
+          },
+          {
+            "cpuSeconds": null,
+            "descriptors": 9,
+            "processCount": 1,
+            "pssBytes": 1027526656,
+            "rootProcessCount": 1
+          },
+          {
+            "cpuSeconds": null,
+            "descriptors": 9,
+            "processCount": 1,
+            "pssBytes": 1027526656,
+            "rootProcessCount": 1
+          },
+          {
+            "cpuSeconds": null,
+            "descriptors": 9,
+            "processCount": 1,
+            "pssBytes": 1027526656,
+            "rootProcessCount": 1
+          }
+        ],
+        "sharedBaseMetadataEstimateBytes": 336007,
+        "snapshotMetadataEstimateBytes": 1347,
+        "totalAllocBytes": 5382380968,
+        "uniquePayloads": 2045,
+        "unreferencedBaseExportBytes": 0,
+        "unreferencedBasePayloads": 0,
+        "wallSecondsIncludingSamples": 22.51564018893987,
+        "work": {
+          "bytesHashed": 260130720,
+          "cacheHits": 2045,
+          "cacheMisses": 2045,
+          "encodedFactBytes": 0,
+          "logicalBytesRead": 250145008,
+          "metadataJobs": 2,
+          "missReasons": {
+            "new-package": 2045
+          },
+          "parseActions": 9222,
+          "serializedBytes": 56513265,
+          "stageNanos": {
+            "discovery": 2550393053,
+            "export-serialization": 1215202928,
+            "fact-index": 5790427653,
+            "go-list-command": 2532181251,
+            "metadata-decode": 18194830,
+            "metadata-load": 2550391720,
+            "parse": 1420403580,
+            "sha256-and-encoding": 114122651,
+            "type-check": 3894212650,
+            "verified-input-hashing": 526675576,
+            "verified-input-read": 345271585
+          },
+          "typeCheckActions": 2044
+        }
+      }
+    }
+  ],
+  "smoke": false,
+  "tools": {
+    "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+    "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "goVersion": "go1.27.4"
+  }
+}

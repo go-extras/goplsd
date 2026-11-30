@@ -4,17 +4,16 @@ package semanticindex
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"go/token"
 	"go/types"
 	"maps"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"sync"
-	"time"
 	"unsafe"
 
 	"github.com/go-extras/goplsd/internal/watch"
@@ -92,11 +91,14 @@ func deltaFrom(base, current packageSet) packageSet {
 
 type snapshot struct {
 	packageSnapshot
-	checkout string
-	root     string
-	tags     []string
-	number   uint64
-	external *externalWitness
+	checkout  string
+	root      string
+	tags      []string
+	number    uint64
+	external  *externalWitness
+	graph     [sha256.Size]byte
+	workspace [sha256.Size]byte
+	goHeaders bool
 }
 
 type checkout struct {
@@ -118,6 +120,7 @@ type Engine struct {
 	base        packageSet
 	artifacts   map[string]*artifact
 	checkouts   map[string]*checkout
+	handoffs    map[*snapshot]struct{}
 	number      uint64
 	builds      int
 	totals      Work
@@ -128,6 +131,10 @@ type publishRequest struct {
 	Root       string
 	Tags       []string
 	Generation uint64
+	inputs     map[string]watch.Fingerprint
+	validate   func(context.Context) error
+	inspect    func(context.Context, SnapshotLookup)
+	goHeaders  bool
 }
 
 // Config fixes the compiler environment for all checkouts in the Engine.
@@ -165,11 +172,59 @@ func (e *Engine) Attach(ctx context.Context, checkout, root string, tags []strin
 	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags}, false)
 }
 
+// AttachObserved builds from the manager's immutable checkout inventory. The
+// manager must validate the checkout and the external witness before serving
+// the generation. Cache misses verify source bytes before parsing.
+func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags []string, inputs watch.Snapshot, goHeaders bool) (Publication, error) {
+	if inputs.Entries == nil {
+		return Publication{}, errors.New("observed attach requires checkout inputs")
+	}
+	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, inputs: inputs.Entries, goHeaders: goHeaders}, false)
+}
+
+// HoldForReplacement retains the current package facts and input witness for a
+// caller-owned handoff. It leaves query and release rules for the checkout in
+// effect. New builds still verify package keys and input contents.
+func (e *Engine) HoldForReplacement(checkoutID string) (release func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	live := e.checkouts[checkoutID]
+	if !e.reuse || live == nil || live.current == 0 {
+		return nil
+	}
+	prior := *live.versions[live.current]
+	if e.handoffs == nil {
+		e.handoffs = make(map[*snapshot]struct{})
+	}
+	e.handoffs[&prior] = struct{}{}
+	return func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		delete(e.handoffs, &prior)
+	}
+}
+
 // Update publishes a successor to the expected current generation.
 // A nil tags slice preserves the previous build tags.
 func (e *Engine) Update(ctx context.Context, checkout string, generation uint64, tags []string) (Publication, error) {
 	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, Tags: tags}, true)
 }
+
+// Reconcile validates the successor before replacing an unpinned generation.
+// The caller must fence the predecessor's deliveries and cancel admission of
+// requests that still name it. The optional inspector runs before validation;
+// its lookup and result must remain private until both proofs succeed. The
+// callback must complete its lookups before returning.
+func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, inputs watch.Snapshot, inspect func(context.Context, SnapshotLookup), validate func(context.Context) error) (Publication, error) {
+	if inputs.Entries == nil || validate == nil {
+		return Publication{}, errors.New("replacement requires checkout validation")
+	}
+	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries, validate: validate, inspect: inspect}, true)
+}
+
+// SnapshotLookup queries the private, fully analyzed candidate during Reconcile.
+// The bound checkout and generation are supplied by the engine.
+type SnapshotLookup func(context.Context, Query, bool) (Result, error)
 
 // Query identifies a source position by checkout-relative filename and UTF-8 byte offset.
 type Query struct {
@@ -210,13 +265,15 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	defer func() { <-e.buildSlot }()
 	e.mu.RLock()
 	live := e.checkouts[p.Checkout]
+	var prior *snapshot
 	if update {
 		if live == nil || live.current == 0 || p.Generation != live.current {
 			e.mu.RUnlock()
 			return Publication{}, ErrStaleGeneration
 		}
-		prior := live.versions[live.current]
+		prior = live.versions[live.current]
 		p.Root = prior.root
+		p.goHeaders = prior.goHeaders && p.inputs != nil
 		if p.Tags == nil {
 			p.Tags = prior.tags
 		}
@@ -224,6 +281,8 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		e.mu.RUnlock()
 		return Publication{}, errors.New("checkout already exists")
 	}
+	handoffs := slices.Collect(maps.Keys(e.handoffs))
+	base, generation := e.base, e.number+1
 	e.mu.RUnlock()
 	if p.Checkout == "" || !filepath.IsAbs(p.Root) {
 		return Publication{}, errors.New("checkout and absolute root are required")
@@ -236,81 +295,91 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		return Publication{}, errors.New("checkout root is unavailable or noncanonical")
 	}
 	p.Tags = normalizedTags(p.Tags)
+	if prior == nil {
+		for _, handoff := range handoffs {
+			if handoff.root == p.Root && slices.Equal(handoff.tags, p.Tags) && (prior == nil || handoff.number > prior.number) {
+				prior = handoff
+			}
+		}
+	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
-	built, external, err := e.build(ctx, p, &stats)
+	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
+		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs}
+	if !e.reuse {
+		builder.namespace = p.Checkout
+	}
+	discovery, err := e.discover(ctx, p, prior, &builder)
 	if err != nil {
 		return Publication{}, err
+	}
+	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
+	builder.external = discovery.inputs.Entries
+	built, err := e.build(ctx, discovery.order, handoffs, &builder)
+	if err != nil {
+		return Publication{}, err
+	}
+	if base == nil && e.reuse {
+		base = built
+	}
+	next := &snapshot{packageSnapshot{base: base, delta: deltaFrom(base, built)}, p.Checkout, p.Root, p.Tags,
+		generation, discovery.external, discovery.graph, discovery.workspace, p.goHeaders}
+	if p.inspect != nil {
+		p.inspect(ctx, next.lookup)
+	}
+	if p.validate != nil {
+		if err := verifySuccessor(ctx, next.external, p.validate); err != nil {
+			return Publication{}, err
+		}
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return Publication{}, err
 	}
+	next.external = e.shareWitness(next.external)
 	for _, pkg := range built {
 		e.artifacts[pkg.artifact.key] = pkg.artifact
 	}
-	if e.base == nil && e.reuse {
-		e.base = built
-	}
-	set := packageSnapshot{base: e.base, delta: deltaFrom(e.base, built)}
-	e.number++
+	e.base = base
+	e.number = next.number
 	if live == nil {
 		live = &checkout{versions: make(map[uint64]*snapshot)}
 		e.checkouts[p.Checkout] = live
 	}
-	live.versions[e.number] = &snapshot{set, p.Checkout, p.Root, p.Tags, e.number, external}
+	live.versions[e.number] = next
 	live.current = e.number
+	if p.validate != nil {
+		delete(live.versions, p.Generation)
+		e.pruneArtifacts()
+	}
 	e.addMetrics(stats)
 	return Publication{Checkout: p.Checkout, Generation: e.number, Tags: slices.Clone(p.Tags), Work: stats}, nil
 }
 
-func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (packageSet, *externalWitness, error) {
-	start := time.Now()
-	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
-	if err != nil {
-		return nil, nil, err
+func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder) (packageSet, error) {
+	if err := builder.verifyDeclaration(filepath.Join(builder.root, "go.mod"), false); err != nil {
+		return nil, err
 	}
-	if len(order) == 0 {
-		return nil, nil, errors.New("empty package graph")
+	if err := builder.verifyDeclaration(filepath.Join(builder.root, "go.sum"), true); err != nil {
+		return nil, err
 	}
-	stats.elapsed("discovery", start)
-	var external *externalWitness
-	var inputs watch.Snapshot
-	if e.maxFiles > 0 {
-		start := time.Now()
-		external, inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes)
-		stats.elapsed("external-inventory", start)
-		if err != nil {
-			return nil, nil, err
-		}
-		if external != nil {
-			confirmed, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !reflect.DeepEqual(order, confirmed) {
-				return nil, nil, ErrInputsChanged
-			}
-		}
-	}
-	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: stats, configs: make(map[string]string),
-		toolchain: e.buildKey, tags: p.Tags, external: inputs.Entries}
-	if !e.reuse {
-		builder.namespace = p.Checkout
-	}
+	stats := builder.stats
 	batch := packageBatch{token.NewFileSet(), make(map[string]*types.Package), make(map[string]*artifact), stats, e.layout}
 	keys := make(map[string]string, len(order))
 	set := make(packageSet, len(order))
 	for _, input := range order {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		version, err := builder.version(input, keys)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		key := version.key
 		payload := e.artifacts[key]
+		if payload == nil {
+			payload = handoffArtifact(handoffs, input.ImportPath, key)
+		}
 		if payload == nil {
 			stats.Misses++
 			reason := "new-package"
@@ -323,9 +392,12 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 				}
 			}
 			stats.MissReasons[reason]++
+			if err := builder.readSources(version.sources); err != nil {
+				return nil, err
+			}
 			payload, err = batch.check(version)
 			if err != nil {
-				return nil, nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
+				return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
 			}
 		} else {
 			stats.Hits++
@@ -334,13 +406,30 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 		batch.artifacts[input.ImportPath] = payload
 		set[input.ImportPath] = binding{payload, !input.DepOnly}
 	}
-	return set, external, nil
+	return set, nil
+}
+
+func handoffArtifact(handoffs []*snapshot, importPath, key string) *artifact {
+	for _, prior := range handoffs {
+		pkg, changed := prior.delta[importPath]
+		if !changed {
+			pkg = prior.base[importPath]
+		}
+		if pkg.artifact != nil && pkg.artifact.key == key {
+			return pkg.artifact
+		}
+	}
+	return nil
 }
 
 func (e *Engine) addMetrics(stats Work) {
 	e.builds++
 	e.totals.MetadataJobs += stats.MetadataJobs
+	e.totals.MetadataMatches += stats.MetadataMatches
 	e.totals.LogicalBytesRead += stats.LogicalBytesRead
+	e.totals.ObservedKeyBytes += stats.ObservedKeyBytes
+	e.totals.ExternalBytes += stats.ExternalBytes
+	e.totals.ExternalHashedBytes += stats.ExternalHashedBytes
 	e.totals.BytesHashed += stats.BytesHashed
 	e.totals.Parses += stats.Parses
 	e.totals.TypeChecks += stats.TypeChecks
@@ -379,12 +468,22 @@ func (e *Engine) Lookup(ctx context.Context, p Query, references bool) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
+	result, err := snapshot.lookup(ctx, p, references)
+	if err == nil && !p.Historical {
+		if _, err := e.find(p); err != nil {
+			return Result{}, err
+		}
+	}
+	return result, err
+}
+
+func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result, error) {
 	if !filepath.IsLocal(p.File) || filepath.ToSlash(filepath.Clean(p.File)) != p.File || p.Offset < 0 {
 		return Result{}, errors.New("invalid query source")
 	}
 	var selected occurrence
 	var found bool
-	snapshot.each(func(pkg binding) bool {
+	s.each(func(pkg binding) bool {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -402,7 +501,7 @@ func (e *Engine) Lookup(ctx context.Context, p Query, references bool) (Result, 
 	var matches []Span
 	var def *Span
 	mapped := false
-	snapshot.each(func(pkg binding) bool {
+	s.each(func(pkg binding) bool {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -441,12 +540,7 @@ func (e *Engine) Lookup(ctx context.Context, p Query, references bool) (Result, 
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if !p.Historical {
-		if _, err := e.find(p); err != nil {
-			return Result{}, err
-		}
-	}
-	return Result{Checkout: snapshot.checkout, Generation: snapshot.number, Tags: slices.Clone(snapshot.tags),
+	return Result{Checkout: s.checkout, Generation: s.number, Tags: slices.Clone(s.tags),
 		Historical: p.Historical, Locations: slices.Compact(matches)}, nil
 }
 
@@ -532,6 +626,12 @@ func (e *Engine) Release(ctx context.Context, checkoutID string, generation uint
 	if len(live.versions) == 0 {
 		delete(e.checkouts, checkoutID)
 	}
+	e.pruneArtifacts()
+	return nil
+}
+
+// pruneArtifacts runs with both the build slot and the engine mutex held.
+func (e *Engine) pruneArtifacts() {
 	if len(e.checkouts) == 0 {
 		e.base = nil
 	} else {
@@ -551,7 +651,42 @@ func (e *Engine) Release(ctx context.Context, checkoutID string, generation uint
 		}
 	}
 	e.artifacts = retained
-	return nil
+}
+
+// Ownership reports counts for the retained index. Artifact entries count the
+// engine lookup map. Retiring snapshots held for replacement are counted as
+// handoffs. A busy slot can be building or releasing a generation.
+type Ownership struct {
+	Checkouts            int   `json:"checkouts"`
+	Snapshots            int   `json:"snapshots"`
+	ArtifactEntries      int   `json:"artifactEntries"`
+	Handoffs             int   `json:"handoffs"`
+	BusySlots            int   `json:"busySlots"`
+	MetadataJobs         int   `json:"metadataJobs"`
+	MetadataMatches      int   `json:"metadataMatches"`
+	ArtifactHits         int   `json:"artifactHits"`
+	TypeChecks           int   `json:"typeChecks"`
+	ExternalBytes        int64 `json:"externalBytes"`
+	ExternalHashedBytes  int64 `json:"externalHashedBytes"`
+	ExternalGoCandidates int   `json:"externalGoCandidates"`
+}
+
+func (e *Engine) Ownership() Ownership {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	status := Ownership{Checkouts: len(e.checkouts), ArtifactEntries: len(e.artifacts),
+		Handoffs: len(e.handoffs), BusySlots: len(e.buildSlot), MetadataJobs: e.totals.MetadataJobs,
+		MetadataMatches: e.totals.MetadataMatches, ArtifactHits: e.totals.Hits, TypeChecks: e.totals.TypeChecks,
+		ExternalBytes: e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
+	for _, live := range e.checkouts {
+		status.Snapshots += len(live.versions)
+		for _, snap := range live.versions {
+			if snap.external != nil {
+				status.ExternalGoCandidates += len(snap.external.options.GoCandidates)
+			}
+		}
+	}
+	return status
 }
 
 // Stats returns the current ownership and accumulated build measurements.
@@ -619,7 +754,7 @@ func (e *Engine) Stats() any {
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
 	return map[string]any{"work": total, "builds": e.builds, "liveCheckouts": len(e.checkouts),
-		"generations": generations, "basePackages": len(e.base), "deltaEntries": deltas,
+		"generations": generations, "basePackages": len(e.base), "deltaEntries": deltas, "replacementHandoffs": len(e.handoffs),
 		"snapshotMetadataEstimateBytes": snapshotMetadata, "maxCheckoutMetadataEstimateBytes": maxCheckoutMetadata,
 		"sharedBaseMetadataEstimateBytes": sharedBaseMetadata,
 		"liveUniquePayloads":              len(liveKeys), "unreferencedBasePayloads": unreferencedBase,

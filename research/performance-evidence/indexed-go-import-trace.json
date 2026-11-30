@@ -1,0 +1,20 @@
+{
+  "goVersion": "go1.27.4",
+  "platform": "linux/amd64",
+  "goMetadataEqual": true,
+  "events": 78471,
+  "traceBytes": 7116511,
+  "distinctPathsByOperation": {
+    "Glob": 30,
+    "IsDir": 3049,
+    "IsGoDir": 1850,
+    "Lstat": 163,
+    "Open": 26257,
+    "ReadDir": 3187,
+    "Stat": 2065
+  },
+  "moduleCacheIsGoDirPaths": 1022,
+  "moduleCacheIsGoDirPathsMissingAtEnd": 77,
+  "moduleCacheIsGoDirPathsOutsideSelectedGraph": 77,
+  "moduleCacheIsGoDirPathsOutsideSelectedGraphAndPresent": 0
+}

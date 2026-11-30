@@ -1,0 +1,195 @@
+diff --git a/internal/manager/lease.go b/internal/manager/lease.go
+--- a/internal/manager/lease.go
++++ b/internal/manager/lease.go
+@@ -4,6 +4,7 @@
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"sync"
+ 
+ 	"github.com/modelcontextprotocol/go-sdk/mcp"
+@@ -451,13 +452,16 @@
+ 	var current bool
+ 	var external sync.WaitGroup
+ 	external.Go(func() {
++		defer perftrace.Scope("query.external")()
+ 		var err error
+ 		current, err = snapshotCurrent(ctx, session)
+ 		if err != nil {
+ 			cancel(err)
+ 		}
+ 	})
++	endCheckout := perftrace.Start("query.checkout")
+ 	snapshot, err := checkout.Observe(ctx)
++	endCheckout(snapshot.Bytes, len(snapshot.Entries))
+ 	if err != nil {
+ 		cancel(err)
+ 	}
+diff --git a/internal/manager/manager.go b/internal/manager/manager.go
+--- a/internal/manager/manager.go
++++ b/internal/manager/manager.go
+@@ -6,6 +6,7 @@
+ 	"crypto/rand"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"math/big"
+ 	"path/filepath"
+ 	"reflect"
+@@ -303,6 +304,7 @@
+ }
+ 
+ func (m *Manager) build(ctx context.Context, e *entry) error {
++	defer perftrace.Scope("attach.build")()
+ 	select {
+ 	case m.initializing <- struct{}{}:
+ 		defer func() { <-m.initializing }()
+@@ -330,7 +332,9 @@
+ 			case <-timer.C:
+ 			}
+ 		}
++		endBefore := perftrace.Start("attach.checkout.before")
+ 		before, err := watch.Scan(ctx, e.watchOptions)
++		endBefore(before.Bytes, len(before.Entries))
+ 		if err != nil {
+ 			return err
+ 		}
+@@ -365,7 +369,9 @@
+ 			m.restarts++
+ 		}
+ 		m.mu.Unlock()
++		endOpen := perftrace.Scope("attach.open")
+ 		session, err := m.openSession(ctx, e.spec, generation, subscriptions, before)
++		endOpen()
+ 		if err == nil && session == nil {
+ 			err = requestError(ctx, e.identity, contract.CodeBackendFailure, nil)
+ 		}
+@@ -374,7 +380,9 @@
+ 			if identity.ContextID != e.spec.ContextID || identity.Generation != generation || identity.BackendEpoch == 0 {
+ 				err = requestError(ctx, identity, contract.CodeStaleGeneration, nil)
+ 			} else {
++				endBarrier := perftrace.Scope("attach.readiness")
+ 				err = session.Barrier(ctx)
++				endBarrier()
+ 			}
+ 			if _, _, degraded := subscriptions.Status(); err == nil && degraded {
+ 				err = requestError(ctx, identity, contract.CodeResourceExhausted, nil)
+@@ -382,7 +390,9 @@
+ 		}
+ 		var after watch.Snapshot
+ 		if err == nil {
++			endAfter := perftrace.Start("attach.checkout.after")
+ 			after, err = watch.Scan(ctx, e.watchOptions)
++			endAfter(after.Bytes, len(after.Entries))
+ 			if err == nil && !declarationsMatch(e, after) {
+ 				err = requestError(ctx, session.Identity(), contract.CodeStaleGeneration, nil)
+ 			} else if err == nil && before.Revision != after.Revision {
+diff --git a/internal/semanticindex/engine.go b/internal/semanticindex/engine.go
+--- a/internal/semanticindex/engine.go
++++ b/internal/semanticindex/engine.go
+@@ -6,6 +6,7 @@
+ 	"context"
+ 	"errors"
+ 	"fmt"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"go/token"
+ 	"go/types"
+ 	"maps"
+@@ -327,6 +328,7 @@
+ }
+ 
+ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (packageSet, *externalWitness, error) {
++	defer perftrace.Scope("index.build")()
+ 	e.mu.RLock()
+ 	handoffs := slices.Collect(maps.Keys(e.handoffs))
+ 	e.mu.RUnlock()
+@@ -343,7 +345,9 @@
+ 	var inputs watch.Snapshot
+ 	if e.maxFiles > 0 {
+ 		start := time.Now()
++		end := perftrace.Start("index.external-inventory")
+ 		external, inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes)
++		end(inputs.Bytes, len(inputs.Entries))
+ 		stats.elapsed("external-inventory", start)
+ 		if err != nil {
+ 			return nil, nil, err
+@@ -358,6 +362,8 @@
+ 			}
+ 		}
+ 	}
++	endKeys := perftrace.Start("index.package-keys-and-checks")
++	defer func() { endKeys(stats.LogicalBytesRead, stats.Hits) }()
+ 	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: stats, checked: make(map[string]struct{}),
+ 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs, external: inputs.Entries}
+ 	if err := builder.verifyDeclaration(filepath.Join(p.Root, "go.mod"), false); err != nil {
+diff --git a/internal/semanticindex/inputs.go b/internal/semanticindex/inputs.go
+--- a/internal/semanticindex/inputs.go
++++ b/internal/semanticindex/inputs.go
+@@ -8,6 +8,7 @@
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"io"
+ 	"os"
+ 	"os/exec"
+@@ -104,6 +105,7 @@
+ }
+ 
+ func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, maxBytes int64, stats *Work) ([]packageInput, error) {
++	defer perftrace.Scope("index.go-list")()
+ 	start := time.Now()
+ 	defer stats.elapsed("metadata-load", start)
+ 	stats.MetadataJobs++
+diff --git a/internal/service/routing.go b/internal/service/routing.go
+--- a/internal/service/routing.go
++++ b/internal/service/routing.go
+@@ -5,6 +5,7 @@
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"io"
+ 	"os"
+ 	"path/filepath"
+@@ -27,6 +28,7 @@
+ func bytesReader(data []byte) io.Reader { return bytes.NewReader(data) }
+ 
+ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, clientID string) (bridge.Binding, error) {
++	defer perftrace.Scope("attach.total")()
+ 	finish, err := s.admitOperation(ctx)
+ 	if err != nil {
+ 		return nil, err
+@@ -108,6 +110,7 @@
+ }
+ 
+ func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Context, beforeClose func([]string)) error {
++	defer perftrace.Scope("attach.retire")()
+ 	if err := s.checkResolution(ctx, resolved); err != nil {
+ 		return err
+ 	}
+@@ -203,6 +206,7 @@
+ }
+ 
+ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*workspace.Context, error) {
++	defer perftrace.Scope("attach.resolve")()
+ 	resolve := s.resolver.Resolve
+ 	if selection.Indexed {
+ 		resolve = s.resolver.ResolveIndexed
+@@ -446,6 +450,7 @@
+ }
+ 
+ func (s *Service) checkResolution(ctx context.Context, previous workspace.Context) error {
++	defer perftrace.Scope("binding.revalidate")()
+ 	p, err := s.registry.Get(ctx, previous.ProjectID)
+ 	if err != nil {
+ 		return failure(contract.CodeUnknownContext, err)
+@@ -473,6 +478,7 @@
+ 	return b.lease.ListTools(ctx, params, sequence)
+ }
+ func (b *checkedBinding) CallTool(ctx context.Context, params *mcp.CallToolParams, sequence uint64) (*mcp.CallToolResult, manager.Metadata, error) {
++	defer perftrace.Scope("query.total")()
+ 	finish, err := b.service.admitOperation(ctx)
+ 	if err != nil {
+ 		return nil, manager.Metadata{}, err

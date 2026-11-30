@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,11 +16,72 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/watch"
 )
+
+func TestIndexedMCPReplacementRetainsPackageFacts(t *testing.T) {
+	c := qt.New(t)
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(stop)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	declaration := filepath.Join(root, "go.mod")
+	const mod = "module example.test/replacement\n\ngo 1.26.11\n"
+	const source = "package fixture\n\nfunc Lookup() {}\nfunc Use() { Lookup() }\n"
+	name := filepath.Join(root, "fixture.go")
+	c.Assert(os.WriteFile(declaration, []byte(mod), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(name, []byte(source), 0o600), qt.IsNil)
+	s, factory, runtimeDir := serveIndexedFixture(t, ctx)
+	registration := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
+		Root: root, Profiles: map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}},
+	}})
+	c.Assert(registration.Error, qt.IsNil)
+	args := map[string]any{"uri": watch.PathURI(name), "byteOffset": strings.LastIndex(source, "Lookup")}
+	selection := bridge.Selection{Root: root, Indexed: true}
+	client, _ := selectedNativeClient(t, ctx, runtimeDir, selection)
+	first := callIndexedTool(t, ctx, client, indexDefinition, args)
+	before := s.manager.Status().Contexts
+	c.Assert(before, qt.HasLen, 1)
+	initial := before[0]
+	const replacements = 4
+	for i := range replacements {
+		c.Assert(os.WriteFile(declaration, []byte(fmt.Sprintf("%s\n// Rebind %d.\n", mod, i)), 0o600), qt.IsNil)
+		previous := client
+		client, _ = selectedNativeClient(t, ctx, runtimeDir, selection)
+		answer := callIndexedTool(t, ctx, client, indexDefinition, args)
+		c.Assert(answer.Locations, qt.DeepEquals, first.Locations)
+		stale, err := previous.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: args})
+		c.Assert(err, qt.IsNil)
+		c.Assert(stale.IsError, qt.IsTrue)
+	}
+	after := s.manager.Status().Contexts
+	c.Assert(after, qt.HasLen, 1)
+	c.Assert(after[0].Identity.ContextID, qt.Not(qt.Equals), initial.Identity.ContextID)
+	c.Assert(after[0].Identity.BackendEpoch, qt.Equals, initial.Identity.BackendEpoch)
+	indexStatus := func() IndexStatus {
+		response := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "status"})
+		c.Assert(response.Error, qt.IsNil)
+		status, ok := response.Result.(Status)
+		c.Assert(ok, qt.IsTrue)
+		return status.Index
+	}
+	owned := indexStatus()
+	c.Assert(owned.MetadataJobs, qt.Equals, replacements+1)
+	c.Assert(owned.ArtifactHits, qt.Equals, replacements)
+	c.Assert(owned.TypeChecks, qt.Equals, 1)
+	c.Assert(owned.Checkouts, qt.Equals, 1)
+	c.Assert(owned.Snapshots, qt.Equals, 1)
+	c.Assert(owned.ArtifactEntries, qt.Equals, 1)
+	c.Assert(owned.Handoffs, qt.Equals, 0)
+	c.Assert(s.closeContext(ctx, after[0].ContextID), qt.IsNil)
+	c.Assert(indexStatus(), qt.Equals, IndexStatus{})
+	c.Assert(s.index.handoffSlots, qt.HasLen, 0)
+	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+}
 
 func TestIndexedMCPWorktreeIsolation(t *testing.T) {
 	c := qt.New(t)
@@ -80,6 +142,36 @@ func TestIndexedMCPWorktreeIsolation(t *testing.T) {
 	}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(foreign.IsError, qt.IsTrue)
+	oldContexts := s.manager.Status().Contexts
+	c.Assert(oldContexts, qt.HasLen, 2)
+	epoch := oldContexts[0].Identity.BackendEpoch
+	c.Assert(oldContexts[1].Identity.BackendEpoch, qt.Equals, epoch)
+	mod := "module example.test/indexfixture\n\ngo 1.26.11\n\n// Keep package semantics unchanged.\n"
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte(mod), 0o600), qt.IsNil)
+	mainArgs := map[string]any{"uri": mainURI, "byteOffset": strings.LastIndex(source, "Lookup")}
+	stale, err := main.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: mainArgs})
+	c.Assert(err, qt.IsNil)
+	c.Assert(stale.IsError, qt.IsTrue)
+	metadata, err := json.Marshal(stale.Meta[contract.ErrorMetadataKey])
+	c.Assert(err, qt.IsNil)
+	var failure contract.Failure
+	c.Assert(json.Unmarshal(metadata, &failure), qt.IsNil)
+	c.Assert(failure.Code, qt.Equals, contract.CodeStaleGeneration)
+	reconnected, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+	mainAnswer := callIndexedTool(t, ctx, reconnected, indexDefinition, mainArgs)
+	childAnswer := callIndexedTool(t, ctx, other, indexDefinition,
+		map[string]any{"uri": childURI, "byteOffset": strings.LastIndex(changed, "Lookup")})
+	c.Assert(mainAnswer.Locations, qt.HasLen, 1)
+	c.Assert(childAnswer.Locations, qt.HasLen, 1)
+	c.Assert(mainAnswer.Locations[0].URI, qt.Equals, watch.PathURI(mainFile))
+	c.Assert(mainAnswer.Locations[0].Range.Start.Line, qt.Equals, 2)
+	c.Assert(childAnswer.Locations[0].URI, qt.Equals, watch.PathURI(childFile))
+	c.Assert(childAnswer.Locations[0].Range.Start.Line, qt.Equals, 3)
+	contexts := s.manager.Status().Contexts
+	c.Assert(contexts, qt.HasLen, 2)
+	for _, item := range contexts {
+		c.Assert(item.Identity.BackendEpoch, qt.Equals, epoch)
+	}
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 
@@ -101,6 +193,9 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	c.Assert(os.WriteFile(filepath.Join(root, "fixture.go"), []byte(source), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/indexfixture\n\ngo 1.26.11\n\nrequire example.test/dependency v1.0.0\n"), 0o600), qt.IsNil)
 	dependency := installIndexedDependency(t, ctx, root, moduleCache)
+	testFile := filepath.Join(filepath.Dir(dependency), "dependency_test.go")
+	const testHeader = "package dependency\n\nfunc testHelper() {\n"
+	c.Assert(os.WriteFile(testFile, []byte(testHeader+strings.Repeat("// test body\n", 800)+"}\n"), 0o600), qt.IsNil)
 	s, factory, runtimeDir := serveIndexedFixture(t, ctx)
 	registration := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
 		Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": {
@@ -117,6 +212,35 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	c.Assert(status.Contexts, qt.HasLen, 1)
 	prior := status.Contexts[0].Identity
 
+	owned := s.index.status()
+	c.Assert(os.WriteFile(testFile, []byte(testHeader+"// Changed body.\n}\n"), 0o600), qt.IsNil)
+	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, arguments), qt.DeepEquals, before)
+	status = s.manager.Status()
+	c.Assert(status.Contexts, qt.HasLen, 1)
+	if owned.ExternalBytes > owned.ExternalHashedBytes {
+		c.Assert(status.Contexts[0].Identity, qt.Equals, prior)
+	}
+
+	// A downloaded module has a Go metadata cache distinct from the index.
+	// Activating a second Value declaration must fail even if the original
+	// selected package stays in the toolchain's module metadata cache.
+	tagPath := filepath.Join(filepath.Dir(dependency), "tagged.go")
+	c.Assert(os.Chmod(tagPath, 0o600), qt.IsNil)
+	tagInfo, err := os.Stat(tagPath)
+	c.Assert(err, qt.IsNil)
+	active := strings.Replace(indexedDependencyTagged, "freebsd", "linux  ", 1)
+	c.Assert(int64(len(active)), qt.Equals, tagInfo.Size())
+	c.Assert(os.WriteFile(tagPath, []byte(active), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(tagPath, tagInfo.ModTime(), tagInfo.ModTime()), qt.IsNil)
+	failed, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: arguments})
+	c.Assert(err, qt.IsNil)
+	c.Assert(failed.IsError, qt.IsTrue)
+	c.Assert(failed.StructuredContent, qt.IsNil)
+	c.Assert(os.WriteFile(tagPath, []byte(indexedDependencyTagged), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(tagPath, tagInfo.ModTime(), tagInfo.ModTime()), qt.IsNil)
+	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, arguments), qt.DeepEquals, before)
+	prior = s.manager.Status().Contexts[0].Identity
+
 	info, err := os.Stat(dependency)
 	c.Assert(err, qt.IsNil)
 	c.Assert(os.WriteFile(dependency, []byte(strings.Replace(indexedDependencySource, "= 0", "= 1", 1)), 0o600), qt.IsNil)
@@ -132,7 +256,9 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	status = s.manager.Status()
 	c.Assert(status.Contexts, qt.HasLen, 1)
 	c.Assert(status.Contexts[0].Identity.ContextID, qt.Equals, prior.ContextID)
+	c.Assert(status.Contexts[0].Identity.BackendEpoch, qt.Equals, prior.BackendEpoch)
 	c.Assert(status.Contexts[0].Identity.Generation > prior.Generation, qt.IsTrue)
+	lastValid := status.Contexts[0].Identity
 
 	c.Assert(os.WriteFile(dependency, []byte(strings.Replace(indexedDependencySource, "int", "any", 1)), 0o600), qt.IsNil)
 	c.Assert(os.Chtimes(dependency, info.ModTime(), info.ModTime()), qt.IsNil)
@@ -140,9 +266,15 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.IsError, qt.IsTrue)
 	c.Assert(result.StructuredContent, qt.IsNil)
+	status = s.manager.Status()
+	c.Assert(status.Contexts[0].Identity, qt.Equals, lastValid)
+	c.Assert(status.Contexts[0].Fresh, qt.IsFalse)
 	c.Assert(os.WriteFile(dependency, []byte(indexedDependencySource), 0o600), qt.IsNil)
 	c.Assert(os.Chtimes(dependency, info.ModTime(), info.ModTime()), qt.IsNil)
 	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, arguments), qt.DeepEquals, before)
+	status = s.manager.Status()
+	c.Assert(status.Contexts[0].Identity.BackendEpoch, qt.Equals, lastValid.BackendEpoch)
+	c.Assert(status.Contexts[0].Identity.Generation > lastValid.Generation, qt.IsTrue)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 
@@ -175,13 +307,14 @@ func serveIndexedFixture(t *testing.T, ctx context.Context) (*Service, *coldFact
 }
 
 const indexedDependencySource = "package dependency\nvar Value int = 0\n"
+const indexedDependencyTagged = "//go:build freebsd\n\npackage dependency\n\nvar Value int = 1\n"
 
 func installIndexedDependency(t *testing.T, ctx context.Context, root, moduleCache string) string {
 	t.Helper()
 	c := qt.New(t)
 	const module = "example.test/dependency"
 	const filename = "dependency.go"
-	proxy := testmodule.Proxy(t, module, map[string]string{filename: indexedDependencySource})
+	proxy := testmodule.Proxy(t, module, map[string]string{filename: indexedDependencySource, "tagged.go": indexedDependencyTagged})
 	// #nosec G204 -- The verified test Go SDK loads a fixture from a local proxy in an owned temporary directory.
 	command := exec.CommandContext(ctx, testGo(t), "mod", "download", "-modcacherw", module)
 	command.Dir = root

@@ -89,8 +89,7 @@ def shift_definition(root, relative):
 
 
 def change_config(root):
-    # The selected Go profile stays valid. One workspace configuration
-    # generation supersedes all of the old package computation keys.
+    # Add an annotation without changing the selected Go profile or graph.
     file = root / "go.mod"
     file.write_bytes(file.read_bytes() + b"\n// Shared-index retention generation.\n")
 
@@ -138,8 +137,9 @@ def churn(args, scratch, env, independent, roots, fixture):
 
         prior = survivor.generation
         change_config(survivor_root)
+        started = time.monotonic_ns()
         survivor.update()
-        stages["configurationUpdate"] = {"work": survivor.work}
+        stages["configurationUpdate"] = {"work": survivor.work, "elapsedMs": (time.monotonic_ns() - started) / 1e6}
         release(survivor, prior)
         change_root(new_root, mutations)
         shift_definition(new_root, relative)
@@ -214,7 +214,11 @@ def main():
     args.prepared = args.prepared.resolve()
     tools = oracle.validate_tools(args, exact=not args.smoke)
     fixture = oracle.verify_prepared(args.prepared, args.corpus)
+    build_info = scale.run(args.go, "version", "-m", args.candidate)
+    candidate_vcs = dict(line.removeprefix("\tbuild\t").split("=", 1) for line in build_info.splitlines()
+                         if line.startswith("\tbuild\tvcs.") and "=" in line)
     raw = {"fixture": fixture, "tools": tools, "candidateSHA256": scale.digest(args.candidate),
+           "candidateVCS": candidate_vcs, "harnessSHA256": scale.digest(Path(__file__)),
            "smoke": args.smoke, "allocatorProbe": args.allocator_probe, "observations": []}
     for number in range(args.repetitions):
         with tempfile.TemporaryDirectory(prefix="si-retention-") as scratch:

@@ -31,6 +31,7 @@ type Spec struct {
 	ProfileKey         string         `json:"profileKey"`
 	Indexed            bool           `json:"indexed,omitempty"`
 	IndexTags          []string       `json:"-"`
+	IndexGoHeaders     bool           `json:"-"`
 	ShardKey           string         `json:"shardKey"`
 	Environment        []string       `json:"-"`
 	LaunchEnvironment  []string       `json:"-"`
@@ -43,6 +44,12 @@ type Spec struct {
 // It may use subscriptions for LSP watcher registration callbacks.
 type Factory interface {
 	Open(context.Context, Spec, uint64, *watch.Set) (Session, error)
+}
+
+// IndexedFactory can key package facts from the manager's immutable input
+// observation. The manager still verifies the inputs after the build.
+type IndexedFactory interface {
+	OpenIndexed(context.Context, Spec, uint64, watch.Snapshot) (Session, error)
 }
 
 // ShardDrainer optionally releases process-global caches after the manager has
@@ -73,12 +80,25 @@ type Session interface {
 
 // SnapshotFreshness covers inputs outside the manager's checkout inventory.
 // An implementation must validate the exact session generation.
+// For indexed sessions, verification can overlap reads, publication, or close.
 type SnapshotFreshness interface {
 	SnapshotCurrent(context.Context) (bool, error)
 }
 
+// SnapshotReconciler transitions a live session to a validated successor after
+// the manager has fenced all deliveries. Failure leaves the exact predecessor
+// owned by the session and available for a future reconciliation.
+type SnapshotReconciler interface {
+	ReconcileSnapshot(context.Context, uint64, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
+}
+
+// SnapshotLookup runs one tool against the candidate during reconciliation.
+// The manager may deliver its result only after successful publication.
+type SnapshotLookup func(context.Context, *mcp.CallToolParams) (*mcp.CallToolResult, error)
+
 // Client belongs to exactly one downstream lease. Native fields and errors are
 // preserved; close must cancel and join the native connection within a bound.
+// Indexed clients serve immutable queries that can overlap one another and Close.
 type Client interface {
 	InitializeResult() *mcp.InitializeResult
 	ListTools(context.Context, *mcp.ListToolsParams) (*mcp.ListToolsResult, error)

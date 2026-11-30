@@ -1,0 +1,92 @@
+diff --git a/internal/semanticindex/external.go b/internal/semanticindex/external.go
+--- a/internal/semanticindex/external.go
++++ b/internal/semanticindex/external.go
+@@ -1,12 +1,16 @@
+ package semanticindex
+ 
+ import (
++	"path/filepath"
++
+ 	"context"
+ 	"crypto/sha256"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"maps"
+ 	"reflect"
+ 	"slices"
++	"strings"
+ 	"time"
+ 
+ 	"github.com/go-extras/goplsd/internal/watch"
+@@ -22,6 +26,8 @@
+ 
+ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, error) {
+ 	stats := builder.stats
++	endJobs := perftrace.Start("metadata.jobs")
++	defer func() { endJobs(int64(stats.MetadataMatches), stats.MetadataJobs) }()
+ 	start := time.Now()
+ 	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
+ 	if err != nil {
+@@ -131,6 +137,7 @@
+ 	if err != nil {
+ 		return nil, watch.Snapshot{}, err
+ 	}
++	reportExternalCoverage(root, order, snapshot)
+ 	return newExternalWitness(options, snapshot.Revision), snapshot, nil
+ }
+ 
+@@ -178,3 +185,54 @@
+ 	}
+ 	return snapshot.external.current(ctx)
+ }
++
++// reportExternalCoverage classifies verified inputs without emitting path names.
++func reportExternalCoverage(root string, order []packageInput, snapshot watch.Snapshot) {
++	selected := map[string]bool{}
++	var embedRoots []string
++	for _, pkg := range order {
++		if !watch.Within(root, pkg.Dir) && len(pkg.EmbedPatterns) > 0 {
++			embedRoots = append(embedRoots, pkg.Dir)
++		}
++		for _, names := range [][]string{pkg.GoFiles, pkg.EmbedFiles, pkg.SFiles, pkg.SysoFiles} {
++			for _, name := range names {
++				selected[filepath.Join(pkg.Dir, name)] = true
++			}
++		}
++		for mod := pkg.Module; mod != nil; mod = mod.Replace {
++			if mod.GoMod != "" {
++				selected[mod.GoMod] = true
++			}
++		}
++	}
++	type totals struct {
++		bytes int64
++		files int
++	}
++	counts := map[string]totals{}
++	for path, entry := range snapshot.Entries {
++		if !entry.Mode.IsRegular() {
++			continue
++		}
++		var stage string
++		switch {
++		case selected[path]:
++			stage = "selected"
++		case slices.ContainsFunc(embedRoots, func(dir string) bool { return watch.Within(dir, path) }):
++			stage = "embed-scope"
++		case strings.HasSuffix(path, "_test.go"):
++			stage = "unselected-test-go"
++		case filepath.Ext(path) == ".go":
++			stage = "other-go"
++		default:
++			stage = "other-non-go"
++		}
++		total := counts[stage]
++		total.bytes += entry.Size
++		total.files++
++		counts[stage] = total
++	}
++	for stage, total := range counts {
++		perftrace.Start("external.coverage."+stage)(total.bytes, total.files)
++	}
++}

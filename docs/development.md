@@ -52,6 +52,28 @@ python3 scripts/scale_indexed_report.py "$output" --summary "$summary" --figure 
 
 The report verifies the raw PSS samples and query counts before computing
 medians and ranges. Matplotlib is required only for rendering the figure.
+For a saved body edit, use `--contexts 1 --save-body` to apply the frozen edit in
+an owned clone and measure from the completed write to an answer that matches
+the post-edit oracle. The evidence keeps failed attempts and records whether
+indexed reconciliation preserved the index epoch.
+The [reconciliation trials](indexed-mcp-reconciliation.md) report paired runs
+against independent gopls and earlier indexed builds. Linux and macOS can
+verify unaliased physical roots using a single kernel path resolution at each
+fence. The watch scanner uses portable path and identity checks for aliases
+and when native resolution is unavailable.
+Indexed verification also observes alternate module package directories and
+the source presence that can make an import ambiguous. Use
+`go test ./internal/service -run '^TestIndexedMCPRejectsNewAlternateModulePackage$'`
+for the native IPC regression.
+
+Inventory reads compare descriptor identity with the initial pathname and
+verify the pathname and metadata once more after reading. During an indexed
+save, a matching prior external observation can overlap Go metadata discovery.
+When a semantic request triggers in-place reconciliation, the broker can replay
+that request privately against the successor. Publication and delivery require
+both final input proofs to run after the private lookup. A request that follows
+a successor published by someone else still verifies the inputs after its own
+lookup.
 
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths

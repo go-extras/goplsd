@@ -2,12 +2,14 @@ package watch
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -54,6 +56,43 @@ func TestInventoryTracksIgnoredEmbedAtomicAndExternalChanges(t *testing.T) {
 	for _, want := range []Event{{PathURI(filepath.Join(root, "assets", "data.bin")), Changed}, {PathURI(filepath.Join(root, "a.generated.go")), Deleted}, {PathURI(filepath.Join(root, "new-package", "new.go")), Created}, {PathURI(filepath.Join(replacement, "go.mod")), Changed}} {
 		c.Assert(events, qt.Contains, want, qt.Commentf("missing event %+v", want))
 	}
+}
+
+func TestFingerprintEncodingKeepsPreviousRevisionPreimage(t *testing.T) {
+	const path = "src/é:directory\n/input.go"
+	entries := []Fingerprint{
+		{Mode: os.ModeDir | 0o750, DirectoryIdentity: "device:inode"},
+		{Digest: sha256.Sum256([]byte("fixture")), Size: 7, Mode: 0o600, Modified: time.Unix(-1234, 56789)},
+	}
+	buffer := make([]byte, 0, 160)
+	for _, entry := range entries {
+		want := fmt.Sprintf("%d:%s:%x:%d:%d:%d:%s\n", len(path), path, entry.Digest, entry.Size, entry.Mode, entry.Modified.UnixNano(), entry.DirectoryIdentity)
+		buffer = appendFingerprint(buffer[:0], path, entry)
+		if string(buffer) != want {
+			t.Fatalf("fingerprint encoding changed: got %q, want %q", buffer, want)
+		}
+	}
+}
+
+func TestInventoryHashesChangesWithTheSameSizeAndModTime(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	name := filepath.Join(root, "source.go")
+	write(t, name, "package a\n")
+	options, err := Pin(testOptions(root))
+	c.Assert(err, qt.IsNil)
+	before, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	observed := before.Entries[name]
+	write(t, name, "package b\n")
+	c.Assert(os.Chtimes(name, observed.Modified, observed.Modified), qt.IsNil)
+	after, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	updated := after.Entries[name]
+	c.Assert(updated.Size, qt.Equals, observed.Size)
+	c.Assert(updated.Modified.Equal(observed.Modified), qt.IsTrue)
+	c.Assert(updated.Digest, qt.Not(qt.Equals), observed.Digest)
+	c.Assert(after.Revision, qt.Not(qt.Equals), before.Revision)
 }
 
 func TestInventoryBoundsFiltersNestedRootsAndSymlinks(t *testing.T) {
@@ -208,6 +247,28 @@ func TestPinnedRootReplacementCannotWidenReadScope(t *testing.T) {
 			assertCode(t, err, contract.CodeUnavailableRoot)
 		})
 	}
+}
+
+func TestPinnedRootRejectsRelocatedAncestorEvenWithSameDirectory(t *testing.T) {
+	c := qt.New(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	parent := filepath.Join(base, "parent")
+	root := filepath.Join(parent, "root")
+	c.Assert(os.MkdirAll(root, 0o700), qt.IsNil)
+	write(t, filepath.Join(root, "original.go"), "package original\n")
+	options, err := Pin(testOptions(root))
+	c.Assert(err, qt.IsNil)
+	_, err = Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	relocated := filepath.Join(base, "relocated")
+	c.Assert(os.Rename(parent, relocated), qt.IsNil)
+	symlink(t, relocated, parent)
+	info, err := os.Stat(root)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.SameFile(options.bindings[root].info, info), qt.IsTrue)
+	_, err = Scan(t.Context(), options)
+	assertCode(t, err, contract.CodeUnavailableRoot)
 }
 
 func TestPinnedRootSupportsAnotherOpenDirectoryHandle(t *testing.T) {

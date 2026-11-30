@@ -51,6 +51,10 @@ func (m *Manager) admitLane(ctx context.Context, client string, bytes int64, lan
 	m.queues[client] = append(m.queues[client], a)
 	if lane != nil {
 		m.laneQueues[lane] = append(m.laneQueues[lane], a)
+		if poll := m.indexedPoll; lane.spec.Indexed && poll != nil && poll.shard == lane.spec.ShardKey && !poll.superseded {
+			poll.superseded = true
+			poll.cancel()
+		}
 	}
 	m.pending++
 	m.clientPending[client]++
@@ -151,6 +155,17 @@ func (m *Manager) releaseLane(e *entry) {
 	m.mu.Lock()
 	m.dispatchLocked()
 	m.mu.Unlock()
+}
+
+// leaveLane keeps the admitted execution and byte budgets charged while an
+// immutable reader works without holding the context's publication lane.
+func (p *permit) leaveLane() {
+	m, a := p.manager, p.request
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	<-a.lane.op
+	a.lane = nil
+	m.dispatchLocked()
 }
 
 func (p *permit) release() {

@@ -80,7 +80,7 @@ func (s *Service) forwardEditor(ctx context.Context, conn net.Conn, reader *bufi
 		return
 	}
 	defer release()
-	if err := s.retireSuperseded(ctx, *resolved); err != nil {
+	if err := s.retireSuperseded(ctx, *resolved, nil); err != nil {
 		refuse(err)
 		return
 	}

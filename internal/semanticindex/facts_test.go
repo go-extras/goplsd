@@ -17,7 +17,7 @@ func TestCompleteImportedPackagePreservesIdentity(t *testing.T) {
 		t.Helper()
 		a, err := cold.check(packageVersion{
 			input:   packageInput{Name: name, ImportPath: name},
-			sources: []source{{name + ".go", []byte(text)}},
+			sources: []source{{name: name + ".go", data: []byte(text)}},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -64,7 +64,7 @@ func queryFixture(t *testing.T, layout, text string) *Engine {
 	}
 	payload, err := batch.check(packageVersion{
 		input:   packageInput{Name: "fixture", ImportPath: "fixture"},
-		sources: []source{{"fixture.go", []byte(text)}},
+		sources: []source{{name: "fixture.go", data: []byte(text)}},
 	})
 	if err != nil {
 		t.Fatal(err)

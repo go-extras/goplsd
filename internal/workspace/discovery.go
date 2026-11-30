@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +71,27 @@ func ParseWorktrees(data []byte) ([]Checkout, error) {
 // Discover observes Git metadata only. No operation creates, repairs, prunes,
 // moves, or checks out worktrees, and failure never erases registration intent.
 func (r *Resolver) Discover(ctx context.Context, p project.Project) ([]Checkout, error) {
+	return r.discover(ctx, p, checkoutScope{})
+}
+
+// DiscoverContaining returns the available checkouts containing the canonical
+// target. Routing considers every containing checkout when selecting a project.
+func (r *Resolver) DiscoverContaining(ctx context.Context, p project.Project, target string) ([]Checkout, error) {
+	checkouts, err := r.discover(ctx, p, checkoutScope{target: target})
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(checkouts, func(checkout Checkout) bool {
+		return !checkout.Available || checkout.Bare || !Contains(checkout.Root, target)
+	}), nil
+}
+
+type checkoutScope struct {
+	target        string
+	includeNested bool // Resolution also needs the selected checkout's exclusion boundaries.
+}
+
+func (r *Resolver) discover(ctx context.Context, p project.Project, scope checkoutScope) ([]Checkout, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	root := p.ResolvedRoot
@@ -93,7 +115,8 @@ func (r *Resolver) Discover(ctx context.Context, p project.Project) ([]Checkout,
 	if err != nil {
 		return nil, failure(contract.CodeInvalidConfiguration, err)
 	}
-	common, err := r.command(ctx, git, root, environmentList(environment), []string{"rev-parse", "--path-format=absolute", "--git-common-dir"})
+	gitEnv := environmentList(environment)
+	common, err := r.command(ctx, git, root, gitEnv, []string{"rev-parse", "--path-format=absolute", "--git-common-dir"})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, failure(contract.CodeBackendFailure, err)
@@ -120,7 +143,7 @@ func (r *Resolver) Discover(ctx context.Context, p project.Project) ([]Checkout,
 	if err != nil {
 		return nil, failure(contract.CodeUnavailableRoot, err)
 	}
-	data, err := r.command(ctx, git, root, environmentList(environment), []string{"worktree", "list", "--porcelain", "-z"})
+	data, err := r.command(ctx, git, root, gitEnv, []string{"worktree", "list", "--porcelain", "-z"})
 	if err != nil {
 		return nil, failure(contract.CodeBackendFailure, err)
 	}
@@ -128,24 +151,72 @@ func (r *Resolver) Discover(ctx context.Context, p project.Project) ([]Checkout,
 	if err != nil {
 		return nil, err
 	}
+	if scope.target != "" {
+		checkouts, err = scopeCheckouts(checkouts, scope)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for i := range checkouts {
 		entry := &checkouts[i]
+		observed := *entry
+		observed.Root = entry.OriginalRoot
 		if !entry.Bare {
-			gitDirectory, err := r.checkoutMembership(ctx, git, entry.Root, commonPath, environmentList(environment))
+			gitDirectory, err := r.checkoutMembership(ctx, git, observed.Root, commonPath, gitEnv)
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return nil, failure(contract.CodeBackendFailure, err)
 			}
 			if err == nil {
-				entry.GitDirectory = gitDirectory
+				observed.GitDirectory = gitDirectory
 			}
 		}
-		physical, err := physicalCheckout(p.ID, *entry, commonPath)
+		physical, err := physicalCheckout(p.ID, observed, commonPath)
 		if err != nil {
 			return nil, err
+		}
+		if scope.target != "" && physical.Root != entry.Root {
+			return nil, failure(contract.CodeNotReady, errors.New("listed checkout path changed during resolution"))
 		}
 		*entry = physical
 	}
 	return checkouts, nil
+}
+
+func scopeCheckouts(checkouts []Checkout, scope checkoutScope) ([]Checkout, error) {
+	// Canonicalize every record before comparing scope. A listed alias can
+	// point inside the selected checkout, and missing nested roots are still
+	// physical exclusion boundaries as long as Git lists them.
+	for i := range checkouts {
+		root, err := project.CanonicalPath(checkouts[i].Root)
+		if err != nil {
+			return nil, failure(contract.CodeUnavailableRoot, err)
+		}
+		checkouts[i].Root = root
+	}
+	if !scope.includeNested {
+		return slices.DeleteFunc(checkouts, func(checkout Checkout) bool {
+			return checkout.Bare || !Contains(checkout.Root, scope.target)
+		}), nil
+	}
+	selected := deepestCheckout(checkouts, scope.target)
+	if selected == nil {
+		return nil, nil
+	}
+	root := selected.Root
+	return slices.DeleteFunc(checkouts, func(checkout Checkout) bool {
+		return !Contains(root, checkout.Root)
+	}), nil
+}
+
+func deepestCheckout(checkouts []Checkout, target string) *Checkout {
+	var selected *Checkout
+	for i := range checkouts {
+		candidate := &checkouts[i]
+		if !candidate.Bare && Contains(candidate.Root, target) && (selected == nil || len(candidate.Root) > len(selected.Root)) {
+			selected = candidate
+		}
+	}
+	return selected
 }
 
 func (r *Resolver) checkoutMembership(ctx context.Context, git, root, common string, environment []string) (string, error) {

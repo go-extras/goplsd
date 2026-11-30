@@ -1,0 +1,180 @@
+{
+  "benchmark": "BenchmarkScanManySmallFiles",
+  "files": 512,
+  "bytes": 2097152,
+  "go": "1.27.4",
+  "goos": "darwin",
+  "goarch": "arm64",
+  "duration": "16 iterations per sample",
+  "baselineCommit": "7ef907e55d43b3a79eebc834e28fe3eb4f3716cf",
+  "measurements": [
+    {
+      "block": 1,
+      "variant": "before",
+      "iterations": 16,
+      "nsPerScan": 14591216.0,
+      "megabytesPerSecond": 143.73,
+      "bytesAllocatedPerScan": 1577675,
+      "allocationsPerScan": 18120
+    },
+    {
+      "block": 1,
+      "variant": "observed",
+      "iterations": 16,
+      "nsPerScan": 12614977.0,
+      "megabytesPerSecond": 166.24,
+      "bytesAllocatedPerScan": 1454913,
+      "allocationsPerScan": 16585
+    },
+    {
+      "block": 1,
+      "variant": "both",
+      "iterations": 16,
+      "nsPerScan": 12489703.0,
+      "megabytesPerSecond": 167.91,
+      "bytesAllocatedPerScan": 1401306,
+      "allocationsPerScan": 13505
+    },
+    {
+      "block": 2,
+      "variant": "before",
+      "iterations": 16,
+      "nsPerScan": 13767719.0,
+      "megabytesPerSecond": 152.32,
+      "bytesAllocatedPerScan": 1577953,
+      "allocationsPerScan": 18120
+    },
+    {
+      "block": 2,
+      "variant": "both",
+      "iterations": 16,
+      "nsPerScan": 13414883.0,
+      "megabytesPerSecond": 156.33,
+      "bytesAllocatedPerScan": 1401250,
+      "allocationsPerScan": 13504
+    },
+    {
+      "block": 2,
+      "variant": "observed",
+      "iterations": 16,
+      "nsPerScan": 13645451.0,
+      "megabytesPerSecond": 153.69,
+      "bytesAllocatedPerScan": 1455015,
+      "allocationsPerScan": 16584
+    },
+    {
+      "block": 3,
+      "variant": "observed",
+      "iterations": 16,
+      "nsPerScan": 14380833.0,
+      "megabytesPerSecond": 145.83,
+      "bytesAllocatedPerScan": 1455031,
+      "allocationsPerScan": 16584
+    },
+    {
+      "block": 3,
+      "variant": "before",
+      "iterations": 16,
+      "nsPerScan": 16327846.0,
+      "megabytesPerSecond": 128.44,
+      "bytesAllocatedPerScan": 1577894,
+      "allocationsPerScan": 18121
+    },
+    {
+      "block": 3,
+      "variant": "both",
+      "iterations": 16,
+      "nsPerScan": 14714784.0,
+      "megabytesPerSecond": 142.52,
+      "bytesAllocatedPerScan": 1401328,
+      "allocationsPerScan": 13505
+    },
+    {
+      "block": 4,
+      "variant": "observed",
+      "iterations": 16,
+      "nsPerScan": 15246990.0,
+      "megabytesPerSecond": 137.55,
+      "bytesAllocatedPerScan": 1455228,
+      "allocationsPerScan": 16585
+    },
+    {
+      "block": 4,
+      "variant": "both",
+      "iterations": 16,
+      "nsPerScan": 13232234.0,
+      "megabytesPerSecond": 158.49,
+      "bytesAllocatedPerScan": 1401612,
+      "allocationsPerScan": 13504
+    },
+    {
+      "block": 4,
+      "variant": "before",
+      "iterations": 16,
+      "nsPerScan": 14177419.0,
+      "megabytesPerSecond": 147.92,
+      "bytesAllocatedPerScan": 1578310,
+      "allocationsPerScan": 18121
+    },
+    {
+      "block": 5,
+      "variant": "both",
+      "iterations": 16,
+      "nsPerScan": 12944052.0,
+      "megabytesPerSecond": 162.02,
+      "bytesAllocatedPerScan": 1401262,
+      "allocationsPerScan": 13505
+    },
+    {
+      "block": 5,
+      "variant": "before",
+      "iterations": 16,
+      "nsPerScan": 16120081.0,
+      "megabytesPerSecond": 130.1,
+      "bytesAllocatedPerScan": 1578457,
+      "allocationsPerScan": 18121
+    },
+    {
+      "block": 5,
+      "variant": "observed",
+      "iterations": 16,
+      "nsPerScan": 12605070.0,
+      "megabytesPerSecond": 166.37,
+      "bytesAllocatedPerScan": 1455370,
+      "allocationsPerScan": 16584
+    },
+    {
+      "block": 6,
+      "variant": "both",
+      "iterations": 16,
+      "nsPerScan": 12235357.0,
+      "megabytesPerSecond": 171.4,
+      "bytesAllocatedPerScan": 1401271,
+      "allocationsPerScan": 13504
+    },
+    {
+      "block": 6,
+      "variant": "observed",
+      "iterations": 16,
+      "nsPerScan": 12962258.0,
+      "megabytesPerSecond": 161.79,
+      "bytesAllocatedPerScan": 1454819,
+      "allocationsPerScan": 16584
+    },
+    {
+      "block": 6,
+      "variant": "before",
+      "iterations": 16,
+      "nsPerScan": 13699698.0,
+      "megabytesPerSecond": 153.08,
+      "bytesAllocatedPerScan": 1577974,
+      "allocationsPerScan": 18120
+    }
+  ],
+  "candidateCommit": "ffe85d17e8dfe51e938f5079d14d452a38421ab3",
+  "variants": {
+    "before": "Starting implementation",
+    "observed": "Candidate with the baseline revision-formatting loop and its imports",
+    "both": "Candidate with both changes"
+  }
+}
