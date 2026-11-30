@@ -592,6 +592,44 @@ one trial per mode. The `metadata-proof-body-*.json`
 [raw files](../research/performance-evidence/indexed-observations) record the
 timings and digest.
 
+### External input coverage
+
+A separate instrumented run on `4163b52` confirmed two Go commands on cold
+attach and one on reconnect. Its cold external inventory hashed 255,494,379
+bytes in 14,886 regular files. The classification uses the actual Go metadata
+and keeps all files under an external package with an embed pattern together.
+
+| External file group | Files | Bytes | Share of bytes |
+| --- | ---: | ---: | ---: |
+| Selected files and module declarations | 6,800 | 95,449,017 | 37.36% |
+| Other files under an embedded package | 696 | 6,349,746 | 2.49% |
+| Unselected `_test.go` files outside those scopes | 3,969 | 44,575,786 | 17.45% |
+| Other Go files outside those scopes | 2,068 | 99,355,463 | 38.89% |
+| Other non-Go files outside those scopes | 1,353 | 9,764,367 | 3.82% |
+
+The last three groups account for 60% of the bytes. Scope reductions need
+separate verification of effects on package loading, including changes to
+build constraints, test package declarations, and non-Go inputs selected
+after a filesystem change.
+
+A two-module fixture tested the same selected `go list` fields against an
+external local replacement. With Go 1.26.11 and 1.27.4 targeting Linux amd64,
+changing a test body or its imports left those fields unchanged. An unrelated
+test package name and malformed test imports both failed loading. Editing the
+body of a build-excluded file left metadata unchanged, while enabling the file
+by changing its build constraint changed the selected graph. These cases
+identify which parts of such files a narrower check must still observe.
+Run `python3 scripts/probe_go_metadata_coverage.py --go <sdk>/bin/go` with
+each compiler to reproduce. [Probe results](../research/performance-evidence/indexed-go-metadata-probe.json)
+
+Apply the tracer source from the [request trace patch](../research/goplsd-patches/request-trace.patch)
+and the [coverage patch](../research/goplsd-patches/indexed-external-coverage.patch)
+to `4163b52`. Build with `go build -trimpath -buildvcs=false ./cmd/goplsd` and
+run the reconnect command with `--arms indexed-mcp --repeats 1 --trace-log
+"$trace"`. The `metadata.jobs` events record the number of commands and
+matches. The `external.coverage.*` events record file and byte totals.
+[Aggregate diagnostic evidence](../research/performance-evidence/indexed-external-coverage.json)
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations

@@ -1,0 +1,39 @@
+{
+  "host": {
+    "system": "Darwin",
+    "machine": "arm64"
+  },
+  "target": {
+    "goos": "linux",
+    "goarch": "amd64",
+    "cgo": false
+  },
+  "observations": [
+    {
+      "go": "go version go1.27.4 darwin/arm64",
+      "outcomes": {
+        "test-original": "same-metadata",
+        "test-body-syntax": "same-metadata",
+        "test-import": "same-metadata",
+        "test-foreign-package": "load-error",
+        "test-broken-imports": "load-error",
+        "excluded-original": "same-metadata",
+        "excluded-body": "same-metadata",
+        "excluded-activated": "changed-metadata"
+      }
+    },
+    {
+      "go": "go version go1.26.11 darwin/arm64",
+      "outcomes": {
+        "test-original": "same-metadata",
+        "test-body-syntax": "same-metadata",
+        "test-import": "same-metadata",
+        "test-foreign-package": "load-error",
+        "test-broken-imports": "load-error",
+        "excluded-original": "same-metadata",
+        "excluded-body": "same-metadata",
+        "excluded-activated": "changed-metadata"
+      }
+    }
+  ]
+}
