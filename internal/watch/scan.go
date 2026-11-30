@@ -70,6 +70,7 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
 		}
 		roots[path] = scanRoot{root: root, physical: binding.physical, logical: path}
+		s.result.HasAliases = s.result.HasAliases || path != binding.physical
 		info, err := root.Stat(".")
 		if err != nil || !os.SameFile(binding.info, info) {
 			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
@@ -143,6 +144,11 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	}
 	slices.Sort(paths)
 	hash := sha256.New()
+	if s.result.HasAliases {
+		if _, err := io.WriteString(hash, "aliases\n"); err != nil {
+			return Snapshot{}, failure(contract.CodeBackendFailure, err)
+		}
+	}
 	record := s.buffer[:0]
 	for _, path := range providers {
 		record = strconv.AppendQuote(append(record[:0], "go-provider:"...), path)

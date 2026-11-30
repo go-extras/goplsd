@@ -320,6 +320,7 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 	}
 	m.mu.Lock()
 	previous := e.identity
+	previousInputs := e.inventory
 	m.nextGeneration++
 	generation := m.nextGeneration
 	m.mu.Unlock()
@@ -338,7 +339,7 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 		}
 		return nil
 	}
-	if err := reconcile(ctx, generation, before, inspect, validate); err != nil {
+	if err := reconcile(ctx, generation, previousInputs, before, inspect, validate); err != nil {
 		m.markDegraded(e, err)
 		return err
 	}

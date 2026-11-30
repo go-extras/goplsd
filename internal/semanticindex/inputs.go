@@ -57,6 +57,7 @@ type packageVersion struct {
 type Work struct {
 	MetadataJobs        int              `json:"metadataJobs"`
 	MetadataMatches     int              `json:"metadataMatches"`
+	MetadataReuses      int              `json:"metadataReuses"`
 	ExternalReuses      int              `json:"externalObservationReuses"`
 	LogicalBytesRead    int64            `json:"logicalBytesRead"`
 	ObservedKeyBytes    int64            `json:"observedKeyBytes"`
@@ -169,7 +170,11 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	}
 	decodeStart := time.Now()
 	defer stats.elapsed("metadata-decode", decodeStart)
-	decoder := json.NewDecoder(&stdout.buffer)
+	return decodePackageOrder(&stdout.buffer)
+}
+
+func decodePackageOrder(input io.Reader) ([]packageInput, error) {
+	decoder := json.NewDecoder(input)
 	var packages []packageInput
 	for {
 		var pkg packageInput
@@ -194,17 +199,18 @@ type moduleKey struct {
 }
 
 type keyBuilder struct {
-	ctx        context.Context
-	maxBytes   int64
-	inputBytes int64
-	root       string
-	stats      *Work
-	checked    map[string]struct{}
-	workspace  map[string]watch.Fingerprint
-	external   map[string]watch.Fingerprint
-	toolchain  string
-	namespace  string
-	tags       []string
+	ctx             context.Context
+	maxBytes        int64
+	inputBytes      int64
+	root            string
+	stats           *Work
+	checked         map[string]struct{}
+	verifiedSources map[string][]byte
+	workspace       map[string]watch.Fingerprint
+	external        map[string]watch.Fingerprint
+	toolchain       string
+	namespace       string
+	tags            []string
 }
 
 // workspaceMetadataDigest compares the observed checkout with the prior
@@ -348,6 +354,10 @@ func (b *keyBuilder) readSources(sources []source) error {
 			continue
 		}
 		path := sources[i].path
+		if data, ok := b.verifiedSources[path]; ok {
+			sources[i].data = data
+			continue
+		}
 		data, err := b.readInput(path, b.inputScope(path)[path].Size)
 		if errors.Is(err, ErrInputBudget) || errors.Is(err, os.ErrNotExist) {
 			return ErrInputsChanged

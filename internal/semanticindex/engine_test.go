@@ -134,7 +134,7 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
 	}
 	edited := strings.Replace(base, "func Lookup", "\nfunc Lookup", 1)
 	writeIndexedFile(t, root, edited)
-	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, oldInputs, ExternalObservation{}, nil, func(ctx context.Context) error {
+	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, watch.Snapshot{}, oldInputs, ExternalObservation{}, nil, func(ctx context.Context) error {
 		current, err := watch.Scan(ctx, options)
 		if err != nil {
 			return err
@@ -176,7 +176,7 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
 		}
 		return nil
 	}
-	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, newInputs, ExternalObservation{}, func(ctx context.Context, lookup SnapshotLookup) {
+	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, watch.Snapshot{}, newInputs, ExternalObservation{}, func(ctx context.Context, lookup SnapshotLookup) {
 		inspect(ctx, lookup)
 		writeIndexedFile(t, root, strings.Replace(edited, "func Use", "func Run", 1))
 		if err := os.Chtimes(editedFile, fileInfo.ModTime(), fileInfo.ModTime()); err != nil {
@@ -199,7 +199,7 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err := engine.Reconcile(t.Context(), "root", initial.Generation, newInputs, ExternalObservation{}, inspect, validateEdited)
+	updated, err := engine.Reconcile(t.Context(), "root", initial.Generation, watch.Snapshot{}, newInputs, ExternalObservation{}, inspect, validateEdited)
 	if err != nil || updated.Work.Hits != 1 || updated.Work.TypeChecks != 1 || updated.Work.Parses != 1 {
 		t.Fatalf("successor got work %+v and error %v", updated.Work, err)
 	}

@@ -15,6 +15,8 @@ import (
 
 	"golang.org/x/tools/go/gcexportdata"
 	"golang.org/x/tools/go/types/objectpath"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // Span contains a logical file identity and a zero-based UTF-16 range.
@@ -35,6 +37,7 @@ type artifact struct {
 	local   string
 	exports []byte
 	facts   factIndex
+	headers map[string]watch.GoHeader
 }
 
 type factIndex interface {
@@ -57,6 +60,7 @@ type packageBatch struct {
 	artifacts map[string]*artifact
 	stats     *Work
 	layout    string
+	goHeaders bool
 }
 
 type importer struct {
@@ -104,6 +108,14 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 			return nil, err
 		}
 		files = append(files, file)
+		if b.goHeaders && !strings.HasPrefix(src.name, "external:") {
+			if header := watch.ProveGoHeader(src.data); header.Bytes != 0 {
+				if result.headers == nil {
+					result.headers = make(map[string]watch.GoHeader, len(version.sources))
+				}
+				result.headers[src.name] = header
+			}
+		}
 	}
 	b.stats.elapsed("parse", start)
 	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: types.SizesFor("gc", "amd64")}

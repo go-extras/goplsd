@@ -91,13 +91,13 @@ type SnapshotObserver interface {
 	ObserveSnapshot(context.Context) (bool, SnapshotReconcile, error)
 }
 
-type SnapshotReconcile func(context.Context, uint64, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
+type SnapshotReconcile func(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
 
 // SnapshotReconciler transitions a live session to a validated successor after
 // the manager has fenced all deliveries. Failure leaves the exact predecessor
 // owned by the session and available for a future reconciliation.
 type SnapshotReconciler interface {
-	ReconcileSnapshot(context.Context, uint64, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
+	ReconcileSnapshot(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
 }
 
 // SnapshotLookup runs one tool against the candidate during reconciliation.
