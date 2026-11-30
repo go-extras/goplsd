@@ -1,8 +1,8 @@
 # Shared semantic index results
 
-**Status** — the synthetic qualification and first four corrected Ptah
-repetitions are complete. The fifth repetition, the layout study, and the
-decision remain open in [#49](https://github.com/go-extras/goplsd/issues/49).
+**Status** — the synthetic qualification and all five paired Ptah
+repetitions passed their experiment gates. The separate layout study and
+the decision remain open in [#49](https://github.com/go-extras/goplsd/issues/49).
 
 The candidate builds immutable Go package artifacts. A worktree binds to a
 common package map and stores its own replacements and removals. The Go
@@ -51,8 +51,12 @@ Ptah suite determines the performance gates and layout choice.
 The first of five matched repetitions completed all twelve cells across the
 three primary modes. The oracle verified 1,338 definition/reference pairs,
 including the ten-worktree controls. A separate run verified 112 more pairs
-with one direct gopls process per worktree. All five steady samples observed
-ten gopls processes before the eleventh attach and eleven afterward.
+with one direct gopls server per worktree. Each steady window had five
+samples. The direct arm had ten server roots and twenty total processes
+before the eleventh attach, and eleven roots and twenty-two processes
+afterward. Shared gopls had one server root and two total processes. The
+native product trees include the [Go telemetry child](https://go.googlesource.com/telemetry/+/refs/heads/master/start.go).
+The PSS and CPU measurements charge those descendants.
 
 ![Physical memory, incremental CPU, and first verified answer across four modes in one trial.](scale-figures/shared-index-identical-corrected.svg)
 
@@ -94,51 +98,91 @@ above describes one repetition. The decision gates require all five.
 [normalized oracle spans](../research/shared-index/evidence/ptah-pilot/oracle.json.gz) ·
 [exact query coordinates](../research/shared-index/evidence/query-coordinates.json)
 
-## Results across the first four repetitions
+## Results across all five repetitions
 
-These ranges compare shared gopls with the prototype using reuse. All 48
-cells completed in the frozen arm order without OOM or retries. The report
-replayed 5,352 definition/reference pairs against the pinned oracle. The
-decision waits for five repetitions.
+All 60 cells completed in the frozen arm order without OOM or retries.
+The report replayed 6,690 definition/reference pairs against the pinned
+oracle. The structural estimate of per-checkout metadata peaked at 1,896
+bytes, below the fixed 1 MiB allowance before counting the per-package
+allowance. All 14 numerical gates passed.
 
-| Change in the eleventh checkout | PSS with ten (GiB) | Incremental CPU (s) | First correct added answer (s) |
-| --- | ---: | ---: | ---: |
-| Identical | 10.15–10.98 → 0.62–0.64 | 30.49–32.91 → 2.07–2.18 | 3.88–4.10 → 1.43–1.45 |
-| Function body | 10.08–10.56 → 0.61–0.63 | 30.23–32.11 → 2.06–2.19 | 3.91–4.06 → 1.44–1.50 |
-| Exported API | 10.10–10.57 → 0.62 | 26.95–30.71 → 2.16–2.20 | 3.81–4.17 → 1.44–1.46 |
+![Median paired ratios and acceptance limits for steady PSS, CPU, and latency across three worktree scenarios.](scale-figures/shared-index-gates.svg)
 
-Across the three scenarios, warm p50 ranged from 62.71 to 66.99 ms for
-shared gopls and 0.63 to 0.84 ms with reuse. Warm p95 ranged from 69.51 to
-199.78 ms for shared gopls and 1.08 to 1.25 ms with reuse. The incremental
-CPU threshold applies to the identical and function-body scenarios. The
-ten-only control ran one query pair per checkout. It used 0.89–2.55 CPU
+This table uses five matched pairs in each row. The acceptance limits apply
+to the median of the per-run ratios. Absolute medians are shown separately.
+
+| Input | Metric | Shared gopls median | Prototype median | Median paired ratio [range] | Limit | Result |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Identical | Ten-worktree PSS | 10.75 GiB | 0.63 GiB | 0.059 [0.058–0.061] | ≤0.70 | Pass |
+| Identical | 10→11 CPU | 30.65 s | 2.17 s | 0.071 [0.063–0.075] | ≤0.50 | Pass |
+| Identical | First correct pair | 3.96 s | 1.45 s | 0.366 [0.350–0.382] | ≤1.10 | Pass |
+| Identical | Warm p50 | 64.04 ms | 0.69 ms | 0.011 [0.010–0.011] | ≤1.10 | Pass |
+| Identical | Warm p95 | 103.68 ms | 1.18 ms | 0.011 [0.009–0.015] | ≤1.10 | Pass |
+| Function body | Ten-worktree PSS | 10.46 GiB | 0.61 GiB | 0.059 [0.058–0.061] | ≤0.70 | Pass |
+| Function body | 10→11 CPU | 30.89 s | 2.09 s | 0.068 [0.064–0.071] | ≤0.50 | Pass |
+| Function body | First correct pair | 4.02 s | 1.45 s | 0.361 [0.357–0.372] | ≤1.10 | Pass |
+| Function body | Warm p50 | 64.47 ms | 0.65 ms | 0.010 [0.010–0.013] | ≤1.10 | Pass |
+| Function body | Warm p95 | 95.18 ms | 1.25 ms | 0.011 [0.007–0.018] | ≤1.10 | Pass |
+| Exported API | Ten-worktree PSS | 10.50 GiB | 0.62 GiB | 0.059 [0.058–0.062] | ≤0.70 | Pass |
+| Exported API | First correct pair | 3.89 s | 1.45 s | 0.372 [0.348–0.385] | ≤1.10 | Pass |
+| Exported API | Warm p50 | 63.61 ms | 0.66 ms | 0.010 [0.010–0.011] | ≤1.10 | Pass |
+| Exported API | Warm p95 | 120.56 ms | 1.22 ms | 0.011 [0.006–0.017] | ≤1.10 | Pass |
+
+The incremental CPU threshold applies to the identical and function-body
+scenarios. The
+ten-only control ran one query pair per checkout. It used 0.78–2.55 CPU
 seconds in shared gopls, 0.01–0.02 with prototype reuse off, and 0.01 with
 reuse on. The 10→11 CPU measurement includes the corresponding background
 work and remains a separate observation.
 
-The prototype recovered the identical case's cold startup penalty by the
-fifth checkout in the first three repetitions and by the sixth checkout
-in the fourth, based on cumulative checkout service time. Across ten
+For identical inputs, the median cold first checkout and verified answer
+took 5.41 seconds with shared gopls and 13.83 seconds with prototype reuse.
+After eleven checkouts were live, median steady PSS was 10.50 GiB for
+shared gopls and 0.62 GiB with reuse. These are whole-process-tree samples.
+
+The prototype recovered its cold startup penalty by the fifth checkout in
+four repetitions and by the sixth checkout in the fourth,
+based on cumulative checkout service time. Across ten
 checkouts that total was 26.84–27.31 seconds with reuse and 38.59–41.76
 seconds in shared gopls. Including scheduled pauses, the tenth checkout's
 first verified answer was ready at 100.46–100.51 seconds with reuse and
 102.42–102.77 seconds in shared gopls. These timings apply to the experiment's
 saved-file operations and the frozen admission schedule.
 
+### Reuse on and off in the same binary
+
+The two prototype modes use the same frontend, layout, admission schedule,
+and saved-file query scope. The PSS samples include the ten live worktrees
+before the eleventh attaches. The CPU window includes the same concurrent
+queries against the ten live worktrees in both modes. Absolute values are
+medians, and reductions use the median of the five paired ratios.
+
+| Input | Pairs | Ten-worktree PSS off → on (GiB) | 10→11 CPU off → on (s) | First pair off → on (s) | Median paired PSS reduction | Median paired CPU reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Identical | 5 | 4.40 → 0.63 | 16.88 → 2.17 | 13.37 → 1.45 | 85.7% | 87.0% |
+| Function body | 5 | 4.44 → 0.61 | 16.54 → 2.09 | 13.31 → 1.45 | 86.0% | 86.9% |
+| Exported API | 5 | 4.52 → 0.62 | 15.55 → 2.17 | 13.21 → 1.45 | 86.3% | 86.5% |
+
+All five identical attaches with reuse skipped 9,222 parses and 2,044
+type checks each. Across eleven identical snapshots, 2,045 unique package
+payloads served 22,495 bindings. Both selected edits parsed ten files,
+checked eight packages, and left 2,053 unique payloads with reuse. These
+figures describe the frozen saved-file operations.
+
 ### Where the prototype spends admission time
 
-The table uses the first four repetitions with reuse enabled. Each
+The table uses all five repetitions with reuse enabled. Each
 non-control cell starts with an identical first checkout. The subsequent
 attach contains the identical, body-edit, or API-edit inputs for that cell.
 
-| Stage (wall time, ms) | First checkout, 12 samples | Identical attach, 4 samples | Edited attach, 8 samples |
+| Stage (wall time, ms) | First checkout, 15 samples | Identical attach, 5 samples | Edited attach, 10 samples |
 | --- | ---: | ---: | ---: |
-| `go list` subprocess | 1,368–1,530 | 1,190–1,206 | 1,182–1,242 |
-| Input validation and key construction | 285–304 | 229–237 | 223–237 |
-| File reads within input validation | 184–200 | 147.5–152.7 | 142–152 |
+| `go list` subprocess | 1,368–1,530 | 1,190–1,254 | 1,182–1,242 |
+| Input validation and key construction | 283–304 | 229–237 | 223–237 |
+| File reads within input validation | 182–200 | 147.5–152.7 | 142–152 |
 | SHA-256 and digest encoding within input validation | 57–58 | 56–57 | 55–59 |
 | Source parsing | 1,387–1,551 | 0 | 0.4–0.7 |
-| Type checking | 3,714–3,933 | 0 | 6.9–9.3 |
+| Type checking | 3,646–3,933 | 0 | 6.9–9.3 |
 | Definition and reference table construction | 5,615–5,991 | 0 | 1.2–1.3 |
 | Export serialization | 1,183–1,396 | 0 | 2.0–2.3 |
 
@@ -146,7 +190,7 @@ Type checking includes 6.0–8.1 ms of cached export rehydration in the edited
 attaches. The counters come from `initial[0].work.stageNanos` and
 `boundary.added.work.stageNanos` in the raw observations. The largest timed
 cold-build stage is table construction at 40–42% of admission wall time.
-For an identical attach, the `go list` subprocess accounts for 83% of that
+For an identical attach, the `go list` subprocess accounts for 83–84% of that
 admission. The two paths have different measured bottlenecks.
 
 ## Ptah identical-worktree pilot
