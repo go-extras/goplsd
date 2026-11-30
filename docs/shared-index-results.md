@@ -243,6 +243,29 @@ with each binary against the same prepared inputs and independent gopls.
 [oracle answers](../research/shared-index/evidence/ptah-pilot/oracle.json.gz) ·
 [controls on the same binary](../research/shared-index/evidence/ptah-pilot/controls.json.gz)
 
+### Cost of a configuration-only edit
+
+The retention run also isolates a comment appended to the surviving
+checkout's `go.mod`. The checkout has already published its source changes
+when this stage starts. Both baseline runs and both pruning runs counted the
+same work in the [configuration update stage](../research/shared-index/evidence/retention-fixed.json.gz).
+
+| Update to the surviving checkout | Payload hits | Payload misses | Parses | Type checks |
+| --- | ---: | ---: | ---: | ---: |
+| Edit a function body, shift a definition, remove a package | 2,037 | 8 | 10 | 8 |
+| Append a comment to `go.mod` | 0 | 2,045 | 9,222 | 2,044 |
+
+The prototype includes the root `go.mod` and `go.sum` byte digests in every
+package key, including dependencies. A comment changes that input even
+when package selection and compiler inputs stay the same. The follow-up
+for [#51](https://github.com/go-extras/goplsd/issues/51) is to resolve the
+new workspace configuration before deciding which package analysis can
+survive it. Reuse would still require equality of selected files and
+their bytes, compiler settings, each package's language version, and
+resolved dependency identities. A changed build tag, local replacement,
+or dependency source must invalidate the affected analysis. The table
+measures the current invalidation cost.
+
 ## Review trail
 
 The protocol review identified fixture assertions that needed stable query
