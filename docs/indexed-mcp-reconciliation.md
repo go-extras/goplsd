@@ -113,3 +113,50 @@ second test changes a saved file while idle, observes a degraded generation,
 and verifies the next query returns the changed content. These tests check
 ordering and freshness. The process-tree comparison measures the runtime cost
 separately.
+
+## Product A/B for shared external checks
+
+One Linux amd64 process-tree trial per build and scenario used 1, 5, or 10
+simultaneously active MCP worktrees. The mixed workload added one native
+editor and verified its unsaved overlay. Each worktree issued four warm
+definition/reference pairs against the same oracle as the [pilot](indexed-mcp-pilot.md).
+The order was original and shared at five worktrees, shared and original at
+one, then original and shared at ten. Both builds used the same pinned Go
+toolchain, backend binary, offline caches, and extended limits.
+The shared build includes the reusable scan buffer as well as batching.
+
+| Worktrees | Workload | Original median warm pair | Shared median warm pair | Original warm CPU | Shared warm CPU |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Saved files | 4.43 s | 4.67 s | 21.8 s | 19.4 s |
+| 1 | Editor and agents | 4.65 s | 4.23 s | 39.4 s | 34.9 s |
+| 5 | Saved files | 5.19 s | 5.48 s | 123.3 s | 56.9 s |
+| 5 | Editor and agents | 5.57 s | 5.78 s | 160.9 s | 83.1 s |
+| 10 | Saved files | Request timed out | 5.95 s | — | 127.6 s |
+| 10 | Editor and agents | 7.94 s | 6.18 s | 413.8 s | 175.0 s |
+
+![Product process-tree memory, pair latency, and CPU usage from 1 to 10 active worktrees](scale-figures/indexed-mcp-shared-checks.svg)
+
+At ten worktrees with an editor, warm CPU fell 57.7% and median latency
+fell 22.1%. Steady product PSS was 3,143 MiB before and 3,160 MiB after.
+At five worktrees, CPU fell about half while median latency rose 3.8–5.6%.
+The ten-worktree saved-files baseline attempt hit its request timeout with
+zero OOM kills and contributes no point to the graph. The trials quantify
+CPU work and show that latency depends on load. More repetitions are needed to
+estimate run-to-run variation.
+
+The [raw observations](../research/performance-evidence/indexed-observations)
+preserve the failure, all warm pairs, memory snapshots, and executable and
+oracle hashes. To reproduce, use the pilot benchmark with `--contexts 1`,
+`--contexts 5`, or `--contexts 10`, and `--scenarios saved mixed-editor --repeats
+1 --rounds 4 --extended --arms indexed-mcp`. Compare `5feaba0` and `65fb705`
+using the harness from `fcaf55f` for both binaries. Generate the plot from the
+repository root with Matplotlib installed.
+
+```sh
+raw=research/performance-evidence/indexed-observations
+python3 scripts/compare_indexed_observations.py \
+  --variant 'Original verification' "$raw"/observation-before-*.json \
+  --variant 'Shared external checks' "$raw"/observation-batched-*.json \
+  --summary indexed-observations-summary.json \
+  --figure docs/scale-figures/indexed-mcp-shared-checks.svg
+```
