@@ -4,17 +4,16 @@ package semanticindex
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"go/token"
 	"go/types"
 	"maps"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"sync"
-	"time"
 	"unsafe"
 
 	"github.com/go-extras/goplsd/internal/watch"
@@ -92,11 +91,13 @@ func deltaFrom(base, current packageSet) packageSet {
 
 type snapshot struct {
 	packageSnapshot
-	checkout string
-	root     string
-	tags     []string
-	number   uint64
-	external *externalWitness
+	checkout  string
+	root      string
+	tags      []string
+	number    uint64
+	external  *externalWitness
+	graph     [sha256.Size]byte
+	workspace [sha256.Size]byte
 }
 
 type checkout struct {
@@ -118,7 +119,7 @@ type Engine struct {
 	base        packageSet
 	artifacts   map[string]*artifact
 	checkouts   map[string]*checkout
-	handoffs    map[*packageSnapshot]struct{}
+	handoffs    map[*snapshot]struct{}
 	number      uint64
 	builds      int
 	totals      Work
@@ -178,9 +179,9 @@ func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags
 	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, inputs: inputs.Entries}, false)
 }
 
-// HoldForReplacement retains the current package facts for a caller-owned
-// handoff. It leaves query and release rules for the checkout in effect. A
-// new build must derive and match the complete key before reusing a fact.
+// HoldForReplacement retains the current package facts and input witness for a
+// caller-owned handoff. It leaves query and release rules for the checkout in
+// effect. New builds still verify package keys and input contents.
 func (e *Engine) HoldForReplacement(checkoutID string) (release func()) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -188,9 +189,9 @@ func (e *Engine) HoldForReplacement(checkoutID string) (release func()) {
 	if !e.reuse || live == nil || live.current == 0 {
 		return nil
 	}
-	prior := live.versions[live.current].packageSnapshot
+	prior := *live.versions[live.current]
 	if e.handoffs == nil {
-		e.handoffs = make(map[*packageSnapshot]struct{})
+		e.handoffs = make(map[*snapshot]struct{})
 	}
 	e.handoffs[&prior] = struct{}{}
 	return func() {
@@ -255,12 +256,13 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	defer func() { <-e.buildSlot }()
 	e.mu.RLock()
 	live := e.checkouts[p.Checkout]
+	var prior *snapshot
 	if update {
 		if live == nil || live.current == 0 || p.Generation != live.current {
 			e.mu.RUnlock()
 			return Publication{}, ErrStaleGeneration
 		}
-		prior := live.versions[live.current]
+		prior = live.versions[live.current]
 		p.Root = prior.root
 		if p.Tags == nil {
 			p.Tags = prior.tags
@@ -269,6 +271,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		e.mu.RUnlock()
 		return Publication{}, errors.New("checkout already exists")
 	}
+	handoffs := slices.Collect(maps.Keys(e.handoffs))
 	e.mu.RUnlock()
 	if p.Checkout == "" || !filepath.IsAbs(p.Root) {
 		return Publication{}, errors.New("checkout and absolute root are required")
@@ -281,11 +284,29 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		return Publication{}, errors.New("checkout root is unavailable or noncanonical")
 	}
 	p.Tags = normalizedTags(p.Tags)
+	if prior == nil {
+		for _, handoff := range handoffs {
+			if handoff.root == p.Root && slices.Equal(handoff.tags, p.Tags) && (prior == nil || handoff.number > prior.number) {
+				prior = handoff
+			}
+		}
+	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
-	built, external, err := e.build(ctx, p, &stats)
+	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
+		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs}
+	if !e.reuse {
+		builder.namespace = p.Checkout
+	}
+	discovery, err := e.discover(ctx, p, prior, &builder)
 	if err != nil {
 		return Publication{}, err
 	}
+	builder.external = discovery.inputs.Entries
+	built, err := e.build(ctx, discovery.order, handoffs, &builder)
+	if err != nil {
+		return Publication{}, err
+	}
+	external := discovery.external
 	if p.validate != nil {
 		current, err := external.current(ctx)
 		if err != nil {
@@ -316,7 +337,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		live = &checkout{versions: make(map[uint64]*snapshot)}
 		e.checkouts[p.Checkout] = live
 	}
-	live.versions[e.number] = &snapshot{set, p.Checkout, p.Root, p.Tags, e.number, external}
+	live.versions[e.number] = &snapshot{set, p.Checkout, p.Root, p.Tags, e.number, external, discovery.graph, discovery.workspace}
 	live.current = e.number
 	if p.validate != nil {
 		delete(live.versions, p.Generation)
@@ -326,59 +347,24 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	return Publication{Checkout: p.Checkout, Generation: e.number, Tags: slices.Clone(p.Tags), Work: stats}, nil
 }
 
-func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (packageSet, *externalWitness, error) {
-	e.mu.RLock()
-	handoffs := slices.Collect(maps.Keys(e.handoffs))
-	e.mu.RUnlock()
-	start := time.Now()
-	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
-	if err != nil {
-		return nil, nil, err
+func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder) (packageSet, error) {
+	if err := builder.verifyDeclaration(filepath.Join(builder.root, "go.mod"), false); err != nil {
+		return nil, err
 	}
-	if len(order) == 0 {
-		return nil, nil, errors.New("empty package graph")
+	if err := builder.verifyDeclaration(filepath.Join(builder.root, "go.sum"), true); err != nil {
+		return nil, err
 	}
-	stats.elapsed("discovery", start)
-	var external *externalWitness
-	var inputs watch.Snapshot
-	if e.maxFiles > 0 {
-		start := time.Now()
-		external, inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes)
-		stats.elapsed("external-inventory", start)
-		if err != nil {
-			return nil, nil, err
-		}
-		if external != nil {
-			confirmed, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !reflect.DeepEqual(order, confirmed) {
-				return nil, nil, ErrInputsChanged
-			}
-		}
-	}
-	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: stats, checked: make(map[string]struct{}),
-		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs, external: inputs.Entries}
-	if err := builder.verifyDeclaration(filepath.Join(p.Root, "go.mod"), false); err != nil {
-		return nil, nil, err
-	}
-	if err := builder.verifyDeclaration(filepath.Join(p.Root, "go.sum"), true); err != nil {
-		return nil, nil, err
-	}
-	if !e.reuse {
-		builder.namespace = p.Checkout
-	}
+	stats := builder.stats
 	batch := packageBatch{token.NewFileSet(), make(map[string]*types.Package), make(map[string]*artifact), stats, e.layout}
 	keys := make(map[string]string, len(order))
 	set := make(packageSet, len(order))
 	for _, input := range order {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		version, err := builder.version(input, keys)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		key := version.key
 		payload := e.artifacts[key]
@@ -398,11 +384,11 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 			}
 			stats.MissReasons[reason]++
 			if err := builder.readSources(version.sources); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			payload, err = batch.check(version)
 			if err != nil {
-				return nil, nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
+				return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
 			}
 		} else {
 			stats.Hits++
@@ -411,10 +397,10 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 		batch.artifacts[input.ImportPath] = payload
 		set[input.ImportPath] = binding{payload, !input.DepOnly}
 	}
-	return set, external, nil
+	return set, nil
 }
 
-func handoffArtifact(handoffs []*packageSnapshot, importPath, key string) *artifact {
+func handoffArtifact(handoffs []*snapshot, importPath, key string) *artifact {
 	for _, prior := range handoffs {
 		pkg, changed := prior.delta[importPath]
 		if !changed {
@@ -430,6 +416,7 @@ func handoffArtifact(handoffs []*packageSnapshot, importPath, key string) *artif
 func (e *Engine) addMetrics(stats Work) {
 	e.builds++
 	e.totals.MetadataJobs += stats.MetadataJobs
+	e.totals.MetadataMatches += stats.MetadataMatches
 	e.totals.LogicalBytesRead += stats.LogicalBytesRead
 	e.totals.ObservedKeyBytes += stats.ObservedKeyBytes
 	e.totals.BytesHashed += stats.BytesHashed

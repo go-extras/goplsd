@@ -2,11 +2,93 @@ package semanticindex
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"maps"
+	"reflect"
 	"slices"
+	"time"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
+
+type discoveredInputs struct {
+	order     []packageInput
+	inputs    watch.Snapshot
+	external  *externalWitness
+	graph     [sha256.Size]byte
+	workspace [sha256.Size]byte
+}
+
+func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, error) {
+	stats := builder.stats
+	start := time.Now()
+	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
+	if err != nil {
+		return discoveredInputs{}, err
+	}
+	if len(order) == 0 {
+		return discoveredInputs{}, errors.New("empty package graph")
+	}
+	stats.elapsed("discovery", start)
+	discovery := discoveredInputs{order: order}
+	if e.maxFiles <= 0 {
+		return discovery, nil
+	}
+	if p.inputs != nil {
+		start := time.Now()
+		discovery.graph, err = graphDigest(order)
+		stats.elapsed("metadata-fingerprint", start)
+		if err != nil {
+			return discoveredInputs{}, err
+		}
+	}
+	start = time.Now()
+	if p.inputs != nil && prior != nil && prior.external != nil && discovery.graph == prior.graph && slices.Equal(prior.tags, p.Tags) {
+		// The complete metadata, including every selected path, agrees with
+		// the prior build. The already pinned external scope covers it.
+		observed, scanErr := watch.Scan(ctx, prior.external.options)
+		if scanErr == nil {
+			discovery.external = prior.external
+			discovery.inputs = observed
+			if observed.Revision != prior.external.revision {
+				discovery.external = newExternalWitness(prior.external.options, observed.Revision)
+			}
+		}
+	}
+	if discovery.external == nil {
+		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes)
+	}
+	stats.elapsed("external-inventory", start)
+	if err != nil {
+		return discoveredInputs{}, err
+	}
+	if discovery.external == nil {
+		return discovery, nil
+	}
+	if p.inputs != nil {
+		start := time.Now()
+		discovery.workspace, err = builder.workspaceMetadataDigest()
+		stats.elapsed("metadata-fingerprint", start)
+		if err != nil {
+			return discoveredInputs{}, err
+		}
+	}
+	// Both input proofs and the full package graph agree with the prior
+	// build. Publication still checks the inputs after analysis.
+	if prior != nil && discovery.external == prior.external && discovery.workspace == prior.workspace {
+		stats.MetadataMatches++
+		return discovery, nil
+	}
+	confirmed, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
+	if err != nil {
+		return discoveredInputs{}, err
+	}
+	if !reflect.DeepEqual(order, confirmed) {
+		return discoveredInputs{}, ErrInputsChanged
+	}
+	return discovery, nil
+}
 
 // An external witness retains only scan scope and revision. The file inventory
 // is temporary and is used to verify the bytes actually read by the builder.
@@ -49,9 +131,13 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 	if err != nil {
 		return nil, watch.Snapshot{}, err
 	}
-	witness := &externalWitness{options: options, revision: snapshot.Revision}
+	return newExternalWitness(options, snapshot.Revision), snapshot, nil
+}
+
+func newExternalWitness(options watch.Options, revision string) *externalWitness {
+	witness := &externalWitness{options: options, revision: revision}
 	witness.observations = watch.NewObservation(witness.scan)
-	return witness, snapshot, nil
+	return witness
 }
 
 func (w *externalWitness) current(ctx context.Context) (bool, error) {

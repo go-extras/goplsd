@@ -543,6 +543,23 @@ Pass each `initialize-published-reconnect-*.json`
 [raw file](../research/performance-evidence/indexed-observations) as a
 variant to `compare_indexed_observations.py` to render the chart.
 
+### Confirming retained Go metadata
+
+The index can confirm a replacement for the same checkout with one `go list`
+when three things match the prior build. These are the full ordered Go
+metadata, the current content revision of the pinned external scope, and
+the checksum of the observed checkout. The checkout checksum normalizes
+standalone ASCII comments and blank lines at the end of the root `go.mod`.
+The actual declaration and source bytes still participate in the normal input
+validation and package keys. The builder keeps the second Go command when
+any of the evidence changes. Readiness still verifies the current checkout
+and external scope before allowing a semantic response.
+
+The regression covers reopening the last checkout after a comment edit,
+editing an external dependency with the same size and mtime, editing only
+the body of a checkout file, and adding a new Go file. It checks the number
+of Go commands and verifies the resulting index and external witness.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations

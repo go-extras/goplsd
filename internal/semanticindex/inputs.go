@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +56,7 @@ type packageVersion struct {
 // Work records the verified inputs and analysis performed for one publication.
 type Work struct {
 	MetadataJobs     int              `json:"metadataJobs"`
+	MetadataMatches  int              `json:"metadataMatches"`
 	LogicalBytesRead int64            `json:"logicalBytesRead"`
 	ObservedKeyBytes int64            `json:"observedKeyBytes"`
 	BytesHashed      int64            `json:"bytesHashed"`
@@ -66,6 +68,19 @@ type Work struct {
 	SerialBytes      int64            `json:"serializedBytes"`
 	StageNanos       map[string]int64 `json:"stageNanos"`
 	MissReasons      map[string]int   `json:"missReasons"`
+}
+
+// graphDigest identifies the ordered metadata from the qualified Go command.
+// It includes checkout-specific paths and every field consumed by the builder.
+func graphDigest(order []packageInput) ([sha256.Size]byte, error) {
+	hash := sha256.New()
+	encoder := json.NewEncoder(hash)
+	for _, input := range order {
+		if err := encoder.Encode(input); err != nil {
+			return [sha256.Size]byte{}, err
+		}
+	}
+	return [sha256.Size]byte(hash.Sum(nil)), nil
 }
 
 func (m *Work) elapsed(stage string, start time.Time) {
@@ -168,6 +183,51 @@ type keyBuilder struct {
 	toolchain  string
 	namespace  string
 	tags       []string
+}
+
+// workspaceMetadataDigest compares the observed checkout with the prior
+// checkout. Whole-line ASCII comments and blank lines after the last go.mod
+// directive have no metadata effect. File keys still use their actual bytes.
+func (b *keyBuilder) workspaceMetadataDigest() ([sha256.Size]byte, error) {
+	mod := filepath.Join(b.root, "go.mod")
+	data, err := b.read(mod)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	b.checked[mod] = struct{}{}
+	hash := sha256.New()
+	encoder := json.NewEncoder(hash)
+	for _, path := range slices.Sorted(maps.Keys(b.workspace)) {
+		entry := b.workspace[path]
+		if path == mod {
+			trimmed := trimModuleTrailer(data)
+			entry.Digest = sha256.Sum256(trimmed)
+			entry.Size = int64(len(trimmed))
+			entry.Modified = time.Time{}
+		}
+		if err := encoder.Encode(struct {
+			Path []byte
+			File watch.Fingerprint
+		}{[]byte(path), entry}); err != nil {
+			return [sha256.Size]byte{}, err
+		}
+	}
+	return [sha256.Size]byte(hash.Sum(nil)), nil
+}
+
+func trimModuleTrailer(data []byte) []byte {
+	for len(data) != 0 && data[len(data)-1] == '\n' {
+		end := len(data) - 1
+		begin := bytes.LastIndexByte(data[:end], '\n') + 1
+		line := bytes.Trim(data[begin:end], " \t\r")
+		if len(line) != 0 && (!bytes.HasPrefix(line, []byte("//")) || slices.ContainsFunc(line, func(b byte) bool {
+			return b != '\t' && (b < ' ' || b > '~')
+		})) {
+			break
+		}
+		data = data[:begin]
+	}
+	return data
 }
 
 func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
