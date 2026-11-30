@@ -62,15 +62,14 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, failure(contextCode(err), err)
 		}
-		physical, err := filepath.EvalSymlinks(path)
-		if err != nil || physical != binding.physical {
-			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
+		if _, err := checkPinnedPath(path, binding); err != nil {
+			return Snapshot{}, err
 		}
-		root, err := safefs.OpenRoot(physical)
+		root, err := safefs.OpenRoot(binding.physical)
 		if err != nil {
 			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
 		}
-		roots[path] = scanRoot{root: root, physical: physical, logical: path}
+		roots[path] = scanRoot{root: root, physical: binding.physical, logical: path}
 		info, err := root.Stat(".")
 		if err != nil || !os.SameFile(binding.info, info) {
 			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
@@ -124,13 +123,15 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	// A renamed root still has a safe descriptor, but no longer denotes the
 	// configured pathname. Refuse to publish its contents as a current snapshot.
 	for path, binding := range options.bindings {
-		physical, err := filepath.EvalSymlinks(path)
-		if err != nil || physical != binding.physical {
-			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
+		checked, err := checkPinnedPath(path, binding)
+		if err != nil {
+			return Snapshot{}, err
 		}
-		info, err := rootInfo(physical)
-		if err != nil || !os.SameFile(binding.info, info) {
-			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
+		if !checked {
+			info, err := rootInfo(binding.physical)
+			if err != nil || !os.SameFile(binding.info, info) {
+				return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
+			}
 		}
 	}
 	paths := make([]string, 0, len(s.result.Entries))
@@ -148,6 +149,24 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	}
 	s.result.Revision = hex.EncodeToString(hash.Sum(nil))
 	return s.result, nil
+}
+
+// checkPinnedPath verifies the spelling of the root and reports whether the
+// same operation also verified its identity.
+func checkPinnedPath(path string, binding rootBinding) (bool, error) {
+	if path == binding.physical {
+		if same, checked := sameDirectRoot(path, binding.info); checked {
+			if !same {
+				return false, failure(contract.CodeUnavailableRoot, nil)
+			}
+			return true, nil
+		}
+	}
+	physical, err := filepath.EvalSymlinks(path)
+	if err != nil || physical != binding.physical {
+		return false, failure(contract.CodeUnavailableRoot, err)
+	}
+	return false, nil
 }
 
 // Keep the revision preimage byte-for-byte compatible with the existing

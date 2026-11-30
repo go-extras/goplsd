@@ -249,6 +249,28 @@ func TestPinnedRootReplacementCannotWidenReadScope(t *testing.T) {
 	}
 }
 
+func TestPinnedRootRejectsRelocatedAncestorEvenWithSameDirectory(t *testing.T) {
+	c := qt.New(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	parent := filepath.Join(base, "parent")
+	root := filepath.Join(parent, "root")
+	c.Assert(os.MkdirAll(root, 0o700), qt.IsNil)
+	write(t, filepath.Join(root, "original.go"), "package original\n")
+	options, err := Pin(testOptions(root))
+	c.Assert(err, qt.IsNil)
+	_, err = Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	relocated := filepath.Join(base, "relocated")
+	c.Assert(os.Rename(parent, relocated), qt.IsNil)
+	symlink(t, relocated, parent)
+	info, err := os.Stat(root)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.SameFile(options.bindings[root].info, info), qt.IsTrue)
+	_, err = Scan(t.Context(), options)
+	assertCode(t, err, contract.CodeUnavailableRoot)
+}
+
 func TestPinnedRootSupportsAnotherOpenDirectoryHandle(t *testing.T) {
 	c := qt.New(t)
 	root := t.TempDir()
