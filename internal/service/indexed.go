@@ -112,6 +112,7 @@ func (p *indexPool) status() IndexStatus {
 		status.ExternalBytes += owned.ExternalBytes
 		status.ExternalHashedBytes += owned.ExternalHashedBytes
 		status.ExternalGoCandidates += owned.ExternalGoCandidates
+		status.ExternalReuses += owned.ExternalReuses
 	}
 	return status
 }
@@ -254,14 +255,30 @@ func (s *indexedSession) available(ctx context.Context) error {
 }
 
 func (s *indexedSession) SnapshotCurrent(ctx context.Context) (bool, error) {
-	if err := s.available(ctx); err != nil {
-		return false, err
-	}
-	current, err := s.group.engine.Current(ctx, s.checkout, s.snapshot.Load().generation)
-	if typed, ok := errors.AsType[*contract.Error](err); ok && typed.Data().Code == contract.CodeUnavailableRoot {
-		return false, nil // The manager may rebuild against the new graph.
-	}
+	_, current, _, err := s.observeSnapshot(ctx)
 	return current, err
+}
+
+func (s *indexedSession) ObserveSnapshot(ctx context.Context) (bool, manager.SnapshotReconcile, error) {
+	prior, current, observed, err := s.observeSnapshot(ctx)
+	if err != nil || !current {
+		return current, nil, err
+	}
+	return true, func(ctx context.Context, generation uint64, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+		return s.reconcileSnapshot(ctx, generation, before, prior, observed, inspect, validate)
+	}, nil
+}
+
+func (s *indexedSession) observeSnapshot(ctx context.Context) (*indexedSnapshot, bool, semanticindex.ExternalObservation, error) {
+	if err := s.available(ctx); err != nil {
+		return nil, false, semanticindex.ExternalObservation{}, err
+	}
+	prior := s.snapshot.Load()
+	current, observed, err := s.group.engine.ObserveExternal(ctx, s.checkout, prior.generation)
+	if typed, ok := errors.AsType[*contract.Error](err); ok && typed.Data().Code == contract.CodeUnavailableRoot {
+		return nil, false, semanticindex.ExternalObservation{}, nil // The manager may rebuild against the new graph.
+	}
+	return prior, current, observed, err
 }
 
 func (s *indexedSession) Barrier(ctx context.Context) error {
@@ -284,6 +301,10 @@ func (s *indexedSession) Connect(ctx context.Context) (manager.Client, error) {
 }
 
 func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint64, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+	return s.reconcileSnapshot(ctx, generation, before, nil, semanticindex.ExternalObservation{}, inspect, validate)
+}
+
+func (s *indexedSession) reconcileSnapshot(ctx context.Context, generation uint64, before watch.Snapshot, expected *indexedSnapshot, observed semanticindex.ExternalObservation, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
 	select {
 	case <-s.done:
 		return contract.NewError(contract.CodeStaleGeneration, s.Identity(), nil)
@@ -296,6 +317,9 @@ func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint6
 		return err
 	}
 	prior := s.snapshot.Load()
+	if expected != nil && expected != prior {
+		return contract.NewError(contract.CodeStaleGeneration, prior.identity, nil)
+	}
 	identity := prior.identity
 	identity.Generation = generation
 	var prepare func(context.Context, semanticindex.SnapshotLookup)
@@ -306,7 +330,7 @@ func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint6
 			})
 		}
 	}
-	publication, err := s.group.engine.Reconcile(ctx, s.checkout, prior.generation, before, prepare, validate)
+	publication, err := s.group.engine.Reconcile(ctx, s.checkout, prior.generation, before, observed, prepare, validate)
 	if err != nil {
 		return indexLoadError(prior.identity, err)
 	}

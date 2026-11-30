@@ -57,6 +57,7 @@ type packageVersion struct {
 type Work struct {
 	MetadataJobs        int              `json:"metadataJobs"`
 	MetadataMatches     int              `json:"metadataMatches"`
+	ExternalReuses      int              `json:"externalObservationReuses"`
 	LogicalBytesRead    int64            `json:"logicalBytesRead"`
 	ObservedKeyBytes    int64            `json:"observedKeyBytes"`
 	ExternalBytes       int64            `json:"externalBytes"`

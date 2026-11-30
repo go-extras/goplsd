@@ -1,0 +1,91 @@
+{
+  "brokerSourceRevision": "8ef85cdd4291683d9164fcb9d1d6ea6dbdcaa94f",
+  "platform": {
+    "arch": "x86_64",
+    "os": "Linux"
+  },
+  "fixture": {
+    "corpus": "ptah",
+    "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "tools": {
+    "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+    "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "goVersion": "go1.27.4"
+  },
+  "saveToCorrectMs": 1860.973778,
+  "saveAnswerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+  "spans": [
+    {
+      "stage": "save.indexedCall",
+      "startMs": 0.0,
+      "ms": 1842.462859,
+      "bytes": 0,
+      "entries": 0
+    },
+    {
+      "stage": "scan.checkout",
+      "startMs": 1.586416,
+      "ms": 244.544008,
+      "bytes": 72572171,
+      "entries": 10611
+    },
+    {
+      "stage": "scan.external",
+      "startMs": 3.407595,
+      "ms": 395.423378,
+      "bytes": 142428167,
+      "entries": 14910
+    },
+    {
+      "stage": "save.refreshObserved",
+      "startMs": 398.88249,
+      "ms": 1443.545894,
+      "bytes": 0,
+      "entries": 0
+    },
+    {
+      "stage": "save.publication",
+      "startMs": 398.890395,
+      "ms": 1443.525255,
+      "bytes": 0,
+      "entries": 0
+    },
+    {
+      "stage": "save.goMetadata",
+      "startMs": 398.916214,
+      "ms": 970.017789,
+      "bytes": 0,
+      "entries": 0
+    },
+    {
+      "stage": "save.packageAnalysis",
+      "startMs": 1389.008995,
+      "ms": 46.763363,
+      "bytes": 0,
+      "entries": 0
+    },
+    {
+      "stage": "save.finalVerification",
+      "startMs": 1437.741777,
+      "ms": 403.375381,
+      "bytes": 0,
+      "entries": 0
+    },
+    {
+      "stage": "scan.checkout",
+      "startMs": 1437.749372,
+      "ms": 238.07578,
+      "bytes": 72572171,
+      "entries": 10611
+    },
+    {
+      "stage": "scan.external",
+      "startMs": 1437.849631,
+      "ms": 403.208285,
+      "bytes": 142428167,
+      "entries": 14910
+    }
+  ]
+}

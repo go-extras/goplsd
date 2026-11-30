@@ -31,10 +31,11 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 	canReadPrior := p.inputs != nil && prior != nil && prior.external != nil && p.goHeaders == prior.goHeaders && slices.Equal(prior.tags, p.Tags)
 	var previousInputs watch.Snapshot
 	var previousErr error
+	reuseObservation := canReadPrior && p.observed.matches(prior)
 	var scanTime time.Duration
 	var priorScan sync.WaitGroup
 	var stopPriorScan context.CancelFunc
-	if canReadPrior && p.goHeaders && p.validate != nil {
+	if canReadPrior && !reuseObservation && p.goHeaders && p.validate != nil {
 		// Speculate on the pinned scope during the metadata load. Only a
 		// matching graph, scope, and prior revision may consume this scan.
 		var scanCtx context.Context
@@ -76,10 +77,14 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		slices.Equal(alternates.directories, prior.external.options.GoCandidates) && slices.Equal(alternates.declarations, prior.external.alternateDeclarations) {
 		// The complete metadata, including every selected path, agrees with
 		// the prior build. The already pinned external scope covers it.
-		if stopPriorScan != nil {
+		switch {
+		case reuseObservation:
+			previousInputs = p.observed.inputs
+			stats.ExternalReuses++
+		case stopPriorScan != nil:
 			priorScan.Wait()
 			stats.StageNanos["prior-external-scan"] += int64(scanTime)
-		} else {
+		default:
 			previousInputs, previousErr = watch.Scan(ctx, prior.external.options)
 		}
 		if previousErr == nil && (!p.goHeaders || previousInputs.Revision == prior.external.revision) {
@@ -114,9 +119,12 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			return discoveredInputs{}, err
 		}
 	}
-	// Both input proofs and the full package graph agree with the prior
-	// build. Publication still checks the inputs after analysis.
-	if prior != nil && discovery.external == prior.external && discovery.workspace == prior.workspace {
+	// Reused observations of both scopes precede Go discovery. The qualified
+	// loader has just confirmed the same graph and scope between those
+	// observations and the final publication proofs. Without that ordering,
+	// reuse the first load only when the checkout also matches the prior build.
+	checkedBeforeDiscovery := p.goHeaders && reuseObservation
+	if prior != nil && discovery.external == prior.external && (checkedBeforeDiscovery || discovery.workspace == prior.workspace) {
 		stats.MetadataMatches++
 		return discovery, nil
 	}
@@ -135,7 +143,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 type externalWitness struct {
 	options               watch.Options
 	revision              string
-	observations          *watch.Observation[bool]
+	observations          *watch.Observation[watch.Snapshot]
 	alternateDeclarations []string
 }
 
@@ -193,7 +201,9 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 
 func newExternalWitness(options watch.Options, revision string) *externalWitness {
 	witness := &externalWitness{options: options, revision: revision}
-	witness.observations = watch.NewObservation(witness.scan)
+	witness.observations = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
+		return watch.Scan(ctx, witness.options)
+	})
 	return witness
 }
 
@@ -201,7 +211,8 @@ func (w *externalWitness) current(ctx context.Context) (bool, error) {
 	if w == nil {
 		return true, ctx.Err()
 	}
-	return w.observations.Observe(ctx)
+	observed, err := w.observations.Observe(ctx)
+	return err == nil && observed.Revision == w.revision, err
 }
 
 // Both sides begin after analysis, must succeed, and finish before the
@@ -232,11 +243,6 @@ func verifySuccessor(ctx context.Context, external *externalWitness, checkout fu
 	return context.Cause(ctx)
 }
 
-func (w *externalWitness) scan(ctx context.Context) (bool, error) {
-	snapshot, err := watch.Scan(ctx, w.options)
-	return err == nil && w.revision == snapshot.Revision, err
-}
-
 // shareWitness runs under the engine mutex. Snapshots share equivalent pinned
 // authorities for their lifetime, including the verification worker's queue.
 func (e *Engine) shareWitness(candidate *externalWitness) *externalWitness {
@@ -263,4 +269,37 @@ func (e *Engine) Current(ctx context.Context, checkout string, generation uint64
 		return false, err
 	}
 	return snapshot.external.current(ctx)
+}
+
+// ExternalObservation carries successful immutable inputs for one published
+// checkout generation. Reconciliation may reuse it before analysis, then it
+// still observes the successor's complete inputs before publication.
+type ExternalObservation struct {
+	checkout   string
+	generation uint64
+	witness    *externalWitness
+	inputs     watch.Snapshot
+}
+
+func (o ExternalObservation) matches(prior *snapshot) bool {
+	return o.witness != nil && o.witness == prior.external && o.checkout == prior.checkout &&
+		o.generation == prior.number && o.inputs.Revision == prior.external.revision
+}
+
+// ObserveExternal checks the published scope and returns its reusable input
+// inventory only when it matches the named generation.
+func (e *Engine) ObserveExternal(ctx context.Context, checkout string, generation uint64) (bool, ExternalObservation, error) {
+	snapshot, err := e.find(Query{Checkout: checkout, Generation: generation})
+	if err != nil {
+		return false, ExternalObservation{}, err
+	}
+	witness := snapshot.external
+	if witness == nil {
+		return true, ExternalObservation{}, ctx.Err()
+	}
+	inputs, err := witness.observations.Observe(ctx)
+	if err != nil || inputs.Revision != witness.revision {
+		return false, ExternalObservation{}, err
+	}
+	return true, ExternalObservation{checkout: checkout, generation: generation, witness: witness, inputs: inputs}, nil
 }
