@@ -724,7 +724,7 @@ Go 1.27.4 compiled both variants. The portable variant uses `scan.go` from
 
 Two paired Linux amd64 product trials per build used the same worktrees,
 Go 1.27.4, qualified gopls binary, and frozen save oracle. The saved-only body
-trial had two active worktrees and six warm definition/reference pairs per
+trial had one active worktree and six warm definition/reference pairs per
 trial. The order was portable, kernel, two independent gopls trials, kernel,
 portable. Every answer matched its oracle, there were zero failures or OOM
 kills, and both indexed builds retained their epoch after each save.
@@ -752,6 +752,103 @@ sequence with the matching harness from the Go header trials. The
 `direct-root-*.json` [product samples](../research/performance-evidence/indexed-observations)
 preserve timings, process-tree measurements, and answer verification.
 Render the figure with `compare_indexed_observations.py`.
+
+### Reusing Go metadata after a body edit
+
+The isolated prototype retains a compressed Go package graph and bounded
+loader-header proofs alongside package artifacts. It tries the retained graph
+after a save when the previous checkout inventory matches the published
+generation. Paths and file modes must still match, and every changed file must
+be a selected, regular Go file whose loader header is byte-identical. The
+prototype verifies the whole changed file before analysis, observes the
+previous external scope, and validates the successor before publication.
+The positive MCP fixture moves a definition by editing an earlier function
+body. The new location matches, with zero additional metadata commands.
+Changing an import in the same fixture causes two metadata commands to run.
+
+Two paired Linux amd64 trials used one active checkout, one MCP client, six
+warm definition/reference pairs, and the frozen body edit. Both builds used
+Go 1.27.4 and the same qualified gopls binary. The sequence was current
+discovery, prototype, two independent gopls trials, prototype, current
+discovery. All six trials matched the body-edit oracle. There were zero failed
+queries, failed attempts, or OOM kills in this timing series.
+
+| Mode | Warm pair by block | Save to verified answer by block | Metadata commands during the save | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 49.3 ms pooled | 68.7 ms pooled | — | 2,615 MiB pooled |
+| Current discovery, `e89b92e` | 1.044, 1.040 s | 4.891, 4.891 s | 2, 2 | 361, 354 MiB |
+| Experimental reuse, `db55914` | 1.042, 1.049 s | 2.934, 2.913 s | 0, 0 | 359, 360 MiB |
+
+![Warm MCP pairs, post-save answers, and CPU time in the Go graph reuse experiment](scale-figures/indexed-mcp-retained-metadata.svg)
+
+The prototype cut post-save latency by 40% in this workload. Warm latency
+stayed near 1.04 seconds. Status recorded one graph reuse and a 256 KiB
+retained graph buffer per trial. It took 42 times as long to return the first
+correct pair after a save as the independent gopls control. The
+`retained-metadata-*.json` [raw samples](../research/performance-evidence/indexed-observations)
+include the service counters and all answer digests.
+
+The production path still runs metadata discovery after a save. The current
+inventory covers the package selected by Go and misses some directories where
+Go looked for a competing provider. Go considers all build-list modules whose
+paths are prefixes of the package path. For this check, a Go source file can
+make a directory a provider even when build constraints exclude it later.
+[Go module resolution reference](https://go.dev/ref/mod#resolve-pkg-mod)
+
+The offline correctness fixture imports a package from a parent module. A
+nested module with the same import-path prefix is already installed but has no
+package at that path. Adding a Go file there leaves the original package and
+both module declarations unchanged. The independent `go list` command reports
+`ambiguous import` with `goindex=0`.
+
+| Change before the next indexed query | Baseline `e89b92e` | Research `db55914` |
+| --- | --- | --- |
+| Add competing package, checkout unchanged | Accepted the stale result | Accepted the stale result |
+| Add competing package and save a body edit | Rejected the ambiguous graph | Accepted the stale result |
+
+The second row rules out promoting the prototype. The first row identifies a
+freshness gap in the current warm path. A reusable graph needs a complete
+record of relevant dependency resolution inputs, including absence of
+competing package directories and source files, selected module versions and
+replacements, module declarations, and SDK inputs. Observe those facts before
+publishing metadata and when checking each response. If their authority is
+unknown or changes, use fresh Go discovery or return an explicit freshness
+failure. Verify the recovery with creation and removal of alternate packages,
+including an existing empty directory and module graph changes.
+
+The SDK has an internal filesystem trace. With `goindex=0,gofsystrace=1`,
+Go 1.26.11 and 1.27.4 recorded an `IsGoDir` operation for the missing
+competing directory in the fixture. The trace records operations and paths.
+It does not attest to the outcome of each operation or complete module-cache
+coverage. [Go filesystem tracer](https://go.dev/src/cmd/go/internal/fsys/fsys.go)
+
+On the frozen large checkout, the Linux probe emitted 78,471 events across
+all operations. Its package metadata matched the uninstrumented command
+byte for byte. The trace showed 1,022 distinct `IsGoDir` paths inside the
+module cache. Of those, 77 were outside the selected package graph, and all 77
+were still absent after the run. This is a bounded set of additional candidate
+directories for that checkout. The full trace was 7.1 MB and was discarded
+after reducing it to counts. [Path-free trace evidence](../research/performance-evidence/indexed-go-import-trace.json)
+
+Run `python3 scripts/probe_go_import_trace.py --go "$go" --prepared
+"$fixture" --worktree "$worktree"` on the same prepared fixture to reproduce
+the count. Keep this instrumented run separate from product timings.
+
+Use `e89b92e` in two isolated checkouts. Apply the [fixture-only patch](../research/goplsd-patches/indexed-alternate-module-fixture.patch)
+for the baseline or the [prototype patch](../research/goplsd-patches/indexed-retained-metadata.patch)
+for the experiment. Run `go test ./internal/service -run
+'^TestIndexedMCPRejectsNewAlternateModulePackage$' -count=1 -v`. The test
+asserts correct behavior, so the stale-result cases fail at the MCP error
+assertion. Run `TestIndexedMCPBodyMetadataReuse` on the prototype for the
+positive body-save and changed-import cases. Fixture dependencies come from
+local test proxies.
+
+For the timed comparison, use `scale_indexed_mcp.py` from the prototype with
+`scale_shared_index.py` from the same tree and
+`--contexts 1 --scenarios saved --rounds 6 --extended --save-body`. Capture
+the independent arm with the same SDK, qualified backend, and oracle. The
+prototype harness records `status.index` before and after the save outside
+the measured interval. Render the chart with `compare_indexed_observations.py`.
 
 ## Overlapping checkout and dependency checks
 

@@ -1,0 +1,104 @@
+diff --git a/internal/service/indexed_import_topology_test.go b/internal/service/indexed_import_topology_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/service/indexed_import_topology_test.go
+@@ -0,0 +1,99 @@
++package service
++
++import (
++	"context"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	qt "github.com/frankban/quicktest"
++	"github.com/modelcontextprotocol/go-sdk/mcp"
++
++	"github.com/go-extras/goplsd/internal/bridge"
++	"github.com/go-extras/goplsd/internal/project"
++	"github.com/go-extras/goplsd/internal/testmodule"
++	"github.com/go-extras/goplsd/internal/watch"
++)
++
++func TestIndexedMCPRejectsNewAlternateModulePackage(t *testing.T) {
++	for _, kind := range []string{"unchanged checkout", "body save"} {
++		t.Run(kind, func(t *testing.T) {
++			checkAlternateModule(t, kind == "body save")
++		})
++	}
++}
++
++func checkAlternateModule(t *testing.T, save bool) {
++	t.Helper()
++	c := qt.New(t)
++	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
++	t.Cleanup(stop)
++	root, err := filepath.EvalSymlinks(t.TempDir())
++	c.Assert(err, qt.IsNil)
++	moduleCache := t.TempDir()
++	goPath := testGo(t)
++	const parentModule = "example.test/outer"
++	const nestedModule = parentModule + "/sub"
++	const mod = "module example.test/topology\n\ngo 1.26.11\n\nrequire (\n" + parentModule + " v1.0.0\n" + nestedModule + " v1.0.0\n)\n"
++	const source = "package fixture\nimport \"" + nestedModule + "/pkg\"\nfunc Read() int { return pkg.Value }\nfunc Use() int { return Read() }\n"
++	name := filepath.Join(root, "fixture.go")
++	c.Assert(os.WriteFile(name, []byte(source), 0o600), qt.IsNil)
++	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte(mod), 0o600), qt.IsNil)
++	env := append(os.Environ(), "GOTOOLCHAIN=local", "GOWORK=off", "GOENV=off", "GOFLAGS=", "GOSUMDB=off",
++		"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GONOPROXY=none", "GOMODCACHE="+moduleCache, "GODEBUG=goindex=0")
++	for path, files := range map[string]map[string]string{
++		parentModule: {"sub/pkg/value.go": "package pkg\nconst Value = 1\n"},
++		nestedModule: {"placeholder.go": "package sub\n"},
++	} {
++		proxy := testmodule.Proxy(t, path, files)
++		// #nosec G204 -- The SDK reads only a local fixture proxy.
++		command := exec.CommandContext(ctx, goPath, "mod", "download", "-modcacherw", path)
++		command.Dir, command.Env = root, append(append([]string{}, env...), "GOPROXY="+watch.PathURI(proxy))
++		output, err := command.CombinedOutput()
++		c.Assert(err, qt.IsNil, qt.Commentf("download %s: %s", path, output))
++	}
++	negativeDirectory := filepath.Join(moduleCache, nestedModule+"@"+testmodule.Version, "pkg")
++	_, missingErr := os.Stat(negativeDirectory)
++	c.Assert(missingErr, qt.ErrorIs, os.ErrNotExist)
++	// #nosec G204 -- The SDK and proxy are both pinned for this owned fixture.
++	trace := exec.CommandContext(ctx, goPath, "list", "-mod=readonly", "-deps", "./...")
++	trace.Dir = root
++	trace.Env = append(append([]string{}, env...), "GOPROXY=off", "GODEBUG=goindex=0,gofsystrace=1,gofsystracelog=,gofsystracestack=")
++	traceOutput, traceErr := trace.CombinedOutput()
++	c.Assert(traceErr, qt.IsNil)
++	c.Assert(string(traceOutput), qt.Contains, "gofsystrace IsGoDir "+negativeDirectory+"\n")
++	t.Log("Go filesystem trace reported IsGoDir for the absent competing package")
++	s, _, runtimeDir := serveIndexedFixture(t, ctx)
++	registered := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
++		Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": {
++			GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off", Env: map[string]string{"GOMODCACHE": moduleCache},
++		}},
++	}})
++	c.Assert(registered.Error, qt.IsNil)
++	client, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
++	lookup := func(text string) map[string]any {
++		return map[string]any{"uri": watch.PathURI(name), "byteOffset": strings.LastIndex(text, "Read")}
++	}
++	answer := callIndexedTool(t, ctx, client, indexDefinition, lookup(source))
++	c.Assert(answer.Locations, qt.HasLen, 1)
++	newPackage := filepath.Join(moduleCache, nestedModule+"@"+testmodule.Version, "pkg")
++	c.Assert(os.Mkdir(newPackage, 0o700), qt.IsNil)
++	c.Assert(os.WriteFile(filepath.Join(newPackage, "value.go"), []byte("package pkg\nconst Value = 2\n"), 0o600), qt.IsNil)
++	current := source
++	if save {
++		current = strings.Replace(source, "return pkg.Value", "return 0 + pkg.Value", 1)
++		c.Assert(os.WriteFile(name, []byte(current), 0o600), qt.IsNil)
++	}
++	// #nosec G204 -- The frozen SDK checks the same owned, offline fixture.
++	oracle := exec.CommandContext(ctx, goPath, "list", "-mod=readonly", "-deps", "./...")
++	oracle.Dir, oracle.Env = root, append(env, "GOPROXY=off")
++	output, err := oracle.CombinedOutput()
++	c.Assert(err, qt.IsNotNil)
++	c.Assert(string(output), qt.Contains, "ambiguous import")
++	wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: lookup(current)})
++	c.Assert(err, qt.IsNil)
++	c.Assert(wire.IsError, qt.IsTrue, qt.Commentf("accepted graph Go considers ambiguous, body save = %t", save))
++}
