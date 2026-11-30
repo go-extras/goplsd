@@ -71,6 +71,10 @@ Indexed verification also observes alternate module package directories and
 the source presence that can make an import ambiguous. Use
 `go test ./internal/service -run '^TestIndexedMCPRejectsNewAlternateModulePackage$'`
 for the native IPC regression.
+Downloaded module inputs also include Go's extraction marker and archive
+checksum state. Use `go test ./internal/service -run
+'^TestIndexedMCPRejectsIncompleteModuleCache$'` for the offline native IPC
+regression.
 
 Inventory reads compare descriptor identity with the initial pathname and
 verify the pathname and metadata once more after reading. The scanner lists
