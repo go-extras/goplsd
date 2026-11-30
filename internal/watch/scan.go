@@ -340,7 +340,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		if err == nil && supported && identity == previous.ReuseIdentity && os.SameFile(info, after) &&
 			info.Mode() == after.Mode() && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) {
 			if s.journal != nil {
-				s.journal.watchFile(parent, name, physical, after, previous)
+				if err := s.journal.watchFile(s.ctx, parent, name, physical, info, after, previous); err != nil {
+					return err
+				}
 			}
 			if after.Size() > s.options.MaxBytes-s.result.Bytes {
 				return failure(contract.CodeResourceExhausted, nil)
@@ -391,7 +393,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	reuseIdentity, _ := s.contentReuseIdentity(physical, after)
 	fingerprint := Fingerprint{Digest: digest, ReuseIdentity: reuseIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}
 	if s.journal != nil {
-		s.journal.watchFile(parent, name, physical, after, fingerprint)
+		if err := s.journal.watchFile(s.ctx, parent, name, physical, info, after, fingerprint); err != nil {
+			return err
+		}
 	}
 	if err := s.add(logical, fingerprint); err != nil {
 		return err

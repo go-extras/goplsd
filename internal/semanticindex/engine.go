@@ -123,9 +123,12 @@ type Engine struct {
 	artifacts   map[string]*artifact
 	checkouts   map[string]*checkout
 	handoffs    map[*snapshot]struct{}
-	number      uint64
-	builds      int
-	totals      Work
+	// The sole publication holding buildSlot may borrow this witness after
+	// its caller-owned handoff is released.
+	publishingExternal *externalWitness
+	number             uint64
+	builds             int
+	totals             Work
 }
 
 type publishRequest struct {
@@ -207,6 +210,9 @@ func (e *Engine) HoldForReplacement(checkoutID string) (release func()) {
 	return func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		if _, held := e.handoffs[&prior]; !held {
+			return
+		}
 		delete(e.handoffs, &prior)
 		e.closeExternalIfUnusedLocked(prior.external)
 	}
@@ -273,12 +279,12 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		return Publication{}, err
 	}
 	defer func() { <-e.buildSlot }()
-	e.mu.RLock()
+	e.mu.Lock()
 	live := e.checkouts[p.Checkout]
 	var prior *snapshot
 	if update {
 		if live == nil || live.current == 0 || p.Generation != live.current {
-			e.mu.RUnlock()
+			e.mu.Unlock()
 			return Publication{}, ErrStaleGeneration
 		}
 		prior = live.versions[live.current]
@@ -288,12 +294,29 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 			p.Tags = prior.tags
 		}
 	} else if live != nil {
-		e.mu.RUnlock()
+		e.mu.Unlock()
 		return Publication{}, errors.New("checkout already exists")
 	}
+	p.Tags = normalizedTags(p.Tags)
 	handoffs := slices.Collect(maps.Keys(e.handoffs))
 	base, generation := e.base, e.number+1
-	e.mu.RUnlock()
+	if prior == nil {
+		for _, handoff := range handoffs {
+			if handoff.root == p.Root && slices.Equal(handoff.tags, p.Tags) && (prior == nil || handoff.number > prior.number) {
+				prior = handoff
+			}
+		}
+	}
+	if prior != nil && prior.external != nil {
+		e.publishingExternal = prior.external
+		defer func() {
+			e.mu.Lock()
+			e.publishingExternal = nil
+			e.closeExternalIfUnusedLocked(prior.external)
+			e.mu.Unlock()
+		}()
+	}
+	e.mu.Unlock()
 	if p.Checkout == "" || !filepath.IsAbs(p.Root) {
 		return Publication{}, errors.New("checkout and absolute root are required")
 	}
@@ -303,14 +326,6 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	actual, err := filepath.EvalSymlinks(p.Root)
 	if err != nil || actual != p.Root {
 		return Publication{}, errors.New("checkout root is unavailable or noncanonical")
-	}
-	p.Tags = normalizedTags(p.Tags)
-	if prior == nil {
-		for _, handoff := range handoffs {
-			if handoff.root == p.Root && slices.Equal(handoff.tags, p.Tags) && (prior == nil || handoff.number > prior.number) {
-				prior = handoff
-			}
-		}
 	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
 	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),

@@ -3,6 +3,7 @@
 package watch
 
 import (
+	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,132 @@ import (
 
 	"golang.org/x/sys/unix"
 )
+
+func TestSnapshotJournalRejectsReplacedRootAncestor(t *testing.T) {
+	base := t.TempDir()
+	ancestor := filepath.Join(base, "ancestor")
+	root := filepath.Join(ancestor, "root")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, journal, err := ScanTracked(t.Context(), testOptions(root), Snapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if journal == nil {
+		if snapshotJournalFilesystem(root) {
+			t.Fatal("snapshot journal setup failed on a claimed supported filesystem")
+		}
+		t.Skip("filesystem does not support the snapshot journal")
+	}
+	t.Cleanup(func() {
+		if err := journal.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.Rename(ancestor, filepath.Join(base, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := journal.Current(t.Context()); err != nil || current {
+		t.Fatalf("journal accepted a replacement root: current=%v err=%v", current, err)
+	}
+}
+
+func TestSnapshotJournalRejectsNewNestedGoCandidate(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "existing")
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	options := Options{Roots: []string{root}, Filters: []string{"-existing"}, GoCandidates: []string{filepath.Join(parent, "candidate")},
+		MaxFiles: 10, MaxBytes: 1024, MaxRegistrations: 2}
+	_, journal, err := ScanTracked(t.Context(), options, Snapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if journal == nil {
+		if snapshotJournalFilesystem(root) {
+			t.Fatal("snapshot journal setup failed on a claimed supported filesystem")
+		}
+		t.Skip("filesystem does not support the snapshot journal")
+	}
+	t.Cleanup(func() {
+		if err := journal.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	candidate := options.GoCandidates[0]
+	if err := os.Mkdir(candidate, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(candidate, "provider.go"), []byte("package provider\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := journal.Current(t.Context()); err != nil || current {
+		t.Fatalf("journal missed a nested Go candidate: current=%v err=%v", current, err)
+	}
+}
+
+func TestSnapshotJournalRejectsChangeBeforeFileWatch(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "source.go")
+	before := []byte("package source\n")
+	if err := os.WriteFile(path, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.go")
+	if err := os.Link(path, outside); err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := Pin(testOptions(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal := newPlatformSnapshotJournal(pinned)
+	if journal == nil {
+		if snapshotJournalFilesystem(root) {
+			t.Fatal("snapshot journal setup failed on a claimed supported filesystem")
+		}
+		t.Skip("filesystem does not support the snapshot journal")
+	}
+	t.Cleanup(func() {
+		if err := journal.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	directory, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := directory.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	info, err := directory.Lstat("source.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := Fingerprint{Size: info.Size(), Digest: sha256.Sum256(before)}
+	fingerprint.ReuseIdentity, _ = contentReuseIdentity(path, info)
+	// An ordinary equal-size save via an outside alias keeps the original mtime.
+	// Its events belong to the outside path and precede the inode watch.
+	if err := os.WriteFile(outside, []byte("package update\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(outside, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.watchFile(t.Context(), directory, "source.go", path, info, info, fingerprint); err == nil {
+		t.Fatal("file watch accepted a stale fingerprint")
+	}
+	if current, err := journal.current(t.Context()); err != nil || current {
+		t.Fatalf("journal accepted old content at registration: current=%v err=%v", current, err)
+	}
+}
 
 func trackedSnapshotFile(t *testing.T) (string, Snapshot, *SnapshotJournal) {
 	t.Helper()

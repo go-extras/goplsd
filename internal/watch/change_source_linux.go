@@ -28,6 +28,7 @@ type inotifyChangeSource struct {
 	close    sync.Once
 	closeErr error
 	options  Options
+	filters  []directoryFilter
 	watches  map[int32]string
 	paths    map[string]int32
 }
@@ -55,6 +56,10 @@ func (s *changeSourceState) Err() error {
 }
 
 func newChangeSource(options Options) (ChangeSource, error) {
+	filters, err := parseFilters(options.Filters)
+	if err != nil {
+		return nil, err
+	}
 	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
 	if err != nil {
 		return nil, errors.Join(ErrChangeSourceUnavailable, err)
@@ -63,7 +68,7 @@ func newChangeSource(options Options) (ChangeSource, error) {
 	if err := unix.Pipe2(wake[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
 		return nil, errors.Join(ErrChangeSourceUnavailable, err, unix.Close(fd))
 	}
-	s := &inotifyChangeSource{fd: fd, wakeRead: wake[0], wakeSend: wake[1], journal: newChangeJournal(options.MaxFiles), done: make(chan struct{}), options: options, watches: make(map[int32]string), paths: make(map[string]int32)}
+	s := &inotifyChangeSource{fd: fd, wakeRead: wake[0], wakeSend: wake[1], journal: newChangeJournal(options.MaxFiles), done: make(chan struct{}), options: options, filters: filters, watches: make(map[int32]string), paths: make(map[string]int32)}
 	if err := s.arm(); err != nil {
 		cleanupErr := errors.Join(unix.Close(s.wakeRead), unix.Close(s.wakeSend), unix.Close(s.fd))
 		return nil, errors.Join(ErrChangeSourceUnavailable, err, cleanupErr)
@@ -78,9 +83,11 @@ func (s *inotifyChangeSource) Drain() ChangeBatch       { return s.journal.drain
 
 func (s *inotifyChangeSource) Close() error {
 	s.close.Do(func() {
-		_, writeErr := unix.Write(s.wakeSend, []byte{1})
+		// Close owns the only write endpoint. Closing it wakes the reader via
+		// POLLHUP even if no notification has arrived.
+		closeErr := unix.Close(s.wakeSend)
 		<-s.done
-		s.closeErr = errors.Join(writeErr, s.Err())
+		s.closeErr = errors.Join(closeErr, s.Err())
 	})
 	return s.closeErr
 }
@@ -146,7 +153,7 @@ func (s *inotifyChangeSource) addTree(root string, recursive bool) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if excludedRoot(s.options, path) {
+		if !s.interested(path, entry.IsDir()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -166,6 +173,25 @@ func (s *inotifyChangeSource) addTree(root string, recursive bool) error {
 		}
 		return s.add(path)
 	})
+}
+
+func (s *inotifyChangeSource) interested(path string, directory bool) bool {
+	if excludedRoot(s.options, path) {
+		return false
+	}
+	for _, scopes := range [][]string{s.options.Files, s.options.GoCandidates, s.options.ShallowRoots} {
+		for _, scope := range scopes {
+			if Within(scope, path) || directory && Within(path, scope) {
+				return true
+			}
+		}
+	}
+	roots := s.options.Roots
+	if s.options.FilterRoot != "" {
+		roots = []string{s.options.FilterRoot}
+	}
+	include, descend := filterPath(roots, s.filters, path)
+	return include || directory && descend
 }
 
 func (s *inotifyChangeSource) add(path string) error {
@@ -191,7 +217,7 @@ func (s *inotifyChangeSource) run() {
 	defer close(s.done)
 	defer close(s.journal.wake)
 	defer func() {
-		s.setError(errors.Join(unix.Close(s.fd), unix.Close(s.wakeRead), unix.Close(s.wakeSend)))
+		s.setError(errors.Join(unix.Close(s.fd), unix.Close(s.wakeRead)))
 	}()
 	// #nosec G115 -- Linux file descriptors fit the pollfd ABI's signed 32-bit field.
 	poll := []unix.PollFd{{Fd: int32(s.fd), Events: unix.POLLIN}, {Fd: int32(s.wakeRead), Events: unix.POLLIN}}
@@ -215,24 +241,16 @@ func (s *inotifyChangeSource) run() {
 		if poll[0].Revents&unix.POLLIN == 0 {
 			continue
 		}
-		for {
-			n, readErr := unix.Read(s.fd, buffer)
-			if errors.Is(readErr, unix.EINTR) {
-				continue
-			}
-			if errors.Is(readErr, unix.EAGAIN) {
-				break
-			}
-			if readErr != nil {
-				s.setError(readErr)
-				return
-			}
-			if n == 0 {
-				break
-			}
-			if !s.consume(buffer[:n]) {
-				return
-			}
+		n, readErr := unix.Read(s.fd, buffer)
+		if errors.Is(readErr, unix.EINTR) || errors.Is(readErr, unix.EAGAIN) {
+			continue
+		}
+		if readErr != nil {
+			s.setError(readErr)
+			return
+		}
+		if !s.consume(buffer[:n]) {
+			return
 		}
 	}
 }
@@ -265,9 +283,11 @@ func (s *inotifyChangeSource) consume(buffer []byte) bool {
 			}
 		}
 		if mask&unix.IN_Q_OVERFLOW != 0 {
+			// Lost events may include creation or retirement of a watched
+			// directory. Publish a reconciliation request and end this source;
+			// the editor switches back to its bounded inventory poll.
 			s.journal.record(PathChange{}, true)
-			offset = next
-			continue
+			return false
 		}
 		if !known {
 			s.journal.record(PathChange{}, true)
@@ -275,6 +295,16 @@ func (s *inotifyChangeSource) consume(buffer []byte) bool {
 			continue
 		}
 		directory := mask&unix.IN_ISDIR != 0
+		if !s.interested(path, directory || len(name) == 0) {
+			offset = next
+			continue
+		}
+		if mask&(unix.IN_MOVE_SELF|unix.IN_UNMOUNT) != 0 || directory && mask&unix.IN_MOVED_FROM != 0 {
+			// The old descriptors can continue to report events under their
+			// previous names. Switch to polling instead of trusting the map.
+			s.journal.record(PathChange{}, true)
+			return false
+		}
 		reconcile := mask&(unix.IN_UNMOUNT|unix.IN_MOVE_SELF|unix.IN_DELETE_SELF|unix.IN_IGNORED) != 0
 		var change ChangeMask
 		if mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0 {

@@ -186,7 +186,16 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) 
 		t.Fatal(err)
 	}
 	writeDeclarationFixture(t, root, "go.mod", declaration+"\n// Same package metadata.\n")
-	replacement := attach("replacement", 1, 1)
+	inputs := observe()
+	replacement, err := engine.publish(ctx, publishRequest{Checkout: "replacement", Root: root,
+		inputs: inputs.Entries, inputRevision: inputs.Revision, inputAliases: inputs.HasAliases,
+		inspect: func(context.Context, SnapshotLookup) { release() }}, false)
+	if err != nil || replacement.Work.MetadataJobs != 1 || replacement.Work.MetadataMatches != 1 {
+		t.Fatalf("replacement attach: work=%+v error=%v", replacement.Work, err)
+	}
+	if current, err := engine.Current(ctx, replacement.Checkout, replacement.Generation); err != nil || !current {
+		t.Fatalf("handoff release closed the published witness: current=%t error=%v", current, err)
+	}
 	if replacement.Work.Hits != 2 || replacement.Work.TypeChecks != 0 {
 		t.Fatalf("metadata match lost package reuse: %+v", replacement.Work)
 	}
@@ -327,6 +336,27 @@ func TestShareWitnessRequiresTheSameObservedRevision(t *testing.T) {
 	changed := &externalWitness{options: options, revision: "new observation"}
 	if got := engine.shareWitness(changed); got != changed {
 		t.Fatal("different revisions shared verification state")
+	}
+}
+
+func TestShareWitnessPreservesOwnedHandoff(t *testing.T) {
+	options, err := watch.Pin(watch.Options{ShallowRoots: []string{t.TempDir()}, MaxFiles: 1, MaxBytes: 1, MaxRegistrations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer := watch.NewObservation(func(context.Context) (watch.Snapshot, error) {
+		return watch.Snapshot{Revision: "observed"}, nil
+	})
+	t.Cleanup(observer.Close)
+	first := &externalWitness{options: options, revision: "observed"}
+	held := &externalWitness{options: options, revision: "observed", observations: observer}
+	engine := Engine{checkouts: map[string]*checkout{"one": {versions: map[uint64]*snapshot{1: {external: first}}}},
+		handoffs: map[*snapshot]struct{}{{external: held}: {}}}
+	if got := engine.shareWitness(held); got != first {
+		t.Fatal("equivalent snapshot did not share its existing verification scope")
+	}
+	if current, err := held.current(t.Context()); err != nil || !current {
+		t.Fatalf("dedup closed a handoff's witness: current=%t error=%v", current, err)
 	}
 }
 

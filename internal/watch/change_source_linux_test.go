@@ -3,12 +3,14 @@
 package watch
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+	"golang.org/x/sys/unix"
 )
 
 func TestInotifyChangeSourceSignalsExistingAndNewDirectories(t *testing.T) {
@@ -25,8 +27,11 @@ func TestInotifyChangeSourceSignalsExistingAndNewDirectories(t *testing.T) {
 		return !batch.Reconcile && hasPathChange(batch, file, ChangeModified)
 	})
 
-	directory := filepath.Join(root, "new", "nested")
-	c.Assert(os.MkdirAll(directory, 0o700), qt.IsNil)
+	parent := filepath.Join(root, "new")
+	c.Assert(os.Mkdir(parent, 0o700), qt.IsNil)
+	waitForChange(t, source, func(batch ChangeBatch) bool { return batch.Reconcile })
+	directory := filepath.Join(parent, "nested")
+	c.Assert(os.Mkdir(directory, 0o700), qt.IsNil)
 	waitForChange(t, source, func(batch ChangeBatch) bool { return batch.Reconcile })
 	// The directory-create signal may be consumed before its recursive watches
 	// are installed. The watcher installs them before publishing that signal.
@@ -48,6 +53,37 @@ func TestInotifyChangeSourceCloseJoinsReader(t *testing.T) {
 	c.Assert(source.Close(), qt.IsNil)
 }
 
+func TestInotifyChangeSourcePrunesFilteredDirectories(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	ignored := filepath.Join(root, "ignored")
+	c.Assert(os.Mkdir(ignored, 0o700), qt.IsNil)
+	source, err := NewChangeSource(Options{Roots: []string{root}, Filters: []string{"-ignored"}, MaxFiles: 50, MaxBytes: 1024, MaxRegistrations: 1})
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(source.Close(), qt.IsNil) })
+	c.Assert(os.WriteFile(filepath.Join(ignored, "ignored.go"), []byte("package ignored\n"), 0o600), qt.IsNil)
+	barrier := filepath.Join(root, "barrier.go")
+	c.Assert(os.WriteFile(barrier, []byte("package watched\n"), 0o600), qt.IsNil)
+	waitForChange(t, source, func(batch ChangeBatch) bool {
+		for _, change := range batch.Changes {
+			if Within(ignored, change.Path) {
+				t.Fatalf("filtered path produced an advisory event: %q", change.Path)
+			}
+		}
+		return hasPathChange(batch, barrier, ChangeCreated)
+	})
+}
+
+func TestInotifyChangeSourceOverflowEndsStream(t *testing.T) {
+	source := &inotifyChangeSource{journal: newChangeJournal(1)}
+	var event [unix.SizeofInotifyEvent]byte
+	binary.NativeEndian.PutUint32(event[0:4], ^uint32(0))
+	binary.NativeEndian.PutUint32(event[4:8], unix.IN_Q_OVERFLOW)
+	if source.consume(event[:]) || !source.Drain().Reconcile {
+		t.Fatal("lost directory coverage did not end the stream with reconciliation")
+	}
+}
+
 func BenchmarkInotifyChangeSourceExistingTreeArm(b *testing.B) {
 	root := os.Getenv("GOPLSD_WATCH_BENCH_ROOT")
 	if root == "" {
@@ -64,10 +100,10 @@ func BenchmarkInotifyChangeSourceExistingTreeArm(b *testing.B) {
 		if !ok {
 			b.Fatal("unexpected Linux change source")
 		}
-		b.ReportMetric(float64(len(watcher.paths)), "watches")
 		if err := source.Close(); err != nil {
 			b.Fatal(err)
 		}
+		b.ReportMetric(float64(len(watcher.paths)), "watches")
 	}
 }
 

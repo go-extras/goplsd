@@ -30,13 +30,8 @@ func (s *scanner) goProviders(roots map[string]scanRoot) ([]string, error) {
 		if excludedRoot(s.options, path) || excludedRoot(s.options, filepath.Join(base.physical, name)) {
 			return nil, failure(contract.CodePermissionDenied, nil)
 		}
-		// A candidate may be an existing empty directory that is not otherwise
-		// part of the selected inventory. Watch it before checking its entries;
-		// the pinned ancestor watch covers creation of a currently missing path.
 		if s.journal != nil {
-			if info, statErr := base.root.Stat(name); statErr == nil && info.IsDir() {
-				s.journal.watchDirectory(filepath.Join(base.physical, name))
-			}
+			s.watchGoCandidate(base, name)
 		}
 		found, err := hasGoSource(s.ctx, base.root, name)
 		if err != nil {
@@ -50,6 +45,30 @@ func (s *scanner) goProviders(roots map[string]scanRoot) ([]string, error) {
 		}
 	}
 	return providers, nil
+}
+
+// Every existing ancestor is needed, including a candidate directory that is
+// empty. A missing component is covered by its immediate parent's watch.
+func (s *scanner) watchGoCandidate(base scanRoot, name string) {
+	if name == "." {
+		return
+	}
+	relative := ""
+	for component := range strings.SplitSeq(name, string(filepath.Separator)) {
+		relative = filepath.Join(relative, component)
+		info, err := base.root.Lstat(relative)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return
+		}
+		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
+			s.journal.invalidate()
+			return
+		}
+		if !info.IsDir() {
+			return
+		}
+		s.journal.watchDirectory(filepath.Join(base.physical, relative))
+	}
 }
 
 func hasGoSource(ctx context.Context, base *os.Root, name string) (_ bool, resultErr error) {

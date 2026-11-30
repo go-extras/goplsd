@@ -183,7 +183,7 @@ def service_state(args, runtime, env):
     state = {"indexedContexts": sum(item.get("indexed", False) for item in contexts),
              "mcpClients": sum(item["clients"] for item in contexts), "editorSessions": len(status.get("editors") or []),
              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends),
-             "indexedInventoryScans": status["manager"].get("indexedInventoryScans", 0)}
+             "indexedInventoryScans": status["manager"].get("indexedInventoryScans")}
     index = status.get("index") or {}
     for key in ("externalBytes", "externalHashedBytes", "externalGoCandidates", "externalObservationReuses",
                 "externalObservations", "externalObservedHashedBytes", "externalObservedReusedBytes",

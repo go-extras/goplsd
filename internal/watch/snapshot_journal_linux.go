@@ -10,9 +10,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/go-extras/goplsd/internal/contract"
 )
 
 const snapshotDirectoryMask = unix.IN_ATTRIB | unix.IN_CLOSE_WRITE | unix.IN_CREATE |
@@ -28,6 +31,7 @@ type platformSnapshotJournal struct {
 	mu      sync.Mutex
 	fd      int
 	maximum int
+	roots   map[string]rootBinding
 	watched map[string]int32
 	proofs  map[int32]snapshotFileProof
 	dirty   bool
@@ -55,7 +59,7 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 	if len(options.bindings) <= int(^uint(0)>>1)-maximum {
 		maximum += len(options.bindings)
 	}
-	journal := &platformSnapshotJournal{fd: fd, maximum: maximum, watched: make(map[string]int32), proofs: make(map[int32]snapshotFileProof)}
+	journal := &platformSnapshotJournal{fd: fd, maximum: maximum, roots: options.bindings, watched: make(map[string]int32), proofs: make(map[int32]snapshotFileProof)}
 	for _, binding := range options.bindings {
 		journal.watchDirectory(binding.physical)
 	}
@@ -80,7 +84,7 @@ func snapshotJournalFilesystem(path string) bool {
 }
 
 func (j *platformSnapshotJournal) watchDirectory(path string) {
-	_, _ = j.addWatch(path, snapshotDirectoryMask)
+	_, _ = j.addWatch(path, path, snapshotDirectoryMask)
 }
 
 // A temporary read lease proves that no writable descriptor or shared
@@ -88,35 +92,42 @@ func (j *platformSnapshotJournal) watchDirectory(path string) {
 // later open, including one through an outside hard link, before it can create
 // a writable mapping. SIGWINCH is harmless if a conflicting open races the
 // short lease window; the default SIGIO action could terminate the daemon.
-func (j *platformSnapshotJournal) watchFile(parent *os.Root, name, path string, expected fs.FileInfo, fingerprint Fingerprint) {
-	file, err := parent.Open(name)
+func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root, name, path string, observed, expected fs.FileInfo, fingerprint Fingerprint) error {
+	if j.dirty {
+		return nil
+	}
+	file, err := parent.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		j.invalidate()
-		return
+		return nil
 	}
 	defer func() {
 		if err := file.Close(); err != nil {
 			j.invalidate()
 		}
 	}()
+	if !leaseSnapshotFile(file) {
+		j.invalidate()
+		return nil
+	}
 	leased, err := file.Stat()
 	if err != nil || !sameSnapshotFile(expected, leased) {
 		j.invalidate()
-		return
+		return failure(contract.CodeNotReady, err)
 	}
-	if _, err := unix.FcntlInt(file.Fd(), unix.F_SETOWN, os.Getpid()); err != nil {
+	// A qualified identity from before the read may prove the same bytes.
+	// Otherwise, reproduce the fingerprint while writers are excluded.
+	observedIdentity, _ := contentReuseIdentity(path, observed)
+	current, err := j.verifyFileContent(ctx, file, snapshotFileProof{path: path, fingerprint: fingerprint}, leased,
+		observedIdentity == fingerprint.ReuseIdentity)
+	if err != nil || !current {
 		j.invalidate()
-		return
+		return failure(contract.CodeNotReady, err)
 	}
-	if _, err := unix.FcntlInt(file.Fd(), unix.F_SETSIG, int(unix.SIGWINCH)); err != nil {
-		j.invalidate()
-		return
-	}
-	if _, err := unix.FcntlInt(file.Fd(), unix.F_SETLEASE, unix.F_RDLCK); err != nil {
-		j.invalidate()
-		return
-	}
-	watch, watched := j.addWatch(path, snapshotFileMask)
+	// Resolve the watch through the leased descriptor. The original path can
+	// move while the watch is installed, even when it later names this file again.
+	target := "/proc/self/fd/" + strconv.FormatUint(uint64(file.Fd()), 10)
+	watch, watched := j.addWatch(path, target, snapshotFileMask&^unix.IN_DONT_FOLLOW)
 	if watched {
 		j.mu.Lock()
 		if !j.dirty && !j.closed {
@@ -127,17 +138,27 @@ func (j *platformSnapshotJournal) watchFile(parent *os.Root, name, path string, 
 	after, afterErr := parent.Lstat(name)
 	if afterErr != nil || !sameSnapshotFile(leased, after) {
 		j.invalidate()
+		return failure(contract.CodeNotReady, afterErr)
 	}
-	if _, err := unix.FcntlInt(file.Fd(), unix.F_SETLEASE, unix.F_UNLCK); err != nil {
-		j.invalidate()
+	return nil
+}
+
+func leaseSnapshotFile(file *os.File) bool {
+	if _, err := unix.FcntlInt(file.Fd(), unix.F_SETOWN, os.Getpid()); err != nil {
+		return false
 	}
+	if _, err := unix.FcntlInt(file.Fd(), unix.F_SETSIG, int(unix.SIGWINCH)); err != nil {
+		return false
+	}
+	_, err := unix.FcntlInt(file.Fd(), unix.F_SETLEASE, unix.F_RDLCK)
+	return err == nil
 }
 
 func sameSnapshotFile(left, right fs.FileInfo) bool {
 	return os.SameFile(left, right) && left.Mode() == right.Mode() && left.Size() == right.Size() && left.ModTime().Equal(right.ModTime())
 }
 
-func (j *platformSnapshotJournal) addWatch(path string, mask uint32) (int32, bool) {
+func (j *platformSnapshotJournal) addWatch(path, target string, mask uint32) (int32, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.dirty || j.closed {
@@ -151,7 +172,7 @@ func (j *platformSnapshotJournal) addWatch(path string, mask uint32) (int32, boo
 		j.dirty = true
 		return 0, false
 	}
-	watch, err := unix.InotifyAddWatch(j.fd, path, mask)
+	watch, err := unix.InotifyAddWatch(j.fd, target, mask)
 	if err != nil {
 		j.dirty = true
 		return 0, false
@@ -168,56 +189,75 @@ func (j *platformSnapshotJournal) invalidate() {
 	j.mu.Unlock()
 }
 
-func (j *platformSnapshotJournal) current(ctx context.Context) (bool, error) {
+func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, resultErr error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.dirty || j.closed {
 		return false, nil
 	}
+	defer func() {
+		if !current || resultErr != nil {
+			j.dirty = true
+		}
+	}()
+	for path, binding := range j.roots {
+		checked, err := checkPinnedPath(path, binding)
+		if err != nil {
+			return false, nil
+		}
+		if !checked {
+			info, err := rootInfo(binding.physical)
+			if err != nil || !os.SameFile(binding.info, info) {
+				return false, nil
+			}
+		}
+	}
 	opens, changed, err := j.drain(ctx)
 	if err != nil {
-		j.dirty = true
 		return false, err
 	}
 	if changed {
-		j.dirty = true
 		return false, nil
 	}
 	if len(opens) == 0 {
 		return true, nil
 	}
-	verified := make(map[int32]struct{}, len(opens))
+	const maxSimultaneousLeases = 64
+	if len(opens) > maxSimultaneousLeases {
+		return false, nil
+	}
+	leases := make([]*os.File, 0, len(opens))
+	defer func() {
+		for _, file := range leases {
+			if err := file.Close(); err != nil {
+				current = false
+				resultErr = errors.Join(resultErr, err)
+			}
+		}
+	}()
 	for watch := range opens {
 		proof, ok := j.proofs[watch]
 		if !ok {
-			j.dirty = true
 			return false, nil
 		}
-		current, err := j.verifyOpenedFile(ctx, proof)
-		if err != nil {
+		file, err := j.verifyOpenedFile(ctx, proof)
+		if err != nil || file == nil {
 			return false, err
 		}
-		if !current {
-			j.dirty = true
-			return false, nil
-		}
-		verified[watch] = struct{}{}
+		leases = append(leases, file)
 	}
-	// Each verification above opens its watched file once. Drain those known
-	// self-events. Any other event or a second open may represent a concurrent
-	// writer, so fail closed and rebuild the complete snapshot.
+	// Drain self-open events while the verified descriptors still hold their
+	// read leases. A writer cannot open and coalesce with one of these events
+	// unless it releases its writable descriptor before verification.
 	selfOpens, changed, err := j.drain(ctx)
 	if err != nil {
-		j.dirty = true
 		return false, err
 	}
-	if changed || len(selfOpens) != len(verified) {
-		j.dirty = true
+	if changed || len(selfOpens) != len(opens) {
 		return false, nil
 	}
-	for watch := range verified {
+	for watch := range opens {
 		if selfOpens[watch] != 1 {
-			j.dirty = true
 			return false, nil
 		}
 	}
@@ -261,40 +301,48 @@ func (j *platformSnapshotJournal) drain(ctx context.Context) (map[int32]int, boo
 	}
 }
 
-func (j *platformSnapshotJournal) verifyOpenedFile(ctx context.Context, proof snapshotFileProof) (current bool, resultErr error) {
+func (j *platformSnapshotJournal) verifyOpenedFile(ctx context.Context, proof snapshotFileProof) (leased *os.File, resultErr error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return nil, err
 	}
-	file, err := os.Open(proof.path)
+	// #nosec G304 -- The journal retained this pathname inside a checked inventory root and compares the reopened inode before reading.
+	fd, err := unix.Open(proof.path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
 	if err != nil {
-		return false, nil
+		return nil, nil
 	}
+	// #nosec G115 -- A successfully opened Linux file descriptor is nonnegative.
+	file := os.NewFile(uintptr(fd), proof.path)
 	defer func() {
-		if err := file.Close(); err != nil {
-			current = false
+		if leased == nil {
+			resultErr = errors.Join(resultErr, file.Close())
 		}
 	}()
+	opened, err := file.Stat()
+	if err != nil || !sameSnapshotFile(proof.info, opened) {
+		return nil, nil
+	}
+	if !leaseSnapshotFile(file) {
+		return nil, nil
+	}
 	before, err := file.Stat()
 	if err != nil || !sameSnapshotFile(proof.info, before) {
-		return false, nil
+		return nil, nil
 	}
-	if _, err := unix.FcntlInt(file.Fd(), unix.F_SETOWN, os.Getpid()); err != nil {
-		return false, nil
+	current, err := j.verifyFileContent(ctx, file, proof, before, true)
+	if err != nil || !current {
+		return nil, err
 	}
-	if _, err := unix.FcntlInt(file.Fd(), unix.F_SETSIG, int(unix.SIGWINCH)); err != nil {
-		return false, nil
+	pathInfo, err := os.Lstat(proof.path)
+	if err != nil || !sameSnapshotFile(before, pathInfo) {
+		return nil, nil
 	}
-	if _, err := unix.FcntlInt(file.Fd(), unix.F_SETLEASE, unix.F_RDLCK); err != nil {
-		return false, nil
-	}
-	defer func() {
-		if _, err := unix.FcntlInt(file.Fd(), unix.F_SETLEASE, unix.F_UNLCK); err != nil {
-			current = false
-		}
-	}()
+	return file, nil
+}
+
+func (j *platformSnapshotJournal) verifyFileContent(ctx context.Context, file *os.File, proof snapshotFileProof, before fs.FileInfo, allowIdentity bool) (bool, error) {
 	fingerprint := proof.fingerprint
 	identity, supported := contentReuseIdentity(proof.path, before)
-	supported = supported && contentReuseFilesystem(proof.path)
+	supported = allowIdentity && supported && fingerprint.ReuseIdentity != ([reuseIdentitySize]byte{}) && contentReuseFilesystem(proof.path)
 	if !supported || fingerprint.ReuseIdentity == ([reuseIdentitySize]byte{}) || identity != fingerprint.ReuseIdentity {
 		length := fingerprint.Size
 		if fingerprint.HeaderBytes > 0 {
@@ -321,8 +369,7 @@ func (j *platformSnapshotJournal) verifyOpenedFile(ctx context.Context, proof sn
 		}
 	}
 	after, err := file.Stat()
-	pathInfo, pathErr := os.Lstat(proof.path)
-	return err == nil && pathErr == nil && sameSnapshotFile(proof.info, after) && sameSnapshotFile(after, pathInfo), nil
+	return err == nil && sameSnapshotFile(before, after), nil
 }
 
 func (j *platformSnapshotJournal) close() error {

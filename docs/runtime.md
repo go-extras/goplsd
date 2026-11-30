@@ -160,7 +160,12 @@ validates the successor. The broker waits for prior result deliveries before
 replacing a generation and prunes unreferenced artifacts after publication.
 Indexed callers can share a dependency scan when they use the same pinned
 scope and were waiting before the scan began. Each later caller waits for its
-own observation window.
+own observation window. On qualifying Linux filesystems, the observer can
+retain the inventory and prove it is still current with kernel watches. The
+proof checks the configured root identities and revalidates read opens while
+holding bounded file leases. Changes or loss of coverage require an ordinary
+inventory observation. Watch quota exhaustion and unsupported filesystems also
+use the ordinary observation path.
 For a ready generation the indexed tool can perform its read before the
 filesystem scan and validate the result before delivery. If the scan detects a
 compatible source change, the broker can publish a successor and retry the

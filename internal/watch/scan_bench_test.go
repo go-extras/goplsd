@@ -125,6 +125,16 @@ func BenchmarkScanTrackedManySmallFiles(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	_, probe, err := ScanTracked(b.Context(), options, previous)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if probe == nil {
+		b.Skip("filesystem does not retain a snapshot journal")
+	}
+	if err := probe.Close(); err != nil {
+		b.Fatal(err)
+	}
 	b.SetBytes(options.MaxBytes)
 	b.ReportAllocs()
 	for b.Loop() {
@@ -234,6 +244,9 @@ func BenchmarkSnapshotObservationExistingTree(b *testing.B) {
 	if _, err := observation.Observe(b.Context()); err != nil {
 		b.Fatal(err)
 	}
+	if _, err := observation.Observe(b.Context()); err != nil {
+		b.Fatal(err)
+	}
 	if scans.Load() != 1 {
 		b.Skip("filesystem or checkout topology does not support a retained snapshot journal")
 	}
@@ -257,6 +270,9 @@ func BenchmarkSnapshotObservationExistingTree(b *testing.B) {
 		}
 	}
 	b.StopTimer()
+	if scans.Load() != 1 {
+		b.Fatalf("warm observations performed %d complete scans, want one including setup", scans.Load())
+	}
 	b.ReportMetric(float64(scans.Load()), "scans")
 }
 

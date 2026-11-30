@@ -308,7 +308,7 @@ func (e *Engine) shareWitness(candidate *externalWitness) *externalWitness {
 			if current != nil && current.revision == candidate.revision && current.options.SamePinnedScope(candidate.options) &&
 				slices.Equal(current.moduleFiles, candidate.moduleFiles) {
 				if current != candidate {
-					candidate.close()
+					e.closeExternalIfUnusedLocked(candidate)
 				}
 				return current
 			}
@@ -322,6 +322,9 @@ func (e *Engine) shareWitness(candidate *externalWitness) *externalWitness {
 func (e *Engine) externalReferencedLocked(candidate *externalWitness) bool {
 	if candidate == nil {
 		return false
+	}
+	if e.publishingExternal == candidate {
+		return true
 	}
 	for _, live := range e.checkouts {
 		for _, snapshot := range live.versions {
