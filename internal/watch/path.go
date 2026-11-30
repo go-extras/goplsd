@@ -69,7 +69,7 @@ func (s *scanner) walkResolved(parent *os.Root, name, logical, physical string, 
 	if location.missing {
 		return nil
 	}
-	return s.walkPath(location.parent, location.name, logical, location.physical, ancestors, forced, resolver.links, false, 0)
+	return s.walkPath(location.parent, location.name, logical, location.physical, ancestors, forced, resolver.links, false, false)
 }
 
 func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missingRoot bool) (resolvedPath, error) {
