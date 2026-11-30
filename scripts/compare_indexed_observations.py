@@ -27,17 +27,13 @@ def compare(variants):
             current["saveVariant"] = data.get("saveVariant")
             reconnect = current["saveVariant"] == "module-comment-reconnect"
             body_save = current["saveVariant"] == "body"
-            role_attribution = bool(current["samples"].get("pssByRole"))
             arms = data["arms"]
             if reconnect or body_save:
                 del current["repeats"]
-            if reconnect or body_save or role_attribution:
-                del current["arms"]
+            del current["arms"]
             if workload is None:
                 workload = current
-            allowed = tuple([arm] for arm in INDEXED_ARMS)
-            if reconnect or body_save or role_attribution:
-                allowed += (["independent-gopls"],)
+            allowed = tuple([arm] for arm in INDEXED_ARMS) + (["independent-gopls"],)
             if current != workload or arms not in allowed or data["smoke"]:
                 raise ValueError(f"{path.name} has a different workload")
             revision = data["brokerVCS"]["vcs.revision"]

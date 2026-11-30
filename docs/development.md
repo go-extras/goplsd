@@ -92,6 +92,15 @@ reconciliation. It is eligible only for the same predecessor, Go package
 graph, and alternate-provider scope. With a qualified direct Go SDK, that
 matching graph can be confirmed by one loader invocation between the
 request's input observations and the successor's final input checks.
+For an ordinary edit that changes only selected Go function bodies, the
+successor can instead decode the retained qualified package graph. Eligibility
+requires the same checkout inventory predecessor, build tags, external input
+witness, selected source set, and loader-visible package/import/build headers.
+Changes to file membership, imports, build constraints, workspace declarations,
+module state, alternate providers, aliases, or external inputs use ordinary
+discovery or fail closed. Both final input observations still precede
+publication. The retained graph is compressed and independently capped at
+2 MiB per live checkout; an encoding failure only disables this fast path.
 
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
