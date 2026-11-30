@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>goplsd performance field report</title>
+  <title>goplsd versus gopls performance field report</title>
   <style>
     :root {
       --ink: #18242d;
@@ -305,6 +305,72 @@
     }
     .summary-caption { font-size: .82rem; color: var(--ink-soft); }
 
+    .direct-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(270px, .55fr);
+      gap: 42px;
+      align-items: start;
+    }
+    .mode-board {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(260px, 1fr));
+      gap: 12px;
+    }
+    .mode-card {
+      padding: 20px;
+      border: 1px solid var(--line-strong);
+      background: rgba(255,255,255,.46);
+    }
+    .mode-card.complete { border-top: 6px solid var(--measured); }
+    .mode-card.partial { border-top: 6px solid var(--baseline); }
+    .mode-card h3 { margin: 0; font-size: 1.05rem; }
+    .mode-card-head { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
+    .mode-status { font-family: var(--mono); font-size: .68rem; color: var(--ink-soft); }
+    .mode-status.failed { color: var(--baseline); }
+    .mode-stats {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 13px 18px;
+      margin-top: 19px;
+    }
+    .mode-stat strong { display: block; font-family: var(--mono); font-size: 1rem; }
+    .mode-stat span { color: var(--ink-soft); font-size: .7rem; }
+    .mode-latency { margin-top: 18px; }
+    .mode-latency-track { height: 9px; background: #d8e3e1; overflow: hidden; }
+    .mode-latency-fill { height: 100%; background: var(--baseline); }
+    .mode-card.broker .mode-latency-fill { background: var(--hypothesis); }
+    .mode-card.paced .mode-latency-fill { background: var(--verified); }
+    .direct-verdict {
+      padding: 26px 0 0 28px;
+      border-left: 1px solid var(--line-strong);
+    }
+    .direct-verdict h3 { margin: 0 0 12px; font-size: 1.3rem; }
+    .direct-verdict p { color: var(--ink-soft); }
+    .direct-number {
+      margin: 28px 0 5px;
+      color: var(--baseline);
+      font-size: clamp(3rem, 6vw, 6rem);
+      line-height: .9;
+      letter-spacing: -.06em;
+    }
+    .direct-caption { color: var(--ink-soft); font-size: .8rem; }
+    .control-table-wrap { overflow-x: auto; margin-top: 52px; }
+    .control-table { width: 100%; border-collapse: collapse; min-width: 760px; }
+    .control-table caption { margin-bottom: 18px; text-align: left; font-size: 1.25rem; font-weight: 600; }
+    .control-table th, .control-table td { padding: 13px 12px; border-bottom: 1px solid var(--line); text-align: right; }
+    .control-table th:first-child, .control-table td:first-child { text-align: left; }
+    .control-table thead th { border-bottom: 2px solid var(--ink); font-size: .78rem; }
+    .control-table td { font-family: var(--mono); font-size: .8rem; }
+    .control-table td.worst { color: var(--baseline); font-weight: 700; }
+    .scope-warning {
+      margin-top: 26px;
+      padding: 18px 20px;
+      border: 1px solid var(--hypothesis);
+      background: rgba(196, 122, 18, .08);
+      color: var(--ink-soft);
+      font-size: .86rem;
+    }
+
     .hotpath-grid {
       display: grid;
       grid-template-columns: minmax(300px, 1fr) minmax(300px, 1fr);
@@ -428,7 +494,8 @@
       .rail-note { display: none; }
       .trace-path { grid-template-columns: repeat(4, 1fr); row-gap: 28px; }
       .trace-path::before { display: none; }
-      .comparison, .hotpath-grid { grid-template-columns: 1fr; }
+      .comparison, .direct-grid, .hotpath-grid { grid-template-columns: 1fr; }
+      .direct-verdict { border-left: 0; border-top: 1px solid var(--line-strong); padding: 24px 0 0; }
       .scenario-summary { border-left: 0; border-top: 1px solid var(--line); padding: 24px 0 0; }
     }
     @media (max-width: 760px) {
@@ -437,6 +504,7 @@
       .section-head { grid-template-columns: 1fr; gap: 20px; }
       .rail nav { grid-template-columns: 1fr 1fr; }
       .metric-row { grid-template-columns: 1fr; gap: 9px; }
+      .mode-board { grid-template-columns: 1fr; }
       .delta { text-align: left; }
       .ledger-row { grid-template-columns: 1fr; gap: 8px; }
       .ledger-value { text-align: left; }
@@ -469,7 +537,8 @@
     <aside class="rail" aria-label="Report navigation">
       <div class="rail-mark">goplsd<br>performance field report</div>
       <nav>
-        <a href="#outcome">Measured outcome</a>
+        <a href="#direct">Direct gopls control</a>
+        <a href="#outcome">Current optimization</a>
         <a href="#hotpath">Hot path</a>
         <a href="#ledger">Experiment ledger</a>
         <a href="#architecture">Shared base + delta</a>
@@ -483,12 +552,13 @@
     <main>
       <header class="hero" id="top">
         <div class="hero-copy">
-          <h1>The serial scan is no longer the floor.</h1>
-          <p>Parallel, fenced inventory validation removes roughly 28% of warm request latency without retaining more memory. The next ceiling is visible: kernel metadata calls, generic filesystem wrappers, and duplicated semantic state across worktrees.</p>
+          <h1>gopls is still the speed target.</h1>
+          <p>The exact direct control shows goplsd losing warm latency at 1–10 active worktrees, and a paced shared gopls serving all 50 with less memory and dramatically lower query cost. The current work removes a measured internal bottleneck; it does not yet overturn that product verdict.</p>
           <div class="hero-meta">
-            <span>30 one-context product runs</span>
-            <span>10 five-context product runs</span>
-            <span>macOS APFS native control</span>
+            <span>1 / 5 / 10 / 25 / 50 worktrees</span>
+            <span>independent + shared + broker</span>
+            <span>four-route M3 session control</span>
+            <span>current PR: −28.7% internal latency</span>
             <span>oracle-verified answers</span>
           </div>
         </div>
@@ -512,9 +582,47 @@
         </div>
       </header>
 
+      <section id="direct">
+        <div class="section-head">
+          <h2>Direct gopls control</h2>
+          <div>
+            <p>This is the product-level comparison: the same qualified backend family, pinned source, build profile, prepared caches, semantic probe, and process-tree accounting. Select a requested cohort size. Partial runs remain visible and are not treated as equal-load memory wins.</p>
+            <p class="measure-note"><strong>Measured revision boundary:</strong> this large-repository control used goplsd <code>94c9af1</code>. The current branch must rerun this matrix before claiming parity or leadership.</p>
+          </div>
+        </div>
+        <div class="scenario-tabs" id="worktree-tabs" aria-label="Requested active worktrees">
+          <button type="button" data-worktrees="1" aria-pressed="true">1 worktree</button>
+          <button type="button" data-worktrees="5" aria-pressed="false">5 worktrees</button>
+          <button type="button" data-worktrees="10" aria-pressed="false">10 worktrees</button>
+          <button type="button" data-worktrees="25" aria-pressed="false">25 worktrees</button>
+          <button type="button" data-worktrees="50" aria-pressed="false">50 worktrees</button>
+        </div>
+        <div class="direct-grid">
+          <div class="mode-board" id="mode-board" aria-live="polite"></div>
+          <aside class="direct-verdict">
+            <h3 id="direct-title">One active worktree</h3>
+            <p id="direct-copy"></p>
+            <div class="direct-number" id="direct-number">3.46×</div>
+            <div class="direct-caption" id="direct-caption">goplsd/shared gopls query p50</div>
+          </aside>
+        </div>
+        <div class="control-table-wrap">
+          <table class="control-table">
+            <caption>Four session architectures, existing M3 warm LSP probe</caption>
+            <thead><tr><th>Corpus</th><th>Separate process</th><th>Transient shared daemon</th><th>Live retained session</th><th>goplsd LSP</th></tr></thead>
+            <tbody>
+              <tr><td>Small module</td><td>0.60 ms</td><td>0.48 ms</td><td>0.34 ms</td><td>0.62 ms</td></tr>
+              <tr><td>Multi-module x/tools</td><td>23.87 ms</td><td>16.65 ms</td><td>16.42 ms</td><td>17.20 ms</td></tr>
+              <tr><td>Kubernetes v1.35.0</td><td>135.39 ms</td><td>95.42 ms</td><td>86.47 ms</td><td class="worst">1,840.20 ms</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="scope-warning"><strong>Do not project the current PR onto this table.</strong> The parallel manifest produces a 26–31% internal before/after latency win in its own exact cohort, but workload stages and revisions differ. Only a fresh direct run can establish the new goplsd/gopls ratio.</div>
+      </section>
+
       <section id="outcome">
         <div class="section-head">
-          <h2>Measured outcome</h2>
+          <h2>Current optimization</h2>
           <div>
             <p>The controls use the same backend, frozen source revision, prepared caches, answer oracle, CPU allocation, memory limit, and swap policy. Switch scenarios to see the paired medians. Lower is better for every plotted metric.</p>
             <p class="measure-note"><strong>Baseline scope:</strong> “serial validation” is the stacked goplsd content-identity implementation before this change. It is not direct gopls. Independent parallel gopls remains a separate product-level control.</p>
@@ -650,6 +758,10 @@
           <p>The report contains no hostnames, user paths, login names, or private infrastructure labels. Machine-readable summaries bind every product row to raw-file SHA-256 inputs.</p>
         </div>
         <div class="evidence-links">
+          <a href="performance-research.md#lsp-baseline-and-capacity-attribution">Direct gopls attribution</a>
+          <a href="ptah-scale.md#what-the-cohort-comparison-established">Worktree cohort methodology</a>
+          <a href="../research/m3-evidence/ptah-scale.csv">Direct worktree comparison CSV</a>
+          <a href="m3-measurements.md#session-comparison">Four-route M3 session control</a>
           <a href="indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory">Full reconciliation narrative</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-one-summary.json">One-context summary</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-five-summary.json">Five-context summary</a>
@@ -665,6 +777,65 @@
   </div>
 
   <script>
+    const directControls = {
+      1: {
+        title: "One active worktree",
+        copy: "All three routes completed. goplsd used 26.5% more steady PSS than shared gopls and took 1.72× as long to become ready.",
+        headline: "3.46×",
+        caption: "goplsd/shared gopls query p50",
+        modes: [
+          {name:"Independent gopls", kind:"direct", complete:true, verified:"1 / 1", pss:3.825, ready:5.348, query:137.3},
+          {name:"Shared gopls", kind:"direct", complete:true, verified:"1 / 1", pss:3.799, ready:5.647, query:180.2},
+          {name:"goplsd", kind:"broker", complete:true, verified:"1 / 1", pss:4.804, ready:9.712, query:624.0}
+        ]
+      },
+      5: {
+        title: "Five active worktrees",
+        copy: "All routes completed. goplsd saved only 2.2% steady PSS versus shared gopls while taking 1.42× as long to become ready.",
+        headline: "3.37×",
+        caption: "goplsd/shared gopls query p50",
+        modes: [
+          {name:"Independent gopls", kind:"direct", complete:true, verified:"5 / 5", pss:14.059, ready:25.671, query:693.8},
+          {name:"Shared gopls", kind:"direct", complete:true, verified:"5 / 5", pss:12.470, ready:26.234, query:477.3},
+          {name:"goplsd", kind:"broker", complete:true, verified:"5 / 5", pss:12.190, ready:37.172, query:1608.4}
+        ]
+      },
+      10: {
+        title: "Ten active worktrees",
+        copy: "Shared gopls and goplsd completed. The independent-process arm admitted all ten but the run was incomplete after an OOM kill.",
+        headline: "2.25×",
+        caption: "goplsd/shared gopls query p50",
+        modes: [
+          {name:"Independent gopls", kind:"direct", complete:false, verified:"10 / 10", pss:36.810, ready:null, query:null, note:"incomplete · 1 OOM"},
+          {name:"Shared gopls", kind:"direct", complete:true, verified:"10 / 10", pss:27.334, ready:55.849, query:674.0},
+          {name:"goplsd", kind:"broker", complete:true, verified:"10 / 10", pss:26.004, ready:93.117, query:1516.2}
+        ]
+      },
+      25: {
+        title: "Twenty-five requested worktrees",
+        copy: "Only goplsd completed under the default six-initializer schedule. The other PSS values cover partial cohorts and cannot prove a same-load memory advantage.",
+        headline: "25 / 25",
+        caption: "only complete default-schedule cohort",
+        modes: [
+          {name:"Independent gopls", kind:"direct", complete:false, verified:"11 / 25", pss:35.355, ready:null, query:null, note:"partial · 3 OOM"},
+          {name:"Shared gopls", kind:"direct", complete:false, verified:"22 / 25", pss:42.393, ready:null, query:null, note:"partial · admission guard"},
+          {name:"goplsd", kind:"broker", complete:true, verified:"25 / 25", pss:24.675, ready:240.808, query:3679.2}
+        ]
+      },
+      50: {
+        title: "Fifty requested worktrees",
+        copy: "Pacing shared-gopls initialization one at a time changed the result: it completed all 50 with lower PSS and far lower query latency than goplsd. The default shared and independent arms remained partial.",
+        headline: "72×",
+        caption: "goplsd/paced shared query p50",
+        modes: [
+          {name:"Independent gopls", kind:"direct", complete:false, verified:"10 / 50", pss:32.260, ready:null, query:null, note:"partial · 2 OOM"},
+          {name:"Shared gopls · default", kind:"direct", complete:false, verified:"18 / 50", pss:42.231, ready:null, query:null, note:"partial · admission guard"},
+          {name:"Shared gopls · paced", kind:"paced", complete:true, verified:"50 / 50", pss:25.880, ready:544.210, query:103.0},
+          {name:"goplsd", kind:"broker", complete:true, verified:"50 / 50", pss:28.256, ready:537.433, query:7410.6}
+        ]
+      }
+    };
+
     const scenarios = {
       one: {
         title: "One active context",
@@ -740,6 +911,42 @@
       return `${value.toFixed(digits)} ${unit}`;
     };
 
+    function renderDirectControls(count) {
+      const cohort = directControls[count];
+      const board = document.querySelector("#mode-board");
+      board.replaceChildren();
+      const maximumLatency = Math.max(...cohort.modes.map(mode => mode.query || 0), 1);
+      for (const mode of cohort.modes) {
+        const card = document.createElement("article");
+        card.className = `mode-card ${mode.complete ? "complete" : "partial"} ${mode.kind}`;
+        const status = mode.complete ? "complete" : mode.note;
+        const ready = mode.ready === null ? "not complete" : `${mode.ready.toFixed(mode.ready >= 100 ? 1 : 2)} s`;
+        const query = mode.query === null ? "not available" : `${mode.query.toFixed(1)} ms`;
+        const bar = mode.query === null ? 0 : mode.query / maximumLatency * 100;
+        card.innerHTML = `
+          <div class="mode-card-head"><h3>${mode.name}</h3><span class="mode-status ${mode.complete ? "" : "failed"}">${status}</span></div>
+          <div class="mode-stats">
+            <div class="mode-stat"><strong>${mode.verified}</strong><span>verified / requested</span></div>
+            <div class="mode-stat"><strong>${mode.pss.toFixed(2)} GiB</strong><span>steady process-tree PSS</span></div>
+            <div class="mode-stat"><strong>${ready}</strong><span>full readiness</span></div>
+            <div class="mode-stat"><strong>${query}</strong><span>semantic query p50</span></div>
+          </div>
+          <div class="mode-latency" aria-hidden="true"><div class="mode-latency-track"><div class="mode-latency-fill" style="width:${bar}%"></div></div></div>`;
+        board.append(card);
+      }
+      document.querySelector("#direct-title").textContent = cohort.title;
+      document.querySelector("#direct-copy").textContent = cohort.copy;
+      document.querySelector("#direct-number").textContent = cohort.headline;
+      document.querySelector("#direct-caption").textContent = cohort.caption;
+    }
+
+    document.querySelector("#worktree-tabs").addEventListener("click", event => {
+      const button = event.target.closest("button[data-worktrees]");
+      if (!button) return;
+      document.querySelectorAll("#worktree-tabs button").forEach(item => item.setAttribute("aria-pressed", String(item === button)));
+      renderDirectControls(button.dataset.worktrees);
+    });
+
     function renderScenario(name) {
       const scenario = scenarios[name];
       const board = document.querySelector("#metric-board");
@@ -807,6 +1014,7 @@
     }, { rootMargin: "-20% 0px -65%", threshold: [0, .2, .5] });
     targets.forEach(target => observer.observe(target));
 
+    renderDirectControls("1");
     renderScenario("one");
   </script>
 </body>
