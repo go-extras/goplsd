@@ -1,8 +1,9 @@
 # Shared semantic index results
 
 **Status** — the synthetic qualification and all five paired Ptah
-repetitions passed their experiment gates. The separate layout study and
-the decision remain open in [#49](https://github.com/go-extras/goplsd/issues/49).
+repetitions passed their experiment gates. The six layout cells are complete.
+Allocator attribution and the decision remain open in
+[#49](https://github.com/go-extras/goplsd/issues/49).
 
 The candidate builds immutable Go package artifacts. A worktree binds to a
 common package map and stores its own replacements and removals. The Go
@@ -192,6 +193,61 @@ attaches. The counters come from `initial[0].work.stageNanos` and
 cold-build stage is table construction at 40–42% of admission wall time.
 For an identical attach, the `go list` subprocess accounts for 83–84% of that
 admission. The two paths have different measured bottlenecks.
+
+## Compact layout comparison
+
+The layout study used the same candidate executable and added an oracle
+probe returning 527 references. All six cells completed without OOM or
+retries, and 738 definition/reference pairs matched the oracle. The
+original probes and their source scope also matched the primary series.
+There was one cell per layout and scenario, with five steady PSS
+samples and 20 warm RPCs to the frequent-reference declaration per cell.
+The steady window held ten identical checkouts before adding the eleventh.
+
+![Physical memory, serialized size, encoding CPU, and warm reference latency for the three layouts.](scale-figures/shared-index-layouts.svg)
+
+| Input | Format | Steady PSS (MiB) | Sampled peak PSS (MiB) | JSONL size (MiB) | Serialization CPU (s) | Warm references p95 (ms) | Cold first answer (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Identical | Plain | 630.20 | 1075.28 | 258.11 | 1.02 | 15.49 | 14.17 |
+| Identical | Dense | 378.29 | 853.00 | 118.17 | 0.37 | 14.31 | 13.99 |
+| Identical | Dense with postings | 349.85 | 852.64 | 113.56 | 0.31 | 6.80 | 14.18 |
+| Function body | Plain | 639.48 | 1143.42 | 258.50 | 0.96 | 16.79 | 13.64 |
+| Function body | Dense | 375.91 | 901.30 | 118.39 | 0.31 | 14.94 | 13.81 |
+| Function body | Dense with postings | 354.62 | 817.78 | 113.77 | 0.31 | 15.12 | 14.05 |
+
+Dense tables with encoded postings saved about 45% of steady PSS and
+20.7–28.5% of sampled peak PSS relative to plain tables. Relative to dense
+tables alone, postings saved another 21–28 MiB of steady PSS. The temporary
+wire file covered every counted live payload. Serialization took 0.31 CPU
+seconds with postings in both cells and 0.96–1.02 seconds with plain tables.
+
+Even with the same ten inputs and the same postings layout, the warm
+full-reference p95 varied from 6.80 to 15.12 ms across the two cells.
+This series establishes a measured memory advantage for the postings
+layout. Its latency effect remains inconclusive at this sample size.
+Cold first answers still cost about 14 seconds. These are saved-file
+prototype measurements.
+
+[Plain raw data](../research/shared-index/evidence/ptah/layout-plain.json.gz) ·
+[dense raw data](../research/shared-index/evidence/ptah/layout-dense.json.gz) ·
+[postings raw data](../research/shared-index/evidence/ptah/layout-postings.json.gz) ·
+[layout oracle](../research/shared-index/evidence/ptah/layout-oracle.json.gz)
+
+Recreate the summary and both charts from the repository root.
+
+```bash
+evidence=research/shared-index/evidence
+out=/tmp/shared-index-report
+mkdir -p "$out"
+python3 scripts/shared_index_report.py "$evidence/ptah/observations.json.gz" \
+  --controls "$evidence/controls-fixed.json.gz" \
+  --oracle "$evidence/ptah-pilot/oracle.json.gz" \
+  --independent "$evidence/ptah/independent.json.gz" \
+  --layout "$evidence/ptah/layout-plain.json.gz" "$evidence/ptah/layout-dense.json.gz" \
+    "$evidence/ptah/layout-postings.json.gz" \
+  --layout-oracle "$evidence/ptah/layout-oracle.json.gz" \
+  --summary "$out/summary.json" --chart "$out/gates.svg" --layout-chart "$out/layouts.svg"
+```
 
 ## Ptah identical-worktree pilot
 

@@ -306,12 +306,17 @@ def independent_results(raw, extra, protocol):
     return rows
 
 
-def layout_results(raw, layouts, oracle_path, protocol):
+def layout_results(raw, layouts, primary_oracle_path, oracle_path, protocol):
     if len(layouts) != 3 or {item["layout"] for item in layouts} != {"plain", "dense", "postings"}:
         raise ValueError("layout comparison requires one file per format")
     oracle_data = evidence.read_json(oracle_path)
     if oracle_data.get("layoutProbeSHA256") != scale.digest(oracle.LAYOUT_PROBE):
         raise ValueError("layout oracle does not include the fixed frequent-reference probe")
+    primary = evidence.read_json(primary_oracle_path)["variants"]
+    projection = {scenario: dict(row, answers=row["answers"][:-1])
+                  for scenario, row in oracle_data["variants"].items()}
+    if projection != primary:
+        raise ValueError("layout oracle changes the primary probe answers or source scope")
     comparison = protocol["comparison"]
     probe_count = len(protocol["corpora"]["ptah"]["queries"]) + 1
     stable_keys = ("fixture", "tools", "manifestSHA256", "platform", "cgroup", "candidateSHA256", "measurementMethod")
@@ -528,6 +533,8 @@ def main():
         parser.error("the decision requires --oracle")
     if bool(args.layout) != bool(args.layout_oracle):
         parser.error("--layout and --layout-oracle must be used together")
+    if args.layout and not args.oracle:
+        parser.error("--layout requires the primary --oracle")
     if args.layout_chart and not args.layout:
         parser.error("--layout-chart requires --layout")
     raw = evidence.read_json(args.raw)
@@ -548,7 +555,8 @@ def main():
         if args.oracle:
             result["independentOracleVerifiedPairs"] = evidence.verify(independent_raw, args.oracle, protocol["comparison"], probe_count)
     if args.layout:
-        result["layouts"] = layout_results(raw, [evidence.read_json(path) for path in args.layout], args.layout_oracle, protocol)
+        layouts = [evidence.read_json(path) for path in args.layout]
+        result["layouts"] = layout_results(raw, layouts, args.oracle, args.layout_oracle, protocol)
     if args.allocator:
         baseline, pruned = (evidence.read_json(path) for path in args.allocator)
         result["allocator"] = allocator_results(raw, baseline, pruned, probe_count)

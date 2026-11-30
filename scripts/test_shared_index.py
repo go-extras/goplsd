@@ -142,6 +142,19 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "PSS delta differs"):
                 report.independent_results(raw, independent, protocol)
 
+    def test_layout_oracle_cannot_change_the_original_probe_scope(self):
+        original_case = {"answers": [{"definition": ["old"], "references": []}], "selected": ["main.go"]}
+        original = {"variants": {"identical": original_case}}
+        modified_case = dict(original_case, selected=["other.go"], answers=[
+            *original_case["answers"], {"definition": ["new"], "references": []},
+        ])
+        extended = {"variants": {"identical": modified_case},
+                    "layoutProbeSHA256": scale.digest(report.oracle.LAYOUT_PROBE)}
+        layouts = [{"layout": name} for name in ("plain", "dense", "postings")]
+        with patch.object(evidence, "read_json", side_effect=[extended, original]):
+            with self.assertRaisesRegex(ValueError, "changes the primary probe answers or source scope"):
+                report.layout_results({}, layouts, Path("primary.json"), Path("layout.json"), {})
+
     def test_layout_chart_preserves_missing_values_and_reports_absolute_units(self):
         row = {"measurements": {"steadyPSS": 600 * 2**20}, "wire": {"fileBytes": 100 * 2**20},
                "phases": {"serialize": {"cpuSeconds": None}}, "warmFrequentReferencesP95Ms": .123}

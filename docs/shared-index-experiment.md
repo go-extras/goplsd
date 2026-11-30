@@ -278,8 +278,10 @@ layouts discard the plain construction tables before publishing an
 artifact.
 
 Pass `--layout-oracle` and the three observation files to `--layout` on the
-report command to check the matched semantic answers, payload counts and
-input identities. The summary preserves disk bytes, sampled physical memory,
+report command to check the matched semantic answers, payload counts, and
+input identities. The layout oracle must preserve the primary answers and
+source scope while adding the frequent-reference probe. The summary
+preserves disk bytes, sampled physical memory,
 encode CPU, warm definition latency, and cold and warm full-reference RPCs
 for the fixed frequent-reference declaration. Add `--layout-chart "$run/layouts.svg"`
 to plot absolute PSS, serialized size, encoding CPU, and warm reference
