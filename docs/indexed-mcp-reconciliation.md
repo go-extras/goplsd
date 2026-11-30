@@ -62,6 +62,29 @@ Run `go test ./internal/watch -run '^$' -bench '^BenchmarkScanManySmallFiles$'
 with `internal/safefs/read.go` and `internal/watch/scan.go` from `fcaf55f` in a
 Go build overlay for the baseline.
 
+A scan can pass its existing pathname observation to the safe file reader.
+The reader still checks the opened descriptor against the original observation
+and the pathname before hashing. The scanner checks the pathname once more
+after hashing. The revision encoder uses the same scratch buffer and preserves
+the previous byte representation of the sorted entries. Regression tests cover
+an entry substituted between lookup and open, and a content change that keeps
+the same size and modification time.
+
+Six blocks on macOS arm64 with Go 1.27.4 ran all six orders of the three
+variants. Each sample measured 16 scans of the same synthetic fixture shape.
+
+| Scan variant | Median time (range) | Median MiB allocated | Median allocations |
+| --- | ---: | ---: | ---: |
+| Starting implementation, `7ef907e` | 14.38 ms (13.70–16.33) | 1.50 | 18,121 |
+| Reuse the pathname observation | 13.30 ms (12.61–15.25) | 1.39 | 16,584 |
+| Also encode revisions directly, `ffe85d1` | 13.09 ms (12.24–14.71) | 1.34 | 13,505 |
+
+The combined changes reduced median scan time by 9.0% and allocation count
+by 25.5% for this fixture. The timing ranges overlap. Use the benchmark above
+with `-benchtime=16x -count=1` per sample. For the middle variant, build
+`ffe85d1` with the revision-formatting loop and imports from `7ef907e`.
+[Raw scan trials](../research/performance-evidence/indexed-mcp-scan-metadata.json)
+
 ## Git worktree routing
 
 The resolver used to prove Git membership for every registered worktree each
@@ -381,4 +404,37 @@ The [raw observations](../research/performance-evidence/indexed-observations)
 are `observation-parallel-proof-serial-1-5.json` and
 `observation-parallel-proof-parallel-1-5.json`. Use the same five-client
 benchmark command above and pass those files as separate variants to
-`compare_indexed_observations.py`. The ten-worktree trials are running.
+`compare_indexed_observations.py`.
+
+The order was reversed in the ten-worktree runs. Each build completed one
+trial per workload, with one client per worktree and 40 oracle-verified warm
+pairs. The mixed workload added one native editor and verified four unsaved
+overlay queries per build. There were no timeouts or OOM kills.
+
+| Ten worktrees | Median warm pair | Warm burst elapsed | Warm CPU | Steady PSS | Peak PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Saved files, serial checks | 3.18 s | 15.86 s | 51.26 s | 436 MiB | 870 MiB |
+| Saved files, parallel checks | 2.79 s | 15.14 s | 48.16 s | 430 MiB | 808 MiB |
+| Editor and agents, serial checks | 3.60 s | 17.49 s | 74.29 s | 3,131 MiB | 6,931 MiB |
+| Editor and agents, parallel checks | 3.32 s | 15.92 s | 66.16 s | 4,151 MiB | 5,938 MiB |
+
+![Memory, pair latency, and CPU on ten active worktrees with and without a native editor](scale-figures/indexed-mcp-parallel-proof-10.svg)
+
+Median latency fell 12% for saved files and 8% with an editor. With an
+editor, the parallel build used 11% less warm CPU and had a 14% lower peak
+PSS, while steady PSS increased by about 1,020 MiB. The five steady samples
+within each trial agreed. Their process-tree totals leave the source of the
+increase unresolved. A repeat with memory attributed to the broker, backend,
+and launchers is needed to explain it.
+
+For context, the earlier [independent gopls control](indexed-mcp-pilot.md)
+on the same frozen ten-worktree workloads recorded 94 ms for saved files and
+197 ms with a native editor, with steady PSS of 23,778 and 25,837 MiB,
+respectively. It used an earlier harness revision. The indexed service still
+has a large warm latency gap in both workloads.
+
+Use `--contexts 10 --clients-per-worktree 1 --scenarios saved mixed-editor`
+with the same four rounds and extended limits to reproduce this comparison.
+The two [raw files](../research/performance-evidence/indexed-observations)
+end in `serial-10-1.json` and `parallel-10-1.json`. Pass each to
+`compare_indexed_observations.py` as a separate variant to rebuild the figure.
