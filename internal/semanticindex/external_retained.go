@@ -94,6 +94,7 @@ func restoreExternalInputs(data []byte, witness *externalWitness) (watch.Snapsho
 		return watch.Snapshot{}, errors.Join(fmt.Errorf("retained input count %d does not match %d", count, witness.inputFiles),
 			compressed.Close(), ErrInputsChanged)
 	}
+	// #nosec G115 -- count exactly equals the non-negative int field inputFiles above.
 	entries := make(map[string]watch.Fingerprint, int(count))
 	for range count {
 		length, err := binary.ReadUvarint(reader)

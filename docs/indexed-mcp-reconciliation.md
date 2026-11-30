@@ -1563,6 +1563,137 @@ save path. Reducing that cost without weakening equal-stat mutation detection
 requires a separately qualified observation contract; filesystem notification
 support alone is not such a proof.
 
+## Speculating after a verified local edit
+
+The request normally starts checkout and external observations together. When
+the checkout observation proves a local edit first, waiting for the unfinished
+external observation delays a result that cannot use the predecessor anyway.
+The manager can now cancel only that request's participation and invoke an
+explicit speculative reconciliation authority. The candidate uses the retained
+qualified graph and predecessor external fingerprints privately. A fresh full
+external observation and checkout validation still run after analysis and
+before publication. Ordinary reconciliation cannot opt into this authority.
+
+The regressions distinguish a canceled observation from a completed negative
+observation, verify that an unchanged request still waits for both scopes, and
+reject a simultaneous local body edit plus an equal-stat incompatible
+dependency edit. Failed candidates do not increment the published speculative
+reuse counter. External fingerprints are retained only with a successfully
+retained graph and are shared by equivalent witnesses.
+
+Two alternating Linux amd64 blocks compared retained-graph revision `b0c8455`
+with speculative revision `3c12182`. The backend, Go 1.27.4 SDK, fixture,
+oracle, caches, and eight warm pairs were fixed. Two independent gopls trials
+formed the native control. Every operation matched the oracle, every indexed
+save preserved its epoch, and there were no failed operations or OOM kills.
+
+| Mode | Warm pair | Save to correct | Save CPU | Metadata loads/reuses/speculative reuses | Steady tree PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 46.6 ms pooled | 71.8 ms pooled | 0.59 s pooled | — | 3,004 MiB pooled |
+| Retained graph, `b0c8455` | 0.428, 0.423 s | 0.914, 0.917 s | 1.44, 1.50 s | 0 / 1 / 0 | 353, 372 MiB |
+| Speculative, `3c12182` | 0.452, 0.426 s | 0.742, 0.744 s | 1.28, 1.28 s | 0 / 1 / 1 | 370, 367 MiB |
+
+![Warm pairs, post-save answers, and warm CPU with speculative local reconciliation](scale-figures/indexed-speculative-local-reconcile.svg)
+
+Median save-to-correct latency fell from 0.915 to 0.743 seconds, or 18.8%,
+and median save-cycle CPU fell from 1.470 to 1.280 seconds, or 12.9%.
+Warm latency did not improve; one speculative block included a 533 ms warm
+pair. The optimized save remained about 10 times slower than independent
+gopls. The two-build median steady PSS increased 1.6%, within the wider
+between-block variation. The fixture retained one shared external inventory
+with 15,072 fingerprints and one 256 KiB graph buffer.
+
+The matching five-worktree ABBA series did not edit files, so it isolates the
+cost of carrying the retained external inventory while serving 20 warm pairs.
+
+| Five active worktrees, median of two blocks | Retained graph | Speculative inventory | Independent gopls |
+| --- | ---: | ---: | ---: |
+| Warm definition/reference pair | 0.834 s | 0.831 s | 0.061 s |
+| CPU for 20 warm pairs | 9.09 s | 9.08 s | 1.92 s |
+| Steady process-tree PSS | 399.3 MiB | 410.5 MiB | 11,306.1 MiB |
+
+![Five-worktree cost of retaining the speculative inventory](scale-figures/indexed-speculative-local-reconcile-scale.svg)
+
+Warm time and CPU were unchanged. The resident fingerprint map added 11.2 MiB,
+or 2.8%, to median steady PSS. The independent processes again used far more
+memory but answered the same pairs about 13.6 times faster. This overhead
+motivated the compact representation measured below.
+
+Reproduce with the `3c12182` harness using `--contexts 1 --scenarios saved
+--rounds 8 --extended --save-body`. Run retained, speculative, two independent
+gopls trials, speculative, and retained. The `speculative-*.json`
+[raw runs](../research/performance-evidence/indexed-observations) preserve
+answer hashes, exact reuse counters, executable identities, CPU, and PSS. Pass
+the five variants to `compare_indexed_observations.py` to rebuild the chart.
+Use `--contexts 5 --rounds 4 --extended` for the retained-inventory cohort;
+`indexed-speculative-local-reconcile-scale.json` records its reduced rows.
+
+### Compressing the retained external inventory
+
+The first speculative implementation retained a Go map containing every
+external package-key fingerprint. That made the fast path possible but kept
+path strings and map buckets resident even though they are read only while
+building a private successor. Revision `010dd90` replaces the map with a
+sorted gzip stream containing only path, digest, size, mode, and selected
+header length. The stream is independently capped at 4 MiB and decoded into a
+transient map only on the speculative path. A corrupt or oversized stream
+fails closed to ordinary discovery. Final external and checkout observations
+remain unchanged.
+
+Two exact-head ABBA series compared resident-map revision `3c12182` and compact
+revision `010dd90` on the same frozen fixture, backend, Go 1.27.4 SDK, caches,
+and oracle. Both builds were clean. A fresh independent-gopls trial used the
+same harness. Every semantic answer matched the oracle; there were no failed
+attempts or OOM kills. The compact build retained 15,072 fingerprints in
+704,512 bytes, or 688 KiB, shared across five equivalent contexts.
+
+| One active worktree, median of two blocks | Resident map | Compact | Independent gopls |
+| --- | ---: | ---: | ---: |
+| Warm definition/reference pair | 0.429 s | 0.427 s | 0.048 s |
+| Save to first correct answer | 0.749 s | 0.750 s | 0.106 s |
+| Save-cycle CPU | 1.280 s | 1.285 s | 0.730 s |
+| Steady process-tree PSS | 372.3 MiB | 365.0 MiB | 2,666.1 MiB |
+
+![Warm requests and a saved edit with compact external fingerprints](scale-figures/indexed-compact-external-inventory.svg)
+
+The 7.3 MiB median PSS reduction is 2.0%. Median save latency changed by
++1.2 ms, or +0.16%, and save CPU by +0.005 seconds. Those latency differences
+are below run-to-run variation, so the result supports no material critical-path
+regression rather than a speed improvement. The optimized save is still 7.1
+times slower than the fresh independent-gopls control.
+
+| Five active worktrees, median of two blocks | Resident map | Compact | Independent gopls |
+| --- | ---: | ---: | ---: |
+| Warm definition/reference pair | 0.841 s | 0.825 s | 0.064 s |
+| CPU for 20 warm pairs | 9.13 s | 9.01 s | 2.03 s |
+| Steady process-tree PSS | 405.4 MiB | 399.1 MiB | 12,154.0 MiB |
+
+![Five-worktree resources with compact external fingerprints](scale-figures/indexed-compact-external-inventory-scale.svg)
+
+Five-worktree median PSS fell 6.3 MiB, or 1.6%. Warm latency and CPU moved by
+-1.9% and -1.4%, respectively, but this isolated representation change does
+not explain those noisy improvements. The important result is removal of the
+resident duplicate without a measured latency penalty. It is not the sought
+fundamental win: the compact build still answers warm latest-input queries 12.9
+times slower than independent gopls, while independent gopls consumes 30.5
+times the steady PSS in this five-worktree trial.
+
+Reproduce the saved-edit series with `--contexts 1 --scenarios saved --rounds
+8 --extended --save-body`; use `--contexts 5 --rounds 4 --extended` for the
+scale series. The `compact-clean-*.json`
+[raw runs](../research/performance-evidence/indexed-observations) and
+`indexed-compact-external-inventory*.json` summaries record executable
+identities, answer hashes, counters, CPU, and PSS. The comparison script renders
+the SVG charts with Matplotlib when available and a dependency-free SVG fallback
+otherwise.
+
+The remaining verified latest-input path still performs one complete external
+and checkout observation after the private candidate. Explicit reads of an
+immutable published snapshot avoid both observations and remain sub-millisecond
+in the existing trials. Closing the latest-input gap further therefore requires
+a trustworthy change journal or a managed base-plus-delta workspace authority,
+not another semantic-cache lookup.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations
