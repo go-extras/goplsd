@@ -65,11 +65,7 @@ func scan(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, 
 	if err != nil {
 		return Snapshot{}, err
 	}
-	var reusePath contentReuseDomains
-	if len(previous.Entries) > 0 {
-		reusePath = newContentReuseDomains()
-	}
-	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reusePath: reusePath, reuseFS: make(map[uint64]bool), filters: filters,
+	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters,
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
 	roots := make(map[string]scanRoot, len(options.bindings))
 	defer func() {
