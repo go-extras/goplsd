@@ -57,6 +57,7 @@ func BenchmarkScanManySmallFilesReuse(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	requireQualifiedReuse(b, previous)
 	b.SetBytes(options.MaxBytes)
 	b.ReportAllocs()
 	for b.Loop() {
@@ -93,6 +94,9 @@ func BenchmarkScanExistingTreeReuse(b *testing.B) {
 		if entry.Mode.IsRegular() && entry.ReuseIdentity == ([reuseIdentitySize]byte{}) {
 			zeroIdentities++
 		}
+	}
+	if zeroIdentities != 0 {
+		b.Skipf("fixture has %d regular files without qualified change identities", zeroIdentities)
 	}
 	var frontierCount, prefixCount int
 	var largest int32
@@ -150,6 +154,7 @@ func BenchmarkScanExistingTreeChanged(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	requireQualifiedReuse(b, previous)
 	var target string
 	for path, entry := range previous.Entries {
 		if entry.Mode.IsRegular() && entry.Size != 0 && (target == "" || path < target) {
@@ -196,6 +201,15 @@ func BenchmarkScanExistingTreeChanged(b *testing.B) {
 		previous, err = ScanReuse(b.Context(), options, previous)
 		if err != nil || previous.HashedBytes != int64(len(contents)) {
 			b.Fatalf("scan hashed %d bytes and returned %v", previous.HashedBytes, err)
+		}
+	}
+}
+
+func requireQualifiedReuse(b *testing.B, snapshot Snapshot) {
+	b.Helper()
+	for path, entry := range snapshot.Entries {
+		if entry.Mode.IsRegular() && entry.ReuseIdentity == ([reuseIdentitySize]byte{}) {
+			b.Skipf("fixture file %q has no qualified change identity", path)
 		}
 	}
 }

@@ -488,6 +488,10 @@
     .evidence-links a:hover { border-bottom-color: var(--measured); }
     .footnote { color: var(--ink-soft); font-size: .78rem; margin-top: 30px; }
 
+    @media (max-width: 1200px) {
+      .direct-grid { grid-template-columns: 1fr; }
+      .direct-verdict { border-left: 0; border-top: 1px solid var(--line-strong); padding: 24px 0 0; }
+    }
     @media (max-width: 1050px) {
       .shell { grid-template-columns: 1fr; }
       .rail { position: relative; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }

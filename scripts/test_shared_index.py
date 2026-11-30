@@ -31,6 +31,16 @@ class EvidenceTests(unittest.TestCase):
             with patch.object(Path, "read_text", return_value=self.proc_stat(90)):
                 self.assertEqual(tree.sample()["cpuSeconds"], 132 / tree.ticks)
 
+    def test_steady_uses_default_when_entrypoint_has_no_override(self):
+        args = SimpleNamespace(smoke=False, corpus="ptah")
+        tree = Mock()
+        tree.sample.side_effect = [{"pssBytes": value} for value in (5, 1, 4, 2, 3)]
+        with patch.object(measure.time, "sleep") as sleep:
+            samples, median = measure.steady(args, tree)
+        self.assertEqual([sample["pssBytes"] for sample in samples], [5, 1, 4, 2, 3])
+        self.assertEqual(median, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [3, 1, 1, 1, 1])
+
     def test_first_pair_stops_latency_clock_and_second_pair_is_verified(self):
         nanos = [0]
         probes = [SimpleNamespace(root=Path("/fixture")), SimpleNamespace(root=Path("/fixture"))]
