@@ -166,8 +166,10 @@ func contentReuseIdentity(_ string, info fs.FileInfo) ([reuseIdentitySize]byte, 
 	binary.LittleEndian.PutUint64(data[8:16], stat.Ino)
 	// Preserve the signed timespec bit patterns. Linux permits timestamps before
 	// the Unix epoch, and Go defines signed-to-unsigned conversion modulo 2^64.
-	binary.LittleEndian.PutUint64(data[16:24], uint64(stat.Ctim.Sec))  //nolint:gosec // Intentional bit-preserving conversion.
-	binary.LittleEndian.PutUint64(data[24:32], uint64(stat.Ctim.Nsec)) //nolint:gosec // Intentional bit-preserving conversion.
+	// #nosec G115 -- Intentional bit-preserving conversion modulo 2^64.
+	binary.LittleEndian.PutUint64(data[16:24], uint64(stat.Ctim.Sec))
+	// #nosec G115 -- Intentional bit-preserving conversion modulo 2^64.
+	binary.LittleEndian.PutUint64(data[24:32], uint64(stat.Ctim.Nsec))
 	digest := sha256.Sum256(data[:])
 	return [reuseIdentitySize]byte(digest[:reuseIdentitySize]), true
 }
