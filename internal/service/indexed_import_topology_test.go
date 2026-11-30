@@ -118,3 +118,91 @@ func checkAlternateModule(t *testing.T, save, empty, replace bool) {
 	}
 	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, lookup(current)), qt.DeepEquals, answer)
 }
+
+func TestIndexedMCPRejectsIncompleteModuleCache(t *testing.T) {
+	c := qt.New(t)
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(stop)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	moduleCache := t.TempDir()
+	const source = "package fixture\nimport \"example.test/dependency\"\nfunc Read() int { return dependency.Value }\nfunc Use() int { return Read() }\n"
+	name := filepath.Join(root, "fixture.go")
+	c.Assert(os.WriteFile(name, []byte(source), 0o600), qt.IsNil)
+	mod := "module example.test/topology\n\ngo 1.26.11\n\nrequire example.test/dependency " + testmodule.Version + "\n"
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte(mod), 0o600), qt.IsNil)
+	dependency := installIndexedDependency(t, ctx, root, moduleCache)
+	archive := filepath.Join(moduleCache, "cache", "download", "example.test", "dependency", "@v", testmodule.Version)
+	c.Assert(os.Remove(archive+".zip"), qt.IsNil)
+	// #nosec G304 -- archive is derived from the owned temporary module cache.
+	hash, err := os.ReadFile(archive + ".ziphash")
+	c.Assert(err, qt.IsNil)
+	c.Assert(len(hash) > 3, qt.IsTrue)
+	wrongHash := append([]byte(nil), hash...)
+	wrongHash[3] = 'A'
+	if wrongHash[3] == hash[3] {
+		wrongHash[3] = 'B'
+	}
+
+	goPath := testGo(t)
+	env := append(os.Environ(), "GOTOOLCHAIN=local", "GOWORK=off", "GOENV=off", "GOFLAGS=", "GOSUMDB=off", "GOPROXY=off",
+		"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GONOPROXY=none", "GOMODCACHE="+moduleCache, "GODEBUG=goindex=0")
+	runOracle := func(t *testing.T) ([]byte, error) {
+		t.Helper()
+		// #nosec G204 -- The SDK reads only the owned offline cache fixture.
+		command := exec.CommandContext(ctx, goPath, "list", "-mod=readonly", "-deps", "./...")
+		command.Dir, command.Env = root, env
+		return command.CombinedOutput()
+	}
+	output, err := runOracle(t)
+	c.Assert(err, qt.IsNil, qt.Commentf("initial Go load: %s", output))
+
+	s, _, runtimeDir := serveIndexedFixture(t, ctx)
+	registered := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
+		Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": {
+			GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off", Env: map[string]string{"GOMODCACHE": moduleCache},
+		}},
+	}})
+	c.Assert(registered.Error, qt.IsNil)
+	client, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+	args := map[string]any{"uri": watch.PathURI(name), "byteOffset": strings.LastIndex(source, "Read")}
+	before := callIndexedTool(t, ctx, client, indexDefinition, args)
+	c.Assert(before.Locations, qt.HasLen, 1)
+
+	for _, tc := range []struct {
+		name, suffix, message string
+		content               []byte
+	}{
+		{"incomplete extraction", ".partial", "module lookup disabled", []byte{}},
+		{"missing hash", ".ziphash", "module lookup disabled", nil},
+		{"wrong hash", ".ziphash", "checksum mismatch", wrongHash},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := archive + tc.suffix
+			if tc.content == nil {
+				c.Assert(os.Remove(path), qt.IsNil)
+			} else {
+				c.Assert(os.WriteFile(path, tc.content, 0o600), qt.IsNil)
+			}
+			defer func() {
+				if tc.suffix == ".partial" {
+					c.Check(os.Remove(path), qt.IsNil)
+				} else {
+					// #nosec G703 -- path is an owned fixture path selected above.
+					c.Check(os.WriteFile(path, hash, 0o600), qt.IsNil)
+				}
+			}()
+			output, err := runOracle(t)
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(string(output), qt.Contains, tc.message)
+			_, err = os.Stat(dependency)
+			c.Assert(err, qt.IsNil)
+			wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: args})
+			c.Assert(err, qt.IsNil)
+			c.Assert(wire.IsError, qt.IsTrue, qt.Commentf("strict indexed read used a module that Go rejected"))
+			c.Assert(wire.StructuredContent, qt.IsNil)
+		})
+		c.Assert(callIndexedTool(t, ctx, client, indexDefinition, args), qt.DeepEquals, before)
+	}
+}

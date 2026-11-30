@@ -14,33 +14,61 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-type alternateInputs struct {
-	directories  []string
-	declarations []string
+type moduleInputScope struct {
+	directories []string
+	files       []string
 }
 
 type moduleLocation struct {
-	root  string
-	local bool
+	root       string
+	cacheEntry string
 }
 
 // The offline readonly loader requires a full module checksum before fetching
 // a downloadable provider. Keep all such versions for a competing prefix,
 // including cached versions outside the current build list. A replacement can
-// supply the prefix from a different module path or a local directory.
-func alternateModuleInputs(b *keyBuilder, order []packageInput, environment []string, maxFiles int) (alternateInputs, error) {
+// supply the prefix from a different module path or a local directory. Record
+// the download state for the selected modules and for competing providers.
+func externalModuleScope(b *keyBuilder, order []packageInput, environment []string, maxFiles int) (moduleInputScope, error) {
 	if b.workspace == nil {
-		return alternateInputs{}, nil
+		return moduleInputScope{}, nil
 	}
-	locations, err := moduleLocations(b, environment)
+	var cache string
+	for _, entry := range environment {
+		if value, ok := strings.CutPrefix(entry, "GOMODCACHE="); ok {
+			cache = value
+		}
+	}
+	locations, err := moduleLocations(b, cache)
 	if err != nil {
-		return alternateInputs{}, err
+		return moduleInputScope{}, err
 	}
 	directories := make(map[string]struct{})
-	declarations := make(map[string]struct{})
+	files := make(map[string]struct{})
+	selected := make(map[modpath.Version]struct{})
+	addCacheFiles := func(entry string) {
+		files[entry+".partial"] = struct{}{}
+		files[entry+".ziphash"] = struct{}{}
+	}
 	for _, pkg := range order {
 		if pkg.Module == nil || modpath.CheckImportPath(pkg.ImportPath) != nil {
 			continue
+		}
+		actual := pkg.Module
+		for actual.Replace != nil {
+			actual = actual.Replace
+		}
+		if actual.Version != "" {
+			version := modpath.Version{Path: actual.Path, Version: actual.Version}
+			if _, seen := selected[version]; !seen {
+				selected[version] = struct{}{}
+				if source, ok := downloadedModule(cache, actual.Path, actual.Version); ok {
+					addCacheFiles(source.cacheEntry)
+				}
+				if len(directories)+len(files) > maxFiles {
+					return moduleInputScope{}, ErrInputBudget
+				}
+			}
 		}
 		for prefix := pkg.ImportPath; prefix != "."; prefix = path.Dir(prefix) {
 			// Consider distinct module paths. Only one version of the selected
@@ -56,39 +84,48 @@ func alternateModuleInputs(b *keyBuilder, order []packageInput, environment []st
 				directories[dir] = struct{}{}
 				// A nested go.mod currently disqualifies a local provider. Its
 				// removal can make existing package files visible to Go.
-				if source.local {
+				if source.cacheEntry == "" {
 					for parent := dir; parent != source.root && watch.Within(source.root, parent); parent = filepath.Dir(parent) {
-						declarations[filepath.Join(parent, "go.mod")] = struct{}{}
+						files[filepath.Join(parent, "go.mod")] = struct{}{}
 					}
-				}
-				if len(directories)+len(declarations) > maxFiles {
-					return alternateInputs{}, ErrInputBudget
+				} else {
+					addCacheFiles(source.cacheEntry)
 				}
 			}
 		}
+		if len(directories)+len(files) > maxFiles {
+			return moduleInputScope{}, ErrInputBudget
+		}
 	}
-	return alternateInputs{slices.Sorted(maps.Keys(directories)), slices.Sorted(maps.Keys(declarations))}, nil
+	return moduleInputScope{slices.Sorted(maps.Keys(directories)), slices.Sorted(maps.Keys(files))}, nil
 }
 
-func moduleLocations(b *keyBuilder, environment []string) (map[string][]moduleLocation, error) {
-	var cache string
-	for _, entry := range environment {
-		if value, ok := strings.CutPrefix(entry, "GOMODCACHE="); ok {
-			cache = value
-		}
+// Go checks the extraction marker and the archive checksum even when the
+// package files are already extracted and the archive itself is absent.
+func downloadedModule(cache, name, version string) (moduleLocation, bool) {
+	if !filepath.IsAbs(cache) || modpath.Check(name, version) != nil {
+		return moduleLocation{}, false
 	}
+	name, err := modpath.EscapePath(name)
+	if err != nil {
+		return moduleLocation{}, false
+	}
+	version, err = modpath.EscapeVersion(version)
+	if err != nil {
+		return moduleLocation{}, false
+	}
+	name = filepath.FromSlash(name)
+	return moduleLocation{
+		root:       filepath.Join(cache, name+"@"+version),
+		cacheEntry: filepath.Join(cache, "cache", "download", name, "@v", version),
+	}, true
+}
+
+func moduleLocations(b *keyBuilder, cache string) (map[string][]moduleLocation, error) {
 	locations := make(map[string][]moduleLocation)
 	addDownloaded := func(prefix, name, version string) {
-		if !filepath.IsAbs(cache) || modpath.Check(name, version) != nil {
-			return
-		}
-		name, err := modpath.EscapePath(name)
-		if err != nil {
-			return
-		}
-		version, err = modpath.EscapeVersion(version)
-		if err == nil {
-			locations[prefix] = append(locations[prefix], moduleLocation{root: filepath.Join(cache, filepath.FromSlash(name)+"@"+version)})
+		if source, ok := downloadedModule(cache, name, version); ok {
+			locations[prefix] = append(locations[prefix], source)
 		}
 	}
 	sum := filepath.Join(b.root, "go.sum")
@@ -125,7 +162,7 @@ func moduleLocations(b *keyBuilder, environment []string) (map[string][]moduleLo
 		if !filepath.IsAbs(root) {
 			root = filepath.Join(b.root, root)
 		}
-		locations[replacement.Old.Path] = append(locations[replacement.Old.Path], moduleLocation{filepath.Clean(root), true})
+		locations[replacement.Old.Path] = append(locations[replacement.Old.Path], moduleLocation{root: filepath.Clean(root)})
 	}
 	return locations, nil
 }
