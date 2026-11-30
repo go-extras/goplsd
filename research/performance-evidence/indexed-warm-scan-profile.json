@@ -1,0 +1,1302 @@
+{
+  "brokerSourceRevision": "36d2ce8e7504a77e6344054e5d24089d7e50f0c2",
+  "platform": {
+    "arch": "x86_64",
+    "os": "Linux"
+  },
+  "backend": {
+    "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+    "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "goVersion": "go1.27.4"
+  },
+  "cache": {
+    "goBuild": "copied prepared fixture cache",
+    "goModule": "copied offline cache",
+    "goplsDisk": "empty per cell",
+    "os": "uncontrolled"
+  },
+  "fixture": {
+    "corpus": "ptah",
+    "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "cgroup": {
+    "cpu.max": "1200000 100000",
+    "memory.max": "47244640256",
+    "memory.swap.max": "0"
+  },
+  "warmPairCount": 24,
+  "warmWallMs": 22071.158083,
+  "warmProcessTreeCPUSeconds": 36.18000000000001,
+  "scopes": {
+    "checkout": {
+      "warmScans": [
+        {
+          "startOffsetNs": 20761252,
+          "durationNs": 274684424,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 482102517,
+          "durationNs": 280999092,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 955467846,
+          "durationNs": 271281567,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 1404665089,
+          "durationNs": 271767242,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 1862877221,
+          "durationNs": 270368645,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 2324127733,
+          "durationNs": 266087992,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 2783249951,
+          "durationNs": 265529449,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 3243016334,
+          "durationNs": 271863713,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 3695107913,
+          "durationNs": 269262598,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 4147035171,
+          "durationNs": 272043752,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 4614844470,
+          "durationNs": 272359398,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 5081835766,
+          "durationNs": 273378269,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 5537095538,
+          "durationNs": 271726814,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 5999468734,
+          "durationNs": 267846346,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 6459657350,
+          "durationNs": 273282648,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 6914427418,
+          "durationNs": 267968095,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 7371926852,
+          "durationNs": 270145982,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 7833766160,
+          "durationNs": 275803962,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 8288972910,
+          "durationNs": 282163204,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 8748524633,
+          "durationNs": 267070742,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 9202883513,
+          "durationNs": 265193402,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 9662104252,
+          "durationNs": 268634771,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 10124298828,
+          "durationNs": 273503171,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 10578473519,
+          "durationNs": 1570442,
+          "hashedBytes": 0,
+          "entries": 0
+        },
+        {
+          "startOffsetNs": 10581357448,
+          "durationNs": 272310432,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 11038328212,
+          "durationNs": 270447128,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 11499385402,
+          "durationNs": 272016047,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 11962845173,
+          "durationNs": 268035049,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 12425640980,
+          "durationNs": 271530641,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 12888891616,
+          "durationNs": 274833609,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 13345054465,
+          "durationNs": 273406387,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 13802658321,
+          "durationNs": 271778317,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 14253473885,
+          "durationNs": 276465656,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 14718170355,
+          "durationNs": 270818467,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 15183910784,
+          "durationNs": 275774082,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 15641672646,
+          "durationNs": 275178960,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 16099962274,
+          "durationNs": 272073302,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 16555684198,
+          "durationNs": 275536694,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 17019444081,
+          "durationNs": 273076975,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 17477896825,
+          "durationNs": 274395401,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 17942672973,
+          "durationNs": 271699777,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 18396984817,
+          "durationNs": 272423372,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 18861117461,
+          "durationNs": 272105351,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 19320678844,
+          "durationNs": 275464496,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 19780320578,
+          "durationNs": 270107644,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 20241815046,
+          "durationNs": 268473903,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 20704551104,
+          "durationNs": 270485517,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 21164580869,
+          "durationNs": 274730832,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        },
+        {
+          "startOffsetNs": 21623673246,
+          "durationNs": 272375169,
+          "hashedBytes": 72572151,
+          "entries": 10611
+        }
+      ],
+      "wholeProcessProfile": {
+        "sampledProcessCPUSeconds": 62.6,
+        "functions": {
+          "github.com/go-extras/goplsd/internal/watch.scan": {
+            "flatSeconds": 0.03,
+            "cumulativeSeconds": 16.6
+          },
+          "internal/runtime/syscall/linux.Syscall6": {
+            "flatSeconds": 11.75,
+            "cumulativeSeconds": 11.75
+          },
+          "os.(*File).lstatat": {
+            "flatSeconds": 0.0,
+            "cumulativeSeconds": 2.33
+          },
+          "crypto/internal/fips140/sha256.blockSHANI": {
+            "flatSeconds": 1.78,
+            "cumulativeSeconds": 1.78
+          }
+        }
+      }
+    },
+    "external": {
+      "warmScans": [
+        {
+          "startOffsetNs": 20779536,
+          "durationNs": 442007284,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 482112025,
+          "durationNs": 454965711,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 955495749,
+          "durationNs": 430900919,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 1404677742,
+          "durationNs": 438997598,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 1862892490,
+          "durationNs": 442046908,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 2324138143,
+          "durationNs": 439314565,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 2783308802,
+          "durationNs": 439020630,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 3243032404,
+          "durationNs": 431422070,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 3695127640,
+          "durationNs": 433799083,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 4147046904,
+          "durationNs": 445433883,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 4614881951,
+          "durationNs": 446930335,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 5081841307,
+          "durationNs": 434097203,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 5537107330,
+          "durationNs": 441317079,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 5999487229,
+          "durationNs": 439956252,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 6459679953,
+          "durationNs": 435840771,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 6914436886,
+          "durationNs": 437218448,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 7371935067,
+          "durationNs": 441334340,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 7833790065,
+          "durationNs": 436261934,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 8288995643,
+          "durationNs": 440058122,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 8748536115,
+          "durationNs": 435617307,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 9202912678,
+          "durationNs": 440676217,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 9662119761,
+          "durationNs": 443576476,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 10124333403,
+          "durationNs": 436870910,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 10581363078,
+          "durationNs": 437159445,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 11038344893,
+          "durationNs": 441085818,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 11499403586,
+          "durationNs": 445732922,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 11962863177,
+          "durationNs": 441978090,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 12425657191,
+          "durationNs": 442798066,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 12888910622,
+          "durationNs": 436443261,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 13345072328,
+          "durationNs": 436965417,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 13802680873,
+          "durationNs": 432568224,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 14253500214,
+          "durationNs": 444240875,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 14718193549,
+          "durationNs": 447182643,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 15183928537,
+          "durationNs": 438387377,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 15641729764,
+          "durationNs": 439463966,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 16099984065,
+          "durationNs": 436596298,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 16555701591,
+          "durationNs": 444846436,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 17019466894,
+          "durationNs": 439353146,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 17477941950,
+          "durationNs": 444766424,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 17942699703,
+          "durationNs": 434530050,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 18397008762,
+          "durationNs": 444913160,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 18861137398,
+          "durationNs": 440872169,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 19320690836,
+          "durationNs": 440499206,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 19780342990,
+          "durationNs": 442481474,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 20241845824,
+          "durationNs": 444400902,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 20704585740,
+          "durationNs": 440175143,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 21164615154,
+          "durationNs": 438633065,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        },
+        {
+          "startOffsetNs": 21623716968,
+          "durationNs": 445816732,
+          "hashedBytes": 142428167,
+          "entries": 14910
+        }
+      ],
+      "wholeProcessProfile": {
+        "sampledProcessCPUSeconds": 62.6,
+        "functions": {
+          "github.com/go-extras/goplsd/internal/watch.scan": {
+            "flatSeconds": 0.05,
+            "cumulativeSeconds": 26.6
+          },
+          "internal/runtime/syscall/linux.Syscall6": {
+            "flatSeconds": 17.5,
+            "cumulativeSeconds": 17.5
+          },
+          "crypto/internal/fips140/sha256.blockSHANI": {
+            "flatSeconds": 3.44,
+            "cumulativeSeconds": 3.44
+          },
+          "os.(*File).lstatat": {
+            "flatSeconds": 0.01,
+            "cumulativeSeconds": 3.2
+          }
+        }
+      }
+    }
+  },
+  "namesFirstProfile": {
+    "brokerSourceRevision": "7004c05b6232d1cadaa6834bd273da4d8ef938fc",
+    "warmWallMs": 20264.103935,
+    "warmProcessTreeCPUSeconds": 32.97,
+    "scopes": {
+      "checkout": {
+        "warmScans": [
+          {
+            "startOffsetNs": 20930892,
+            "durationNs": 245069246,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 450915563,
+            "durationNs": 248484046,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 876593918,
+            "durationNs": 245000408,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 1296617807,
+            "durationNs": 242293869,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 1717690864,
+            "durationNs": 245089990,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 2142392352,
+            "durationNs": 243067652,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 2566454641,
+            "durationNs": 241559981,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 2983371440,
+            "durationNs": 243950748,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 3399936339,
+            "durationNs": 243596286,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 3820740701,
+            "durationNs": 244383930,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 4241532885,
+            "durationNs": 250395503,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 4660836708,
+            "durationNs": 242698682,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 5083924733,
+            "durationNs": 247558179,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 5502317442,
+            "durationNs": 250679049,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 5941410794,
+            "durationNs": 257499164,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 6382861013,
+            "durationNs": 240957725,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 6798811881,
+            "durationNs": 242486816,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 7218449421,
+            "durationNs": 243287339,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 7642329996,
+            "durationNs": 241657419,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 8064447312,
+            "durationNs": 243623132,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 8485007643,
+            "durationNs": 243041053,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 8905419115,
+            "durationNs": 245488626,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 9327063591,
+            "durationNs": 245161897,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 9749712580,
+            "durationNs": 242907008,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 10168942123,
+            "durationNs": 245149950,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 10592124639,
+            "durationNs": 238449772,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 11009009610,
+            "durationNs": 241412361,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 11429993520,
+            "durationNs": 241621192,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 11849171492,
+            "durationNs": 247672156,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 12270144447,
+            "durationNs": 240532389,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 12687039455,
+            "durationNs": 1148319,
+            "hashedBytes": 0,
+            "entries": 0
+          },
+          {
+            "startOffsetNs": 12689244561,
+            "durationNs": 244086742,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 13111407559,
+            "durationNs": 246351735,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 13535732991,
+            "durationNs": 243727434,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 13960632998,
+            "durationNs": 241775164,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 14377115490,
+            "durationNs": 244094887,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 14799051600,
+            "durationNs": 243071432,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 15219783249,
+            "durationNs": 242012635,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 15639310420,
+            "durationNs": 242742942,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 16059345832,
+            "durationNs": 242734591,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 16483200640,
+            "durationNs": 240824397,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 16904396893,
+            "durationNs": 244740197,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 17325802013,
+            "durationNs": 244228703,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 17746123688,
+            "durationNs": 239882519,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 18171057998,
+            "durationNs": 244561120,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 18590973492,
+            "durationNs": 241978557,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 19013577277,
+            "durationNs": 242507602,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 19436640670,
+            "durationNs": 245293976,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          },
+          {
+            "startOffsetNs": 19857696467,
+            "durationNs": 243514147,
+            "hashedBytes": 72572151,
+            "entries": 10611
+          }
+        ],
+        "wholeProcessProfile": {
+          "sampledProcessCPUSeconds": 59.16,
+          "functions": {
+            "github.com/go-extras/goplsd/internal/watch.scan": {
+              "flatSeconds": 0.03,
+              "cumulativeSeconds": 14.9
+            },
+            "internal/runtime/syscall/linux.Syscall6": {
+              "flatSeconds": 10.19,
+              "cumulativeSeconds": 10.19
+            },
+            "crypto/internal/fips140/sha256.blockSHANI": {
+              "flatSeconds": 2.05,
+              "cumulativeSeconds": 2.05
+            }
+          },
+          "notSampledInScope": [
+            "os.(*File).lstatat"
+          ]
+        }
+      },
+      "external": {
+        "warmScans": [
+          {
+            "startOffsetNs": 20950689,
+            "durationNs": 410286415,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 450930571,
+            "durationNs": 405805412,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 876609256,
+            "durationNs": 400501001,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 1296633407,
+            "durationNs": 401209140,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 1717720069,
+            "durationNs": 403742692,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 2142410035,
+            "durationNs": 404181921,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 2566459250,
+            "durationNs": 396533490,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 2983388763,
+            "durationNs": 396777073,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 3399965323,
+            "durationNs": 401400896,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 3820762522,
+            "durationNs": 401172562,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 4241569904,
+            "durationNs": 400168168,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 4660859731,
+            "durationNs": 402025484,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 5083936065,
+            "durationNs": 398960848,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 5502332129,
+            "durationNs": 419502044,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 5941410804,
+            "durationNs": 422620996,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 6382873096,
+            "durationNs": 396929936,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 6798827680,
+            "durationNs": 399037904,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 7218466002,
+            "durationNs": 403708028,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 7642348691,
+            "durationNs": 403610826,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 8064459945,
+            "durationNs": 400904301,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 8485012472,
+            "durationNs": 399394635,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 8905434324,
+            "durationNs": 401022327,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 9327080493,
+            "durationNs": 403153558,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 9749732417,
+            "durationNs": 399295030,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 10168953614,
+            "durationNs": 402642120,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 10592193297,
+            "durationNs": 396670575,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 11009065264,
+            "durationNs": 401758103,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 11430011314,
+            "durationNs": 401236788,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 11849180819,
+            "durationNs": 401024776,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 12270175685,
+            "durationNs": 400034207,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 12689304964,
+            "durationNs": 403735073,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 13111420603,
+            "durationNs": 402729910,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 13535748410,
+            "durationNs": 404691931,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 13960651633,
+            "durationNs": 396420008,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 14377126411,
+            "durationNs": 401942554,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 14799070245,
+            "durationNs": 400061628,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 15219803728,
+            "durationNs": 399605530,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 15639323404,
+            "durationNs": 400592527,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 16059364266,
+            "durationNs": 404136978,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 16483219335,
+            "durationNs": 400716748,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 16904412893,
+            "durationNs": 401631255,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 17325814416,
+            "durationNs": 402361054,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 17746138416,
+            "durationNs": 404532259,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 18171075922,
+            "durationNs": 399442720,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 18590989372,
+            "durationNs": 401710114,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 19013594800,
+            "durationNs": 403523906,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 19436650809,
+            "durationNs": 400455775,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          },
+          {
+            "startOffsetNs": 19857726273,
+            "durationNs": 405053704,
+            "hashedBytes": 142428167,
+            "entries": 14910
+          }
+        ],
+        "wholeProcessProfile": {
+          "sampledProcessCPUSeconds": 59.16,
+          "functions": {
+            "github.com/go-extras/goplsd/internal/watch.scan": {
+              "flatSeconds": 0.07,
+              "cumulativeSeconds": 24.43
+            },
+            "internal/runtime/syscall/linux.Syscall6": {
+              "flatSeconds": 15.52,
+              "cumulativeSeconds": 15.52
+            },
+            "crypto/internal/fips140/sha256.blockSHANI": {
+              "flatSeconds": 3.57,
+              "cumulativeSeconds": 3.57
+            }
+          },
+          "notSampledInScope": [
+            "os.(*File).lstatat"
+          ]
+        }
+      }
+    }
+  }
+}
