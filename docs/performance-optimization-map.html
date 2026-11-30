@@ -517,6 +517,7 @@
           <h2>Measured outcome</h2>
           <div>
             <p>The controls use the same backend, frozen source revision, prepared caches, answer oracle, CPU allocation, memory limit, and swap policy. Switch scenarios to see the paired medians. Lower is better for every plotted metric.</p>
+            <p class="measure-note"><strong>Baseline scope:</strong> “serial validation” is the stacked goplsd content-identity implementation before this change. It is not direct gopls. Independent parallel gopls remains a separate product-level control.</p>
             <p class="measure-note"><strong>Do not combine cohorts.</strong> Each tab retains its own run count, settle interval, and workload header.</p>
           </div>
         </div>
@@ -752,8 +753,8 @@
         row.innerHTML = `
           <div class="metric-label"><strong>${label}</strong><span>lower is better</span></div>
           <div class="bar-pair">
-            <div class="bar-line"><span>baseline</span><div class="bar-track"><div class="bar-fill baseline"></div></div><span class="bar-value">${formatValue(baseline, unit)}</span></div>
-            <div class="bar-line"><span>candidate</span><div class="bar-track"><div class="bar-fill candidate"></div></div><span class="bar-value">${formatValue(candidate, unit)}</span></div>
+            <div class="bar-line"><span>serial validation</span><div class="bar-track"><div class="bar-fill baseline"></div></div><span class="bar-value">${formatValue(baseline, unit)}</span></div>
+            <div class="bar-line"><span>parallel manifest</span><div class="bar-track"><div class="bar-fill candidate"></div></div><span class="bar-value">${formatValue(candidate, unit)}</span></div>
           </div>
           <div class="delta ${direction}">${change > 0 ? "+" : ""}${change.toFixed(1)}%</div>`;
         board.append(row);
