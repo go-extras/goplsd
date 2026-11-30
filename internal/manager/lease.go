@@ -189,10 +189,10 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
 		m.markDegraded(e, err)
 		return err
 	}
-	return m.refreshObserved(ctx, e, snapshot, false, nil)
+	return m.refreshObserved(ctx, e, snapshot, nil, nil)
 }
 
-func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.Snapshot, changed bool, inspect func(context.Context, SnapshotLookup)) error {
+func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.Snapshot, observed SnapshotReconcile, inspect func(context.Context, SnapshotLookup)) error {
 	if !declarationsMatch(e, snapshot) {
 		err := requestError(ctx, m.entryIdentity(e), contract.CodeStaleGeneration, nil)
 		m.markDegraded(e, err)
@@ -212,7 +212,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 		default:
 		}
 	}
-	if !changed && healthy && snapshot.Revision == previous {
+	if inspect == nil && healthy && snapshot.Revision == previous {
 		current, err := snapshotCurrent(ctx, session)
 		if err != nil {
 			m.markDegraded(e, err)
@@ -266,7 +266,10 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 		}
 	}
 	if reconciler, ok := session.(SnapshotReconciler); ok && healthy && len(failures) == 0 {
-		return m.reconcileSnapshot(ctx, e, session, reconciler, snapshot, inspect)
+		if observed == nil {
+			observed = reconciler.ReconcileSnapshot
+		}
+		return m.reconcileSnapshot(ctx, e, session, observed, snapshot, inspect)
 	}
 	if subscriptions != nil {
 		subscriptions.Close()
@@ -308,7 +311,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	return nil
 }
 
-func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Session, reconciler SnapshotReconciler, before watch.Snapshot, inspect func(context.Context, SnapshotLookup)) error {
+func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Session, reconcile SnapshotReconcile, before watch.Snapshot, inspect func(context.Context, SnapshotLookup)) error {
 	select {
 	case m.initializing <- struct{}{}:
 		defer func() { <-m.initializing }()
@@ -335,7 +338,7 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 		}
 		return nil
 	}
-	if err := reconciler.ReconcileSnapshot(ctx, generation, before, inspect, validate); err != nil {
+	if err := reconcile(ctx, generation, before, inspect, validate); err != nil {
 		m.markDegraded(e, err)
 		return err
 	}
@@ -381,8 +384,9 @@ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error
 }
 
 type indexedRetry struct {
-	possible bool
-	changed  watch.Snapshot
+	possible  bool
+	changed   watch.Snapshot
+	reconcile SnapshotReconcile
 }
 
 // acceptObserved attaches each result to its checkout and external observations.
@@ -404,9 +408,10 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		return err
 	}
 	var snapshot watch.Snapshot
+	var reconcile SnapshotReconcile
 	current := false
 	if retry != nil {
-		snapshot, current, err = observeIndexedInputs(ctx, e.indexedInventory, session)
+		snapshot, current, reconcile, err = observeIndexedInputs(ctx, e.indexedInventory, session)
 	} else {
 		snapshot, err = watch.Scan(ctx, e.watchOptions)
 		if err == nil {
@@ -436,6 +441,7 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		} else if retry != nil {
 			retry.possible = true
 			retry.changed = snapshot
+			retry.reconcile = reconcile
 		}
 		return requestError(ctx, metadata.Identity, code, nil)
 	}
@@ -458,14 +464,19 @@ func (l *Lease) resultTooLarge(ctx context.Context, metadata Metadata, result an
 
 // Search results need both observations before delivery. Running them together
 // keeps independent checkout and dependency I/O within the same request slot.
-func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session) (watch.Snapshot, bool, error) {
+func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session) (watch.Snapshot, bool, SnapshotReconcile, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var current bool
+	var reconcile SnapshotReconcile
 	var external sync.WaitGroup
 	external.Go(func() {
 		var err error
-		current, err = snapshotCurrent(ctx, session)
+		if observer, ok := session.(SnapshotObserver); ok {
+			current, reconcile, err = observer.ObserveSnapshot(ctx)
+		} else {
+			current, err = snapshotCurrent(ctx, session)
+		}
 		if err != nil {
 			cancel(err)
 		}
@@ -475,7 +486,7 @@ func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch
 		cancel(err)
 	}
 	external.Wait()
-	return snapshot, current, context.Cause(ctx)
+	return snapshot, current, reconcile, context.Cause(ctx)
 }
 
 func (l *Lease) checkObservationLocked(ctx context.Context, session Session, metadata Metadata, retry *indexedRetry) error {
@@ -643,7 +654,7 @@ func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadat
 		// Reuse the rejecting inventory and compute the replay before the
 		// successor's own filesystem proofs whenever this request rebuilds it.
 		replay := indexedReplay{params: params}
-		client, metadata, err = l.retryIndexed(ctx, metadata, retry.changed, &replay)
+		client, metadata, err = l.retryIndexed(ctx, metadata, retry, &replay)
 		if err != nil {
 			return nil, metadata, err
 		}
@@ -695,7 +706,7 @@ func (l *Lease) acceptReconciled(ctx context.Context, metadata Metadata, result 
 	return nil
 }
 
-func (l *Lease) retryIndexed(ctx context.Context, previous Metadata, rejected watch.Snapshot, replay *indexedReplay) (Client, Metadata, error) {
+func (l *Lease) retryIndexed(ctx context.Context, previous Metadata, rejected indexedRetry, replay *indexedReplay) (Client, Metadata, error) {
 	m, e := l.manager, l.entry
 	select {
 	case e.op <- struct{}{}:
@@ -711,8 +722,8 @@ func (l *Lease) retryIndexed(ctx context.Context, previous Metadata, rejected wa
 	if retired || ctx.Err() != nil {
 		return nil, previous, requestError(ctx, previous.Identity, contract.CodeStaleGeneration, ctx.Err())
 	}
-	if rejected.Revision != "" && sameGeneration {
-		if err := m.refreshObserved(ctx, e, rejected, true, replay.inspect); err != nil {
+	if rejected.changed.Revision != "" && sameGeneration {
+		if err := m.refreshObserved(ctx, e, rejected.changed, rejected.reconcile, replay.inspect); err != nil {
 			return nil, previous, err
 		}
 	} else if !fresh {

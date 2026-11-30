@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import scale
+from scale_indexed_mcp import INDEXED_ARMS
 from scale_indexed_report import plot, summarize
 from scale_report import save_chart
 
@@ -34,7 +35,9 @@ def compare(variants):
                 del current["arms"]
             if workload is None:
                 workload = current
-            allowed = (["indexed-mcp"], ["independent-gopls"]) if reconnect or body_save or role_attribution else (["indexed-mcp"],)
+            allowed = tuple([arm] for arm in INDEXED_ARMS)
+            if reconnect or body_save or role_attribution:
+                allowed += (["independent-gopls"],)
             if current != workload or arms not in allowed or data["smoke"]:
                 raise ValueError(f"{path.name} has a different workload")
             revision = data["brokerVCS"]["vcs.revision"]

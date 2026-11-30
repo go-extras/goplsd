@@ -184,7 +184,7 @@ def service_state(args, runtime, env):
              "mcpClients": sum(item["clients"] for item in contexts), "editorSessions": len(status.get("editors") or []),
              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends)}
     index = status.get("index") or {}
-    for key in ("externalBytes", "externalHashedBytes", "externalGoCandidates"):
+    for key in ("externalBytes", "externalHashedBytes", "externalGoCandidates", "externalObservationReuses"):
         if key in index:
             state[key] = index[key]
     return state
@@ -327,6 +327,11 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                                 raise ValueError("indexed client identities do not match the requested worktrees")
                         if args.save_body:
                             source_save(row, registration_root, fixture, expected, clients[0], tree)
+                            if arm in INDEXED_ARMS:
+                                saved_state = service_state(args, runtime, env)
+                                if "externalObservationReuses" in state:
+                                    row["save"]["externalObservationReuses"] = (
+                                        saved_state["externalObservationReuses"] - state["externalObservationReuses"])
                         if args.reconnect_module:
                             module_reconnect(args, env, runtime, tree, row, clients[0], client_targets[0][0])
                     row["afterAgentsExit"] = tree.sample(memory=True)

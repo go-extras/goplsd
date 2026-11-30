@@ -134,6 +134,7 @@ type publishRequest struct {
 	inputs     map[string]watch.Fingerprint
 	validate   func(context.Context) error
 	inspect    func(context.Context, SnapshotLookup)
+	observed   ExternalObservation
 	goHeaders  bool
 }
 
@@ -215,11 +216,12 @@ func (e *Engine) Update(ctx context.Context, checkout string, generation uint64,
 // requests that still name it. The optional inspector runs before validation;
 // its lookup and result must remain private until both proofs succeed. The
 // callback must complete its lookups before returning.
-func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, inputs watch.Snapshot, inspect func(context.Context, SnapshotLookup), validate func(context.Context) error) (Publication, error) {
+func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, inputs watch.Snapshot, observed ExternalObservation, inspect func(context.Context, SnapshotLookup), validate func(context.Context) error) (Publication, error) {
 	if inputs.Entries == nil || validate == nil {
 		return Publication{}, errors.New("replacement requires checkout validation")
 	}
-	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries, validate: validate, inspect: inspect}, true)
+	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries,
+		observed: observed, validate: validate, inspect: inspect}, true)
 }
 
 // SnapshotLookup queries the private, fully analyzed candidate during Reconcile.
@@ -426,6 +428,7 @@ func (e *Engine) addMetrics(stats Work) {
 	e.builds++
 	e.totals.MetadataJobs += stats.MetadataJobs
 	e.totals.MetadataMatches += stats.MetadataMatches
+	e.totals.ExternalReuses += stats.ExternalReuses
 	e.totals.LogicalBytesRead += stats.LogicalBytesRead
 	e.totals.ObservedKeyBytes += stats.ObservedKeyBytes
 	e.totals.ExternalBytes += stats.ExternalBytes
@@ -669,6 +672,7 @@ type Ownership struct {
 	ExternalBytes        int64 `json:"externalBytes"`
 	ExternalHashedBytes  int64 `json:"externalHashedBytes"`
 	ExternalGoCandidates int   `json:"externalGoCandidates"`
+	ExternalReuses       int   `json:"externalObservationReuses"`
 }
 
 func (e *Engine) Ownership() Ownership {
@@ -677,7 +681,8 @@ func (e *Engine) Ownership() Ownership {
 	status := Ownership{Checkouts: len(e.checkouts), ArtifactEntries: len(e.artifacts),
 		Handoffs: len(e.handoffs), BusySlots: len(e.buildSlot), MetadataJobs: e.totals.MetadataJobs,
 		MetadataMatches: e.totals.MetadataMatches, ArtifactHits: e.totals.Hits, TypeChecks: e.totals.TypeChecks,
-		ExternalBytes: e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
+		ExternalReuses: e.totals.ExternalReuses,
+		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
 	for _, live := range e.checkouts {
 		status.Snapshots += len(live.versions)
 		for _, snap := range live.versions {

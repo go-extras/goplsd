@@ -20,17 +20,17 @@ func TestSuccessorWaitsForBothInputProofs(t *testing.T) {
 			defer cancel()
 			started := make(chan struct{})
 			checkoutDone := make(chan struct{})
-			observer := watch.NewObservation(func(ctx context.Context) (bool, error) {
+			observer := watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
 				close(started)
 				select {
 				case <-checkoutDone:
-					return externalCurrent, nil
+					return watch.Snapshot{Revision: fmt.Sprint(externalCurrent)}, nil
 				case <-ctx.Done():
-					return false, ctx.Err()
+					return watch.Snapshot{}, ctx.Err()
 				}
 			})
 			t.Cleanup(observer.Close)
-			err := verifySuccessor(ctx, &externalWitness{observations: observer}, func(ctx context.Context) error {
+			err := verifySuccessor(ctx, &externalWitness{revision: "true", observations: observer}, func(ctx context.Context) error {
 				select {
 				case <-started:
 					close(checkoutDone)
@@ -51,11 +51,11 @@ func TestSuccessorCheckoutFailureCancelsIndependentExternalCheck(t *testing.T) {
 	defer cancel()
 	started := make(chan struct{})
 	stopped := make(chan struct{})
-	observer := watch.NewObservation(func(ctx context.Context) (bool, error) {
+	observer := watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
 		close(started)
 		<-ctx.Done()
 		close(stopped)
-		return false, ctx.Err()
+		return watch.Snapshot{}, ctx.Err()
 	})
 	t.Cleanup(observer.Close)
 	failure := errors.New("changed checkout")
@@ -125,14 +125,14 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
 	}
 	replaceSameStat("tag.go", strings.Replace(ignored, "freebsd", "linux  ", 1))
 	checkCurrent(false)
-	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, nil, func(ctx context.Context) error { return ctx.Err() })
+	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
 	if err != nil || pub.Work.MetadataJobs != 2 || pub.Work.TypeChecks != 2 {
 		t.Fatalf("activated source must be loaded and analyzed: work=%+v error=%v", pub.Work, err)
 	}
 	checkCurrent(true)
 	replaceSameStat("dep_test.go", strings.Replace(test, "package dep", "package bad", 1)+"// Smaller body.\n}\n")
 	checkCurrent(false)
-	if _, err := engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, nil, func(ctx context.Context) error { return ctx.Err() }); err == nil {
+	if _, err := engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() }); err == nil {
 		t.Fatal("malformed test package was accepted")
 	}
 }
@@ -205,7 +205,7 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) 
 	}
 	update := func(base Publication, wantJobs, wantMatches int) Publication {
 		t.Helper()
-		next, err := engine.Reconcile(ctx, base.Checkout, base.Generation, observe(), nil, func(ctx context.Context) error { return ctx.Err() })
+		next, err := engine.Reconcile(ctx, base.Checkout, base.Generation, observe(), ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
 		if err != nil || next.Work.MetadataJobs != wantJobs || next.Work.MetadataMatches != wantMatches {
 			t.Fatalf("reconcile got work %+v and error %v", next.Work, err)
 		}
@@ -222,6 +222,91 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) 
 	writeDeclarationFixture(t, root, "additional.go", "package app\nconst Additional = 0\n")
 	updated = update(updated, 2, 0)
 	update(updated, 1, 1)
+}
+
+func TestReconcileReusesOnlyMatchingObservedExternalInputs(t *testing.T) {
+	ctx := t.Context()
+	root, engine := declarationTestIndex(t)
+	engine.maxFiles, engine.maxBytes = 20, 1<<20
+	dep, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = "package app\nimport \"example.test/dep\"\nfunc Lookup() int { return dep.Value() }\n"
+	const dependency = "package dep\nfunc Value() int { return 1 }\n"
+	writeDeclarationFixture(t, root, "go.mod", fmt.Sprintf("module example.test/app\n\ngo 1.26.11\nrequire example.test/dep v0.0.0\nreplace example.test/dep => %q\n", filepath.ToSlash(dep)))
+	writeDeclarationFixture(t, root, "fixture.go", source)
+	writeDeclarationFixture(t, dep, "go.mod", "module example.test/dep\n\ngo 1.26.11\n")
+	writeDeclarationFixture(t, dep, "value.go", dependency)
+	options := watch.Options{Roots: []string{root}, MaxFiles: 20, MaxBytes: 1 << 20, MaxRegistrations: 1}
+	checkoutInputs := func() watch.Snapshot {
+		t.Helper()
+		inputs, err := watch.Scan(ctx, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inputs
+	}
+	published, err := engine.AttachObserved(ctx, "app", root, nil, checkoutInputs(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observe := func(publication Publication) ExternalObservation {
+		t.Helper()
+		current, external, err := engine.ObserveExternal(ctx, publication.Checkout, publication.Generation)
+		if err != nil || !current {
+			t.Fatalf("external observation: current=%t error=%v", current, err)
+		}
+		return external
+	}
+	priorExternal := observe(published)
+	writeDeclarationFixture(t, root, "fixture.go", strings.Replace(source, "dep.Value()", "dep.Value() + 1", 1))
+	edited := checkoutInputs()
+	validate := func(ctx context.Context) error {
+		latest, err := watch.Scan(ctx, options)
+		if err != nil {
+			return err
+		}
+		if latest.Revision != edited.Revision {
+			return ErrInputsChanged
+		}
+		return nil
+	}
+	depPath := filepath.Join(dep, "value.go")
+	info, err := os.Stat(depPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaceDependency := func(data string) {
+		t.Helper()
+		writeDeclarationFixture(t, dep, "value.go", data)
+		if err := os.Chtimes(depPath, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = engine.Reconcile(ctx, published.Checkout, published.Generation, edited, priorExternal, func(context.Context, SnapshotLookup) {
+		replaceDependency(strings.Replace(dependency, "return 1", "return 2", 1))
+	}, validate)
+	if !errors.Is(err, ErrInputsChanged) || engine.Ownership().ExternalReuses != 0 {
+		t.Fatalf("changed dependency passed final verification: %v", err)
+	}
+	replaceDependency(dependency)
+	updated, err := engine.Reconcile(ctx, published.Checkout, published.Generation, edited, observe(published), nil, validate)
+	if err != nil || updated.Work.ExternalReuses != 1 {
+		t.Fatalf("matching external inputs: work=%+v error=%v", updated.Work, err)
+	}
+	unchanged, err := engine.Reconcile(ctx, updated.Checkout, updated.Generation, edited, priorExternal, nil, validate)
+	if err != nil || unchanged.Work.ExternalReuses != 0 {
+		t.Fatalf("a predecessor's observation carried over: work=%+v error=%v", unchanged.Work, err)
+	}
+
+	observed := observe(unchanged)
+	writeDeclarationFixture(t, root, "added.go", "package app\nconst Added = 1\n")
+	edited = checkoutInputs()
+	changedGraph, err := engine.Reconcile(ctx, unchanged.Checkout, unchanged.Generation, edited, observed, nil, validate)
+	if err != nil || changedGraph.Work.ExternalReuses != 0 || changedGraph.Work.MetadataJobs != 2 {
+		t.Fatalf("changed graph retained observation: work=%+v error=%v", changedGraph.Work, err)
+	}
 }
 
 func TestShareWitnessRequiresTheSameObservedRevision(t *testing.T) {
