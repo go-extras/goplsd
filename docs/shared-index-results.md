@@ -1,15 +1,45 @@
 # Shared semantic index results
 
-**Status** — the synthetic qualification and all five paired Ptah
-repetitions passed their experiment gates. The six layout cells are complete.
-Allocator attribution and the decision remain open in
-[#49](https://github.com/go-extras/goplsd/issues/49).
+**Status** — GO for the qualified saved-file slice in
+[#49](https://github.com/go-extras/goplsd/issues/49). The five paired Ptah
+repetitions, six layout cells, and allocator diagnostics are complete.
+The integrated MCP/LSP service remains subject to product qualification.
 
 The candidate builds immutable Go package artifacts. A worktree binds to a
 common package map and stores its own replacements and removals. The Go
 frontend discovers the package graph and validates input bytes before the
 candidate looks up an artifact. A reused package skips parsing and type
 checking.
+
+## Decision for the indexed slice
+
+**GO for production integration of saved-file definitions and exact references
+within the qualified scope.** The frozen profile is Linux amd64 with cgo
+disabled and saved module sources. Use immutable package artifacts in a
+common base with per-worktree replacements and removals. Choose dense numeric tables with
+encoded postings because they used less resident memory in both layout cells
+and returned the same results. The five-repetition resource and latency gates
+were measured with the plain prototype. The layout comparison supports the
+representation choice on resident memory, with latency still inconclusive.
+
+Use the pinned Go frontend to resolve the selected package graph. The artifact
+builder uses Go parsing and type checking, and rehydrates dependency export data
+in a coherent type identity map. Preserve checkout-local location rebinding and
+tie each answer to the validated build profile and published generation.
+The qualifying executable is built from
+[`acb3297e28a0`](https://github.com/go-extras/goplsd/tree/acb3297e28a0ef49ab95c0cb96d7a14192264516/research/shared-index)
+using the [frozen commands and inputs](shared-index-experiment.md#reproduce-the-experiment).
+
+Keep the native routes for editor LSP, diagnostics, unsaved overlays,
+refactoring, and operations or configurations outside the qualified slice.
+The integrated measurement must account for every native and indexed process
+the workload starts. Preserve the existing protocol contracts and verify the
+real agent entry points in [#50](https://github.com/go-extras/goplsd/issues/50).
+Publish coherent snapshots and bound retained state in
+[#51](https://github.com/go-extras/goplsd/issues/51). Remove the measured
+native-path overhead in [#52](https://github.com/go-extras/goplsd/issues/52),
+then measure the integrated service with the full qualification workloads in
+[#53](https://github.com/go-extras/goplsd/issues/53).
 
 ## Synthetic qualification
 
@@ -246,6 +276,7 @@ python3 scripts/shared_index_report.py "$evidence/ptah/observations.json.gz" \
   --layout "$evidence/ptah/layout-plain.json.gz" "$evidence/ptah/layout-dense.json.gz" \
     "$evidence/ptah/layout-postings.json.gz" \
   --layout-oracle "$evidence/ptah/layout-oracle.json.gz" \
+  --allocator "$evidence/ptah/allocator-baseline.json.gz" "$evidence/ptah/allocator-fixed.json.gz" \
   --summary "$out/summary.json" --chart "$out/gates.svg" --layout-chart "$out/layouts.svg"
 ```
 
@@ -319,10 +350,10 @@ run retained exactly 2,045 live payloads, matching the fresh control, and
 preserved the normalized answer digests for both semantic operations.
 
 PSS remained elevated throughout the short, five-sample observation window
-after churn and after the last checkout closed. The fix demonstrably removed
-logically retained artifacts. The amount and timing of physical reclamation
-remain unproven. A separate longer idle series with Go heap and allocator
-counters can distinguish live heap from pages the runtime is holding for reuse.
+after churn and after the last checkout closed. The diagnostic below
+distinguishes retained live objects from physical pages that the runtime can
+return to the OS. Natural reclamation over a longer idle window remains a
+product qualification measurement.
 
 Both builds used `go build -trimpath -buildvcs=false -mod=readonly` with
 `CGO_ENABLED=0` and the manifest SDK. Build the fixed candidate from
@@ -342,6 +373,41 @@ with each binary against the same prepared inputs and independent gopls.
 [independent gopls observations](../research/shared-index/evidence/ptah-pilot/independent.json.gz) ·
 [oracle answers](../research/shared-index/evidence/ptah-pilot/oracle.json.gz) ·
 [controls on the same binary](../research/shared-index/evidence/ptah-pilot/controls.json.gz)
+
+### Allocator attribution
+
+The diagnostic repeats churn and fresh-process controls twice per build.
+Excess PSS subtracts the fresh process serving the same two live snapshots
+from the churned process. Both builds return the same oracle answers.
+The diagnostic forces a Go garbage collection and page scavenging outside
+the timing gates.
+
+| Build | Run | Obsolete payloads | Natural PSS excess (MiB) | PSS excess after scavenging (MiB) | Heap after GC, churned / fresh (MiB) | PSS after final release and scavenging (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before pruning | 1 | 2,046 | 337.9 | 301.7 | 450.0 / 224.9 | 42.0 |
+| Before pruning | 2 | 2,046 | 430.9 | 302.5 | 450.1 / 224.9 | 44.7 |
+| After pruning | 1 | 0 | 380.5 | 76.3 | 225.5 / 224.8 | 42.1 |
+| After pruning | 2 | 0 | 394.7 | 86.8 | 225.8 / 224.9 | 42.4 |
+
+After pruning, post-GC allocated heap was within 0.7–0.9 MiB of the fresh
+control. Forced collection and scavenging lowered churned PSS by 907–928 MiB, while the natural short-window excess remained
+380–395 MiB. The remaining 76–87 MiB of PSS excess tracked a 68–77 MiB
+difference in in-use Go heap spans. That pattern is consistent with unused
+space in spans that still hold live objects. [Go runtime counters](https://go.dev/src/runtime/mstats.go)
+
+After releasing all checkouts, both builds retained zero package payloads.
+Forced collection and scavenging brought PSS to about 42–45 MiB. This was
+a diagnostic intervention. The resource gates use natural PSS, and the
+service qualification will measure reclamation under idle and churn.
+
+Build the diagnostic candidate from
+[`383c10ecabf2`](https://github.com/go-extras/goplsd/commit/383c10ecabf279203fde742daf5ece3fb77441a5)
+and reconstruct the pre-pruning variant using the same source patch and
+build flags above. Run the two variants with
+[`--allocator-probe`](shared-index-experiment.md#reproduce-the-experiment).
+
+[Baseline diagnostic raw data](../research/shared-index/evidence/ptah/allocator-baseline.json.gz) ·
+[pruned diagnostic raw data](../research/shared-index/evidence/ptah/allocator-fixed.json.gz)
 
 ### Cost of a configuration-only edit
 
@@ -383,9 +449,11 @@ dependencies. [Pilot review](https://github.com/go-extras/goplsd/pull/54#issueco
 [mapped-source review](https://github.com/go-extras/goplsd/pull/54#discussion_r4733471096) ·
 [type and coverage tests](../research/shared-index/facts_test.go)
 
-The reducer keeps pilot charts outside the decision path. A complete decision
-report replays the saved answers against the exact oracle file. The final
-result review will apply to the full data set.
+The reducer keeps pilot charts outside the decision path. A second reduction
+of the archived primary, direct-process, and layout data reproduced all 14
+gates and the 6,690, 112, and 738 answer-pair counts, respectively. The
+checks cover the frozen admission order, shared and direct process counts,
+checkout-relative oracle locations, and the exact answers used by each arm.
 [Decision-status review](https://github.com/go-extras/goplsd/pull/54#discussion_r4733725698)
 
 ## Evidence and reproduction
