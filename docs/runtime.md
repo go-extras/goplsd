@@ -102,7 +102,7 @@ does not launch gopls. An explicitly selected non-Go root is `unavailable_root`.
 Relative `--root` values are made absolute by the launcher before IPC, using its
 own cwd rather than the daemon's working directory.
 
-MCP roots are queried only after `initialized`. The qualified backend omits
+MCP roots are queried only after `initialized`. In native mode the qualified backend omits
 `InitializeResult.instructions`; the bridge does not invent that field. An
 explicit attachment forwards native instructions exactly when supplied. When
 client roots change, an implicitly selected connection rejects further work
@@ -117,6 +117,38 @@ errors are preserved. The broker advertises only its supported capability
 surface. It does not advertise client sampling/elicitation upstream or pretend
 to support arbitrary server-initiated features. The qualified attached endpoint
 does not use them; unsupported requests fail explicitly.
+
+### Indexed saved-file queries
+
+Use `goplsd mcp --indexed --root /absolute/path/to/checkout --profile index`
+to select the shared index for one registered context. The profile must select
+`linux/amd64`, `CGO_ENABLED=0`, `GOWORK=off`, and read-only module resolution for
+a single module rooted at the checkout. Build tags are supported. Other build
+flags, gopls settings, and excluded checkout roots are outside this scope.
+`--indexed` is exclusive with `--editor-session` and `--multi`.
+
+The indexed connection advertises two tools with an absolute saved-file `uri`
+and a zero-based UTF-8 `byteOffset` into an identifier.
+
+| Tool | Result |
+| --- | --- |
+| `goplsd_index_definition` | Definition of a supported symbol in the selected checkout |
+| `goplsd_index_references` | References in the selected module's loaded packages, with `includeDeclaration` defaulting to `true` |
+
+Results carry `engine`, `coverage`, and `locations` in `structuredContent`.
+Locations use zero-based UTF-16 line and character ranges. The broker attaches
+its context and generation to the result metadata. The indexed slice covers
+supported functions, variables, constants, types, and labels. Methods, fields,
+definitions outside the selected checkout, and source-mapped positions can
+return `unsupported_index_query`. Unsupported profiles return
+`unsupported_index_profile`. A changing, unreadable, or over-budget graph can
+return a readiness, load, or resource error. Save edits to include them in an
+indexed generation.
+
+Use a separate native `goplsd mcp` connection for broader Go tools or explicit
+attachment to an editor's unsaved buffers. An indexed request uses its selected
+checkout and profile throughout and does not automatically open a native keeper.
+Editor LSP connections use native gopls.
 
 ### Several contexts in one client
 

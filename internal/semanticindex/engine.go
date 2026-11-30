@@ -10,11 +10,14 @@ import (
 	"go/types"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // ErrStaleGeneration indicates that the requested checkout generation is unavailable.
@@ -22,6 +25,12 @@ var ErrStaleGeneration = errors.New("stale generation")
 
 // ErrUnsupported indicates a query target outside the indexed semantic scope.
 var ErrUnsupported = errors.New("unsupported indexed query")
+
+// ErrInputBudget indicates the selected package graph exceeded its input budget.
+var ErrInputBudget = errors.New("indexed input exceeds its byte budget")
+
+// ErrInputsChanged indicates that a package graph could not be verified during loading.
+var ErrInputsChanged = errors.New("indexed inputs changed during loading")
 
 type binding struct {
 	artifact  *artifact
@@ -87,6 +96,7 @@ type snapshot struct {
 	root     string
 	tags     []string
 	number   uint64
+	external *externalWitness
 }
 
 type checkout struct {
@@ -102,6 +112,8 @@ type Engine struct {
 	layout      string
 	buildSlot   chan struct{}
 	environment []string
+	maxBytes    int64
+	maxFiles    int
 	mu          sync.RWMutex
 	base        packageSet
 	artifacts   map[string]*artifact
@@ -121,18 +133,20 @@ type publishRequest struct {
 // Config fixes the compiler environment for all checkouts in the Engine.
 // The caller supplies a key for the complete, validated build profile.
 type Config struct {
-	GoExecutable string
-	BuildKey     string
-	Environment  []string
-	Reuse        bool
-	Layout       string
+	GoExecutable  string
+	BuildKey      string
+	Environment   []string
+	MaxInputBytes int64
+	MaxInputFiles int
+	Reuse         bool
+	Layout        string
 }
 
 // New constructs an empty index and takes a copy of the launch environment.
 func New(config Config) *Engine {
 	return &Engine{
 		goPath: config.GoExecutable, buildKey: config.BuildKey, layout: config.Layout, reuse: config.Reuse,
-		environment: slices.Clone(config.Environment), buildSlot: make(chan struct{}, 1),
+		environment: slices.Clone(config.Environment), maxBytes: config.MaxInputBytes, maxFiles: config.MaxInputFiles, buildSlot: make(chan struct{}, 1),
 		artifacts: make(map[string]*artifact), checkouts: make(map[string]*checkout),
 		totals: Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)},
 	}
@@ -223,7 +237,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	p.Tags = normalizedTags(p.Tags)
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
-	built, err := e.build(ctx, p, &stats)
+	built, external, err := e.build(ctx, p, &stats)
 	if err != nil {
 		return Publication{}, err
 	}
@@ -244,24 +258,43 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		live = &checkout{versions: make(map[uint64]*snapshot)}
 		e.checkouts[p.Checkout] = live
 	}
-	live.versions[e.number] = &snapshot{set, p.Checkout, p.Root, p.Tags, e.number}
+	live.versions[e.number] = &snapshot{set, p.Checkout, p.Root, p.Tags, e.number, external}
 	live.current = e.number
 	e.addMetrics(stats)
 	return Publication{Checkout: p.Checkout, Generation: e.number, Tags: slices.Clone(p.Tags), Work: stats}, nil
 }
 
-func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (packageSet, error) {
+func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (packageSet, *externalWitness, error) {
 	start := time.Now()
-	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, stats)
+	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(order) == 0 {
-		return nil, errors.New("empty package graph")
+		return nil, nil, errors.New("empty package graph")
 	}
 	stats.elapsed("discovery", start)
-	builder := keyBuilder{root: p.Root, stats: stats, configs: make(map[string]string),
-		toolchain: e.buildKey, tags: p.Tags}
+	var external *externalWitness
+	var inputs watch.Snapshot
+	if e.maxFiles > 0 {
+		start := time.Now()
+		external, inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes)
+		stats.elapsed("external-inventory", start)
+		if err != nil {
+			return nil, nil, err
+		}
+		if external != nil {
+			confirmed, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !reflect.DeepEqual(order, confirmed) {
+				return nil, nil, ErrInputsChanged
+			}
+		}
+	}
+	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: stats, configs: make(map[string]string),
+		toolchain: e.buildKey, tags: p.Tags, external: inputs.Entries}
 	if !e.reuse {
 		builder.namespace = p.Checkout
 	}
@@ -270,11 +303,11 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 	set := make(packageSet, len(order))
 	for _, input := range order {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		version, err := builder.version(input, keys)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		key := version.key
 		payload := e.artifacts[key]
@@ -292,7 +325,7 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 			stats.MissReasons[reason]++
 			payload, err = batch.check(version)
 			if err != nil {
-				return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
+				return nil, nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
 			}
 		} else {
 			stats.Hits++
@@ -301,7 +334,7 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 		batch.artifacts[input.ImportPath] = payload
 		set[input.ImportPath] = binding{payload, !input.DepOnly}
 	}
-	return set, nil
+	return set, external, nil
 }
 
 func (e *Engine) addMetrics(stats Work) {

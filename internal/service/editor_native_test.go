@@ -26,6 +26,7 @@ import (
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/supervisor"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 type editorFixture struct {
@@ -39,6 +40,11 @@ type editorFixture struct {
 }
 
 func newEditorFixture(t *testing.T, ctx context.Context, limits manager.Options) *editorFixture {
+	t.Helper()
+	return newEditorFixtureWithProfiles(t, ctx, limits, nil)
+}
+
+func newEditorFixtureWithProfiles(t *testing.T, ctx context.Context, limits manager.Options, profiles map[string]project.Profile) *editorFixture {
 	t.Helper()
 	c := qt.New(t)
 	backendPath := os.Getenv("GOPLSD_TEST_PRIVATE_GOPLS")
@@ -83,7 +89,7 @@ func newEditorFixture(t *testing.T, ctx context.Context, limits manager.Options)
 		case <-ticker.C:
 		}
 	}
-	added := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: root, Discovery: "none"}})
+	added := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: root, Discovery: "none", Profiles: profiles}})
 	c.Assert(added.Error, qt.IsNil)
 	return f
 }
@@ -350,6 +356,67 @@ func TestNativeEditorIsolation(t *testing.T) {
 
 // Raw sockets are admitted only by the authenticated broker. Unsupported
 // selections fail before any native process can be started.
+func TestNativeEditorAndIndexedMCPIsolation(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	limits := manager.DefaultOptions()
+	limits.PollInterval = time.Hour
+	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
+		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
+	})
+	native, _, _ := openEditor(t, ctx, f, "native-oracle", "Disk")
+	indexed, _ := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	path, err := project.CanonicalPath(filepath.Join(f.root, "api.go"))
+	c.Assert(err, qt.IsNil)
+	editorURI := keeper.FileURI(filepath.Join(f.root, "api.go"))
+	diskText := editorSource("Disk")
+	arguments := map[string]any{"uri": watch.PathURI(path), "byteOffset": strings.LastIndex(diskText, "DiskMarker")}
+	query := func(method string, line int) []indexLocation {
+		t.Helper()
+		var locations []indexLocation
+		err := native.Call(ctx, method, map[string]any{
+			"textDocument": map[string]any{"uri": editorURI}, "position": map[string]int{"line": line, "character": 15},
+			"context": map[string]bool{"includeDeclaration": true},
+		}, &locations)
+		c.Assert(err, qt.IsNil, qt.Commentf("native response cause: %v", errors.Unwrap(err)))
+		for i, location := range locations {
+			p, err := watch.URIPath(location.URI)
+			c.Assert(err, qt.IsNil)
+			p, err = project.CanonicalPath(p)
+			c.Assert(err, qt.IsNil)
+			locations[i].URI = watch.PathURI(p)
+		}
+		return locations
+	}
+	definition := callIndexedTool(t, ctx, indexed, indexDefinition, arguments)
+	c.Assert(definition.Locations, qt.DeepEquals, query("textDocument/definition", 3))
+	references := callIndexedTool(t, ctx, indexed, indexReferences, arguments)
+	c.Assert(references.Locations, qt.ContentEquals, query("textDocument/references", 3))
+
+	// Change only the editor buffer. The saved-file index must still match the
+	// saved result, even when the buffers belong to the same resolved context.
+	overlay := strings.Replace(diskText, "func DiskMarker", "// Unsaved editor line.\nfunc DiskMarker", 1)
+	c.Assert(native.Notify(ctx, "textDocument/didChange", map[string]any{
+		"textDocument": map[string]any{"uri": editorURI, "version": 2}, "contentChanges": []map[string]string{{"text": overlay}},
+	}), qt.IsNil)
+	editorDefinition := query("textDocument/definition", 4)
+	c.Assert(editorDefinition, qt.HasLen, 1)
+	c.Assert(editorDefinition[0].Range.Start.Line, qt.Equals, 3)
+	c.Assert(callIndexedTool(t, ctx, indexed, indexDefinition, arguments), qt.DeepEquals, definition)
+
+	saved := strings.Replace(diskText, "func DiskMarker", "// Saved line one.\n// Saved line two.\nfunc DiskMarker", 1)
+	c.Assert(os.WriteFile(path, []byte(saved), 0o600), qt.IsNil)
+	arguments["byteOffset"] = strings.LastIndex(saved, "DiskMarker")
+	newDefinition := callIndexedTool(t, ctx, indexed, indexDefinition, arguments)
+	c.Assert(newDefinition.Locations, qt.HasLen, 1)
+	c.Assert(newDefinition.Locations[0].Range.Start.Line, qt.Equals, 4)
+	c.Assert(query("textDocument/definition", 4), qt.DeepEquals, editorDefinition)
+	status := f.pool.Status()
+	c.Assert(status, qt.HasLen, 1)
+	c.Assert(status[0].Sessions, qt.Equals, 1)
+}
+
 func TestEditorSelectionRefusedWithoutBackend(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)

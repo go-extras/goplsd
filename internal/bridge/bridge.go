@@ -33,6 +33,7 @@ type Selection struct {
 	Profile       string   `json:"profile,omitempty"`
 	CWD           string   `json:"cwd"`
 	Multi         bool     `json:"multi,omitempty"`
+	Indexed       bool     `json:"indexed,omitempty"`
 	Roots         []string `json:"-"`
 }
 
@@ -156,6 +157,9 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 }
 
 func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, request mcp.Request) (mcp.Result, error) {
+	if c.selection.Indexed && (c.selection.Multi || c.selection.EditorSession != "") {
+		return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
+	}
 	result, err := next(ctx, "initialize", request)
 	if err != nil {
 		return result, err

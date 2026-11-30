@@ -67,11 +67,18 @@ func (o *Observer) Snapshot() Metrics { o.mu.Lock(); defer o.mu.Unlock(); return
 type observedFactory struct {
 	manager.Factory
 	observer *Observer
+	index    *indexPool
 }
 
 func (f *observedFactory) Open(ctx context.Context, spec manager.Spec, generation uint64, subscriptions *watch.Set) (manager.Session, error) {
 	start := time.Now()
-	session, err := f.Factory.Open(ctx, spec, generation, subscriptions)
+	var session manager.Session
+	var err error
+	if spec.Indexed {
+		session, err = f.index.open(ctx, spec, generation)
+	} else {
+		session, err = f.Factory.Open(ctx, spec, generation, subscriptions)
+	}
 	f.observer.mu.Lock()
 	f.observer.record(&f.observer.metrics.Initializations, time.Since(start))
 	if err != nil {
@@ -81,6 +88,9 @@ func (f *observedFactory) Open(ctx context.Context, spec manager.Spec, generatio
 	return session, err
 }
 func (f *observedFactory) DrainShard(ctx context.Context, key string) error {
+	if isIndexedShard(key) {
+		return nil
+	}
 	if drainer, ok := f.Factory.(manager.ShardDrainer); ok {
 		return drainer.DrainShard(ctx, key)
 	}

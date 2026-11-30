@@ -19,6 +19,18 @@ documents command examples, configuration, routing, freshness and policy limits.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 
+`mcp --indexed` selects saved-file definitions and references for the scoped
+profiles described in the [runtime guide](runtime.md#indexed-saved-file-queries).
+The service uses `internal/semanticindex` for package artifacts and immutable
+snapshots. The service tests exercise the selected wire tools over local IPC,
+including divergent worktrees and dependency changes with a preserved file size
+and modification time. Run them with
+`go test ./internal/service -run '^TestIndexedMCP'`. With the qualified backend
+selected through `GOPLSD_TEST_PRIVATE_GOPLS`, the
+`TestNativeEditorAndIndexedMCPIsolation` test compares exact definition and
+reference locations against native LSP and exercises an unsaved editor buffer
+alongside the saved-file index.
+
 M0 also includes [internal/contract](../internal/contract), an executable shared
 state/request/error policy with scripted transport-contract tests, and the
 opt-in [stock-gopls experiment](feasibility.md). The latter demonstrates isolated

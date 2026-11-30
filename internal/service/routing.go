@@ -32,12 +32,21 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 		return nil, err
 	}
 	defer finish()
+	if selection.Indexed && (selection.EditorSession != "" || selection.Multi) {
+		return nil, failure(contract.CodeInvalidConfiguration, nil)
+	}
 	if selection.EditorSession != "" {
 		return s.attachEditor(ctx, selection, clientID)
 	}
 	resolved, err := s.resolve(ctx, selection)
-	if err != nil || resolved == nil {
+	if err != nil {
 		return nil, err
+	}
+	if resolved == nil {
+		if selection.Indexed {
+			return nil, failure(contract.CodeUnavailableRoot, nil)
+		}
+		return nil, nil
 	}
 	key := resolutionScope(*resolved)
 	unlock, err := s.lockScope(ctx, key)
@@ -48,8 +57,14 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 	// A concurrent attach may have published a newer context while this one
 	// waited. Resolve again inside the scope gate before retiring anything.
 	resolved, err = s.resolve(ctx, selection)
-	if err != nil || resolved == nil {
+	if err != nil {
 		return nil, err
+	}
+	if resolved == nil {
+		if selection.Indexed {
+			return nil, failure(contract.CodeUnavailableRoot, nil)
+		}
+		return nil, nil
 	}
 	if resolutionScope(*resolved) != key {
 		return nil, failure(contract.CodeStaleGeneration, nil)
@@ -65,6 +80,12 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 	spec, err := contextSpec(*resolved)
 	if err != nil {
 		return nil, err
+	}
+	if selection.Indexed {
+		spec, err = indexedSpec(*resolved, spec)
+		if err != nil {
+			return nil, err
+		}
 	}
 	lease, err := s.manager.Acquire(ctx, spec, clientID, 0)
 	if err != nil {

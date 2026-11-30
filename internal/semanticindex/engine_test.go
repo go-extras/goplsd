@@ -3,6 +3,7 @@ package semanticindex
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,14 @@ import (
 	"testing"
 	"time"
 )
+
+func TestMetadataOutputBudgetAppliesToStreamCopy(t *testing.T) {
+	output := limitedOutput{max: 8}
+	source := struct{ io.Reader }{strings.NewReader("larger than the budget")}
+	if _, err := io.Copy(&output, source); !errors.Is(err, ErrInputBudget) || !output.exceeded || output.buffer.Len() > 8 {
+		t.Fatalf("stream copy returned %v, exceeded = %t, buffered bytes = %d", err, output.exceeded, output.buffer.Len())
+	}
+}
 
 func TestPublishedSnapshotsShareIdenticalPackagesAndKeepOwnPositions(t *testing.T) {
 	goExe, err := exec.LookPath("go")

@@ -178,17 +178,24 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
 		}
 	}
 	if healthy && snapshot.Revision == previous {
-		if err := subscriptions.Poll(ctx, session.NotifyChanges); err != nil {
-			m.countWatchFailure()
+		current, err := snapshotCurrent(ctx, session)
+		if err != nil {
 			m.markDegraded(e, err)
 			return err
 		}
-		m.mu.Lock()
-		e.fresh = true
-		e.failure = nil
-		e.state = "ready"
-		m.mu.Unlock()
-		return nil
+		if current {
+			if err := subscriptions.Poll(ctx, session.NotifyChanges); err != nil {
+				m.countWatchFailure()
+				m.markDegraded(e, err)
+				return err
+			}
+			m.mu.Lock()
+			e.fresh = true
+			e.failure = nil
+			e.state = "ready"
+			m.mu.Unlock()
+			return nil
+		}
 	}
 	m.mu.Lock()
 	e.fresh = false
@@ -271,6 +278,13 @@ func (m *Manager) markDegraded(e *entry, err error) {
 	m.freshnessFailures++
 }
 
+func snapshotCurrent(ctx context.Context, session Session) (bool, error) {
+	if verifier, ok := session.(SnapshotFreshness); ok {
+		return verifier.SnapshotCurrent(ctx)
+	}
+	return true, nil
+}
+
 func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error {
 	m, e := l.manager, l.entry
 	if err := ctx.Err(); err != nil {
@@ -284,6 +298,14 @@ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error
 		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
 	}
 	snapshot, err := watch.Scan(ctx, e.watchOptions)
+	if err != nil {
+		m.markDegraded(e, err)
+		return err
+	}
+	m.mu.Lock()
+	session := e.session
+	m.mu.Unlock()
+	current, err := snapshotCurrent(ctx, session)
 	if err != nil {
 		m.markDegraded(e, err)
 		return err
@@ -304,7 +326,7 @@ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error
 		return e.failure
 	default:
 	}
-	if snapshot.Revision != metadata.Revision {
+	if snapshot.Revision != metadata.Revision || !current {
 		m.freshnessFailures++
 		e.fresh = false
 		e.state = "degraded"
@@ -361,6 +383,15 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 	}
 	defer finish()
 	m, e := l.manager, l.entry
+	if e.spec.Indexed {
+		// The indexed client exposes only its own read-only tools, not native
+		// provider schemas. The same acceptance fence validates both routes.
+		result, err := client.CallTool(ctx, params)
+		if checkErr := l.accept(ctx, metadata, result); checkErr != nil {
+			return nil, metadata, checkErr
+		}
+		return result, metadata, err
+	}
 	m.mu.Lock()
 	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
 	m.mu.Unlock()
