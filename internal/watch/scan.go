@@ -33,6 +33,7 @@ type scanner struct {
 	ctx       context.Context
 	options   Options
 	previous  map[string]Fingerprint
+	reuseFS   map[uint64]bool
 	filters   []directoryFilter
 	result    Snapshot
 	scopes    []scanScope
@@ -63,7 +64,7 @@ func scan(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, 
 	if err != nil {
 		return Snapshot{}, err
 	}
-	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, filters: filters,
+	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reuseFS: make(map[uint64]bool), filters: filters,
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
 	roots := make(map[string]scanRoot, len(options.bindings))
 	defer func() {
@@ -400,7 +401,19 @@ func (s *scanner) reuse(path, physical string, current fs.FileInfo) (Fingerprint
 }
 
 func (s *scanner) contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byte, bool) {
-	if !contentReuseFilesystem(path) {
+	domain, ok := contentReuseDomain(path)
+	if !ok {
+		return [reuseIdentitySize]byte{}, false
+	}
+	if s.reuseFS == nil {
+		s.reuseFS = make(map[uint64]bool)
+	}
+	supported, known := s.reuseFS[domain]
+	if !known {
+		supported = contentReuseFilesystem(path)
+		s.reuseFS[domain] = supported
+	}
+	if !supported {
 		return [reuseIdentitySize]byte{}, false
 	}
 	return contentReuseIdentity(path, info)

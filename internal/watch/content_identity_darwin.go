@@ -14,6 +14,12 @@ func contentReuseFilesystem(string) bool {
 	return true
 }
 
+func contentReuseDomain(string) (uint64, bool) {
+	// Generation counts are independently validated per file, so a single
+	// scanner-local cache domain is sufficient for the cheap capability gate.
+	return 0, true
+}
+
 func contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byte, bool) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || stat.Dev < 0 {

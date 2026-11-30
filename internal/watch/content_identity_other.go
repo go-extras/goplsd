@@ -13,3 +13,7 @@ func contentReuseIdentity(string, fs.FileInfo) ([reuseIdentitySize]byte, bool) {
 func contentReuseFilesystem(string) bool {
 	return false
 }
+
+func contentReuseDomain(string) (uint64, bool) {
+	return 0, false
+}

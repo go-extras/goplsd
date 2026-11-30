@@ -57,6 +57,18 @@ func contentReuseFilesystem(path string) bool {
 	}
 }
 
+func contentReuseDomain(path string) (uint64, bool) {
+	if !linuxContentReuseSupported() {
+		return 0, false
+	}
+	var info unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT,
+		unix.STATX_MNT_ID_UNIQUE, &info); err != nil || info.Mask&unix.STATX_MNT_ID_UNIQUE == 0 {
+		return 0, false
+	}
+	return info.Mnt_id, true
+}
+
 func contentReuseIdentity(_ string, info fs.FileInfo) ([reuseIdentitySize]byte, bool) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
