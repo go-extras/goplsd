@@ -186,7 +186,7 @@ def service_state(args, runtime, env):
     index = status.get("index") or {}
     for key in ("externalBytes", "externalHashedBytes", "externalGoCandidates", "externalObservationReuses",
                 "metadataJobs", "metadataReuses", "speculativeMetadataReuses", "retainedGraphBytes",
-                "retainedExternalInventories", "retainedExternalFiles"):
+                "retainedExternalInventories", "retainedExternalFiles", "retainedExternalBytes"):
         if key in index:
             state[key] = index[key]
     return state

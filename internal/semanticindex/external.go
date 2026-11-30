@@ -159,11 +159,16 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 // An external witness retains its package-key inventory for a private
 // speculative successor. Publication still requires a new complete scan.
 type externalWitness struct {
-	options      watch.Options
-	revision     string
-	inputs       watch.Snapshot
-	observations *watch.Observation[watch.Snapshot]
-	moduleFiles  []string
+	options          watch.Options
+	revision         string
+	inputs           []byte
+	inputFiles       int
+	inputBytes       int64
+	inputHashedBytes int64
+	inputAliases     bool
+	maxFiles         int
+	observations     *watch.Observation[watch.Snapshot]
+	moduleFiles      []string
 }
 
 func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
@@ -221,21 +226,20 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 }
 
 func newExternalWitness(options watch.Options, inputs watch.Snapshot, retain bool) *externalWitness {
-	witness := &externalWitness{options: options, revision: inputs.Revision}
+	witness := &externalWitness{options: options, revision: inputs.Revision, maxFiles: options.MaxFiles}
 	if retain {
-		witness.inputs = retainedExternalInputs(inputs)
+		if retained, err := retainExternalInputs(inputs); err == nil {
+			witness.inputs = retained
+			witness.inputFiles = len(inputs.Entries)
+			witness.inputBytes = inputs.Bytes
+			witness.inputHashedBytes = inputs.HashedBytes
+			witness.inputAliases = inputs.HasAliases
+		}
 	}
 	witness.observations = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
 		return watch.Scan(ctx, witness.options)
 	})
 	return witness
-}
-
-// Pinned roots live in options and need not be duplicated with the retained
-// fingerprints used by package key construction.
-func retainedExternalInputs(inputs watch.Snapshot) watch.Snapshot {
-	return watch.Snapshot{Entries: inputs.Entries, Revision: inputs.Revision, Bytes: inputs.Bytes,
-		HashedBytes: inputs.HashedBytes, HasAliases: inputs.HasAliases}
 }
 
 func (w *externalWitness) current(ctx context.Context) (bool, error) {

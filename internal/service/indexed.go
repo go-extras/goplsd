@@ -112,6 +112,7 @@ func (p *indexPool) status() IndexStatus {
 		status.RetainedGraphBytes += owned.RetainedGraphBytes
 		status.RetainedExternalSets += owned.RetainedExternalSets
 		status.RetainedExternalFiles += owned.RetainedExternalFiles
+		status.RetainedExternalBytes += owned.RetainedExternalBytes
 		status.ArtifactHits += owned.ArtifactHits
 		status.TypeChecks += owned.TypeChecks
 		status.ExternalBytes += owned.ExternalBytes

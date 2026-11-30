@@ -683,6 +683,7 @@ type Ownership struct {
 	RetainedGraphBytes    int   `json:"retainedGraphBytes"`
 	RetainedExternalSets  int   `json:"retainedExternalInventories"`
 	RetainedExternalFiles int   `json:"retainedExternalFiles"`
+	RetainedExternalBytes int   `json:"retainedExternalBytes"`
 	ArtifactHits          int   `json:"artifactHits"`
 	TypeChecks            int   `json:"typeChecks"`
 	ExternalBytes         int64 `json:"externalBytes"`
@@ -703,7 +704,7 @@ func (e *Engine) Ownership() Ownership {
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
 	retainedExternal := make(map[*externalWitness]struct{})
 	countExternal := func(witness *externalWitness) {
-		if witness == nil || witness.inputs.Entries == nil {
+		if witness == nil || len(witness.inputs) == 0 {
 			return
 		}
 		if _, counted := retainedExternal[witness]; counted {
@@ -711,7 +712,8 @@ func (e *Engine) Ownership() Ownership {
 		}
 		retainedExternal[witness] = struct{}{}
 		status.RetainedExternalSets++
-		status.RetainedExternalFiles += len(witness.inputs.Entries)
+		status.RetainedExternalFiles += witness.inputFiles
+		status.RetainedExternalBytes += cap(witness.inputs)
 	}
 	for _, live := range e.checkouts {
 		status.Snapshots += len(live.versions)

@@ -48,8 +48,7 @@ func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, build
 		return discoveredInputs{}, false
 	}
 	observed := p.observed.matches(prior)
-	speculative := p.observed.speculative && prior.external != nil &&
-		prior.external.inputs.Revision == prior.external.revision && prior.external.inputs.Entries != nil
+	speculative := p.observed.speculative && prior.external != nil && len(prior.external.inputs) != 0
 	if !observed && !speculative {
 		return discoveredInputs{}, false
 	}
@@ -68,9 +67,12 @@ func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, build
 	if decodeErr != nil || closeErr != nil || len(order) == 0 || !verifyChangedGoHeaders(order, prior, changed, builder) {
 		return discoveredInputs{}, false
 	}
-	inputs := prior.external.inputs
-	if observed {
-		inputs = p.observed.inputs
+	inputs := p.observed.inputs
+	if speculative {
+		inputs, err = restoreExternalInputs(prior.external.inputs, prior.external)
+		if err != nil {
+			return discoveredInputs{}, false
+		}
 	}
 	discovery := discoveredInputs{
 		order: order, inputs: inputs, external: prior.external,
