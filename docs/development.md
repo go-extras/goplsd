@@ -61,6 +61,10 @@ against independent gopls and earlier indexed builds. Linux and macOS can
 verify unaliased physical roots using a single kernel path resolution at each
 fence. The watch scanner uses portable path and identity checks for aliases
 and when native resolution is unavailable.
+Indexed verification also observes alternate module package directories and
+the source presence that can make an import ambiguous. Use
+`go test ./internal/service -run '^TestIndexedMCPRejectsNewAlternateModulePackage$'`
+for the native IPC regression.
 
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths

@@ -788,8 +788,8 @@ correct pair after a save as the independent gopls control. The
 `retained-metadata-*.json` [raw samples](../research/performance-evidence/indexed-observations)
 include the service counters and all answer digests.
 
-The production path still runs metadata discovery after a save. The current
-inventory covers the package selected by Go and misses some directories where
+The production path still runs metadata discovery after a save. The baseline
+inventory covered the package selected by Go and missed some directories where
 Go looked for a competing provider. Go considers all build-list modules whose
 paths are prefixes of the package path. For this check, a Go source file can
 make a directory a provider even when build constraints exclude it later.
@@ -807,7 +807,7 @@ both module declarations unchanged. The independent `go list` command reports
 | Add competing package and save a body edit | Rejected the ambiguous graph | Accepted the stale result |
 
 The second row rules out promoting the prototype. The first row identifies a
-freshness gap in the current warm path. A reusable graph needs a complete
+freshness gap in the baseline warm path. A reusable graph needs a complete
 record of relevant dependency resolution inputs, including absence of
 competing package directories and source files, selected module versions and
 replacements, module declarations, and SDK inputs. Observe those facts before
@@ -849,6 +849,91 @@ For the timed comparison, use `scale_indexed_mcp.py` from the prototype with
 the independent arm with the same SDK, qualified backend, and oracle. The
 prototype harness records `status.index` before and after the save outside
 the measured interval. Render the chart with `compare_indexed_observations.py`.
+
+### Observing competing module providers
+
+The indexed runtime now derives candidate package directories from the
+selected import paths, the main module's verified `go.sum`, and its `replace`
+directives. Offline read-only module resolution requires a full recorded
+module checksum to fetch a downloadable provider. The planner considers
+distinct module prefixes, encodes cache paths using Go's module escaping,
+and retains possible versions from the observed checksums. A local
+replacement also contributes intervening `go.mod` paths because those can
+hide a directory from Go's package lookup. This may check historical versions
+outside the current build list. [Go package and module resolution](https://go.dev/ref/mod#resolve-pkg-mod)
+
+The scanner observes source-file presence through pinned directory handles.
+Absent and empty directories mean no provider. A non-directory Go source
+entry can establish a provider even with an inactive build tag. The scanner
+records this fact in the existing external revision and reads no source bytes
+from candidate directories. A changed revision triggers normal Go discovery.
+The retained graph prototype still requires a complete proof of metadata
+resolution before it can skip any Go commands.
+
+The MCP regression covers a newly created directory, an existing empty
+directory, an edit concurrent with a body save, and a versioned replacement.
+For each case, the direct `go list` oracle reports ambiguity, the indexed
+query refuses the result, and removing the competing source restores the
+original answer. The fixture runs under Go 1.26.11 and Go 1.27.4. A separate
+watch test verifies that a directory named `.go` has no effect and edits to
+an existing provider's bytes do not change the presence record.
+
+Two paired Linux amd64 blocks on one worktree compared `e89b92e` with
+`b55f721` using the same qualified Go 1.27.4 SDK, backend, and answer oracle.
+The sequence was prior, provider checks, two independent gopls trials,
+provider checks, prior. Every trial matched the oracle with no failed
+queries, failed saves, or OOM kills. Both indexed builds retained their epoch
+after the save. The candidate reported 108 directory probes per snapshot in
+both trials. The earlier trace observed 77 missing candidate paths for the
+same workload. The checksum-based plan also includes historical versions
+whose presence could be relevant to a later load.
+
+| Mode | Warm pair by block | Warm burst CPU by block | Save to verified answer by block | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 47.0 ms pooled | 0.47 s pooled | 67.1 ms pooled | 2,801 MiB pooled |
+| Prior indexed, `e89b92e` | 1.043, 1.051 s | 10.28, 10.47 s | 4.859, 4.862 s | 354, 359 MiB |
+| Provider checks, `b55f721` | 1.045, 1.039 s | 10.48, 10.23 s | 4.847, 4.875 s | 361, 353 MiB |
+
+![Warm MCP pairs, post-save answers, and CPU time with competing provider checks](scale-figures/indexed-mcp-alternate-modules.svg)
+
+The timings stayed in the same range in these two blocks. The measurements
+do not establish a throughput or memory improvement from this correctness
+check. Steady PSS in the new build was about eight times lower than in
+independent gopls, while a warm pair and a post-save answer remained about
+22 and 72 times slower, respectively.
+
+One follow-up cohort ran five distinct worktrees and five simultaneous
+clients, with five warm pairs per client. The order was prior, independent,
+provider checks. All 25 answers per arm matched the oracle. There were no
+failed operations or OOM kills. Tree PSS includes the launchers and other
+descendants. Each cell is one burst.
+
+| Mode | Median warm pair and range | Warm burst CPU | Steady tree PSS | Peak tree PSS | Steady processes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 64.1 ms (57.0–87.6 ms) | 2.41 s | 11,959 MiB | 11,959 MiB | 10 |
+| Prior indexed, `e89b92e` | 2.047 s (1.574–2.080 s) | 27.87 s | 381 MiB | 841 MiB | 6 |
+| Provider checks, `b55f721` | 2.063 s (1.581–2.087 s) | 28.07 s | 391 MiB | 825 MiB | 6 |
+
+The service counted 540 candidate paths across the five snapshots. The
+indexed build used 30.6 times less steady tree PSS than separate processes
+and took 32.2 times as long for the median warm pair. The single burst shows
+the tradeoff at this cohort size. Additional repetitions would be needed to
+attribute the small before/after differences to the new probes.
+
+The final implementation checks cancellation between directory pages and
+stops reading when it finds a provider. One same-fixture Linux run of
+`0a31e31` retained 108 probes, matched the save oracle, and preserved the
+index epoch. It measured 1.038 s per warm pair, 4.850 s to the verified
+post-save answer, 10.41 s of warm CPU, 359 MiB steady tree PSS, and 906 MiB
+peak. This was a single follow-up run.
+
+Use `scale_indexed_mcp.py` from `b55f721` with `--contexts 1 --scenarios
+saved --rounds 6 --extended --save-body`. For the five-worktree cohort, use
+`--contexts 5 --scenarios saved --rounds 5 --extended`, with one repetition
+per arm. The `alternate-module-*.json`
+[raw runs](../research/performance-evidence/indexed-observations) retain
+query timings, corroborating service counters, and process-tree samples.
+Render the chart with `compare_indexed_observations.py`.
 
 ## Overlapping checkout and dependency checks
 
