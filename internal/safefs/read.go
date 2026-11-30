@@ -82,7 +82,7 @@ func OpenRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 // retain os.ErrNotExist so callers can distinguish an allowed absent endpoint.
 func ReadFile(ctx context.Context, root *os.Root, name string, maxBytes int64) ([]byte, fs.FileInfo, error) {
 	var content bytes.Buffer
-	info, err := copyFile(ctx, root, name, maxBytes, &content)
+	info, err := copyFile(ctx, root, name, maxBytes, &content, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -91,17 +91,26 @@ func ReadFile(ctx context.Context, root *os.Root, name string, maxBytes int64) (
 
 // HashFile streams file contents instead of allocating a file-sized buffer.
 func HashFile(ctx context.Context, root *os.Root, name string, maxBytes int64) ([sha256.Size]byte, fs.FileInfo, error) {
+	return HashFileWithBuffer(ctx, root, name, maxBytes, nil)
+}
+
+// HashFileWithBuffer reuses an optional buffer owned by the caller until the
+// read returns. An empty buffer uses the default copy buffer.
+func HashFileWithBuffer(ctx context.Context, root *os.Root, name string, maxBytes int64, buffer []byte) ([sha256.Size]byte, fs.FileInfo, error) {
+	if len(buffer) == 0 {
+		buffer = nil
+	}
 	hash := sha256.New()
-	info, err := copyFile(ctx, root, name, maxBytes, hash)
+	info, err := copyFile(ctx, root, name, maxBytes, hash, buffer)
 	if err != nil {
 		return [sha256.Size]byte{}, nil, err
 	}
 	var digest [sha256.Size]byte
-	copy(digest[:], hash.Sum(nil))
+	_ = hash.Sum(digest[:0])
 	return digest, info, nil
 }
 
-func copyFile(ctx context.Context, root *os.Root, name string, maxBytes int64, destination io.Writer) (_ fs.FileInfo, err error) {
+func copyFile(ctx context.Context, root *os.Root, name string, maxBytes int64, destination io.Writer, buffer []byte) (_ fs.FileInfo, err error) {
 	if maxBytes < 0 || maxBytes == math.MaxInt64 {
 		return nil, fs.ErrInvalid
 	}
@@ -116,7 +125,7 @@ func copyFile(ctx context.Context, root *os.Root, name string, maxBytes int64, d
 	if before.Size() < 0 || before.Size() > maxBytes {
 		return nil, ErrTooLarge
 	}
-	n, err := io.Copy(destination, contextReader{ctx, io.LimitReader(file, maxBytes+1)})
+	n, err := io.CopyBuffer(destination, contextReader{ctx, io.LimitReader(file, maxBytes+1)}, buffer)
 	if err != nil {
 		return nil, err
 	}

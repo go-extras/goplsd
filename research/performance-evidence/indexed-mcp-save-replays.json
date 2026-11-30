@@ -1,0 +1,1693 @@
+{
+  "format": 1,
+  "runs": [
+    {
+      "pair": 1,
+      "result": {
+        "arms": [
+          "independent-gopls",
+          "indexed-mcp"
+        ],
+        "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+        "brokerSHA256": "cad762ff8b528bf442273f8261081a7fe55a297121212971f5bcb8da47bd199c",
+        "brokerVCS": {
+          "vcs.modified": "false",
+          "vcs.revision": "85cda6ad5cd0ea0d4afa4b515371a8e54fcef088",
+          "vcs.time": "2026-11-30T02:54:56Z"
+        },
+        "cache": {
+          "goBuild": "copied prepared fixture cache",
+          "goModule": "copied offline cache",
+          "goplsDisk": "empty per cell",
+          "os": "uncontrolled"
+        },
+        "cgroup": {
+          "cpu.max": "1200000 100000",
+          "memory.max": "47244640256",
+          "memory.swap.max": "0"
+        },
+        "fixture": {
+          "corpus": "ptah",
+          "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+          "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+        },
+        "format": 1,
+        "harnessSHA256": "f9e45d5501d7ad213a40cc45fa3739956798e979762e9032aa485165da627c40",
+        "limits": "extended",
+        "observations": [
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": 0.0,
+              "descriptors": 0,
+              "processCount": 0,
+              "pssBytes": 0,
+              "rootProcessCount": 0
+            },
+            "arm": "independent-gopls",
+            "attachCPUSeconds": 56.67,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 6144.760896,
+                "initializeMs": 54.885883,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "excludedNativeTestReferences": 0,
+                    "ms": 84.823864
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "excludedNativeTestReferences": 0,
+                    "ms": 65.8679
+                  }
+                ],
+                "workspaceReadyMs": 5992.400173
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 2960293888,
+            "productStartAndRegistrationMs": 0.016782,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 65.448153,
+              "writeMs": 0.176272
+            },
+            "scenario": "saved",
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2960293888,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2960293888,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2960293888,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2960293888,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2960293888,
+                "rootProcessCount": 1
+              }
+            ],
+            "steadyPSSBytes": 2960293888,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "excludedNativeTestReferences": 0,
+                  "ms": 50.463276
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "excludedNativeTestReferences": 0,
+                  "ms": 47.166104
+                }
+              ]
+            ],
+            "warmCPUSeconds": 0.1599999999999966,
+            "warmWallMs": 99.65518
+          },
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 395022336,
+              "rootProcessCount": 1
+            },
+            "arm": "indexed-mcp",
+            "attachCPUSeconds": 38.88,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 28769.896458,
+                "initializeMs": 20116.34022,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "ms": 4340.568984
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "ms": 4311.437288
+                  }
+                ],
+                "workspaceReadyMs": null
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 841568256,
+            "productStartAndRegistrationMs": 91.481463,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 21456.7104,
+              "sameIndexEpoch": false,
+              "writeMs": 0.248969
+            },
+            "scenario": "saved",
+            "service": {
+              "editorSessions": 0,
+              "indexedContexts": 1,
+              "mcpClients": 1,
+              "nativeBackends": 0,
+              "nativeSessions": 0
+            },
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 35,
+                "processCount": 2,
+                "pssBytes": 387080192,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 26,
+                "processCount": 2,
+                "pssBytes": 387940352,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 24,
+                "processCount": 2,
+                "pssBytes": 388612096,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 34,
+                "processCount": 2,
+                "pssBytes": 385986560,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 27,
+                "processCount": 2,
+                "pssBytes": 385806336,
+                "rootProcessCount": 2
+              }
+            ],
+            "steadyPSSBytes": 387080192,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "ms": 4297.481439
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "ms": 4352.540792
+                }
+              ]
+            ],
+            "warmCPUSeconds": 10.049999999999997,
+            "warmWallMs": 8651.226186
+          }
+        ],
+        "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+        "platform": {
+          "arch": "x86_64",
+          "os": "Linux"
+        },
+        "repeats": 1,
+        "requestedContexts": [
+          1
+        ],
+        "samples": {
+          "memoryIntervalSeconds": 0.5,
+          "warmRoundsPerContext": 2
+        },
+        "saveVariant": "body",
+        "scenarios": [
+          "saved"
+        ],
+        "smoke": false,
+        "tools": {
+          "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+          "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+          "goVersion": "go1.27.4"
+        },
+        "variant": "identical"
+      },
+      "variant": "before"
+    },
+    {
+      "pair": 1,
+      "result": {
+        "arms": [
+          "indexed-mcp"
+        ],
+        "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+        "brokerSHA256": "51a566542e3d5d140ed97a71647e36ffe3ba45fbe5946f27e2bd38e32fbfae45",
+        "brokerVCS": {
+          "vcs.modified": "false",
+          "vcs.revision": "5feaba0d5b9f5fd778181e8a729fefd03a915aaa",
+          "vcs.time": "2026-11-30T03:22:10Z"
+        },
+        "cache": {
+          "goBuild": "copied prepared fixture cache",
+          "goModule": "copied offline cache",
+          "goplsDisk": "empty per cell",
+          "os": "uncontrolled"
+        },
+        "cgroup": {
+          "cpu.max": "1200000 100000",
+          "memory.max": "47244640256",
+          "memory.swap.max": "0"
+        },
+        "fixture": {
+          "corpus": "ptah",
+          "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+          "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+        },
+        "format": 1,
+        "harnessSHA256": "f9e45d5501d7ad213a40cc45fa3739956798e979762e9032aa485165da627c40",
+        "limits": "extended",
+        "observations": [
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 394170368,
+              "rootProcessCount": 1
+            },
+            "arm": "indexed-mcp",
+            "attachCPUSeconds": 39.26,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 29004.747333,
+                "initializeMs": 20262.356132,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "ms": 4352.061957
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "ms": 4388.480256
+                  }
+                ],
+                "workspaceReadyMs": null
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 854536192,
+            "productStartAndRegistrationMs": 93.544924,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 8482.341215,
+              "sameIndexEpoch": true,
+              "writeMs": 0.256513
+            },
+            "scenario": "saved",
+            "service": {
+              "editorSessions": 0,
+              "indexedContexts": 1,
+              "mcpClients": 1,
+              "nativeBackends": 0,
+              "nativeSessions": 0
+            },
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 1399,
+                "processCount": 2,
+                "pssBytes": 390922240,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 1400,
+                "processCount": 2,
+                "pssBytes": 390746112,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 1400,
+                "processCount": 2,
+                "pssBytes": 387952640,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 1399,
+                "processCount": 2,
+                "pssBytes": 389582848,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 1404,
+                "processCount": 2,
+                "pssBytes": 388091904,
+                "rootProcessCount": 2
+              }
+            ],
+            "steadyPSSBytes": 389582848,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "ms": 4372.327961
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "ms": 4345.603523
+                }
+              ]
+            ],
+            "warmCPUSeconds": 10.11,
+            "warmWallMs": 8719.916078
+          }
+        ],
+        "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+        "platform": {
+          "arch": "x86_64",
+          "os": "Linux"
+        },
+        "repeats": 1,
+        "requestedContexts": [
+          1
+        ],
+        "samples": {
+          "memoryIntervalSeconds": 0.5,
+          "warmRoundsPerContext": 2
+        },
+        "saveVariant": "body",
+        "scenarios": [
+          "saved"
+        ],
+        "smoke": false,
+        "tools": {
+          "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+          "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+          "goVersion": "go1.27.4"
+        },
+        "variant": "identical"
+      },
+      "variant": "after"
+    },
+    {
+      "pair": 2,
+      "result": {
+        "arms": [
+          "indexed-mcp"
+        ],
+        "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+        "brokerSHA256": "51a566542e3d5d140ed97a71647e36ffe3ba45fbe5946f27e2bd38e32fbfae45",
+        "brokerVCS": {
+          "vcs.modified": "false",
+          "vcs.revision": "5feaba0d5b9f5fd778181e8a729fefd03a915aaa",
+          "vcs.time": "2026-11-30T03:22:10Z"
+        },
+        "cache": {
+          "goBuild": "copied prepared fixture cache",
+          "goModule": "copied offline cache",
+          "goplsDisk": "empty per cell",
+          "os": "uncontrolled"
+        },
+        "cgroup": {
+          "cpu.max": "1200000 100000",
+          "memory.max": "47244640256",
+          "memory.swap.max": "0"
+        },
+        "fixture": {
+          "corpus": "ptah",
+          "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+          "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+        },
+        "format": 1,
+        "harnessSHA256": "f9e45d5501d7ad213a40cc45fa3739956798e979762e9032aa485165da627c40",
+        "limits": "extended",
+        "observations": [
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 395882496,
+              "rootProcessCount": 1
+            },
+            "arm": "indexed-mcp",
+            "attachCPUSeconds": 38.86,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 28757.596596,
+                "initializeMs": 20070.559157,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "ms": 4344.212139
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "ms": 4341.296293
+                  }
+                ],
+                "workspaceReadyMs": null
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 851656704,
+            "productStartAndRegistrationMs": 83.419516,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 8682.12001,
+              "sameIndexEpoch": true,
+              "writeMs": 0.206799
+            },
+            "scenario": "saved",
+            "service": {
+              "editorSessions": 0,
+              "indexedContexts": 1,
+              "mcpClients": 1,
+              "nativeBackends": 0,
+              "nativeSessions": 0
+            },
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 20,
+                "processCount": 2,
+                "pssBytes": 389431296,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 26,
+                "processCount": 2,
+                "pssBytes": 388886528,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 26,
+                "processCount": 2,
+                "pssBytes": 392097792,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 29,
+                "processCount": 2,
+                "pssBytes": 392998912,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 26,
+                "processCount": 2,
+                "pssBytes": 393015296,
+                "rootProcessCount": 2
+              }
+            ],
+            "steadyPSSBytes": 392097792,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "ms": 4340.63017
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "ms": 4332.142808
+                }
+              ]
+            ],
+            "warmCPUSeconds": 10.040000000000006,
+            "warmWallMs": 8674.312245
+          }
+        ],
+        "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+        "platform": {
+          "arch": "x86_64",
+          "os": "Linux"
+        },
+        "repeats": 1,
+        "requestedContexts": [
+          1
+        ],
+        "samples": {
+          "memoryIntervalSeconds": 0.5,
+          "warmRoundsPerContext": 2
+        },
+        "saveVariant": "body",
+        "scenarios": [
+          "saved"
+        ],
+        "smoke": false,
+        "tools": {
+          "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+          "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+          "goVersion": "go1.27.4"
+        },
+        "variant": "identical"
+      },
+      "variant": "after"
+    },
+    {
+      "pair": 2,
+      "result": {
+        "arms": [
+          "independent-gopls",
+          "indexed-mcp"
+        ],
+        "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+        "brokerSHA256": "cad762ff8b528bf442273f8261081a7fe55a297121212971f5bcb8da47bd199c",
+        "brokerVCS": {
+          "vcs.modified": "false",
+          "vcs.revision": "85cda6ad5cd0ea0d4afa4b515371a8e54fcef088",
+          "vcs.time": "2026-11-30T02:54:56Z"
+        },
+        "cache": {
+          "goBuild": "copied prepared fixture cache",
+          "goModule": "copied offline cache",
+          "goplsDisk": "empty per cell",
+          "os": "uncontrolled"
+        },
+        "cgroup": {
+          "cpu.max": "1200000 100000",
+          "memory.max": "47244640256",
+          "memory.swap.max": "0"
+        },
+        "fixture": {
+          "corpus": "ptah",
+          "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+          "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+        },
+        "format": 1,
+        "harnessSHA256": "f9e45d5501d7ad213a40cc45fa3739956798e979762e9032aa485165da627c40",
+        "limits": "extended",
+        "observations": [
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": 0.0,
+              "descriptors": 0,
+              "processCount": 0,
+              "pssBytes": 0,
+              "rootProcessCount": 0
+            },
+            "arm": "independent-gopls",
+            "attachCPUSeconds": 53.39,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 5894.711085,
+                "initializeMs": 14.406764,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "excludedNativeTestReferences": 0,
+                    "ms": 111.12747
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "excludedNativeTestReferences": 0,
+                    "ms": 56.215231
+                  }
+                ],
+                "workspaceReadyMs": 5725.518213
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 2962240512,
+            "productStartAndRegistrationMs": 0.012293,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 66.782751,
+              "writeMs": 0.150152
+            },
+            "scenario": "saved",
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2962240512,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2962240512,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2962240512,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2962240512,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2962240512,
+                "rootProcessCount": 1
+              }
+            ],
+            "steadyPSSBytes": 2962240512,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "excludedNativeTestReferences": 0,
+                  "ms": 51.054889
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "excludedNativeTestReferences": 0,
+                  "ms": 50.742922
+                }
+              ]
+            ],
+            "warmCPUSeconds": 0.1599999999999966,
+            "warmWallMs": 103.525572
+          },
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 398860288,
+              "rootProcessCount": 1
+            },
+            "arm": "indexed-mcp",
+            "attachCPUSeconds": 38.74,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 28784.703937,
+                "initializeMs": 20141.361411,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "ms": 4360.504112
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "ms": 4281.153293
+                  }
+                ],
+                "workspaceReadyMs": null
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 906428416,
+            "productStartAndRegistrationMs": 130.31184,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 21516.633266,
+              "sameIndexEpoch": false,
+              "writeMs": 0.283894
+            },
+            "scenario": "saved",
+            "service": {
+              "editorSessions": 0,
+              "indexedContexts": 1,
+              "mcpClients": 1,
+              "nativeBackends": 0,
+              "nativeSessions": 0
+            },
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 26,
+                "processCount": 2,
+                "pssBytes": 388624384,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 24,
+                "processCount": 2,
+                "pssBytes": 384950272,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 29,
+                "processCount": 2,
+                "pssBytes": 388255744,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 27,
+                "processCount": 2,
+                "pssBytes": 383897600,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 26,
+                "processCount": 2,
+                "pssBytes": 393056256,
+                "rootProcessCount": 2
+              }
+            ],
+            "steadyPSSBytes": 388255744,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "ms": 4297.521734
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "ms": 4295.181461
+                }
+              ]
+            ],
+            "warmCPUSeconds": 9.989999999999995,
+            "warmWallMs": 8594.569659
+          }
+        ],
+        "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+        "platform": {
+          "arch": "x86_64",
+          "os": "Linux"
+        },
+        "repeats": 1,
+        "requestedContexts": [
+          1
+        ],
+        "samples": {
+          "memoryIntervalSeconds": 0.5,
+          "warmRoundsPerContext": 2
+        },
+        "saveVariant": "body",
+        "scenarios": [
+          "saved"
+        ],
+        "smoke": false,
+        "tools": {
+          "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+          "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+          "goVersion": "go1.27.4"
+        },
+        "variant": "identical"
+      },
+      "variant": "before"
+    },
+    {
+      "pair": 3,
+      "result": {
+        "arms": [
+          "independent-gopls",
+          "indexed-mcp"
+        ],
+        "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+        "brokerSHA256": "cad762ff8b528bf442273f8261081a7fe55a297121212971f5bcb8da47bd199c",
+        "brokerVCS": {
+          "vcs.modified": "false",
+          "vcs.revision": "85cda6ad5cd0ea0d4afa4b515371a8e54fcef088",
+          "vcs.time": "2026-11-30T02:54:56Z"
+        },
+        "cache": {
+          "goBuild": "copied prepared fixture cache",
+          "goModule": "copied offline cache",
+          "goplsDisk": "empty per cell",
+          "os": "uncontrolled"
+        },
+        "cgroup": {
+          "cpu.max": "1200000 100000",
+          "memory.max": "47244640256",
+          "memory.swap.max": "0"
+        },
+        "fixture": {
+          "corpus": "ptah",
+          "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+          "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+        },
+        "format": 1,
+        "harnessSHA256": "f9e45d5501d7ad213a40cc45fa3739956798e979762e9032aa485165da627c40",
+        "limits": "extended",
+        "observations": [
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": 0.0,
+              "descriptors": 0,
+              "processCount": 0,
+              "pssBytes": 0,
+              "rootProcessCount": 0
+            },
+            "arm": "independent-gopls",
+            "attachCPUSeconds": 54.58,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 5988.075119,
+                "initializeMs": 15.526806,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "excludedNativeTestReferences": 0,
+                    "ms": 57.062948
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "excludedNativeTestReferences": 0,
+                    "ms": 48.189125
+                  }
+                ],
+                "workspaceReadyMs": 5880.518186
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 3025401856,
+            "productStartAndRegistrationMs": 0.015038,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 70.381349,
+              "writeMs": 0.142398
+            },
+            "scenario": "saved",
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 3025389568,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 3025389568,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 3025389568,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 3025389568,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 3025389568,
+                "rootProcessCount": 1
+              }
+            ],
+            "steadyPSSBytes": 3025389568,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "excludedNativeTestReferences": 0,
+                  "ms": 49.396468
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "excludedNativeTestReferences": 0,
+                  "ms": 48.193053
+                }
+              ]
+            ],
+            "warmCPUSeconds": 0.14999999999999858,
+            "warmWallMs": 99.895201
+          },
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 400211968,
+              "rootProcessCount": 1
+            },
+            "arm": "indexed-mcp",
+            "attachCPUSeconds": 38.830000000000005,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 28667.858171,
+                "initializeMs": 19769.234531,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "ms": 4331.096797
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "ms": 4565.478617
+                  }
+                ],
+                "workspaceReadyMs": null
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 857554944,
+            "productStartAndRegistrationMs": 95.697513,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 21273.199248,
+              "sameIndexEpoch": false,
+              "writeMs": 0.163077
+            },
+            "scenario": "saved",
+            "service": {
+              "editorSessions": 0,
+              "indexedContexts": 1,
+              "mcpClients": 1,
+              "nativeBackends": 0,
+              "nativeSessions": 0
+            },
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 26,
+                "processCount": 2,
+                "pssBytes": 390443008,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 24,
+                "processCount": 2,
+                "pssBytes": 391217152,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 29,
+                "processCount": 2,
+                "pssBytes": 388268032,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 28,
+                "processCount": 2,
+                "pssBytes": 390897664,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 28,
+                "processCount": 2,
+                "pssBytes": 395800576,
+                "rootProcessCount": 2
+              }
+            ],
+            "steadyPSSBytes": 390897664,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "ms": 4283.519522
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "ms": 5404.419527
+                }
+              ]
+            ],
+            "warmCPUSeconds": 11.25,
+            "warmWallMs": 9689.88855
+          }
+        ],
+        "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+        "platform": {
+          "arch": "x86_64",
+          "os": "Linux"
+        },
+        "repeats": 1,
+        "requestedContexts": [
+          1
+        ],
+        "samples": {
+          "memoryIntervalSeconds": 0.5,
+          "warmRoundsPerContext": 2
+        },
+        "saveVariant": "body",
+        "scenarios": [
+          "saved"
+        ],
+        "smoke": false,
+        "tools": {
+          "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+          "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+          "goVersion": "go1.27.4"
+        },
+        "variant": "identical"
+      },
+      "variant": "before"
+    },
+    {
+      "pair": 3,
+      "result": {
+        "arms": [
+          "indexed-mcp"
+        ],
+        "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+        "brokerSHA256": "51a566542e3d5d140ed97a71647e36ffe3ba45fbe5946f27e2bd38e32fbfae45",
+        "brokerVCS": {
+          "vcs.modified": "false",
+          "vcs.revision": "5feaba0d5b9f5fd778181e8a729fefd03a915aaa",
+          "vcs.time": "2026-11-30T03:22:10Z"
+        },
+        "cache": {
+          "goBuild": "copied prepared fixture cache",
+          "goModule": "copied offline cache",
+          "goplsDisk": "empty per cell",
+          "os": "uncontrolled"
+        },
+        "cgroup": {
+          "cpu.max": "1200000 100000",
+          "memory.max": "47244640256",
+          "memory.swap.max": "0"
+        },
+        "fixture": {
+          "corpus": "ptah",
+          "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+          "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+        },
+        "format": 1,
+        "harnessSHA256": "f9e45d5501d7ad213a40cc45fa3739956798e979762e9032aa485165da627c40",
+        "limits": "extended",
+        "observations": [
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 393838592,
+              "rootProcessCount": 1
+            },
+            "arm": "indexed-mcp",
+            "attachCPUSeconds": 39.86,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 29631.667737,
+                "initializeMs": 19942.846039,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "ms": 5379.594927
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "ms": 4307.187942
+                  }
+                ],
+                "workspaceReadyMs": null
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 832942080,
+            "productStartAndRegistrationMs": 92.164776,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 8905.521767,
+              "sameIndexEpoch": true,
+              "writeMs": 0.165231
+            },
+            "scenario": "saved",
+            "service": {
+              "editorSessions": 0,
+              "indexedContexts": 1,
+              "mcpClients": 1,
+              "nativeBackends": 0,
+              "nativeSessions": 0
+            },
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 27,
+                "processCount": 2,
+                "pssBytes": 394702848,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 26,
+                "processCount": 2,
+                "pssBytes": 394063872,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 959,
+                "processCount": 2,
+                "pssBytes": 393445376,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 1398,
+                "processCount": 2,
+                "pssBytes": 395071488,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 1400,
+                "processCount": 2,
+                "pssBytes": 393535488,
+                "rootProcessCount": 2
+              }
+            ],
+            "steadyPSSBytes": 394063872,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "ms": 4273.246467
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "ms": 4282.853663
+                }
+              ]
+            ],
+            "warmCPUSeconds": 9.96,
+            "warmWallMs": 8557.853461
+          }
+        ],
+        "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+        "platform": {
+          "arch": "x86_64",
+          "os": "Linux"
+        },
+        "repeats": 1,
+        "requestedContexts": [
+          1
+        ],
+        "samples": {
+          "memoryIntervalSeconds": 0.5,
+          "warmRoundsPerContext": 2
+        },
+        "saveVariant": "body",
+        "scenarios": [
+          "saved"
+        ],
+        "smoke": false,
+        "tools": {
+          "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+          "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+          "goVersion": "go1.27.4"
+        },
+        "variant": "identical"
+      },
+      "variant": "after"
+    },
+    {
+      "pair": 4,
+      "result": {
+        "arms": [
+          "indexed-mcp"
+        ],
+        "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+        "brokerSHA256": "51a566542e3d5d140ed97a71647e36ffe3ba45fbe5946f27e2bd38e32fbfae45",
+        "brokerVCS": {
+          "vcs.modified": "false",
+          "vcs.revision": "5feaba0d5b9f5fd778181e8a729fefd03a915aaa",
+          "vcs.time": "2026-11-30T03:22:10Z"
+        },
+        "cache": {
+          "goBuild": "copied prepared fixture cache",
+          "goModule": "copied offline cache",
+          "goplsDisk": "empty per cell",
+          "os": "uncontrolled"
+        },
+        "cgroup": {
+          "cpu.max": "1200000 100000",
+          "memory.max": "47244640256",
+          "memory.swap.max": "0"
+        },
+        "fixture": {
+          "corpus": "ptah",
+          "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+          "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+        },
+        "format": 1,
+        "harnessSHA256": "f9e45d5501d7ad213a40cc45fa3739956798e979762e9032aa485165da627c40",
+        "limits": "extended",
+        "observations": [
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 396603392,
+              "rootProcessCount": 1
+            },
+            "arm": "indexed-mcp",
+            "attachCPUSeconds": 38.87,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 28573.136215,
+                "initializeMs": 19798.132992,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "ms": 4338.912018
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "ms": 4434.34601
+                  }
+                ],
+                "workspaceReadyMs": null
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 857219072,
+            "productStartAndRegistrationMs": 82.720837,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 7941.751013,
+              "sameIndexEpoch": true,
+              "writeMs": 0.240092
+            },
+            "scenario": "saved",
+            "service": {
+              "editorSessions": 0,
+              "indexedContexts": 1,
+              "mcpClients": 1,
+              "nativeBackends": 0,
+              "nativeSessions": 0
+            },
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 29,
+                "processCount": 2,
+                "pssBytes": 388243456,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 33,
+                "processCount": 2,
+                "pssBytes": 388915200,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 30,
+                "processCount": 2,
+                "pssBytes": 383627264,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 26,
+                "processCount": 2,
+                "pssBytes": 393973760,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 1399,
+                "processCount": 2,
+                "pssBytes": 392351744,
+                "rootProcessCount": 2
+              }
+            ],
+            "steadyPSSBytes": 388915200,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "ms": 4375.197375
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "ms": 4369.856187
+                }
+              ]
+            ],
+            "warmCPUSeconds": 10.14,
+            "warmWallMs": 8746.544309
+          }
+        ],
+        "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+        "platform": {
+          "arch": "x86_64",
+          "os": "Linux"
+        },
+        "repeats": 1,
+        "requestedContexts": [
+          1
+        ],
+        "samples": {
+          "memoryIntervalSeconds": 0.5,
+          "warmRoundsPerContext": 2
+        },
+        "saveVariant": "body",
+        "scenarios": [
+          "saved"
+        ],
+        "smoke": false,
+        "tools": {
+          "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+          "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+          "goVersion": "go1.27.4"
+        },
+        "variant": "identical"
+      },
+      "variant": "after"
+    },
+    {
+      "pair": 4,
+      "result": {
+        "arms": [
+          "independent-gopls",
+          "indexed-mcp"
+        ],
+        "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+        "brokerSHA256": "cad762ff8b528bf442273f8261081a7fe55a297121212971f5bcb8da47bd199c",
+        "brokerVCS": {
+          "vcs.modified": "false",
+          "vcs.revision": "85cda6ad5cd0ea0d4afa4b515371a8e54fcef088",
+          "vcs.time": "2026-11-30T02:54:56Z"
+        },
+        "cache": {
+          "goBuild": "copied prepared fixture cache",
+          "goModule": "copied offline cache",
+          "goplsDisk": "empty per cell",
+          "os": "uncontrolled"
+        },
+        "cgroup": {
+          "cpu.max": "1200000 100000",
+          "memory.max": "47244640256",
+          "memory.swap.max": "0"
+        },
+        "fixture": {
+          "corpus": "ptah",
+          "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+          "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+        },
+        "format": 1,
+        "harnessSHA256": "f9e45d5501d7ad213a40cc45fa3739956798e979762e9032aa485165da627c40",
+        "limits": "extended",
+        "observations": [
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": 0.0,
+              "descriptors": 0,
+              "processCount": 0,
+              "pssBytes": 0,
+              "rootProcessCount": 0
+            },
+            "arm": "independent-gopls",
+            "attachCPUSeconds": 56.79,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 6040.933323,
+                "initializeMs": 14.533331,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "excludedNativeTestReferences": 0,
+                    "ms": 77.050089
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "excludedNativeTestReferences": 0,
+                    "ms": 72.966039
+                  }
+                ],
+                "workspaceReadyMs": 5888.791393
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 2921401344,
+            "productStartAndRegistrationMs": 0.015739,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 69.955603,
+              "writeMs": 0.139743
+            },
+            "scenario": "saved",
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2919308288,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2919308288,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2919308288,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2919308288,
+                "rootProcessCount": 1
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 17,
+                "processCount": 2,
+                "pssBytes": 2921401344,
+                "rootProcessCount": 1
+              }
+            ],
+            "steadyPSSBytes": 2919308288,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "excludedNativeTestReferences": 0,
+                  "ms": 74.204722
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "excludedNativeTestReferences": 0,
+                  "ms": 68.815455
+                }
+              ]
+            ],
+            "warmCPUSeconds": 0.23000000000000398,
+            "warmWallMs": 144.707655
+          },
+          {
+            "afterAgentsExit": {
+              "cpuSeconds": null,
+              "descriptors": 9,
+              "processCount": 1,
+              "pssBytes": 403058688,
+              "rootProcessCount": 1
+            },
+            "arm": "indexed-mcp",
+            "attachCPUSeconds": 39.599999999999994,
+            "complete": true,
+            "contexts": 1,
+            "initial": [
+              {
+                "elapsedMs": 29036.462819,
+                "initializeMs": 20342.783087,
+                "pairs": [
+                  {
+                    "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                    "ms": 4341.553823
+                  },
+                  {
+                    "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                    "ms": 4350.351309
+                  }
+                ],
+                "workspaceReadyMs": null
+              }
+            ],
+            "oomKills": 0,
+            "peakPSSBytes": 851492864,
+            "productStartAndRegistrationMs": 98.849792,
+            "repeat": 0,
+            "save": {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "failedAttempts": [],
+              "firstCorrectMs": 21107.668748,
+              "sameIndexEpoch": false,
+              "writeMs": 0.166464
+            },
+            "scenario": "saved",
+            "service": {
+              "editorSessions": 0,
+              "indexedContexts": 1,
+              "mcpClients": 1,
+              "nativeBackends": 0,
+              "nativeSessions": 0
+            },
+            "steady": [
+              {
+                "cpuSeconds": null,
+                "descriptors": 1400,
+                "processCount": 2,
+                "pssBytes": 390434816,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 1400,
+                "processCount": 2,
+                "pssBytes": 389001216,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 1400,
+                "processCount": 2,
+                "pssBytes": 389435392,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 1400,
+                "processCount": 2,
+                "pssBytes": 387764224,
+                "rootProcessCount": 2
+              },
+              {
+                "cpuSeconds": null,
+                "descriptors": 1400,
+                "processCount": 2,
+                "pssBytes": 388018176,
+                "rootProcessCount": 2
+              }
+            ],
+            "steadyPSSBytes": 389001216,
+            "warm": [
+              [
+                {
+                  "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+                  "ms": 4452.644402
+                },
+                {
+                  "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+                  "ms": 4315.640767
+                }
+              ]
+            ],
+            "warmCPUSeconds": 10.170000000000002,
+            "warmWallMs": 8769.747983
+          }
+        ],
+        "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+        "platform": {
+          "arch": "x86_64",
+          "os": "Linux"
+        },
+        "repeats": 1,
+        "requestedContexts": [
+          1
+        ],
+        "samples": {
+          "memoryIntervalSeconds": 0.5,
+          "warmRoundsPerContext": 2
+        },
+        "saveVariant": "body",
+        "scenarios": [
+          "saved"
+        ],
+        "smoke": false,
+        "tools": {
+          "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+          "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+          "goVersion": "go1.27.4"
+        },
+        "variant": "identical"
+      },
+      "variant": "before"
+    }
+  ]
+}

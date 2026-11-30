@@ -149,6 +149,9 @@ Ordinary saved-file changes can replace an indexed generation within the same
 session. Unchanged package artifacts stay available while the broker builds and
 validates the successor. The broker waits for prior result deliveries before
 replacing a generation and prunes unreferenced artifacts after publication.
+Indexed callers can share a dependency scan when they use the same pinned
+scope and were waiting before the scan began. Each later caller waits for its
+own observation window.
 
 Use a separate native `goplsd mcp` connection for broader Go tools or explicit
 attachment to an editor's unsaved buffers. An indexed request uses its selected

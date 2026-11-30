@@ -4,7 +4,26 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
+
+func TestShareWitnessRequiresTheSameObservedRevision(t *testing.T) {
+	options, err := watch.Pin(watch.Options{ShallowRoots: []string{t.TempDir()}, MaxFiles: 1, MaxBytes: 1, MaxRegistrations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := &externalWitness{options: options, revision: "observed"}
+	engine := Engine{checkouts: map[string]*checkout{"one": {versions: map[uint64]*snapshot{1: {external: first}}}}}
+	identical := &externalWitness{options: options, revision: "observed"}
+	if got := engine.shareWitness(identical); got != first {
+		t.Fatal("equivalent snapshot did not share its existing verification scope")
+	}
+	changed := &externalWitness{options: options, revision: "new observation"}
+	if got := engine.shareWitness(changed); got != changed {
+		t.Fatal("different revisions shared verification state")
+	}
+}
 
 func TestExternalWitnessDetectsNewPackageAndEmbedInputs(t *testing.T) {
 	for _, test := range []struct {

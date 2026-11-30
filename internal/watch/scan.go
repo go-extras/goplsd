@@ -36,6 +36,7 @@ type scanner struct {
 	result    Snapshot
 	scopes    []scanScope
 	traversed map[string]bool
+	buffer    [32 << 10]byte
 }
 
 // Scan reads through checked directory handles and their relative descendants.
@@ -243,7 +244,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if len(s.result.Entries) >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
-	digest, after, err := safefs.HashFile(s.ctx, parent, name, s.options.MaxBytes-s.result.Bytes)
+	digest, after, err := safefs.HashFileWithBuffer(s.ctx, parent, name, s.options.MaxBytes-s.result.Bytes, s.buffer[:])
 	if err != nil {
 		code := contract.CodeUnavailableRoot
 		switch {

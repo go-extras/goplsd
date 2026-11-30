@@ -53,6 +53,8 @@ For a saved body edit, use `--contexts 1 --save-body` to apply the frozen edit i
 an owned clone and measure from the completed write to an answer that matches
 the post-edit oracle. The evidence keeps failed attempts and records whether
 indexed reconciliation preserved the index epoch.
+The [reconciliation trials](indexed-mcp-reconciliation.md) report four paired
+runs against independent gopls and the previous indexed build.
 
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths

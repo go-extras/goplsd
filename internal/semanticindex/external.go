@@ -11,8 +11,9 @@ import (
 // An external witness retains only scan scope and revision. The file inventory
 // is temporary and is used to verify the bytes actually read by the builder.
 type externalWitness struct {
-	options  watch.Options
-	revision string
+	options      watch.Options
+	revision     string
+	observations observationBatcher
 }
 
 func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64) (*externalWitness, watch.Snapshot, error) {
@@ -55,8 +56,29 @@ func (w *externalWitness) current(ctx context.Context) (bool, error) {
 	if w == nil {
 		return true, ctx.Err()
 	}
+	return w.observations.observe(ctx, w.scan)
+}
+
+func (w *externalWitness) scan(ctx context.Context) (bool, error) {
 	snapshot, err := watch.Scan(ctx, w.options)
 	return err == nil && w.revision == snapshot.Revision, err
+}
+
+// shareWitness runs under the engine mutex. Snapshots share equivalent pinned
+// authorities for their lifetime, including the verification worker's queue.
+func (e *Engine) shareWitness(candidate *externalWitness) *externalWitness {
+	if candidate == nil {
+		return nil
+	}
+	for _, live := range e.checkouts {
+		for _, snapshot := range live.versions {
+			current := snapshot.external
+			if current != nil && current.revision == candidate.revision && current.options.SamePinnedScope(candidate.options) {
+				return current
+			}
+		}
+	}
+	return candidate
 }
 
 // Current validates the external inputs of a published generation. The caller

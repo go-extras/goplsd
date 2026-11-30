@@ -43,6 +43,27 @@ type rootBinding struct {
 	info     fs.FileInfo
 }
 
+// SamePinnedScope reports whether two observations can use the same filesystem
+// authority. Matching path strings alone cannot establish root incarnation.
+func (o Options) SamePinnedScope(other Options) bool {
+	if o.bindings == nil || other.bindings == nil || len(o.bindings) != len(other.bindings) ||
+		o.MaxFiles != other.MaxFiles || o.MaxBytes != other.MaxBytes || o.MaxRegistrations != other.MaxRegistrations ||
+		o.FilterRoot != other.FilterRoot || !slices.Equal(o.Roots, other.Roots) ||
+		!slices.Equal(o.ShallowRoots, other.ShallowRoots) || !slices.Equal(o.IdentityRoots, other.IdentityRoots) ||
+		!slices.Equal(o.Files, other.Files) || !slices.Equal(o.ExcludedRoots, other.ExcludedRoots) ||
+		!slices.Equal(o.Filters, other.Filters) || !slices.Equal(o.excludedPhysical, other.excludedPhysical) ||
+		!maps.Equal(o.configurationBases, other.configurationBases) {
+		return false
+	}
+	for path, binding := range o.bindings {
+		candidate, ok := other.bindings[path]
+		if !ok || candidate.physical != binding.physical || !os.SameFile(candidate.info, binding.info) {
+			return false
+		}
+	}
+	return true
+}
+
 // Pin binds an inventory to the current physical root incarnations. A later
 // root replacement or symlink retarget is an unavailable context, not a new
 // implicitly authorized read scope. Existing logical aliases remain usable.

@@ -1,0 +1,81 @@
+{
+  "fixture": {
+    "bytesPerFile": 4096,
+    "files": 512
+  },
+  "format": 1,
+  "observations": {
+    "before": [
+      {
+        "allocatedBytesPerScan": 18332299,
+        "allocationsPerScan": 19151,
+        "iterations": 28,
+        "nanosecondsPerScan": 23782871
+      },
+      {
+        "allocatedBytesPerScan": 18331768,
+        "allocationsPerScan": 19148,
+        "iterations": 21,
+        "nanosecondsPerScan": 19321260
+      },
+      {
+        "allocatedBytesPerScan": 18331821,
+        "allocationsPerScan": 19148,
+        "iterations": 27,
+        "nanosecondsPerScan": 19184981
+      },
+      {
+        "allocatedBytesPerScan": 18331836,
+        "allocationsPerScan": 19149,
+        "iterations": 28,
+        "nanosecondsPerScan": 16267549
+      },
+      {
+        "allocatedBytesPerScan": 18331942,
+        "allocationsPerScan": 19149,
+        "iterations": 28,
+        "nanosecondsPerScan": 16371781
+      }
+    ],
+    "buffered": [
+      {
+        "allocatedBytesPerScan": 1577675,
+        "allocationsPerScan": 18120,
+        "iterations": 31,
+        "nanosecondsPerScan": 15303269
+      },
+      {
+        "allocatedBytesPerScan": 1577352,
+        "allocationsPerScan": 18119,
+        "iterations": 33,
+        "nanosecondsPerScan": 14527039
+      },
+      {
+        "allocatedBytesPerScan": 1577474,
+        "allocationsPerScan": 18120,
+        "iterations": 33,
+        "nanosecondsPerScan": 17800966
+      },
+      {
+        "allocatedBytesPerScan": 1577480,
+        "allocationsPerScan": 18120,
+        "iterations": 32,
+        "nanosecondsPerScan": 14403236
+      },
+      {
+        "allocatedBytesPerScan": 1577462,
+        "allocationsPerScan": 18120,
+        "iterations": 31,
+        "nanosecondsPerScan": 14678160
+      }
+    ]
+  },
+  "scope": {
+    "arch": "arm64",
+    "before": "fcaf55f",
+    "benchmark": "BenchmarkScanManySmallFiles",
+    "benchtime": "400ms",
+    "os": "darwin",
+    "samples": 5
+  }
+}

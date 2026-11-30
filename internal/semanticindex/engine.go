@@ -270,6 +270,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if err := ctx.Err(); err != nil {
 		return Publication{}, err
 	}
+	external = e.shareWitness(external)
 	for _, pkg := range built {
 		e.artifacts[pkg.artifact.key] = pkg.artifact
 	}
