@@ -210,7 +210,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
     registration_root = args.prepared / "repository"
     if args.save_body:
         checkout = runtime / "checkout"
-        scale.run("git", "clone", "-q", "--local", "--no-hardlinks", registration_root, checkout,
+        scale.run("git", "-c", "advice.detachedHead=false", "clone", "-q", "--no-local", registration_root, checkout,
                   env=env, timeout=args.timeout)
         registration_root = checkout
         targets = [shared.probes(checkout, fixture, expected["identical"])]
@@ -258,9 +258,10 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             state = service_state(args, runtime, env)
                             row["service"] = state
                             requested = len(targets)
-                            expected = int(view is not None)
+                            expected_editor_sessions = int(view is not None)
                             if (state["indexedContexts"] != requested or state["mcpClients"] != requested
-                                    or any(state[name] != expected for name in ("editorSessions", "nativeSessions", "nativeBackends"))):
+                                    or any(state[name] != expected_editor_sessions for name in
+                                           ("editorSessions", "nativeSessions", "nativeBackends"))):
                                 raise ValueError("indexed MCP did not preserve the requested service topology")
                             if len({client.identity["contextId"] for client in clients}) != requested:
                                 raise ValueError("distinct worktrees shared an indexed context identity")
