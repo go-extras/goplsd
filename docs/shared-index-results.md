@@ -120,6 +120,30 @@ first verified answer was ready at 100.46 seconds with reuse and
 102.42–102.57 seconds in shared gopls. These timings apply to the experiment's
 saved-file operations and the frozen admission schedule.
 
+### Where the prototype spends admission time
+
+The table uses the first two repetitions with reuse enabled. Each
+non-control cell starts with an identical first checkout. The subsequent
+attach contains the identical, body-edit, or API-edit inputs for that cell.
+
+| Stage (wall time, ms) | First checkout, 6 samples | Identical attach, 2 samples | Edited attach, 4 samples |
+| --- | ---: | ---: | ---: |
+| `go list` subprocess | 1,368–1,530 | 1,190–1,206 | 1,192–1,242 |
+| Input validation and key construction | 285–304 | 230–231 | 231–237 |
+| File reads within input validation | 184–200 | 147.5–147.9 | 149–152 |
+| SHA-256 and digest encoding within input validation | 57–58 | 56–57 | 55–59 |
+| Source parsing | 1,408–1,474 | 0 | 0.5–0.7 |
+| Type checking | 3,723–3,933 | 0 | 6.9–9.3 |
+| Definition and reference table construction | 5,615–5,820 | 0 | 1.2–1.3 |
+| Export serialization | 1,183–1,238 | 0 | 2.1–2.3 |
+
+Type checking includes 6.0–8.1 ms of cached export rehydration in the edited
+attaches. The counters come from `initial[0].work.stageNanos` and
+`boundary.added.work.stageNanos` in the raw observations. The largest timed
+cold-build stage is table construction at 40–42% of admission wall time.
+For an identical attach, the `go list` subprocess accounts for 83% of that
+admission. The two paths have different measured bottlenecks.
+
 ## Ptah identical-worktree pilot
 
 The first paired trial kept ten Ptah worktrees live and admitted an identical
