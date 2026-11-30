@@ -1,0 +1,39 @@
+{
+  "benchmark": "BenchmarkScanManyShallowRoots",
+  "goVersion": "go1.27.4",
+  "shallowRoots": 512,
+  "regularFilesPerRoot": 1,
+  "baselineRevision": "cd33e726f1cfaf6ec7d06d8564603574892dc4d2",
+  "baselineMethod": "Replace only internal/watch/scan.go with the baseline file using a Go build overlay",
+  "scansPerBlock": 12,
+  "platforms": [
+    {
+      "os": "linux",
+      "arch": "amd64",
+      "kernel": "6.17.0",
+      "cpuModel": "AMD Ryzen 7 PRO 8840HS",
+      "gomaxprocs": 12,
+      "candidateRevision": "8394c5664aede4e15bdf63f736caf21e4b304031",
+      "blocks": [
+        {"variant": "portable", "nsPerScan": 57247733, "bytesAllocatedPerScan": 6079373, "allocsPerScan": 59451},
+        {"variant": "kernel", "nsPerScan": 35163878, "bytesAllocatedPerScan": 2280604, "allocsPerScan": 22073},
+        {"variant": "kernel", "nsPerScan": 35251702, "bytesAllocatedPerScan": 2261068, "allocsPerScan": 22072},
+        {"variant": "portable", "nsPerScan": 58756391, "bytesAllocatedPerScan": 6079882, "allocsPerScan": 59451}
+      ]
+    },
+    {
+      "os": "macOS",
+      "arch": "arm64",
+      "version": "27.2.1",
+      "cpuModel": "Apple M3 Pro",
+      "gomaxprocs": 11,
+      "candidateRevision": "96a0f740cf7f85623871e62ece5f985d43fe4ec5",
+      "blocks": [
+        {"variant": "portable", "nsPerScan": 63394969, "bytesAllocatedPerScan": 10359845, "allocsPerScan": 81972},
+        {"variant": "kernel", "nsPerScan": 42645507, "bytesAllocatedPerScan": 3696224, "allocsPerScan": 24115},
+        {"variant": "kernel", "nsPerScan": 43041806, "bytesAllocatedPerScan": 3696640, "allocsPerScan": 24115},
+        {"variant": "portable", "nsPerScan": 64354444, "bytesAllocatedPerScan": 10359849, "allocsPerScan": 81972}
+      ]
+    }
+  ]
+}

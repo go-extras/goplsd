@@ -698,6 +698,61 @@ The two sequential trials are in `go-header-verify-fresh-loader.json`.
 Run `cd33e72` with `--repeats 2` and otherwise identical arguments. The chart
 uses that file, both full-hash trials, and the independent control.
 
+### Pinned directory path resolution
+
+Every observation verifies that each bound logical root still resolves to its
+original physical directory, before reading and again before publishing. For
+an already physical path, the kernel can reject symlinks in every component
+and open the directory in one operation. The returned descriptor supplies the
+device and inode. The scanner also verifies the separate retained descriptor
+used for traversal. Aliases and unavailable kernel operations use ordinary
+path resolution and identity checks. The regression replaces a parent directory
+with a symlink to its new location, preserving the leaf inode, and confirms
+that the scanner rejects it. [Linux `openat2`](https://man7.org/linux/man-pages/man2/openat2.2.html)
+and [macOS XNU `O_NOFOLLOW_ANY`](https://github.com/apple-oss-distributions/xnu/blob/xnu-8019.41.5/bsd/vfs/vfs_vnops.c)
+provide the path resolution primitives.
+
+On a synthetic fixture of 512 shallow package directories with one file each,
+median time per scan fell from 58.00 to 35.21 ms on Linux amd64 and from 63.87
+to 42.84 ms on macOS arm64. Median allocations fell from 59,451 to 22,073 per
+scan on Linux and from 81,972 to 24,115 on macOS. Each result uses two blocks
+of 12 scans per implementation, ordered portable, kernel, kernel, portable.
+Go 1.27.4 compiled both variants. The portable variant uses `scan.go` from
+`cd33e72` in a Go build overlay. Run `go test ./internal/watch -run '^$'
+-bench '^BenchmarkScanManyShallowRoots$' -benchtime=12x` for one block.
+[Synthetic scan samples](../research/performance-evidence/indexed-direct-root-scans.json)
+
+Two paired Linux amd64 product trials per build used the same worktrees,
+Go 1.27.4, qualified gopls binary, and frozen save oracle. The saved-only body
+trial had two active worktrees and six warm definition/reference pairs per
+trial. The order was portable, kernel, two independent gopls trials, kernel,
+portable. Every answer matched its oracle, there were zero failures or OOM
+kills, and both indexed builds retained their epoch after each save.
+
+| Mode | Warm pair by block | Warm burst CPU by block | Save to verified answer by block | Steady tree PSS by block | Peak tree PSS by block |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 52.9 ms pooled | 0.51 s pooled | 69.4 ms pooled | 2,950 MiB pooled | 2,950 MiB pooled |
+| Portable, `cd33e72` | 1.148, 1.142 s | 11.03, 10.96 s | 5.162, 5.106 s | 350, 357 MiB | 810, 857 MiB |
+| Kernel, `8394c56` | 1.056, 1.043 s | 10.53, 10.33 s | 4.831, 4.824 s | 359, 360 MiB | 925, 868 MiB |
+
+![Warm MCP pairs, post-save answers, and CPU time with native root verification](scale-figures/indexed-mcp-direct-root.svg)
+
+Warm pairs were 8–9% faster and the first correct pair after a save was 6%
+faster. Kernel verification removed repeated userspace path walking, while
+the scanner still hashes files and checks the complete scope. The direct
+path retains the prior memory advantage over separate processes, with higher
+sampled peak PSS than the portable checks in both blocks. The small sample
+does not establish the source of the peak increase. The remaining latency gap
+is about 20 times for a warm pair and 70 times after a save. macOS evidence
+covers the synthetic scan and native MCP/editor regressions. Windows uses the
+portable path, and the watch test binary cross-compiled for Windows amd64.
+
+Run the same `--contexts 1 --scenarios saved --rounds 6 --extended --save-body`
+sequence with the matching harness from the Go header trials. The
+`direct-root-*.json` [product samples](../research/performance-evidence/indexed-observations)
+preserve timings, process-tree measurements, and answer verification.
+Render the figure with `compare_indexed_observations.py`.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations

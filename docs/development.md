@@ -56,8 +56,11 @@ For a saved body edit, use `--contexts 1 --save-body` to apply the frozen edit i
 an owned clone and measure from the completed write to an answer that matches
 the post-edit oracle. The evidence keeps failed attempts and records whether
 indexed reconciliation preserved the index epoch.
-The [reconciliation trials](indexed-mcp-reconciliation.md) report four paired
-runs against independent gopls and the previous indexed build.
+The [reconciliation trials](indexed-mcp-reconciliation.md) report paired runs
+against independent gopls and earlier indexed builds. Linux and macOS can
+verify unaliased physical roots using a single kernel path resolution at each
+fence. The watch scanner uses portable path and identity checks for aliases
+and when native resolution is unavailable.
 
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
