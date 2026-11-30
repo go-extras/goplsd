@@ -64,8 +64,9 @@ func contentReuseFilesystem(path string) bool {
 }
 
 type contentReuseMount struct {
-	path string
-	id   uint64
+	path   string
+	prefix string
+	id     uint64
 }
 
 type contentReuseDomains struct {
@@ -101,7 +102,12 @@ func parseContentReuseDomains(reader io.Reader) contentReuseDomains {
 		if err != nil || !ok {
 			return contentReuseDomains{}
 		}
-		mounts = append(mounts, contentReuseMount{path: filepath.Clean(path), id: id})
+		path = filepath.Clean(path)
+		prefix := path
+		if path != string(filepath.Separator) {
+			prefix += string(filepath.Separator)
+		}
+		mounts = append(mounts, contentReuseMount{path: path, prefix: prefix, id: id})
 	}
 	if scanner.Err() != nil {
 		return contentReuseDomains{}
@@ -143,7 +149,7 @@ func unescapeMountInfoPath(value string) (string, bool) {
 
 func (domains contentReuseDomains) lookup(path string) (uint64, bool) {
 	for _, mount := range domains.mounts {
-		if Within(mount.path, path) {
+		if path == mount.path || strings.HasPrefix(path, mount.prefix) {
 			return mount.id, true
 		}
 	}
