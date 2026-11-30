@@ -47,6 +47,24 @@ func TestReadAndHashUseSharedHandlesAndEnforceLimits(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, context.Canceled)
 }
 
+func TestHashObservedFileRejectsSubstitutedEntry(t *testing.T) {
+	c := qt.New(t)
+	path, root := rootFixture(t)
+	before, err := root.Lstat("source")
+	c.Assert(err, qt.IsNil)
+	digest, checked, err := HashObservedFile(t.Context(), root, "source", before, 8, make([]byte, 8))
+	c.Assert(err, qt.IsNil)
+	c.Assert(digest, qt.Equals, sha256.Sum256([]byte("original")))
+	c.Assert(os.SameFile(before, checked), qt.IsTrue)
+
+	name := filepath.Join(path, "source")
+	c.Assert(os.Rename(name, filepath.Join(path, "old")), qt.IsNil)
+	c.Assert(os.WriteFile(name, []byte("modified"), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(name, before.ModTime(), before.ModTime()), qt.IsNil)
+	_, _, err = HashObservedFile(t.Context(), root, "source", before, 8, make([]byte, 8))
+	c.Assert(err, qt.ErrorIs, ErrChanged)
+}
+
 func symlinkFixture(t *testing.T, target, path string) {
 	t.Helper()
 	err := os.Symlink(target, path)

@@ -5,12 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -138,14 +138,30 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	}
 	slices.Sort(paths)
 	hash := sha256.New()
+	record := s.buffer[:0]
 	for _, path := range paths {
-		entry := s.result.Entries[path]
-		if _, err := fmt.Fprintf(hash, "%d:%s:%x:%d:%d:%d:%s\n", len(path), path, entry.Digest, entry.Size, entry.Mode, entry.Modified.UnixNano(), entry.DirectoryIdentity); err != nil {
+		record = appendFingerprint(record[:0], path, s.result.Entries[path])
+		if _, err := hash.Write(record); err != nil {
 			return Snapshot{}, failure(contract.CodeBackendFailure, err)
 		}
 	}
 	s.result.Revision = hex.EncodeToString(hash.Sum(nil))
 	return s.result, nil
+}
+
+// Keep the revision preimage byte-for-byte compatible with the existing
+// length-prefixed path, lowercase digest, and decimal metadata encoding.
+func appendFingerprint(record []byte, path string, entry Fingerprint) []byte {
+	record = strconv.AppendInt(record, int64(len(path)), 10)
+	record = append(record, ':')
+	record = append(record, path...)
+	record = hex.AppendEncode(append(record, ':'), entry.Digest[:])
+	record = strconv.AppendInt(append(record, ':'), entry.Size, 10)
+	record = strconv.AppendUint(append(record, ':'), uint64(entry.Mode), 10)
+	record = strconv.AppendInt(append(record, ':'), entry.Modified.UnixNano(), 10)
+	record = append(record, ':')
+	record = append(record, entry.DirectoryIdentity...)
+	return append(record, '\n')
 }
 
 func (s *scanner) add(path string, fingerprint Fingerprint) error {
@@ -244,7 +260,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if len(s.result.Entries) >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
-	digest, after, err := safefs.HashFileWithBuffer(s.ctx, parent, name, s.options.MaxBytes-s.result.Bytes, s.buffer[:])
+	digest, after, err := safefs.HashObservedFile(s.ctx, parent, name, info, s.options.MaxBytes-s.result.Bytes, s.buffer[:])
 	if err != nil {
 		code := contract.CodeUnavailableRoot
 		switch {
@@ -258,9 +274,6 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 			code = contextCode(s.ctx.Err())
 		}
 		return failure(code, err)
-	}
-	if !os.SameFile(info, after) {
-		return failure(contract.CodeNotReady, nil)
 	}
 	if err := unchangedEntry(parent, name, after); err != nil {
 		return err

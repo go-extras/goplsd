@@ -53,9 +53,16 @@ func OpenDirectory(root *os.Root, name string) (*os.Root, fs.FileInfo, error) {
 // O_NONBLOCK so a last-component replacement by a FIFO cannot stall the open.
 // Both pathname observations and descriptor identity must agree before reading.
 func OpenRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
-	before, err := root.Lstat(name)
-	if err != nil {
-		return nil, nil, err
+	return openRegular(root, name, nil)
+}
+
+func openRegular(root *os.Root, name string, before fs.FileInfo) (*os.File, fs.FileInfo, error) {
+	if before == nil {
+		var err error
+		before, err = root.Lstat(name)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	if !before.Mode().IsRegular() {
 		return nil, nil, ErrNotRegular
@@ -82,7 +89,7 @@ func OpenRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 // retain os.ErrNotExist so callers can distinguish an allowed absent endpoint.
 func ReadFile(ctx context.Context, root *os.Root, name string, maxBytes int64) ([]byte, fs.FileInfo, error) {
 	var content bytes.Buffer
-	info, err := copyFile(ctx, root, name, maxBytes, &content, nil)
+	info, err := copyFile(ctx, root, name, nil, maxBytes, &content, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -91,17 +98,26 @@ func ReadFile(ctx context.Context, root *os.Root, name string, maxBytes int64) (
 
 // HashFile streams file contents instead of allocating a file-sized buffer.
 func HashFile(ctx context.Context, root *os.Root, name string, maxBytes int64) ([sha256.Size]byte, fs.FileInfo, error) {
-	return HashFileWithBuffer(ctx, root, name, maxBytes, nil)
+	return hashFile(ctx, root, name, nil, maxBytes, nil)
 }
 
-// HashFileWithBuffer reuses an optional buffer owned by the caller until the
-// read returns. An empty buffer uses the default copy buffer.
-func HashFileWithBuffer(ctx context.Context, root *os.Root, name string, maxBytes int64, buffer []byte) ([sha256.Size]byte, fs.FileInfo, error) {
+// HashObservedFile uses the caller's preceding root.Lstat(name) as the first
+// pathname observation. It compares the descriptor and pathname to that
+// observation before reading, then verifies the descriptor again after reading.
+// The caller owns the scratch buffer, which is used only during the read.
+func HashObservedFile(ctx context.Context, root *os.Root, name string, before fs.FileInfo, maxBytes int64, buffer []byte) ([sha256.Size]byte, fs.FileInfo, error) {
+	if before == nil {
+		return [sha256.Size]byte{}, nil, fs.ErrInvalid
+	}
+	return hashFile(ctx, root, name, before, maxBytes, buffer)
+}
+
+func hashFile(ctx context.Context, root *os.Root, name string, before fs.FileInfo, maxBytes int64, buffer []byte) ([sha256.Size]byte, fs.FileInfo, error) {
 	if len(buffer) == 0 {
 		buffer = nil
 	}
 	hash := sha256.New()
-	info, err := copyFile(ctx, root, name, maxBytes, hash, buffer)
+	info, err := copyFile(ctx, root, name, before, maxBytes, hash, buffer)
 	if err != nil {
 		return [sha256.Size]byte{}, nil, err
 	}
@@ -110,14 +126,14 @@ func HashFileWithBuffer(ctx context.Context, root *os.Root, name string, maxByte
 	return digest, info, nil
 }
 
-func copyFile(ctx context.Context, root *os.Root, name string, maxBytes int64, destination io.Writer, buffer []byte) (_ fs.FileInfo, err error) {
+func copyFile(ctx context.Context, root *os.Root, name string, observed fs.FileInfo, maxBytes int64, destination io.Writer, buffer []byte) (_ fs.FileInfo, err error) {
 	if maxBytes < 0 || maxBytes == math.MaxInt64 {
 		return nil, fs.ErrInvalid
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	file, before, err := OpenRegular(root, name)
+	file, before, err := openRegular(root, name, observed)
 	if err != nil {
 		return nil, err
 	}
