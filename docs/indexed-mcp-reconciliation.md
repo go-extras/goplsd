@@ -291,3 +291,27 @@ dependency language version, and different definition positions after a
 replacement. The MCP integration test also reconnects the edited worktree and
 verifies that the neighboring worktree continues to answer against its own
 sources in the same shared index epoch.
+
+Six alternating blocks used an isolated macOS arm64 fixture with 160 Go
+packages and Go 1.27.4. Each sample covered eight reconciliations with a new
+`go.mod` annotation. The timer covers package discovery, verification,
+analysis, and publication after the driver records the edited inputs.
+
+| Package key | Median reconciliation (range) | Parses per edit | Type checks per edit |
+| --- | ---: | ---: | ---: |
+| With declaration bytes, `2982d5d` | 134.6 ms (132.1–137.9) | 160 | 160 |
+| With selected inputs, `b1167e4` | 69.1 ms (66.2–74.3) | 0 | 0 |
+
+![Reconciliation time and type checks after adding a Go module annotation](scale-figures/indexed-mcp-module-reconciliation.svg)
+
+The standalone benchmark retains a predecessor generation during each
+reconciliation. In the MCP reconnect path, the observed reuse has a resident
+sibling worktree. The larger paired run with an independent native oracle is
+in progress.
+
+Run `go test ./internal/semanticindex -run '^$' -bench
+'^BenchmarkReconcileModuleAnnotation$' -benchtime=8x`. Use the same
+`declarations_test.go` from `b1167e4` in the baseline checkout. The
+[raw samples](../research/performance-evidence/indexed-mcp-module-reconciliation.json)
+identify both revisions. Rebuild the figure with
+`python3 scripts/plot_module_reconciliation.py <samples.json> <figure.svg>`.
