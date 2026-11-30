@@ -95,6 +95,37 @@ func TestInventoryHashesChangesWithTheSameSizeAndModTime(t *testing.T) {
 	c.Assert(after.Revision, qt.Not(qt.Equals), before.Revision)
 }
 
+func TestShallowInventoryObservesImmediateInputs(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	name := filepath.Join(root, "package.go")
+	write(t, name, "package former\n")
+	write(t, filepath.Join(root, "_ignored.go"), "ignored")
+	write(t, filepath.Join(root, ".ignored"), "ignored")
+	nested := filepath.Join(root, "nested")
+	c.Assert(os.Mkdir(nested, 0o700), qt.IsNil)
+	write(t, filepath.Join(nested, "child.go"), "not in this scope")
+	options, err := Pin(Options{ShallowRoots: []string{root}, MaxFiles: 1, MaxBytes: 256, MaxRegistrations: 1})
+	c.Assert(err, qt.IsNil)
+	before, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(before.Entries, qt.HasLen, 1)
+	c.Assert(before.Entries[name].Digest, qt.Equals, sha256.Sum256([]byte("package former\n")))
+	write(t, filepath.Join(nested, "child.go"), "still outside this scope")
+	same, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(same.Revision, qt.Equals, before.Revision)
+	write(t, name, "package latter\n")
+	observed := before.Entries[name]
+	c.Assert(os.Chtimes(name, observed.Modified, observed.Modified), qt.IsNil)
+	after, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(after.Entries[name].Size, qt.Equals, observed.Size)
+	c.Assert(after.Entries[name].Modified.Equal(observed.Modified), qt.IsTrue)
+	c.Assert(after.Entries[name].Digest, qt.Equals, sha256.Sum256([]byte("package latter\n")))
+	c.Assert(after.Revision, qt.Not(qt.Equals), before.Revision)
+}
+
 func TestInventoryBoundsFiltersNestedRootsAndSymlinks(t *testing.T) {
 	c := qt.New(t)
 	root := t.TempDir()
