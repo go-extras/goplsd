@@ -353,6 +353,7 @@
       line-height: .9;
       letter-spacing: -.06em;
     }
+    .direct-number.good { color: var(--verified); }
     .direct-caption { color: var(--ink-soft); font-size: .8rem; }
     .control-table-wrap { overflow-x: auto; margin-top: 52px; }
     .control-table { width: 100%; border-collapse: collapse; min-width: 760px; }
@@ -552,13 +553,14 @@
     <main>
       <header class="hero" id="top">
         <div class="hero-copy">
-          <h1>gopls is still the speed target.</h1>
-          <p>The exact direct control shows goplsd losing warm latency at 1–10 active worktrees, and a paced shared gopls serving all 50 with less memory and dramatically lower query cost. The current work removes a measured internal bottleneck; it does not yet overturn that product verdict.</p>
+          <h1>Polling, not brokering, is the latency tax.</h1>
+          <p>On the exact PR head, default goplsd is 1.9–3.7× slower than shared gopls. Defer the per-context polling loop and the same broker lands within 6% at one worktree, within 1% at five, and 16% faster at ten. The production task is now concrete: replace polling with a correct event-driven dirty journal.</p>
           <div class="hero-meta">
             <span>1 / 5 / 10 / 25 / 50 worktrees</span>
             <span>independent + shared + broker</span>
             <span>four-route M3 session control</span>
-            <span>current PR: −28.7% internal latency</span>
+            <span>exact head 32eeb2d</span>
+            <span>sparse-poll attribution: 3 blocks</span>
             <span>oracle-verified answers</span>
           </div>
         </div>
@@ -586,8 +588,9 @@
         <div class="section-head">
           <h2>Direct gopls control</h2>
           <div>
-            <p>This is the product-level comparison: the same qualified backend family, pinned source, build profile, prepared caches, semantic probe, and process-tree accounting. Select a requested cohort size. Partial runs remain visible and are not treated as equal-load memory wins.</p>
-            <p class="measure-note"><strong>Measured revision boundary:</strong> this large-repository control used goplsd <code>94c9af1</code>. The current branch must rerun this matrix before claiming parity or leadership.</p>
+            <p>This is the product-level comparison: the same qualified backend, pinned source, build profile, prepared caches, semantic probe, and process-tree accounting. The 1/5/10 tabs use three exact-head blocks per shared, default-broker, and sparse-poll arm. The 25/50 tabs retain the prior capacity study and say so explicitly.</p>
+            <p class="measure-note"><strong>Measured revision boundary:</strong> the exact-head 1/5/10 comparison used goplsd <code>32eeb2d</code>. The historical 25/50 capacity controls used <code>94c9af1</code>.</p>
+            <p class="measure-note"><strong>What PSS means:</strong> process-tree proportional set size assigns shared physical pages proportionally instead of counting them once per process. This editor-style full-workspace LSP cohort retains package graphs, overlays, and workspace diagnostics; its GiB totals are not comparable to the smaller indexed-MCP or soak-test processes below.</p>
           </div>
         </div>
         <div class="scenario-tabs" id="worktree-tabs" aria-label="Requested active worktrees">
@@ -617,7 +620,7 @@
             </tbody>
           </table>
         </div>
-        <div class="scope-warning"><strong>Do not project the current PR onto this table.</strong> The parallel manifest produces a 26–31% internal before/after latency win in its own exact cohort, but workload stages and revisions differ. Only a fresh direct run can establish the new goplsd/gopls ratio.</div>
+        <div class="scope-warning"><strong>Sparse polling is attribution, not a production policy.</strong> A one-hour interval delays external file observation. Its result proves how much the polling loop costs on an unchanged fixture; the replacement must preserve ordinary saves, equal-stat changes, overflow recovery, overlays, and the final response fence through an event-driven dirty journal.</div>
       </section>
 
       <section id="outcome">
@@ -680,6 +683,7 @@
         <div class="ledger">
           <div class="ledger-row"><span class="state measured">measured</span><h3>Qualified content identities</h3><p>Reuse prior SHA-256 only when the OS proves the same unchanged file. Unsupported domains hash normally.</p><span class="ledger-value">−27…38% latency<br>−31…41% CPU</span></div>
           <div class="ledger-row"><span class="state measured">measured</span><h3>Parallel manifest validation</h3><p>Path-contiguous subtrees, four workers, double file fences, directory change identities, and immutable map reuse.</p><span class="ledger-value">−26…31% latency<br>memory neutral/lower</span></div>
+          <div class="ledger-row"><span class="state measured">measured</span><h3>Sparse-poll attribution</h3><p>Three exact-head blocks isolate the per-context polling loop without changing the backend, source, or semantic probe.</p><span class="ledger-value">p50 within 6% at 1/5<br>16% faster at 10</span></div>
           <div class="ledger-row"><span class="state measured">measured</span><h3>Native macOS path</h3><p>APFS generation identities and the same mutation suite. Scanner-level control; product-scale macOS remains open.</p><span class="ledger-value">9.755 → 4.217 ms<br>−56.8%</span></div>
           <div class="ledger-row"><span class="state rejected">rejected</span><h3>Three validation workers</h3><p>The lower worker count returned latency but did not save product CPU under five active contexts.</p><span class="ledger-value">553 ms / 3.60 CPU s<br>worse than four</span></div>
           <div class="ledger-row"><span class="state rejected">rejected</span><h3>Leaf-level inotify journal</h3><p>The real checkout needed 10,611 watches. A default 65,536-watch budget would cover only about six such checkouts.</p><span class="ledger-value">does not scale</span></div>
@@ -726,7 +730,7 @@
               <tr data-tags="macos profiled"><td><code>getattrlistbulk</code> verifier</td><td><span class="tag">macOS</span></td><td><span class="evidence-profiled">profile-backed</span></td><td>One directory call yields names and attributes; zero-copy parse into contiguous manifest slots.</td><td><span class="risk-high">high</span></td><td>−20% scanner CPU and allocations; mutation suite unchanged.</td></tr>
               <tr data-tags="linux profiled"><td><code>getdents64</code> + <code>statx</code></td><td><span class="tag">Linux</span></td><td><span class="evidence-profiled">profile-backed</span></td><td>Use dirfd-relative metadata and reusable structs; remove generic path and <code>fs.FileInfo</code> wrappers.</td><td><span class="risk-high">high</span></td><td>−20% scanner CPU/allocations and no extra syscalls.</td></tr>
               <tr data-tags="cross profiled"><td>Immutable SoA manifest arena</td><td><span class="tag">cross-platform</span></td><td><span class="evidence-profiled">profile-backed</span></td><td>Parent, basename, mode, size, and identity live in parallel arrays; workers use preallocated scratch.</td><td><span class="risk-medium">medium</span></td><td>Zero map clones; −25% allocations; memory cap proven.</td></tr>
-              <tr data-tags="macos linux cross"><td>Event-assisted dirty bitmap</td><td><span class="tag">macOS + Linux</span></td><td><span class="evidence-hypothesis">hypothesis</span></td><td>kqueue/inotify marks manifest indexes dirty; stream gaps and overflow fall back to full verification.</td><td><span class="risk-high">high</span></td><td>Strict missed-event recovery and −50% unchanged syscalls.</td></tr>
+              <tr data-tags="macos linux cross profiled"><td>Event-driven dirty bitmap</td><td><span class="tag">macOS + Linux</span></td><td><span class="evidence-measured">measured attribution</span></td><td>FSEvents or directory inotify marks manifest indexes dirty; sequence gaps and overflow fall back to bounded complete verification.</td><td><span class="risk-high">high</span></td><td>Ordinary/equal-stat saves stay correct and p50 remains within 10% of shared gopls.</td></tr>
               <tr data-tags="cross profiled"><td>PGO and escape-directed layout</td><td><span class="tag">cross-platform</span></td><td><span class="evidence-profiled">profile-backed</span></td><td>Use representative profiles for devirtualization/inlining; remove proven heap escapes in worker scratch.</td><td><span class="risk-low">low</span></td><td>≥10% product CPU or latency; otherwise discard.</td></tr>
               <tr data-tags="macos linux profiled"><td>Unsafe zero-copy metadata parser</td><td><span class="tag">macOS + Linux</span></td><td><span class="evidence-profiled">profile-backed</span></td><td>View kernel bulk buffers without per-entry strings or structs; pointers never escape scratch lifetime.</td><td><span class="risk-high">high</span></td><td>checkptr/fuzz/race pass and ≥10% end-to-end win.</td></tr>
               <tr data-tags="cross"><td>SIMD identity-vector compare</td><td><span class="tag">amd64 + arm64</span></td><td><span class="evidence-hypothesis">hypothesis</span></td><td>Compare dense metadata vectors with arch-specific kernels after syscalls stop dominating.</td><td><span class="risk-medium">medium</span></td><td>Hot loop ≥10% CPU first; pure-Go fallback required.</td></tr>
@@ -745,9 +749,10 @@
         </div>
         <div class="roadmap">
           <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Land parallel fenced manifests</h3><p>Linux product evidence, macOS native evidence, raw samples, correctness gates, and explicit CPU trade-off.</p></div>
-          <div class="roadmap-time">Next</div><div class="roadmap-item"><h3>Build two bulk metadata backends</h3><p>Linux <code>getdents64/statx</code> and macOS <code>getattrlistbulk</code>, behind the same verifier contract and portable fallback. Stop if scanner CPU/allocations improve less than 20%.</p></div>
-          <div class="roadmap-time">Then</div><div class="roadmap-item"><h3>Measure PGO, unsafe, and worker arenas</h3><p>Use exact workload profiles. Retain only changes that improve full-product latency or CPU by at least 10% without increasing steady memory.</p></div>
+          <div class="roadmap-time">P0</div><div class="roadmap-item"><h3>Replace periodic polling with a change journal</h3><p>FSEvents on macOS and directory inotify on Linux feed manifest-index dirty sets. Overflow, gaps, replacement, and unsupported filesystems use the existing complete proof. Preserve both response fences.</p></div>
+          <div class="roadmap-time">Fallback</div><div class="roadmap-item"><h3>Build two bulk metadata backends</h3><p>Use Linux <code>getdents64/statx</code> and macOS <code>getattrlistbulk</code> to make overflow reconciliation cheap. Stop if scanner CPU/allocations improve less than 20%.</p></div>
           <div class="roadmap-time">Parallel research</div><div class="roadmap-item"><h3>Prototype shared semantic base + delta</h3><p>Freeze one repository/build profile, fork 1/5/10 worktrees, modify bounded package sets, and compare total PSS and semantic answers against independent gopls.</p></div>
+          <div class="roadmap-time">Low level</div><div class="roadmap-item"><h3>Measure PGO, unsafe, and worker arenas</h3><p>Apply them only inside profiled journal and reconciliation loops. Retain changes only when full-product CPU or latency improves by at least 10% with a portable fallback.</p></div>
           <div class="roadmap-time">Gate</div><div class="roadmap-item"><h3>Prove the user-level target</h3><p>Broker overhead ≤10%, RAM −30% at ten worktrees, correct post-save answer without keeper reconstruction, and no regression at 50 active contexts.</p></div>
         </div>
       </section>
@@ -759,6 +764,8 @@
         </div>
         <div class="evidence-links">
           <a href="performance-research.md#lsp-baseline-and-capacity-attribution">Direct gopls attribution</a>
+          <a href="../research/performance-evidence/pr67-direct-confirm.json">Exact-head direct raw run</a>
+          <a href="../research/performance-evidence/pr67-poll-1h.json">Exact-head sparse-poll raw run</a>
           <a href="ptah-scale.md#what-the-cohort-comparison-established">Worktree cohort methodology</a>
           <a href="../research/m3-evidence/ptah-scale.csv">Direct worktree comparison CSV</a>
           <a href="m3-measurements.md#session-comparison">Four-route M3 session control</a>
@@ -779,59 +786,62 @@
   <script>
     const directControls = {
       1: {
-        title: "One active worktree",
-        copy: "All three routes completed. goplsd used 26.5% more steady PSS than shared gopls and took 1.72× as long to become ready.",
-        headline: "3.46×",
-        caption: "goplsd/shared gopls query p50",
+        title: "One active worktree · exact head",
+        copy: "Default polling makes goplsd 3.67× slower. Sparse polling reduces the p50 gap to 6.1%, beats shared gopls p95 by 18.9%, and uses 6.3% less steady PSS. The independent-process value is a separate one-block pilot.",
+        headline: "+6.1%",
+        caption: "sparse-poll goplsd versus shared p50",
         modes: [
-          {name:"Independent gopls", kind:"direct", complete:true, verified:"1 / 1", pss:3.825, ready:5.348, query:137.3},
-          {name:"Shared gopls", kind:"direct", complete:true, verified:"1 / 1", pss:3.799, ready:5.647, query:180.2},
-          {name:"goplsd", kind:"broker", complete:true, verified:"1 / 1", pss:4.804, ready:9.712, query:624.0}
+          {name:"Independent gopls", kind:"direct", complete:true, status:"pilot · 1 block", verified:"1 / 1", pss:3.914, ready:5.159, cpu:50.54, query:167.0, p95:null},
+          {name:"Shared gopls", kind:"direct", complete:true, status:"confirmed · 3 blocks", verified:"1 / 1", pss:3.674, ready:7.592, cpu:68.54, query:181.2, p95:408.0},
+          {name:"goplsd · poll 1 s", kind:"broker", complete:true, status:"confirmed · 3 blocks", verified:"1 / 1", pss:4.146, ready:9.192, cpu:79.48, query:664.4, p95:1144.6},
+          {name:"goplsd · sparse poll", kind:"paced", complete:true, status:"attribution · 3 blocks", verified:"1 / 1", pss:3.444, ready:9.696, cpu:73.80, query:192.2, p95:331.0}
         ]
       },
       5: {
-        title: "Five active worktrees",
-        copy: "All routes completed. goplsd saved only 2.2% steady PSS versus shared gopls while taking 1.42× as long to become ready.",
-        headline: "3.37×",
-        caption: "goplsd/shared gopls query p50",
+        title: "Five active worktrees · exact head",
+        copy: "Sparse polling brings goplsd within 1.0% of shared-gopls p50, improves p95 by 15.1%, and keeps initialization CPU within 1.6%. Steady PSS is effectively neutral at 0.7% lower.",
+        headline: "+1.0%",
+        caption: "sparse-poll goplsd versus shared p50",
         modes: [
-          {name:"Independent gopls", kind:"direct", complete:true, verified:"5 / 5", pss:14.059, ready:25.671, query:693.8},
-          {name:"Shared gopls", kind:"direct", complete:true, verified:"5 / 5", pss:12.470, ready:26.234, query:477.3},
-          {name:"goplsd", kind:"broker", complete:true, verified:"5 / 5", pss:12.190, ready:37.172, query:1608.4}
+          {name:"Independent gopls", kind:"direct", complete:true, status:"pilot · 1 block", verified:"5 / 5", pss:14.561, ready:26.004, cpu:311.97, query:756.5, p95:1527.2},
+          {name:"Shared gopls", kind:"direct", complete:true, status:"confirmed · 3 blocks", verified:"5 / 5", pss:12.850, ready:36.637, cpu:352.85, query:574.3, p95:984.9},
+          {name:"goplsd · poll 1 s", kind:"broker", complete:true, status:"confirmed · 3 blocks", verified:"5 / 5", pss:11.657, ready:56.446, cpu:509.56, query:1285.3, p95:2003.7},
+          {name:"goplsd · sparse poll", kind:"paced", complete:true, status:"attribution · 3 blocks", verified:"5 / 5", pss:12.759, ready:39.909, cpu:358.36, query:580.1, p95:836.3}
         ]
       },
       10: {
-        title: "Ten active worktrees",
-        copy: "Shared gopls and goplsd completed. The independent-process arm admitted all ten but the run was incomplete after an OOM kill.",
-        headline: "2.25×",
-        caption: "goplsd/shared gopls query p50",
+        title: "Ten active worktrees · exact head",
+        copy: "Sparse-poll goplsd beats shared gopls by 16.1% at p50 and 28.1% at p95, with 3.5% more initialization CPU. Its steady PSS is 8.8% higher, so semantic sharing remains the memory problem.",
+        headline: "−16.1%",
+        caption: "sparse-poll goplsd versus shared p50",
         modes: [
-          {name:"Independent gopls", kind:"direct", complete:false, verified:"10 / 10", pss:36.810, ready:null, query:null, note:"incomplete · 1 OOM"},
-          {name:"Shared gopls", kind:"direct", complete:true, verified:"10 / 10", pss:27.334, ready:55.849, query:674.0},
-          {name:"goplsd", kind:"broker", complete:true, verified:"10 / 10", pss:26.004, ready:93.117, query:1516.2}
+          {name:"Independent gopls", kind:"direct", complete:false, status:"pilot · incomplete", verified:"10 / 10", pss:35.097, ready:null, cpu:null, query:null, p95:null, note:"1 OOM"},
+          {name:"Shared gopls", kind:"direct", complete:true, status:"confirmed · 3 blocks", verified:"10 / 10", pss:24.224, ready:78.256, cpu:625.24, query:845.3, p95:2504.2},
+          {name:"goplsd · poll 1 s", kind:"broker", complete:true, status:"confirmed · 3 blocks", verified:"10 / 10", pss:21.306, ready:116.638, cpu:1094.91, query:1602.2, p95:4000.6},
+          {name:"goplsd · sparse poll", kind:"paced", complete:true, status:"attribution · 3 blocks", verified:"10 / 10", pss:26.347, ready:77.550, cpu:647.05, query:709.3, p95:1799.7}
         ]
       },
       25: {
-        title: "Twenty-five requested worktrees",
-        copy: "Only goplsd completed under the default six-initializer schedule. The other PSS values cover partial cohorts and cannot prove a same-load memory advantage.",
+        title: "Twenty-five requested worktrees · historical",
+        copy: "Only goplsd completed under the prior default six-initializer schedule. The other PSS values cover partial cohorts and cannot prove a same-load memory advantage. This cell has not yet been rerun on the exact head.",
         headline: "25 / 25",
-        caption: "only complete default-schedule cohort",
+        caption: "only complete historical default-schedule cohort",
         modes: [
-          {name:"Independent gopls", kind:"direct", complete:false, verified:"11 / 25", pss:35.355, ready:null, query:null, note:"partial · 3 OOM"},
-          {name:"Shared gopls", kind:"direct", complete:false, verified:"22 / 25", pss:42.393, ready:null, query:null, note:"partial · admission guard"},
-          {name:"goplsd", kind:"broker", complete:true, verified:"25 / 25", pss:24.675, ready:240.808, query:3679.2}
+          {name:"Independent gopls", kind:"direct", complete:false, status:"historical · partial", verified:"11 / 25", pss:35.355, ready:null, cpu:null, query:null, p95:null, note:"3 OOM"},
+          {name:"Shared gopls", kind:"direct", complete:false, status:"historical · partial", verified:"22 / 25", pss:42.393, ready:null, cpu:null, query:null, p95:null, note:"admission guard"},
+          {name:"goplsd", kind:"broker", complete:true, status:"historical · 1 block", verified:"25 / 25", pss:24.675, ready:240.808, cpu:2811.23, query:3679.2, p95:4766.4}
         ]
       },
       50: {
-        title: "Fifty requested worktrees",
-        copy: "Pacing shared-gopls initialization one at a time changed the result: it completed all 50 with lower PSS and far lower query latency than goplsd. The default shared and independent arms remained partial.",
+        title: "Fifty requested worktrees · historical",
+        copy: "Pacing shared-gopls initialization one at a time completed all 50 with lower PSS and far lower query latency than the historical goplsd. The exact head has not yet rerun this capacity cell.",
         headline: "72×",
-        caption: "goplsd/paced shared query p50",
+        caption: "historical goplsd/paced shared query p50",
         modes: [
-          {name:"Independent gopls", kind:"direct", complete:false, verified:"10 / 50", pss:32.260, ready:null, query:null, note:"partial · 2 OOM"},
-          {name:"Shared gopls · default", kind:"direct", complete:false, verified:"18 / 50", pss:42.231, ready:null, query:null, note:"partial · admission guard"},
-          {name:"Shared gopls · paced", kind:"paced", complete:true, verified:"50 / 50", pss:25.880, ready:544.210, query:103.0},
-          {name:"goplsd", kind:"broker", complete:true, verified:"50 / 50", pss:28.256, ready:537.433, query:7410.6}
+          {name:"Independent gopls", kind:"direct", complete:false, status:"historical · partial", verified:"10 / 50", pss:32.260, ready:null, cpu:null, query:null, p95:null, note:"2 OOM"},
+          {name:"Shared gopls · default", kind:"direct", complete:false, status:"historical · partial", verified:"18 / 50", pss:42.231, ready:null, cpu:null, query:null, p95:null, note:"admission guard"},
+          {name:"Shared gopls · paced", kind:"paced", complete:true, status:"historical · 1 block", verified:"50 / 50", pss:25.880, ready:544.210, cpu:2183.0, query:103.0, p95:176.0},
+          {name:"goplsd", kind:"broker", complete:true, status:"historical · 1 block", verified:"50 / 50", pss:28.256, ready:537.433, cpu:6350.22, query:7410.6, p95:8816.3}
         ]
       }
     };
@@ -919,9 +929,11 @@
       for (const mode of cohort.modes) {
         const card = document.createElement("article");
         card.className = `mode-card ${mode.complete ? "complete" : "partial"} ${mode.kind}`;
-        const status = mode.complete ? "complete" : mode.note;
+        const status = mode.status || (mode.complete ? "complete" : mode.note);
         const ready = mode.ready === null ? "not complete" : `${mode.ready.toFixed(mode.ready >= 100 ? 1 : 2)} s`;
         const query = mode.query === null ? "not available" : `${mode.query.toFixed(1)} ms`;
+        const p95 = mode.p95 === null ? "not available" : `${mode.p95.toFixed(1)} ms`;
+        const cpu = mode.cpu === null ? "not complete" : `${mode.cpu.toFixed(mode.cpu >= 100 ? 1 : 2)} s`;
         const bar = mode.query === null ? 0 : mode.query / maximumLatency * 100;
         card.innerHTML = `
           <div class="mode-card-head"><h3>${mode.name}</h3><span class="mode-status ${mode.complete ? "" : "failed"}">${status}</span></div>
@@ -930,13 +942,17 @@
             <div class="mode-stat"><strong>${mode.pss.toFixed(2)} GiB</strong><span>steady process-tree PSS</span></div>
             <div class="mode-stat"><strong>${ready}</strong><span>full readiness</span></div>
             <div class="mode-stat"><strong>${query}</strong><span>semantic query p50</span></div>
+            <div class="mode-stat"><strong>${p95}</strong><span>semantic query p95</span></div>
+            <div class="mode-stat"><strong>${cpu}</strong><span>initialization CPU</span></div>
           </div>
           <div class="mode-latency" aria-hidden="true"><div class="mode-latency-track"><div class="mode-latency-fill" style="width:${bar}%"></div></div></div>`;
         board.append(card);
       }
       document.querySelector("#direct-title").textContent = cohort.title;
       document.querySelector("#direct-copy").textContent = cohort.copy;
-      document.querySelector("#direct-number").textContent = cohort.headline;
+      const headline = document.querySelector("#direct-number");
+      headline.textContent = cohort.headline;
+      headline.classList.toggle("good", cohort.headline.startsWith("−"));
       document.querySelector("#direct-caption").textContent = cohort.caption;
     }
 
