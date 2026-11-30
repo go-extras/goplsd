@@ -292,7 +292,7 @@ func TestReconcileReusesOnlyMatchingObservedExternalInputs(t *testing.T) {
 	}
 	replaceDependency(dependency)
 	updated, err := engine.Reconcile(ctx, published.Checkout, published.Generation, edited, observe(published), nil, validate)
-	if err != nil || updated.Work.ExternalReuses != 1 {
+	if err != nil || updated.Work.ExternalReuses != 1 || updated.Work.MetadataJobs != 1 {
 		t.Fatalf("matching external inputs: work=%+v error=%v", updated.Work, err)
 	}
 	unchanged, err := engine.Reconcile(ctx, updated.Checkout, updated.Generation, edited, priorExternal, nil, validate)

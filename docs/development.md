@@ -85,8 +85,9 @@ lookup.
 
 The same request can carry its successful external observation into
 reconciliation. It is eligible only for the same predecessor, Go package
-graph, and alternate-provider scope. The successor still runs both final
-checks.
+graph, and alternate-provider scope. With a qualified direct Go SDK, that
+matching graph can be confirmed by one loader invocation between the
+request's input observations and the successor's final input checks.
 
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths

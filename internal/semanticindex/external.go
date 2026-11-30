@@ -119,9 +119,12 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			return discoveredInputs{}, err
 		}
 	}
-	// Both input proofs and the full package graph agree with the prior
-	// build. Publication still checks the inputs after analysis.
-	if prior != nil && discovery.external == prior.external && discovery.workspace == prior.workspace {
+	// Reused observations of both scopes precede Go discovery. The qualified
+	// loader has just confirmed the same graph and scope between those
+	// observations and the final publication proofs. Without that ordering,
+	// reuse the first load only when the checkout also matches the prior build.
+	checkedBeforeDiscovery := p.goHeaders && reuseObservation
+	if prior != nil && discovery.external == prior.external && (checkedBeforeDiscovery || discovery.workspace == prior.workspace) {
 		stats.MetadataMatches++
 		return discovery, nil
 	}
