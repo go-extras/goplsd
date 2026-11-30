@@ -206,6 +206,7 @@ type Snapshot struct {
 	ReusedBytes int64
 	Roots       map[string]RootIdentity
 	HasAliases  bool
+	reuseTree   *reuseManifest
 }
 
 // RootIdentity is an in-memory observation used by proposal validation. It is

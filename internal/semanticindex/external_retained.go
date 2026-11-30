@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	maxRetainedExternalInputs  = 4 << 20
-	maxRetainedExternalDecoded = 64 << 20
-	maxRetainedExternalPath    = 1 << 20
+	maxRetainedExternalInputs   = 4 << 20
+	maxRetainedExternalDecoded  = 64 << 20
+	maxRetainedExternalPath     = 1 << 20
+	maxRetainedExternalIdentity = 1 << 10
 )
 
 func retainExternalInputs(inputs watch.Snapshot) ([]byte, error) {
@@ -46,8 +47,8 @@ func retainExternalInputs(inputs watch.Snapshot) ([]byte, error) {
 	var decodedBytes int64
 	for _, path := range paths {
 		entry := inputs.Entries[path]
-		decodedBytes += int64(len(path) + len(entry.Digest) + len(entry.ReuseIdentity) + 5*binary.MaxVarintLen64)
-		if len(path) > maxRetainedExternalPath || decodedBytes > maxRetainedExternalDecoded || entry.Size < 0 || entry.HeaderBytes < 0 {
+		decodedBytes += int64(len(path) + len(entry.Digest) + len(entry.ReuseIdentity) + len(entry.DirectoryIdentity) + 6*binary.MaxVarintLen64)
+		if len(path) > maxRetainedExternalPath || len(entry.DirectoryIdentity) > maxRetainedExternalIdentity || decodedBytes > maxRetainedExternalDecoded || entry.Size < 0 || entry.HeaderBytes < 0 {
 			return nil, errors.Join(ErrInputBudget, compressed.Close())
 		}
 		if err := writeUvarint(uint64(len(path))); err != nil {
@@ -57,6 +58,12 @@ func retainExternalInputs(inputs watch.Snapshot) ([]byte, error) {
 			if err := write(part); err != nil {
 				return nil, errors.Join(err, compressed.Close())
 			}
+		}
+		if err := writeUvarint(uint64(len(entry.DirectoryIdentity))); err != nil {
+			return nil, errors.Join(err, compressed.Close())
+		}
+		if err := write([]byte(entry.DirectoryIdentity)); err != nil {
+			return nil, errors.Join(err, compressed.Close())
 		}
 		if err := writeVarint(entry.Size); err != nil {
 			return nil, errors.Join(err, compressed.Close())
@@ -119,6 +126,15 @@ func restoreExternalInputs(data []byte, witness *externalWitness) (watch.Snapsho
 		if _, err := io.ReadFull(reader, entry.ReuseIdentity[:]); err != nil {
 			return watch.Snapshot{}, errors.Join(err, compressed.Close())
 		}
+		identityLength, err := binary.ReadUvarint(reader)
+		if err != nil || identityLength > maxRetainedExternalIdentity {
+			return watch.Snapshot{}, errors.Join(err, compressed.Close(), ErrInputBudget)
+		}
+		identity := make([]byte, int(identityLength))
+		if _, err := io.ReadFull(reader, identity); err != nil {
+			return watch.Snapshot{}, errors.Join(err, compressed.Close())
+		}
+		entry.DirectoryIdentity = string(identity)
 		entry.Size, err = binary.ReadVarint(reader)
 		if err != nil || entry.Size < 0 {
 			return watch.Snapshot{}, errors.Join(err, compressed.Close(),
@@ -159,6 +175,7 @@ func restoreExternalInputs(data []byte, witness *externalWitness) (watch.Snapsho
 	if err := compressed.Close(); err != nil {
 		return watch.Snapshot{}, err
 	}
-	return watch.Snapshot{Entries: entries, Revision: witness.revision, Bytes: witness.inputBytes,
-		HashedBytes: witness.inputHashedBytes, HasAliases: witness.inputAliases}, nil
+	snapshot := watch.Snapshot{Entries: entries, Revision: witness.revision, Bytes: witness.inputBytes,
+		HashedBytes: witness.inputHashedBytes, HasAliases: witness.inputAliases}
+	return watch.PrepareReuse(witness.options, snapshot), nil
 }

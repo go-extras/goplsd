@@ -13,7 +13,7 @@ func TestRetainedExternalInputsRoundTrip(t *testing.T) {
 	reuseA, reuseB := [16]byte(reuseDigestA[:16]), [16]byte(reuseDigestB[:16])
 	inputs := watch.Snapshot{Revision: "revision", Bytes: 27, HashedBytes: 19, HasAliases: true,
 		Entries: map[string]watch.Fingerprint{
-			"/module/a.go": {Digest: sha256.Sum256([]byte("a")), ReuseIdentity: reuseA, Size: 11, Mode: 0o444, Modified: time.Unix(1, 2)},
+			"/module/a.go": {Digest: sha256.Sum256([]byte("a")), ReuseIdentity: reuseA, Size: 11, Mode: 0o444, Modified: time.Unix(1, 2), DirectoryIdentity: "directory-identity"},
 			"/module/b.go": {Digest: sha256.Sum256([]byte("b")), ReuseIdentity: reuseB, Size: 16, Mode: 0o444, Modified: time.Unix(3, 4), HeaderBytes: 7},
 		}}
 	data, err := retainExternalInputs(inputs)
@@ -33,7 +33,7 @@ func TestRetainedExternalInputsRoundTrip(t *testing.T) {
 	}
 	for path, want := range inputs.Entries {
 		got := restored.Entries[path]
-		if got.Digest != want.Digest || got.ReuseIdentity != want.ReuseIdentity || got.Size != want.Size || got.Mode != want.Mode ||
+		if got.Digest != want.Digest || got.ReuseIdentity != want.ReuseIdentity || got.Size != want.Size || got.Mode != want.Mode || got.DirectoryIdentity != want.DirectoryIdentity ||
 			!got.Modified.Equal(want.Modified) || got.HeaderBytes != want.HeaderBytes {
 			t.Fatalf("restored %s = %+v, want %+v", path, got, want)
 		}

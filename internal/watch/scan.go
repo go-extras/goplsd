@@ -61,6 +61,11 @@ func scan(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, 
 	if err != nil {
 		return Snapshot{}, err
 	}
+	if snapshot, reused, err := reuseUnchangedSnapshot(ctx, options, previous); err != nil {
+		return Snapshot{}, err
+	} else if reused {
+		return snapshot, nil
+	}
 	filters, err := parseFilters(options.Filters)
 	if err != nil {
 		return Snapshot{}, err
@@ -176,6 +181,7 @@ func scan(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, 
 		}
 	}
 	s.result.Revision = hex.EncodeToString(hash.Sum(nil))
+	s.result.reuseTree = buildReuseManifest(s.options, s.result, paths)
 	return s.result, nil
 }
 
