@@ -178,10 +178,13 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
         if candidate.get("complete"):
             attach = candidate["boundary"]["added"]["work"]
             stats = candidate["candidateStats"]
+            first_misses = candidate["initial"][0]["work"]["cacheMisses"]
             no_duplicate.append(
                 attach["parseActions"] <= limits["allowedIdenticalRepeatedParses"]
                 and attach["typeCheckActions"] <= limits["allowedIdenticalRepeatedTypeChecks"]
                 and attach["cacheMisses"] <= limits["allowedIdenticalExtraPayloads"]
+                and stats["uniquePayloads"] == first_misses
+                and stats["referencedPayloads"] == first_misses * comparison["addedWorktree"]
                 and stats["deltaEntries"] == 0)
     passes = [test["pass"] for scenario in gates.values() for test in scenario.values()]
     metadata = [

@@ -147,6 +147,13 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(result["status"], "INCOMPLETE")
         self.assertEqual(result["earlierAttempts"], [failed])
 
+        index = next(i for i, row in enumerate(raw["observations"])
+                     if (row["repeat"], row["scenario"], row["arm"]) == (0, "identical", "prototype-reuse-on"))
+        original = raw["observations"][index]
+        stats = dict(original["candidateStats"], uniquePayloads=original["candidateStats"]["uniquePayloads"] + 1)
+        raw["observations"][index] = dict(original, candidateStats=stats)
+        self.assertEqual(report.summarize(raw, controls, protocol, digest)["status"], "MISSES GATES")
+
 
 if __name__ == "__main__":
     unittest.main()
