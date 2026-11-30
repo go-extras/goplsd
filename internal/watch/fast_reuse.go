@@ -275,6 +275,11 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 				}
 			}
 		}
+		if valid {
+			after, err := parent.Lstat(name)
+			valid = err == nil && os.SameFile(opened, after) &&
+				validateReuseDirectory(ctx, directory, after, c.manifest, entries, index)
+		}
 		return directory.Close() == nil && valid
 	}
 	return c.validateFile(ctx, parent, name, node.path, info, entry)
@@ -286,6 +291,15 @@ func (c *reuseParentCache) validateFile(ctx context.Context, parent *os.Root, na
 	}
 	if entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
 		identity, ok := c.contentReuseIdentity(path, info)
+		if !ok || identity != entry.ReuseIdentity {
+			return false
+		}
+		after, err := parent.Lstat(name)
+		if err != nil || !os.SameFile(info, after) || after.Size() != entry.Size || after.Mode() != entry.Mode ||
+			!after.ModTime().Equal(entry.Modified) {
+			return false
+		}
+		identity, ok = c.contentReuseIdentity(path, after)
 		return ok && identity == entry.ReuseIdentity
 	}
 	var digest [sha256.Size]byte
@@ -322,7 +336,8 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, 
 			return false
 		}
 	}
-	return true
+	after, err := root.Stat(".")
+	return err == nil && os.SameFile(info, after) && validateReuseDirectory(ctx, root, after, c.manifest, entries, index)
 }
 
 func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.FileInfo, manifest *reuseManifest, entries map[string]Fingerprint, index int) bool {
