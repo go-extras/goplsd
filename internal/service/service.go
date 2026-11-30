@@ -120,7 +120,7 @@ func New(config Config, factory manager.Factory) (*Service, error) {
 		config.Logger = slog.New(slog.NewJSONHandler(io.Discard, nil))
 	}
 	observer := NewObserver(config.Logger)
-	index := newIndexPool(config.Limits.MaxFiles, config.Limits.MaxInventoryBytes, config.Limits.MaxInitializations)
+	index := newIndexPool(config.Limits)
 	contexts, err := manager.New(&observedFactory{Factory: factory, observer: observer, index: index}, config.Limits)
 	if err != nil {
 		return nil, err

@@ -78,12 +78,13 @@ type indexGroup struct {
 // The manager owns all indexed leases. Groups live while they have a session
 // or a bounded replacement handoff.
 type indexPool struct {
-	mu           sync.Mutex
-	groups       map[string]*indexGroup
-	handoffSlots chan struct{}
-	epoch        uint64
-	maxBytes     int64
-	maxFiles     int
+	mu             sync.Mutex
+	groups         map[string]*indexGroup
+	handoffSlots   chan struct{}
+	epoch          uint64
+	maxBytes       int64
+	maxFiles       int
+	maxResultBytes int
 }
 
 type IndexStatus struct {
@@ -115,8 +116,9 @@ func (p *indexPool) status() IndexStatus {
 	return status
 }
 
-func newIndexPool(maxFiles int, maxBytes int64, maxHandoffs int) *indexPool {
-	return &indexPool{groups: make(map[string]*indexGroup), handoffSlots: make(chan struct{}, max(0, maxHandoffs)), maxFiles: maxFiles, maxBytes: maxBytes}
+func newIndexPool(limits manager.Options) *indexPool {
+	return &indexPool{groups: make(map[string]*indexGroup), handoffSlots: make(chan struct{}, max(0, limits.MaxInitializations)),
+		maxFiles: limits.MaxFiles, maxBytes: limits.MaxInventoryBytes, maxResultBytes: limits.MaxResultBytes}
 }
 
 func (p *indexPool) acquire(spec manager.Spec) *indexGroup {

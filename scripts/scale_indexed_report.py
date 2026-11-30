@@ -17,6 +17,8 @@ STYLE = {
     "independent-gopls": ("Independent gopls", "#526695", "o"),
     "shared-gopls": ("Shared gopls", "#b65f16", "s"),
     "indexed-mcp": ("goplsd indexed MCP", "#0b796e", "D"),
+    "indexed-batch": ("goplsd indexed batch", "#946538", "X"),
+    "indexed-snapshot": ("goplsd published snapshot", "#80509b", "s"),
 }
 
 
@@ -50,8 +52,8 @@ def validated(row, raw):
             not sample.get("pssByRoleBytes") or sum(sample["pssByRoleBytes"].values()) != sample["pssBytes"]
             for sample in row["steady"] if sample["pssBytes"] is not None):
         raise ValueError("memory attribution does not add up to the measured tree")
-    roots = {benchmark.INDEXED: 1 + clients + int(mixed), benchmark.SHARED: 1,
-             "independent-gopls": count + int(mixed)}[row["arm"]]
+    roots = (1 + clients + int(mixed) if row["arm"] in benchmark.INDEXED_ARMS
+             else {benchmark.SHARED: 1, "independent-gopls": count + int(mixed)}[row["arm"]])
     if any(sample["rootProcessCount"] is not None and sample["rootProcessCount"] != roots for sample in row["steady"]):
         raise ValueError("steady PSS sampling missed a product root")
     if raw.get("saveVariant") and ("firstCorrectMs" not in row.get("save", {}) or not row["save"].get("answerSHA256")):
@@ -60,7 +62,7 @@ def validated(row, raw):
         saved = row["save"]
         if saved["answerSHA256"] != row["initial"][0]["pairs"][0]["answerSHA256"]:
             raise ValueError("reconnect changed the answer for the comment-only edit")
-        if row["arm"] == benchmark.INDEXED and not isinstance(saved.get("sameIndexEpoch"), bool):
+        if row["arm"] in benchmark.INDEXED_ARMS and not isinstance(saved.get("sameIndexEpoch"), bool):
             raise ValueError("indexed reconnect lacks epoch evidence")
     return row
 
@@ -91,7 +93,7 @@ def summarize(raw):
         if raw.get("saveVariant"):
             summary["saveToCorrectMs"] = distribution(row["save"]["firstCorrectMs"] for row in passed)
             summary["saveFailedAttempts"] = sum(len(row.get("save", {}).get("failedAttempts", [])) for row in trials)
-            if arm == benchmark.INDEXED:
+            if arm in benchmark.INDEXED_ARMS:
                 summary["savesRetainingIndexEpoch"] = sum(row["save"]["sameIndexEpoch"] for row in passed)
             if raw["saveVariant"] == "module-comment-reconnect":
                 summary["reconnectCPUSeconds"] = distribution(row["save"]["reconnectCPUSeconds"] for row in passed)
@@ -118,7 +120,7 @@ def trace_attribution(raw, path):
     if not raw.get("trace") or len(raw["observations"]) != 1:
         raise ValueError("trace attribution requires one captured trial")
     row, = raw["observations"]
-    if not row["complete"] or row["contexts"] != 1 or row["arm"] != benchmark.INDEXED:
+    if not row["complete"] or row["contexts"] != 1 or row["arm"] not in benchmark.INDEXED_ARMS:
         raise ValueError("trace attribution requires a successful single indexed context")
     start = row["warmTraceStartUnixNs"]
     duration = (row["warmTraceEndUnixNs"] - start) / 1e6
@@ -126,7 +128,8 @@ def trace_attribution(raw, path):
         spans = [span for span in scale.trace_records(stream, start)
                  if 0 <= span["startMs"] and span["startMs"] + span["ms"] <= duration]
     calls = [span for span in spans if span["stage"] == "request.total"]
-    if len(calls) != 2 * raw["samples"]["warmRoundsPerContext"]:
+    calls_per_pair = 2 if row["arm"] == benchmark.INDEXED else 1
+    if len(calls) != calls_per_pair * raw["samples"]["warmRoundsPerContext"]:
         raise ValueError("trace request spans do not cover all warm operations")
     durations = defaultdict(list)
     for call in calls:

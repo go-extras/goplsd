@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -19,8 +18,10 @@ import (
 )
 
 const (
-	indexDefinition = "goplsd_index_definition"
-	indexReferences = "goplsd_index_references"
+	indexDefinition      = "goplsd_index_definition"
+	indexReferences      = "goplsd_index_references"
+	indexBatch           = "goplsd_index_batch"
+	maxIndexBatchQueries = 16
 )
 
 type indexedClient struct {
@@ -42,10 +43,10 @@ func (c *indexedClient) available(ctx context.Context) error {
 }
 
 func (c *indexedClient) InitializeResult() *mcp.InitializeResult {
-	return &mcp.InitializeResult{Instructions: "The saved-file index provides scoped definitions and references. Use a separate native MCP connection for other Go operations."}
+	return &mcp.InitializeResult{Instructions: "The saved-file index provides scoped definitions and references. Use goplsd_index_batch for several queries in one verified snapshot. Use a separate native MCP connection for other Go operations."}
 }
 
-func indexedTool(name, description string, references bool) *mcp.Tool {
+func indexedQuerySchema(operation string, references bool) map[string]any {
 	properties := map[string]any{
 		"uri":        map[string]any{"type": "string", "description": "Absolute file URI in the selected checkout."},
 		"byteOffset": map[string]any{"type": "integer", "minimum": 0, "description": "Zero-based UTF-8 byte offset in the saved file."},
@@ -53,9 +54,26 @@ func indexedTool(name, description string, references bool) *mcp.Tool {
 	if references {
 		properties["includeDeclaration"] = map[string]any{"type": "boolean", "default": true}
 	}
-	return &mcp.Tool{Name: name, Description: description, InputSchema: map[string]any{
-		"type": "object", "properties": properties, "required": []string{"uri", "byteOffset"}, "additionalProperties": false,
-	}}
+	required := []string{"uri", "byteOffset"}
+	if operation != "" {
+		properties["operation"] = map[string]any{"type": "string", "const": operation}
+		required = append(required, "operation")
+	}
+	return map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
+}
+
+func indexedBatchTool() *mcp.Tool {
+	return &mcp.Tool{Name: indexBatch, Description: "Find definitions and references together in one verified saved-file snapshot.",
+		InputSchema: map[string]any{"type": "object", "required": []string{"queries"}, "additionalProperties": false,
+			"properties": map[string]any{
+				"queries": map[string]any{
+					"type": "array", "minItems": 1, "maxItems": maxIndexBatchQueries,
+					"items": map[string]any{"oneOf": []any{indexedQuerySchema("definition", false), indexedQuerySchema("references", true)}},
+				},
+				"snapshot": map[string]any{"type": "string", "minLength": 1, "maxLength": 128,
+					"description": "Read the published version identified in an indexed result. Omit to verify the latest inputs."},
+			},
+		}}
 }
 
 func (c *indexedClient) ListTools(ctx context.Context, params *mcp.ListToolsParams) (*mcp.ListToolsResult, error) {
@@ -66,8 +84,9 @@ func (c *indexedClient) ListTools(ctx context.Context, params *mcp.ListToolsPara
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, c.snapshot.identity, nil)
 	}
 	return &mcp.ListToolsResult{Tools: []*mcp.Tool{
-		indexedTool(indexDefinition, "Find an indexed definition using saved Go sources.", false),
-		indexedTool(indexReferences, "Find exact references in the indexed saved Go sources.", true),
+		{Name: indexDefinition, Description: "Find an indexed definition using saved Go sources.", InputSchema: indexedQuerySchema("", false)},
+		{Name: indexReferences, Description: "Find exact references in the indexed saved Go sources.", InputSchema: indexedQuerySchema("", true)},
+		indexedBatchTool(),
 	}}, nil
 }
 
@@ -75,6 +94,17 @@ type indexArguments struct {
 	URI                string `json:"uri"`
 	ByteOffset         *int   `json:"byteOffset"`
 	IncludeDeclaration *bool  `json:"includeDeclaration,omitempty"`
+}
+
+type indexBatchQuery struct {
+	Operation string `json:"operation"`
+	indexArguments
+}
+
+type indexBatchResult struct {
+	Engine   string            `json:"engine"`
+	Coverage string            `json:"coverage"`
+	Results  []json.RawMessage `json:"results"`
 }
 
 type indexPoint struct {
@@ -110,28 +140,109 @@ func (c *indexedClient) CallTool(ctx context.Context, params *mcp.CallToolParams
 }
 
 func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contract.Identity, params *mcp.CallToolParams, lookup semanticindex.SnapshotLookup) (*mcp.CallToolResult, error) {
-	references := params.Name == indexReferences
-	if !references && params.Name != indexDefinition {
+	if params.Name != indexDefinition && params.Name != indexReferences && params.Name != indexBatch {
 		return nil, contract.NewError(contract.CodeIndexQuery, identity, nil)
 	}
 	payload, err := json.Marshal(params.Arguments)
 	if err != nil {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
+	if params.Name == indexBatch {
+		return s.lookupIndexedBatch(ctx, identity, payload, lookup)
+	}
 	var args indexArguments
+	if err := decodeIndexArguments(payload, &args); err != nil {
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
+	}
+	locations, err := s.indexedLocations(ctx, identity, args, params.Name == indexReferences, false, lookup)
+	if err != nil {
+		return nil, err
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{}, StructuredContent: indexResult{
+		Engine: "shared-index", Coverage: "complete", Locations: locations,
+	}}, nil
+}
+
+func decodeIndexArguments(payload []byte, target any) error {
 	parser := json.NewDecoder(bytes.NewReader(payload))
 	parser.DisallowUnknownFields()
-	if err := parser.Decode(&args); err != nil || !errors.Is(parser.Decode(new(any)), io.EOF) ||
-		args.ByteOffset == nil || *args.ByteOffset < 0 || (!references && args.IncludeDeclaration != nil) {
+	return parser.Decode(target)
+}
+
+// The routing layer must distinguish a missing token from an invalid one. A
+// malformed version selection must never run as a latest disk query.
+func indexedSnapshotArgument(arguments any) (string, error) {
+	payload, err := json.Marshal(arguments)
+	if err != nil {
+		return "", failure(contract.CodeInvalidConfiguration, err)
+	}
+	var args struct {
+		Snapshot json.RawMessage `json:"snapshot"`
+	}
+	if err := json.Unmarshal(payload, &args); err != nil {
+		return "", failure(contract.CodeInvalidConfiguration, err)
+	}
+	if args.Snapshot == nil {
+		return "", nil
+	}
+	var token string
+	if err := json.Unmarshal(args.Snapshot, &token); err != nil || token == "" || len(token) > 128 {
+		return "", failure(contract.CodeInvalidConfiguration, err)
+	}
+	return token, nil
+}
+
+func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contract.Identity, payload []byte, lookup semanticindex.SnapshotLookup) (*mcp.CallToolResult, error) {
+	var args struct {
+		Queries  []indexBatchQuery `json:"queries"`
+		Snapshot string            `json:"snapshot,omitempty"`
+	}
+	if err := decodeIndexArguments(payload, &args); err != nil || len(args.Queries) == 0 || len(args.Queries) > maxIndexBatchQueries {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
+	}
+	results := make([]json.RawMessage, 0, len(args.Queries))
+	// Bound retained answers as they are prepared. The manager applies the
+	// existing exact result-size check to the complete envelope.
+	remaining := s.pool.maxResultBytes
+	for _, query := range args.Queries {
+		references := query.Operation == "references"
+		if !references && query.Operation != "definition" {
+			return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, nil)
+		}
+		locations, err := s.indexedLocations(ctx, identity, query.indexArguments, references, args.Snapshot != "", lookup)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(struct {
+			Locations []indexLocation `json:"locations"`
+		}{locations})
+		if err != nil {
+			return nil, err
+		}
+		if len(encoded) > remaining {
+			return nil, contract.NewError(contract.CodeResourceExhausted, identity, nil)
+		}
+		remaining -= len(encoded)
+		results = append(results, encoded)
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{}, StructuredContent: indexBatchResult{
+		Engine: "shared-index", Coverage: "complete", Results: results,
+	}}, nil
+}
+
+func (s *indexedSession) indexedLocations(ctx context.Context, identity contract.Identity, args indexArguments, references, snapshot bool, lookup semanticindex.SnapshotLookup) ([]indexLocation, error) {
+	if args.ByteOffset == nil || *args.ByteOffset < 0 || (!references && args.IncludeDeclaration != nil) {
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, nil)
 	}
 	path, err := watch.URIPath(args.URI)
 	if err != nil {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
-	path, err = project.CanonicalPath(path)
-	if err != nil || !watch.Within(s.root, path) {
-		return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
+	if !snapshot {
+		path, err = project.CanonicalPath(path)
+		if err != nil {
+			return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
+		}
 	}
 	relative, err := filepath.Rel(s.root, path)
 	if err != nil || relative == "." || !filepath.IsLocal(relative) {
@@ -157,7 +268,5 @@ func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contrac
 			Range: indexRange{Start: indexPoint{Line: span.StartLine, Character: span.StartColumn},
 				End: indexPoint{Line: span.EndLine, Character: span.EndColumn}}})
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{}, StructuredContent: indexResult{
-		Engine: "shared-index", Coverage: "complete", Locations: locations,
-	}}, nil
+	return locations, nil
 }

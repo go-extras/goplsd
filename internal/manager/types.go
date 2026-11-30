@@ -137,13 +137,15 @@ func DefaultOptions() Options {
 		MaxRecoveryAttempts: 3, RecoveryBackoff: 100 * time.Millisecond}
 }
 
-// Metadata describes the accepted disk observation, not an atomic filesystem
-// transaction. A concurrent write seen by the post-result scan rejects a result.
+// Metadata describes the bound generation and its accepted disk observation.
+// Fresh means the result was verified against disk. Snapshot reads can require
+// a published version and report it without making a fresh disk observation.
 type Metadata struct {
 	Identity         contract.Identity   `json:"identity"`
 	Sequence         uint64              `json:"sequence"`
 	Revision         string              `json:"revision"`
 	Fresh            bool                `json:"fresh"`
+	Snapshot         string              `json:"snapshot,omitempty"`
 	ProfileKey       string              `json:"profileKey"`
 	OriginClient     string              `json:"originClient"`
 	EditorSession    string              `json:"editorSession,omitempty"`

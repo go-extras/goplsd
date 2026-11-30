@@ -91,7 +91,8 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		return Context{}, err
 	}
 	profile, effective, sdk := build.profile, build.effective, build.sdk
-	resolved := Context{ProjectID: p.ID, ProjectRevision: p.Revision, Checkout: *selected, Root: root, Profile: profile, EditRoots: []string{selected.Root}}
+	resolved := Context{ProjectID: p.ID, ProjectRevision: p.Revision, Checkout: *selected, Root: root, Profile: profile,
+		EditRoots: []string{selected.Root}, registrationDigest: configDigest(p.Config), registrationRoot: p.ResolvedRoot}
 	mode := configured.GOWORK
 	if mode == "" {
 		mode = configured.Env["GOWORK"]

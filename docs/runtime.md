@@ -127,15 +127,24 @@ a single module rooted at the checkout. Build tags are supported. Other build
 flags, gopls settings, and excluded checkout roots are outside this scope.
 `--indexed` is exclusive with `--editor-session` and `--multi`.
 
-The indexed connection advertises two tools with an absolute saved-file `uri`
-and a zero-based UTF-8 `byteOffset` into an identifier.
+The indexed connection accepts an absolute saved-file `uri` and a zero-based
+UTF-8 `byteOffset` into an identifier for each lookup.
 
 | Tool | Result |
 | --- | --- |
 | `goplsd_index_definition` | Definition of a supported symbol in the selected checkout |
 | `goplsd_index_references` | References in the selected module's loaded packages, with `includeDeclaration` defaulting to `true` |
+| `goplsd_index_batch` | Definitions and references from one verified saved-file snapshot |
 
-Results carry `engine`, `coverage`, and `locations` in `structuredContent`.
+The batch tool accepts one to 16 entries in a `queries` array. Each entry
+specifies `operation` as `definition` or `references`, along with its `uri`
+and `byteOffset`. Reference entries may include `includeDeclaration`.
+The response contains an ordered `results` array with `locations` for each
+entry. A failed lookup, invalidated snapshot, or exceeded result limit fails
+the call as a whole.
+
+Single-tool results carry `engine`, `coverage`, and `locations` in
+`structuredContent`. Batch results carry `engine`, `coverage`, and `results`.
 Locations use zero-based UTF-16 line and character ranges. The broker attaches
 its context and generation to the result metadata. The indexed slice covers
 supported functions, variables, constants, types, and labels. Methods, fields,
@@ -156,6 +165,19 @@ For a ready generation the indexed tool can perform its read before the
 filesystem scan and validate the result before delivery. If the scan detects a
 compatible source change, the broker can publish a successor and retry the
 read once using the same request deadline.
+All reads in a batch share this generation check and the checkout and
+dependency observations. A retry after a save reruns the whole batch against
+one successor.
+
+To request a particular published version, copy `snapshot` from
+`_meta["go-extras.github.io/goplsd/context"]` on a verified indexed result
+into the next batch's `snapshot` argument. Use the snapshot's canonical
+saved-file URIs, such as those returned in its locations. The answer uses the
+requested immutable input version and reports `fresh: false` because it does
+not observe disk changes. The token does not retain a snapshot. If the
+generation is replaced, retired, or unavailable, omit the token to get a
+newly verified version. After an edit, omit `snapshot` whenever the request
+must reflect the saved bytes.
 
 Use a separate native `goplsd mcp` connection for broader Go tools or explicit
 attachment to an editor's unsaved buffers. An indexed request uses its selected

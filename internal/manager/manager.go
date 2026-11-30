@@ -28,6 +28,7 @@ type entry struct {
 	subscriptions    *watch.Set
 	inventory        watch.Snapshot
 	identity         contract.Identity
+	snapshotToken    string
 	sequence         uint64
 	state            string
 	watchOptions     watch.Options
@@ -402,6 +403,9 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			e.subscriptions = subscriptions
 			e.inventory = after
 			e.identity = session.Identity()
+			if e.spec.Indexed {
+				e.snapshotToken = rand.Text()
+			}
 			if e.sequence == 0 {
 				e.sequence = 1
 			}

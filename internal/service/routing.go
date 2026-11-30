@@ -100,7 +100,7 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 	if err != nil {
 		return nil, err
 	}
-	binding := &checkedBinding{service: s, resolved: *resolved, lease: lease}
+	binding := &checkedBinding{service: s, resolved: *resolved, lease: lease, indexed: spec.Indexed}
 	if err := binding.check(ctx); err != nil {
 		return nil, errors.Join(err, lease.Release(), s.manager.Remove(ctx, spec.Key))
 	}
@@ -439,6 +439,7 @@ type checkedBinding struct {
 	service  *Service
 	resolved workspace.Context
 	lease    *manager.Lease
+	indexed  bool
 }
 
 func (b *checkedBinding) check(ctx context.Context) error {
@@ -478,6 +479,22 @@ func (b *checkedBinding) CallTool(ctx context.Context, params *mcp.CallToolParam
 		return nil, manager.Metadata{}, err
 	}
 	defer finish()
+	if b.indexed && params != nil && params.Name == indexBatch {
+		token, err := indexedSnapshotArgument(params.Arguments)
+		if err != nil {
+			return nil, manager.Metadata{}, err
+		}
+		if token != "" {
+			p, err := b.service.registry.Get(ctx, b.resolved.ProjectID)
+			if err != nil {
+				return nil, manager.Metadata{}, err
+			}
+			if !b.resolved.MatchesRegistration(p) {
+				return nil, manager.Metadata{}, failure(contract.CodeStaleGeneration, nil)
+			}
+			return b.lease.CallSnapshotTool(ctx, params, sequence, token)
+		}
+	}
 	if err := b.check(ctx); err != nil {
 		return nil, manager.Metadata{}, err
 	}

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+
+	"github.com/go-extras/goplsd/internal/project"
 )
 
 // Runner executes a bounded, read-only tool command with explicit cwd and env.
@@ -81,6 +83,15 @@ type Context struct {
 	Revision           string          `json:"revision"`
 	Profile            ResolvedProfile `json:"profile"`
 	evidence           *resolutionEvidence
+	registrationDigest string
+	registrationRoot   string
+}
+
+// MatchesRegistration checks authorization for an already published snapshot.
+// It does not claim that source files or the current toolchain still match it.
+func (c Context) MatchesRegistration(p project.Project) bool {
+	return p.Available && p.ID == c.ProjectID && p.Revision == c.ProjectRevision &&
+		p.ResolvedRoot == c.registrationRoot && configDigest(p.Config) == c.registrationDigest
 }
 
 // HasDirectGoSDK reports whether indexed resolution verified the actual Go
