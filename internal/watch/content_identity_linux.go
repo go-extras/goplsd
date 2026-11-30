@@ -37,14 +37,6 @@ func linuxKernelAtLeast613(release string) bool {
 	return majorErr == nil && minorErr == nil && (major > 6 || major == 6 && minor >= 13)
 }
 
-func contentReuseDevice(info fs.FileInfo) (uint64, bool) {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, false
-	}
-	return uint64(stat.Dev), true
-}
-
 func contentReuseFilesystem(path string) bool {
 	if !linuxContentReuseSupported() {
 		return false

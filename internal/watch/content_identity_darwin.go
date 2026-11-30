@@ -10,15 +10,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func contentReuseDevice(info fs.FileInfo) (uint64, bool) {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Dev < 0 {
-		return 0, false
-	}
-	// #nosec G115 -- the negative dev_t values were rejected above.
-	return uint64(stat.Dev), true
-}
-
 func contentReuseFilesystem(string) bool {
 	return true
 }
