@@ -1,7 +1,6 @@
 package service
 
 import (
-	"archive/zip"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -18,6 +17,7 @@ import (
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -180,33 +180,15 @@ func installIndexedDependency(t *testing.T, ctx context.Context, root, moduleCac
 	t.Helper()
 	c := qt.New(t)
 	const module = "example.test/dependency"
-	const version = "v1.0.0"
-	const goMod = "module " + module + "\n\ngo 1.26.11\n"
 	const filename = "dependency.go"
-	proxy := t.TempDir()
-	releases := filepath.Join(proxy, module, "@v")
-	c.Assert(os.MkdirAll(releases, 0o700), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(releases, version+".mod"), []byte(goMod), 0o600), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(releases, version+".info"), []byte(`{"Version":"v1.0.0","Time":"2026-01-01T00:00:00Z"}`), 0o600), qt.IsNil)
-	// #nosec G304 -- The archive is created beneath this test's owned temporary proxy directory.
-	file, err := os.Create(filepath.Join(releases, version+".zip"))
-	c.Assert(err, qt.IsNil)
-	archive := zip.NewWriter(file)
-	for name, content := range map[string]string{"go.mod": goMod, filename: indexedDependencySource} {
-		entry, err := archive.Create(module + "@" + version + "/" + name)
-		c.Assert(err, qt.IsNil)
-		_, err = entry.Write([]byte(content))
-		c.Assert(err, qt.IsNil)
-	}
-	c.Assert(archive.Close(), qt.IsNil)
-	c.Assert(file.Close(), qt.IsNil)
+	proxy := testmodule.Proxy(t, module, map[string]string{filename: indexedDependencySource})
 	// #nosec G204 -- The verified test Go SDK loads a fixture from a local proxy in an owned temporary directory.
 	command := exec.CommandContext(ctx, testGo(t), "mod", "download", "-modcacherw", module)
 	command.Dir = root
 	command.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOWORK=off", "GOENV=off", "GOFLAGS=", "GOPROXY="+watch.PathURI(proxy), "GOSUMDB=off", "GONOPROXY=none", "GOMODCACHE="+moduleCache)
 	output, err := command.CombinedOutput()
 	c.Assert(err, qt.IsNil, qt.Commentf("go mod download: %s", output))
-	path := filepath.Join(moduleCache, module+"@"+version, filename)
+	path := filepath.Join(moduleCache, module+"@"+testmodule.Version, filename)
 	c.Assert(os.Chmod(path, 0o600), qt.IsNil)
 	return path
 }
