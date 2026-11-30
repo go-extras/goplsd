@@ -30,6 +30,7 @@ const snapshotFileMask = unix.IN_ATTRIB | unix.IN_CLOSE_WRITE | unix.IN_DELETE_S
 type platformSnapshotJournal struct {
 	mu      sync.Mutex
 	fd      int
+	files   *fanotifyFileJournal
 	maximum int
 	roots   map[string]rootBinding
 	watched map[string]int32
@@ -60,6 +61,16 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 		maximum += len(options.bindings)
 	}
 	journal := &platformSnapshotJournal{fd: fd, maximum: maximum, roots: options.bindings, watched: make(map[string]int32), proofs: make(map[int32]snapshotFileProof)}
+	if files := newFanotifyFileJournal(options.MaxFiles); files != nil {
+		journal.files = files
+		for _, binding := range options.bindings {
+			if !files.supports(binding.physical) {
+				_ = files.close() //nolint:errcheck // Unsupported FID roots use the inotify fallback.
+				journal.files = nil
+				break
+			}
+		}
+	}
 	for _, binding := range options.bindings {
 		journal.watchDirectory(binding.physical)
 	}
@@ -126,14 +137,22 @@ func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root
 	}
 	// Resolve the watch through the leased descriptor. The original path can
 	// move while the watch is installed, even when it later names this file again.
-	target := "/proc/self/fd/" + strconv.FormatUint(uint64(file.Fd()), 10)
-	watch, watched := j.addWatch(path, target, snapshotFileMask&^unix.IN_DONT_FOLLOW)
-	if watched {
+	if j.files != nil {
 		j.mu.Lock()
-		if !j.dirty && !j.closed {
-			j.proofs[watch] = snapshotFileProof{path: path, info: leased, fingerprint: fingerprint}
+		if !j.dirty && !j.closed && !j.files.add(file, path, leased, fingerprint) {
+			j.dirty = true
 		}
 		j.mu.Unlock()
+	} else {
+		target := "/proc/self/fd/" + strconv.FormatUint(uint64(file.Fd()), 10)
+		watch, watched := j.addWatch(path, target, snapshotFileMask&^unix.IN_DONT_FOLLOW)
+		if watched {
+			j.mu.Lock()
+			if !j.dirty && !j.closed {
+				j.proofs[watch] = snapshotFileProof{path: path, info: leased, fingerprint: fingerprint}
+			}
+			j.mu.Unlock()
+		}
 	}
 	after, afterErr := parent.Lstat(name)
 	if afterErr != nil || !sameSnapshotFile(leased, after) {
@@ -219,9 +238,31 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 	if changed {
 		return false, nil
 	}
+	if j.files != nil {
+		fileOpens, changed, err := j.files.drain(ctx, j.buffer[:])
+		if err != nil || changed || len(opens) != 0 {
+			return false, err
+		}
+		if len(fileOpens) == 0 {
+			return true, nil
+		}
+		current, err := revalidateSnapshotOpens(ctx, j, fileOpens, j.files.proofs, func() (map[fanotifyFileKey]int, bool, error) {
+			return j.files.drain(ctx, j.buffer[:])
+		})
+		if err != nil || !current {
+			return false, err
+		}
+		_, changed, err = j.drain(ctx)
+		return !changed && err == nil, err
+	}
 	if len(opens) == 0 {
 		return true, nil
 	}
+	return revalidateSnapshotOpens(ctx, j, opens, j.proofs, func() (map[int32]int, bool, error) { return j.drain(ctx) })
+}
+
+func revalidateSnapshotOpens[K comparable](ctx context.Context, j *platformSnapshotJournal, opens map[K]int, proofs map[K]snapshotFileProof,
+	drain func() (map[K]int, bool, error)) (current bool, resultErr error) {
 	const maxSimultaneousLeases = 64
 	if len(opens) > maxSimultaneousLeases {
 		return false, nil
@@ -236,7 +277,7 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 		}
 	}()
 	for watch := range opens {
-		proof, ok := j.proofs[watch]
+		proof, ok := proofs[watch]
 		if !ok {
 			return false, nil
 		}
@@ -249,7 +290,7 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 	// Drain self-open events while the verified descriptors still hold their
 	// read leases. A writer cannot open and coalesce with one of these events
 	// unless it releases its writable descriptor before verification.
-	selfOpens, changed, err := j.drain(ctx)
+	selfOpens, changed, err := drain()
 	if err != nil {
 		return false, err
 	}
@@ -379,5 +420,5 @@ func (j *platformSnapshotJournal) close() error {
 		return nil
 	}
 	j.closed = true
-	return unix.Close(j.fd)
+	return errors.Join(unix.Close(j.fd), j.files.close())
 }
