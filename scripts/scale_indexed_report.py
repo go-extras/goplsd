@@ -49,6 +49,8 @@ def validated(row, raw):
              "independent-gopls": count + int(mixed)}[row["arm"]]
     if any(sample["rootProcessCount"] is not None and sample["rootProcessCount"] != roots for sample in row["steady"]):
         raise ValueError("steady PSS sampling missed a product root")
+    if raw.get("saveVariant") and ("firstCorrectMs" not in row.get("save", {}) or not row["save"].get("answerSHA256")):
+        raise ValueError("complete observation has no verified post-save answer")
     return row
 
 
@@ -63,7 +65,7 @@ def summarize(raw):
             raise ValueError("more than one complete observation for a repeat")
         queries = [query["ms"] for row in passed for client in row["warm"] for query in client]
         editor = [sample for row in passed for sample in row.get("editor", {}).get("warmOverlayMs", [])]
-        rows.append({"scenario": scenario, "contexts": count, "arm": arm, "completeTrials": len(passed),
+        summary = {"scenario": scenario, "contexts": count, "arm": arm, "completeTrials": len(passed),
                      "attempts": len(trials), "failures": [row["failure"] for row in trials if "failure" in row],
                      "oomKills": sum(row.get("oomKills") or 0 for row in trials),
                      "steadyPSSMiB": distribution(row["steadyPSSBytes"] / MIB for row in passed if row["steadyPSSBytes"] is not None),
@@ -73,7 +75,13 @@ def summarize(raw):
                      "attachSeconds": distribution(item["elapsedMs"] / 1000 for row in passed for item in row["initial"]),
                      "attachCPUSeconds": distribution(row["attachCPUSeconds"] for row in passed),
                      "warmCPUSeconds": distribution(row["warmCPUSeconds"] for row in passed),
-                     "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])})
+                     "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])}
+        if raw.get("saveVariant"):
+            summary["saveToCorrectMs"] = distribution(row["save"]["firstCorrectMs"] for row in passed)
+            summary["saveFailedAttempts"] = sum(len(row.get("save", {}).get("failedAttempts", [])) for row in trials)
+            if arm == benchmark.INDEXED:
+                summary["savesRetainingIndexEpoch"] = sum(row["save"]["sameIndexEpoch"] for row in passed)
+        rows.append(summary)
     return rows
 
 

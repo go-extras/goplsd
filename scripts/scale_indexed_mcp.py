@@ -60,7 +60,7 @@ class IndexedMCP:
 
 
 @contextmanager
-def product(args, env, runtime, arm, tree):
+def product(args, env, runtime, arm, tree, registration_root):
     if arm != INDEXED:
         if arm == SHARED:
             endpoint = runtime / "stock.sock"
@@ -77,7 +77,7 @@ def product(args, env, runtime, arm, tree):
         tree.add(daemon.pid, "broker")
         try:
             config = runtime / "project.json"
-            scale.dump(config, {"root": str(args.prepared / "repository"), "discovery": "git", "profiles": {
+            scale.dump(config, {"root": str(registration_root), "discovery": "git", "profiles": {
                 "default": {"goos": "linux", "goarch": "amd64", "cgo": "0", "gowork": "off"},
             }})
             scale_request_path.control(args, runtime, env, "project", "add", "--config", config)
@@ -163,18 +163,62 @@ def service_state(args, runtime, env):
             "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends)}
 
 
-def execute_cell(args, runtime, targets, row):
+def source_save(row, root, fixture, expected, client):
+    before, after = expected["identical"]["answers"], expected["body"]["answers"]
+    witness = next((i for i, (old, new) in enumerate(zip(before, after, strict=True)) if old != new), None)
+    if witness is None:
+        raise ValueError("saved source fixture has no distinguishable semantic answer")
+    previous = client.identity if isinstance(client, IndexedMCP) else None
+    mutations = fixture["variants"]["body"]
+    before_write = time.monotonic_ns()
+    for mutation in mutations:
+        oracle.replace(root, mutation)
+    written = time.monotonic_ns()
+    row["save"] = saved = {"writeMs": (written - before_write) / 1e6, "failedAttempts": []}
+    if not isinstance(client, IndexedMCP):
+        client.peer.send(method="workspace/didChangeWatchedFiles", params={"changes": [
+            {"uri": (root / mutation["file"]).as_uri(), "type": 2} for mutation in mutations
+        ]})
+    probe = shared.probes(root, fixture, expected["body"])[witness]
+    for _ in range(3):
+        started = time.monotonic_ns()
+        if previous:
+            client.identity = None
+        try:
+            answer = observe_query(client, probe)
+            if previous:
+                identity = client.identity
+                if identity["contextId"] != previous["contextId"] or identity["generation"] <= previous["generation"]:
+                    raise ValueError("saved edit did not publish a current generation")
+                saved["sameIndexEpoch"] = identity["backendEpoch"] == previous["backendEpoch"]
+        except scale.MEASUREMENT_ERRORS as exc:
+            saved["failedAttempts"].append(dict(scale_worktrees.failure(exc), elapsedMs=scale_worktrees.ms(started)))
+            continue
+        saved["firstCorrectMs"] = scale_worktrees.ms(written)
+        saved["answerSHA256"] = answer["answerSHA256"]
+        return
+    raise ValueError("saved edit did not return its oracle answer")
+
+
+def execute_cell(args, runtime, targets, row, fixture, expected):
     env = oracle.environment(runtime, args.go, runtime)
     if args.trace_log:
         env["GOPLSD_EXPERIMENT_TRACE"] = "1"
     if args.profiles:
         env["GOPLSD_EXPERIMENT_PROFILES"] = str(args.profiles)
     shared.seed_caches(args.prepared, runtime)
+    registration_root = args.prepared / "repository"
+    if args.save_body:
+        checkout = runtime / "checkout"
+        scale.run("git", "clone", "-q", "--local", "--no-hardlinks", registration_root, checkout,
+                  env=env, timeout=args.timeout)
+        registration_root = checkout
+        targets = [shared.probes(checkout, fixture, expected["identical"])]
     arm = row["arm"]
     with shared.ProductTree() as tree:
         try:
             started = time.monotonic_ns()
-            with product(args, env, runtime, arm, tree):
+            with product(args, env, runtime, arm, tree, registration_root):
                 row["productStartAndRegistrationMs"] = scale_worktrees.ms(started)
                 overlay = (editor(args, env, runtime, arm, tree, targets[0][0])
                            if row["scenario"] == "mixed-editor" else nullcontext((None, None)))
@@ -220,6 +264,8 @@ def execute_cell(args, runtime, targets, row):
                                 raise ValueError("indexed MCP did not preserve the requested service topology")
                             if len({client.identity["contextId"] for client in clients}) != requested:
                                 raise ValueError("distinct worktrees shared an indexed context identity")
+                        if args.save_body:
+                            source_save(row, registration_root, fixture, expected, clients[0])
                     row["afterAgentsExit"] = tree.sample(memory=True)
         finally:
             memory = [sample["pssBytes"] for sample in row.get("steady", [])]
@@ -257,6 +303,8 @@ def evaluate(args):
               "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default"}
     if args.trace_log:
         header["trace"] = {"profiles": bool(args.profiles)}
+    if args.save_body:
+        header["saveVariant"] = "body"
     cgroup = scale_worktrees.CGROUP
     if (cgroup / "cpu.max").exists():
         header["cgroup"] = {name: (cgroup / name).read_text().strip()
@@ -283,7 +331,7 @@ def evaluate(args):
                     before_oom = shared.oom()
                     with tempfile.TemporaryDirectory(prefix="sim-") as scratch:
                         try:
-                            execute_cell(args, Path(scratch).resolve(), targets, row)
+                            execute_cell(args, Path(scratch).resolve(), targets, row, fixture, expected["variants"])
                         except scale.MEASUREMENT_ERRORS as exc:
                             row.update(scale_worktrees.failure(exc))
                     after_oom = shared.oom()
@@ -321,6 +369,7 @@ def main():
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--trace-log", type=Path, help="capture private service traces for one indexed trial")
     parser.add_argument("--profiles", type=Path, help="write profiles into a new private directory during a trace trial")
+    parser.add_argument("--save-body", action="store_true", help="time an oracle-verified body edit in an owned clone")
     args = parser.parse_args()
     maximum = oracle.manifest()["comparison"]["initialWorktrees"]
     if any(not 1 <= count <= maximum for count in args.contexts) or min(args.repeats, args.rounds, args.timeout) <= 0:
@@ -329,6 +378,8 @@ def main():
         parser.error("select unique arms, scenarios, and context counts")
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
+    if args.save_body and (args.contexts != [1] or args.variant != "identical"):
+        parser.error("a body-save trial starts from one unchanged checkout")
     if args.trace_log and (args.resume or args.arms != [INDEXED] or args.contexts != [1]
                            or len(args.scenarios) != 1 or args.repeats != 1):
         parser.error("trace requires one indexed MCP trial with one worktree")

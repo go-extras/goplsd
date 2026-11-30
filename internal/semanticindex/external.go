@@ -2,7 +2,6 @@ package semanticindex
 
 import (
 	"context"
-	"crypto/sha256"
 	"maps"
 	"slices"
 
@@ -58,17 +57,6 @@ func (w *externalWitness) current(ctx context.Context) (bool, error) {
 	}
 	snapshot, err := watch.Scan(ctx, w.options)
 	return err == nil && w.revision == snapshot.Revision, err
-}
-
-func (b *keyBuilder) verifyExternal(path string, data []byte) error {
-	if b.external == nil || watch.Within(b.root, path) {
-		return nil
-	}
-	entry, ok := b.external[path]
-	if !ok || sha256.Sum256(data) != entry.Digest {
-		return ErrInputsChanged
-	}
-	return nil
 }
 
 // Current validates the external inputs of a published generation. The caller

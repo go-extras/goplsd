@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -115,44 +116,59 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 	publication, err := group.engine.Attach(ctx, checkout, spec.Root, spec.IndexTags)
 	if err != nil {
 		p.release(spec.ShardKey, group)
-		code := contract.CodeWorkspaceLoadFailed
-		switch {
-		case errors.Is(err, semanticindex.ErrInputBudget):
-			code = contract.CodeResourceExhausted
-		case errors.Is(err, semanticindex.ErrInputsChanged):
-			code = contract.CodeNotReady
-		default:
-			if typed, ok := errors.AsType[*contract.Error](err); ok {
-				code = typed.Data().Code
-			}
-		}
-		return nil, failure(code, err)
+		return nil, indexLoadError(identity, err)
 	}
-	return &indexedSession{pool: p, group: group, shard: spec.ShardKey, root: spec.Root,
-		identity: identity, checkout: publication.Checkout, generation: publication.Generation,
-		done: make(chan struct{}), closing: make(chan struct{}, 1)}, nil
+	session := &indexedSession{pool: p, group: group, shard: spec.ShardKey, root: spec.Root, checkout: publication.Checkout,
+		done: make(chan struct{}), closing: make(chan struct{}, 1)}
+	session.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
+	return session, nil
+}
+
+func indexLoadError(identity contract.Identity, err error) error {
+	code := contract.CodeWorkspaceLoadFailed
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		code = contract.CodeTimeout
+	case errors.Is(err, context.Canceled):
+		code = contract.CodeCancelled
+	case errors.Is(err, semanticindex.ErrInputBudget):
+		code = contract.CodeResourceExhausted
+	case errors.Is(err, semanticindex.ErrInputsChanged):
+		code = contract.CodeNotReady
+	case errors.Is(err, semanticindex.ErrStaleGeneration):
+		code = contract.CodeStaleGeneration
+	default:
+		if typed, ok := errors.AsType[*contract.Error](err); ok {
+			return typed
+		}
+	}
+	return contract.NewError(code, identity, err)
+}
+
+type indexedSnapshot struct {
+	identity   contract.Identity
+	generation uint64
 }
 
 type indexedSession struct {
-	pool       *indexPool
-	group      *indexGroup
-	shard      string
-	root       string
-	identity   contract.Identity
-	checkout   string
-	generation uint64
-	done       chan struct{}
-	closing    chan struct{}
+	pool     *indexPool
+	group    *indexGroup
+	shard    string
+	root     string
+	checkout string
+	snapshot atomic.Pointer[indexedSnapshot]
+	done     chan struct{}
+	closing  chan struct{}
 }
 
-func (s *indexedSession) Identity() contract.Identity { return s.identity }
+func (s *indexedSession) Identity() contract.Identity { return s.snapshot.Load().identity }
 func (s *indexedSession) Done() <-chan struct{}       { return s.done }
 func (s *indexedSession) Err() error                  { return nil }
 
 func (s *indexedSession) available(ctx context.Context) error {
 	select {
 	case <-s.done:
-		return contract.NewError(contract.CodeStaleGeneration, s.identity, nil)
+		return contract.NewError(contract.CodeStaleGeneration, s.Identity(), nil)
 	default:
 		return ctx.Err()
 	}
@@ -162,7 +178,7 @@ func (s *indexedSession) SnapshotCurrent(ctx context.Context) (bool, error) {
 	if err := s.available(ctx); err != nil {
 		return false, err
 	}
-	current, err := s.group.engine.Current(ctx, s.checkout, s.generation)
+	current, err := s.group.engine.Current(ctx, s.checkout, s.snapshot.Load().generation)
 	if typed, ok := errors.AsType[*contract.Error](err); ok && typed.Data().Code == contract.CodeUnavailableRoot {
 		return false, nil // The manager may rebuild against the new graph.
 	}
@@ -172,7 +188,7 @@ func (s *indexedSession) SnapshotCurrent(ctx context.Context) (bool, error) {
 func (s *indexedSession) Barrier(ctx context.Context) error {
 	current, err := s.SnapshotCurrent(ctx)
 	if err == nil && !current {
-		err = contract.NewError(contract.CodeNotReady, s.identity, nil)
+		err = contract.NewError(contract.CodeNotReady, s.Identity(), nil)
 	}
 	return err
 }
@@ -185,7 +201,30 @@ func (s *indexedSession) Connect(ctx context.Context) (manager.Client, error) {
 	if err := s.available(ctx); err != nil {
 		return nil, err
 	}
-	return &indexedClient{session: s}, nil
+	return &indexedClient{session: s, snapshot: s.snapshot.Load()}, nil
+}
+
+func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint64, before watch.Snapshot, validate func(context.Context) error) error {
+	select {
+	case <-s.done:
+		return contract.NewError(contract.CodeStaleGeneration, s.Identity(), nil)
+	case <-ctx.Done():
+		return ctx.Err()
+	case s.closing <- struct{}{}:
+	}
+	defer func() { <-s.closing }()
+	if err := s.available(ctx); err != nil {
+		return err
+	}
+	prior := s.snapshot.Load()
+	publication, err := s.group.engine.Reconcile(ctx, s.checkout, prior.generation, before, validate)
+	if err != nil {
+		return indexLoadError(prior.identity, err)
+	}
+	identity := prior.identity
+	identity.Generation = generation
+	s.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
+	return nil
 }
 
 func (s *indexedSession) Close(ctx context.Context) error {
@@ -202,7 +241,7 @@ func (s *indexedSession) Close(ctx context.Context) error {
 		return nil
 	default:
 	}
-	if err := s.group.engine.Release(ctx, s.checkout, s.generation); err != nil {
+	if err := s.group.engine.Release(ctx, s.checkout, s.snapshot.Load().generation); err != nil {
 		return err
 	}
 	p := s.pool

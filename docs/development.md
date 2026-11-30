@@ -49,6 +49,10 @@ python3 scripts/scale_indexed_report.py "$output" --summary "$summary" --figure 
 
 The report verifies the raw PSS samples and query counts before computing
 medians and ranges. Matplotlib is required only for rendering the figure.
+For a saved body edit, use `--contexts 1 --save-body` to apply the frozen edit in
+an owned clone and measure from the completed write to an answer that matches
+the post-edit oracle. The evidence keeps failed attempts and records whether
+indexed reconciliation preserved the index epoch.
 
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths

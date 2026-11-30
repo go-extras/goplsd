@@ -128,6 +128,8 @@ type publishRequest struct {
 	Root       string
 	Tags       []string
 	Generation uint64
+	inputs     map[string]watch.Fingerprint
+	validate   func(context.Context) error
 }
 
 // Config fixes the compiler environment for all checkouts in the Engine.
@@ -169,6 +171,16 @@ func (e *Engine) Attach(ctx context.Context, checkout, root string, tags []strin
 // A nil tags slice preserves the previous build tags.
 func (e *Engine) Update(ctx context.Context, checkout string, generation uint64, tags []string) (Publication, error) {
 	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, Tags: tags}, true)
+}
+
+// Reconcile validates the successor before replacing an unpinned generation.
+// The caller must fence the predecessor's deliveries and cancel admission of
+// requests that still name it. A failed validation preserves the old snapshot.
+func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, inputs watch.Snapshot, validate func(context.Context) error) (Publication, error) {
+	if inputs.Entries == nil || validate == nil {
+		return Publication{}, errors.New("replacement requires checkout validation")
+	}
+	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries, validate: validate}, true)
 }
 
 // Query identifies a source position by checkout-relative filename and UTF-8 byte offset.
@@ -241,6 +253,18 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if err != nil {
 		return Publication{}, err
 	}
+	if p.validate != nil {
+		current, err := external.current(ctx)
+		if err != nil {
+			return Publication{}, err
+		}
+		if !current {
+			return Publication{}, ErrInputsChanged
+		}
+		if err := p.validate(ctx); err != nil {
+			return Publication{}, err
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -260,6 +284,10 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	live.versions[e.number] = &snapshot{set, p.Checkout, p.Root, p.Tags, e.number, external}
 	live.current = e.number
+	if p.validate != nil {
+		delete(live.versions, p.Generation)
+		e.pruneArtifacts()
+	}
 	e.addMetrics(stats)
 	return Publication{Checkout: p.Checkout, Generation: e.number, Tags: slices.Clone(p.Tags), Work: stats}, nil
 }
@@ -294,7 +322,7 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 		}
 	}
 	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: stats, configs: make(map[string]string),
-		toolchain: e.buildKey, tags: p.Tags, external: inputs.Entries}
+		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs, external: inputs.Entries}
 	if !e.reuse {
 		builder.namespace = p.Checkout
 	}
@@ -532,6 +560,12 @@ func (e *Engine) Release(ctx context.Context, checkoutID string, generation uint
 	if len(live.versions) == 0 {
 		delete(e.checkouts, checkoutID)
 	}
+	e.pruneArtifacts()
+	return nil
+}
+
+// pruneArtifacts runs with both the build slot and the engine mutex held.
+func (e *Engine) pruneArtifacts() {
 	if len(e.checkouts) == 0 {
 		e.base = nil
 	} else {
@@ -551,7 +585,6 @@ func (e *Engine) Release(ctx context.Context, checkoutID string, generation uint
 		}
 	}
 	e.artifacts = retained
-	return nil
 }
 
 // Stats returns the current ownership and accumulated build measurements.

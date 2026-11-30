@@ -77,6 +77,13 @@ type SnapshotFreshness interface {
 	SnapshotCurrent(context.Context) (bool, error)
 }
 
+// SnapshotReconciler transitions a live session to a validated successor after
+// the manager has fenced all deliveries. Failure leaves the exact predecessor
+// owned by the session and available for a future reconciliation.
+type SnapshotReconciler interface {
+	ReconcileSnapshot(context.Context, uint64, watch.Snapshot, func(context.Context) error) error
+}
+
 // Client belongs to exactly one downstream lease. Native fields and errors are
 // preserved; close must cancel and join the native connection within a bound.
 type Client interface {

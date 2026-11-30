@@ -165,7 +165,7 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
 	}
 	m.mu.Lock()
 	session, subscriptions := e.session, e.subscriptions
-	healthy := session != nil && subscriptions != nil
+	healthy := session != nil && subscriptions != nil && session.Identity() == e.identity
 	previous := e.inventory.Revision
 	m.mu.Unlock()
 	if healthy {
@@ -221,6 +221,7 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
 		// policy reconstructs the keeper rather than inventing a flush RPC.
 		if err := subscriptions.Poll(ctx, session.NotifyChanges); err != nil {
 			m.countWatchFailure()
+			healthy = false
 		}
 	}
 	var failures []error
@@ -228,6 +229,9 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
 		if err := lease.closeClient(); err != nil {
 			failures = append(failures, err)
 		}
+	}
+	if reconciler, ok := session.(SnapshotReconciler); ok && healthy && len(failures) == 0 {
+		return m.reconcileSnapshot(ctx, e, session, reconciler, snapshot)
 	}
 	if subscriptions != nil {
 		subscriptions.Close()
@@ -266,6 +270,57 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
 		m.markDegraded(e, err)
 		return err
 	}
+	return nil
+}
+
+func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Session, reconciler SnapshotReconciler, before watch.Snapshot) error {
+	select {
+	case m.initializing <- struct{}{}:
+		defer func() { <-m.initializing }()
+	case <-ctx.Done():
+		return requestError(ctx, m.entryIdentity(e), contract.CodeCancelled, ctx.Err())
+	}
+	m.mu.Lock()
+	previous := e.identity
+	m.nextGeneration++
+	generation := m.nextGeneration
+	m.mu.Unlock()
+	var after watch.Snapshot
+	validate := func(ctx context.Context) error {
+		var err error
+		after, err = watch.Scan(ctx, e.watchOptions)
+		if err != nil {
+			return err
+		}
+		if !declarationsMatch(e, after) {
+			return requestError(ctx, previous, contract.CodeStaleGeneration, nil)
+		}
+		if before.Revision != after.Revision {
+			return requestError(ctx, previous, contract.CodeNotReady, nil)
+		}
+		return nil
+	}
+	if err := reconciler.ReconcileSnapshot(ctx, generation, before, validate); err != nil {
+		m.markDegraded(e, err)
+		return err
+	}
+	identity := session.Identity()
+	if identity.ContextID != previous.ContextID || identity.Generation != generation || identity.BackendEpoch != previous.BackendEpoch {
+		err := requestError(ctx, previous, contract.CodeStaleGeneration, nil)
+		m.markDegraded(e, err)
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e.identity = identity
+	if m.entries[e.spec.Key] != e || m.closed || e.ctx.Err() != nil {
+		return requestError(ctx, identity, contract.CodeStaleGeneration, nil)
+	}
+	e.inventory = after
+	e.fresh = true
+	e.failure = nil
+	e.state = "ready"
+	e.lastUsed = m.now()
 	return nil
 }
 

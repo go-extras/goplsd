@@ -159,10 +159,30 @@ type keyBuilder struct {
 	root      string
 	stats     *Work
 	configs   map[string]string
+	workspace map[string]watch.Fingerprint
 	external  map[string]watch.Fingerprint
 	toolchain string
 	namespace string
 	tags      []string
+}
+
+func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
+	if watch.Within(b.root, path) {
+		return b.workspace
+	}
+	return b.external
+}
+
+func (b *keyBuilder) verifyInput(path string, data []byte) error {
+	scope := b.inputScope(path)
+	if scope == nil {
+		return nil
+	}
+	entry, ok := scope[path]
+	if !ok || sha256.Sum256(data) != entry.Digest {
+		return ErrInputsChanged
+	}
+	return nil
 }
 
 func (b *keyBuilder) read(path string) ([]byte, error) {
@@ -193,7 +213,7 @@ func (b *keyBuilder) read(path string) ([]byte, error) {
 	}
 	b.stats.LogicalBytesRead += int64(len(data))
 	if err == nil {
-		err = b.verifyExternal(path, data)
+		err = b.verifyInput(path, data)
 	}
 	return data, err
 }
@@ -204,6 +224,9 @@ func (b *keyBuilder) config(path string, optional bool) (string, error) {
 	}
 	data, err := b.read(path)
 	if optional && errors.Is(err, os.ErrNotExist) {
+		if _, existed := b.inputScope(path)[path]; existed {
+			return "", ErrInputsChanged
+		}
 		return "", nil
 	}
 	if err != nil {

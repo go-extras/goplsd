@@ -132,7 +132,9 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	status = s.manager.Status()
 	c.Assert(status.Contexts, qt.HasLen, 1)
 	c.Assert(status.Contexts[0].Identity.ContextID, qt.Equals, prior.ContextID)
+	c.Assert(status.Contexts[0].Identity.BackendEpoch, qt.Equals, prior.BackendEpoch)
 	c.Assert(status.Contexts[0].Identity.Generation > prior.Generation, qt.IsTrue)
+	lastValid := status.Contexts[0].Identity
 
 	c.Assert(os.WriteFile(dependency, []byte(strings.Replace(indexedDependencySource, "int", "any", 1)), 0o600), qt.IsNil)
 	c.Assert(os.Chtimes(dependency, info.ModTime(), info.ModTime()), qt.IsNil)
@@ -140,9 +142,15 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.IsError, qt.IsTrue)
 	c.Assert(result.StructuredContent, qt.IsNil)
+	status = s.manager.Status()
+	c.Assert(status.Contexts[0].Identity, qt.Equals, lastValid)
+	c.Assert(status.Contexts[0].Fresh, qt.IsFalse)
 	c.Assert(os.WriteFile(dependency, []byte(indexedDependencySource), 0o600), qt.IsNil)
 	c.Assert(os.Chtimes(dependency, info.ModTime(), info.ModTime()), qt.IsNil)
 	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, arguments), qt.DeepEquals, before)
+	status = s.manager.Status()
+	c.Assert(status.Contexts[0].Identity.BackendEpoch, qt.Equals, lastValid.BackendEpoch)
+	c.Assert(status.Contexts[0].Identity.Generation > lastValid.Generation, qt.IsTrue)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 

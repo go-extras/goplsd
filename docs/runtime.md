@@ -145,6 +145,11 @@ return `unsupported_index_query`. Unsupported profiles return
 return a readiness, load, or resource error. Save edits to include them in an
 indexed generation.
 
+Ordinary saved-file changes can replace an indexed generation within the same
+session. Unchanged package artifacts stay available while the broker builds and
+validates the successor. The broker waits for prior result deliveries before
+replacing a generation and prunes unreferenced artifacts after publication.
+
 Use a separate native `goplsd mcp` connection for broader Go tools or explicit
 attachment to an editor's unsaved buffers. An indexed request uses its selected
 checkout and profile throughout and does not automatically open a native keeper.
