@@ -17,6 +17,8 @@ import scale_worktrees
 import shared_index_oracle as oracle
 
 INDEXED = "indexed-mcp"
+INDEXED_BATCH = "indexed-batch"
+INDEXED_ARMS = (INDEXED, INDEXED_BATCH)
 SHARED = "shared-gopls"
 ARMS = (shared.INDEPENDENT, SHARED, INDEXED)
 SCENARIOS = ("saved", "mixed-editor")
@@ -25,43 +27,53 @@ ERROR_META = "go-extras.github.io/goplsd/error"
 
 
 class IndexedMCP:
-    def __init__(self, peer, root):
+    def __init__(self, peer, root, *, batch=False):
         self.peer = peer
         self.root = root
+        self.batch = batch
         self.identity = None
 
     def initialize(self):
         return self.peer.initialize(self.root)
 
     def query(self, probe):
-        answer = {}
+        queries = {}
         for operation in oracle.OPERATIONS:
             arguments = {"uri": (self.root / probe.query["file"]).as_uri(), "byteOffset": probe.offset}
             if operation == "references":
                 arguments["includeDeclaration"] = probe.query["includeDeclaration"]
-            result = self.peer.call("tools/call", {"name": f"goplsd_index_{operation}", "arguments": arguments})
-            metadata = result.get("_meta", {})
-            if result.get("isError"):
-                raise ValueError(f"indexed query failed: {metadata.get(ERROR_META, {}).get('code', 'unknown')}")
-            context = metadata.get(CONTEXT_META, {})
-            identity = context.get("identity", {})
-            if not context.get("fresh") or not context.get("profileKey") or not all(identity.get(key) for key in
-                    ("contextId", "backendEpoch", "generation")):
-                raise ValueError("indexed query lacks fresh generation provenance")
-            if self.identity is None:
-                self.identity = identity
-            if self.identity != identity:
-                raise ValueError("unchanged workload changed index generation")
-            payload = result.get("structuredContent", {})
-            if payload.get("engine") != "shared-index" or payload.get("coverage") != "complete":
-                raise ValueError("indexed query lacks complete coverage")
-            answer[operation] = payload["locations"]
-        return answer
+            queries[operation] = arguments
+        if self.batch:
+            payload = self.call("goplsd_index_batch", {"queries": [
+                {"operation": operation, **arguments} for operation, arguments in queries.items()
+            ]})
+            return {operation: result["locations"] for operation, result in zip(queries, payload["results"], strict=True)}
+        return {operation: self.call(f"goplsd_index_{operation}", arguments)["locations"]
+                for operation, arguments in queries.items()}
+
+    def call(self, name, arguments):
+        result = self.peer.call("tools/call", {"name": name, "arguments": arguments})
+        metadata = result.get("_meta", {})
+        if result.get("isError"):
+            raise ValueError(f"indexed query failed: {metadata.get(ERROR_META, {}).get('code', 'unknown')}")
+        context = metadata.get(CONTEXT_META, {})
+        identity = context.get("identity", {})
+        if not context.get("fresh") or not context.get("profileKey") or not all(identity.get(key) for key in
+                ("contextId", "backendEpoch", "generation")):
+            raise ValueError("indexed query lacks fresh generation provenance")
+        if self.identity is None:
+            self.identity = identity
+        if self.identity != identity:
+            raise ValueError("unchanged workload changed index generation")
+        payload = result.get("structuredContent", {})
+        if payload.get("engine") != "shared-index" or payload.get("coverage") != "complete":
+            raise ValueError("indexed query lacks complete coverage")
+        return payload
 
 
 @contextmanager
 def product(args, env, runtime, arm, tree, registration_root):
-    if arm != INDEXED:
+    if arm not in INDEXED_ARMS:
         if arm == SHARED:
             endpoint = runtime / "stock.sock"
             command = [args.backend, "serve", f"-listen=unix;{endpoint}", "-listen.timeout=10m"]
@@ -88,11 +100,11 @@ def product(args, env, runtime, arm, tree, registration_root):
 
 @contextmanager
 def agent(args, env, runtime, arm, root, tree):
-    if arm == INDEXED:
+    if arm in INDEXED_ARMS:
         command = [args.broker, "mcp", "--indexed", "--root", root, "--runtime-dir", runtime]
         with scale.process(command, env, root, "mcp-launcher", tree) as launch:
             peer = scale.Peer(launch.stdout.fileno(), launch.stdin.fileno(), args.timeout, lsp=False)
-            yield IndexedMCP(peer, root)
+            yield IndexedMCP(peer, root, batch=arm == INDEXED_BATCH)
     else:
         mode = "retained" if arm == SHARED else "independent"
         with scale.lsp(args, env, root, mode, runtime, tree) as peer:
@@ -140,7 +152,7 @@ class Editor:
 
 @contextmanager
 def editor(args, env, runtime, arm, tree, probe):
-    mode = {INDEXED: "broker", SHARED: "retained", shared.INDEPENDENT: "independent"}[arm]
+    mode = "broker" if arm in INDEXED_ARMS else {SHARED: "retained", shared.INDEPENDENT: "independent"}[arm]
     started = time.monotonic_ns()
     with scale.lsp(args, env, probe.root, mode, runtime, tree) as peer:
         handshake, ready = peer.initialize(probe.root)
@@ -288,7 +300,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                         row["warmWallMs"] = scale_worktrees.ms(started)
                         row["warmCPUSeconds"] = cpu_change(warm, tree.cpu_seconds())
                         row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)
-                        if arm == INDEXED:
+                        if arm in INDEXED_ARMS:
                             state = service_state(args, runtime, env)
                             row["service"] = state
                             requested = len(targets)
@@ -404,7 +416,7 @@ def main():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--go", default="go")
-    parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH), default=list(ARMS))
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--contexts", nargs="+", type=int, default=[1, 5, 10])
     parser.add_argument("--clients-per-worktree", type=int, default=1, metavar="N",
@@ -429,7 +441,8 @@ def main():
     if any(len(values) != len(set(values)) for values in (args.arms, args.scenarios, args.contexts)):
         parser.error("select unique arms, scenarios, and context counts")
     if not 1 <= args.clients_per_worktree <= 16 or (args.clients_per_worktree > 1 and
-                                                   (args.arms != [INDEXED] or args.save_body or args.reconnect_module or args.trace_log)):
+                                                   (any(arm not in INDEXED_ARMS for arm in args.arms)
+                                                    or args.save_body or args.reconnect_module or args.trace_log)):
         parser.error("multiple clients require 2–16 clients per worktree and an indexed-only timing run")
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
@@ -437,7 +450,7 @@ def main():
         parser.error("an edit trial starts from one unchanged checkout")
     if args.reconnect_module and args.scenarios != ["saved"]:
         parser.error("the module reconnect uses saved-file clients")
-    if args.trace_log and (args.resume or args.arms != [INDEXED] or args.contexts != [1]
+    if args.trace_log and (args.resume or len(args.arms) != 1 or args.arms[0] not in INDEXED_ARMS or args.contexts != [1]
                            or len(args.scenarios) != 1 or args.repeats != 1):
         parser.error("trace requires one indexed MCP trial with one worktree")
     if args.profiles:

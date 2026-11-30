@@ -19,7 +19,7 @@ documents command examples, configuration, routing, freshness and policy limits.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 
-`mcp --indexed` selects saved-file definitions and references for the scoped
+`mcp --indexed` selects single and batched saved-file definitions and references for the scoped
 profiles described in the [runtime guide](runtime.md#indexed-saved-file-queries).
 The service uses `internal/semanticindex` for package artifacts and immutable
 snapshots. The service tests exercise the selected wire tools over local IPC,
@@ -37,6 +37,8 @@ controls, product process-tree measurements, and request-stage attribution.
 On Linux, use `scripts/scale_indexed_mcp.py` with a prepared [shared-index fixture](shared-index-experiment.md),
 its native oracle, and the matched broker, Go SDK, and backend. It runs independent
 gopls, retained shared gopls, and the indexed MCP CLI over the same query pairs.
+Select `--arms indexed-mcp indexed-batch independent-gopls` to compare two
+MCP calls with one batch and the same native query pair.
 The mixed workload adds one live editor with an unsaved buffer to each arm. The
 measurement covers the product processes and their descendants, including the
 MCP and editor launchers. Raw samples, topology checks, and failed runs are

@@ -403,17 +403,23 @@ func TestNativeEditorAndIndexedMCPIsolation(t *testing.T) {
 	editorDefinition := query("textDocument/definition", 4)
 	c.Assert(editorDefinition, qt.HasLen, 1)
 	c.Assert(editorDefinition[0].Range.Start.Line, qt.Equals, 3)
-	c.Assert(callIndexedTool(t, ctx, indexed, indexDefinition, arguments), qt.DeepEquals, definition)
+	diskBatch := callIndexedBatch(t, ctx, indexed,
+		map[string]any{"operation": "definition", "uri": arguments["uri"], "byteOffset": arguments["byteOffset"]},
+		map[string]any{"operation": "references", "uri": arguments["uri"], "byteOffset": arguments["byteOffset"]})
+	c.Assert(diskBatch, qt.DeepEquals, [][]indexLocation{definition.Locations, references.Locations})
 	prior := f.s.manager.Status().Contexts[0].Identity
 
 	saved := strings.Replace(diskText, "func DiskMarker", "// Saved line one.\n// Saved line two.\nfunc DiskMarker", 1)
 	c.Assert(os.WriteFile(path, []byte(saved), 0o600), qt.IsNil)
 	offset := strings.LastIndex(saved, "DiskMarker")
 	c.Assert(offset > len(diskText), qt.IsTrue) // A lookup against the old generation cannot answer this offset.
-	arguments["byteOffset"] = offset
-	newDefinition := callIndexedTool(t, ctx, indexed, indexDefinition, arguments)
-	c.Assert(newDefinition.Locations, qt.HasLen, 1)
-	c.Assert(newDefinition.Locations[0].Range.Start.Line, qt.Equals, 4)
+	savedBatch := callIndexedBatch(t, ctx, indexed,
+		map[string]any{"operation": "definition", "uri": arguments["uri"], "byteOffset": offset},
+		map[string]any{"operation": "references", "uri": arguments["uri"], "byteOffset": offset, "includeDeclaration": false})
+	c.Assert(savedBatch[0], qt.HasLen, 1)
+	c.Assert(savedBatch[0][0].Range.Start.Line, qt.Equals, 4)
+	c.Assert(savedBatch[1], qt.HasLen, 1)
+	c.Assert(savedBatch[1][0].Range.Start.Line, qt.Equals, 5)
 	current := f.s.manager.Status().Contexts[0].Identity
 	c.Assert(current.BackendEpoch, qt.Equals, prior.BackendEpoch)
 	c.Assert(current.Generation > prior.Generation, qt.IsTrue)
