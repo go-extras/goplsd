@@ -98,7 +98,7 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	}
 	for index, scope := range s.scopes {
 		forced := index >= len(options.Roots)
-		if err := s.walkPath(scope.base.root, scope.name, scope.logical, scope.physical, nil, forced, 0, forced, 0); err != nil {
+		if err := s.walkPath(scope.base.root, scope.name, scope.logical, scope.physical, nil, forced, 0, forced, false); err != nil {
 			return Snapshot{}, err
 		}
 	}
@@ -106,16 +106,15 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 		path = filepath.Clean(path)
 		base := roots[path]
 		s.result.Roots[path] = RootIdentity{Physical: base.physical, Info: options.bindings[path].info}
-		if err := readDirectory(base.root, func(entry fs.DirEntry) error {
+		if err := readDirectory(base.root, func(name string) error {
 			if err := ctx.Err(); err != nil {
 				return failure(contextCode(err), err)
 			}
-			name := entry.Name()
-			if entry.IsDir() || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
 				return nil
 			}
 			logical := filepath.Join(path, name)
-			return s.walkPath(base.root, name, logical, filepath.Join(base.physical, name), nil, true, 0, false, options.goHeaderLimit(logical))
+			return s.walkPath(base.root, name, logical, filepath.Join(base.physical, name), nil, true, 0, false, true)
 		}); err != nil {
 			return Snapshot{}, err
 		}
@@ -207,10 +206,10 @@ func (s *scanner) add(path string, fingerprint Fingerprint) error {
 }
 
 func (s *scanner) walk(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int) error {
-	return s.walkPath(parent, name, logical, physical, ancestors, forced, links, false, 0)
+	return s.walkPath(parent, name, logical, physical, ancestors, forced, links, false, false)
 }
 
-func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int, missingRoot bool, headerLimit int) (resultErr error) {
+func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int, missingRoot, shallow bool) (resultErr error) {
 	if err := s.ctx.Err(); err != nil {
 		return failure(contextCode(err), err)
 	}
@@ -248,6 +247,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		return nil
 	}
 	if info.IsDir() {
+		if shallow {
+			return nil
+		}
 		directory, opened, err := safefs.OpenDirectory(parent, name)
 		if err != nil {
 			return failure(contract.CodeUnavailableRoot, err)
@@ -270,11 +272,11 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 				return err
 			}
 		}
-		err = readDirectory(directory, func(entry fs.DirEntry) error {
-			if entry.Name() == ".git" {
+		err = readDirectory(directory, func(child string) error {
+			if child == ".git" {
 				return nil
 			}
-			return s.walk(directory, entry.Name(), filepath.Join(logical, entry.Name()), filepath.Join(physical, entry.Name()), append(ancestors, opened), forced, 0)
+			return s.walk(directory, child, filepath.Join(logical, child), filepath.Join(physical, child), append(ancestors, opened), forced, 0)
 		})
 		if err != nil {
 			return err
@@ -298,6 +300,10 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	var digest [sha256.Size]byte
 	var after fs.FileInfo
 	var headerBytes int
+	headerLimit := 0
+	if shallow {
+		headerLimit = s.options.goHeaderLimit(logical)
+	}
 	if headerLimit == 0 {
 		digest, after, err = safefs.HashObservedFile(s.ctx, parent, name, info, budget, s.buffer[:])
 	} else {
@@ -341,16 +347,18 @@ func unchangedEntry(parent *os.Root, name string, expected fs.FileInfo) error {
 	return nil
 }
 
-func readDirectory(root *os.Root, visit func(fs.DirEntry) error) (err error) {
+// Read names through the directory handle. The walk checks metadata once it
+// knows which names matter. Rooted ReadDir on Unix already stats every entry.
+func readDirectory(root *os.Root, visit func(string) error) (err error) {
 	directory, err := root.Open(".")
 	if err != nil {
 		return failure(contract.CodeUnavailableRoot, err)
 	}
 	defer func() { err = errors.Join(err, directory.Close()) }()
 	for {
-		entries, readErr := directory.ReadDir(128)
-		for _, entry := range entries {
-			if err := visit(entry); err != nil {
+		names, readErr := directory.Readdirnames(128)
+		for _, name := range names {
+			if err := visit(name); err != nil {
 				return err
 			}
 		}

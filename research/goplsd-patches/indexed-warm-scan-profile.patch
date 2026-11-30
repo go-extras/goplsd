@@ -1,0 +1,41 @@
+diff --git a/internal/watch/scan.go b/internal/watch/scan.go
+--- a/internal/watch/scan.go
++++ b/internal/watch/scan.go
+@@ -9,11 +9,13 @@
+ 	"io/fs"
+ 	"os"
+ 	"path/filepath"
++	"runtime/pprof"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+ 
+ 	"github.com/go-extras/goplsd/internal/contract"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/safefs"
+ )
+ 
+@@ -42,7 +44,22 @@
+ // Scan reads through checked directory handles and their relative descendants.
+ // Explicit configuration trees bypass filters, while mandatory exclusions and
+ // the original physical-root authorities remain in force in every pass.
+-func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
++func Scan(ctx context.Context, options Options) (Snapshot, error) {
++	scope := "checkout"
++	if len(options.ShallowRoots) > 0 {
++		scope = "external"
++	}
++	end := perftrace.Start("scan." + scope)
++	var snapshot Snapshot
++	var err error
++	pprof.Do(ctx, pprof.Labels("scan", scope), func(ctx context.Context) {
++		snapshot, err = scan(ctx, options)
++	})
++	end(snapshot.HashedBytes, len(snapshot.Entries))
++	return snapshot, err
++}
++
++func scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
+ 	options, err := Pin(options)
+ 	if err != nil {
+ 		return Snapshot{}, err
