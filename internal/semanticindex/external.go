@@ -108,7 +108,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			discovery.external = prior.external
 			discovery.inputs = previousInputs
 			if previousInputs.Revision != prior.external.revision {
-				discovery.external = newExternalWitness(prior.external.options, previousInputs.Revision)
+				discovery.external = newExternalWitness(prior.external.options, previousInputs, len(discovery.metadata) != 0)
 				discovery.external.moduleFiles = modules.files
 			}
 		}
@@ -119,7 +119,8 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			priorScan.Wait()
 			previousInputs = watch.Snapshot{}
 		}
-		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes, p.goHeaders, modules)
+		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes,
+			p.goHeaders, modules, len(discovery.metadata) != 0)
 	}
 	stats.elapsed("external-inventory", start)
 	if err != nil {
@@ -155,16 +156,24 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 	return discovery, nil
 }
 
-// An external witness retains only scan scope and revision. The file inventory
-// is temporary and is used to verify the bytes actually read by the builder.
+// An external witness retains its package-key inventory for a private
+// speculative successor. Publication still requires a new complete scan.
 type externalWitness struct {
-	options      watch.Options
-	revision     string
-	observations *watch.Observation[watch.Snapshot]
-	moduleFiles  []string
+	options          watch.Options
+	revision         string
+	inputs           []byte
+	inputFiles       int
+	inputBytes       int64
+	inputHashedBytes int64
+	inputAliases     bool
+	maxFiles         int
+	observations     *watch.Observation[watch.Snapshot]
+	moduleFiles      []string
 }
 
-func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool, modules moduleInputScope) (*externalWitness, watch.Snapshot, error) {
+func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
+	modules moduleInputScope, retain bool,
+) (*externalWitness, watch.Snapshot, error) {
 	deep, shallow, files := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, name := range modules.files {
 		files[name] = true
@@ -211,13 +220,22 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 	if err != nil {
 		return nil, watch.Snapshot{}, err
 	}
-	witness := newExternalWitness(options.FixGoHeaders(snapshot), snapshot.Revision)
+	witness := newExternalWitness(options.FixGoHeaders(snapshot), snapshot, retain)
 	witness.moduleFiles = modules.files
 	return witness, snapshot, nil
 }
 
-func newExternalWitness(options watch.Options, revision string) *externalWitness {
-	witness := &externalWitness{options: options, revision: revision}
+func newExternalWitness(options watch.Options, inputs watch.Snapshot, retain bool) *externalWitness {
+	witness := &externalWitness{options: options, revision: inputs.Revision, maxFiles: options.MaxFiles}
+	if retain {
+		if retained, err := retainExternalInputs(inputs); err == nil {
+			witness.inputs = retained
+			witness.inputFiles = len(inputs.Entries)
+			witness.inputBytes = inputs.Bytes
+			witness.inputHashedBytes = inputs.HashedBytes
+			witness.inputAliases = inputs.HasAliases
+		}
+	}
 	witness.observations = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
 		return watch.Scan(ctx, witness.options)
 	})
@@ -292,10 +310,18 @@ func (e *Engine) Current(ctx context.Context, checkout string, generation uint64
 // checkout generation. Reconciliation may reuse it before analysis, then it
 // still observes the successor's complete inputs before publication.
 type ExternalObservation struct {
-	checkout   string
-	generation uint64
-	witness    *externalWitness
-	inputs     watch.Snapshot
+	checkout    string
+	generation  uint64
+	witness     *externalWitness
+	inputs      watch.Snapshot
+	speculative bool
+}
+
+// SpeculativeExternalObservation permits retained predecessor fingerprints for
+// a private candidate. Reconcile still verifies the entire external scope
+// after candidate analysis and before publication.
+func SpeculativeExternalObservation() ExternalObservation {
+	return ExternalObservation{speculative: true}
 }
 
 func (o ExternalObservation) matches(prior *snapshot) bool {

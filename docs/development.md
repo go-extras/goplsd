@@ -101,6 +101,18 @@ module state, alternate providers, aliases, or external inputs use ordinary
 discovery or fail closed. Both final input observations still precede
 publication. The retained graph is compressed and independently capped at
 2 MiB per live checkout; an encoding failure only disables this fast path.
+If the checkout observation proves a local edit before the concurrent external
+observation finishes, the request can cancel its participation in that first
+external scan. The indexed session may build a private successor from the
+retained graph and retained predecessor fingerprints. This authority is
+separate from ordinary reconciliation and always requires a new complete
+external observation plus checkout validation after analysis and before
+publication. The retained external inventory is shared with an equivalent
+external witness and exists only when graph retention succeeded. Its package-key
+fingerprints are stored in a sorted compressed representation capped at 4 MiB;
+they are decoded only for a speculative successor. Encoding or decoding failure
+disables speculative reuse and falls back to ordinary discovery. Index status
+reports both the logical file count and retained compressed bytes.
 
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths

@@ -23,9 +23,93 @@ type startupInventoryFactory struct {
 	inputs []watch.Snapshot
 }
 
+type directReconcileFactory struct {
+	*fakeFactory
+	externalStarted  chan struct{}
+	externalCanceled chan struct{}
+	startOnce        sync.Once
+	cancelOnce       sync.Once
+	reconciles       atomic.Int32
+}
+
+func (f *directReconcileFactory) Open(ctx context.Context, spec Spec, generation uint64, subscriptions *watch.Set) (Session, error) {
+	session, err := f.fakeFactory.Open(ctx, spec, generation, subscriptions)
+	if err != nil {
+		return nil, err
+	}
+	fake, ok := session.(*fakeSession)
+	if !ok {
+		return nil, errors.New("fake factory returned an unexpected session")
+	}
+	return &directReconcileSession{fakeSession: fake, factory: f, root: spec.Root}, nil
+}
+
+type directReconcileSession struct {
+	*fakeSession
+	factory *directReconcileFactory
+	root    string
+}
+
+func (s *directReconcileSession) SnapshotCurrent(ctx context.Context) (bool, error) {
+	s.factory.startOnce.Do(func() { close(s.factory.externalStarted) })
+	<-ctx.Done()
+	s.factory.cancelOnce.Do(func() { close(s.factory.externalCanceled) })
+	return false, ctx.Err()
+}
+
+func (s *directReconcileSession) ReconcileSnapshotSpeculative(ctx context.Context, generation uint64, _, _ watch.Snapshot,
+	inspect func(context.Context, SnapshotLookup), validate func(context.Context) error,
+) error {
+	data, err := os.ReadFile(filepath.Join(s.root, "data.txt"))
+	if err != nil {
+		return err
+	}
+	if inspect != nil {
+		inspect(ctx, func(context.Context, *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			return nativeResult(string(data)), nil
+		})
+	}
+	if err := validate(ctx); err != nil {
+		return err
+	}
+	s.loaded = string(data)
+	s.identity.Generation = generation
+	s.factory.reconciles.Add(1)
+	return nil
+}
+
 func (f *startupInventoryFactory) OpenIndexed(ctx context.Context, spec Spec, generation uint64, inputs watch.Snapshot) (Session, error) {
 	f.inputs = append(f.inputs, inputs)
 	return f.Open(ctx, spec, generation, nil)
+}
+
+func TestIndexedLocalChangeCancelsUnfinishedExternalObservation(t *testing.T) {
+	c := qt.New(t)
+	f := &directReconcileFactory{fakeFactory: &fakeFactory{}, externalStarted: make(chan struct{}), externalCanceled: make(chan struct{})}
+	m := newTestManager(t, f, nil)
+	spec := fixture(t, "indexed-local-change")
+	spec.Indexed = true
+	lease := acquire(t, m, spec, "reader")
+	before := lease.Metadata()
+	c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("changed"), 0o600), qt.IsNil)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	answer, latest, err := lease.CallTool(ctx, &mcp.CallToolParams{Name: "goplsd_index_definition"}, 0)
+	c.Assert(err, qt.IsNil)
+	c.Assert(resultText(t, answer), qt.Equals, "changed")
+	c.Assert(latest.Identity.Generation > before.Identity.Generation, qt.IsTrue)
+	c.Assert(f.reconciles.Load(), qt.Equals, int32(1))
+	select {
+	case <-f.externalStarted:
+	default:
+		t.Fatal("external observation did not start beside the checkout scan")
+	}
+	select {
+	case <-f.externalCanceled:
+	default:
+		t.Fatal("local change did not cancel the unfinished external observation")
+	}
 }
 
 func TestIndexedStartupRejectsSameStatChangeAfterInventory(t *testing.T) {

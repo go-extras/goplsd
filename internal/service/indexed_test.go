@@ -307,7 +307,13 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	c.Assert(status.Contexts[0].Identity.BackendEpoch, qt.Equals, prior.BackendEpoch)
 	c.Assert(status.Contexts[0].Identity.Generation > prior.Generation, qt.IsTrue)
 	lastValid := status.Contexts[0].Identity
+	beforeFailed := s.index.status()
 
+	// A simultaneous local body edit may cancel the first dependency scan and
+	// build a private candidate from retained fingerprints. The mandatory final
+	// scan must still reject this incompatible dependency edit.
+	local := strings.Replace(source, "func Use() {", "func Use() {\n", 1)
+	c.Assert(os.WriteFile(filepath.Join(root, "fixture.go"), []byte(local), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(dependency, []byte(strings.Replace(indexedDependencySource, "int", "any", 1)), 0o600), qt.IsNil)
 	c.Assert(os.Chtimes(dependency, info.ModTime(), info.ModTime()), qt.IsNil)
 	result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: arguments})
@@ -317,6 +323,8 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	status = s.manager.Status()
 	c.Assert(status.Contexts[0].Identity, qt.Equals, lastValid)
 	c.Assert(status.Contexts[0].Fresh, qt.IsFalse)
+	c.Assert(s.index.status().SpeculativeReuses, qt.Equals, beforeFailed.SpeculativeReuses)
+	c.Assert(os.WriteFile(filepath.Join(root, "fixture.go"), []byte(source), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(dependency, []byte(indexedDependencySource), 0o600), qt.IsNil)
 	c.Assert(os.Chtimes(dependency, info.ModTime(), info.ModTime()), qt.IsNil)
 	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, arguments), qt.DeepEquals, before)

@@ -185,7 +185,8 @@ def service_state(args, runtime, env):
              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends)}
     index = status.get("index") or {}
     for key in ("externalBytes", "externalHashedBytes", "externalGoCandidates", "externalObservationReuses",
-                "metadataJobs", "metadataReuses", "retainedGraphBytes"):
+                "metadataJobs", "metadataReuses", "speculativeMetadataReuses", "retainedGraphBytes",
+                "retainedExternalInventories", "retainedExternalFiles", "retainedExternalBytes"):
         if key in index:
             state[key] = index[key]
     return state
@@ -330,7 +331,8 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             source_save(row, registration_root, fixture, expected, clients[0], tree)
                             if arm in INDEXED_ARMS:
                                 saved_state = service_state(args, runtime, env)
-                                for key in ("externalObservationReuses", "metadataJobs", "metadataReuses"):
+                                for key in ("externalObservationReuses", "metadataJobs", "metadataReuses",
+                                            "speculativeMetadataReuses"):
                                     if key in state:
                                         row["save"][key] = saved_state[key] - state[key]
                         if args.reconnect_module:
@@ -361,8 +363,11 @@ def evaluate(args):
     build_info = scale.run(args.go, "version", "-m", args.broker)
     broker_vcs = dict(line.removeprefix("\tbuild\t").split("=", 1) for line in build_info.splitlines()
                       if line.startswith("\tbuild\tvcs.") and "=" in line)
+    backend_info = scale.run(args.go, "version", "-m", args.backend)
+    backend_vcs = dict(line.removeprefix("\tbuild\t").split("=", 1) for line in backend_info.splitlines()
+                       if line.startswith("\tbuild\tvcs.") and "=" in line)
     header = {"format": 1, "fixture": prepared, "tools": tools, "brokerSHA256": scale.digest(args.broker),
-              "brokerVCS": broker_vcs,
+              "brokerVCS": broker_vcs, "backendVCS": backend_vcs,
               "backendManifestSHA256": scale.digest(args.manifest), "harnessSHA256": scale.digest(Path(__file__)),
               "oracleSHA256": scale.digest(args.oracle), "platform": {"os": os.uname().sysname, "arch": os.uname().machine},
               "samples": {"memoryIntervalSeconds": .5, "warmRoundsPerContext": args.rounds,

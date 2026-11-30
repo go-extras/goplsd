@@ -340,7 +340,7 @@ func TestExternalWitnessDetectsNewPackageAndEmbedInputs(t *testing.T) {
 				t.Fatal(err)
 			}
 			order := []packageInput{{Dir: dependency, EmbedPatterns: test.patterns}}
-			witness, _, err := externalInputs(t.Context(), root, order, 20, 1024, true, moduleInputScope{})
+			witness, _, err := externalInputs(t.Context(), root, order, 20, 1024, true, moduleInputScope{}, false)
 			if err != nil {
 				t.Fatal(err)
 			}

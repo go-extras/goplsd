@@ -2,6 +2,7 @@
 """Compare product builds against the same indexed MCP oracle and workload."""
 
 import argparse
+import html
 import json
 from pathlib import Path
 
@@ -14,6 +15,22 @@ from scale_report import save_chart
 WORKLOAD_KEYS = ("format", "platform", "fixture", "variant", "cache", "cgroup", "limits", "samples", "repeats",
                  "harnessSHA256", "oracleSHA256", "backendManifestSHA256", "tools", "arms", "scenarios")
 PALETTE = (("#526695", "o"), ("#b65f16", "s"), ("#0b796e", "D"), ("#8d4d8b", "^"), ("#424c58", "x"))
+
+
+def build_identity(data, independent):
+    if independent:
+        vcs = data.get("backendVCS", {})
+        # Older samples retain the exact backend digest but not its VCS fields.
+        # Leave that revision unknown instead of attributing the unused broker.
+        identity = {"revision": vcs.get("vcs.revision"),
+                    "executableSHA256": data["tools"]["backendExecutableSHA256"]}
+        if vcs and vcs.get("vcs.modified") != "false":
+            raise ValueError("independent gopls does not use a clean backend build")
+        return identity
+    vcs = data["brokerVCS"]
+    if vcs["vcs.modified"] != "false":
+        raise ValueError("indexed arm does not use a clean broker build")
+    return {"revision": vcs["vcs.revision"], "executableSHA256": data["brokerSHA256"]}
 
 
 def compare(variants):
@@ -36,9 +53,8 @@ def compare(variants):
             allowed = tuple([arm] for arm in INDEXED_ARMS) + (["independent-gopls"],)
             if current != workload or arms not in allowed or data["smoke"]:
                 raise ValueError(f"{path.name} has a different workload")
-            revision = data["brokerVCS"]["vcs.revision"]
-            identity = {"revision": revision, "executableSHA256": data["brokerSHA256"]}
-            if data["brokerVCS"]["vcs.modified"] != "false" or builds.setdefault(name, identity) != identity:
+            identity = build_identity(data, arms == ["independent-gopls"])
+            if builds.setdefault(name, identity) != identity:
                 raise ValueError(f"{path.name} does not use the clean build for {name}")
             inputs.append({"variant": name, "file": path.name, "sha256": scale.digest(path)})
             report = summarize(data)
@@ -54,8 +70,51 @@ def compare(variants):
     return {"workload": workload, "builds": builds, "inputs": inputs, "rows": rows}
 
 
+def plot_svg_bars(rows, output, styles, metrics, title):
+    """Render the comparison without an optional plotting dependency."""
+    width, top, row_height, panel_width = 1200, 84, 47, 390
+    label_width, bar_width = 175, 175
+    height = top + len(rows) * row_height + 58
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
+        "<style>text{font-family:ui-sans-serif,system-ui,sans-serif;fill:#263238}.title{font-size:19px;font-weight:700}"
+        ".heading{font-size:14px;font-weight:700}.label{font-size:12px}.value{font-size:12px;font-weight:600}"
+        ".axis{stroke:#b0bec5;stroke-width:1}.grid{stroke:#eceff1;stroke-width:1}</style>",
+        '<rect width="100%" height="100%" fill="#fff"/>',
+        f'<text class="title" x="{width / 2}" y="30" text-anchor="middle">{html.escape(title)}</text>',
+    ]
+    for panel, (metric, label, divisor) in enumerate(metrics):
+        x = panel * panel_width + 10
+        bar_x = x + label_width
+        values = [None if row[metric]["median"] is None else row[metric]["median"] / divisor for row in rows]
+        maximum = max((value for value in values if value is not None), default=0) or 1
+        parts.extend((
+            f'<text class="heading" x="{x + panel_width / 2}" y="58" text-anchor="middle">{html.escape(label)}</text>',
+            f'<line class="axis" x1="{bar_x}" y1="{top - 12}" x2="{bar_x}" y2="{top + len(rows) * row_height - 12}"/>',
+        ))
+        for index, (row, value) in enumerate(zip(rows, values, strict=True)):
+            y = top + index * row_height
+            name, color, _ = styles[row["arm"]]
+            label = f'{name} · {row.get("scenario", "unknown")}/{row.get("contexts", "?")}w'
+            value_label = "No complete trial" if value is None else f"{value:.3f}"
+            value = value or 0
+            extent = bar_width * value / maximum
+            parts.extend((
+                f'<line class="grid" x1="{bar_x}" y1="{y + 25}" x2="{bar_x + bar_width}" y2="{y + 25}"/>',
+                f'<text class="label" x="{bar_x - 8}" y="{y + 17}" text-anchor="end">{html.escape(label)}</text>',
+                f'<rect x="{bar_x}" y="{y + 4}" width="{extent:.2f}" height="22" rx="3" fill="{color}"/>',
+                f'<text class="value" x="{bar_x + extent + 6:.2f}" y="{y + 19}">{value_label}</text>',
+            ))
+    parts.append("</svg>\n")
+    output.write_text("\n".join(parts), encoding="utf-8")
+
+
 def plot_bursts(rows, output, styles, metrics, title):
-    import matplotlib
+    try:
+        import matplotlib
+    except ModuleNotFoundError:
+        plot_svg_bars(rows, output, styles, metrics, title)
+        return
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
@@ -149,7 +208,14 @@ def main():
                        ("warmCPUSeconds", "CPU for the burst", 1))
             plot_bursts(result["rows"], args.figure, styles, metrics, f"{clients} MCP clients sharing one indexed worktree")
         else:
-            plot(result["rows"], args.figure, styles=styles, title="Indexed MCP verification under concurrent load")
+            title = "Indexed MCP verification under concurrent load"
+            try:
+                plot(result["rows"], args.figure, styles=styles, title=title)
+            except ModuleNotFoundError:
+                metrics = (("steadyPSSMiB", "Steady product PSS (GiB)", 1024),
+                           ("warmPairMs", "Definition and references (s)", 1000),
+                           ("warmCPUSeconds", "CPU for warm burst (s)", 1))
+                plot_svg_bars(result["rows"], args.figure, styles, metrics, title)
 
 
 if __name__ == "__main__":

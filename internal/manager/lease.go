@@ -265,11 +265,13 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 			failures = append(failures, err)
 		}
 	}
-	if reconciler, ok := session.(SnapshotReconciler); ok && healthy && len(failures) == 0 {
-		if observed == nil {
-			observed = reconciler.ReconcileSnapshot
+	if healthy && len(failures) == 0 {
+		if observed != nil {
+			return m.reconcileSnapshot(ctx, e, session, observed, snapshot, inspect)
 		}
-		return m.reconcileSnapshot(ctx, e, session, observed, snapshot, inspect)
+		if reconciler, ok := session.(SnapshotReconciler); ok {
+			return m.reconcileSnapshot(ctx, e, session, reconciler.ReconcileSnapshot, snapshot, inspect)
+		}
 	}
 	if subscriptions != nil {
 		subscriptions.Close()
@@ -412,7 +414,7 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 	var reconcile SnapshotReconcile
 	current := false
 	if retry != nil {
-		snapshot, current, reconcile, err = observeIndexedInputs(ctx, e.indexedInventory, session)
+		snapshot, current, reconcile, err = observeIndexedInputs(ctx, e.indexedInventory, session, metadata.Revision)
 	} else {
 		snapshot, err = watch.Scan(ctx, e.watchOptions)
 		if err == nil {
@@ -463,28 +465,49 @@ func (l *Lease) resultTooLarge(ctx context.Context, metadata Metadata, result an
 	return len(data) > l.manager.options.MaxResultBytes, nil
 }
 
-// Search results need both observations before delivery. Running them together
-// keeps independent checkout and dependency I/O within the same request slot.
-func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session) (watch.Snapshot, bool, SnapshotReconcile, error) {
+// Unchanged search results need both observations before delivery. A checkout
+// change may cancel an unfinished external observation only when the session
+// can build privately and require a new complete proof before publication.
+func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session, expectedRevision string) (watch.Snapshot, bool, SnapshotReconcile, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var current bool
 	var reconcile SnapshotReconcile
+	var externalErr error
 	var external sync.WaitGroup
 	external.Go(func() {
-		var err error
 		if observer, ok := session.(SnapshotObserver); ok {
-			current, reconcile, err = observer.ObserveSnapshot(ctx)
+			current, reconcile, externalErr = observer.ObserveSnapshot(ctx)
 		} else {
-			current, err = snapshotCurrent(ctx, session)
+			current, externalErr = snapshotCurrent(ctx, session)
 		}
-		if err != nil {
-			cancel(err)
+		if externalErr != nil {
+			cancel(externalErr)
 		}
 	})
 	snapshot, err := checkout.Observe(ctx)
 	if err != nil {
 		cancel(err)
+	}
+	if err == nil && snapshot.Revision != expectedRevision {
+		if direct, ok := session.(SnapshotSpeculativeReconciler); ok {
+			checkoutChanged := errors.New("checkout changed before external observation completed")
+			cancel(checkoutChanged)
+			external.Wait()
+			if cause := context.Cause(ctx); cause != checkoutChanged {
+				return snapshot, false, nil, cause
+			}
+			if externalErr == nil && current && reconcile != nil {
+				return snapshot, true, reconcile, nil
+			}
+			if externalErr == nil {
+				return snapshot, current, reconcile, nil
+			}
+			if !errors.Is(externalErr, context.Canceled) {
+				return snapshot, false, nil, externalErr
+			}
+			return snapshot, false, direct.ReconcileSnapshotSpeculative, nil
+		}
 	}
 	external.Wait()
 	return snapshot, current, reconcile, context.Cause(ctx)

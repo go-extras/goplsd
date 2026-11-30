@@ -58,6 +58,7 @@ type Work struct {
 	MetadataJobs        int              `json:"metadataJobs"`
 	MetadataMatches     int              `json:"metadataMatches"`
 	MetadataReuses      int              `json:"metadataReuses"`
+	SpeculativeReuses   int              `json:"speculativeMetadataReuses"`
 	ExternalReuses      int              `json:"externalObservationReuses"`
 	LogicalBytesRead    int64            `json:"logicalBytesRead"`
 	ObservedKeyBytes    int64            `json:"observedKeyBytes"`

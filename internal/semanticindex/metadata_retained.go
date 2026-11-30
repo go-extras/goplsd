@@ -44,7 +44,12 @@ func retainMetadata(order []packageInput) ([]byte, error) {
 func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, bool) {
 	if !p.goHeaders || p.inputAliases || p.validate == nil || prior == nil || len(prior.metadata) == 0 ||
 		p.previous.HasAliases || p.previous.Revision == "" || p.previous.Revision != prior.inputRevision ||
-		!slices.Equal(p.Tags, prior.tags) || !p.observed.matches(prior) {
+		!slices.Equal(p.Tags, prior.tags) {
+		return discoveredInputs{}, false
+	}
+	observed := p.observed.matches(prior)
+	speculative := p.observed.speculative && prior.external != nil && len(prior.external.inputs) != 0
+	if !observed && !speculative {
 		return discoveredInputs{}, false
 	}
 	start := time.Now()
@@ -62,11 +67,21 @@ func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, build
 	if decodeErr != nil || closeErr != nil || len(order) == 0 || !verifyChangedGoHeaders(order, prior, changed, builder) {
 		return discoveredInputs{}, false
 	}
+	inputs := p.observed.inputs
+	if speculative {
+		inputs, err = restoreExternalInputs(prior.external.inputs, prior.external)
+		if err != nil {
+			return discoveredInputs{}, false
+		}
+	}
 	discovery := discoveredInputs{
-		order: order, inputs: p.observed.inputs, external: prior.external,
+		order: order, inputs: inputs, external: prior.external,
 		graph: prior.graph, metadata: prior.metadata,
 	}
 	discovery.workspace, err = builder.workspaceMetadataDigest()
+	if err == nil && speculative {
+		builder.stats.SpeculativeReuses++
+	}
 	return discovery, err == nil
 }
 

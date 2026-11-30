@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="377" viewBox="0 0 1200 377">
+<style>text{font-family:ui-sans-serif,system-ui,sans-serif;fill:#263238}.title{font-size:19px;font-weight:700}.heading{font-size:14px;font-weight:700}.label{font-size:12px}.value{font-size:12px;font-weight:600}.axis{stroke:#b0bec5;stroke-width:1}.grid{stroke:#eceff1;stroke-width:1}</style>
+<rect width="100%" height="100%" fill="#fff"/>
+<text class="title" x="600.0" y="30" text-anchor="middle">Indexed MCP verification under concurrent load</text>
+<text class="heading" x="205.0" y="58" text-anchor="middle">Steady product PSS (GiB)</text>
+<line class="axis" x1="147" y1="72" x2="147" y2="307"/>
+<line class="grid" x1="147" y1="109" x2="372" y2="109"/>
+<text class="label" x="139" y="101" text-anchor="end">Resident 1</text>
+<rect x="147" y="88" width="7.54" height="22" rx="3" fill="#526695"/>
+<text class="value" x="160.54" y="103">0.398</text>
+<line class="grid" x1="147" y1="156" x2="372" y2="156"/>
+<text class="label" x="139" y="148" text-anchor="end">Compact 1</text>
+<rect x="147" y="135" width="7.43" height="22" rx="3" fill="#b65f16"/>
+<text class="value" x="160.43" y="150">0.392</text>
+<line class="grid" x1="147" y1="203" x2="372" y2="203"/>
+<text class="label" x="139" y="195" text-anchor="end">Compact 2</text>
+<rect x="147" y="182" width="7.35" height="22" rx="3" fill="#0b796e"/>
+<text class="value" x="160.35" y="197">0.387</text>
+<line class="grid" x1="147" y1="250" x2="372" y2="250"/>
+<text class="label" x="139" y="242" text-anchor="end">Resident 2</text>
+<rect x="147" y="229" width="7.47" height="22" rx="3" fill="#8d4d8b"/>
+<text class="value" x="160.47" y="244">0.394</text>
+<line class="grid" x1="147" y1="297" x2="372" y2="297"/>
+<text class="label" x="139" y="289" text-anchor="end">Independent gopls</text>
+<rect x="147" y="276" width="225.00" height="22" rx="3" fill="#424c58"/>
+<text class="value" x="378.00" y="291">11.869</text>
+<text class="heading" x="595.0" y="58" text-anchor="middle">Definition and references (s)</text>
+<line class="axis" x1="537" y1="72" x2="537" y2="307"/>
+<line class="grid" x1="537" y1="109" x2="762" y2="109"/>
+<text class="label" x="529" y="101" text-anchor="end">Resident 1</text>
+<rect x="537" y="88" width="217.87" height="22" rx="3" fill="#526695"/>
+<text class="value" x="760.87" y="103">0.827</text>
+<line class="grid" x1="537" y1="156" x2="762" y2="156"/>
+<text class="label" x="529" y="148" text-anchor="end">Compact 1</text>
+<rect x="537" y="135" width="216.77" height="22" rx="3" fill="#b65f16"/>
+<text class="value" x="759.77" y="150">0.823</text>
+<line class="grid" x1="537" y1="203" x2="762" y2="203"/>
+<text class="label" x="529" y="195" text-anchor="end">Compact 2</text>
+<rect x="537" y="182" width="217.59" height="22" rx="3" fill="#0b796e"/>
+<text class="value" x="760.59" y="197">0.826</text>
+<line class="grid" x1="537" y1="250" x2="762" y2="250"/>
+<text class="label" x="529" y="242" text-anchor="end">Resident 2</text>
+<rect x="537" y="229" width="225.00" height="22" rx="3" fill="#8d4d8b"/>
+<text class="value" x="768.00" y="244">0.854</text>
+<line class="grid" x1="537" y1="297" x2="762" y2="297"/>
+<text class="label" x="529" y="289" text-anchor="end">Independent gopls</text>
+<rect x="537" y="276" width="16.87" height="22" rx="3" fill="#424c58"/>
+<text class="value" x="559.87" y="291">0.064</text>
+<text class="heading" x="985.0" y="58" text-anchor="middle">CPU for warm burst (s)</text>
+<line class="axis" x1="927" y1="72" x2="927" y2="307"/>
+<line class="grid" x1="927" y1="109" x2="1152" y2="109"/>
+<text class="label" x="919" y="101" text-anchor="end">Resident 1</text>
+<rect x="927" y="88" width="218.20" height="22" rx="3" fill="#526695"/>
+<text class="value" x="1151.20" y="103">8.990</text>
+<line class="grid" x1="927" y1="156" x2="1152" y2="156"/>
+<text class="label" x="919" y="148" text-anchor="end">Compact 1</text>
+<rect x="927" y="135" width="217.96" height="22" rx="3" fill="#b65f16"/>
+<text class="value" x="1150.96" y="150">8.980</text>
+<line class="grid" x1="927" y1="203" x2="1152" y2="203"/>
+<text class="label" x="919" y="195" text-anchor="end">Compact 2</text>
+<rect x="927" y="182" width="219.17" height="22" rx="3" fill="#0b796e"/>
+<text class="value" x="1152.17" y="197">9.030</text>
+<line class="grid" x1="927" y1="250" x2="1152" y2="250"/>
+<text class="label" x="919" y="242" text-anchor="end">Resident 2</text>
+<rect x="927" y="229" width="225.00" height="22" rx="3" fill="#8d4d8b"/>
+<text class="value" x="1158.00" y="244">9.270</text>
+<line class="grid" x1="927" y1="297" x2="1152" y2="297"/>
+<text class="label" x="919" y="289" text-anchor="end">Independent gopls</text>
+<rect x="927" y="276" width="49.27" height="22" rx="3" fill="#424c58"/>
+<text class="value" x="982.27" y="291">2.030</text>
+</svg>

@@ -108,7 +108,11 @@ func (p *indexPool) status() IndexStatus {
 		status.MetadataJobs += owned.MetadataJobs
 		status.MetadataMatches += owned.MetadataMatches
 		status.MetadataReuses += owned.MetadataReuses
+		status.SpeculativeReuses += owned.SpeculativeReuses
 		status.RetainedGraphBytes += owned.RetainedGraphBytes
+		status.RetainedExternalSets += owned.RetainedExternalSets
+		status.RetainedExternalFiles += owned.RetainedExternalFiles
+		status.RetainedExternalBytes += owned.RetainedExternalBytes
 		status.ArtifactHits += owned.ArtifactHits
 		status.TypeChecks += owned.TypeChecks
 		status.ExternalBytes += owned.ExternalBytes
@@ -304,6 +308,10 @@ func (s *indexedSession) Connect(ctx context.Context) (manager.Client, error) {
 
 func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint64, previous, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
 	return s.reconcileSnapshot(ctx, generation, previous, before, nil, semanticindex.ExternalObservation{}, inspect, validate)
+}
+
+func (s *indexedSession) ReconcileSnapshotSpeculative(ctx context.Context, generation uint64, previous, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+	return s.reconcileSnapshot(ctx, generation, previous, before, nil, semanticindex.SpeculativeExternalObservation(), inspect, validate)
 }
 
 func (s *indexedSession) reconcileSnapshot(ctx context.Context, generation uint64, previous, before watch.Snapshot, expected *indexedSnapshot, observed semanticindex.ExternalObservation, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
