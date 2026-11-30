@@ -1,0 +1,339 @@
+{
+  "arms": [
+    "independent-gopls"
+  ],
+  "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+  "brokerSHA256": "73ff35ef4cbbd8ba633d4e99a6e46bd8f88c2f972f39d5e369bfcfcceb49cfbc",
+  "brokerVCS": {
+    "vcs.modified": "false",
+    "vcs.revision": "8824b9abb0949452766793425917db08f5690527",
+    "vcs.time": "2026-11-30T08:06:37Z"
+  },
+  "cache": {
+    "goBuild": "copied prepared fixture cache",
+    "goModule": "copied offline cache",
+    "goplsDisk": "empty per cell",
+    "os": "uncontrolled"
+  },
+  "cgroup": {
+    "cpu.max": "1200000 100000",
+    "memory.max": "47244640256",
+    "memory.swap.max": "0"
+  },
+  "fixture": {
+    "corpus": "ptah",
+    "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "format": 1,
+  "harnessSHA256": "970546db5d42aa93b54e919e6d3451e4f497dc219056214f6cc10a05fea73917",
+  "limits": "extended",
+  "observations": [
+    {
+      "afterAgentsExit": {
+        "cpuSeconds": 0.0,
+        "descriptors": 0,
+        "processCount": 0,
+        "pssBytes": 0,
+        "rootProcessCount": 0
+      },
+      "arm": "independent-gopls",
+      "attachCPUSeconds": 150.36,
+      "complete": true,
+      "contexts": 5,
+      "initial": [
+        {
+          "elapsedMs": 5467.512107,
+          "initializeMs": 14.632165,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "excludedNativeTestReferences": 0,
+              "ms": 48.972593
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "excludedNativeTestReferences": 0,
+              "ms": 50.31302
+            }
+          ],
+          "workspaceReadyMs": 5365.739775
+        },
+        {
+          "elapsedMs": 3687.416299,
+          "initializeMs": 14.411018,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "excludedNativeTestReferences": 0,
+              "ms": 56.28047
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "excludedNativeTestReferences": 0,
+              "ms": 48.19101
+            }
+          ],
+          "workspaceReadyMs": 3580.542028
+        },
+        {
+          "elapsedMs": 3771.720211,
+          "initializeMs": 49.01817,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "excludedNativeTestReferences": 0,
+              "ms": 51.584247
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "excludedNativeTestReferences": 0,
+              "ms": 48.156465
+            }
+          ],
+          "workspaceReadyMs": 3669.61355
+        },
+        {
+          "elapsedMs": 3785.190837,
+          "initializeMs": 14.693471,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "excludedNativeTestReferences": 0,
+              "ms": 58.553114
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "excludedNativeTestReferences": 0,
+              "ms": 50.540049
+            }
+          ],
+          "workspaceReadyMs": 3673.879484
+        },
+        {
+          "elapsedMs": 4146.154421,
+          "initializeMs": 15.240281,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "excludedNativeTestReferences": 0,
+              "ms": 90.799797
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "excludedNativeTestReferences": 0,
+              "ms": 55.632307
+            }
+          ],
+          "workspaceReadyMs": 3997.657392
+        }
+      ],
+      "oomKills": 0,
+      "peakPSSBytes": 12490876928,
+      "productStartAndRegistrationMs": 0.01597,
+      "repeat": 0,
+      "scenario": "saved",
+      "steady": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 85,
+          "processCount": 10,
+          "pssBytes": 12067497984,
+          "rootProcessCount": 5
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 85,
+          "processCount": 10,
+          "pssBytes": 12067497984,
+          "rootProcessCount": 5
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 85,
+          "processCount": 10,
+          "pssBytes": 12067497984,
+          "rootProcessCount": 5
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 85,
+          "processCount": 10,
+          "pssBytes": 12067497984,
+          "rootProcessCount": 5
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 85,
+          "processCount": 10,
+          "pssBytes": 12067497984,
+          "rootProcessCount": 5
+        }
+      ],
+      "steadyPSSBytes": 12067497984,
+      "warm": [
+        [
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 58.684128
+          },
+          {
+            "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+            "excludedNativeTestReferences": 0,
+            "ms": 84.260162
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 109.038425
+          },
+          {
+            "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+            "excludedNativeTestReferences": 0,
+            "ms": 68.829588
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 61.106632
+          }
+        ],
+        [
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 57.356538
+          },
+          {
+            "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+            "excludedNativeTestReferences": 0,
+            "ms": 69.607351
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 103.849774
+          },
+          {
+            "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+            "excludedNativeTestReferences": 0,
+            "ms": 62.157786
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 58.836262
+          }
+        ],
+        [
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 57.474177
+          },
+          {
+            "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+            "excludedNativeTestReferences": 0,
+            "ms": 69.891622
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 87.13412
+          },
+          {
+            "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+            "excludedNativeTestReferences": 0,
+            "ms": 64.195763
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 60.745518
+          }
+        ],
+        [
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 57.254527
+          },
+          {
+            "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+            "excludedNativeTestReferences": 0,
+            "ms": 75.276821
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 96.766342
+          },
+          {
+            "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+            "excludedNativeTestReferences": 0,
+            "ms": 66.695752
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 61.805548
+          }
+        ],
+        [
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 60.531759
+          },
+          {
+            "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+            "excludedNativeTestReferences": 0,
+            "ms": 78.951595
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 79.289236
+          },
+          {
+            "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+            "excludedNativeTestReferences": 0,
+            "ms": 65.793648
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "excludedNativeTestReferences": 0,
+            "ms": 60.984494
+          }
+        ]
+      ],
+      "warmCPUSeconds": 3.4899999999999807,
+      "warmWallMs": 386.2359
+    }
+  ],
+  "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+  "platform": {
+    "arch": "x86_64",
+    "os": "Linux"
+  },
+  "repeats": 1,
+  "requestedContexts": [
+    5
+  ],
+  "samples": {
+    "clientsPerWorktree": 1,
+    "memoryIntervalSeconds": 0.5,
+    "warmRoundsPerContext": 5
+  },
+  "scenarios": [
+    "saved"
+  ],
+  "smoke": false,
+  "tools": {
+    "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+    "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "goVersion": "go1.27.4"
+  },
+  "variant": "identical"
+}

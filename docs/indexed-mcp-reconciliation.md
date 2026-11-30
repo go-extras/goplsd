@@ -1084,6 +1084,110 @@ block. The five `replay-fence-*.json`
 samples and exact binary identities. Give each file its own variant when
 rendering the chart with `compare_indexed_observations.py`.
 
+### Directory enumeration without duplicate metadata reads
+
+A separate Linux amd64 instrumentation run of `36d2ce8` verified 24 warm
+definition/reference pairs on one active worktree. The measurement uses
+only scan spans contained in the warm burst. It excluded one no-content
+observation from the checkout distribution.
+
+| Input scope | Full scans | Median and range per scan | Bytes hashed per scan | Inventory entries per scan |
+| --- | ---: | ---: | ---: | ---: |
+| Checkout | 48 | 272.0 ms (265.2–282.2) | 72,572,151 | 10,611 |
+| External | 48 | 440.1 ms (430.9–455.0) | 142,428,167 | 14,910 |
+
+In the whole-process CPU profile, including startup, these two scanner
+subtrees accounted for 43.20 of 62.60 sampled CPU seconds. Within them,
+Linux syscalls took 29.25 sampled seconds and hardware SHA-256 took 5.22.
+The directory listing's own `os.(*File).lstatat` accounted for 5.53 CPU
+seconds across both subtrees. Go's Unix `ReadDir` loads metadata eagerly
+for a file opened through `os.Root`. The scanner was discarding that
+metadata and calling `Lstat` again. [Go directory entry construction](https://go.dev/src/os/file_unix.go#L469)
+
+The scanner now uses `Readdirnames` on the same anchored handle and checks
+each selected name once before opening it. The opened descriptor still has
+to match that observation. All selected bytes, or the existing qualified
+Go header prefix, still contribute to the proof. The final pathname and
+metadata checks and the root incarnation checks still run. An observed
+candidate that disappears before its metadata check can fail closed. Shallow
+roots still skip direct subdirectories, hidden names, and underscore names.
+Tests cover same-size, same-mtime content changes, rooted symlink traversal,
+and divergent worktrees with an unsaved native editor overlay.
+
+The same separate profile on `7004c05` recorded 48 full scans per scope
+again, with identical entry and hashed-byte counts. The checkout median
+fell to 243.6 ms (238.4–257.5), and the external median fell to 401.3 ms
+(396.4–422.6). The directory listing's `os.(*File).lstatat` received no
+CPU samples in either scanner subtree. The scanner's own descriptor-relative
+metadata checks still ran.
+
+To reproduce the separate profile, apply the `cmd/goplsd/main.go` and
+`internal/perftrace/trace.go` paths from the
+[request trace patch](../research/goplsd-patches/request-trace.patch) and
+the [scan profile patch](../research/goplsd-patches/indexed-warm-scan-profile.patch)
+to scratch copies of `36d2ce8` and `7004c05`. Build with
+`go build -trimpath -buildvcs=false ./cmd/goplsd`. Run the harness with
+`--arms indexed-mcp --contexts 1 --scenarios saved --rounds 24 --repeats 1
+--extended --trace-log "$trace" --profiles "$profiles"`. Restrict trace
+spans to the harness's warm interval and use `go tool pprof -top -cum
+-tagfocus=scan=checkout` and `-tagfocus=scan=external` on the CPU profile.
+The [normalized scan spans and profile samples](../research/performance-evidence/indexed-warm-scan-profile.json)
+contain timings and byte counts without checkout paths.
+
+Two paired Linux amd64 blocks ran one active worktree, one client, six warm
+definition/reference pairs, and one body save per trial. The order was prior,
+names first, two independent gopls trials, names first, prior. Each of the
+six trials matched the independent oracle and completed without failed
+operations or OOM kills. Every indexed save retained its epoch.
+
+| Mode | Warm pair by block | Warm burst CPU by block | Save to correct pair by block | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 46.8 ms pooled | 0.455 s pooled | 73.4 ms pooled | 2,992 MiB pooled |
+| Prior scanner, `8824b9a` | 0.920, 0.914 s | 9.22, 8.98 s | 3.344, 3.431 s | 358, 358 MiB |
+| Names first, `7004c05` | 0.835, 0.840 s | 8.23, 8.22 s | 3.269, 3.252 s | 347, 361 MiB |
+
+![Warm MCP pairs, post-save answers, and CPU time by scanner revision](scale-figures/indexed-mcp-directory-names.svg)
+
+Warm latency fell 8–9%, and warm CPU fell 8–11%. The revised build took
+about 18 times as long for a warm pair and 44 times as long after a save
+as the independent control. On macOS arm64, three 24-scan blocks per build
+reduced median allocations on the 512-file fixture from 11,456 to 9,920
+per scan. Median scan time fell from 11.52 to 10.39 ms on that fixture.
+The 512-shallow-root fixture fell from 42.47 to 41.06 ms, with overlapping
+ranges. [Raw macOS samples](../research/performance-evidence/indexed-directory-names-microbench.json)
+
+The five-worktree check ran one simultaneous five-client burst per mode.
+Each client made five warm pairs in its own worktree. The order was prior,
+independent gopls, names first. All 25 pairs per mode matched the oracle.
+There were no failed operations or OOM kills. No save ran in this cohort.
+
+| Mode | Median warm pair and range | Warm burst wall | Warm burst CPU | Steady tree PSS | Peak tree PSS | Steady processes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 65.8 ms (57.3–109.0) | 0.386 s | 3.49 s | 11,508 MiB | 11,912 MiB | 10 |
+| Prior scanner, `8824b9a` | 1.791 s (1.384–1.822) | 8.982 s | 24.57 s | 396 MiB | 898 MiB | 6 |
+| Names first, `7004c05` | 1.646 s (1.267–1.675) | 8.288 s | 22.51 s | 390 MiB | 947 MiB | 6 |
+
+In this cohort the updated build used about one-thirtieth of the steady
+tree PSS of independent gopls, while the median pair took 25 times as long.
+Relative to the prior scanner, median latency and warm CPU both fell about
+8%. Peak PSS rose by 49 MiB across the two indexed cells. The single burst
+per mode cannot establish a peak memory effect.
+
+Use the [indexed benchmark commands](development.md#implemented-scope) with
+`--contexts 1 --scenarios saved --rounds 6 --extended --save-body` to reproduce
+the paired Linux trials. Use `--repeats 2 --arms independent-gopls` for the
+independent arm. Use one repetition for each indexed block. Build
+`8824b9a` and `7004c05` separately. The five `directory-names-*.json`
+single-worktree [raw runs](../research/performance-evidence/indexed-observations)
+can each be passed as a variant to `compare_indexed_observations.py` for the
+chart. For the five-worktree cohort, use `--contexts 5 --scenarios saved
+--rounds 5 --extended --repeats 1` and select one arm per run. Its raw files
+use the `directory-names-five-*.json` prefix. For macOS, run `go test
+./internal/watch -run '^$'
+-bench '^BenchmarkScanMany(SmallFiles|ShallowRoots)$' -benchtime=24x`. The
+prior variant can use a Go overlay for `internal/watch/scan.go` and
+`internal/watch/path.go` from `36d2ce8`.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations

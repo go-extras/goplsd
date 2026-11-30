@@ -1,0 +1,107 @@
+{
+  "platform": "darwin/arm64",
+  "goVersion": "go1.27.4",
+  "iterationsPerSample": 24,
+  "variants": {
+    "prior": "36d2ce8",
+    "names": "7004c05"
+  },
+  "observations": [
+    {
+      "run": "prior-1",
+      "fixture": "ManySmallFiles",
+      "goMaxProcs": 11,
+      "nsPerScan": 11868431,
+      "bytesAllocatedPerScan": 1198562,
+      "allocationsPerScan": 11456
+    },
+    {
+      "run": "prior-1",
+      "fixture": "ManyShallowRoots",
+      "goMaxProcs": 11,
+      "nsPerScan": 42470212,
+      "bytesAllocatedPerScan": 3470659,
+      "allocationsPerScan": 22066
+    },
+    {
+      "run": "names-1",
+      "fixture": "ManySmallFiles",
+      "goMaxProcs": 11,
+      "nsPerScan": 10367215,
+      "bytesAllocatedPerScan": 1051008,
+      "allocationsPerScan": 9919
+    },
+    {
+      "run": "names-1",
+      "fixture": "ManyShallowRoots",
+      "goMaxProcs": 11,
+      "nsPerScan": 40734882,
+      "bytesAllocatedPerScan": 3327084,
+      "allocationsPerScan": 20530
+    },
+    {
+      "run": "names-2",
+      "fixture": "ManySmallFiles",
+      "goMaxProcs": 11,
+      "nsPerScan": 10626866,
+      "bytesAllocatedPerScan": 1050811,
+      "allocationsPerScan": 9920
+    },
+    {
+      "run": "names-2",
+      "fixture": "ManyShallowRoots",
+      "goMaxProcs": 11,
+      "nsPerScan": 41056196,
+      "bytesAllocatedPerScan": 3327120,
+      "allocationsPerScan": 20530
+    },
+    {
+      "run": "prior-2",
+      "fixture": "ManySmallFiles",
+      "goMaxProcs": 11,
+      "nsPerScan": 11519297,
+      "bytesAllocatedPerScan": 1198354,
+      "allocationsPerScan": 11457
+    },
+    {
+      "run": "prior-2",
+      "fixture": "ManyShallowRoots",
+      "goMaxProcs": 11,
+      "nsPerScan": 42205340,
+      "bytesAllocatedPerScan": 3470466,
+      "allocationsPerScan": 22066
+    },
+    {
+      "run": "prior-3",
+      "fixture": "ManySmallFiles",
+      "goMaxProcs": 11,
+      "nsPerScan": 11311281,
+      "bytesAllocatedPerScan": 1198365,
+      "allocationsPerScan": 11456
+    },
+    {
+      "run": "prior-3",
+      "fixture": "ManyShallowRoots",
+      "goMaxProcs": 11,
+      "nsPerScan": 42731967,
+      "bytesAllocatedPerScan": 3470696,
+      "allocationsPerScan": 22066
+    },
+    {
+      "run": "names-3",
+      "fixture": "ManySmallFiles",
+      "goMaxProcs": 11,
+      "nsPerScan": 10385778,
+      "bytesAllocatedPerScan": 1051058,
+      "allocationsPerScan": 9920
+    },
+    {
+      "run": "names-3",
+      "fixture": "ManyShallowRoots",
+      "goMaxProcs": 11,
+      "nsPerScan": 43618193,
+      "bytesAllocatedPerScan": 3327323,
+      "allocationsPerScan": 20530
+    }
+  ]
+}

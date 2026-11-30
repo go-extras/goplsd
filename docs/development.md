@@ -67,8 +67,10 @@ the source presence that can make an import ambiguous. Use
 for the native IPC regression.
 
 Inventory reads compare descriptor identity with the initial pathname and
-verify the pathname and metadata once more after reading. During an indexed
-save, a matching prior external observation can overlap Go metadata discovery.
+verify the pathname and metadata once more after reading. The scanner lists
+names through the checked directory handle and loads metadata for each
+selected entry. During an indexed save, a matching prior external observation
+can overlap Go metadata discovery.
 When a semantic request triggers in-place reconciliation, the broker can replay
 that request privately against the successor. Publication and delivery require
 both final input proofs to run after the private lookup. A request that follows
