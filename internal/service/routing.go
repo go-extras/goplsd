@@ -268,7 +268,7 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 	}
 	var candidates []candidate
 	for _, p := range projects {
-		checkouts, err := s.resolver.Discover(ctx, p)
+		checkouts, err := s.resolver.DiscoverContaining(ctx, p, canonical)
 		if err != nil {
 			if workspace.Contains(p.ResolvedRoot, canonical) {
 				return nil, err
@@ -276,9 +276,7 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 			continue
 		}
 		for _, checkout := range checkouts {
-			if checkout.Available && !checkout.Bare && workspace.Contains(checkout.Root, canonical) {
-				candidates = append(candidates, candidate{p, checkout.Root})
-			}
+			candidates = append(candidates, candidate{p, checkout.Root})
 		}
 	}
 	if len(candidates) == 0 {

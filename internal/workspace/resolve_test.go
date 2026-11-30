@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -217,6 +218,57 @@ func TestNestedWorktreeFiltersRemainRelativeAndIndependent(t *testing.T) {
 	// parent's competing module merely because the physical paths are nested.
 	_, err = r.Resolve(t.Context(), p, child, "", "backend")
 	c.Assert(code(t, err), qt.Equals, contract.CodeUnavailableRoot)
+}
+
+func TestResolveChecksOnlySelectedAndNestedGitMemberships(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := repository(t)
+	child := filepath.Join(root, "nested")
+	gitCommand(t, root, "worktree", "add", "--detach", child, "HEAD")
+	siblings := canonical(t, t.TempDir())
+	for i := range 4 {
+		gitCommand(t, root, "worktree", "add", "--detach", filepath.Join(siblings, strconv.Itoa(i)), "HEAD")
+	}
+	p, r := registration(t, root), testResolver(t)
+	run := r.Run
+	var gitCalls int
+	r.Run = func(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
+		if arguments[0] == "rev-parse" || arguments[0] == "worktree" {
+			gitCalls++
+		}
+		return run(ctx, executable, directory, environment, arguments)
+	}
+	listed, err := r.Discover(t.Context(), p)
+	c.Assert(err, qt.IsNil)
+	c.Assert(listed, qt.HasLen, 6)
+	c.Assert(gitCalls, qt.Equals, 2+3*len(listed))
+	gitCalls = 0
+	containing, err := r.DiscoverContaining(t.Context(), p, child)
+	c.Assert(err, qt.IsNil)
+	c.Check(containing, qt.ContentEquals, []Checkout{checkoutAt(t, listed, root), checkoutAt(t, listed, child)})
+	c.Check(gitCalls, qt.Equals, 2+3*len(containing))
+	for _, target := range []struct {
+		root     string
+		excluded []string
+		members  int
+	}{
+		{root: root, excluded: []string{child}, members: 2},
+		{root: child, excluded: []string{}, members: 1},
+		{root: filepath.Join(siblings, "0"), excluded: []string{}, members: 1},
+	} {
+		gitCalls = 0
+		resolved, err := r.Resolve(t.Context(), p, target.root, "", "backend")
+		c.Assert(err, qt.IsNil)
+		c.Check(resolved.Checkout, qt.DeepEquals, checkoutAt(t, listed, target.root))
+		c.Check(resolved.ExcludedRoots, qt.ContentEquals, target.excluded)
+		c.Check(gitCalls, qt.Equals, 2+3*target.members)
+	}
+	// An unavailable record still bounds the parent while Git lists it.
+	c.Assert(os.Rename(child, filepath.Join(t.TempDir(), "moved")), qt.IsNil)
+	outer, err := r.Resolve(t.Context(), p, root, "", "backend")
+	c.Assert(err, qt.IsNil)
+	c.Assert(outer.ExcludedRoots, qt.DeepEquals, []string{child})
 }
 
 func TestConcurrentProfilesUseExplicitEnvironmentAndStableCompatibility(t *testing.T) {

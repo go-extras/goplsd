@@ -62,17 +62,11 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 	if err != nil || !info.IsDir() {
 		return Context{}, failure(contract.CodeUnavailableRoot, err)
 	}
-	checkouts, err := r.Discover(ctx, p)
+	checkouts, err := r.discover(ctx, p, checkoutScope{target: root, includeNested: true})
 	if err != nil {
 		return Context{}, err
 	}
-	var selected *Checkout
-	for i := range checkouts {
-		candidate := &checkouts[i]
-		if !candidate.Bare && Contains(candidate.Root, root) && (selected == nil || len(candidate.Root) > len(selected.Root)) {
-			selected = candidate
-		}
-	}
+	selected := deepestCheckout(checkouts, root)
 	if selected == nil || !selected.Available {
 		return Context{}, failure(contract.CodeUnavailableRoot, nil)
 	}
