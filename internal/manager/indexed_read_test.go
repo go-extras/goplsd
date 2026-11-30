@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,6 +16,41 @@ import (
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
+
+type startupInventoryFactory struct {
+	*fakeFactory
+	inputs []watch.Snapshot
+}
+
+func (f *startupInventoryFactory) OpenIndexed(ctx context.Context, spec Spec, generation uint64, inputs watch.Snapshot) (Session, error) {
+	f.inputs = append(f.inputs, inputs)
+	return f.Open(ctx, spec, generation, nil)
+}
+
+func TestIndexedStartupRejectsSameStatChangeAfterInventory(t *testing.T) {
+	c := qt.New(t)
+	spec := fixture(t, "indexed-startup")
+	spec.Indexed = true
+	file := filepath.Join(spec.Root, "data.txt")
+	info, err := os.Stat(file)
+	c.Assert(err, qt.IsNil)
+	f := &startupInventoryFactory{fakeFactory: &fakeFactory{
+		onBarrier: func(context.Context, *fakeSession) error {
+			if err := os.WriteFile(file, []byte("changed"), 0o600); err != nil {
+				return err
+			}
+			return os.Chtimes(file, info.ModTime(), info.ModTime())
+		},
+	}}
+	m := newTestManager(t, f, nil)
+	lease := acquire(t, m, spec, "client")
+	c.Assert(f.inputs, qt.HasLen, 2)
+	c.Assert(f.inputs[0].Entries[file].Digest, qt.Equals, sha256.Sum256([]byte("initial")))
+	c.Assert(f.inputs[1].Entries[file].Digest, qt.Equals, sha256.Sum256([]byte("changed")))
+	stats := f.snapshot()
+	c.Assert(stats.closes, qt.Equals, 1)
+	c.Assert(lease.Metadata().Identity, qt.Equals, stats.sessions[1].identity)
+}
 
 func TestConcurrentIndexedReadersRecheckGenerationAfterSave(t *testing.T) {
 	c := qt.New(t)

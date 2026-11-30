@@ -45,6 +45,12 @@ type Factory interface {
 	Open(context.Context, Spec, uint64, *watch.Set) (Session, error)
 }
 
+// IndexedFactory can key package facts from the manager's immutable input
+// observation. The manager still verifies the inputs after the build.
+type IndexedFactory interface {
+	OpenIndexed(context.Context, Spec, uint64, watch.Snapshot) (Session, error)
+}
+
 // ShardDrainer optionally releases process-global caches after the manager has
 // drained every keeper in the shard. It must never signal an unowned process.
 type ShardDrainer interface {

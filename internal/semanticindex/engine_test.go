@@ -134,8 +134,14 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
 	}
 	edited := strings.Replace(base, "func Lookup", "\nfunc Lookup", 1)
 	writeIndexedFile(t, root, edited)
-	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, oldInputs, func(context.Context) error {
-		t.Fatal("source bytes differed from the observation")
+	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, oldInputs, func(ctx context.Context) error {
+		current, err := watch.Scan(ctx, options)
+		if err != nil {
+			return err
+		}
+		if current.Revision != oldInputs.Revision {
+			return ErrInputsChanged
+		}
 		return nil
 	})
 	if !errors.Is(err, ErrInputsChanged) {
@@ -165,6 +171,42 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
 	next, err := engine.Lookup(t.Context(), query, false)
 	if err != nil || len(next.Locations) != 1 || next.Locations[0].StartLine != 3 || len(engine.artifacts) != 2 {
 		t.Fatalf("unexpected successor: result=%+v, artifacts=%d, error=%v", next, len(engine.artifacts), err)
+	}
+}
+
+func TestObservedAttachReadsMissesAndUsesDigestsForHits(t *testing.T) {
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings",
+		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
+			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const declaration = "module example.test/observed\n\ngo 1.26.11\n"
+	writeDeclarationFixture(t, root, "go.mod", declaration)
+	const source = "package fixture\nfunc Lookup() int { return 1 }\nfunc Use() int { return Lookup() }\n"
+	writeIndexedFile(t, root, source)
+	inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 5, MaxBytes: 1 << 20, MaxRegistrations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeIndexedFile(t, root, strings.Replace(source, "return 1", "return 2", 1))
+	_, err = engine.AttachObserved(t.Context(), "changed-miss", root, nil, inputs)
+	if !errors.Is(err, ErrInputsChanged) {
+		t.Fatalf("cache miss parsed input that differed from the observation: %v", err)
+	}
+	writeIndexedFile(t, root, source)
+	cold, err := engine.AttachObserved(t.Context(), "cold", root, nil, inputs)
+	if err != nil || cold.Work.TypeChecks != 1 || cold.Work.LogicalBytesRead != int64(len(source)+len(declaration)) {
+		t.Fatalf("cache miss did not read and verify source bytes: work=%+v, error=%v", cold.Work, err)
+	}
+	warm, err := engine.AttachObserved(t.Context(), "warm", root, nil, inputs)
+	if err != nil || warm.Work.Hits != 1 || warm.Work.TypeChecks != 0 || warm.Work.ObservedKeyBytes != int64(len(source)) || warm.Work.LogicalBytesRead != int64(len(declaration)) {
+		t.Fatalf("cache hit reread selected source bytes: work=%+v, error=%v", warm.Work, err)
 	}
 }
 

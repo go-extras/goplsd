@@ -42,6 +42,7 @@ type packageInput struct {
 type source struct {
 	name string
 	data []byte
+	path string // Nonempty when the data still needs to be read for analysis.
 }
 
 type packageVersion struct {
@@ -55,6 +56,7 @@ type packageVersion struct {
 type Work struct {
 	MetadataJobs     int              `json:"metadataJobs"`
 	LogicalBytesRead int64            `json:"logicalBytesRead"`
+	ObservedKeyBytes int64            `json:"observedKeyBytes"`
 	BytesHashed      int64            `json:"bytesHashed"`
 	Parses           int              `json:"parseActions"`
 	TypeChecks       int              `json:"typeCheckActions"`
@@ -155,16 +157,17 @@ type moduleKey struct {
 }
 
 type keyBuilder struct {
-	ctx       context.Context
-	maxBytes  int64
-	root      string
-	stats     *Work
-	checked   map[string]struct{}
-	workspace map[string]watch.Fingerprint
-	external  map[string]watch.Fingerprint
-	toolchain string
-	namespace string
-	tags      []string
+	ctx        context.Context
+	maxBytes   int64
+	inputBytes int64
+	root       string
+	stats      *Work
+	checked    map[string]struct{}
+	workspace  map[string]watch.Fingerprint
+	external   map[string]watch.Fingerprint
+	toolchain  string
+	namespace  string
+	tags       []string
 }
 
 func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
@@ -180,13 +183,26 @@ func (b *keyBuilder) verifyInput(path string, data []byte) error {
 		return nil
 	}
 	entry, ok := scope[path]
-	if !ok || sha256.Sum256(data) != entry.Digest {
+	if !ok || !entry.Mode.IsRegular() || sha256.Sum256(data) != entry.Digest {
 		return ErrInputsChanged
 	}
 	return nil
 }
 
 func (b *keyBuilder) read(path string) ([]byte, error) {
+	limit := int64(-1)
+	if b.maxBytes > 0 {
+		limit = b.maxBytes - b.inputBytes
+		if limit <= 0 {
+			return nil, ErrInputBudget
+		}
+	}
+	data, err := b.readInput(path, limit)
+	b.inputBytes += int64(len(data))
+	return data, err
+}
+
+func (b *keyBuilder) readInput(path string, limit int64) ([]byte, error) {
 	start := time.Now()
 	defer b.stats.elapsed("verified-input-read", start)
 	if err := b.ctx.Err(); err != nil {
@@ -194,19 +210,15 @@ func (b *keyBuilder) read(path string) ([]byte, error) {
 	}
 	var data []byte
 	var err error
-	if b.maxBytes <= 0 {
+	if limit < 0 {
 		// #nosec G304 -- The standalone research driver uses a prepared fixture and the selected Go metadata.
 		data, err = os.ReadFile(path)
 	} else {
-		remaining := b.maxBytes - b.stats.LogicalBytesRead
-		if remaining <= 0 {
-			return nil, ErrInputBudget
-		}
 		root, openErr := safefs.OpenRoot(filepath.Dir(path))
 		if openErr != nil {
 			return nil, openErr
 		}
-		data, _, err = safefs.ReadFile(b.ctx, root, filepath.Base(path), remaining)
+		data, _, err = safefs.ReadFile(b.ctx, root, filepath.Base(path), limit)
 		if errors.Is(err, safefs.ErrTooLarge) {
 			err = ErrInputBudget
 		}
@@ -217,6 +229,53 @@ func (b *keyBuilder) read(path string) ([]byte, error) {
 		err = b.verifyInput(path, data)
 	}
 	return data, err
+}
+
+// fileKey uses a byte digest from the observation that the publication must
+// subsequently validate. Unobserved builds still read inputs as they key them.
+func (b *keyBuilder) fileKey(path string) (string, source, error) {
+	if err := b.ctx.Err(); err != nil {
+		return "", source{}, err
+	}
+	scope := b.inputScope(path)
+	if b.workspace == nil || scope == nil {
+		data, err := b.read(path)
+		if err != nil {
+			return "", source{}, err
+		}
+		return b.stats.digest(data), source{data: data}, nil
+	}
+	entry, ok := scope[path]
+	if !ok || !entry.Mode.IsRegular() {
+		return "", source{}, ErrInputsChanged
+	}
+	if b.maxBytes > 0 {
+		remaining := b.maxBytes - b.inputBytes
+		if remaining <= 0 || entry.Size > remaining {
+			return "", source{}, ErrInputBudget
+		}
+	}
+	b.inputBytes += entry.Size
+	b.stats.ObservedKeyBytes += entry.Size
+	return hex.EncodeToString(entry.Digest[:]), source{path: path}, nil
+}
+
+func (b *keyBuilder) readSources(sources []source) error {
+	for i := range sources {
+		if sources[i].path == "" {
+			continue
+		}
+		path := sources[i].path
+		data, err := b.readInput(path, b.inputScope(path)[path].Size)
+		if errors.Is(err, ErrInputBudget) || errors.Is(err, os.ErrNotExist) {
+			return ErrInputsChanged
+		}
+		if err != nil {
+			return err
+		}
+		sources[i].data = data
+	}
+	return nil
 }
 
 // Declaration bytes must agree with the input observation even when their
@@ -274,14 +333,15 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 	for fileSet, names := range [][]string{pkg.GoFiles, pkg.EmbedFiles, pkg.SFiles, pkg.SysoFiles} {
 		for _, name := range names {
 			path := filepath.Join(pkg.Dir, name)
-			data, err := b.read(path)
+			digest, src, err := b.fileKey(path)
 			if err != nil {
 				return packageVersion{}, err
 			}
 			logicalName := logical(b.root, path)
-			files = append(files, inputKey{logicalName, b.stats.digest(data), fileSet == 0})
+			files = append(files, inputKey{logicalName, digest, fileSet == 0})
 			if fileSet == 0 {
-				sources = append(sources, source{logicalName, data})
+				src.name = logicalName
+				sources = append(sources, src)
 			}
 		}
 	}

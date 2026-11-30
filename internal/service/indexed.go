@@ -149,11 +149,11 @@ func (p *indexPool) pinReplacement(shard string, ids []string) func() {
 	return nil
 }
 
-func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint64) (manager.Session, error) {
+func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint64, inputs watch.Snapshot) (manager.Session, error) {
 	group := p.acquire(spec)
 	identity := contract.Identity{ContextID: spec.ContextID, BackendEpoch: group.epoch, Generation: generation}
 	checkout := fmt.Sprintf("%s/%d", spec.Key, generation)
-	publication, err := group.engine.Attach(ctx, checkout, spec.Root, spec.IndexTags)
+	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs)
 	if err != nil {
 		p.release(spec.ShardKey, group)
 		return nil, indexLoadError(identity, err)

@@ -365,7 +365,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			m.restarts++
 		}
 		m.mu.Unlock()
-		session, err := m.factory.Open(ctx, e.spec, generation, subscriptions)
+		session, err := m.openSession(ctx, e.spec, generation, subscriptions, before)
 		if err == nil && session == nil {
 			err = requestError(ctx, e.identity, contract.CodeBackendFailure, nil)
 		}
@@ -444,6 +444,13 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 		}
 	}
 	return requestError(ctx, e.identity, contract.CodeBackendFailure, nil)
+}
+
+func (m *Manager) openSession(ctx context.Context, spec Spec, generation uint64, subscriptions *watch.Set, before watch.Snapshot) (Session, error) {
+	if factory, ok := m.factory.(IndexedFactory); spec.Indexed && ok {
+		return factory.OpenIndexed(ctx, spec, generation, before)
+	}
+	return m.factory.Open(ctx, spec, generation, subscriptions)
 }
 
 func retryableBuild(err error) bool {

@@ -72,20 +72,25 @@ type observedFactory struct {
 
 func (f *observedFactory) Open(ctx context.Context, spec manager.Spec, generation uint64, subscriptions *watch.Set) (manager.Session, error) {
 	start := time.Now()
-	var session manager.Session
-	var err error
-	if spec.Indexed {
-		session, err = f.index.open(ctx, spec, generation)
-	} else {
-		session, err = f.Factory.Open(ctx, spec, generation, subscriptions)
-	}
+	session, err := f.Factory.Open(ctx, spec, generation, subscriptions)
+	f.recordInitialization(start, err)
+	return session, err
+}
+
+func (f *observedFactory) OpenIndexed(ctx context.Context, spec manager.Spec, generation uint64, inputs watch.Snapshot) (manager.Session, error) {
+	start := time.Now()
+	session, err := f.index.open(ctx, spec, generation, inputs)
+	f.recordInitialization(start, err)
+	return session, err
+}
+
+func (f *observedFactory) recordInitialization(start time.Time, err error) {
 	f.observer.mu.Lock()
+	defer f.observer.mu.Unlock()
 	f.observer.record(&f.observer.metrics.Initializations, time.Since(start))
 	if err != nil {
 		f.observer.metrics.InitializationFailures++
 	}
-	f.observer.mu.Unlock()
-	return session, err
 }
 func (f *observedFactory) DrainShard(ctx context.Context, key string) error {
 	if isIndexedShard(key) {

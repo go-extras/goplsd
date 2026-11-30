@@ -25,12 +25,15 @@ def compare(variants):
             current = {key: data[key] for key in WORKLOAD_KEYS}
             current["saveVariant"] = data.get("saveVariant")
             reconnect = current["saveVariant"] == "module-comment-reconnect"
+            role_attribution = bool(current["samples"].get("pssByRole"))
             arms = data["arms"]
             if reconnect:
-                del current["arms"], current["repeats"]
+                del current["repeats"]
+            if reconnect or role_attribution:
+                del current["arms"]
             if workload is None:
                 workload = current
-            allowed = (["indexed-mcp"], ["independent-gopls"]) if reconnect else (["indexed-mcp"],)
+            allowed = (["indexed-mcp"], ["independent-gopls"]) if reconnect or role_attribution else (["indexed-mcp"],)
             if current != workload or arms not in allowed or data["smoke"]:
                 raise ValueError(f"{path.name} has a different workload")
             revision = data["brokerVCS"]["vcs.revision"]
@@ -79,6 +82,39 @@ def plot_bursts(rows, output, styles, metrics, title):
     plt.close(figure)
 
 
+def plot_pss_by_role(rows, output, styles):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    jobs = (("broker", "Broker"), ("broker-descendants", "Broker descendants"),
+            ("client", "Editor launcher"), ("mcp-launcher", "MCP launchers"),
+            ("backend", "Independent gopls"), ("backend-descendants", "Independent descendants"))
+    colors = ("#0b796e", "#5972b0", "#52605a", "#946538", "#773564", "#c49bb7")
+    figure, axis = plt.subplots(figsize=(10.2, 3.3), layout="constrained")
+    labels = [styles[row["arm"]][0] for row in rows]
+    positions = range(len(rows))
+    left = [0] * len(rows)
+    for (role, label), color in zip(jobs, colors, strict=True):
+        values = [(row["steadyPSSByRoleMiB"].get(role, {}).get("median") or 0) / 1024 for row in rows]
+        if any(values):
+            axis.barh(positions, values, left=left, label=label, color=color)
+            left = [start + value for start, value in zip(left, values, strict=True)]
+    for i, row in enumerate(rows):
+        median = row["steadyPSSMiB"]["median"]
+        label = f"{median / 1024:.2f}" if median is not None else "No complete trial"
+        axis.annotate(label, (left[i], i), xytext=(6, 0), textcoords="offset points", va="center")
+    axis.set_yticks(positions, labels)
+    axis.invert_yaxis()
+    axis.set_xlabel("Steady process-tree PSS (GiB)")
+    axis.set_title("Ten active worktrees and a native editor", fontweight="bold")
+    axis.margins(x=.12)
+    axis.grid(axis="x", alpha=.2)
+    axis.legend(loc="upper center", bbox_to_anchor=(.5, -.22), ncol=3, frameon=False)
+    save_chart(figure, output, "Steady process-tree memory by role")
+    plt.close(figure)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", nargs="+", action="append", required=True, metavar="LABEL_OR_JSON")
@@ -95,7 +131,9 @@ def main():
     if args.figure:
         styles = {name: (name, *style) for name, style in zip(names, PALETTE)}
         clients = result["workload"]["samples"].get("clientsPerWorktree", 1)
-        if result["workload"]["saveVariant"] == "module-comment-reconnect":
+        if result["workload"]["samples"].get("pssByRole") and {(row["scenario"], row["contexts"]) for row in result["rows"]} == {("mixed-editor", 10)}:
+            plot_pss_by_role(result["rows"], args.figure, styles)
+        elif result["workload"]["saveVariant"] == "module-comment-reconnect":
             metrics = (("saveToCorrectMs", "Save to verified answer", 1000),
                        ("reconnectCPUSeconds", "CPU for the reconnect", 1),
                        ("attachSeconds", "Initial connection", 1))

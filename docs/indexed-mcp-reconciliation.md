@@ -351,6 +351,15 @@ performs four declaration replacements and checks that only the first
 binding type-checks, while the superseded bindings reject tool requests and
 the last retirement releases the shard.
 
+During indexed startup and same-session reconciliation, the builder can form
+package keys from SHA-256 digests in the checkout and external inventories.
+It reads declaration bytes as before. Cache misses also read and verify the
+Go source before analysis. Package inputs still count against the same byte
+budget. Both publication paths still require complete checkout and external
+validation. The startup regression changes a file after the first inventory
+while preserving its size and modification time. The manager retires that
+attempt and delivers a binding built from the new inventory.
+
 Six alternating blocks used an isolated macOS arm64 fixture with 160 Go
 packages and Go 1.27.4. Each sample covered eight reconciliations with a new
 `go.mod` annotation. The timer covers package discovery, verification,
@@ -497,6 +506,36 @@ increase unresolved. A repeat with memory attributed to the broker, backend,
 and launchers is needed to explain it. The `--pss-by-role` option records root
 and descendant groups in each steady sample. The reducer rejects a breakdown
 whose sum differs from the process-tree total.
+
+The repeat used the same ten-worktree editor workload. Serial verification
+ran first, followed by parallel verification and ten independent agent
+backends plus the editor's backend. Each trial completed 40 verified warm
+pairs and four editor overlay requests. The five PSS samples in each trial
+are summarized below in MiB.
+
+| Mode | Broker | Broker descendants | MCP and editor launchers | Independent gopls and descendants | Whole tree | Peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Serial verification | 405 | 4,867 | 39 | — | 5,311 | 6,669 |
+| Parallel verification | 400 | 4,877 | 39 | — | 5,316 | 6,835 |
+| Independent gopls | — | — | — | 26,283 | 26,283 | 26,288 |
+
+![Steady process-tree PSS by role with ten worktrees and a native editor](scale-figures/indexed-mcp-memory-roles.svg)
+
+The 1,020 MiB steady difference in the first pair was 4 MiB in this repeat.
+Broker descendants, which include the native editor backend, contributed
+about 92% of indexed product PSS. The broker itself stayed near 400 MiB in
+both arms. Median MCP pair latency still fell from 3.37 to 3.09 s, while warm
+CPU rose from 62.66 to 68.05 s. The independent control answered in 153 ms
+and used 7.77 CPU seconds for its warm burst. These single trials show where
+most of the mixed-workload memory resides and leave the source of the first
+pair's difference unresolved.
+
+Reproduce with the ten-worktree command below, selecting only
+`--scenarios mixed-editor --pss-by-role`. Run the indexed and
+`--arms independent-gopls` controls separately with the harness and sampler
+from `df25a76`. Pass the three `memory-role-10-*.json`
+[raw files](../research/performance-evidence/indexed-observations) as variants
+to `compare_indexed_observations.py` to reproduce the stacked chart.
 
 For context, the earlier [independent gopls control](indexed-mcp-pilot.md)
 on the same frozen ten-worktree workloads recorded 94 ms for saved files and

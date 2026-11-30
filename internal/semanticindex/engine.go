@@ -168,6 +168,16 @@ func (e *Engine) Attach(ctx context.Context, checkout, root string, tags []strin
 	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags}, false)
 }
 
+// AttachObserved builds from the manager's immutable checkout inventory. The
+// manager must validate the checkout and the external witness before serving
+// the generation. Cache misses verify source bytes before parsing.
+func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags []string, inputs watch.Snapshot) (Publication, error) {
+	if inputs.Entries == nil {
+		return Publication{}, errors.New("observed attach requires checkout inputs")
+	}
+	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, inputs: inputs.Entries}, false)
+}
+
 // HoldForReplacement retains the current package facts for a caller-owned
 // handoff. It leaves query and release rules for the checkout in effect. A
 // new build must derive and match the complete key before reusing a fact.
@@ -387,6 +397,9 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 				}
 			}
 			stats.MissReasons[reason]++
+			if err := builder.readSources(version.sources); err != nil {
+				return nil, nil, err
+			}
 			payload, err = batch.check(version)
 			if err != nil {
 				return nil, nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
@@ -418,6 +431,7 @@ func (e *Engine) addMetrics(stats Work) {
 	e.builds++
 	e.totals.MetadataJobs += stats.MetadataJobs
 	e.totals.LogicalBytesRead += stats.LogicalBytesRead
+	e.totals.ObservedKeyBytes += stats.ObservedKeyBytes
 	e.totals.BytesHashed += stats.BytesHashed
 	e.totals.Parses += stats.Parses
 	e.totals.TypeChecks += stats.TypeChecks
