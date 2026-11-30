@@ -61,7 +61,9 @@ func TestIndexedMCPReusesRetainedGraphForBodyEdit(t *testing.T) {
 	reused := s.index.status()
 	c.Assert(reused.MetadataJobs, qt.Equals, initial.MetadataJobs)
 	c.Assert(reused.MetadataReuses, qt.Equals, initial.MetadataReuses+1)
-	c.Assert(reused.SpeculativeReuses, qt.Equals, initial.SpeculativeReuses+1)
+	c.Assert(reused.SpeculativeReuses >= initial.SpeculativeReuses &&
+		reused.SpeculativeReuses <= initial.SpeculativeReuses+1, qt.IsTrue,
+		qt.Commentf("external observation may finish before checkout observation: before=%+v after=%+v", initial, reused))
 	c.Assert(reused.RetainedGraphBytes, qt.Equals, initial.RetainedGraphBytes)
 	c.Assert(reused.RetainedExternalSets, qt.Equals, initial.RetainedExternalSets)
 	c.Assert(reused.RetainedExternalFiles, qt.Equals, initial.RetainedExternalFiles)

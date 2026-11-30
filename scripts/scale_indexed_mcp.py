@@ -363,8 +363,11 @@ def evaluate(args):
     build_info = scale.run(args.go, "version", "-m", args.broker)
     broker_vcs = dict(line.removeprefix("\tbuild\t").split("=", 1) for line in build_info.splitlines()
                       if line.startswith("\tbuild\tvcs.") and "=" in line)
+    backend_info = scale.run(args.go, "version", "-m", args.backend)
+    backend_vcs = dict(line.removeprefix("\tbuild\t").split("=", 1) for line in backend_info.splitlines()
+                       if line.startswith("\tbuild\tvcs.") and "=" in line)
     header = {"format": 1, "fixture": prepared, "tools": tools, "brokerSHA256": scale.digest(args.broker),
-              "brokerVCS": broker_vcs,
+              "brokerVCS": broker_vcs, "backendVCS": backend_vcs,
               "backendManifestSHA256": scale.digest(args.manifest), "harnessSHA256": scale.digest(Path(__file__)),
               "oracleSHA256": scale.digest(args.oracle), "platform": {"os": os.uname().sysname, "arch": os.uname().machine},
               "samples": {"memoryIntervalSeconds": .5, "warmRoundsPerContext": args.rounds,

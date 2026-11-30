@@ -17,6 +17,22 @@ WORKLOAD_KEYS = ("format", "platform", "fixture", "variant", "cache", "cgroup", 
 PALETTE = (("#526695", "o"), ("#b65f16", "s"), ("#0b796e", "D"), ("#8d4d8b", "^"), ("#424c58", "x"))
 
 
+def build_identity(data, independent):
+    if independent:
+        vcs = data.get("backendVCS", {})
+        # Older samples retain the exact backend digest but not its VCS fields.
+        # Leave that revision unknown instead of attributing the unused broker.
+        identity = {"revision": vcs.get("vcs.revision"),
+                    "executableSHA256": data["tools"]["backendExecutableSHA256"]}
+        if vcs and vcs.get("vcs.modified") != "false":
+            raise ValueError("independent gopls does not use a clean backend build")
+        return identity
+    vcs = data["brokerVCS"]
+    if vcs["vcs.modified"] != "false":
+        raise ValueError("indexed arm does not use a clean broker build")
+    return {"revision": vcs["vcs.revision"], "executableSHA256": data["brokerSHA256"]}
+
+
 def compare(variants):
     workload = None
     rows, inputs, builds = [], [], {}
@@ -37,9 +53,8 @@ def compare(variants):
             allowed = tuple([arm] for arm in INDEXED_ARMS) + (["independent-gopls"],)
             if current != workload or arms not in allowed or data["smoke"]:
                 raise ValueError(f"{path.name} has a different workload")
-            revision = data["brokerVCS"]["vcs.revision"]
-            identity = {"revision": revision, "executableSHA256": data["brokerSHA256"]}
-            if data["brokerVCS"]["vcs.modified"] != "false" or builds.setdefault(name, identity) != identity:
+            identity = build_identity(data, arms == ["independent-gopls"])
+            if builds.setdefault(name, identity) != identity:
                 raise ValueError(f"{path.name} does not use the clean build for {name}")
             inputs.append({"variant": name, "file": path.name, "sha256": scale.digest(path)})
             report = summarize(data)
@@ -70,8 +85,8 @@ def plot_svg_bars(rows, output, styles, metrics, title):
     for panel, (metric, label, divisor) in enumerate(metrics):
         x = panel * panel_width + 10
         bar_x, bar_width = x + 137, 225
-        values = [(row[metric]["median"] or 0) / divisor for row in rows]
-        maximum = max(values) or 1
+        values = [None if row[metric]["median"] is None else row[metric]["median"] / divisor for row in rows]
+        maximum = max((value for value in values if value is not None), default=0) or 1
         parts.extend((
             f'<text class="heading" x="{x + panel_width / 2}" y="58" text-anchor="middle">{html.escape(label)}</text>',
             f'<line class="axis" x1="{bar_x}" y1="{top - 12}" x2="{bar_x}" y2="{top + len(rows) * row_height - 12}"/>',
@@ -79,12 +94,15 @@ def plot_svg_bars(rows, output, styles, metrics, title):
         for index, (row, value) in enumerate(zip(rows, values, strict=True)):
             y = top + index * row_height
             name, color, _ = styles[row["arm"]]
+            label = f'{name} · {row.get("scenario", "unknown")}/{row.get("contexts", "?")}w'
+            value_label = "No complete trial" if value is None else f"{value:.3f}"
+            value = value or 0
             extent = bar_width * value / maximum
             parts.extend((
                 f'<line class="grid" x1="{bar_x}" y1="{y + 25}" x2="{bar_x + bar_width}" y2="{y + 25}"/>',
-                f'<text class="label" x="{bar_x - 8}" y="{y + 17}" text-anchor="end">{html.escape(name)}</text>',
+                f'<text class="label" x="{bar_x - 8}" y="{y + 17}" text-anchor="end">{html.escape(label)}</text>',
                 f'<rect x="{bar_x}" y="{y + 4}" width="{extent:.2f}" height="22" rx="3" fill="{color}"/>',
-                f'<text class="value" x="{bar_x + extent + 6:.2f}" y="{y + 19}">{value:.3f}</text>',
+                f'<text class="value" x="{bar_x + extent + 6:.2f}" y="{y + 19}">{value_label}</text>',
             ))
     parts.append("</svg>\n")
     output.write_text("\n".join(parts), encoding="utf-8")

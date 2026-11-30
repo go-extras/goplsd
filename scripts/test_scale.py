@@ -19,12 +19,32 @@ class ScaleTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             output = Path(directory) / "comparison.svg"
             compare_indexed_observations.plot_svg_bars(
-                [{"arm": "candidate", "latency": {"median": 12.5}}], output,
+                [{"arm": "candidate", "scenario": "saved", "contexts": 5, "latency": {"median": 0}},
+                 {"arm": "candidate", "scenario": "mixed-editor", "contexts": 1,
+                  "latency": {"median": None}}], output,
                 {"candidate": ("Candidate", "#123456", "o")}, (("latency", "Latency", 1),), "Comparison",
             )
             root = ET.parse(output).getroot()
             self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
-            self.assertIn("Candidate", output.read_text(encoding="utf-8"))
+            rendered = output.read_text(encoding="utf-8")
+            self.assertIn("Candidate · saved/5w", rendered)
+            self.assertIn("Candidate · mixed-editor/1w", rendered)
+            self.assertIn(">0.000</text>", rendered)
+            self.assertIn("No complete trial", rendered)
+
+    def test_indexed_comparison_identifies_the_executed_binary(self):
+        data = {
+            "brokerSHA256": "broker",
+            "brokerVCS": {"vcs.modified": "false", "vcs.revision": "broker-revision"},
+            "tools": {"backendExecutableSHA256": "backend"},
+        }
+        self.assertEqual(compare_indexed_observations.build_identity(data, False),
+                         {"revision": "broker-revision", "executableSHA256": "broker"})
+        self.assertEqual(compare_indexed_observations.build_identity(data, True),
+                         {"revision": None, "executableSHA256": "backend"})
+        data["backendVCS"] = {"vcs.modified": "false", "vcs.revision": "backend-revision"}
+        self.assertEqual(compare_indexed_observations.build_identity(data, True),
+                         {"revision": "backend-revision", "executableSHA256": "backend"})
 
     def test_summary_keeps_timeouts_and_mismatches(self):
         group = {"fixture": "small", "mode": "independent", "cacheState": "cold_cache"}

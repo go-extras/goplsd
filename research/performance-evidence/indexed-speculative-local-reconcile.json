@@ -1,8 +1,8 @@
 {
   "builds": {
     "Independent gopls": {
-      "executableSHA256": "286caaefa9e7fb04e059c4f46f3334e1a3db7b8a52016c1e419a486aeffe3c8f",
-      "revision": "3c12182a6c8246346de37dcc6b0e0b5bb413f7a3"
+      "executableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+      "revision": null
     },
     "Retained 1": {
       "executableSHA256": "50101256b0faf9fde71bd82208c2bcbcedb61802846977455a1d95bacc321ca3",
