@@ -492,6 +492,8 @@ initialization interval and both query spans are shown separately.
 | Attach completion to first tool call | 1.82 s |
 | Both verified tool calls | 1.24 s |
 
+![Separate attach, initialization interval, and overlapping verification spans](scale-figures/indexed-mcp-reconnect-trace.svg)
+
 The package phase reused all 2,045 artifacts and read 138,489 bytes. Each
 tool call spent about 0.60 s verifying external inputs while its checkout
 verification ran concurrently. The interval between attach and the first
@@ -511,8 +513,35 @@ to a scratch copy of `30ed0aa`. Build with `go build -trimpath -buildvcs=false
 --repeats 1 --trace-log "$trace"`. The
 [recorded spans](../research/performance-evidence/indexed-reconnect-spans.tsv)
 contain only normalized intervals and counts from the second attach through
-the first definition/reference pair. The instrumented trial is separate from
-the latency A/B.
+the first definition/reference pair. Render them with `python3
+scripts/plot_indexed_reconnect_trace.py <spans.tsv> <figure.svg>`. The
+instrumented trial is separate from the latency A/B.
+
+### Avoiding workspace scans during the indexed handshake
+
+Two paired Linux amd64 blocks compared clean builds before and after the
+indexed initialization change. The fresh independent gopls control ran twice between
+the blocks. All six trials matched the independent oracle. Each indexed run
+preserved the index epoch across the `go.mod` comment edit.
+
+| Mode | Save to verified answer (median and range) | Reconnect CPU (median) | Initial connection and verified pair (median) | Steady PSS (median) |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 1.82 s (1.79–1.84) | 6.57 s | 5.15 s | 3,029 MiB |
+| Indexed, workspace scans during initialize, `30ed0aa` | 7.06 s (7.02–7.10) | 9.22 s | 21.86 s | 351 MiB |
+| Indexed, published capabilities, `18984ee` | 5.17 s (5.14–5.21) | 7.24 s | 19.88 s | 352 MiB |
+
+![Reconnect, CPU, and first connection after reducing indexed handshake work](scale-figures/indexed-mcp-published-initialize.svg)
+
+Removing redundant validation from `initialize` lowered the indexed
+reconnect median by 27% and CPU by 21%. The `initialize` request, including
+attach, fell from 5.79 to 3.91 s. Steady product PSS stayed near 351 MiB in
+both indexed modes. The independent process still delivered its first pair
+2.8 times faster after the edit.
+
+Use the same reconnect harness and run order with `30ed0aa` and `18984ee`.
+Pass each `initialize-published-reconnect-*.json`
+[raw file](../research/performance-evidence/indexed-observations) as a
+variant to `compare_indexed_observations.py` to render the chart.
 
 ## Overlapping checkout and dependency checks
 
