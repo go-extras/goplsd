@@ -31,6 +31,9 @@ selected through `GOPLSD_TEST_PRIVATE_GOPLS`, the
 reference locations against native LSP and exercises an unsaved editor buffer
 alongside the saved-file index.
 
+The [indexed MCP service pilot](indexed-mcp-pilot.md) records matched native
+controls, product process-tree measurements, and request-stage attribution.
+
 On Linux, use `scripts/scale_indexed_mcp.py` with a prepared [shared-index fixture](shared-index-experiment.md),
 its native oracle, and the matched broker, Go SDK, and backend. It runs independent
 gopls, retained shared gopls, and the indexed MCP CLI over the same query pairs.
