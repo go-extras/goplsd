@@ -360,5 +360,25 @@ continue for its other callers.
 A regression test holds the external check open while the checkout check
 finishes. The query returns only after the external proof completes. A
 second test verifies that external I/O failure cancels an unshared checkout
-observation and prevents delivery. The process-tree A/B measures latency,
-CPU, and memory for this scheduling change.
+observation and prevents delivery.
+
+One paired Linux amd64 run compared the scheduling change with five MCP
+clients on one worktree. Each build completed 20 warm pairs verified against
+the same oracle. The serial build ran first.
+
+| Five clients on one worktree | Serial checks, `427de0d` | Parallel checks, `374995e` |
+| --- | ---: | ---: |
+| Median definition/reference pair | 3.25 s | 2.63 s |
+| Elapsed time for all 20 pairs | 13.32 s | 10.57 s |
+| CPU time for the burst | 22.88 s | 19.48 s |
+| Steady product PSS | 361.0 MiB | 362.8 MiB |
+| Peak product PSS | 809.5 MiB | 839.9 MiB |
+
+![Latency, burst duration and CPU time with serial and parallel observations](scale-figures/indexed-mcp-parallel-proof.svg)
+
+The median pair fell 19% and the burst finished 21% sooner in this run.
+The [raw observations](../research/performance-evidence/indexed-observations)
+are `observation-parallel-proof-serial-1-5.json` and
+`observation-parallel-proof-parallel-1-5.json`. Use the same five-client
+benchmark command above and pass those files as separate variants to
+`compare_indexed_observations.py`. The ten-worktree trials are running.
