@@ -334,10 +334,13 @@ def layout_results(raw, layouts, oracle_path, protocol):
             frequent = [sample for client in row["warm"] for sample in client[probe_count - 1::probe_count]]
             cold = row["initial"][0]["firstQueries"]
             stats = row["candidateStats"]
+            wire = row["layoutWire"]
+            if wire["format"] != "jsonl-v1" or wire["encodedPackages"] != stats["uniquePayloads"]:
+                raise ValueError("serialized layout did not cover the live package payloads")
             metrics[row["scenario"]] = {
                 "measurements": observations(row, comparison),
                 "resources": resources(row),
-                "wire": row["layoutWire"],
+                "wire": wire,
                 "phases": row["layoutPhases"],
                 "work": row["boundary"]["added"]["work"],
                 "inputBytesRead": stats["work"]["logicalBytesRead"],
@@ -355,6 +358,48 @@ def layout_results(raw, layouts, oracle_path, protocol):
         if any(layout[scenario]["counts"] != expected for layout in detail.values()):
             raise ValueError("layout fact or artifact counts differ")
     return {"oracleVerifiedPairs": pairs, "rows": detail}
+
+
+def layout_chart(layouts):
+    variants = [("plain", "Plain", "#365a7c"), ("dense", "Dense", "#167d6e"), ("postings", "Postings", "#9f5130")]
+    scenarios = [("identical", "Identical checkout"), ("body", "Function-body edit")]
+    panels = [
+        ("Steady PSS with ten worktrees", "MiB", 2**20, 1, lambda row: row["measurements"]["steadyPSS"]),
+        ("Serialized package size", "MiB", 2**20, 1, lambda row: row["wire"]["fileBytes"]),
+        ("Serialization CPU", "s", 1, 2, lambda row: row["phases"]["serialize"]["cpuSeconds"]),
+        ("Warm frequent-reference p95", "ms", 1, 3, lambda row: row["warmFrequentReferencesP95Ms"]),
+    ]
+    width = 820
+    panel_height = 139
+    height = 83 + panel_height * len(panels)
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+           f'viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc">',
+           '<title id="title">Shared-index layout comparison</title>',
+           '<desc id="desc">Absolute memory, size, serialization CPU, and reference latency for three layouts.</desc>',
+           f'<rect width="{width}" height="{height}" rx="16" fill="#f4f6f8"/>',
+           '<g fill="#132735" font-family="system-ui,sans-serif">',
+           '<text x="24" y="36" font-size="24" font-weight="650">Comparing index layouts</text>',
+           '<text x="24" y="59" font-size="14">One cell per layout and scenario. Lower is better.</text>']
+    for number, (title, unit, divisor, precision, measure) in enumerate(panels):
+        y = 76 + number * panel_height
+        values = {scenario: [measure(layouts["rows"][layout][scenario]) for layout, _, _ in variants]
+                  for scenario, _ in scenarios}
+        maximum = max([1e-9, *(value for group in values.values() for value in group if value is not None)])
+        out.append(f'<rect x="18" y="{y}" width="784" height="129" rx="9" fill="#fff"/>')
+        out.append(f'<text x="34" y="{y+24}" font-size="16" font-weight="650">{title} ({unit})</text>')
+        for column, (scenario, label) in enumerate(scenarios):
+            x = 34 + 392 * column
+            out.append(f'<text x="{x}" y="{y+47}" font-size="13" font-weight="650">{label}</text>')
+            for offset, ((_, layout, color), value) in enumerate(zip(variants, values[scenario], strict=True)):
+                row_y = y + 65 + offset * 21
+                out.append(f'<text x="{x}" y="{row_y+10}" font-size="13">{layout}</text>')
+                length = 204 * value / maximum if value is not None else 0
+                if value is not None:
+                    out.append(f'<rect x="{x+82}" y="{row_y}" width="{length:.1f}" height="12" rx="3" fill="{color}"/>')
+                text = f"{value/divisor:.{precision}f}" if value is not None else "unavailable"
+                out.append(f'<text x="{x+90+length:.1f}" y="{row_y+10}" font-size="13">{text}</text>')
+    out.extend(["</g>", "</svg>"])
+    return "\n".join(out) + "\n"
 
 
 def allocator_stage(natural, probe):
@@ -475,6 +520,7 @@ def main():
     parser.add_argument("--prepared", type=Path, help="prepared Ptah inputs for materializing exact query coordinates")
     parser.add_argument("--layout", type=Path, nargs=3, help="plain, dense and postings observations")
     parser.add_argument("--layout-oracle", type=Path, help="matching oracle with the frequent-reference probe")
+    parser.add_argument("--layout-chart", type=Path, help="absolute layout measurements as an SVG")
     parser.add_argument("--allocator", type=Path, nargs=2, metavar=("BASELINE", "PRUNED"),
                         help="allocator observations before and after base pruning")
     args = parser.parse_args()
@@ -482,6 +528,8 @@ def main():
         parser.error("the decision requires --oracle")
     if bool(args.layout) != bool(args.layout_oracle):
         parser.error("--layout and --layout-oracle must be used together")
+    if args.layout_chart and not args.layout:
+        parser.error("--layout-chart requires --layout")
     raw = evidence.read_json(args.raw)
     protocol_bytes = oracle.MANIFEST.read_bytes()
     protocol = json.loads(protocol_bytes)
@@ -507,6 +555,8 @@ def main():
     scale.dump(args.summary, result)
     drawing = pilot_chart(raw, protocol, extra) if args.pilot else chart(result)
     args.chart.write_text(drawing, encoding="utf-8")
+    if args.layout_chart:
+        args.layout_chart.write_text(layout_chart(result["layouts"]), encoding="utf-8")
 
 
 if __name__ == "__main__":

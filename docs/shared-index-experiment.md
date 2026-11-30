@@ -281,7 +281,9 @@ Pass `--layout-oracle` and the three observation files to `--layout` on the
 report command to check the matched semantic answers, payload counts and
 input identities. The summary preserves disk bytes, sampled physical memory,
 encode CPU, warm definition latency, and cold and warm full-reference RPCs
-for the fixed frequent-reference declaration.
+for the fixed frequent-reference declaration. Add `--layout-chart "$run/layouts.svg"`
+to plot absolute PSS, serialized size, encoding CPU, and warm reference
+latency for both scenarios.
 
 The layout study uses the same candidate binary and the instrumented driver
 at `dd28d14ec12b93344f7712b018a10aeedfba00bf`. Complete all five primary

@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from xml.etree import ElementTree
 
 import scale
 import scale_shared_index as measure
@@ -140,6 +141,18 @@ class EvidenceTests(unittest.TestCase):
         with patch.dict(row, deltaPSSBytes=row["deltaPSSBytes"] + 1):
             with self.assertRaisesRegex(ValueError, "PSS delta differs"):
                 report.independent_results(raw, independent, protocol)
+
+    def test_layout_chart_preserves_missing_values_and_reports_absolute_units(self):
+        row = {"measurements": {"steadyPSS": 600 * 2**20}, "wire": {"fileBytes": 100 * 2**20},
+               "phases": {"serialize": {"cpuSeconds": None}}, "warmFrequentReferencesP95Ms": .123}
+        layouts = {"rows": {layout: {"identical": row, "body": row} for layout in ("plain", "dense", "postings")}}
+        diagram = ElementTree.fromstring(report.layout_chart(layouts))
+        text = [node.text for node in diagram.findall(".//{http://www.w3.org/2000/svg}text")]
+        self.assertIn("Steady PSS with ten worktrees (MiB)", text)
+        self.assertIn("600.0", text)
+        self.assertIn("100.0", text)
+        self.assertIn("0.123", text)
+        self.assertEqual(text.count("unavailable"), 6)
 
     def test_allocator_recomputes_resident_excess_with_semantic_controls(self):
         root = report.oracle.MANIFEST.parent / "evidence"
