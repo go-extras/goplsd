@@ -935,6 +935,60 @@ per arm. The `alternate-module-*.json`
 query timings, corroborating service counters, and process-tree samples.
 Render the chart with `compare_indexed_observations.py`.
 
+### Verifying downloaded module cache state
+
+An extracted module directory is not sufficient evidence that the Go loader
+will accept the module. Go also rejects an extraction with its `.partial`
+marker present, a missing `.ziphash`, or a `.ziphash` whose checksum disagrees
+with the extracted content. The package source can remain byte-for-byte
+unchanged in all three cases.
+
+An isolated offline fixture removed the cached archive after a successful
+load, then introduced each state change independently. Direct `go list`
+rejected all three cases under Go 1.26.11 and Go 1.27.4. The prior indexed MCP
+path accepted its published answer in every case. The production regression
+now requires the indexed request to reject each state, then verifies recovery
+after restoring the marker or checksum. It also retains the existing
+alternate-provider and same-size dependency-content checks.
+
+The external input scope now observes the extraction marker and checksum for
+each selected downloaded module and for every downloadable competing provider
+already derived from the verified module declarations. Module paths and
+versions use Go's own escaping rules. Missing files remain part of the pinned
+scope, so their later creation changes the external revision. An unknown or
+changed state fails closed before an indexed answer is delivered.
+
+Two alternating Linux amd64 blocks compared the preceding build with the
+module-state checks on one active worktree. Each block issued eight verified
+definition/reference pairs followed by a body save. Two independent `gopls`
+trials used the same source, Go SDK, backend, and oracle. Every recorded warm
+and post-save answer matched the oracle, every indexed save preserved the
+index epoch, and no trial failed or exhausted memory.
+
+| Mode | Warm pair by block | Save to verified answer by block | Warm CPU by block | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: |
+| Preceding indexed, `8ef85cd` | 421.5, 422.1 ms | 1.862, 1.851 s | 5.76, 5.64 s | 348.6, 349.9 MiB |
+| Module-state checks, `daf79fd` | 430.7, 419.5 ms | 1.866, 1.863 s | 5.66, 5.65 s | 353.0, 348.4 MiB |
+| Independent `gopls` | 47.0 ms pooled | 69.2 ms pooled | 0.62 s pooled | 3,036 MiB pooled |
+
+![Warm requests, post-save answers, and CPU with module cache state checks](scale-figures/indexed-module-cache-state.svg)
+
+The indexed before/after ranges overlap. Across the two blocks, the median of
+block medians changed by +0.8% for warm pairs, +0.5% for save-to-answer, -0.8%
+for CPU, and +0.4% for steady PSS. This experiment establishes the new
+correctness boundary without a measurable performance cost. It also preserves
+the remaining problem: the indexed path was about 9 times slower for a warm
+pair and 27 times slower after a save, while using about 8.7 times less steady
+memory than separate `gopls` processes.
+
+Reproduce each indexed block with `--contexts 1 --scenarios saved --rounds 8
+--repeats 1 --extended --save-body`. Run the builds in before, after, after,
+before order and place the two independent trials between the paired blocks.
+The [raw runs](../research/performance-evidence/indexed-observations) and
+[comparison](../research/performance-evidence/indexed-module-cache-state.json)
+record executable hashes, exact ranges, process-tree samples, and the frozen
+input identities.
+
 ### Consolidating scanned file metadata checks
 
 An inventory now compares the opened descriptor with the scanner's initial
