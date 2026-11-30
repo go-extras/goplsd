@@ -76,7 +76,6 @@ type Manager struct {
 	restarts          uint64
 	freshnessFailures uint64
 	watcherFailures   uint64
-	indexedPoll       *indexedPoll
 	joined            chan struct{}
 	shutdownOnce      sync.Once
 	now               func() time.Time
@@ -641,7 +640,11 @@ func (m *Manager) sweep() {
 	}
 	for _, e := range entries {
 		if e.spec.Indexed {
-			m.pollIndexed(e)
+			// Indexed requests already verify both checkout and external inputs
+			// before delivery. A periodic checkout walk duplicates that proof and
+			// can contend with the foreground observation that supersedes it.
+			// Keep the last published readiness until demand performs the next
+			// authoritative observation.
 			continue
 		}
 		select {

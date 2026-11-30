@@ -4,10 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	qt "github.com/frankban/quicktest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -37,55 +35,28 @@ func (s observedIndexSession) SnapshotCurrent(ctx context.Context) (bool, error)
 	return s.verify(ctx)
 }
 
-func TestIndexedRequestProceedsWhileOldMaintenanceIOIsBlocked(t *testing.T) {
+func TestIndexedIdleMaintenanceDefersObservationToRequest(t *testing.T) {
 	c := qt.New(t)
 	spec := fixture(t, "indexed-maintenance")
 	spec.Indexed = true
-	started, canceled, unblock := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(unblock) })
 	var calls atomic.Int64
 	factory := observedIndexFactory{fakeFactory: &fakeFactory{}, verify: func(ctx context.Context) (bool, error) {
-		if calls.Add(1) != 1 {
-			return true, nil
-		}
-		close(started)
-		<-ctx.Done()
-		close(canceled)
-		<-unblock // Model already-started I/O that cannot abort immediately.
-		return false, nil
+		calls.Add(1)
+		return true, ctx.Err()
 	}}
 	m := newTestManager(t, factory, nil)
-	t.Cleanup(release)
 	lease := acquire(t, m, spec, "reader")
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	done := make(chan struct{})
-	go func() { m.sweep(); close(done) }()
-	select {
-	case <-started:
-	case <-ctx.Done():
-		t.Fatal("maintenance did not start a verification")
-	}
-	result, accepted, err := lease.CallTool(ctx, &mcp.CallToolParams{Name: "goplsd_index_definition"}, 0)
+	m.sweep()
+	c.Assert(calls.Load(), qt.Equals, int64(0))
+	result, accepted, err := lease.CallTool(t.Context(), &mcp.CallToolParams{Name: "goplsd_index_definition"}, 0)
 	c.Assert(err, qt.IsNil)
 	c.Assert(result, qt.IsNotNil)
 	c.Assert(accepted.Fresh, qt.IsTrue)
-	select {
-	case <-canceled:
-	case <-ctx.Done():
-		t.Fatal("foreground request did not cancel background verification")
-	}
-	release()
-	select {
-	case <-done:
-	case <-ctx.Done():
-		t.Fatal("background verification did not return")
-	}
 	c.Assert(lease.Metadata().Fresh, qt.IsTrue)
-	c.Assert(calls.Load(), qt.Equals, int64(2))
+	c.Assert(calls.Load(), qt.Equals, int64(1))
 }
 
-func TestIndexedIdleMaintenanceRejectsChangedContent(t *testing.T) {
+func TestIndexedRequestRejectsChangedContentWithoutIdlePolling(t *testing.T) {
 	c := qt.New(t)
 	spec := fixture(t, "indexed-idle")
 	spec.Indexed = true
@@ -95,7 +66,9 @@ func TestIndexedIdleMaintenanceRejectsChangedContent(t *testing.T) {
 	c.Assert(before.Fresh, qt.IsTrue)
 	c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("changed"), 0o600), qt.IsNil)
 	m.sweep()
-	c.Assert(lease.Metadata().Fresh, qt.IsFalse)
+	// Status reports the last verified publication. The request remains the
+	// correctness boundary and must discover the saved change before delivery.
+	c.Assert(lease.Metadata().Fresh, qt.IsTrue)
 	result, after, err := lease.CallTool(t.Context(), &mcp.CallToolParams{Name: "goplsd_index_definition"}, 0)
 	c.Assert(err, qt.IsNil)
 	c.Assert(resultText(t, result), qt.Equals, "changed")

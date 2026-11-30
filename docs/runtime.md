@@ -278,9 +278,10 @@ requests that registered before that observation started. The broker also
 verifies external content alongside the checkout observation. Both checks
 and the published generation must agree before delivery.
 Ordinary saved-source changes can reconcile the index and trigger one retry
-within the original request deadline. Indexed maintenance checks readiness in
-the background when the request queue is empty. A new query in the same index
-shard cancels the background check and verifies the result on its own path.
+within the original request deadline. Indexed contexts do not duplicate this
+proof with periodic background checkout walks. Their status reflects the last
+verified publication; every new query observes checkout and external inputs on
+its own path before delivery.
 
 Repeated checks of a bound single-module index can reuse Go build facts after
 verifying the checkout, configuration, and supported direct SDK by content.
