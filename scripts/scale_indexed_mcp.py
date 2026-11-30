@@ -373,7 +373,9 @@ def evaluate(args):
               "backendManifestSHA256": scale.digest(args.manifest), "harnessSHA256": scale.digest(Path(__file__)),
               "oracleSHA256": scale.digest(args.oracle), "platform": {"os": os.uname().sysname, "arch": os.uname().machine},
               "samples": {"memoryIntervalSeconds": .5, "warmRoundsPerContext": args.rounds,
-                          "clientsPerWorktree": args.clients_per_worktree},
+                          "clientsPerWorktree": args.clients_per_worktree,
+                          "memorySettleSeconds": (args.memory_settle_seconds if args.memory_settle_seconds is not None
+                                                  else (0 if args.smoke or args.corpus == "small" else 3))},
               "cache": {"goBuild": "copied prepared fixture cache", "goModule": "copied offline cache",
                         "goplsDisk": "empty per cell", "os": "uncontrolled"},
               "requestedContexts": args.contexts, "scenarios": args.scenarios, "arms": args.arms, "repeats": args.repeats,
@@ -455,6 +457,8 @@ def main():
     parser.add_argument("--trace-log", type=Path, help="capture private service traces for one indexed trial")
     parser.add_argument("--profiles", type=Path, help="write profiles into a new private directory during a trace trial")
     parser.add_argument("--pss-by-role", action="store_true", help="attribute steady process-tree PSS to roots and descendants")
+    parser.add_argument("--memory-settle-seconds", type=float,
+                        help="override the pre-sampling memory settle interval")
     mutation = parser.add_mutually_exclusive_group()
     mutation.add_argument("--save-body", action="store_true", help="time an oracle-verified body edit in an owned clone")
     mutation.add_argument("--reconnect-module", action="store_true", help="time a verified reconnect after a go.mod comment edit")
@@ -462,6 +466,8 @@ def main():
     maximum = oracle.manifest()["comparison"]["initialWorktrees"]
     if any(not 1 <= count <= maximum for count in args.contexts) or min(args.repeats, args.rounds, args.timeout) <= 0:
         parser.error(f"context counts must be between 1 and {maximum}; repeats, rounds, and timeout must be positive")
+    if args.memory_settle_seconds is not None and args.memory_settle_seconds < 0:
+        parser.error("memory settle seconds must be non-negative")
     if any(len(values) != len(set(values)) for values in (args.arms, args.scenarios, args.contexts)):
         parser.error("select unique arms, scenarios, and context counts")
     if not 1 <= args.clients_per_worktree <= 16 or (args.clients_per_worktree > 1 and
