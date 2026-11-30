@@ -1490,6 +1490,79 @@ arguments with `--arms indexed-batch --repeats 1 --rounds 2 --trace-log "$trace"
 The [normalized spans](../research/performance-evidence/indexed-save-stage-trace.json)
 are relative to the start of the saved-file call and contain no source paths.
 
+## Retaining the qualified package graph
+
+The remaining loader call reconstructs package membership even when a save
+changes only a selected Go function body. The indexed snapshot now retains a
+bounded compressed form of the qualified package graph. A successor may decode
+it only when the checkout inventory names the exact predecessor, all changes
+are existing regular Go files selected by that graph, and each changed file's
+package, import, and build-constraint prefix matches the analyzed predecessor.
+The build profile, tags, external witness, module extraction state, alternate
+providers, path aliases, and final checkout and external observations remain
+part of the proof. A changed import or build constraint falls back to the Go
+loader. The candidate lookup remains private until the final observations
+succeed.
+
+Two alternating Linux amd64 blocks compared `9c0f94b` and `b0c8455` with the
+same clean qualified backend, Go 1.27.4, frozen fixture, oracle, cache state,
+and eight warm definition/reference pairs. Two independent gopls processes
+formed the native control. All six trials matched the oracle, preserved the
+indexed epoch where applicable, and recorded no failed operation or OOM kill.
+
+| Mode | Warm pair | Save to correct | Save CPU | Metadata loads/reuses per save | Steady tree PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 47.3 ms pooled | 65.0 ms pooled | 0.55 s pooled | — | 2,939 MiB pooled |
+| Loader, `9c0f94b` | 0.421, 0.426 s | 1.867, 1.893 s | 4.22, 4.27 s | 1 / 0 | 347, 354 MiB |
+| Retained graph, `b0c8455` | 0.431, 0.427 s | 0.918, 0.906 s | 1.47, 1.45 s | 0 / 1 | 357, 375 MiB |
+
+![Warm pairs, post-save answers, and warm CPU with retained package graphs](scale-figures/indexed-retained-graph.svg)
+
+The retained graph reduced median save-to-correct latency from 1.880 to
+0.912 seconds, or 51.5%, and median save-cycle CPU from 4.245 to 1.460
+seconds, or 65.6%. Warm latency did not improve. The optimized save remained
+about 14 times slower than independent gopls. Its retained graph occupied a
+256 KiB buffer in this fixture. The two steady PSS observations were 4.4%
+higher at their median; that difference is much larger than the retained
+buffer, is based on only two samples per build, and is not attributed.
+
+A second alternating cohort kept five worktrees active without edits so that
+all five snapshots retained their graphs. Every arm completed 20 verified
+pairs without failures or OOM kills.
+
+| Five active worktrees | Warm pair | Warm burst CPU | Steady tree PSS | Retained graph buffers |
+| --- | ---: | ---: | ---: | ---: |
+| Loader, `9c0f94b` | 0.829, 0.826 s | 9.09, 9.00 s | 387.0, 387.9 MiB | 0 |
+| Retained graph, `b0c8455` | 0.831, 0.826 s | 9.04, 9.04 s | 403.9, 402.9 MiB | 1.25 MiB |
+| Five independent gopls | 64.0 ms | 1.99 s | 11,429 MiB | — |
+
+![Resource comparison with five active retained package graphs](scale-figures/indexed-retained-graph-scale.svg)
+
+The retained build used 15–17 MiB more steady PSS in these samples, while the
+five graph buffers account for 1.25 MiB. This identifies a memory cost that is
+not yet attributed to live graph bytes. The indexed service still used about
+28 times less steady PSS than five independent gopls processes. Warm latency
+and CPU remained effectively unchanged by retention and substantially above
+the native control.
+
+Reproduce the single-worktree comparison with the `b0c8455` harness and the
+same `--contexts 1 --scenarios saved --rounds 8 --extended --save-body`
+arguments. Run the indexed arms in prior, retained, retained, prior order and
+the independent arm for two repeats. The `retained-graph-*.json`
+[raw runs](../research/performance-evidence/indexed-observations) include the
+clean executable identities, exact counters, answer hashes, and process-tree
+samples. Pass the five variants to `compare_indexed_observations.py` to rebuild
+the chart. The `retained-graph-scale-*.json` files and
+`indexed-retained-graph-scale.json` summary reproduce the five-worktree cohort.
+The comparison helper accepts a separately recorded independent-gopls arm for
+ordinary, save, and role-attribution workloads.
+
+The measured remainder agrees with the earlier stage trace: after removing
+metadata discovery, full checkout and external input observations dominate the
+save path. Reducing that cost without weakening equal-stat mutation detection
+requires a separately qualified observation contract; filesystem notification
+support alone is not such a proof.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations

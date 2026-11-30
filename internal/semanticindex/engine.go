@@ -91,14 +91,16 @@ func deltaFrom(base, current packageSet) packageSet {
 
 type snapshot struct {
 	packageSnapshot
-	checkout  string
-	root      string
-	tags      []string
-	number    uint64
-	external  *externalWitness
-	graph     [sha256.Size]byte
-	workspace [sha256.Size]byte
-	goHeaders bool
+	checkout      string
+	root          string
+	tags          []string
+	number        uint64
+	external      *externalWitness
+	graph         [sha256.Size]byte
+	workspace     [sha256.Size]byte
+	goHeaders     bool
+	metadata      []byte
+	inputRevision string
 }
 
 type checkout struct {
@@ -127,15 +129,18 @@ type Engine struct {
 }
 
 type publishRequest struct {
-	Checkout   string
-	Root       string
-	Tags       []string
-	Generation uint64
-	inputs     map[string]watch.Fingerprint
-	validate   func(context.Context) error
-	inspect    func(context.Context, SnapshotLookup)
-	observed   ExternalObservation
-	goHeaders  bool
+	Checkout      string
+	Root          string
+	Tags          []string
+	Generation    uint64
+	inputs        map[string]watch.Fingerprint
+	inputRevision string
+	inputAliases  bool
+	previous      watch.Snapshot
+	validate      func(context.Context) error
+	inspect       func(context.Context, SnapshotLookup)
+	observed      ExternalObservation
+	goHeaders     bool
 }
 
 // Config fixes the compiler environment for all checkouts in the Engine.
@@ -180,7 +185,8 @@ func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags
 	if inputs.Entries == nil {
 		return Publication{}, errors.New("observed attach requires checkout inputs")
 	}
-	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, inputs: inputs.Entries, goHeaders: goHeaders}, false)
+	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, inputs: inputs.Entries,
+		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, goHeaders: goHeaders}, false)
 }
 
 // HoldForReplacement retains the current package facts and input witness for a
@@ -216,11 +222,12 @@ func (e *Engine) Update(ctx context.Context, checkout string, generation uint64,
 // requests that still name it. The optional inspector runs before validation;
 // its lookup and result must remain private until both proofs succeed. The
 // callback must complete its lookups before returning.
-func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, inputs watch.Snapshot, observed ExternalObservation, inspect func(context.Context, SnapshotLookup), validate func(context.Context) error) (Publication, error) {
+func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, previous, inputs watch.Snapshot, observed ExternalObservation, inspect func(context.Context, SnapshotLookup), validate func(context.Context) error) (Publication, error) {
 	if inputs.Entries == nil || validate == nil {
 		return Publication{}, errors.New("replacement requires checkout validation")
 	}
 	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries,
+		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, previous: previous,
 		observed: observed, validate: validate, inspect: inspect}, true)
 }
 
@@ -316,15 +323,16 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
 	builder.external = discovery.inputs.Entries
-	built, err := e.build(ctx, discovery.order, handoffs, &builder)
+	built, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && !p.inputAliases)
 	if err != nil {
 		return Publication{}, err
 	}
 	if base == nil && e.reuse {
 		base = built
 	}
-	next := &snapshot{packageSnapshot{base: base, delta: deltaFrom(base, built)}, p.Checkout, p.Root, p.Tags,
-		generation, discovery.external, discovery.graph, discovery.workspace, p.goHeaders}
+	next := &snapshot{packageSnapshot: packageSnapshot{base: base, delta: deltaFrom(base, built)}, checkout: p.Checkout,
+		root: p.Root, tags: p.Tags, number: generation, external: discovery.external, graph: discovery.graph,
+		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision}
 	if p.inspect != nil {
 		p.inspect(ctx, next.lookup)
 	}
@@ -358,7 +366,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	return Publication{Checkout: p.Checkout, Generation: e.number, Tags: slices.Clone(p.Tags), Work: stats}, nil
 }
 
-func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder) (packageSet, error) {
+func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder, goHeaders bool) (packageSet, error) {
 	if err := builder.verifyDeclaration(filepath.Join(builder.root, "go.mod"), false); err != nil {
 		return nil, err
 	}
@@ -366,7 +374,8 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		return nil, err
 	}
 	stats := builder.stats
-	batch := packageBatch{token.NewFileSet(), make(map[string]*types.Package), make(map[string]*artifact), stats, e.layout}
+	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact),
+		stats: stats, layout: e.layout, goHeaders: goHeaders}
 	keys := make(map[string]string, len(order))
 	set := make(packageSet, len(order))
 	for _, input := range order {
@@ -428,6 +437,7 @@ func (e *Engine) addMetrics(stats Work) {
 	e.builds++
 	e.totals.MetadataJobs += stats.MetadataJobs
 	e.totals.MetadataMatches += stats.MetadataMatches
+	e.totals.MetadataReuses += stats.MetadataReuses
 	e.totals.ExternalReuses += stats.ExternalReuses
 	e.totals.LogicalBytesRead += stats.LogicalBytesRead
 	e.totals.ObservedKeyBytes += stats.ObservedKeyBytes
@@ -667,6 +677,8 @@ type Ownership struct {
 	BusySlots            int   `json:"busySlots"`
 	MetadataJobs         int   `json:"metadataJobs"`
 	MetadataMatches      int   `json:"metadataMatches"`
+	MetadataReuses       int   `json:"metadataReuses"`
+	RetainedGraphBytes   int   `json:"retainedGraphBytes"`
 	ArtifactHits         int   `json:"artifactHits"`
 	TypeChecks           int   `json:"typeChecks"`
 	ExternalBytes        int64 `json:"externalBytes"`
@@ -680,16 +692,21 @@ func (e *Engine) Ownership() Ownership {
 	defer e.mu.RUnlock()
 	status := Ownership{Checkouts: len(e.checkouts), ArtifactEntries: len(e.artifacts),
 		Handoffs: len(e.handoffs), BusySlots: len(e.buildSlot), MetadataJobs: e.totals.MetadataJobs,
-		MetadataMatches: e.totals.MetadataMatches, ArtifactHits: e.totals.Hits, TypeChecks: e.totals.TypeChecks,
+		MetadataMatches: e.totals.MetadataMatches, MetadataReuses: e.totals.MetadataReuses,
+		ArtifactHits: e.totals.Hits, TypeChecks: e.totals.TypeChecks,
 		ExternalReuses: e.totals.ExternalReuses,
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
 	for _, live := range e.checkouts {
 		status.Snapshots += len(live.versions)
 		for _, snap := range live.versions {
+			status.RetainedGraphBytes += cap(snap.metadata)
 			if snap.external != nil {
 				status.ExternalGoCandidates += len(snap.external.options.GoCandidates)
 			}
 		}
+	}
+	for snap := range e.handoffs {
+		status.RetainedGraphBytes += cap(snap.metadata)
 	}
 	return status
 }
@@ -729,7 +746,7 @@ func (e *Engine) Stats() any {
 		for _, generation := range checkout.versions {
 			generations++
 			deltas += int64(len(generation.delta))
-			checkoutMetadata += int(unsafe.Sizeof(*generation)) + 2*mapBytes + len(generation.checkout) + len(generation.root)
+			checkoutMetadata += int(unsafe.Sizeof(*generation)) + 2*mapBytes + len(generation.checkout) + len(generation.root) + cap(generation.metadata)
 			for _, tag := range generation.tags {
 				checkoutMetadata += int(unsafe.Sizeof(tag)) + len(tag)
 			}

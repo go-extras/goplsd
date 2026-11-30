@@ -2,6 +2,7 @@ package watch
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"go/ast"
 	"go/parser"
 	goscan "go/scanner"
@@ -11,6 +12,24 @@ import (
 )
 
 const goHeaderProbeSize = 4096
+
+// GoHeader identifies the loader-visible prefix of a regular Go source file.
+// A zero value means that the file requires ordinary metadata discovery.
+type GoHeader struct {
+	Bytes  int
+	Digest [sha256.Size]byte
+}
+
+// ProveGoHeader returns a bounded proof of the package clause, build
+// constraints, imports, and the first declaration token. Files whose loader
+// behavior can depend on later bytes do not produce a proof.
+func ProveGoHeader(data []byte) GoHeader {
+	length := goHeaderLength(data[:min(len(data), goHeaderProbeSize)])
+	if length == 0 {
+		return GoHeader{}
+	}
+	return GoHeader{Bytes: length, Digest: sha256.Sum256(data[:length])}
+}
 
 type goHeaderPlan struct {
 	full   map[string]bool

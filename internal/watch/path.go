@@ -69,6 +69,7 @@ func (s *scanner) walkResolved(parent *os.Root, name, logical, physical string, 
 	if location.missing {
 		return nil
 	}
+	s.result.HasAliases = s.result.HasAliases || resolver.links != links
 	return s.walkPath(location.parent, location.name, logical, location.physical, ancestors, forced, resolver.links, false, false)
 }
 

@@ -201,6 +201,7 @@ type Snapshot struct {
 	Bytes       int64
 	HashedBytes int64
 	Roots       map[string]RootIdentity
+	HasAliases  bool
 }
 
 // RootIdentity is an in-memory observation used by proposal validation. It is

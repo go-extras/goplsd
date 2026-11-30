@@ -125,14 +125,14 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
 	}
 	replaceSameStat("tag.go", strings.Replace(ignored, "freebsd", "linux  ", 1))
 	checkCurrent(false)
-	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
+	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, watch.Snapshot{}, inputs, ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
 	if err != nil || pub.Work.MetadataJobs != 2 || pub.Work.TypeChecks != 2 {
 		t.Fatalf("activated source must be loaded and analyzed: work=%+v error=%v", pub.Work, err)
 	}
 	checkCurrent(true)
 	replaceSameStat("dep_test.go", strings.Replace(test, "package dep", "package bad", 1)+"// Smaller body.\n}\n")
 	checkCurrent(false)
-	if _, err := engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() }); err == nil {
+	if _, err := engine.Reconcile(ctx, pub.Checkout, pub.Generation, watch.Snapshot{}, inputs, ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() }); err == nil {
 		t.Fatal("malformed test package was accepted")
 	}
 }
@@ -205,7 +205,7 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) 
 	}
 	update := func(base Publication, wantJobs, wantMatches int) Publication {
 		t.Helper()
-		next, err := engine.Reconcile(ctx, base.Checkout, base.Generation, observe(), ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
+		next, err := engine.Reconcile(ctx, base.Checkout, base.Generation, watch.Snapshot{}, observe(), ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
 		if err != nil || next.Work.MetadataJobs != wantJobs || next.Work.MetadataMatches != wantMatches {
 			t.Fatalf("reconcile got work %+v and error %v", next.Work, err)
 		}
@@ -284,18 +284,18 @@ func TestReconcileReusesOnlyMatchingObservedExternalInputs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, err = engine.Reconcile(ctx, published.Checkout, published.Generation, edited, priorExternal, func(context.Context, SnapshotLookup) {
+	_, err = engine.Reconcile(ctx, published.Checkout, published.Generation, watch.Snapshot{}, edited, priorExternal, func(context.Context, SnapshotLookup) {
 		replaceDependency(strings.Replace(dependency, "return 1", "return 2", 1))
 	}, validate)
 	if !errors.Is(err, ErrInputsChanged) || engine.Ownership().ExternalReuses != 0 {
 		t.Fatalf("changed dependency passed final verification: %v", err)
 	}
 	replaceDependency(dependency)
-	updated, err := engine.Reconcile(ctx, published.Checkout, published.Generation, edited, observe(published), nil, validate)
+	updated, err := engine.Reconcile(ctx, published.Checkout, published.Generation, watch.Snapshot{}, edited, observe(published), nil, validate)
 	if err != nil || updated.Work.ExternalReuses != 1 || updated.Work.MetadataJobs != 1 {
 		t.Fatalf("matching external inputs: work=%+v error=%v", updated.Work, err)
 	}
-	unchanged, err := engine.Reconcile(ctx, updated.Checkout, updated.Generation, edited, priorExternal, nil, validate)
+	unchanged, err := engine.Reconcile(ctx, updated.Checkout, updated.Generation, watch.Snapshot{}, edited, priorExternal, nil, validate)
 	if err != nil || unchanged.Work.ExternalReuses != 0 {
 		t.Fatalf("a predecessor's observation carried over: work=%+v error=%v", unchanged.Work, err)
 	}
@@ -303,7 +303,7 @@ func TestReconcileReusesOnlyMatchingObservedExternalInputs(t *testing.T) {
 	observed := observe(unchanged)
 	writeDeclarationFixture(t, root, "added.go", "package app\nconst Added = 1\n")
 	edited = checkoutInputs()
-	changedGraph, err := engine.Reconcile(ctx, unchanged.Checkout, unchanged.Generation, edited, observed, nil, validate)
+	changedGraph, err := engine.Reconcile(ctx, unchanged.Checkout, unchanged.Generation, watch.Snapshot{}, edited, observed, nil, validate)
 	if err != nil || changedGraph.Work.ExternalReuses != 0 || changedGraph.Work.MetadataJobs != 2 {
 		t.Fatalf("changed graph retained observation: work=%+v error=%v", changedGraph.Work, err)
 	}

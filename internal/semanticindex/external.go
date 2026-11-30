@@ -20,10 +20,15 @@ type discoveredInputs struct {
 	external  *externalWitness
 	graph     [sha256.Size]byte
 	workspace [sha256.Size]byte
+	metadata  []byte
 }
 
 func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, error) {
 	stats := builder.stats
+	if retained, ok := reuseMetadata(ctx, p, prior, builder); ok {
+		stats.MetadataReuses++
+		return retained, nil
+	}
 	environment := e.environment
 	if p.inputs != nil {
 		environment = freshMetadataEnvironment(environment)
@@ -66,6 +71,18 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		stats.elapsed("metadata-fingerprint", start)
 		if err != nil {
 			return discoveredInputs{}, err
+		}
+		if p.goHeaders && !p.inputAliases {
+			if prior != nil && discovery.graph == prior.graph && len(prior.metadata) != 0 {
+				discovery.metadata = prior.metadata
+			} else {
+				start := time.Now()
+				discovery.metadata, err = retainMetadata(order)
+				stats.elapsed("retain-metadata", start)
+				if err != nil {
+					discovery.metadata = nil
+				}
+			}
 		}
 	}
 	modules, err := externalModuleScope(builder, order, environment, e.maxFiles)

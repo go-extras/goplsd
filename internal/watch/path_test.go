@@ -43,10 +43,12 @@ func TestSymlinkDotDotMatchesNativeTargetAndFreshness(t *testing.T) {
 	options.Files = []string{selected}
 	before, err := Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
+	c.Check(before.HasAliases, qt.IsTrue)
 	c.Check(before.Entries[selected].Digest, qt.Equals, sha256.Sum256(actual))
 	write(t, decoy, "module example/decoy-updated\n")
 	decoyChanged, err := Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
+	c.Check(decoyChanged.HasAliases, qt.IsTrue)
 	c.Check(decoyChanged.Revision, qt.Equals, before.Revision)
 	write(t, actualTarget, "module example/actual-updated\n")
 	// #nosec G304 -- Reads only the owned fixture through its test-created link to verify native path semantics.
