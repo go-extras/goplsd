@@ -31,6 +31,9 @@ class ScaleTests(unittest.TestCase):
             self.assertIn("Candidate · mixed-editor/1w", rendered)
             self.assertIn(">0.000</text>", rendered)
             self.assertIn("No complete trial", rendered)
+            labels = [node for node in root if node.attrib.get("class") == "label"]
+            self.assertTrue(labels)
+            self.assertEqual(labels[0].attrib["x"], "177")
 
     def test_indexed_comparison_identifies_the_executed_binary(self):
         data = {

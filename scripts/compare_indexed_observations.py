@@ -73,6 +73,7 @@ def compare(variants):
 def plot_svg_bars(rows, output, styles, metrics, title):
     """Render the comparison without an optional plotting dependency."""
     width, top, row_height, panel_width = 1200, 84, 47, 390
+    label_width, bar_width = 175, 175
     height = top + len(rows) * row_height + 58
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
@@ -84,7 +85,7 @@ def plot_svg_bars(rows, output, styles, metrics, title):
     ]
     for panel, (metric, label, divisor) in enumerate(metrics):
         x = panel * panel_width + 10
-        bar_x, bar_width = x + 137, 225
+        bar_x = x + label_width
         values = [None if row[metric]["median"] is None else row[metric]["median"] / divisor for row in rows]
         maximum = max((value for value in values if value is not None), default=0) or 1
         parts.extend((
