@@ -1,0 +1,93 @@
+{
+  "revision": "a9c74b42152ffac366dff857d3ebe1c36e267d47",
+  "go": "go1.27.4",
+  "platform": "darwin/arm64",
+  "source": "BenchmarkRevalidateIndexedResolution",
+  "benchtime": "8x",
+  "samples": [
+    {
+      "block": 1,
+      "variant": "full-resolution",
+      "operations": 8,
+      "nsPerOp": 79131104.0,
+      "goCommandsPerOp": 3.0
+    },
+    {
+      "block": 1,
+      "variant": "retained-evidence",
+      "operations": 8,
+      "nsPerOp": 50381146.0,
+      "goCommandsPerOp": 0.0
+    },
+    {
+      "block": 2,
+      "variant": "retained-evidence",
+      "operations": 8,
+      "nsPerOp": 49637885.0,
+      "goCommandsPerOp": 0.0
+    },
+    {
+      "block": 2,
+      "variant": "full-resolution",
+      "operations": 8,
+      "nsPerOp": 74677833.0,
+      "goCommandsPerOp": 3.0
+    },
+    {
+      "block": 3,
+      "variant": "full-resolution",
+      "operations": 8,
+      "nsPerOp": 70506625.0,
+      "goCommandsPerOp": 3.0
+    },
+    {
+      "block": 3,
+      "variant": "retained-evidence",
+      "operations": 8,
+      "nsPerOp": 56668724.0,
+      "goCommandsPerOp": 0.0
+    },
+    {
+      "block": 4,
+      "variant": "retained-evidence",
+      "operations": 8,
+      "nsPerOp": 49717104.0,
+      "goCommandsPerOp": 0.0
+    },
+    {
+      "block": 4,
+      "variant": "full-resolution",
+      "operations": 8,
+      "nsPerOp": 71856536.0,
+      "goCommandsPerOp": 3.0
+    },
+    {
+      "block": 5,
+      "variant": "full-resolution",
+      "operations": 8,
+      "nsPerOp": 74112604.0,
+      "goCommandsPerOp": 3.0
+    },
+    {
+      "block": 5,
+      "variant": "retained-evidence",
+      "operations": 8,
+      "nsPerOp": 49490042.0,
+      "goCommandsPerOp": 0.0
+    },
+    {
+      "block": 6,
+      "variant": "retained-evidence",
+      "operations": 8,
+      "nsPerOp": 49148229.0,
+      "goCommandsPerOp": 0.0
+    },
+    {
+      "block": 6,
+      "variant": "full-resolution",
+      "operations": 8,
+      "nsPerOp": 70103891.0,
+      "goCommandsPerOp": 3.0
+    }
+  ]
+}

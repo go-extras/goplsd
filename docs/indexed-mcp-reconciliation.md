@@ -251,3 +251,18 @@ and automatic vendor selection before reusing the bound build facts. Cases
 outside that scope use complete Go resolution. The tests exercise changing
 bytes without changing size or mtime, a removed SDK tool directory, changes
 to vendor selection, and a newly nested registered checkout.
+
+Six alternating blocks on macOS arm64 with Go 1.27.4 measured eight
+revalidations per sample. Both paths verified worktree membership and checked
+the Go executable digest. The experiment used a single-module Git fixture and
+measured the binding check independently of a semantic query.
+
+| Binding check | Median and observed range | Go subprocesses per check |
+| --- | ---: | ---: |
+| Full resolution | 73.0 ms (70.1–79.1) | 3 |
+| Retained evidence | 49.7 ms (49.1–56.7) | 0 |
+
+The [raw samples](../research/performance-evidence/indexed-mcp-bound-resolution.json)
+include the measured source revision. Run `go test ./internal/workspace
+-run '^$' -bench '^BenchmarkRevalidateIndexedResolution$' -benchtime=8x`
+with a qualifying SDK. The corresponding process-tree A/B is running.
