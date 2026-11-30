@@ -14,6 +14,8 @@ const (
 	CodeInvalidConfiguration Code = "invalid_configuration"
 	CodeConflict             Code = "conflict"
 	CodeUnsupportedBackend   Code = "unsupported_backend"
+	CodeIndexProfile         Code = "unsupported_index_profile"
+	CodeIndexQuery           Code = "unsupported_index_query"
 	CodeUnavailableRoot      Code = "unavailable_root"
 	CodeUnknownContext       Code = "unknown_context"
 	CodeAmbiguousContext     Code = "ambiguous_context"
@@ -93,6 +95,10 @@ func description(code Code) (string, bool) {
 		return "registration or configuration revision conflicts with current state", false
 	case CodeUnsupportedBackend:
 		return "backend version or capability is unsupported", false
+	case CodeIndexProfile:
+		return "the selected build profile is outside the saved-file index scope; select native MCP", false
+	case CodeIndexQuery:
+		return "the selected operation or source position is outside the saved-file index scope; select native MCP", false
 	case CodeUnavailableRoot:
 		return "selected root is unavailable or is not a Go workspace", false
 	case CodeUnknownContext:

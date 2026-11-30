@@ -1,0 +1,516 @@
+{
+  "allocs.pb.gz": {
+    "sampledTotal": 42397644252,
+    "topCumulative": [
+      {
+        "function": "github.com/go-extras/goplsd/internal/watch.Scan",
+        "value": 36687404312
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/watch.readDirectory",
+        "value": 35950496753
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/watch.(*scanner).walkPath",
+        "value": 35855891930
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/watch.(*scanner).walk",
+        "value": 35614348331
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/safefs.copyFile",
+        "value": 34448984672
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/safefs.HashFile",
+        "value": 34246846294
+      },
+      {
+        "function": "io.Copy",
+        "value": 33465599842
+      },
+      {
+        "function": "io.copyBuffer",
+        "value": 33465599842
+      },
+      {
+        "function": "github.com/modelcontextprotocol/go-sdk/internal/jsonrpc2.(*Connection).handleAsync.func2",
+        "value": 26687135717
+      },
+      {
+        "function": "github.com/modelcontextprotocol/go-sdk/internal/jsonrpc2.HandlerFunc.Handle",
+        "value": 26686611109
+      },
+      {
+        "function": "github.com/modelcontextprotocol/go-sdk/mcp.(*ServerSession).handle",
+        "value": 26686611109
+      },
+      {
+        "function": "github.com/modelcontextprotocol/go-sdk/mcp.handleReceive[go.shape.*uint8]",
+        "value": 26686070267
+      }
+    ],
+    "topFlat": [
+      {
+        "function": "io.copyBuffer",
+        "value": 32923255761
+      },
+      {
+        "function": "os.lstatatWithName",
+        "value": 910868904
+      },
+      {
+        "function": "bytes.growSlice",
+        "value": 668965899
+      },
+      {
+        "function": "go/types.(*Scope).Names",
+        "value": 525321557
+      },
+      {
+        "function": "os.(*File).Stat",
+        "value": 436294144
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/watch.(*scanner).add",
+        "value": 431361977
+      },
+      {
+        "function": "path/filepath.Rel",
+        "value": 347629192
+      },
+      {
+        "function": "go/types.(*Checker).updateExprType",
+        "value": 241711520
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/semanticindex.(*plainFacts).index",
+        "value": 234354606
+      },
+      {
+        "function": "os.(*File).lstatatNolog",
+        "value": 219720248
+      },
+      {
+        "function": "os.lstatNolog",
+        "value": 196122608
+      },
+      {
+        "function": "go/parser.(*parser).parseOperand",
+        "value": 181411880
+      }
+    ],
+    "type": "alloc_space",
+    "unit": "bytes"
+  },
+  "block.pb.gz": {
+    "sampledTotal": 220589093767,
+    "topCumulative": [
+      {
+        "function": "runtime.selectgo",
+        "value": 138275428984
+      },
+      {
+        "function": "sync.(*WaitGroup).Go.func1",
+        "value": 113656665328
+      },
+      {
+        "function": "runtime.chanrecv1",
+        "value": 82313633495
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/supervisor.(*Pool).maintainSessions",
+        "value": 61920972266
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/supervisor.New.gowrap1",
+        "value": 61920972266
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/service.(*Service).handle",
+        "value": 61869525874
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/service.(*Service).serveConnections.func4",
+        "value": 61869525874
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/bridge.RunWithLimits",
+        "value": 61869521486
+      },
+      {
+        "function": "github.com/modelcontextprotocol/go-sdk/internal/jsonrpc2.(*Connection).Wait",
+        "value": 61869521486
+      },
+      {
+        "function": "github.com/modelcontextprotocol/go-sdk/internal/jsonrpc2.(*Connection).wait",
+        "value": 61869521486
+      },
+      {
+        "function": "github.com/modelcontextprotocol/go-sdk/mcp.(*ServerSession).Wait",
+        "value": 61869521486
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/manager.(*Manager).maintain",
+        "value": 51783740267
+      }
+    ],
+    "topFlat": [
+      {
+        "function": "runtime.selectgo",
+        "value": 138275428984
+      },
+      {
+        "function": "runtime.chanrecv1",
+        "value": 82313633495
+      },
+      {
+        "function": "internal/poll.(*FD).Close",
+        "value": 29415
+      },
+      {
+        "function": "sync.(*WaitGroup).Wait",
+        "value": 1873
+      }
+    ],
+    "type": "delay",
+    "unit": "nanoseconds"
+  },
+  "cpu.pb.gz": {
+    "sampledTotal": 70120000000,
+    "topCumulative": [
+      {
+        "function": "github.com/go-extras/goplsd/internal/watch.Scan",
+        "value": 44550000000
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/watch.readDirectory",
+        "value": 39960000000
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/watch.(*scanner).walkPath",
+        "value": 37240000000
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/watch.(*scanner).walk",
+        "value": 36980000000
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/bridge.RunWithLimits.func2.1",
+        "value": 32620000000
+      },
+      {
+        "function": "github.com/modelcontextprotocol/go-sdk/internal/jsonrpc2.(*Connection).handleAsync.func2",
+        "value": 32620000000
+      },
+      {
+        "function": "github.com/modelcontextprotocol/go-sdk/internal/jsonrpc2.HandlerFunc.Handle",
+        "value": 32620000000
+      },
+      {
+        "function": "github.com/modelcontextprotocol/go-sdk/mcp.(*ServerSession).handle",
+        "value": 32620000000
+      },
+      {
+        "function": "github.com/modelcontextprotocol/go-sdk/mcp.handleReceive[go.shape.*uint8]",
+        "value": 32620000000
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/bridge.(*connection).tools",
+        "value": 30430000000
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/service.(*checkedBinding).CallTool",
+        "value": 30430000000
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/manager.(*Lease).CallTool",
+        "value": 30130000000
+      }
+    ],
+    "topFlat": [
+      {
+        "function": "internal/runtime/syscall/linux.Syscall6",
+        "value": 28810000000
+      },
+      {
+        "function": "crypto/internal/fips140/sha256.blockSHANI",
+        "value": 6020000000
+      },
+      {
+        "function": "runtime.tryDeferToSpanScan",
+        "value": 2470000000
+      },
+      {
+        "function": "runtime.memclrNoHeapPointers",
+        "value": 2460000000
+      },
+      {
+        "function": "runtime.spanClass.sizeclass",
+        "value": 2080000000
+      },
+      {
+        "function": "cmpbody",
+        "value": 1080000000
+      },
+      {
+        "function": "internal/runtime/gc/scan.scanSpanPackedAVX512",
+        "value": 830000000
+      },
+      {
+        "function": "runtime.scanObject",
+        "value": 780000000
+      },
+      {
+        "function": "internal/runtime/maps.ctrlGroup.matchH2",
+        "value": 710000000
+      },
+      {
+        "function": "runtime.sweepone",
+        "value": 670000000
+      },
+      {
+        "function": "internal/filepathlite.(*lazybuf).append",
+        "value": 600000000
+      },
+      {
+        "function": "runtime.scanObjectsSmall",
+        "value": 580000000
+      }
+    ],
+    "type": "cpu",
+    "unit": "nanoseconds"
+  },
+  "goroutine.pb.gz": {
+    "sampledTotal": 2,
+    "topCumulative": [
+      {
+        "function": "github.com/go-extras/goplsd/internal/perftrace.Profiles.func2",
+        "value": 1
+      },
+      {
+        "function": "main.main",
+        "value": 1
+      },
+      {
+        "function": "os/signal.loop",
+        "value": 1
+      },
+      {
+        "function": "os/signal.signal_recv",
+        "value": 1
+      },
+      {
+        "function": "runtime.goroutineProfileWithLabels",
+        "value": 1
+      },
+      {
+        "function": "runtime.main",
+        "value": 1
+      },
+      {
+        "function": "runtime.notetsleepg",
+        "value": 1
+      },
+      {
+        "function": "runtime.pprof_goroutineProfileWithLabels",
+        "value": 1
+      },
+      {
+        "function": "runtime/pprof.(*Profile).WriteTo",
+        "value": 1
+      },
+      {
+        "function": "runtime/pprof.writeGoroutine",
+        "value": 1
+      },
+      {
+        "function": "runtime/pprof.writeRuntimeProfile",
+        "value": 1
+      }
+    ],
+    "topFlat": [
+      {
+        "function": "runtime.goroutineProfileWithLabels",
+        "value": 1
+      },
+      {
+        "function": "runtime.notetsleepg",
+        "value": 1
+      }
+    ],
+    "type": "goroutine",
+    "unit": "count"
+  },
+  "heap.pb.gz": {
+    "sampledTotal": 132707950,
+    "topCumulative": [
+      {
+        "function": "sync.(*WaitGroup).Go.func1",
+        "value": 127812865
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/manager.(*Manager).Acquire.func1",
+        "value": 120420152
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/manager.(*Manager).build",
+        "value": 120420152
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/manager.(*Manager).initialize",
+        "value": 120420152
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/semanticindex.(*Engine).Attach",
+        "value": 118144653
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/semanticindex.(*Engine).publish",
+        "value": 118144653
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/service.(*indexPool).open",
+        "value": 118144653
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/service.(*observedFactory).Open",
+        "value": 118144653
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/semanticindex.(*Engine).build",
+        "value": 117606615
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/semanticindex.(*packageBatch).check",
+        "value": 116557871
+      },
+      {
+        "function": "io.Copy",
+        "value": 67250914
+      },
+      {
+        "function": "io.copyBuffer",
+        "value": 67250914
+      }
+    ],
+    "topFlat": [
+      {
+        "function": "bytes.growSlice",
+        "value": 65628387
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/semanticindex.pack",
+        "value": 24848184
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/semanticindex.(*layoutPacker).intern",
+        "value": 12840508
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/semanticindex.symbol",
+        "value": 9437928
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/watch.(*scanner).add",
+        "value": 5253489
+      },
+      {
+        "function": "encoding/binary.AppendUvarint",
+        "value": 3802864
+      },
+      {
+        "function": "io.copyBuffer",
+        "value": 1622527
+      },
+      {
+        "function": "runtime.mallocgc",
+        "value": 1575152
+      },
+      {
+        "function": "internal/bytealg.MakeNoZero",
+        "value": 1572984
+      },
+      {
+        "function": "bufio.NewReaderSize",
+        "value": 1219212
+      },
+      {
+        "function": "runtime/pprof.StartCPUProfile",
+        "value": 1212696
+      },
+      {
+        "function": "github.com/go-extras/goplsd/internal/semanticindex.(*Engine).publish",
+        "value": 538038
+      }
+    ],
+    "type": "inuse_space",
+    "unit": "bytes"
+  },
+  "mutex.pb.gz": {
+    "sampledTotal": 19915481,
+    "topCumulative": [
+      {
+        "function": "runtime.unlock",
+        "value": 19217170
+      },
+      {
+        "function": "runtime.systemstack",
+        "value": 15832604
+      },
+      {
+        "function": "runtime.gcBgMarkWorker",
+        "value": 14890717
+      },
+      {
+        "function": "runtime.gcMarkDone",
+        "value": 9299636
+      },
+      {
+        "function": "runtime.forEachP",
+        "value": 9064635
+      },
+      {
+        "function": "runtime.forEachP.func1",
+        "value": 9064635
+      },
+      {
+        "function": "runtime.forEachPInternal",
+        "value": 9064635
+      },
+      {
+        "function": "runtime.gcMarkTermination",
+        "value": 8305909
+      },
+      {
+        "function": "runtime.(*mheap).allocSpan",
+        "value": 5842307
+      },
+      {
+        "function": "runtime.gcBgMarkWorker.func2",
+        "value": 5591081
+      },
+      {
+        "function": "runtime.gcDrain",
+        "value": 5591081
+      },
+      {
+        "function": "runtime.(*mheap).allocManual",
+        "value": 5564312
+      }
+    ],
+    "topFlat": [
+      {
+        "function": "runtime.unlock",
+        "value": 19217170
+      },
+      {
+        "function": "runtime._LostContendedRuntimeLock",
+        "value": 698311
+      }
+    ],
+    "type": "delay",
+    "unit": "nanoseconds"
+  }
+}

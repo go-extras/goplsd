@@ -51,7 +51,7 @@ Commands:
   version     Show application and build identity
 
 Common flags: --runtime-dir PATH --json
-MCP flags: --root PATH | --context ID | --editor-session HANDLE; --profile NAME; --multi
+MCP flags: --root PATH | --context ID | --editor-session HANDLE; --profile NAME; --multi; --indexed
 LSP flags: --root PATH | --context ID; --profile NAME; --client-name NAME
 serve requires --backend PATH --backend-manifest PATH; accepts --go PATH
 and --config-dir PATH. daemon --help describes optional login services.
@@ -66,7 +66,7 @@ func Run(args []string, stdout, stderr io.Writer, build version.Info) int {
 type options struct {
 	editorSession, clientName                                                                                   string
 	runtimeDir, configDir, goPath, backend, manifest, root, contextID, profile, configFile, name, discovery, id string
-	json, multi, includePaths                                                                                   bool
+	json, multi, indexed, includePaths                                                                          bool
 	revision                                                                                                    uint64
 	offset, limit, maxBackends, maxContexts, maxInitializing, maxPending, maxConcurrent, maxFiles               int
 	idleTTL, requestTimeout, pollInterval                                                                       time.Duration
@@ -109,7 +109,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	if err != nil {
 		return fail(stderr, err, exitFailure)
 	}
-	selection := bridge.Selection{ContextID: opt.contextID, Root: opt.root, Profile: opt.profile, CWD: cwd, Multi: opt.multi, EditorSession: opt.editorSession}
+	selection := bridge.Selection{ContextID: opt.contextID, Root: opt.root, Profile: opt.profile, CWD: cwd, Multi: opt.multi, Indexed: opt.indexed, EditorSession: opt.editorSession}
 	if opt.root != "" {
 		selection.Root, err = filepath.Abs(opt.root)
 		if err != nil {
@@ -225,6 +225,7 @@ func parse(operation string, args []string) (options, error) {
 	fs.Uint64Var(&opt.revision, "revision", 0, "expected registration revision")
 	fs.BoolVar(&opt.json, "json", false, "versioned JSON output")
 	fs.BoolVar(&opt.multi, "multi", false, "enable explicit multi-context broker tools")
+	fs.BoolVar(&opt.indexed, "indexed", false, "select saved-file semantic index tools")
 	fs.BoolVar(&opt.includePaths, "include-paths", false, "include project names and paths in support export")
 	fs.IntVar(&opt.offset, "offset", 0, "registry page offset")
 	fs.IntVar(&opt.limit, "limit", 100, "registry page size")
@@ -246,8 +247,11 @@ func parse(operation string, args []string) (options, error) {
 	if opt.contextID != "" && (opt.root != "" || opt.profile != "") {
 		return opt, errors.New("--context cannot be combined with --root or --profile")
 	}
-	if opt.editorSession != "" && (operation != "mcp" || opt.contextID != "" || opt.root != "" || opt.profile != "" || opt.multi) {
-		return opt, errors.New("--editor-session is exclusive to single-session MCP and cannot be combined with --root, --context, --profile or --multi")
+	if opt.editorSession != "" && (operation != "mcp" || opt.contextID != "" || opt.root != "" || opt.profile != "" || opt.multi || opt.indexed) {
+		return opt, errors.New("--editor-session is exclusive to single-session MCP and cannot be combined with --root, --context, --profile, --multi or --indexed")
+	}
+	if opt.indexed && (operation != "mcp" || opt.multi) {
+		return opt, errors.New("--indexed requires single-context MCP")
 	}
 	if operation == "lsp" && (opt.multi || (opt.root == "" && opt.contextID == "")) {
 		return opt, errors.New("lsp requires one explicit --root or --context")

@@ -77,7 +77,7 @@ func Run(ctx context.Context, config Config, options supervisor.Options) (err er
 		}
 		var result error
 		for _, status := range s.manager.Status().Contexts {
-			result = errors.Join(result, s.manager.Remove(ctx, status.ContextID))
+			result = errors.Join(result, s.manager.Remove(ctx, status.ContextID), s.manager.Remove(ctx, indexedKey(status.ContextID)))
 		}
 		return result
 	}

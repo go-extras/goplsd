@@ -1,5 +1,4 @@
-// This source is part of the shared-index research executable.
-package main
+package semanticindex
 
 import (
 	"bytes"
@@ -16,6 +15,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/go-extras/goplsd/internal/safefs"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 type module struct {
@@ -29,6 +31,7 @@ type packageInput struct {
 	DepOnly, Incomplete   bool
 	GoFiles, CgoFiles     []string
 	EmbedFiles, SFiles    []string
+	EmbedPatterns         []string
 	SysoFiles, Imports    []string
 	ImportMap             map[string]string
 	Module                *module
@@ -48,7 +51,8 @@ type packageVersion struct {
 	sources []source
 }
 
-type metrics struct {
+// Work records the verified inputs and analysis performed for one publication.
+type Work struct {
 	MetadataJobs     int              `json:"metadataJobs"`
 	LogicalBytesRead int64            `json:"logicalBytesRead"`
 	BytesHashed      int64            `json:"bytesHashed"`
@@ -62,11 +66,11 @@ type metrics struct {
 	MissReasons      map[string]int   `json:"missReasons"`
 }
 
-func (m *metrics) elapsed(stage string, start time.Time) {
+func (m *Work) elapsed(stage string, start time.Time) {
 	m.StageNanos[stage] += time.Since(start).Nanoseconds()
 }
 
-func (m *metrics) digest(data []byte) string {
+func (m *Work) digest(data []byte) string {
 	start := time.Now()
 	m.BytesHashed += int64(len(data))
 	sum := sha256.Sum256(data)
@@ -83,24 +87,50 @@ func logical(root, path string) string {
 	return "external:" + filepath.ToSlash(path)
 }
 
-func packageOrder(ctx context.Context, goPath, root string, tags []string, stats *metrics) ([]packageInput, error) {
+type limitedOutput struct {
+	buffer   bytes.Buffer
+	max      int64
+	exceeded bool
+}
+
+func (w *limitedOutput) Write(data []byte) (int, error) {
+	if w.max > 0 && int64(len(data)) > w.max-int64(w.buffer.Len()) {
+		w.exceeded = true
+		return 0, ErrInputBudget
+	}
+	return w.buffer.Write(data)
+}
+
+func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, maxBytes int64, stats *Work) ([]packageInput, error) {
 	start := time.Now()
 	defer stats.elapsed("metadata-load", start)
 	stats.MetadataJobs++
-	command := exec.CommandContext(ctx, goPath, "list", "-deps", "-json=Name,ImportPath,Dir,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors", "-tags="+strings.Join(tags, ","), "./...")
+	// #nosec G204 -- Callers verify the Go SDK executable; package metadata is queried with explicit arguments and no shell.
+	command := exec.CommandContext(ctx, goPath, "list", "-deps", "-json=Name,ImportPath,Dir,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors", "-tags="+strings.Join(tags, ","), "./...")
 	command.Dir = root
+	command.Env = environment
 	commandStart := time.Now()
-	output, err := command.Output()
+	var stdout = limitedOutput{max: maxBytes}
+	var stderr = limitedOutput{max: 8192}
+	command.Stdout, command.Stderr = &stdout, &stderr
+	command.WaitDelay = time.Second
+	err := command.Run()
 	stats.elapsed("go-list-command", commandStart)
 	if err != nil {
-		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-			return nil, fmt.Errorf("go list: %w: %s", err, bytes.TrimSpace(exit.Stderr))
+		if cancelled := ctx.Err(); cancelled != nil {
+			return nil, cancelled
+		}
+		if stdout.exceeded {
+			return nil, ErrInputBudget
+		}
+		if _, ok := errors.AsType[*exec.ExitError](err); ok {
+			return nil, fmt.Errorf("go list: %w: %s", err, bytes.TrimSpace(stderr.buffer.Bytes()))
 		}
 		return nil, fmt.Errorf("go list: %w", err)
 	}
 	decodeStart := time.Now()
 	defer stats.elapsed("metadata-decode", decodeStart)
-	decoder := json.NewDecoder(bytes.NewReader(output))
+	decoder := json.NewDecoder(&stdout.buffer)
 	var packages []packageInput
 	for {
 		var pkg packageInput
@@ -124,9 +154,12 @@ type moduleKey struct {
 }
 
 type keyBuilder struct {
+	ctx       context.Context
+	maxBytes  int64
 	root      string
-	stats     *metrics
+	stats     *Work
 	configs   map[string]string
+	external  map[string]watch.Fingerprint
 	toolchain string
 	namespace string
 	tags      []string
@@ -134,9 +167,34 @@ type keyBuilder struct {
 
 func (b *keyBuilder) read(path string) ([]byte, error) {
 	start := time.Now()
-	data, err := os.ReadFile(path)
-	b.stats.elapsed("verified-input-read", start)
+	defer b.stats.elapsed("verified-input-read", start)
+	if err := b.ctx.Err(); err != nil {
+		return nil, err
+	}
+	var data []byte
+	var err error
+	if b.maxBytes <= 0 {
+		// #nosec G304 -- The standalone research driver uses a prepared fixture and the selected Go metadata.
+		data, err = os.ReadFile(path)
+	} else {
+		remaining := b.maxBytes - b.stats.LogicalBytesRead
+		if remaining <= 0 {
+			return nil, ErrInputBudget
+		}
+		root, openErr := safefs.OpenRoot(filepath.Dir(path))
+		if openErr != nil {
+			return nil, openErr
+		}
+		data, _, err = safefs.ReadFile(b.ctx, root, filepath.Base(path), remaining)
+		if errors.Is(err, safefs.ErrTooLarge) {
+			err = ErrInputBudget
+		}
+		err = errors.Join(err, root.Close())
+	}
 	b.stats.LogicalBytesRead += int64(len(data))
+	if err == nil {
+		err = b.verifyExternal(path, data)
+	}
 	return data, err
 }
 

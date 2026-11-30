@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Summarize and plot indexed MCP process-tree measurements."""
+
+import argparse
+from collections import defaultdict
+import json
+import math
+from pathlib import Path
+import statistics
+
+import scale
+import scale_indexed_mcp as benchmark
+from scale_report import save_chart
+
+MIB = 1 << 20
+STYLE = {
+    "independent-gopls": ("Independent gopls", "#526695", "o"),
+    "shared-gopls": ("Shared gopls", "#b65f16", "s"),
+    "indexed-mcp": ("goplsd indexed MCP", "#0b796e", "D"),
+}
+
+
+def distribution(values, *, latency=False):
+    values = sorted(value for value in values if value is not None)
+    if not values:
+        return {"n": 0, "median": None}
+    summary = {"n": len(values), "median": statistics.median(values), "min": values[0], "max": values[-1]}
+    if latency and len(values) >= 20:
+        summary["p95"] = values[math.ceil(.95 * len(values)) - 1]
+    return summary
+
+
+def validated(row, raw):
+    count = row["contexts"]
+    rounds = raw["samples"]["warmRoundsPerContext"]
+    mixed = row["scenario"] == "mixed-editor"
+    if (len(row["initial"]) != count or len(row["warm"]) != count
+            or (mixed and len(row["editor"]["warmOverlayMs"]) != rounds)):
+        raise ValueError("complete observation has an incomplete workload")
+    for initial, warm in zip(row["initial"], row["warm"], strict=True):
+        digests = [item["answerSHA256"] for item in initial["pairs"]]
+        if not digests or [item["answerSHA256"] for item in warm] != [digests[i % len(digests)] for i in range(rounds)]:
+            raise ValueError("warm answer digests differ from verified first answers")
+    memory = [sample["pssBytes"] for sample in row["steady"]]
+    median = statistics.median(memory) if memory and None not in memory else None
+    if median != row["steadyPSSBytes"] or (median is not None and row["peakPSSBytes"] < max(memory)):
+        raise ValueError("recorded memory values disagree with raw PSS samples")
+    roots = {benchmark.INDEXED: 1 + count + int(mixed), benchmark.SHARED: 1,
+             "independent-gopls": count + int(mixed)}[row["arm"]]
+    if any(sample["rootProcessCount"] is not None and sample["rootProcessCount"] != roots for sample in row["steady"]):
+        raise ValueError("steady PSS sampling missed a product root")
+    return row
+
+
+def summarize(raw):
+    groups = defaultdict(list)
+    for row in raw["observations"]:
+        groups[row["scenario"], row["contexts"], row["arm"]].append(row)
+    rows = []
+    for (scenario, count, arm), trials in sorted(groups.items()):
+        passed = [validated(row, raw) for row in trials if row["complete"]]
+        if len({row["repeat"] for row in passed}) != len(passed):
+            raise ValueError("more than one complete observation for a repeat")
+        queries = [query["ms"] for row in passed for client in row["warm"] for query in client]
+        editor = [sample for row in passed for sample in row.get("editor", {}).get("warmOverlayMs", [])]
+        rows.append({"scenario": scenario, "contexts": count, "arm": arm, "completeTrials": len(passed),
+                     "attempts": len(trials), "failures": [row["failure"] for row in trials if "failure" in row],
+                     "oomKills": sum(row.get("oomKills") or 0 for row in trials),
+                     "steadyPSSMiB": distribution(row["steadyPSSBytes"] / MIB for row in passed if row["steadyPSSBytes"] is not None),
+                     "peakPSSMiB": distribution(row["peakPSSBytes"] / MIB for row in passed if row["peakPSSBytes"] is not None),
+                     "warmPairMs": distribution(queries, latency=True),
+                     "editorDefinitionMs": distribution(editor, latency=True),
+                     "attachSeconds": distribution(item["elapsedMs"] / 1000 for row in passed for item in row["initial"]),
+                     "attachCPUSeconds": distribution(row["attachCPUSeconds"] for row in passed),
+                     "warmCPUSeconds": distribution(row["warmCPUSeconds"] for row in passed),
+                     "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])})
+    return rows
+
+
+TRACE_PARTS = {
+    "admission": ("request.admission",),
+    "resolution": ("request.resolve",),
+    "checkoutInventory": ("request.checkout.before", "request.checkout.after"),
+    "externalInventory": ("request.external.before", "request.external.after"),
+    "lookup": ("index.lookup",),
+}
+
+
+def trace_attribution(raw, path):
+    if not raw.get("trace") or len(raw["observations"]) != 1:
+        raise ValueError("trace attribution requires one captured trial")
+    row, = raw["observations"]
+    if not row["complete"] or row["contexts"] != 1 or row["arm"] != benchmark.INDEXED:
+        raise ValueError("trace attribution requires a successful single indexed context")
+    start = row["warmTraceStartUnixNs"]
+    duration = (row["warmTraceEndUnixNs"] - start) / 1e6
+    with path.open(encoding="utf-8") as stream:
+        spans = [span for span in scale.trace_records(stream, start)
+                 if 0 <= span["startMs"] and span["startMs"] + span["ms"] <= duration]
+    calls = [span for span in spans if span["stage"] == "request.total"]
+    if len(calls) != 2 * raw["samples"]["warmRoundsPerContext"]:
+        raise ValueError("trace request spans do not cover all warm operations")
+    durations = defaultdict(list)
+    for call in calls:
+        begin, end = call["startMs"], call["startMs"] + call["ms"]
+        within = [span for span in spans if begin <= span["startMs"] and span["startMs"] + span["ms"] <= end]
+        measured = 0
+        for name, stages in TRACE_PARTS.items():
+            matching = [span for span in within if span["stage"] in stages]
+            if sorted(span["stage"] for span in matching) != sorted(stages):
+                raise ValueError(f"trace lacks one span per stage for {name}")
+            elapsed = sum(span["ms"] for span in matching)
+            durations[name].append(elapsed)
+            measured += elapsed
+        if measured > call["ms"]:
+            raise ValueError("trace stages overlap")
+        durations["other"].append(call["ms"] - measured)
+        durations["request"].append(call["ms"])
+    inventory = {}
+    for stage in ("request.checkout.before", "request.checkout.after", "index.external.inventory", "background.checkout"):
+        matches = [span for span in spans if span["stage"] == stage]
+        inventory[stage] = {"bytes": distribution(span["bytes"] for span in matches),
+                            "entries": distribution(span["entries"] for span in matches)}
+    return {"operations": len(calls), "traceLogSHA256": scale.digest(path),
+            "callStages": {stage: dict(distribution(values), totalMs=sum(values)) for stage, values in durations.items()},
+            "inventory": inventory,
+            "resolveSubprocesses": {stage: sum(span["stage"] == stage for span in spans)
+                                    for stage in sorted({span["stage"] for span in spans if span["stage"].startswith("resolve.command")})}}
+
+
+def plot(rows, destination):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    scenarios = [scenario for scenario in benchmark.SCENARIOS if any(row["scenario"] == scenario for row in rows)]
+    columns = [("steadyPSSMiB", "Steady product PSS (MiB)", "linear"),
+               ("warmPairMs", "Definition + references (ms)", "log"),
+               ("warmCPUSeconds", "CPU for warm burst (s)", "linear")]
+    fig, axes = plt.subplots(len(scenarios), len(columns), squeeze=False, figsize=(14, 3.4 * len(scenarios)))
+    for i, scenario in enumerate(scenarios):
+        data = [row for row in rows if row["scenario"] == scenario]
+        for j, (metric, label, axis_scale) in enumerate(columns):
+            ax = axes[i][j]
+            for arm, (name, color, marker) in STYLE.items():
+                points = [row for row in data if row["arm"] == arm and row[metric]["median"] is not None]
+                if points:
+                    ax.plot([row["contexts"] for row in points], [row[metric]["median"] for row in points],
+                            color=color, marker=marker, linewidth=2, label=name)
+            ax.set_xticks(sorted({row["contexts"] for row in data}), minor=False)
+            ax.set_xlabel("Active worktrees")
+            ax.set_ylabel(label)
+            ax.set_yscale(axis_scale)
+            ax.set_title({"saved": "Saved files", "mixed-editor": "Live editor and saved-file agents"}[scenario])
+            ax.grid(axis="y", alpha=.25)
+    handles, labels = axes[0][0].get_legend_handles_labels()
+    if handles:
+        fig.legend(handles, labels, loc="outside lower center", ncol=len(handles), frameon=False)
+    fig.suptitle("Semantic query latency and process-tree resources", fontweight="bold")
+    fig.tight_layout(rect=(0, .07, 1, .95))
+    save_chart(fig, destination, "Indexed MCP comparison on the frozen worktree corpus")
+    plt.close(fig)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path)
+    parser.add_argument("--summary", type=Path, required=True)
+    parser.add_argument("--figure", type=Path)
+    parser.add_argument("--trace-log", type=Path)
+    args = parser.parse_args()
+    data = json.loads(args.input.read_text(encoding="utf-8"))
+    rows = summarize(data)
+    result = {"observationsSHA256": scale.digest(args.input), "rows": rows}
+    if args.trace_log:
+        result["traceAttribution"] = trace_attribution(data, args.trace_log)
+    scale.dump(args.summary, result)
+    if args.figure:
+        plot(rows, args.figure)
+
+
+if __name__ == "__main__":
+    main()

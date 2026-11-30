@@ -22,7 +22,9 @@ import (
 )
 
 type Options struct {
-	Roots              []string
+	Roots []string
+	// ShallowRoots cover immediate files whose names and content affect package discovery.
+	ShallowRoots       []string
 	IdentityRoots      []string
 	Files              []string
 	ExcludedRoots      []string
@@ -67,6 +69,11 @@ func Pin(options Options) (Options, error) {
 		return nil
 	}
 	for _, root := range options.Roots {
+		if err := bind(root); err != nil {
+			return Options{}, err
+		}
+	}
+	for _, root := range options.ShallowRoots {
 		if err := bind(root); err != nil {
 			return Options{}, err
 		}
@@ -216,6 +223,7 @@ func Within(root, path string) bool {
 
 func cloneOptions(o Options) Options {
 	o.Roots = slices.Clone(o.Roots)
+	o.ShallowRoots = slices.Clone(o.ShallowRoots)
 	o.IdentityRoots = slices.Clone(o.IdentityRoots)
 	o.Files = slices.Clone(o.Files)
 	o.ExcludedRoots = slices.Clone(o.ExcludedRoots)
@@ -227,10 +235,11 @@ func cloneOptions(o Options) Options {
 }
 
 func validateOptions(o Options) error {
-	if len(o.Roots) == 0 || o.MaxFiles <= 0 || o.MaxBytes <= 0 || o.MaxRegistrations <= 0 {
+	if len(o.Roots)+len(o.ShallowRoots)+len(o.Files) == 0 || o.MaxFiles <= 0 || o.MaxBytes <= 0 || o.MaxRegistrations <= 0 {
 		return failure(contract.CodeInvalidConfiguration, nil)
 	}
 	paths := append(append(slices.Clone(o.Roots), o.Files...), o.ExcludedRoots...)
+	paths = append(paths, o.ShallowRoots...)
 	paths = append(paths, o.IdentityRoots...)
 	if o.FilterRoot != "" {
 		paths = append(paths, o.FilterRoot)

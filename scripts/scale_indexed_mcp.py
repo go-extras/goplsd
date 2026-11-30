@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+"""Measure the indexed MCP service and direct gopls on the frozen query corpus."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager, nullcontext
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+
+import scale
+import scale_request_path
+import scale_shared_index as shared
+import scale_worktrees
+import shared_index_oracle as oracle
+
+INDEXED = "indexed-mcp"
+SHARED = "shared-gopls"
+ARMS = (shared.INDEPENDENT, SHARED, INDEXED)
+SCENARIOS = ("saved", "mixed-editor")
+CONTEXT_META = "go-extras.github.io/goplsd/context"
+ERROR_META = "go-extras.github.io/goplsd/error"
+
+
+class IndexedMCP:
+    def __init__(self, peer, root):
+        self.peer = peer
+        self.root = root
+        self.identity = None
+
+    def initialize(self):
+        return self.peer.initialize(self.root)
+
+    def query(self, probe):
+        answer = {}
+        for operation in oracle.OPERATIONS:
+            arguments = {"uri": (self.root / probe.query["file"]).as_uri(), "byteOffset": probe.offset}
+            if operation == "references":
+                arguments["includeDeclaration"] = probe.query["includeDeclaration"]
+            result = self.peer.call("tools/call", {"name": f"goplsd_index_{operation}", "arguments": arguments})
+            metadata = result.get("_meta", {})
+            if result.get("isError"):
+                raise ValueError(f"indexed query failed: {metadata.get(ERROR_META, {}).get('code', 'unknown')}")
+            context = metadata.get(CONTEXT_META, {})
+            identity = context.get("identity", {})
+            if not context.get("fresh") or not context.get("profileKey") or not all(identity.get(key) for key in
+                    ("contextId", "backendEpoch", "generation")):
+                raise ValueError("indexed query lacks fresh generation provenance")
+            if self.identity is None:
+                self.identity = identity
+            if self.identity != identity:
+                raise ValueError("unchanged workload changed index generation")
+            payload = result.get("structuredContent", {})
+            if payload.get("engine") != "shared-index" or payload.get("coverage") != "complete":
+                raise ValueError("indexed query lacks complete coverage")
+            answer[operation] = payload["locations"]
+        return answer
+
+
+@contextmanager
+def product(args, env, runtime, arm, tree):
+    if arm != INDEXED:
+        if arm == SHARED:
+            endpoint = runtime / "stock.sock"
+            command = [args.backend, "serve", f"-listen=unix;{endpoint}", "-listen.timeout=10m"]
+            with scale.process(command, env, runtime, "shared-backend", tree) as process:
+                scale.wait_for_socket(endpoint, process, args.timeout)
+                yield
+        else:
+            yield
+        return
+
+    output = args.trace_log.open("xb") if args.trace_log else tempfile.TemporaryFile()
+    with output as log, scale_request_path.serve(args, runtime, env, log) as daemon:
+        tree.add(daemon.pid, "broker")
+        try:
+            config = runtime / "project.json"
+            scale.dump(config, {"root": str(args.prepared / "repository"), "discovery": "git", "profiles": {
+                "default": {"goos": "linux", "goarch": "amd64", "cgo": "0", "gowork": "off"},
+            }})
+            scale_request_path.control(args, runtime, env, "project", "add", "--config", config)
+            yield
+        finally:
+            tree.exited(daemon.pid, "broker")
+
+
+@contextmanager
+def agent(args, env, runtime, arm, root, tree):
+    if arm == INDEXED:
+        command = [args.broker, "mcp", "--indexed", "--root", root, "--runtime-dir", runtime]
+        with scale.process(command, env, root, "mcp-launcher", tree) as launch:
+            peer = scale.Peer(launch.stdout.fileno(), launch.stdin.fileno(), args.timeout, lsp=False)
+            yield IndexedMCP(peer, root)
+    else:
+        mode = "retained" if arm == SHARED else "independent"
+        with scale.lsp(args, env, root, mode, runtime, tree) as peer:
+            yield oracle.Native(peer, root, ())
+
+
+def observe_query(client, probe):
+    started = time.monotonic_ns()
+    answer = client.query(probe) if isinstance(client, IndexedMCP) else client.query(probe.query, probe.point)
+    return shared.verified_latency(probe, answer, scale_worktrees.ms(started))
+
+
+def burst(client, probes, rounds):
+    return [observe_query(client, probes[number % len(probes)]) for number in range(rounds)]
+
+
+class Editor:
+    def __init__(self, peer, probe):
+        self.peer = peer
+        self.uri = (probe.root / probe.query["file"]).as_uri()
+        data = (probe.root / probe.query["file"]).read_text(encoding="utf-8").rstrip() + "\n"
+        self.line = data.count("\n") + 1
+        marker = "goplsdScaleOverlayMarker"
+        text = data + f"\nfunc {marker}() {{}}\nfunc goplsdScaleOverlayUse() {{ {marker}() }}\n"
+        peer.send(method="textDocument/didOpen", params={"textDocument": {
+            "uri": self.uri, "languageId": "go", "version": 1, "text": text,
+        }})
+        self.params = {"textDocument": {"uri": self.uri},
+                       "position": {"line": self.line + 1, "character": len("func goplsdScaleOverlayUse() { ")}}
+
+    def query(self):
+        started = time.monotonic_ns()
+        locations = self.peer.call("textDocument/definition", self.params)
+        elapsed = scale_worktrees.ms(started)
+        if isinstance(locations, dict):
+            locations = [locations]
+        if not locations or len(locations) != 1:
+            raise ValueError("editor did not find its unsaved declaration")
+        location, = locations
+        interval = location.get("targetSelectionRange") or location["range"]
+        if (location.get("targetUri") or location["uri"]) != self.uri or interval["start"]["line"] != self.line:
+            raise ValueError("editor returned an unexpected overlay location")
+        return elapsed
+
+
+@contextmanager
+def editor(args, env, runtime, arm, tree, probe):
+    mode = {INDEXED: "broker", SHARED: "retained", shared.INDEPENDENT: "independent"}[arm]
+    started = time.monotonic_ns()
+    with scale.lsp(args, env, probe.root, mode, runtime, tree) as peer:
+        handshake, ready = peer.initialize(probe.root)
+        overlay = Editor(peer, probe)
+        latency = overlay.query()
+        yield overlay, {"handshakeMs": handshake, "workspaceReadyMs": ready,
+                        "firstOverlayQueryMs": latency, "elapsedMs": scale_worktrees.ms(started)}
+
+
+def cpu_change(before, after):
+    return after - before if before is not None and after is not None and after >= before else None
+
+
+def service_state(args, runtime, env):
+    status = scale_request_path.control(args, runtime, env, "status")
+    contexts = (status["manager"].get("contexts") or [])
+    backends = status.get("backendProcesses") or []
+    return {"indexedContexts": sum(item.get("indexed", False) for item in contexts),
+            "mcpClients": sum(item["clients"] for item in contexts), "editorSessions": len(status.get("editors") or []),
+            "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends)}
+
+
+def execute_cell(args, runtime, targets, row):
+    env = oracle.environment(runtime, args.go, runtime)
+    if args.trace_log:
+        env["GOPLSD_EXPERIMENT_TRACE"] = "1"
+    if args.profiles:
+        env["GOPLSD_EXPERIMENT_PROFILES"] = str(args.profiles)
+    shared.seed_caches(args.prepared, runtime)
+    arm = row["arm"]
+    with shared.ProductTree() as tree:
+        try:
+            started = time.monotonic_ns()
+            with product(args, env, runtime, arm, tree):
+                row["productStartAndRegistrationMs"] = scale_worktrees.ms(started)
+                overlay = (editor(args, env, runtime, arm, tree, targets[0][0])
+                           if row["scenario"] == "mixed-editor" else nullcontext((None, None)))
+                with overlay as (view, editor_start):
+                    if editor_start:
+                        row["editor"] = editor_start
+                    attach = tree.cpu_seconds()
+                    with ExitStack() as stack:
+                        clients = []
+                        for probes in targets:
+                            started = time.monotonic_ns()
+                            client = stack.enter_context(agent(args, env, runtime, arm, probes[0].root, tree))
+                            handshake, ready = client.initialize()
+                            initial = [observe_query(client, probe) for probe in probes]
+                            clients.append(client)
+                            row["initial"].append({"elapsedMs": scale_worktrees.ms(started),
+                                                   "initializeMs": handshake, "workspaceReadyMs": ready,
+                                                   "pairs": initial})
+                        warm = tree.cpu_seconds()
+                        row["attachCPUSeconds"] = cpu_change(attach, warm)
+                        started = time.monotonic_ns()
+                        if args.trace_log:
+                            row["warmTraceStartUnixNs"] = time.time_ns()
+                        with ThreadPoolExecutor(max_workers=len(clients) + int(view is not None)) as pool:
+                            jobs = [pool.submit(burst, client, probes, args.rounds)
+                                    for client, probes in zip(clients, targets, strict=True)]
+                            view_job = pool.submit(lambda: [view.query() for _ in range(args.rounds)]) if view else None
+                            row["warm"] = [job.result() for job in jobs]
+                            if view_job:
+                                row["editor"]["warmOverlayMs"] = view_job.result()
+                        if args.trace_log:
+                            row["warmTraceEndUnixNs"] = time.time_ns()
+                        row["warmWallMs"] = scale_worktrees.ms(started)
+                        row["warmCPUSeconds"] = cpu_change(warm, tree.cpu_seconds())
+                        row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)
+                        if arm == INDEXED:
+                            state = service_state(args, runtime, env)
+                            row["service"] = state
+                            requested = len(targets)
+                            expected = int(view is not None)
+                            if (state["indexedContexts"] != requested or state["mcpClients"] != requested
+                                    or any(state[name] != expected for name in ("editorSessions", "nativeSessions", "nativeBackends"))):
+                                raise ValueError("indexed MCP did not preserve the requested service topology")
+                            if len({client.identity["contextId"] for client in clients}) != requested:
+                                raise ValueError("distinct worktrees shared an indexed context identity")
+                    row["afterAgentsExit"] = tree.sample(memory=True)
+        finally:
+            memory = [sample["pssBytes"] for sample in row.get("steady", [])]
+            peaks = [value for value in (tree.peak, *memory) if value is not None]
+            row["peakPSSBytes"] = max(peaks) if peaks else None
+
+
+def target_probes(args, expected, fixture, count):
+    targets = [shared.probes(args.prepared / f"w{number:02}", fixture, expected["identical"])
+               for number in range(1, count + 1)]
+    if args.variant != "identical":
+        targets[-1] = shared.probes(args.prepared / args.variant, fixture, expected[args.variant])
+    return targets
+
+
+def evaluate(args):
+    prepared = oracle.verify_prepared(args.prepared, args.corpus)
+    expected = json.loads(args.oracle.read_text(encoding="utf-8"))
+    tools = oracle.validate_tools(args, exact=not args.smoke)
+    if (expected["tools"] != tools or expected["smoke"] != args.smoke or expected.get("layoutProbeSHA256")
+            or expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]):
+        raise ValueError("fixture, oracle, and measured tools must match")
+    fixture = oracle.query_fixture(args.corpus)
+    build_info = scale.run(args.go, "version", "-m", args.broker)
+    broker_vcs = dict(line.removeprefix("\tbuild\t").split("=", 1) for line in build_info.splitlines()
+                      if line.startswith("\tbuild\tvcs.") and "=" in line)
+    header = {"format": 1, "fixture": prepared, "tools": tools, "brokerSHA256": scale.digest(args.broker),
+              "brokerVCS": broker_vcs,
+              "backendManifestSHA256": scale.digest(args.manifest), "harnessSHA256": scale.digest(Path(__file__)),
+              "oracleSHA256": scale.digest(args.oracle), "platform": {"os": os.uname().sysname, "arch": os.uname().machine},
+              "samples": {"memoryIntervalSeconds": .5, "warmRoundsPerContext": args.rounds},
+              "cache": {"goBuild": "copied prepared fixture cache", "goModule": "copied offline cache",
+                        "goplsDisk": "empty per cell", "os": "uncontrolled"},
+              "requestedContexts": args.contexts, "scenarios": args.scenarios, "arms": args.arms, "repeats": args.repeats,
+              "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default"}
+    if args.trace_log:
+        header["trace"] = {"profiles": bool(args.profiles)}
+    cgroup = scale_worktrees.CGROUP
+    if (cgroup / "cpu.max").exists():
+        header["cgroup"] = {name: (cgroup / name).read_text().strip()
+                            for name in ("cpu.max", "memory.max", "memory.swap.max")}
+    result = dict(header, observations=[])
+    if args.resume:
+        result = json.loads(args.output.read_text(encoding="utf-8"))
+        if {key: result[key] for key in header} != header:
+            raise ValueError("resume requires the same tools and workload")
+    completed = {(row["repeat"], row["scenario"], row["contexts"], row["arm"])
+                 for row in result["observations"] if row["complete"]}
+    for repeat in range(args.repeats):
+        start = repeat % len(args.arms)
+        arms = args.arms[start:] + args.arms[:start]
+        for scenario in args.scenarios:
+            for count in args.contexts:
+                targets = target_probes(args, expected["variants"], fixture, count)
+                for arm in arms:
+                    key = repeat, scenario, count, arm
+                    if key in completed:
+                        continue
+                    row = {"repeat": repeat, "scenario": scenario, "contexts": count, "arm": arm, "initial": []}
+                    print(f"run {repeat + 1}/{args.repeats} {scenario} {count} {arm}", flush=True)
+                    before_oom = shared.oom()
+                    with tempfile.TemporaryDirectory(prefix="sim-") as scratch:
+                        try:
+                            execute_cell(args, Path(scratch).resolve(), targets, row)
+                        except scale.MEASUREMENT_ERRORS as exc:
+                            row.update(scale_worktrees.failure(exc))
+                    after_oom = shared.oom()
+                    row["oomKills"] = after_oom - before_oom if before_oom is not None and after_oom is not None else None
+                    row["complete"] = "failure" not in row and len(row["initial"]) == count and not row["oomKills"]
+                    result["observations"].append(row)
+                    temporary = args.output.with_suffix(".pending")
+                    scale.dump(temporary, result)
+                    temporary.replace(args.output)
+                    print(f"complete={row['complete']}", flush=True)
+    succeeded = {(row["repeat"], row["scenario"], row["contexts"], row["arm"])
+                 for row in result["observations"] if row["complete"]}
+    return len(succeeded) == args.repeats * len(args.arms) * len(args.contexts) * len(args.scenarios)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("corpus", choices=oracle.manifest()["corpora"])
+    parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--oracle", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--broker", type=scale.absolute_program, required=True)
+    parser.add_argument("--backend", type=scale.absolute_program, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--go", default="go")
+    parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
+    parser.add_argument("--contexts", nargs="+", type=int, default=[1, 5, 10])
+    parser.add_argument("--variant", choices=("identical", "body", "api"), default="identical")
+    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--extended", action="store_true")
+    parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--trace-log", type=Path, help="capture private service traces for one indexed trial")
+    parser.add_argument("--profiles", type=Path, help="write profiles into a new private directory during a trace trial")
+    args = parser.parse_args()
+    maximum = oracle.manifest()["comparison"]["initialWorktrees"]
+    if any(not 1 <= count <= maximum for count in args.contexts) or min(args.repeats, args.rounds, args.timeout) <= 0:
+        parser.error(f"context counts must be between 1 and {maximum}; repeats, rounds, and timeout must be positive")
+    if any(len(values) != len(set(values)) for values in (args.arms, args.scenarios, args.contexts)):
+        parser.error("select unique arms, scenarios, and context counts")
+    if args.output.exists() != args.resume:
+        parser.error("select a new output file or use --resume")
+    if args.trace_log and (args.resume or args.arms != [INDEXED] or args.contexts != [1]
+                           or len(args.scenarios) != 1 or args.repeats != 1):
+        parser.error("trace requires one indexed MCP trial with one worktree")
+    if args.profiles:
+        if not args.trace_log:
+            parser.error("profiles require --trace-log")
+        args.profiles = args.profiles.resolve()
+        args.profiles.mkdir(mode=0o700)
+    args.mode = "control"
+    args.prepared = args.prepared.resolve()
+    args.manifest = args.manifest.resolve()
+    args.go = scale.resolve_go(scale.absolute_program(args.go))
+    if not evaluate(args):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

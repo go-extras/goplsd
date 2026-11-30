@@ -19,6 +19,51 @@ documents command examples, configuration, routing, freshness and policy limits.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 
+`mcp --indexed` selects saved-file definitions and references for the scoped
+profiles described in the [runtime guide](runtime.md#indexed-saved-file-queries).
+The service uses `internal/semanticindex` for package artifacts and immutable
+snapshots. The service tests exercise the selected wire tools over local IPC,
+including divergent worktrees and dependency changes with a preserved file size
+and modification time. Run them with
+`go test ./internal/service -run '^TestIndexedMCP'`. With the qualified backend
+selected through `GOPLSD_TEST_PRIVATE_GOPLS`, the
+`TestNativeEditorAndIndexedMCPIsolation` test compares exact definition and
+reference locations against native LSP and exercises an unsaved editor buffer
+alongside the saved-file index.
+
+The [indexed MCP service pilot](indexed-mcp-pilot.md) records matched native
+controls, product process-tree measurements, and request-stage attribution.
+
+On Linux, use `scripts/scale_indexed_mcp.py` with a prepared [shared-index fixture](shared-index-experiment.md),
+its native oracle, and the matched broker, Go SDK, and backend. It runs independent
+gopls, retained shared gopls, and the indexed MCP CLI over the same query pairs.
+The mixed workload adds one live editor with an unsaved buffer to each arm. The
+measurement covers the product processes and their descendants, including the
+MCP and editor launchers. Raw samples, topology checks, and failed runs are
+preserved in JSON. Use `--extended` for 10 active worktrees under raised service
+limits. Record the default-limit run separately.
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah --prepared "$fixture" --oracle "$oracle" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" --go "$go" \
+  --contexts 1 5 10 --extended --output "$output"
+python3 scripts/scale_indexed_report.py "$output" --summary "$summary" --figure "$chart"
+```
+
+The report verifies the raw PSS samples and query counts before computing
+medians and ranges. Matplotlib is required only for rendering the figure.
+
+For request-stage attribution, use a scratch copy of the measured source at
+`85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
+from the [request-trace patch](../research/goplsd-patches/request-trace.patch),
+then apply the [indexed MCP trace patch](../research/goplsd-patches/indexed-mcp-trace.patch).
+Build this copy with `go build -trimpath -buildvcs=false ./cmd/goplsd` and
+select that binary in a separate trial with `--scenarios saved --arms indexed-mcp
+--contexts 1 --repeats 1 --trace-log "$trace"`. Pass the private trace file to the
+reporter with `--trace-log "$trace"`. In a second trial, add `--profiles` with a
+fresh directory for CPU, allocation, heap, block, mutex, and goroutine profiles.
+Keep trace and profile runs separate from the control timing series.
+
 M0 also includes [internal/contract](../internal/contract), an executable shared
 state/request/error policy with scripted transport-contract tests, and the
 opt-in [stock-gopls experiment](feasibility.md). The latter demonstrates isolated
@@ -49,7 +94,11 @@ and automated evidence. M2 adds `lspwire`/`editor` for forwarding and overlays, 
 platform lifecycle, and deterministic packaging/release qualification scripts.
 The [M2 acceptance map](m2-acceptance.md) identifies their native gates.
 M3 adds [explicit cross-project search](search.md) and the [controlled measurement harness](m3-measurements.md). The [performance research report](performance-research.md) and [Ptah experiments](ptah-scale.md) cover request costs, cache reuse, and larger active cohorts.
-The [shared-index experiment](shared-index-experiment.md) adds a standalone saved-file index and a paired resource harness.
+The [shared-index experiment](shared-index-experiment.md) adds a standalone
+saved-file index and a paired resource harness. Its research driver uses the
+same [semantic index engine](../internal/semanticindex) that is being integrated
+into the service. The published measurements refer to the frozen source revisions
+listed in the experiment report.
 
 `cmd/goplsd` owns signals and process exit. `internal/cli.RunContext` accepts
 context, arguments and streams; protocol invocations use private broker IPC.

@@ -29,6 +29,8 @@ type Spec struct {
 	DeclarationFiles   []string       `json:"declarationFiles"`
 	Filters            []string       `json:"filters"`
 	ProfileKey         string         `json:"profileKey"`
+	Indexed            bool           `json:"indexed,omitempty"`
+	IndexTags          []string       `json:"-"`
 	ShardKey           string         `json:"shardKey"`
 	Environment        []string       `json:"-"`
 	LaunchEnvironment  []string       `json:"-"`
@@ -67,6 +69,12 @@ type Session interface {
 	Done() <-chan struct{}
 	Err() error
 	Close(context.Context) error
+}
+
+// SnapshotFreshness covers inputs outside the manager's checkout inventory.
+// An implementation must validate the exact session generation.
+type SnapshotFreshness interface {
+	SnapshotCurrent(context.Context) (bool, error)
 }
 
 // Client belongs to exactly one downstream lease. Native fields and errors are
@@ -126,6 +134,7 @@ type Metadata struct {
 }
 
 type ContextStatus struct {
+	Indexed          bool              `json:"indexed,omitempty"`
 	ContextID        string            `json:"contextId"`
 	ProjectID        string            `json:"projectId"`
 	ShardKey         string            `json:"shardKey"`

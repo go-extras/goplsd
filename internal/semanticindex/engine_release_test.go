@@ -1,16 +1,8 @@
-package main
+package semanticindex
 
 import (
-	"context"
 	"testing"
 )
-
-func TestAllocatorProbeRequiresExplicitOptIn(t *testing.T) {
-	t.Setenv("SHARED_INDEX_ALLOCATOR_DIAGNOSTIC", "")
-	if _, err := new(engine).dispatch(context.Background(), request{Method: "probeAllocator"}); err == nil {
-		t.Fatal("forced collection was accepted without diagnostic opt-in")
-	}
-}
 
 func TestReleasePrunesObsoleteBaseAndRebasesAfterFullTurnover(t *testing.T) {
 	originalA := binding{&artifact{key: "a"}, true}
@@ -22,14 +14,14 @@ func TestReleasePrunesObsoleteBaseAndRebasesAfterFullTurnover(t *testing.T) {
 	pinned := &snapshot{packageSnapshot: packageSnapshot{base, packageSet{"a": editedA}}, number: 2}
 	final := packageSet{"a": editedA, "b": editedB}
 	changed := &snapshot{packageSnapshot: packageSnapshot{base, deltaFrom(base, final)}, number: 3}
-	e := &engine{
+	e := &Engine{buildSlot: make(chan struct{}, 1),
 		base: base,
 		checkouts: map[string]*checkout{
 			"owner":   {current: 1, versions: map[uint64]*snapshot{1: owner}},
 			"sibling": {current: 3, versions: map[uint64]*snapshot{2: pinned, 3: changed}},
 		},
 	}
-	if err := e.release(params{Checkout: "owner", Generation: 1}); err != nil {
+	if err := e.Release(t.Context(), "owner", 1); err != nil {
 		t.Fatal(err)
 	}
 	if len(e.base) != 1 || e.base["b"] != originalB || len(e.artifacts) != 3 || e.artifacts["a"] != nil {
@@ -38,7 +30,7 @@ func TestReleasePrunesObsoleteBaseAndRebasesAfterFullTurnover(t *testing.T) {
 	if pinned.base["a"] != originalA || pinned.delta["a"] != editedA {
 		t.Fatal("release mutated a snapshot an in-flight query might still hold")
 	}
-	if err := e.release(params{Checkout: "sibling", Generation: 2}); err != nil {
+	if err := e.Release(t.Context(), "sibling", 2); err != nil {
 		t.Fatal(err)
 	}
 	view := e.checkouts["sibling"].versions[3]
@@ -52,11 +44,11 @@ func TestReleaseKeepsRemovalInOlderReaderView(t *testing.T) {
 	b := binding{&artifact{key: "b"}, true}
 	base := packageSet{"a": a, "b": b}
 	removal := &snapshot{packageSnapshot: packageSnapshot{base, packageSet{"a": {}}}, number: 2}
-	e := &engine{base: base, checkouts: map[string]*checkout{
+	e := &Engine{buildSlot: make(chan struct{}, 1), base: base, checkouts: map[string]*checkout{
 		"old":       {current: 1, versions: map[uint64]*snapshot{1: {number: 1}}},
 		"remaining": {current: 2, versions: map[uint64]*snapshot{2: removal}},
 	}}
-	if err := e.release(params{Checkout: "old", Generation: 1}); err != nil {
+	if err := e.Release(t.Context(), "old", 1); err != nil {
 		t.Fatal(err)
 	}
 	got := e.checkouts["remaining"].versions[2]

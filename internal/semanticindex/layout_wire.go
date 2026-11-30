@@ -1,7 +1,8 @@
-package main
+package semanticindex
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"runtime"
@@ -16,8 +17,8 @@ type wireOccurrence struct {
 
 type plainWire struct {
 	Sites  map[string][]wireOccurrence
-	Defs   map[string]span
-	Refs   map[string][]span
+	Defs   map[string]Span
+	Refs   map[string][]Span
 	Mapped []string
 }
 
@@ -69,15 +70,15 @@ func wireFacts(facts factIndex) any {
 	}
 }
 
-func (e *engine) measureWire() (any, error) {
+// MeasureWire measures temporary encoding of the live package artifacts.
+func (e *Engine) MeasureWire() (result any, err error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	file, err := os.CreateTemp(".", "layout-*.jsonl")
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(file.Name())
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close(), os.Remove(file.Name())) }()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	start := time.Now()

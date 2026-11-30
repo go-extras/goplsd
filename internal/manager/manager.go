@@ -112,6 +112,7 @@ func copySpec(spec Spec) (Spec, error) {
 	spec.ConfigurationFiles = slices.Clone(spec.ConfigurationFiles)
 	spec.DeclarationFiles = slices.Clone(spec.DeclarationFiles)
 	spec.Filters = slices.Clone(spec.Filters)
+	spec.IndexTags = slices.Clone(spec.IndexTags)
 	spec.Environment = slices.Clone(spec.Environment)
 	spec.LaunchEnvironment = slices.Clone(spec.LaunchEnvironment)
 	data, err := json.Marshal(spec.Configuration)
@@ -339,7 +340,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			return err
 		}
 		m.mu.Lock()
-		if m.shardUses[e.spec.ShardKey] >= m.options.MaxSessionsPerShard {
+		if !e.spec.Indexed && m.shardUses[e.spec.ShardKey] >= m.options.MaxSessionsPerShard {
 			m.mu.Unlock()
 			subscriptions.Close()
 			return requestError(ctx, e.identity, contract.CodeResourceExhausted, nil)
@@ -349,7 +350,9 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 		e.recoveryAttempts = attempt
 		// Only attempted keeper opens can allocate process-wide caches. A scan
 		// or watcher setup failure before this boundary consumes no session slot.
-		m.shardUses[e.spec.ShardKey]++
+		if !e.spec.Indexed {
+			m.shardUses[e.spec.ShardKey]++
+		}
 		if attempt > 0 {
 			m.restarts++
 		}
@@ -626,6 +629,10 @@ func (m *Manager) sweep() {
 			if err == nil {
 				snapshot, err = watch.Scan(ctx, e.watchOptions)
 			}
+			current := false
+			if err == nil {
+				current, err = snapshotCurrent(ctx, session)
+			}
 			select {
 			case <-session.Done():
 				err = requestError(ctx, e.identity, contract.CodeBackendFailure, session.Err())
@@ -638,7 +645,7 @@ func (m *Manager) sweep() {
 				e.fresh = false
 				e.state = "degraded"
 				e.failure = err
-			} else if snapshot.Revision != e.inventory.Revision {
+			} else if snapshot.Revision != e.inventory.Revision || !current {
 				e.fresh = false
 				e.state = "degraded"
 			}
@@ -957,7 +964,7 @@ func (m *Manager) Status() Status {
 		entries = append(entries, e)
 	}
 	for _, e := range entries {
-		s := ContextStatus{ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
+		s := ContextStatus{Indexed: e.spec.Indexed, ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
 		if _, retiring := m.retiring[e]; retiring {
 			s.State = "closing"
 		}

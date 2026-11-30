@@ -1,0 +1,178 @@
+{
+  "observationsSHA256": "16a11889f3077715cd6da74f076d27bda7db19e0acacb410ec362690f9335d79",
+  "rows": [
+    {
+      "arm": "indexed-mcp",
+      "attachCPUSeconds": {
+        "max": 39.46,
+        "median": 39.46,
+        "min": 39.46,
+        "n": 1
+      },
+      "attachSeconds": {
+        "max": 29.728753868,
+        "median": 29.728753868,
+        "min": 29.728753868,
+        "n": 1
+      },
+      "attempts": 1,
+      "completeTrials": 1,
+      "contexts": 1,
+      "editorDefinitionMs": {
+        "median": null,
+        "n": 0
+      },
+      "failures": [],
+      "oomKills": 0,
+      "peakPSSMiB": {
+        "max": 793.72265625,
+        "median": 793.72265625,
+        "min": 793.72265625,
+        "n": 1
+      },
+      "processes": {
+        "max": 2,
+        "median": 2,
+        "min": 2,
+        "n": 5
+      },
+      "scenario": "saved",
+      "steadyPSSMiB": {
+        "max": 374.88671875,
+        "median": 374.88671875,
+        "min": 374.88671875,
+        "n": 1
+      },
+      "warmCPUSeconds": {
+        "max": 53.37,
+        "median": 53.37,
+        "min": 53.37,
+        "n": 1
+      },
+      "warmPairMs": {
+        "max": 5511.547965,
+        "median": 4478.253978,
+        "min": 4434.652592,
+        "n": 10
+      }
+    }
+  ],
+  "traceAttribution": {
+    "callStages": {
+      "admission": {
+        "max": 1037.99184,
+        "median": 0.004894000000000001,
+        "min": 0.003647,
+        "n": 20,
+        "totalMs": 1038.0871889999999
+      },
+      "checkoutInventory": {
+        "max": 770.067039,
+        "median": 730.5626915,
+        "min": 716.521306,
+        "n": 20,
+        "totalMs": 14660.320842000001
+      },
+      "externalInventory": {
+        "max": 1447.529456,
+        "median": 1427.8351545,
+        "min": 1404.7265579999998,
+        "n": 20,
+        "totalMs": 28527.686659
+      },
+      "lookup": {
+        "max": 1.419677,
+        "median": 1.002964,
+        "min": 0.654961,
+        "n": 20,
+        "totalMs": 20.051257
+      },
+      "other": {
+        "max": 0.20034500000019762,
+        "median": 0.17221900000026835,
+        "min": 0.1576159999999618,
+        "n": 20,
+        "totalMs": 3.47969699999976
+      },
+      "request": {
+        "max": 3276.885736,
+        "median": 2236.312719,
+        "min": 2211.005545,
+        "n": 20,
+        "totalMs": 45831.789882
+      },
+      "resolution": {
+        "max": 83.353719,
+        "median": 78.869559,
+        "min": 75.259959,
+        "n": 20,
+        "totalMs": 1582.164238
+      }
+    },
+    "inventory": {
+      "background.checkout": {
+        "bytes": {
+          "max": 72572151,
+          "median": 72572151,
+          "min": 72572151,
+          "n": 1
+        },
+        "entries": {
+          "max": 10611,
+          "median": 10611,
+          "min": 10611,
+          "n": 1
+        }
+      },
+      "index.external.inventory": {
+        "bytes": {
+          "max": 255494379,
+          "median": 255494379,
+          "min": 255494379,
+          "n": 41
+        },
+        "entries": {
+          "max": 14910,
+          "median": 14910,
+          "min": 14910,
+          "n": 41
+        }
+      },
+      "request.checkout.after": {
+        "bytes": {
+          "max": 72572151,
+          "median": 72572151.0,
+          "min": 72572151,
+          "n": 20
+        },
+        "entries": {
+          "max": 10611,
+          "median": 10611.0,
+          "min": 10611,
+          "n": 20
+        }
+      },
+      "request.checkout.before": {
+        "bytes": {
+          "max": 72572151,
+          "median": 72572151.0,
+          "min": 72572151,
+          "n": 20
+        },
+        "entries": {
+          "max": 10611,
+          "median": 10611.0,
+          "min": 10611,
+          "n": 20
+        }
+      }
+    },
+    "operations": 20,
+    "resolveSubprocesses": {
+      "resolve.command": 880,
+      "resolve.command.env": 40,
+      "resolve.command.mod": 20
+    },
+    "traceLogSHA256": "472a2d0c467f31f7c2709b4ab410c6f426382d882f5b6ee77880965059555ab6"
+  }
+}

@@ -102,6 +102,23 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 			return Snapshot{}, err
 		}
 	}
+	for _, path := range options.ShallowRoots {
+		path = filepath.Clean(path)
+		base := roots[path]
+		s.result.Roots[path] = RootIdentity{Physical: base.physical, Info: options.bindings[path].info}
+		if err := readDirectory(base.root, func(entry fs.DirEntry) error {
+			if err := ctx.Err(); err != nil {
+				return failure(contextCode(err), err)
+			}
+			name := entry.Name()
+			if entry.IsDir() || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+				return nil
+			}
+			return s.walk(base.root, name, filepath.Join(path, name), filepath.Join(base.physical, name), nil, true, 0)
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
 	// A renamed root still has a safe descriptor, but no longer denotes the
 	// configured pathname. Refuse to publish its contents as a current snapshot.
 	for path, binding := range options.bindings {
