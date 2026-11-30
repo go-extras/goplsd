@@ -235,8 +235,10 @@ still fail validation.
 
 The report checks the raw oracle's SHA-256 and replays the expected digest
 sequence for each initial, warm, background, and eleventh-worktree answer.
-It recomputes steady PSS from the five samples and incremental CPU from the
-two process-tree counters, rejecting inconsistent aggregates.
+It checks the counterbalanced cell order, OOM accounting, and live product
+root counts. It recomputes steady PSS and its change after admission from the
+five samples per window, and incremental CPU from the two process-tree
+counters.
 For identical worktrees it verifies that the live unique payload count
 matches the first checkout's published artifacts and that the same payloads
 account for all eleven checkouts' bindings.

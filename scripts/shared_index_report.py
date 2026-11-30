@@ -55,6 +55,26 @@ def observations(row, comparison):
     }
 
 
+def verify_product_samples(row, comparison):
+    if row["oomKills"] != 0:
+        raise ValueError("complete observation has an OOM kill or missing OOM accounting")
+    independent = row["arm"] == "independent-gopls"
+    windows = [("oneWorktreeSteady", "oneWorktreePSSBytes", 1),
+               ("steady", "steadyPSSBytes", comparison["initialWorktrees"] if independent else 1)]
+    if row["scenario"] != "ten-only":
+        windows.append(("addedSteady", "addedPSSBytes", comparison["addedWorktree"] if independent else 1))
+    for window, field, roots in windows:
+        samples = row[window]
+        if any(sample["rootProcessCount"] != roots or sample["processCount"] < roots for sample in samples):
+            raise ValueError(f"{window} has an unexpected number of live product processes")
+        steady_pss(samples, row[field])
+    if row["scenario"] != "ten-only":
+        before, after = row["steadyPSSBytes"], row["addedPSSBytes"]
+        expected_delta = after - before if None not in (before, after) else None
+        if row["deltaPSSBytes"] != expected_delta:
+            raise ValueError("recorded PSS delta differs from the two steady windows")
+
+
 def resources(row):
     initial = row["initial"]
     startup = row.get("workerStartupMs") or 0
@@ -91,6 +111,12 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
     if not pilot and not qualified_method:
         raise ValueError("the decision requires first-pair latency and stable process CPU samples")
     comparison = protocol["comparison"]
+    scenario_names = [*protocol["corpora"]["ptah"]["variants"], "ten-only"]
+    wanted_order = [(repeat, arm, scenario)
+                    for repeat, arms in enumerate(comparison["order"])
+                    for arm in arms for scenario in scenario_names]
+    found_order = [(row["repeat"], row["arm"], row["scenario"]) for row in raw["observations"]]
+    matched_order = found_order == wanted_order[:len(found_order)]
     repeated = defaultdict(dict)
     measured = defaultdict(dict)
     for row in raw["observations"]:
@@ -102,6 +128,8 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
         if row["complete"]:
             try:
                 measured[key][arm] = observations(row, comparison)
+                if qualified_method:
+                    verify_product_samples(row, comparison)
             except ValueError as error:
                 raise ValueError(f"{key[1]} {arm} {key[0]}: {error}") from error
     limits = protocol["gates"]
@@ -116,7 +144,8 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
             "embedded-type-use": ["definition"],
             "embedded-type-declaration": ["definition", "references"],
         }
-    scenario_names = [*protocol["corpora"]["ptah"]["variants"], "ten-only"]
+    if not pilot and not matched_order:
+        raise ValueError("observation order differs from the counterbalanced manifest")
     complete = all(
         row.get("complete") for name in scenario_names for repeat in range(comparison["repetitions"])
         for arm in comparison["arms"] for row in [repeated[name, repeat].get(arm, {})]
@@ -210,6 +239,7 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
     resource_rows = [{"run": row["repeat"], "scenario": row["scenario"], "arm": row["arm"],
                       **resources(row)} for row in raw["observations"] if row["complete"]]
     return {"status": status, "complete": complete, "controlsPass": controls_pass, "identicalReuse": no_duplicate,
+            "matchedExecutionOrder": matched_order,
             "snapshotMetadata": metadata, "snapshotMetadataWithinFixedAllowance": metadata_pass,
             "gates": gates, "prototypeReusePairs": reuse_pairs, "tenOnlyCPUSeconds": ten_only,
             "resources": resource_rows,
@@ -265,6 +295,8 @@ def independent_results(raw, extra, protocol):
         observation = {"repeat": row["repeat"], "scenario": row["scenario"],
                        "admitted": len(row["initial"]), "complete": row["complete"], "oomKills": row["oomKills"]}
         if row["complete"]:
+            if extra.get("measurementMethod") == MEASUREMENT_METHOD:
+                verify_product_samples(row, comparison)
             observation.update(observations(row, comparison), peakPSS=row["peakPSSBytes"],
                                nativeRoots=[sample["rootProcessCount"] for sample in row["steady"]],
                                resources=resources(row))
@@ -297,6 +329,7 @@ def layout_results(raw, layouts, oracle_path, protocol):
             raise ValueError("layout file needs complete identical and body cells with reuse on")
         metrics = {}
         for row in rows:
+            verify_product_samples(row, comparison)
             warm = [sample for client in row["warm"] for sample in client]
             frequent = [sample for client in row["warm"] for sample in client[probe_count - 1::probe_count]]
             cold = row["initial"][0]["firstQueries"]

@@ -117,6 +117,30 @@ class EvidenceTests(unittest.TestCase):
             report.summarize(dict(raw, observations=[dict(control, boundary=boundary)]), controls,
                              protocol, scale.digest(report.oracle.MANIFEST))
 
+    def test_report_requires_counterbalanced_order_and_owned_process_counts(self):
+        folder = report.oracle.MANIFEST.parent / "evidence"
+        raw = evidence.read_json(folder / "ptah" / "observations.json.gz")
+        controls = evidence.read_json(folder / "controls-fixed.json.gz")
+        independent = evidence.read_json(folder / "ptah" / "independent.json.gz")
+        protocol = report.oracle.manifest()
+        digest = scale.digest(report.oracle.MANIFEST)
+        first, second, *remaining = raw["observations"]
+        with self.assertRaisesRegex(ValueError, "order differs from the counterbalanced manifest"):
+            report.summarize(dict(raw, observations=[second, first, *remaining]), controls, protocol, digest)
+
+        row = independent["observations"][0]
+        complete = report.independent_results(raw, independent, protocol)
+        self.assertEqual(complete[0]["nativeRoots"], [10] * 5)
+        with patch.dict(row["addedSteady"][0], rootProcessCount=10):
+            with self.assertRaisesRegex(ValueError, "addedSteady has an unexpected number"):
+                report.independent_results(raw, independent, protocol)
+        with patch.dict(row, oomKills=None):
+            with self.assertRaisesRegex(ValueError, "missing OOM accounting"):
+                report.independent_results(raw, independent, protocol)
+        with patch.dict(row, deltaPSSBytes=row["deltaPSSBytes"] + 1):
+            with self.assertRaisesRegex(ValueError, "PSS delta differs"):
+                report.independent_results(raw, independent, protocol)
+
     def test_allocator_recomputes_resident_excess_with_semantic_controls(self):
         root = report.oracle.MANIFEST.parent / "evidence"
         raw = evidence.read_json(root / "ptah" / "observations.json.gz")
@@ -174,10 +198,11 @@ class EvidenceTests(unittest.TestCase):
         controls = evidence.read_json(root / "controls-fixed.json.gz")
         protocol = report.oracle.manifest()
         digest = scale.digest(report.oracle.MANIFEST)
-        rows = [dict(row, repeat=0) for row in first["observations"] if row["repeat"] == 0]
-        # Repeat one archived trial in test data to exercise the decision path.
+        rows = [row for row in first["observations"] if row["repeat"] == 0]
+        # Repeat one archived trial in the manifest's arm order to exercise the decision path.
         raw = dict(first, earlierAttempts=[], observations=[
-            dict(row, repeat=number) for row in rows for number in range(protocol["comparison"]["repetitions"])
+            dict(row, repeat=repeat) for repeat, arms in enumerate(protocol["comparison"]["order"])
+            for arm in arms for row in rows if row["arm"] == arm
         ])
         self.assertEqual(report.summarize(raw, controls, protocol, digest)["status"], "MEETS GATES")
         self.assertEqual(report.summarize(raw, controls, protocol, digest, pilot=True)["status"], "INCOMPLETE")
