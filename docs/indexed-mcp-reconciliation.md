@@ -61,3 +61,39 @@ Run `go test ./internal/watch -run '^$' -bench '^BenchmarkScanManySmallFiles$'
 -benchtime=400ms -count=5`. To isolate the buffer change, use the same benchmark
 with `internal/safefs/read.go` and `internal/watch/scan.go` from `fcaf55f` in a
 Go build overlay for the baseline.
+
+## Git worktree routing
+
+The resolver used to prove Git membership for every registered worktree each
+time it checked a binding. Both routing and resolution now canonicalize the
+full Git list, then run membership commands for the applicable boundaries.
+Routing considers all containing checkouts. Resolution keeps the deepest
+containing checkout and its descendants, including unavailable descendants
+that remain listed by Git. Listing still verifies the full worktree inventory.
+
+Six alternating blocks on macOS arm64 and Go 1.27.4 measured direct workspace
+resolution with eight operations per sample. The worktrees were real sibling
+checkouts of a small module. A single resolution also ran the usual Go SDK
+and module checks.
+
+| Registered worktrees | Git commands per resolution | Baseline median (range) | Scoped median (range) |
+| ---: | ---: | ---: | ---: |
+| 1 | 5 → 5 | 71.7 ms (70.5–82.9) | 71.4 ms (70.1–74.3) |
+| 5 | 17 → 5 | 176.7 ms (174.5–215.3) | 74.9 ms (71.4–79.0) |
+| 10 | 32 → 5 | 306.0 ms (303.7–347.4) | 73.7 ms (72.6–79.3) |
+
+![Git commands and median workspace resolution latency with observed ranges](scale-figures/indexed-mcp-worktree-routing.svg)
+
+The 75.9% reduction at ten worktrees applies to workspace resolution. The
+semantic request still verifies the input content before delivery. Native
+editor and indexed MCP isolation passed together. Direct resolver tests also
+covered a nested worktree, an unavailable listed root, and an alias that
+resolves inside another checkout.
+
+Run `go test ./internal/workspace -run '^$' -bench
+'^BenchmarkResolveWithSiblingWorktrees$' -benchtime=8x` on `b35439f`.
+For the baseline, use `4c84712` with the same `discovery_test.go` from
+`b35439f`. The [raw samples](../research/performance-evidence/indexed-mcp-worktree-routing.json)
+record all twelve measurements and both full revisions. Rebuild the figure
+with `python3 scripts/plot_indexed_routing.py <samples.json> <figure.svg>`
+using Matplotlib.
