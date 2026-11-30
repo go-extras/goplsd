@@ -46,12 +46,22 @@ def validated(row, raw):
     median = statistics.median(memory) if memory and None not in memory else None
     if median != row["steadyPSSBytes"] or (median is not None and row["peakPSSBytes"] < max(memory)):
         raise ValueError("recorded memory values disagree with raw PSS samples")
+    if raw["samples"].get("pssByRole") and any(
+            not sample.get("pssByRoleBytes") or sum(sample["pssByRoleBytes"].values()) != sample["pssBytes"]
+            for sample in row["steady"] if sample["pssBytes"] is not None):
+        raise ValueError("memory attribution does not add up to the measured tree")
     roots = {benchmark.INDEXED: 1 + clients + int(mixed), benchmark.SHARED: 1,
              "independent-gopls": count + int(mixed)}[row["arm"]]
     if any(sample["rootProcessCount"] is not None and sample["rootProcessCount"] != roots for sample in row["steady"]):
         raise ValueError("steady PSS sampling missed a product root")
     if raw.get("saveVariant") and ("firstCorrectMs" not in row.get("save", {}) or not row["save"].get("answerSHA256")):
         raise ValueError("complete observation has no verified post-save answer")
+    if raw.get("saveVariant") == "module-comment-reconnect":
+        saved = row["save"]
+        if saved["answerSHA256"] != row["initial"][0]["pairs"][0]["answerSHA256"]:
+            raise ValueError("reconnect changed the answer for the comment-only edit")
+        if row["arm"] == benchmark.INDEXED and not isinstance(saved.get("sameIndexEpoch"), bool):
+            raise ValueError("indexed reconnect lacks epoch evidence")
     return row
 
 
@@ -83,6 +93,14 @@ def summarize(raw):
             summary["saveFailedAttempts"] = sum(len(row.get("save", {}).get("failedAttempts", [])) for row in trials)
             if arm == benchmark.INDEXED:
                 summary["savesRetainingIndexEpoch"] = sum(row["save"]["sameIndexEpoch"] for row in passed)
+            if raw["saveVariant"] == "module-comment-reconnect":
+                summary["reconnectCPUSeconds"] = distribution(row["save"]["reconnectCPUSeconds"] for row in passed)
+        if raw["samples"].get("pssByRole"):
+            attributed = [sample["pssByRoleBytes"] for row in passed for sample in row["steady"]
+                          if sample["pssBytes"] is not None]
+            roles = {role for sample in attributed for role in sample}
+            summary["steadyPSSByRoleMiB"] = {role: distribution(sample.get(role, 0) / MIB for sample in attributed)
+                                             for role in sorted(roles)}
         rows.append(summary)
     return rows
 

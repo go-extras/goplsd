@@ -74,18 +74,12 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 		return nil, err
 	}
 	defer release()
-	spec, err := contextSpec(*resolved)
-	if err != nil {
-		return nil, err
-	}
-	if selection.Indexed {
-		spec, err = indexedSpec(*resolved, spec)
-		if err != nil {
-			return nil, err
-		}
+	spec, specErr := contextSpec(*resolved)
+	if specErr == nil && selection.Indexed {
+		spec, specErr = indexedSpec(*resolved, spec)
 	}
 	var beforeClose func([]string)
-	if spec.Indexed {
+	if specErr == nil && spec.Indexed {
 		var releaseArtifacts func()
 		beforeClose = func(ids []string) {
 			releaseArtifacts = s.index.pinReplacement(spec.ShardKey, ids)
@@ -98,6 +92,9 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 	}
 	if err := s.retireSuperseded(ctx, *resolved, beforeClose); err != nil {
 		return nil, err
+	}
+	if specErr != nil {
+		return nil, specErr
 	}
 	lease, err := s.manager.Acquire(ctx, spec, clientID, 0)
 	if err != nil {

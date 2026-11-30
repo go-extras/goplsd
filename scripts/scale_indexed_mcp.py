@@ -241,7 +241,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
         registration_root = checkout
         targets = [shared.probes(checkout, fixture, expected["identical"])]
     arm = row["arm"]
-    with shared.ProductTree() as tree:
+    with shared.ProductTree(pss_by_role=args.pss_by_role) as tree:
         try:
             started = time.monotonic_ns()
             with product(args, env, runtime, arm, tree, registration_root):
@@ -337,6 +337,9 @@ def evaluate(args):
               "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default"}
     if args.trace_log:
         header["trace"] = {"profiles": bool(args.profiles)}
+    if args.pss_by_role:
+        header["samples"]["pssByRole"] = True
+        header["samples"]["samplerSHA256"] = scale.digest(Path(shared.__file__))
     if args.save_body:
         header["saveVariant"] = "body"
     if args.reconnect_module:
@@ -408,6 +411,7 @@ def main():
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--trace-log", type=Path, help="capture private service traces for one indexed trial")
     parser.add_argument("--profiles", type=Path, help="write profiles into a new private directory during a trace trial")
+    parser.add_argument("--pss-by-role", action="store_true", help="attribute steady process-tree PSS to roots and descendants")
     mutation = parser.add_mutually_exclusive_group()
     mutation.add_argument("--save-body", action="store_true", help="time an oracle-verified body edit in an owned clone")
     mutation.add_argument("--reconnect-module", action="store_true", help="time a verified reconnect after a go.mod comment edit")

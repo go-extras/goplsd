@@ -408,6 +408,39 @@ python3 scripts/plot_module_reconciliation.py declaration-replay-summary.json \
   docs/scale-figures/indexed-mcp-module-replay.svg
 ```
 
+### Reconnecting the last indexed context
+
+Two paired Linux amd64 blocks used one checkout of the frozen 2,045-package
+fixture. The harness added a comment to `go.mod` in an owned clone and
+opened a new connection while the old client was still connected. For the
+independent control, the new connection started its own gopls process. Each
+cell measured from the completed write to the first verified definition and
+reference pair. The native control and both indexed builds matched the same
+answer digest in all six observations. The indexed harness required a new
+context ID and recorded whether it kept the underlying index epoch.
+
+| Mode | Median to verified answer (range) | Reconnect CPU (median) | Peak product PSS (range) | Same index epoch |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 1.80 s (1.77–1.83) | 6.56 s | 3,178–3,404 MiB | — |
+| Indexed MCP, `ffe85d1` | 19.71 s (19.69–19.74) | 26.79 s | 862–885 MiB | 0/2 |
+| Indexed MCP, `4a911b7` | 7.41 s (7.36–7.46) | 9.66 s | 823–843 MiB | 2/2 |
+
+![Time to the verified answer and CPU for reconnects after a Go module comment edit](scale-figures/indexed-mcp-module-reconnect.svg)
+
+Keeping the predecessor's artifacts cut median reconnect latency by 62%
+and CPU by 64%. The indexed reconnect still took about 4.1 times as long as
+the independent control in this scenario. Peak PSS covers the entire trial,
+including the interval with both client processes present. All observations
+completed without a failed attempt or an OOM kill.
+
+Build `ffe85d1` and `4a911b7` separately. Use `scripts/scale_indexed_mcp.py`
+from `4a911b7` for both, with `--contexts 1 --scenarios saved --rounds 2
+--extended --reconnect-module`. Use `--arms indexed-mcp --repeats 1` for each
+indexed cell and `--arms independent-gopls --repeats 2` for the native control.
+Run before, after, independent, after, before. To rebuild the chart, supply
+each `module-reconnect-*.json` [raw file](../research/performance-evidence/indexed-observations)
+as one variant to `compare_indexed_observations.py`.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations
@@ -461,7 +494,9 @@ editor, the parallel build used 11% less warm CPU and had a 14% lower peak
 PSS, while steady PSS increased by about 1,020 MiB. The five steady samples
 within each trial agreed. Their process-tree totals leave the source of the
 increase unresolved. A repeat with memory attributed to the broker, backend,
-and launchers is needed to explain it.
+and launchers is needed to explain it. The `--pss-by-role` option records root
+and descendant groups in each steady sample. The reducer rejects a breakdown
+whose sum differs from the process-tree total.
 
 For context, the earlier [independent gopls control](indexed-mcp-pilot.md)
 on the same frozen ten-worktree workloads recorded 94 ms for saved files and

@@ -40,11 +40,12 @@ class Probe:
 class ProductTree:
     """Sample only the owned product root and descendants, never the harness."""
 
-    def __init__(self, pid=None, *, sample_interval=.5):
-        self.roots = {pid} if pid is not None else set()
+    def __init__(self, pid=None, *, sample_interval=.5, pss_by_role=False):
+        self.roots = {pid: "product"} if pid is not None else {}
         self.lock = threading.Lock()
         self.ticks = os.sysconf("SC_CLK_TCK")
         self.sample_interval = sample_interval
+        self.pss_by_role = pss_by_role
         self.peak = None
         self.stop = threading.Event()
         self.worker = threading.Thread(target=self.poll, daemon=True)
@@ -57,13 +58,13 @@ class ProductTree:
         self.stop.set()
         self.worker.join()
 
-    def add(self, pid, _role):
+    def add(self, pid, role):
         with self.lock:
-            self.roots.add(pid)
+            self.roots[pid] = role
 
     def exited(self, pid, _role):
         with self.lock:
-            self.roots.discard(pid)
+            self.roots.pop(pid, None)
 
     def poll(self):
         while not self.stop.is_set():
@@ -84,19 +85,22 @@ class ProductTree:
             return {"cpuSeconds": None, "pssBytes": None, "processCount": None, "rootProcessCount": None, "descriptors": None}
         visited = set()
         with self.lock:
-            pending = list(self.roots)
+            roles = self.roots.copy()
+        pending = list(roles.items())
         roots = len(pending)
         if not roots:
             return {"cpuSeconds": 0.0, "pssBytes": 0 if memory else None, "processCount": 0,
                     "rootProcessCount": 0, "descriptors": 0 if memory else None}
         ticks = pss = descriptors = count = 0
+        by_role = {}
         missing = False
         waited = {}
         while pending:
-            pid = pending.pop()
+            pid, family = pending.pop()
             if pid in visited:
                 continue
             visited.add(pid)
+            family = roles.get(pid, family)
             path = Path("/proc") / str(pid)
             try:
                 stat = (path / "stat").read_text().rpartition(")")[2].split()
@@ -107,12 +111,16 @@ class ProductTree:
                 count += 1
                 for task in (path / "task").iterdir():
                     try:
-                        pending.extend(map(int, (task / "children").read_text().split()))
+                        pending.extend((int(child), family) for child in (task / "children").read_text().split())
                     except FileNotFoundError:
                         pass
                 if memory:
-                    pss += next(int(line.split()[1]) * 1024 for line in
-                                (path / "smaps_rollup").read_text().splitlines() if line.startswith("Pss:"))
+                    process_pss = next(int(line.split()[1]) * 1024 for line in
+                                       (path / "smaps_rollup").read_text().splitlines() if line.startswith("Pss:"))
+                    pss += process_pss
+                    if self.pss_by_role:
+                        role = family if pid in roles else family + "-descendants"
+                        by_role[role] = by_role.get(role, 0) + process_pss
                     descriptors += len(list((path / "fd").iterdir()))
             except (PermissionError, ProcessLookupError, FileNotFoundError, StopIteration):
                 missing = True
@@ -126,9 +134,12 @@ class ProductTree:
             except (PermissionError, FileNotFoundError, ProcessLookupError):
                 stable_cpu = False
                 break
-        return {"cpuSeconds": ticks / self.ticks if count and not memory and stable_cpu else None,
-                "pssBytes": pss if memory and count and not missing else None, "processCount": count,
-                "rootProcessCount": roots, "descriptors": descriptors if memory and not missing else None}
+        result = {"cpuSeconds": ticks / self.ticks if count and not memory and stable_cpu else None,
+                  "pssBytes": pss if memory and count and not missing else None, "processCount": count,
+                  "rootProcessCount": roots, "descriptors": descriptors if memory and not missing else None}
+        if self.pss_by_role and memory and not missing:
+            result["pssByRoleBytes"] = by_role
+        return result
 
 
 class Candidate:

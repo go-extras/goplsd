@@ -23,9 +23,15 @@ def compare(variants):
         for path in map(Path, paths):
             data = json.loads(path.read_text(encoding="utf-8"))
             current = {key: data[key] for key in WORKLOAD_KEYS}
+            current["saveVariant"] = data.get("saveVariant")
+            reconnect = current["saveVariant"] == "module-comment-reconnect"
+            arms = data["arms"]
+            if reconnect:
+                del current["arms"], current["repeats"]
             if workload is None:
                 workload = current
-            if current != workload or data["arms"] != ["indexed-mcp"] or data["smoke"]:
+            allowed = (["indexed-mcp"], ["independent-gopls"]) if reconnect else (["indexed-mcp"],)
+            if current != workload or arms not in allowed or data["smoke"]:
                 raise ValueError(f"{path.name} has a different workload")
             revision = data["brokerVCS"]["vcs.revision"]
             identity = {"revision": revision, "executableSHA256": data["brokerSHA256"]}
@@ -41,18 +47,15 @@ def compare(variants):
                 if cell in seen:
                     raise ValueError(f"duplicate cell {cell}")
                 seen.add(cell)
-                rows.append(row | {"arm": name})
+                rows.append(row | {"arm": name, "productArm": row["arm"]})
     return {"workload": workload, "builds": builds, "inputs": inputs, "rows": rows}
 
 
-def plot_single_worktree(rows, output, styles, clients):
+def plot_bursts(rows, output, styles, metrics, title):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    metrics = (("warmPairMs", "Median definition and references", 1000),
-               ("warmWallSeconds", "Full concurrent burst", 1),
-               ("warmCPUSeconds", "CPU for the burst", 1))
     figure, axes = plt.subplots(1, 3, figsize=(11, 3.2), layout="constrained")
     for axis, (metric, label, divisor) in zip(axes, metrics, strict=True):
         for i, row in enumerate(rows):
@@ -61,7 +64,9 @@ def plot_single_worktree(rows, output, styles, clients):
             if value is None:
                 axis.text(0.05, i, "No complete trial", va="center")
                 continue
-            bar = axis.barh(i, value / divisor, color=color)
+            stats = row[metric]
+            extent = [[(value - stats["min"]) / divisor], [(stats["max"] - value) / divisor]]
+            bar = axis.barh(i, value / divisor, color=color, xerr=extent if stats["n"] > 1 and metric != "warmPairMs" else None)
             axis.bar_label(bar, fmt="%.2f", padding=5)
         axis.set_title(label)
         axis.set_yticks(range(len(rows)), [styles[row["arm"]][0] for row in rows] if axis is axes[0] else [])
@@ -69,7 +74,6 @@ def plot_single_worktree(rows, output, styles, clients):
         axis.set_xlabel("Seconds")
         axis.margins(x=.22)
         axis.grid(axis="x", alpha=.25)
-    title = f"{clients} MCP clients sharing one indexed worktree"
     figure.suptitle(title, fontweight="bold")
     save_chart(figure, output, title)
     plt.close(figure)
@@ -91,8 +95,16 @@ def main():
     if args.figure:
         styles = {name: (name, *style) for name, style in zip(names, PALETTE)}
         clients = result["workload"]["samples"].get("clientsPerWorktree", 1)
-        if clients > 1 and {(row["scenario"], row["contexts"]) for row in result["rows"]} == {("saved", 1)}:
-            plot_single_worktree(result["rows"], args.figure, styles, clients)
+        if result["workload"]["saveVariant"] == "module-comment-reconnect":
+            metrics = (("saveToCorrectMs", "Save to verified answer", 1000),
+                       ("reconnectCPUSeconds", "CPU for the reconnect", 1),
+                       ("attachSeconds", "Initial connection", 1))
+            plot_bursts(result["rows"], args.figure, styles, metrics, "Reconnect after a go.mod comment edit")
+        elif clients > 1 and {(row["scenario"], row["contexts"]) for row in result["rows"]} == {("saved", 1)}:
+            metrics = (("warmPairMs", "Median definition and references", 1000),
+                       ("warmWallSeconds", "Full concurrent burst", 1),
+                       ("warmCPUSeconds", "CPU for the burst", 1))
+            plot_bursts(result["rows"], args.figure, styles, metrics, f"{clients} MCP clients sharing one indexed worktree")
         else:
             plot(result["rows"], args.figure, styles=styles, title="Indexed MCP verification under concurrent load")
 
