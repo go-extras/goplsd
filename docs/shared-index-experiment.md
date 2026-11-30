@@ -166,27 +166,52 @@ before that decision. Work in #50–#53 depends on explicit GO.
 
 ## Reproduce the experiment
 
-Use the frozen Linux profile and an isolated process namespace. Provide the
-pinned Go executable and built private gopls. Build the independent research
-module with the same Go toolchain. Download its module dependencies during
-preparation, before isolating the measured process. The executable is a
-standalone research worker.
+Use the frozen Linux profile and an isolated process namespace. Start from
+primary driver and candidate source at
+`acb3297e28a0ef49ab95c0cb96d7a14192264516`. Provide the pinned Go executable
+and built private gopls. Build the standalone research worker with that SDK.
+Download dependencies during preparation, before isolating the measured
+processes.
 
-```sh
-(cd research/shared-index && GOTOOLCHAIN=local /path/to/go mod download)
+```bash
+small=/tmp/shared-index-small
+run=/tmp/shared-index-ptah
+go_sdk=/path/to/go
+native_backend=/path/to/gopls
+index_candidate=/tmp/shared-index
+
+(cd research/shared-index && GOTOOLCHAIN=local "$go_sdk" mod download)
 (cd research/shared-index && CGO_ENABLED=0 GOPROXY=off GOSUMDB=off \
-  GOTOOLCHAIN=local /path/to/go build -trimpath -buildvcs=false \
-    -mod=readonly -o /tmp/shared-index .)
-bash scripts/run_shared_index.sh small /tmp/shared-index-small \
-  /path/to/go /path/to/gopls /tmp/shared-index
-bash scripts/run_shared_index.sh ptah /tmp/shared-index-ptah \
-  /path/to/go /path/to/gopls /tmp/shared-index
-python3 scripts/shared_index_report.py /tmp/shared-index-ptah/observations.json \
-  --controls /tmp/shared-index-small/controls.json \
-  --oracle /tmp/shared-index-ptah/oracle.json \
-  --prepared /tmp/shared-index-ptah/input \
-  --summary /tmp/shared-index-ptah/summary.json \
-  --chart /tmp/shared-index-ptah/gates.svg
+  GOTOOLCHAIN=local "$go_sdk" build -trimpath -buildvcs=false \
+    -mod=readonly -o "$index_candidate" .)
+bash scripts/run_shared_index.sh small "$small" "$go_sdk" "$native_backend" "$index_candidate"
+mkdir -p "$run"
+python3 scripts/shared_index_oracle.py prepare ptah --go "$go_sdk" --prepared "$run/input"
+python3 scripts/shared_index_oracle.py oracle ptah --go "$go_sdk" \
+  --backend "$native_backend" --prepared "$run/input" --output "$run/oracle.json"
+```
+
+Run the primary and independent cells in the recorded order. The driver
+numbers repetitions from zero and selects their arm order from the manifest.
+
+```bash
+common=(ptah --go "$go_sdk" --backend "$native_backend" --prepared "$run/input" --oracle "$run/oracle.json")
+primary=("${common[@]}" --candidate "$index_candidate" --output "$run/observations.json")
+python3 scripts/scale_shared_index.py "${primary[@]}" --repeat 0
+python3 scripts/scale_shared_index.py "${common[@]}" --arms independent-gopls \
+  --repeat 0 --scenarios identical --output "$run/independent.json"
+for repeat in 1 2 3 4; do
+  python3 scripts/scale_shared_index.py "${primary[@]}" --repeat "$repeat" --resume
+done
+```
+
+From the report checkout, reduce the primary series and the supplemental arm.
+
+```bash
+python3 scripts/shared_index_report.py "$run/observations.json" \
+  --controls "$small/controls.json" --oracle "$run/oracle.json" \
+  --independent "$run/independent.json" --prepared "$run/input" \
+  --summary "$run/summary.json" --chart "$run/gates.svg"
 ```
 
 Preparation downloads dependencies and compiles package exports before the
@@ -256,18 +281,12 @@ input identities. The summary preserves disk bytes, sampled physical memory,
 encode CPU, warm definition latency, and cold and warm full-reference RPCs
 for the fixed frequent-reference declaration.
 
-The primary observations use the driver and candidate source at
-`acb3297e28a0ef49ab95c0cb96d7a14192264516`. The layout study uses the same
-candidate binary and the instrumented driver at
-`dd28d14ec12b93344f7712b018a10aeedfba00bf`. Complete all five primary
-repetitions first. From the layout driver checkout, use the same prepared
-Ptah directory and run these cells in order.
+The layout study uses the same candidate binary and the instrumented driver
+at `dd28d14ec12b93344f7712b018a10aeedfba00bf`. Complete all five primary
+repetitions first. From the layout driver checkout, keep the paths and prepared
+Ptah directory above and run these cells in order.
 
 ```bash
-run=/tmp/shared-index-ptah
-go_sdk=/path/to/go
-native_backend=/path/to/gopls
-index_candidate=/tmp/shared-index
 python3 scripts/shared_index_oracle.py oracle ptah --go "$go_sdk" \
   --backend "$native_backend" --prepared "$run/input" \
   --layout-study --output "$run/oracle-layout.json"
@@ -289,7 +308,13 @@ For allocator attribution after worktree churn, use `--allocator-probe` with
 `scripts/shared_index_retention.py`. It records live heap, idle and released
 bytes, product CPU, and sampled PSS after a forced Go GC and scavenging pass.
 The probe is explicitly enabled for the short-lived diagnostic process and
-runs outside the decision timing samples.
+runs outside the decision timing samples. Pass both files in baseline then
+pruned order as `--allocator "$run/allocator-baseline.json" "$run/allocator-fixed.json"`
+to the report command. The report matches the fixture, toolchain, live payload
+counts, and oracle digests, then recomputes PSS from the five samples per
+window. It reports PSS above the fresh control before and after scavenging,
+along with heap counters and diagnostic CPU. The post-release window follows
+the earlier scavenging probe on the same process.
 
 ### Independent native gopls comparison
 
@@ -298,17 +323,8 @@ checkout and retains all connections. It uses the same frozen binary,
 worktrees, non-test query scope, admission schedule, warm concurrency, and
 independent oracle. CPU and PSS sum the owned native processes and their Go
 descendants. It records OOM or failed admissions and reports the complete
-worktree count. Use a separate output with
-the primary driver. Its trial runs after the first primary repetition, before
-the next repetition. From the primary driver checkout, with the paths above,
-run the same paced identical scenario.
-
-```bash
-python3 scripts/scale_shared_index.py ptah --go "$go_sdk" \
-  --backend "$native_backend" --prepared "$run/input" --oracle "$run/oracle.json" \
-  --arms independent-gopls --repeat 0 --scenarios identical \
-  --output "$run/independent.json"
-```
+worktree count. The staged reproduction above records its paced identical
+trial in a separate file between the first and second primary repetitions.
 
 ### Snapshot retention and admission attribution
 

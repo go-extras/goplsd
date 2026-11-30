@@ -117,6 +117,46 @@ class EvidenceTests(unittest.TestCase):
             report.summarize(dict(raw, observations=[dict(control, boundary=boundary)]), controls,
                              protocol, scale.digest(report.oracle.MANIFEST))
 
+    def test_allocator_recomputes_resident_excess_with_semantic_controls(self):
+        root = report.oracle.MANIFEST.parent / "evidence"
+        raw = evidence.read_json(root / "ptah" / "observations.json.gz")
+        baseline, pruned = (evidence.read_json(root / f"retention-{build}.json.gz") for build in ("baseline", "fixed"))
+
+        def probe(stage, drop):
+            after = dict(stage, pssBytes=stage["pssBytes"] - drop,
+                         samples=[dict(sample, pssBytes=sample["pssBytes"] - drop) for sample in stage["samples"]])
+            return {"before": {"heapAllocBytes": 123}, "after": {"heapAllocBytes": 100},
+                    "cpuSeconds": 0.2, "wallNanos": 10_000_000, "afterScavenging": after}
+
+        # Preserve the archived natural samples. Stand in for future scavenging samples.
+        drop = 128 * 2**20
+        for data in (baseline, pruned):
+            data["allocatorProbe"] = True
+            for row in data["observations"]:
+                churn, fresh = row["churn"], row["freshControl"]
+                churn["allocatorAfterChurn"] = probe(churn["divergedLivingSiblings"], drop)
+                churn["allocatorAfterRelease"] = probe(churn["releasedAll"], 0)
+                fresh["allocator"] = probe(fresh, 0)
+        result = report.allocator_results(raw, baseline, pruned, 2)
+        stages = result["builds"]["pruned"]["observations"][0]
+        excess = stages["churned"]["naturalPSSBytes"] - stages["fresh"]["naturalPSSBytes"]
+        self.assertEqual(stages["churned"]["naturalPSSAboveFreshBytes"], excess)
+        self.assertEqual(stages["churned"]["scavengedPSSAboveFreshBytes"], excess - drop)
+        self.assertEqual(stages["released"]["liveCheckouts"], 0)
+
+        row = pruned["observations"][0]
+        with patch.dict(row, finalOracleDigests=["stale", "answers"]):
+            with self.assertRaisesRegex(ValueError, "comparison answers differ"):
+                report.allocator_results(raw, baseline, pruned, 2)
+
+        after = row["churn"]["allocatorAfterChurn"]["afterScavenging"]
+        with patch.dict(after, pssBytes=after["pssBytes"] + 1):
+            with self.assertRaisesRegex(ValueError, "steady PSS differs"):
+                report.allocator_results(raw, baseline, pruned, 2)
+        with patch.dict(after, liveUniquePayloads=0):
+            with self.assertRaisesRegex(ValueError, "probe changed live or retained payload counts"):
+                report.allocator_results(raw, baseline, pruned, 2)
+
     def test_archived_pilot_rejects_a_wrong_warm_answer(self):
         pilot = report.oracle.MANIFEST.parent / "evidence" / "ptah-pilot"
         raw = evidence.read_json(pilot / "observations.json.gz")

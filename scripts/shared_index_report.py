@@ -26,16 +26,21 @@ def bounds(values):
     return [min(values), max(values)] if values else None
 
 
+def steady_pss(window, recorded):
+    samples = [sample["pssBytes"] for sample in window]
+    if len(samples) != 5:
+        raise ValueError("observation has an incomplete steady PSS sampling window")
+    steady = statistics.median(samples) if None not in samples else None
+    if steady != recorded:
+        raise ValueError("recorded steady PSS differs from the sample median")
+    return steady
+
+
 def observations(row, comparison):
     warm = [query["ms"] for client in row["warm"] for query in client]
     if len(warm) != comparison["initialWorktrees"] * comparison["warmRoundsPerWorktree"]:
         raise ValueError("observation has an incomplete warm workload")
-    samples = [sample["pssBytes"] for sample in row["steady"]]
-    if len(samples) != 5:
-        raise ValueError("observation has an incomplete steady PSS sampling window")
-    steady = statistics.median(samples) if None not in samples else None
-    if steady != row["steadyPSSBytes"]:
-        raise ValueError("recorded steady PSS differs from the sample median")
+    steady = steady_pss(row["steady"], row["steadyPSSBytes"])
     boundary = row["boundary"]
     before, after = boundary["cpuBeforeSeconds"], boundary["cpuAfterSeconds"]
     cpu = after - before if None not in (before, after) else None
@@ -319,6 +324,61 @@ def layout_results(raw, layouts, oracle_path, protocol):
     return {"oracleVerifiedPairs": pairs, "rows": detail}
 
 
+def allocator_stage(natural, probe):
+    scavenged = probe["afterScavenging"]
+    counts = {key: natural[key] for key in ("liveCheckouts", "liveUniquePayloads", "unreferencedBasePayloads")}
+    if any(scavenged[key] != value for key, value in counts.items()):
+        raise ValueError("allocator probe changed live or retained payload counts")
+    return {
+        **counts,
+        "naturalPSSBytes": steady_pss(natural["samples"], natural["pssBytes"]),
+        "scavengedPSSBytes": steady_pss(scavenged["samples"], scavenged["pssBytes"]),
+        "heapBefore": probe["before"],
+        "heapAfter": probe["after"],
+        "probeCPUSeconds": probe["cpuSeconds"],
+        "probeWallNanos": probe["wallNanos"],
+    }
+
+
+def allocator_results(raw, baseline, pruned, probe_count):
+    if baseline["candidateSHA256"] == pruned["candidateSHA256"]:
+        raise ValueError("allocator comparison requires two builds")
+    count = len(baseline["observations"])
+    if count < 2 or count != len(pruned["observations"]):
+        raise ValueError("allocator comparison requires matched diagnostic observations")
+    digests = baseline["observations"][0]["finalOracleDigests"]
+    if len(digests) != probe_count:
+        raise ValueError("allocator oracle probe count differs from the fixed workload")
+    results = {}
+    for label, data in (("baseline", baseline), ("pruned", pruned)):
+        if (data["smoke"] or not data["allocatorProbe"]
+                or any(data[key] != raw[key] for key in ("fixture", "tools"))):
+            raise ValueError("allocator comparison differs from the exact fixture or toolchain")
+        rows = []
+        for row in data["observations"]:
+            if row["finalOracleDigests"] != digests:
+                raise ValueError("allocator comparison answers differ")
+            churn, fresh = row["churn"], row["freshControl"]
+            stages = {
+                "churned": allocator_stage(churn["divergedLivingSiblings"], churn["allocatorAfterChurn"]),
+                "released": allocator_stage(churn["releasedAll"], churn["allocatorAfterRelease"]),
+                "fresh": allocator_stage(fresh, fresh["allocator"]),
+            }
+            if [stages[stage]["liveCheckouts"] for stage in ("churned", "released", "fresh")] != [2, 0, 2]:
+                raise ValueError("allocator comparison has unexpected live checkout counts")
+            if stages["churned"]["liveUniquePayloads"] != stages["fresh"]["liveUniquePayloads"]:
+                raise ValueError("churned and fresh processes have different live payload counts")
+            for prefix in ("natural", "scavenged"):
+                key = prefix + "PSSBytes"
+                observed, control = (stages[stage][key] for stage in ("churned", "fresh"))
+                stages["churned"][prefix + "PSSAboveFreshBytes"] = (
+                    observed - control if observed is not None and control is not None else None
+                )
+            rows.append(stages)
+        results[label] = {"candidateSHA256": data["candidateSHA256"], "observations": rows}
+    return {"finalOracleDigests": digests, "builds": results}
+
+
 def pilot_chart(raw, protocol, independent=None):
     comparison = protocol["comparison"]
     rows = {row["arm"]: row for row in raw["observations"]
@@ -382,6 +442,8 @@ def main():
     parser.add_argument("--prepared", type=Path, help="prepared Ptah inputs for materializing exact query coordinates")
     parser.add_argument("--layout", type=Path, nargs=3, help="plain, dense and postings observations")
     parser.add_argument("--layout-oracle", type=Path, help="matching oracle with the frequent-reference probe")
+    parser.add_argument("--allocator", type=Path, nargs=2, metavar=("BASELINE", "PRUNED"),
+                        help="allocator observations before and after base pruning")
     args = parser.parse_args()
     if not args.pilot and args.oracle is None:
         parser.error("the decision requires --oracle")
@@ -392,8 +454,8 @@ def main():
     protocol = json.loads(protocol_bytes)
     result = summarize(raw, evidence.read_json(args.controls), protocol,
                        sha256(protocol_bytes).hexdigest(), pilot=args.pilot)
+    probe_count = len(protocol["corpora"]["ptah"]["queries"])
     if args.oracle:
-        probe_count = len(protocol["corpora"]["ptah"]["queries"])
         result["oracleVerifiedPairs"] = evidence.verify(raw, args.oracle, protocol["comparison"], probe_count)
     if args.prepared:
         result["queryCoordinates"] = evidence.query_coordinates(args.prepared.resolve(), raw["fixture"])
@@ -406,6 +468,9 @@ def main():
             result["independentOracleVerifiedPairs"] = evidence.verify(independent_raw, args.oracle, protocol["comparison"], probe_count)
     if args.layout:
         result["layouts"] = layout_results(raw, [evidence.read_json(path) for path in args.layout], args.layout_oracle, protocol)
+    if args.allocator:
+        baseline, pruned = (evidence.read_json(path) for path in args.allocator)
+        result["allocator"] = allocator_results(raw, baseline, pruned, probe_count)
     scale.dump(args.summary, result)
     drawing = pilot_chart(raw, protocol, extra) if args.pilot else chart(result)
     args.chart.write_text(drawing, encoding="utf-8")
