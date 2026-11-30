@@ -37,7 +37,11 @@ func (f *directReconcileFactory) Open(ctx context.Context, spec Spec, generation
 	if err != nil {
 		return nil, err
 	}
-	return &directReconcileSession{fakeSession: session.(*fakeSession), factory: f, root: spec.Root}, nil
+	fake, ok := session.(*fakeSession)
+	if !ok {
+		return nil, errors.New("fake factory returned an unexpected session")
+	}
+	return &directReconcileSession{fakeSession: fake, factory: f, root: spec.Root}, nil
 }
 
 type directReconcileSession struct {
