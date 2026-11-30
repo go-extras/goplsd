@@ -62,6 +62,7 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 	spec.Key = indexedKey(spec.Key)
 	spec.ShardKey = indexedPrefix + spec.ProfileKey
 	spec.Indexed, spec.IndexTags = true, tags
+	spec.IndexGoHeaders = resolved.HasDirectGoSDK() && (profile.GoVersion == "go1.26.11" || profile.GoVersion == "go1.27.4")
 	return spec, nil
 }
 
@@ -105,6 +106,8 @@ func (p *indexPool) status() IndexStatus {
 		status.MetadataMatches += owned.MetadataMatches
 		status.ArtifactHits += owned.ArtifactHits
 		status.TypeChecks += owned.TypeChecks
+		status.ExternalBytes += owned.ExternalBytes
+		status.ExternalHashedBytes += owned.ExternalHashedBytes
 	}
 	return status
 }
@@ -181,7 +184,7 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 	group := p.acquire(spec)
 	identity := contract.Identity{ContextID: spec.ContextID, BackendEpoch: group.epoch, Generation: generation}
 	checkout := fmt.Sprintf("%s/%d", spec.Key, generation)
-	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs)
+	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs, spec.IndexGoHeaders)
 	if err != nil {
 		p.release(spec.ShardKey, group)
 		return nil, indexLoadError(identity, err)

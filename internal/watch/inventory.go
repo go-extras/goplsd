@@ -36,6 +36,7 @@ type Options struct {
 	bindings           map[string]rootBinding
 	configurationBases map[string]string
 	excludedPhysical   []string
+	goHeaders          *goHeaderPlan
 }
 
 type rootBinding struct {
@@ -48,7 +49,7 @@ type rootBinding struct {
 func (o Options) SamePinnedScope(other Options) bool {
 	if o.bindings == nil || other.bindings == nil || len(o.bindings) != len(other.bindings) ||
 		o.MaxFiles != other.MaxFiles || o.MaxBytes != other.MaxBytes || o.MaxRegistrations != other.MaxRegistrations ||
-		o.FilterRoot != other.FilterRoot || !slices.Equal(o.Roots, other.Roots) ||
+		o.FilterRoot != other.FilterRoot || !sameGoHeaders(o.goHeaders, other.goHeaders) || !slices.Equal(o.Roots, other.Roots) ||
 		!slices.Equal(o.ShallowRoots, other.ShallowRoots) || !slices.Equal(o.IdentityRoots, other.IdentityRoots) ||
 		!slices.Equal(o.Files, other.Files) || !slices.Equal(o.ExcludedRoots, other.ExcludedRoots) ||
 		!slices.Equal(o.Filters, other.Filters) || !slices.Equal(o.excludedPhysical, other.excludedPhysical) ||
@@ -182,13 +183,15 @@ type Fingerprint struct {
 	Mode              fs.FileMode
 	Modified          time.Time
 	DirectoryIdentity string
+	HeaderBytes       int
 }
 
 type Snapshot struct {
-	Entries  map[string]Fingerprint
-	Revision string
-	Bytes    int64
-	Roots    map[string]RootIdentity
+	Entries     map[string]Fingerprint
+	Revision    string
+	Bytes       int64
+	HashedBytes int64
+	Roots       map[string]RootIdentity
 }
 
 // RootIdentity is an in-memory observation used by proposal validation. It is

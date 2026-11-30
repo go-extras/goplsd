@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"time"
@@ -44,11 +45,11 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		}
 	}
 	start = time.Now()
-	if p.inputs != nil && prior != nil && prior.external != nil && discovery.graph == prior.graph && slices.Equal(prior.tags, p.Tags) {
+	if p.inputs != nil && prior != nil && prior.external != nil && p.goHeaders == prior.goHeaders && discovery.graph == prior.graph && slices.Equal(prior.tags, p.Tags) {
 		// The complete metadata, including every selected path, agrees with
 		// the prior build. The already pinned external scope covers it.
 		observed, scanErr := watch.Scan(ctx, prior.external.options)
-		if scanErr == nil {
+		if scanErr == nil && (!p.goHeaders || observed.Revision == prior.external.revision) {
 			discovery.external = prior.external
 			discovery.inputs = observed
 			if observed.Revision != prior.external.revision {
@@ -57,7 +58,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		}
 	}
 	if discovery.external == nil {
-		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes)
+		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes, p.goHeaders)
 	}
 	stats.elapsed("external-inventory", start)
 	if err != nil {
@@ -98,14 +99,22 @@ type externalWitness struct {
 	observations *watch.Observation[bool]
 }
 
-func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64) (*externalWitness, watch.Snapshot, error) {
+func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool) (*externalWitness, watch.Snapshot, error) {
 	deep, shallow, files := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	var selected []string
 	for _, p := range order {
 		if !watch.Within(root, p.Dir) {
 			if len(p.EmbedPatterns) > 0 {
 				deep[p.Dir] = true
 			} else {
 				shallow[p.Dir] = true
+			}
+			if goHeaders {
+				for _, names := range [][]string{p.GoFiles, p.EmbedFiles, p.SFiles, p.SysoFiles} {
+					for _, name := range names {
+						selected = append(selected, filepath.Join(p.Dir, name))
+					}
+				}
 			}
 		}
 		for m := p.Module; m != nil; m = m.Replace {
@@ -127,11 +136,14 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 	if err != nil {
 		return nil, watch.Snapshot{}, err
 	}
+	if goHeaders {
+		options = options.WithUnselectedGoHeaders(selected)
+	}
 	snapshot, err := watch.Scan(ctx, options)
 	if err != nil {
 		return nil, watch.Snapshot{}, err
 	}
-	return newExternalWitness(options, snapshot.Revision), snapshot, nil
+	return newExternalWitness(options.FixGoHeaders(snapshot), snapshot.Revision), snapshot, nil
 }
 
 func newExternalWitness(options watch.Options, revision string) *externalWitness {

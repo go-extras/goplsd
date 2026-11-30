@@ -112,6 +112,59 @@ func HashObservedFile(ctx context.Context, root *os.Root, name string, before fs
 	return hashFile(ctx, root, name, before, maxBytes, buffer)
 }
 
+// HashObservedPrefix reads a bounded probe through the same checked file
+// descriptor as HashObservedFile. Select returns the prefix length to hash,
+// or zero to hash the complete file. A nil selector uses the probe length
+// only when the file has bytes left after it. The complete size remains
+// subject to the byte budget even when only a prefix is hashed.
+func HashObservedPrefix(ctx context.Context, root *os.Root, name string, observed fs.FileInfo, maxBytes int64, probe, buffer []byte, selectPrefix func([]byte) int) (_ [sha256.Size]byte, _ fs.FileInfo, _ int, err error) {
+	if observed == nil || maxBytes < 0 || maxBytes == math.MaxInt64 || len(probe) == 0 {
+		return [sha256.Size]byte{}, nil, 0, fs.ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return [sha256.Size]byte{}, nil, 0, err
+	}
+	file, before, err := openRegular(root, name, observed)
+	if err != nil {
+		return [sha256.Size]byte{}, nil, 0, err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	if before.Size() < 0 || before.Size() > maxBytes {
+		return [sha256.Size]byte{}, nil, 0, ErrTooLarge
+	}
+	reader := contextReader{ctx, file}
+	probe = probe[:min(int64(len(probe)), before.Size())]
+	n, err := io.ReadFull(reader, probe)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return [sha256.Size]byte{}, nil, 0, ErrChanged
+	}
+	if err != nil {
+		return [sha256.Size]byte{}, nil, 0, err
+	}
+	prefix := n
+	if selectPrefix != nil {
+		prefix = selectPrefix(probe)
+	}
+	if prefix > 0 && prefix <= n && int64(prefix) < before.Size() {
+		after, err := verifyRead(ctx, file, before)
+		return sha256.Sum256(probe[:prefix]), after, prefix, err
+	}
+	hash := sha256.New()
+	_, _ = hash.Write(probe)
+	remaining, err := io.CopyBuffer(hash, io.LimitReader(reader, maxBytes-int64(n)+1), buffer)
+	if err != nil {
+		return [sha256.Size]byte{}, nil, 0, err
+	}
+	if int64(n)+remaining > maxBytes {
+		return [sha256.Size]byte{}, nil, 0, ErrTooLarge
+	}
+	if int64(n)+remaining != before.Size() {
+		return [sha256.Size]byte{}, nil, 0, ErrChanged
+	}
+	after, err := verifyRead(ctx, file, before)
+	return [sha256.Size]byte(hash.Sum(nil)), after, 0, err
+}
+
 func hashFile(ctx context.Context, root *os.Root, name string, before fs.FileInfo, maxBytes int64, buffer []byte) ([sha256.Size]byte, fs.FileInfo, error) {
 	if len(buffer) == 0 {
 		buffer = nil
@@ -145,6 +198,16 @@ func copyFile(ctx context.Context, root *os.Root, name string, observed fs.FileI
 	if err != nil {
 		return nil, err
 	}
+	if n > maxBytes {
+		return nil, ErrTooLarge
+	}
+	if n != before.Size() {
+		return nil, ErrChanged
+	}
+	return verifyRead(ctx, file, before)
+}
+
+func verifyRead(ctx context.Context, file *os.File, before fs.FileInfo) (fs.FileInfo, error) {
 	after, err := file.Stat()
 	if err != nil {
 		return nil, err
@@ -152,10 +215,7 @@ func copyFile(ctx context.Context, root *os.Root, name string, observed fs.FileI
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if n > maxBytes {
-		return nil, ErrTooLarge
-	}
-	if !after.Mode().IsRegular() || !os.SameFile(before, after) || n != before.Size() || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) || after.Mode() != before.Mode() {
+	if !after.Mode().IsRegular() || !os.SameFile(before, after) || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) || after.Mode() != before.Mode() {
 		return nil, ErrChanged
 	}
 	return after, nil

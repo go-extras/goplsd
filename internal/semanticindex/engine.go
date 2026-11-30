@@ -98,6 +98,7 @@ type snapshot struct {
 	external  *externalWitness
 	graph     [sha256.Size]byte
 	workspace [sha256.Size]byte
+	goHeaders bool
 }
 
 type checkout struct {
@@ -132,6 +133,7 @@ type publishRequest struct {
 	Generation uint64
 	inputs     map[string]watch.Fingerprint
 	validate   func(context.Context) error
+	goHeaders  bool
 }
 
 // Config fixes the compiler environment for all checkouts in the Engine.
@@ -172,11 +174,11 @@ func (e *Engine) Attach(ctx context.Context, checkout, root string, tags []strin
 // AttachObserved builds from the manager's immutable checkout inventory. The
 // manager must validate the checkout and the external witness before serving
 // the generation. Cache misses verify source bytes before parsing.
-func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags []string, inputs watch.Snapshot) (Publication, error) {
+func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags []string, inputs watch.Snapshot, goHeaders bool) (Publication, error) {
 	if inputs.Entries == nil {
 		return Publication{}, errors.New("observed attach requires checkout inputs")
 	}
-	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, inputs: inputs.Entries}, false)
+	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, inputs: inputs.Entries, goHeaders: goHeaders}, false)
 }
 
 // HoldForReplacement retains the current package facts and input witness for a
@@ -264,6 +266,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		}
 		prior = live.versions[live.current]
 		p.Root = prior.root
+		p.goHeaders = prior.goHeaders && p.inputs != nil
 		if p.Tags == nil {
 			p.Tags = prior.tags
 		}
@@ -301,6 +304,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if err != nil {
 		return Publication{}, err
 	}
+	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
 	builder.external = discovery.inputs.Entries
 	built, err := e.build(ctx, discovery.order, handoffs, &builder)
 	if err != nil {
@@ -337,7 +341,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		live = &checkout{versions: make(map[uint64]*snapshot)}
 		e.checkouts[p.Checkout] = live
 	}
-	live.versions[e.number] = &snapshot{set, p.Checkout, p.Root, p.Tags, e.number, external, discovery.graph, discovery.workspace}
+	live.versions[e.number] = &snapshot{set, p.Checkout, p.Root, p.Tags, e.number, external, discovery.graph, discovery.workspace, p.goHeaders}
 	live.current = e.number
 	if p.validate != nil {
 		delete(live.versions, p.Generation)
@@ -419,6 +423,8 @@ func (e *Engine) addMetrics(stats Work) {
 	e.totals.MetadataMatches += stats.MetadataMatches
 	e.totals.LogicalBytesRead += stats.LogicalBytesRead
 	e.totals.ObservedKeyBytes += stats.ObservedKeyBytes
+	e.totals.ExternalBytes += stats.ExternalBytes
+	e.totals.ExternalHashedBytes += stats.ExternalHashedBytes
 	e.totals.BytesHashed += stats.BytesHashed
 	e.totals.Parses += stats.Parses
 	e.totals.TypeChecks += stats.TypeChecks
@@ -641,15 +647,17 @@ func (e *Engine) pruneArtifacts() {
 // engine lookup map. Retiring snapshots held for replacement are counted as
 // handoffs. A busy slot can be building or releasing a generation.
 type Ownership struct {
-	Checkouts       int `json:"checkouts"`
-	Snapshots       int `json:"snapshots"`
-	ArtifactEntries int `json:"artifactEntries"`
-	Handoffs        int `json:"handoffs"`
-	BusySlots       int `json:"busySlots"`
-	MetadataJobs    int `json:"metadataJobs"`
-	MetadataMatches int `json:"metadataMatches"`
-	ArtifactHits    int `json:"artifactHits"`
-	TypeChecks      int `json:"typeChecks"`
+	Checkouts           int   `json:"checkouts"`
+	Snapshots           int   `json:"snapshots"`
+	ArtifactEntries     int   `json:"artifactEntries"`
+	Handoffs            int   `json:"handoffs"`
+	BusySlots           int   `json:"busySlots"`
+	MetadataJobs        int   `json:"metadataJobs"`
+	MetadataMatches     int   `json:"metadataMatches"`
+	ArtifactHits        int   `json:"artifactHits"`
+	TypeChecks          int   `json:"typeChecks"`
+	ExternalBytes       int64 `json:"externalBytes"`
+	ExternalHashedBytes int64 `json:"externalHashedBytes"`
 }
 
 func (e *Engine) Ownership() Ownership {
@@ -657,7 +665,8 @@ func (e *Engine) Ownership() Ownership {
 	defer e.mu.RUnlock()
 	status := Ownership{Checkouts: len(e.checkouts), ArtifactEntries: len(e.artifacts),
 		Handoffs: len(e.handoffs), BusySlots: len(e.buildSlot), MetadataJobs: e.totals.MetadataJobs,
-		MetadataMatches: e.totals.MetadataMatches, ArtifactHits: e.totals.Hits, TypeChecks: e.totals.TypeChecks}
+		MetadataMatches: e.totals.MetadataMatches, ArtifactHits: e.totals.Hits, TypeChecks: e.totals.TypeChecks,
+		ExternalBytes: e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
 	for _, live := range e.checkouts {
 		status.Snapshots += len(live.versions)
 	}

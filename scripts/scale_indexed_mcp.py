@@ -158,9 +158,14 @@ def service_state(args, runtime, env):
     status = scale_request_path.control(args, runtime, env, "status")
     contexts = (status["manager"].get("contexts") or [])
     backends = status.get("backendProcesses") or []
-    return {"indexedContexts": sum(item.get("indexed", False) for item in contexts),
-            "mcpClients": sum(item["clients"] for item in contexts), "editorSessions": len(status.get("editors") or []),
-            "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends)}
+    state = {"indexedContexts": sum(item.get("indexed", False) for item in contexts),
+             "mcpClients": sum(item["clients"] for item in contexts), "editorSessions": len(status.get("editors") or []),
+             "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends)}
+    index = status.get("index") or {}
+    for key in ("externalBytes", "externalHashedBytes"):
+        if key in index:
+            state[key] = index[key]
+    return state
 
 
 def source_save(row, root, fixture, expected, client):

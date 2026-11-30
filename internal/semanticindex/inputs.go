@@ -55,19 +55,21 @@ type packageVersion struct {
 
 // Work records the verified inputs and analysis performed for one publication.
 type Work struct {
-	MetadataJobs     int              `json:"metadataJobs"`
-	MetadataMatches  int              `json:"metadataMatches"`
-	LogicalBytesRead int64            `json:"logicalBytesRead"`
-	ObservedKeyBytes int64            `json:"observedKeyBytes"`
-	BytesHashed      int64            `json:"bytesHashed"`
-	Parses           int              `json:"parseActions"`
-	TypeChecks       int              `json:"typeCheckActions"`
-	Hits             int              `json:"cacheHits"`
-	Misses           int              `json:"cacheMisses"`
-	FactBytes        int64            `json:"encodedFactBytes"`
-	SerialBytes      int64            `json:"serializedBytes"`
-	StageNanos       map[string]int64 `json:"stageNanos"`
-	MissReasons      map[string]int   `json:"missReasons"`
+	MetadataJobs        int              `json:"metadataJobs"`
+	MetadataMatches     int              `json:"metadataMatches"`
+	LogicalBytesRead    int64            `json:"logicalBytesRead"`
+	ObservedKeyBytes    int64            `json:"observedKeyBytes"`
+	ExternalBytes       int64            `json:"externalBytes"`
+	ExternalHashedBytes int64            `json:"externalHashedBytes"`
+	BytesHashed         int64            `json:"bytesHashed"`
+	Parses              int              `json:"parseActions"`
+	TypeChecks          int              `json:"typeCheckActions"`
+	Hits                int              `json:"cacheHits"`
+	Misses              int              `json:"cacheMisses"`
+	FactBytes           int64            `json:"encodedFactBytes"`
+	SerialBytes         int64            `json:"serializedBytes"`
+	StageNanos          map[string]int64 `json:"stageNanos"`
+	MissReasons         map[string]int   `json:"missReasons"`
 }
 
 // graphDigest identifies the ordered metadata from the qualified Go command.
@@ -243,7 +245,7 @@ func (b *keyBuilder) verifyInput(path string, data []byte) error {
 		return nil
 	}
 	entry, ok := scope[path]
-	if !ok || !entry.Mode.IsRegular() || sha256.Sum256(data) != entry.Digest {
+	if !ok || !entry.Mode.IsRegular() || entry.HeaderBytes != 0 || sha256.Sum256(data) != entry.Digest {
 		return ErrInputsChanged
 	}
 	return nil
@@ -306,7 +308,7 @@ func (b *keyBuilder) fileKey(path string) (string, source, error) {
 		return b.stats.digest(data), source{data: data}, nil
 	}
 	entry, ok := scope[path]
-	if !ok || !entry.Mode.IsRegular() {
+	if !ok || !entry.Mode.IsRegular() || entry.HeaderBytes != 0 {
 		return "", source{}, ErrInputsChanged
 	}
 	if b.maxBytes > 0 {

@@ -630,6 +630,24 @@ run the reconnect command with `--arms indexed-mcp --repeats 1 --trace-log
 matches. The `external.coverage.*` events record file and byte totals.
 [Aggregate diagnostic evidence](../research/performance-evidence/indexed-external-coverage.json)
 
+### Checking only the Go header where it determines selection
+
+With a verified direct Go 1.26.11 or 1.27.4 SDK, indexed verification can hash
+only the package and import header of a Go file that the loader left outside
+the selected inputs of every package. It establishes a boundary by parsing
+the header and seeing the first declaration and its following delimiter.
+Warm observations compare the same prefix. The next discovery calculates a
+new boundary when the file set or prefix changes. Full hashes still cover
+selected inputs, embed scopes, symlinks, and headers whose boundary or imports
+require more evidence. The byte budget still counts complete file sizes.
+
+The engine regression checks a changed test body, a changed test package,
+and a build constraint that activates a file while preserving size and
+mtime. The MCP fixture verifies that an unchanged semantic answer survives a
+test-body edit and that changed selected dependency bytes still force a new
+generation. These are Linux target fixtures. Other Go SDKs keep the full
+hash policy.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations

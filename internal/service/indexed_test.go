@@ -193,6 +193,9 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	c.Assert(os.WriteFile(filepath.Join(root, "fixture.go"), []byte(source), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/indexfixture\n\ngo 1.26.11\n\nrequire example.test/dependency v1.0.0\n"), 0o600), qt.IsNil)
 	dependency := installIndexedDependency(t, ctx, root, moduleCache)
+	testFile := filepath.Join(filepath.Dir(dependency), "dependency_test.go")
+	const testHeader = "package dependency\n\nfunc testHelper() {\n"
+	c.Assert(os.WriteFile(testFile, []byte(testHeader+strings.Repeat("// test body\n", 800)+"}\n"), 0o600), qt.IsNil)
 	s, factory, runtimeDir := serveIndexedFixture(t, ctx)
 	registration := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
 		Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": {
@@ -208,6 +211,16 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	status := s.manager.Status()
 	c.Assert(status.Contexts, qt.HasLen, 1)
 	prior := status.Contexts[0].Identity
+
+	owned := s.index.status()
+	c.Assert(os.WriteFile(testFile, []byte(testHeader+"// Changed body.\n}\n"), 0o600), qt.IsNil)
+	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, arguments), qt.DeepEquals, before)
+	status = s.manager.Status()
+	c.Assert(status.Contexts, qt.HasLen, 1)
+	if owned.ExternalBytes > owned.ExternalHashedBytes {
+		c.Assert(status.Contexts[0].Identity, qt.Equals, prior)
+	}
+	prior = status.Contexts[0].Identity
 
 	info, err := os.Stat(dependency)
 	c.Assert(err, qt.IsNil)

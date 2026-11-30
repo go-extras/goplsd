@@ -99,7 +99,7 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	}
 	for index, scope := range s.scopes {
 		forced := index >= len(options.Roots)
-		if err := s.walkPath(scope.base.root, scope.name, scope.logical, scope.physical, nil, forced, 0, forced); err != nil {
+		if err := s.walkPath(scope.base.root, scope.name, scope.logical, scope.physical, nil, forced, 0, forced, 0); err != nil {
 			return Snapshot{}, err
 		}
 	}
@@ -115,7 +115,8 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 			if entry.IsDir() || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
 				return nil
 			}
-			return s.walk(base.root, name, filepath.Join(path, name), filepath.Join(base.physical, name), nil, true, 0)
+			logical := filepath.Join(path, name)
+			return s.walkPath(base.root, name, logical, filepath.Join(base.physical, name), nil, true, 0, false, options.goHeaderLimit(logical))
 		}); err != nil {
 			return Snapshot{}, err
 		}
@@ -155,10 +156,16 @@ func appendFingerprint(record []byte, path string, entry Fingerprint) []byte {
 	record = strconv.AppendInt(record, int64(len(path)), 10)
 	record = append(record, ':')
 	record = append(record, path...)
-	record = hex.AppendEncode(append(record, ':'), entry.Digest[:])
-	record = strconv.AppendInt(append(record, ':'), entry.Size, 10)
+	record = append(record, ':')
+	size, modified := entry.Size, entry.Modified.UnixNano()
+	if entry.HeaderBytes > 0 {
+		record = append(record, 'h')
+		size, modified = int64(entry.HeaderBytes), 0
+	}
+	record = hex.AppendEncode(record, entry.Digest[:])
+	record = strconv.AppendInt(append(record, ':'), size, 10)
 	record = strconv.AppendUint(append(record, ':'), uint64(entry.Mode), 10)
-	record = strconv.AppendInt(append(record, ':'), entry.Modified.UnixNano(), 10)
+	record = strconv.AppendInt(append(record, ':'), modified, 10)
 	record = append(record, ':')
 	record = append(record, entry.DirectoryIdentity...)
 	return append(record, '\n')
@@ -173,10 +180,10 @@ func (s *scanner) add(path string, fingerprint Fingerprint) error {
 }
 
 func (s *scanner) walk(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int) error {
-	return s.walkPath(parent, name, logical, physical, ancestors, forced, links, false)
+	return s.walkPath(parent, name, logical, physical, ancestors, forced, links, false, 0)
 }
 
-func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int, missingRoot bool) (resultErr error) {
+func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int, missingRoot bool, headerLimit int) (resultErr error) {
 	if err := s.ctx.Err(); err != nil {
 		return failure(contextCode(err), err)
 	}
@@ -260,7 +267,19 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if len(s.result.Entries) >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
-	digest, after, err := safefs.HashObservedFile(s.ctx, parent, name, info, s.options.MaxBytes-s.result.Bytes, s.buffer[:])
+	budget := s.options.MaxBytes - s.result.Bytes
+	var digest [sha256.Size]byte
+	var after fs.FileInfo
+	var headerBytes int
+	if headerLimit == 0 {
+		digest, after, err = safefs.HashObservedFile(s.ctx, parent, name, info, budget, s.buffer[:])
+	} else {
+		var selectPrefix func([]byte) int
+		if headerLimit < 0 {
+			headerLimit, selectPrefix = goHeaderProbeSize, goHeaderLength
+		}
+		digest, after, headerBytes, err = safefs.HashObservedPrefix(s.ctx, parent, name, info, budget, s.buffer[:headerLimit], s.buffer[:], selectPrefix)
+	}
 	if err != nil {
 		code := contract.CodeUnavailableRoot
 		switch {
@@ -278,10 +297,15 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if err := unchangedEntry(parent, name, after); err != nil {
 		return err
 	}
-	if err := s.add(logical, Fingerprint{Digest: digest, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime()}); err != nil {
+	if err := s.add(logical, Fingerprint{Digest: digest, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}); err != nil {
 		return err
 	}
 	s.result.Bytes += after.Size()
+	hashed := after.Size()
+	if headerBytes > 0 {
+		hashed = int64(headerBytes)
+	}
+	s.result.HashedBytes += hashed
 	return nil
 }
 

@@ -372,6 +372,10 @@ and type checks from successful publications in the resident groups. These
 counters expire with a group. Use the manager's activity and queue fields
 alongside them when checking cleanup under load.
 
+`index.externalBytes` and `index.externalHashedBytes` describe the external
+inventories used during successful index builds. The former counts the full
+file sizes charged to the inventory budget. The latter counts hashed bytes.
+
 `doctor` resolves a selected workspace and reports a concrete remediation on
 failure. `support --json` emits a local support bundle with project names and
 paths omitted by default; `--include-paths` explicitly includes them. Neither

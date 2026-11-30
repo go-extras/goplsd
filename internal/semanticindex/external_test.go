@@ -11,6 +11,66 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
+func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testing.T) {
+	ctx := t.Context()
+	root, engine := declarationTestIndex(t)
+	engine.maxFiles, engine.maxBytes = 20, 1<<20
+	dep, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDeclarationFixture(t, root, "go.mod", fmt.Sprintf("module example.test/app\n\ngo 1.26.11\nrequire example.test/dep v0.0.0\nreplace example.test/dep => %q\n", filepath.ToSlash(dep)))
+	writeDeclarationFixture(t, root, "fixture.go", "package app\nimport \"example.test/dep\"\nfunc Lookup() int { return dep.Value() }\n")
+	writeDeclarationFixture(t, dep, "go.mod", "module example.test/dep\n\ngo 1.26.11\n")
+	writeDeclarationFixture(t, dep, "dep.go", "package dep\nfunc Value() int { return 1 }\n")
+	const test = "package dep\n\nfunc testHelper() {\n"
+	writeDeclarationFixture(t, dep, "dep_test.go", test+strings.Repeat("// test body\n", 800)+"}\n")
+	const ignored = "//go:build freebsd\n\npackage dep\n\nfunc Extra() {}\n"
+	writeDeclarationFixture(t, dep, "tag.go", ignored)
+	inputs, err := watch.Scan(ctx, watch.Options{Roots: []string{root}, MaxFiles: 20, MaxBytes: 1 << 20, MaxRegistrations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := engine.AttachObserved(ctx, "fixture", root, nil, inputs, true)
+	if err != nil || pub.Work.ExternalBytes-pub.Work.ExternalHashedBytes < 9000 {
+		t.Fatalf("publication did not skip large test body: work=%+v error=%v", pub.Work, err)
+	}
+	checkCurrent := func(want bool) {
+		t.Helper()
+		current, err := engine.Current(ctx, pub.Checkout, pub.Generation)
+		if err != nil || current != want {
+			t.Fatalf("current=%t, want=%t, error=%v", current, want, err)
+		}
+	}
+	checkCurrent(true)
+	writeDeclarationFixture(t, dep, "dep_test.go", test+"// Smaller body.\n}\n")
+	checkCurrent(true)
+	replaceSameStat := func(name, data string) {
+		t.Helper()
+		path := filepath.Join(dep, name)
+		info, err := os.Stat(path)
+		if err != nil || info.Size() != int64(len(data)) {
+			t.Fatalf("replacement must keep the same size: %s, %v", name, err)
+		}
+		writeDeclarationFixture(t, dep, name, data)
+		if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replaceSameStat("tag.go", strings.Replace(ignored, "freebsd", "linux  ", 1))
+	checkCurrent(false)
+	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, func(ctx context.Context) error { return ctx.Err() })
+	if err != nil || pub.Work.MetadataJobs != 2 || pub.Work.TypeChecks != 2 {
+		t.Fatalf("activated source must be loaded and analyzed: work=%+v error=%v", pub.Work, err)
+	}
+	checkCurrent(true)
+	replaceSameStat("dep_test.go", strings.Replace(test, "package dep", "package bad", 1)+"// Smaller body.\n}\n")
+	checkCurrent(false)
+	if _, err := engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, func(ctx context.Context) error { return ctx.Err() }); err == nil {
+		t.Fatal("malformed test package was accepted")
+	}
+}
+
 func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) {
 	ctx := t.Context()
 	root, engine := declarationTestIndex(t)
@@ -36,7 +96,7 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) 
 	}
 	attach := func(id string, wantJobs, wantMatches int) Publication {
 		t.Helper()
-		result, err := engine.AttachObserved(ctx, id, root, nil, observe())
+		result, err := engine.AttachObserved(ctx, id, root, nil, observe(), false)
 		if err != nil || result.Work.MetadataJobs != wantJobs || result.Work.MetadataMatches != wantMatches {
 			t.Fatalf("attach %s got work %+v and error %v", id, result.Work, err)
 		}
@@ -129,7 +189,7 @@ func TestExternalWitnessDetectsNewPackageAndEmbedInputs(t *testing.T) {
 				t.Fatal(err)
 			}
 			order := []packageInput{{Dir: dependency, EmbedPatterns: test.patterns}}
-			witness, _, err := externalInputs(t.Context(), root, order, 20, 1024)
+			witness, _, err := externalInputs(t.Context(), root, order, 20, 1024, true)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -83,6 +83,12 @@ type Context struct {
 	evidence           *resolutionEvidence
 }
 
+// HasDirectGoSDK reports whether indexed resolution verified the actual Go
+// executable and its SDK defaults. Wrappers use ordinary resolution.
+func (c Context) HasDirectGoSDK() bool {
+	return c.evidence != nil && c.evidence.sdk.version == c.Profile.GoVersion
+}
+
 // Inspection returns a detached status view with arbitrary build inputs
 // redacted. The operational profile remains private to the resolver and keeper.
 func (p ResolvedProfile) Inspection() ResolvedProfile {
