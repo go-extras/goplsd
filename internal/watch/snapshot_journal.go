@@ -1,6 +1,9 @@
 package watch
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // SnapshotJournal is a fail-closed kernel observation established around a
 // complete inventory scan. It proves only that no selected filesystem change
@@ -21,7 +24,7 @@ func ScanTracked(ctx context.Context, options Options, previous Snapshot) (Snaps
 	snapshot, err := scan(ctx, pinned, previous, journal)
 	if err != nil {
 		if journal != nil {
-			_ = journal.close()
+			err = errors.Join(err, journal.close())
 		}
 		return Snapshot{}, nil, err
 	}
@@ -29,13 +32,11 @@ func ScanTracked(ctx context.Context, options Options, previous Snapshot) (Snaps
 		return snapshot, nil, nil
 	}
 	if snapshot.HasAliases {
-		_ = journal.close()
-		return snapshot, nil, nil
+		return snapshot, nil, journal.close()
 	}
 	current, currentErr := journal.current(ctx)
 	if currentErr != nil || !current {
-		_ = journal.close()
-		return snapshot, nil, currentErr
+		return snapshot, nil, errors.Join(currentErr, journal.close())
 	}
 	return snapshot, &SnapshotJournal{platform: journal}, nil
 }
@@ -85,7 +86,9 @@ func (s *snapshotObservationState) scan(ctx context.Context) (Snapshot, error) {
 		if err == nil && current {
 			return s.previous, nil
 		}
-		_ = s.journal.Close()
+		if closeErr := s.journal.Close(); closeErr != nil {
+			return Snapshot{}, closeErr
+		}
 		s.journal = nil
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, err
@@ -105,7 +108,7 @@ func (s *snapshotObservationState) scan(ctx context.Context) (Snapshot, error) {
 func (s *snapshotObservationState) close() {
 	s.closed = true
 	if s.journal != nil {
-		_ = s.journal.Close()
+		_ = s.journal.Close() //nolint:errcheck // Observation.Close has no error channel after all active callers have joined.
 		s.journal = nil
 	}
 }

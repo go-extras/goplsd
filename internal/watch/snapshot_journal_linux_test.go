@@ -30,7 +30,11 @@ func trackedSnapshotFile(t *testing.T) (string, Snapshot, *SnapshotJournal) {
 		}
 		t.Skip("filesystem does not support the snapshot journal")
 	}
-	t.Cleanup(func() { _ = journal.Close() })
+	t.Cleanup(func() {
+		if err := journal.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	current, err := journal.Current(t.Context())
 	if err != nil || !current {
 		t.Fatalf("new journal is current=%v: %v", current, err)
@@ -103,6 +107,7 @@ func TestSnapshotJournalRejectsFileAndDirectoryChanges(t *testing.T) {
 
 func TestSnapshotJournalRevalidatesReadOnlyOpen(t *testing.T) {
 	path, _, journal := trackedSnapshotFile(t)
+	// #nosec G304 -- path belongs to this test's owned temporary fixture.
 	file, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -122,11 +127,16 @@ func TestSnapshotJournalRevalidatesReadOnlyOpen(t *testing.T) {
 
 func TestSnapshotJournalRejectsHeldWritableOpen(t *testing.T) {
 	path, _, journal := trackedSnapshotFile(t)
+	// #nosec G304 -- path belongs to this test's owned temporary fixture.
 	file, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	current, err := journal.Current(t.Context())
 	if err != nil || current {
 		t.Fatalf("journal with a live writer is current=%v: %v", current, err)
@@ -140,6 +150,7 @@ func TestSnapshotJournalCoversHardLinkAndWritableMapping(t *testing.T) {
 		if err := os.Link(path, outside); err != nil {
 			t.Fatal(err)
 		}
+		// #nosec G304 -- outside belongs to this test's owned temporary fixture.
 		file, err := os.OpenFile(outside, os.O_RDWR, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -154,6 +165,7 @@ func TestSnapshotJournalCoversHardLinkAndWritableMapping(t *testing.T) {
 	})
 	t.Run("future writable mapping", func(t *testing.T) {
 		path, _, journal := trackedSnapshotFile(t)
+		// #nosec G304 -- path belongs to this test's owned temporary fixture.
 		file, err := os.OpenFile(path, os.O_RDWR, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -182,6 +194,7 @@ func TestSnapshotJournalRejectsPreexistingWritableMapping(t *testing.T) {
 	if err := os.WriteFile(path, []byte("package source\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// #nosec G304 -- path belongs to this test's owned temporary fixture.
 	file, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -193,13 +206,19 @@ func TestSnapshotJournalRejectsPreexistingWritableMapping(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = unix.Munmap(mapping) }()
+	defer func() {
+		if err := unix.Munmap(mapping); err != nil {
+			t.Error(err)
+		}
+	}()
 	_, journal, err := ScanTracked(t.Context(), testOptions(root), Snapshot{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if journal != nil {
-		_ = journal.Close()
+		if err := journal.Close(); err != nil {
+			t.Fatal(err)
+		}
 		t.Fatal("tracked scan accepted a preexisting writable mapping")
 	}
 }
@@ -261,7 +280,9 @@ func TestSnapshotJournalRejectsLogicalRootAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	if journal != nil {
-		_ = journal.Close()
+		if err := journal.Close(); err != nil {
+			t.Fatal(err)
+		}
 		t.Fatal("tracked scan accepted a logical root alias")
 	}
 }

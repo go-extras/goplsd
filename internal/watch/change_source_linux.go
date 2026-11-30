@@ -26,9 +26,32 @@ type inotifyChangeSource struct {
 	journal  *changeJournal
 	done     chan struct{}
 	close    sync.Once
+	closeErr error
 	options  Options
 	watches  map[int32]string
 	paths    map[string]int32
+}
+
+type changeSourceState struct {
+	mu  sync.Mutex
+	err error
+}
+
+func (s *changeSourceState) setError(err error) {
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.err == nil {
+		s.err = err
+	}
+	s.mu.Unlock()
+}
+
+func (s *changeSourceState) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
 }
 
 func newChangeSource(options Options) (ChangeSource, error) {
@@ -38,15 +61,12 @@ func newChangeSource(options Options) (ChangeSource, error) {
 	}
 	wake := [2]int{-1, -1}
 	if err := unix.Pipe2(wake[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
-		_ = unix.Close(fd)
-		return nil, errors.Join(ErrChangeSourceUnavailable, err)
+		return nil, errors.Join(ErrChangeSourceUnavailable, err, unix.Close(fd))
 	}
 	s := &inotifyChangeSource{fd: fd, wakeRead: wake[0], wakeSend: wake[1], journal: newChangeJournal(options.MaxFiles), done: make(chan struct{}), options: options, watches: make(map[int32]string), paths: make(map[string]int32)}
 	if err := s.arm(); err != nil {
-		_ = unix.Close(s.wakeRead)
-		_ = unix.Close(s.wakeSend)
-		_ = unix.Close(s.fd)
-		return nil, errors.Join(ErrChangeSourceUnavailable, err)
+		cleanupErr := errors.Join(unix.Close(s.wakeRead), unix.Close(s.wakeSend), unix.Close(s.fd))
+		return nil, errors.Join(ErrChangeSourceUnavailable, err, cleanupErr)
 	}
 	go s.run()
 	return s, nil
@@ -58,10 +78,11 @@ func (s *inotifyChangeSource) Drain() ChangeBatch       { return s.journal.drain
 
 func (s *inotifyChangeSource) Close() error {
 	s.close.Do(func() {
-		_, _ = unix.Write(s.wakeSend, []byte{1})
+		_, writeErr := unix.Write(s.wakeSend, []byte{1})
 		<-s.done
+		s.closeErr = errors.Join(writeErr, s.Err())
 	})
-	return nil
+	return s.closeErr
 }
 
 func (s *inotifyChangeSource) arm() error {
@@ -159,8 +180,10 @@ func (s *inotifyChangeSource) add(path string) error {
 	if err != nil {
 		return err
 	}
-	s.watches[int32(wd)] = path
-	s.paths[path] = int32(wd)
+	// #nosec G115 -- Linux inotify watch descriptors are signed 32-bit kernel values returned through an int API.
+	descriptor := int32(wd)
+	s.watches[descriptor] = path
+	s.paths[path] = descriptor
 	return nil
 }
 
@@ -168,10 +191,9 @@ func (s *inotifyChangeSource) run() {
 	defer close(s.done)
 	defer close(s.journal.wake)
 	defer func() {
-		_ = unix.Close(s.fd)
-		_ = unix.Close(s.wakeRead)
-		_ = unix.Close(s.wakeSend)
+		s.setError(errors.Join(unix.Close(s.fd), unix.Close(s.wakeRead), unix.Close(s.wakeSend)))
 	}()
+	// #nosec G115 -- Linux file descriptors fit the pollfd ABI's signed 32-bit field.
 	poll := []unix.PollFd{{Fd: int32(s.fd), Events: unix.POLLIN}, {Fd: int32(s.wakeRead), Events: unix.POLLIN}}
 	buffer := make([]byte, 64<<10)
 	for {
@@ -218,6 +240,7 @@ func (s *inotifyChangeSource) run() {
 func (s *inotifyChangeSource) consume(buffer []byte) bool {
 	const header = unix.SizeofInotifyEvent
 	for offset := 0; offset+header <= len(buffer); {
+		// #nosec G115 -- Preserve the kernel's signed 32-bit inotify descriptor bit pattern, including -1 for overflow.
 		wd := int32(binary.NativeEndian.Uint32(buffer[offset:]))
 		mask := binary.NativeEndian.Uint32(buffer[offset+4:])
 		nameLen := int(binary.NativeEndian.Uint32(buffer[offset+12:]))

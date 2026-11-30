@@ -60,11 +60,6 @@ func NewChangeSource(options Options) (ChangeSource, error) {
 	return newChangeSource(pinned)
 }
 
-type changeSourceState struct {
-	mu  sync.Mutex
-	err error
-}
-
 type changeJournal struct {
 	mu        sync.Mutex
 	wake      chan struct{}
@@ -129,21 +124,4 @@ func (j *changeJournal) drain() ChangeBatch {
 	j.mu.Unlock()
 	slices.SortFunc(batch.Changes, func(a, b PathChange) int { return strings.Compare(a.Path, b.Path) })
 	return batch
-}
-
-func (s *changeSourceState) setError(err error) {
-	if err == nil {
-		return
-	}
-	s.mu.Lock()
-	if s.err == nil {
-		s.err = err
-	}
-	s.mu.Unlock()
-}
-
-func (s *changeSourceState) Err() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.err
 }

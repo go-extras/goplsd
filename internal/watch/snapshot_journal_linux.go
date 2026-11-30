@@ -60,7 +60,7 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 		journal.watchDirectory(binding.physical)
 	}
 	if journal.dirty {
-		_ = journal.close()
+		_ = journal.close() //nolint:errcheck // Setup has already failed closed and this constructor cannot return a cleanup error.
 		return nil
 	}
 	return journal
@@ -156,8 +156,10 @@ func (j *platformSnapshotJournal) addWatch(path string, mask uint32) (int32, boo
 		j.dirty = true
 		return 0, false
 	}
-	j.watched[path] = int32(watch)
-	return int32(watch), true
+	// #nosec G115 -- Linux inotify watch descriptors are signed 32-bit kernel values returned through an int API.
+	descriptor := int32(watch)
+	j.watched[path] = descriptor
+	return descriptor, true
 }
 
 func (j *platformSnapshotJournal) invalidate() {
@@ -237,6 +239,7 @@ func (j *platformSnapshotJournal) drain(ctx context.Context) (map[int32]int, boo
 		switch {
 		case count > 0:
 			for offset := 0; offset+unix.SizeofInotifyEvent <= count; {
+				// #nosec G115 -- Preserve the kernel's signed 32-bit inotify descriptor bit pattern.
 				watch := int32(binary.NativeEndian.Uint32(j.buffer[offset : offset+4]))
 				mask := binary.NativeEndian.Uint32(j.buffer[offset+4 : offset+8])
 				length := int(binary.NativeEndian.Uint32(j.buffer[offset+12 : offset+16]))

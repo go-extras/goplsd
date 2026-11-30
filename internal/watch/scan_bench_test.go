@@ -91,7 +91,11 @@ func BenchmarkSnapshotJournalCurrent(b *testing.B) {
 	if journal == nil {
 		b.Skip("filesystem does not support the snapshot journal")
 	}
-	b.Cleanup(func() { _ = journal.Close() })
+	b.Cleanup(func() {
+		if err := journal.Close(); err != nil {
+			b.Error(err)
+		}
+	})
 	b.SetBytes(options.MaxBytes)
 	b.ReportAllocs()
 	for b.Loop() {
@@ -243,6 +247,7 @@ func BenchmarkSnapshotObservationExistingTree(b *testing.B) {
 			}
 			// Model a harness or agent validating one returned source file
 			// between semantic requests.
+			// #nosec G304 G703 -- The benchmark operator explicitly selects the source file to model a returned semantic result.
 			if _, err := os.ReadFile(query); err != nil {
 				b.Fatal(err)
 			}

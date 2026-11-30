@@ -183,7 +183,10 @@ func (s *session) start(ctx context.Context) error {
 	// Arm the advisory source before the baseline scan. Events racing with the
 	// scan may cause one redundant reconciliation, but cannot leave a later
 	// change invisible. Unsupported platforms retain the bounded poll fallback.
-	s.changeSource, _ = watch.NewChangeSource(options)
+	changeSource, changeErr := watch.NewChangeSource(options)
+	if changeErr == nil {
+		s.changeSource = changeSource
+	}
 	inventory, err := watch.Scan(ctx, options)
 	if err != nil {
 		return err
