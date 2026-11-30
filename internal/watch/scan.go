@@ -120,6 +120,10 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 			return Snapshot{}, err
 		}
 	}
+	providers, err := s.goProviders(roots)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	// A renamed root still has a safe descriptor, but no longer denotes the
 	// configured pathname. Refuse to publish its contents as a current snapshot.
 	for path, binding := range options.bindings {
@@ -141,6 +145,10 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	slices.Sort(paths)
 	hash := sha256.New()
 	record := s.buffer[:0]
+	for _, path := range providers {
+		record = strconv.AppendQuote(append(record[:0], "go-provider:"...), path)
+		_, _ = hash.Write(append(record, '\n'))
+	}
 	for _, path := range paths {
 		record = appendFingerprint(record[:0], path, s.result.Entries[path])
 		if _, err := hash.Write(record); err != nil {

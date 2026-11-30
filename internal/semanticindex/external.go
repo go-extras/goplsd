@@ -48,8 +48,13 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			return discoveredInputs{}, err
 		}
 	}
+	alternates, err := alternateModuleInputs(builder, order, environment, e.maxFiles)
+	if err != nil {
+		return discoveredInputs{}, err
+	}
 	start = time.Now()
-	if p.inputs != nil && prior != nil && prior.external != nil && p.goHeaders == prior.goHeaders && discovery.graph == prior.graph && slices.Equal(prior.tags, p.Tags) {
+	if p.inputs != nil && prior != nil && prior.external != nil && p.goHeaders == prior.goHeaders && discovery.graph == prior.graph && slices.Equal(prior.tags, p.Tags) &&
+		slices.Equal(alternates.directories, prior.external.options.GoCandidates) && slices.Equal(alternates.declarations, prior.external.alternateDeclarations) {
 		// The complete metadata, including every selected path, agrees with
 		// the prior build. The already pinned external scope covers it.
 		observed, scanErr := watch.Scan(ctx, prior.external.options)
@@ -58,11 +63,12 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			discovery.inputs = observed
 			if observed.Revision != prior.external.revision {
 				discovery.external = newExternalWitness(prior.external.options, observed.Revision)
+				discovery.external.alternateDeclarations = alternates.declarations
 			}
 		}
 	}
 	if discovery.external == nil {
-		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes, p.goHeaders)
+		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes, p.goHeaders, alternates)
 	}
 	stats.elapsed("external-inventory", start)
 	if err != nil {
@@ -98,13 +104,17 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 // An external witness retains only scan scope and revision. The file inventory
 // is temporary and is used to verify the bytes actually read by the builder.
 type externalWitness struct {
-	options      watch.Options
-	revision     string
-	observations *watch.Observation[bool]
+	options               watch.Options
+	revision              string
+	observations          *watch.Observation[bool]
+	alternateDeclarations []string
 }
 
-func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool) (*externalWitness, watch.Snapshot, error) {
+func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool, alternates alternateInputs) (*externalWitness, watch.Snapshot, error) {
 	deep, shallow, files := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, declaration := range alternates.declarations {
+		files[declaration] = true
+	}
 	var selected []string
 	for _, p := range order {
 		if !watch.Within(root, p.Dir) {
@@ -127,7 +137,7 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 			}
 		}
 	}
-	if len(deep)+len(shallow)+len(files) == 0 {
+	if len(deep)+len(shallow)+len(files)+len(alternates.directories) == 0 {
 		return nil, watch.Snapshot{}, nil
 	}
 	for dir := range deep {
@@ -135,7 +145,7 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 	}
 	options, err := watch.Pin(watch.Options{
 		Roots: slices.Sorted(maps.Keys(deep)), ShallowRoots: slices.Sorted(maps.Keys(shallow)),
-		Files: slices.Sorted(maps.Keys(files)), MaxFiles: maxFiles, MaxBytes: maxBytes, MaxRegistrations: 1,
+		Files: slices.Sorted(maps.Keys(files)), GoCandidates: alternates.directories, MaxFiles: maxFiles, MaxBytes: maxBytes, MaxRegistrations: 1,
 	})
 	if err != nil {
 		return nil, watch.Snapshot{}, err
@@ -147,7 +157,9 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 	if err != nil {
 		return nil, watch.Snapshot{}, err
 	}
-	return newExternalWitness(options.FixGoHeaders(snapshot), snapshot.Revision), snapshot, nil
+	witness := newExternalWitness(options.FixGoHeaders(snapshot), snapshot.Revision)
+	witness.alternateDeclarations = alternates.declarations
+	return witness, snapshot, nil
 }
 
 func newExternalWitness(options watch.Options, revision string) *externalWitness {
@@ -177,7 +189,8 @@ func (e *Engine) shareWitness(candidate *externalWitness) *externalWitness {
 	for _, live := range e.checkouts {
 		for _, snapshot := range live.versions {
 			current := snapshot.external
-			if current != nil && current.revision == candidate.revision && current.options.SamePinnedScope(candidate.options) {
+			if current != nil && current.revision == candidate.revision && current.options.SamePinnedScope(candidate.options) &&
+				slices.Equal(current.alternateDeclarations, candidate.alternateDeclarations) {
 				return current
 			}
 		}

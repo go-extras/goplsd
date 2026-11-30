@@ -647,17 +647,18 @@ func (e *Engine) pruneArtifacts() {
 // engine lookup map. Retiring snapshots held for replacement are counted as
 // handoffs. A busy slot can be building or releasing a generation.
 type Ownership struct {
-	Checkouts           int   `json:"checkouts"`
-	Snapshots           int   `json:"snapshots"`
-	ArtifactEntries     int   `json:"artifactEntries"`
-	Handoffs            int   `json:"handoffs"`
-	BusySlots           int   `json:"busySlots"`
-	MetadataJobs        int   `json:"metadataJobs"`
-	MetadataMatches     int   `json:"metadataMatches"`
-	ArtifactHits        int   `json:"artifactHits"`
-	TypeChecks          int   `json:"typeChecks"`
-	ExternalBytes       int64 `json:"externalBytes"`
-	ExternalHashedBytes int64 `json:"externalHashedBytes"`
+	Checkouts            int   `json:"checkouts"`
+	Snapshots            int   `json:"snapshots"`
+	ArtifactEntries      int   `json:"artifactEntries"`
+	Handoffs             int   `json:"handoffs"`
+	BusySlots            int   `json:"busySlots"`
+	MetadataJobs         int   `json:"metadataJobs"`
+	MetadataMatches      int   `json:"metadataMatches"`
+	ArtifactHits         int   `json:"artifactHits"`
+	TypeChecks           int   `json:"typeChecks"`
+	ExternalBytes        int64 `json:"externalBytes"`
+	ExternalHashedBytes  int64 `json:"externalHashedBytes"`
+	ExternalGoCandidates int   `json:"externalGoCandidates"`
 }
 
 func (e *Engine) Ownership() Ownership {
@@ -669,6 +670,11 @@ func (e *Engine) Ownership() Ownership {
 		ExternalBytes: e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
 	for _, live := range e.checkouts {
 		status.Snapshots += len(live.versions)
+		for _, snap := range live.versions {
+			if snap.external != nil {
+				status.ExternalGoCandidates += len(snap.external.options.GoCandidates)
+			}
+		}
 	}
 	return status
 }

@@ -162,7 +162,7 @@ def service_state(args, runtime, env):
              "mcpClients": sum(item["clients"] for item in contexts), "editorSessions": len(status.get("editors") or []),
              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends)}
     index = status.get("index") or {}
-    for key in ("externalBytes", "externalHashedBytes"):
+    for key in ("externalBytes", "externalHashedBytes", "externalGoCandidates"):
         if key in index:
             state[key] = index[key]
     return state

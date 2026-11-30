@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -24,9 +25,12 @@ import (
 type Options struct {
 	Roots []string
 	// ShallowRoots cover immediate files whose names and content affect package discovery.
-	ShallowRoots       []string
-	IdentityRoots      []string
-	Files              []string
+	ShallowRoots  []string
+	IdentityRoots []string
+	Files         []string
+	// GoCandidates report source-file presence in possible package directories.
+	// These directories may be missing, and their source bytes are never read.
+	GoCandidates       []string
 	ExcludedRoots      []string
 	Filters            []string
 	FilterRoot         string
@@ -51,7 +55,7 @@ func (o Options) SamePinnedScope(other Options) bool {
 		o.MaxFiles != other.MaxFiles || o.MaxBytes != other.MaxBytes || o.MaxRegistrations != other.MaxRegistrations ||
 		o.FilterRoot != other.FilterRoot || !sameGoHeaders(o.goHeaders, other.goHeaders) || !slices.Equal(o.Roots, other.Roots) ||
 		!slices.Equal(o.ShallowRoots, other.ShallowRoots) || !slices.Equal(o.IdentityRoots, other.IdentityRoots) ||
-		!slices.Equal(o.Files, other.Files) || !slices.Equal(o.ExcludedRoots, other.ExcludedRoots) ||
+		!slices.Equal(o.Files, other.Files) || !slices.Equal(o.GoCandidates, other.GoCandidates) || !slices.Equal(o.ExcludedRoots, other.ExcludedRoots) ||
 		!slices.Equal(o.Filters, other.Filters) || !slices.Equal(o.excludedPhysical, other.excludedPhysical) ||
 		!maps.Equal(o.configurationBases, other.configurationBases) {
 		return false
@@ -77,7 +81,7 @@ func Pin(options Options) (Options, error) {
 		return options, nil
 	}
 	options.bindings = make(map[string]rootBinding, len(options.Roots))
-	options.configurationBases = make(map[string]string, len(options.Files))
+	options.configurationBases = make(map[string]string, len(options.Files)+len(options.GoCandidates))
 	bind := func(root string) error {
 		physical, err := filepath.EvalSymlinks(root)
 		if err != nil {
@@ -105,7 +109,7 @@ func Pin(options Options) (Options, error) {
 			return Options{}, err
 		}
 	}
-	for _, file := range options.Files {
+	for _, file := range slices.Concat(options.Files, options.GoCandidates) {
 		base := ""
 		for _, root := range options.Roots {
 			if Within(root, file) && len(root) > len(base) {
@@ -115,18 +119,23 @@ func Pin(options Options) (Options, error) {
 		if base == "" {
 			base = filepath.Dir(file)
 			for {
+				if _, bound := options.bindings[base]; bound {
+					break
+				}
 				_, err := rootInfo(base)
 				if err == nil {
 					break
 				}
 				parent := filepath.Dir(base)
-				if !errors.Is(err, os.ErrNotExist) || parent == base {
+				if (!errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR)) || parent == base {
 					return Options{}, failure(contract.CodeUnavailableRoot, err)
 				}
 				base = parent
 			}
-			if err := bind(base); err != nil {
-				return Options{}, err
+			if _, bound := options.bindings[base]; !bound {
+				if err := bind(base); err != nil {
+					return Options{}, err
+				}
 			}
 		}
 		options.configurationBases[filepath.Clean(file)] = filepath.Clean(base)
@@ -250,6 +259,7 @@ func cloneOptions(o Options) Options {
 	o.ShallowRoots = slices.Clone(o.ShallowRoots)
 	o.IdentityRoots = slices.Clone(o.IdentityRoots)
 	o.Files = slices.Clone(o.Files)
+	o.GoCandidates = slices.Clone(o.GoCandidates)
 	o.ExcludedRoots = slices.Clone(o.ExcludedRoots)
 	o.excludedPhysical = slices.Clone(o.excludedPhysical)
 	o.Filters = slices.Clone(o.Filters)
@@ -259,12 +269,16 @@ func cloneOptions(o Options) Options {
 }
 
 func validateOptions(o Options) error {
-	if len(o.Roots)+len(o.ShallowRoots)+len(o.Files) == 0 || o.MaxFiles <= 0 || o.MaxBytes <= 0 || o.MaxRegistrations <= 0 {
+	if len(o.Roots)+len(o.ShallowRoots)+len(o.Files)+len(o.GoCandidates) == 0 || o.MaxFiles <= 0 || o.MaxBytes <= 0 || o.MaxRegistrations <= 0 {
 		return failure(contract.CodeInvalidConfiguration, nil)
+	}
+	if len(o.GoCandidates) > o.MaxFiles {
+		return failure(contract.CodeResourceExhausted, nil)
 	}
 	paths := append(append(slices.Clone(o.Roots), o.Files...), o.ExcludedRoots...)
 	paths = append(paths, o.ShallowRoots...)
 	paths = append(paths, o.IdentityRoots...)
+	paths = append(paths, o.GoCandidates...)
 	if o.FilterRoot != "" {
 		paths = append(paths, o.FilterRoot)
 	}
