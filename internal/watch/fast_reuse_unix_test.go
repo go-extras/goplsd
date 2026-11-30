@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package watch
 
@@ -16,12 +16,21 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func parallelReuseTempDir(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 func TestParallelReuseHashesFilesWithoutSafeIdentity(t *testing.T) {
-	if !linuxContentReuseSupported() {
-		t.Skip("parallel validation requires kernel 6.13+")
+	if !parallelReuseSupported() {
+		t.Skip("parallel validation is unavailable")
 	}
 	c := qt.New(t)
-	root := t.TempDir()
+	root := parallelReuseTempDir(t)
 	const content = "package fixture\n"
 	for i := range minimumParallelReuseEntries {
 		c.Assert(os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%03d.go", i)), []byte(content), 0o600), qt.IsNil)
@@ -57,11 +66,11 @@ func TestParallelReuseHashesFilesWithoutSafeIdentity(t *testing.T) {
 }
 
 func TestParallelReuseRejectsFilesystemChanges(t *testing.T) {
-	if !linuxContentReuseSupported() {
-		t.Skip("non-restorable Linux change identities require kernel 6.13+")
+	if !parallelReuseSupported() {
+		t.Skip("parallel validation is unavailable")
 	}
 	c := qt.New(t)
-	root := t.TempDir()
+	root := parallelReuseTempDir(t)
 	if !contentReuseFilesystem(root) {
 		t.Skip("temporary filesystem does not expose safe change identities")
 	}
@@ -184,11 +193,11 @@ func TestParallelReuseRejectsFilesystemChanges(t *testing.T) {
 }
 
 func TestParallelReuseFailsClosedForAliasesAndFilters(t *testing.T) {
-	if !linuxContentReuseSupported() {
-		t.Skip("non-restorable Linux change identities require kernel 6.13+")
+	if !parallelReuseSupported() {
+		t.Skip("parallel validation is unavailable")
 	}
 	c := qt.New(t)
-	root := t.TempDir()
+	root := parallelReuseTempDir(t)
 	if !contentReuseFilesystem(root) {
 		t.Skip("temporary filesystem does not expose safe change identities")
 	}
@@ -213,11 +222,11 @@ func TestParallelReuseFailsClosedForAliasesAndFilters(t *testing.T) {
 }
 
 func TestParallelReuseSupportsExternalInputForest(t *testing.T) {
-	if !linuxContentReuseSupported() {
-		t.Skip("non-restorable Linux change identities require kernel 6.13+")
+	if !parallelReuseSupported() {
+		t.Skip("parallel validation is unavailable")
 	}
 	c := qt.New(t)
-	base := t.TempDir()
+	base := parallelReuseTempDir(t)
 	if !contentReuseFilesystem(base) {
 		t.Skip("temporary filesystem does not expose safe change identities")
 	}
