@@ -322,8 +322,14 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 			}
 		}
 	}
-	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: stats, configs: make(map[string]string),
+	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: stats, checked: make(map[string]struct{}),
 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs, external: inputs.Entries}
+	if err := builder.verifyDeclaration(filepath.Join(p.Root, "go.mod"), false); err != nil {
+		return nil, nil, err
+	}
+	if err := builder.verifyDeclaration(filepath.Join(p.Root, "go.sum"), true); err != nil {
+		return nil, nil, err
+	}
 	if !e.reuse {
 		builder.namespace = p.Checkout
 	}

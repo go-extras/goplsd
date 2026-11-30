@@ -149,8 +149,9 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 }
 
 type moduleKey struct {
-	Path, Version, Dir, ConfigHash, GoVersion string
-	Replace                                   *moduleKey
+	Path, Version, Dir, GoMod, GoVersion string
+	Main                                 bool
+	Replace                              *moduleKey
 }
 
 type keyBuilder struct {
@@ -158,7 +159,7 @@ type keyBuilder struct {
 	maxBytes  int64
 	root      string
 	stats     *Work
-	configs   map[string]string
+	checked   map[string]struct{}
 	workspace map[string]watch.Fingerprint
 	external  map[string]watch.Fingerprint
 	toolchain string
@@ -218,56 +219,49 @@ func (b *keyBuilder) read(path string) ([]byte, error) {
 	return data, err
 }
 
-func (b *keyBuilder) config(path string, optional bool) (string, error) {
-	if cached, ok := b.configs[path]; ok {
-		return cached, nil
+// Declaration bytes must agree with the input observation even when their
+// selected package metadata and resulting artifacts are unchanged.
+func (b *keyBuilder) verifyDeclaration(path string, optional bool) error {
+	if _, ok := b.checked[path]; ok {
+		return nil
 	}
-	data, err := b.read(path)
+	_, err := b.read(path)
 	if optional && errors.Is(err, os.ErrNotExist) {
 		if _, existed := b.inputScope(path)[path]; existed {
-			return "", ErrInputsChanged
+			return ErrInputsChanged
 		}
-		return "", nil
+		err = nil
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
-	key := b.stats.digest(data)
-	b.configs[path] = key
-	return key, nil
+	b.checked[path] = struct{}{}
+	return nil
 }
 
 func (b *keyBuilder) module(m *module) (*moduleKey, error) {
 	if m == nil {
 		return nil, nil
 	}
-	var hash string
+	var declaration string
 	if m.GoMod != "" {
-		digest, err := b.config(m.GoMod, false)
-		if err != nil {
+		if err := b.verifyDeclaration(m.GoMod, false); err != nil {
 			return nil, err
 		}
-		hash = digest
+		declaration = logical(b.root, m.GoMod)
 	}
 	replacement, err := b.module(m.Replace)
 	if err != nil {
 		return nil, err
 	}
-	return &moduleKey{m.Path, m.Version, logical(b.root, m.Dir), hash, m.GoVersion, replacement}, nil
+	return &moduleKey{Path: m.Path, Version: m.Version, Dir: logical(b.root, m.Dir), GoMod: declaration,
+		GoVersion: m.GoVersion, Main: m.Main, Replace: replacement}, nil
 }
 
 func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (packageVersion, error) {
 	start := time.Now()
 	defer b.stats.elapsed("verified-input-hashing", start)
 	config, err := b.module(pkg.Module)
-	if err != nil {
-		return packageVersion{}, err
-	}
-	modHash, err := b.config(filepath.Join(b.root, "go.mod"), false)
-	if err != nil {
-		return packageVersion{}, err
-	}
-	sumHash, err := b.config(filepath.Join(b.root, "go.sum"), true)
 	if err != nil {
 		return packageVersion{}, err
 	}
@@ -306,13 +300,17 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 		}
 		imports[alias] = key
 	}
+	// The artifact depends on the selected Go graph and bytes, including
+	// language version and source positions. Declaration text is verified
+	// separately and may differ between equivalent builds.
 	value := struct {
-		Toolchain, Namespace, Name, ImportPath, Directory, GoMod, GoSum string
-		Module                                                          *moduleKey
-		Tags                                                            []string
-		Files                                                           []inputKey
-		ImportMap                                                       map[string]string
-	}{b.toolchain, b.namespace, pkg.Name, pkg.ImportPath, logical(b.root, pkg.Dir), modHash, sumHash,
+		Toolchain, Namespace, Name, ImportPath, Directory string
+		DependencyOnly                                    bool
+		Module                                            *moduleKey
+		Tags                                              []string
+		Files                                             []inputKey
+		ImportMap                                         map[string]string
+	}{b.toolchain, b.namespace, pkg.Name, pkg.ImportPath, logical(b.root, pkg.Dir), pkg.DepOnly,
 		config, b.tags, files, pkg.ImportMap}
 	encoded, err := json.Marshal(value)
 	if err != nil {

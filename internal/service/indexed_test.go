@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/testmodule"
@@ -80,6 +81,36 @@ func TestIndexedMCPWorktreeIsolation(t *testing.T) {
 	}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(foreign.IsError, qt.IsTrue)
+	oldContexts := s.manager.Status().Contexts
+	c.Assert(oldContexts, qt.HasLen, 2)
+	epoch := oldContexts[0].Identity.BackendEpoch
+	c.Assert(oldContexts[1].Identity.BackendEpoch, qt.Equals, epoch)
+	mod := "module example.test/indexfixture\n\ngo 1.26.11\n\n// Keep package semantics unchanged.\n"
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte(mod), 0o600), qt.IsNil)
+	mainArgs := map[string]any{"uri": mainURI, "byteOffset": strings.LastIndex(source, "Lookup")}
+	stale, err := main.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: mainArgs})
+	c.Assert(err, qt.IsNil)
+	c.Assert(stale.IsError, qt.IsTrue)
+	metadata, err := json.Marshal(stale.Meta[contract.ErrorMetadataKey])
+	c.Assert(err, qt.IsNil)
+	var failure contract.Failure
+	c.Assert(json.Unmarshal(metadata, &failure), qt.IsNil)
+	c.Assert(failure.Code, qt.Equals, contract.CodeStaleGeneration)
+	reconnected, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+	mainAnswer := callIndexedTool(t, ctx, reconnected, indexDefinition, mainArgs)
+	childAnswer := callIndexedTool(t, ctx, other, indexDefinition,
+		map[string]any{"uri": childURI, "byteOffset": strings.LastIndex(changed, "Lookup")})
+	c.Assert(mainAnswer.Locations, qt.HasLen, 1)
+	c.Assert(childAnswer.Locations, qt.HasLen, 1)
+	c.Assert(mainAnswer.Locations[0].URI, qt.Equals, watch.PathURI(mainFile))
+	c.Assert(mainAnswer.Locations[0].Range.Start.Line, qt.Equals, 2)
+	c.Assert(childAnswer.Locations[0].URI, qt.Equals, watch.PathURI(childFile))
+	c.Assert(childAnswer.Locations[0].Range.Start.Line, qt.Equals, 3)
+	contexts := s.manager.Status().Contexts
+	c.Assert(contexts, qt.HasLen, 2)
+	for _, item := range contexts {
+		c.Assert(item.Identity.BackendEpoch, qt.Equals, epoch)
+	}
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 

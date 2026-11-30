@@ -265,4 +265,29 @@ measured the binding check independently of a semantic query.
 The [raw samples](../research/performance-evidence/indexed-mcp-bound-resolution.json)
 include the measured source revision. Run `go test ./internal/workspace
 -run '^$' -bench '^BenchmarkRevalidateIndexedResolution$' -benchtime=8x`
-with a qualifying SDK. The corresponding process-tree A/B is running.
+with a qualifying SDK.
+
+The process-tree A/B used five MCP clients on one worktree and the same workload
+as the concurrency comparison. Both builds completed 20 verified warm pairs.
+The retained variant ran first. The full-resolution and retained variants
+measured median pair latency of 3.33 and 3.28 s, total warm elapsed time of
+14.70 and 13.49 s, and warm CPU of 24.60 and 23.27 s. Steady PSS was 361 and
+367 MiB. These two trials show a much smaller change than the resolver-only
+benchmark. The [raw observations](../research/performance-evidence/indexed-observations)
+are named `observation-sdk-fresh.json` and `observation-sdk-retained.json`.
+
+## Package reuse after declaration edits
+
+Package artifact keys use the selected modules and replacements, Go language
+version, target and tags, source and resource bytes, and dependency keys.
+The builder still verifies `go.mod` and `go.sum` against the input observation.
+A declaration edit that keeps the selected graph equivalent can reuse verified
+package artifacts. The broker still requires a new binding when the declaration
+revision changes.
+
+Regression tests cover comment edits, changes to an unused checksum entry,
+rejection of declaration bytes that differ from the observation, a changed
+dependency language version, and different definition positions after a
+replacement. The MCP integration test also reconnects the edited worktree and
+verifies that the neighboring worktree continues to answer against its own
+sources in the same shared index epoch.
