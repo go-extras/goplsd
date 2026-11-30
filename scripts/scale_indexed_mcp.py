@@ -200,6 +200,32 @@ def source_save(row, root, fixture, expected, client):
     raise ValueError("saved edit did not return its oracle answer")
 
 
+def module_reconnect(args, env, runtime, tree, row, client, probe):
+    previous = client.identity if isinstance(client, IndexedMCP) else None
+    declaration = probe.root / "go.mod"
+    before = declaration.read_bytes()
+    before_write = time.monotonic_ns()
+    declaration.write_bytes(before + b"\n// goplsd rebind benchmark, same package graph.\n")
+    written = time.monotonic_ns()
+    row["save"] = saved = {"writeMs": (written - before_write) / 1e6, "failedAttempts": []}
+    cpu = tree.cpu_seconds()
+    try:
+        with agent(args, env, runtime, row["arm"], probe.root, tree) as replacement:
+            handshake, ready = replacement.initialize()
+            answer = observe_query(replacement, probe)
+            if previous:
+                identity = replacement.identity
+                if identity["contextId"] == previous["contextId"]:
+                    raise ValueError("declaration edit did not require a new binding")
+                saved["sameIndexEpoch"] = identity["backendEpoch"] == previous["backendEpoch"]
+            saved["reconnectCPUSeconds"] = cpu_change(cpu, tree.cpu_seconds())
+            saved.update(firstCorrectMs=scale_worktrees.ms(written), initializeMs=handshake,
+                         workspaceReadyMs=ready, answerSHA256=answer["answerSHA256"])
+    except scale.MEASUREMENT_ERRORS as exc:
+        saved["failedAttempts"].append(dict(scale_worktrees.failure(exc), elapsedMs=scale_worktrees.ms(written)))
+        raise
+
+
 def execute_cell(args, runtime, targets, row, fixture, expected):
     env = oracle.environment(runtime, args.go, runtime)
     if args.trace_log:
@@ -208,7 +234,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
         env["GOPLSD_EXPERIMENT_PROFILES"] = str(args.profiles)
     shared.seed_caches(args.prepared, runtime)
     registration_root = args.prepared / "repository"
-    if args.save_body:
+    if args.save_body or args.reconnect_module:
         checkout = runtime / "checkout"
         scale.run("git", "-c", "advice.detachedHead=false", "clone", "-q", "--no-local", registration_root, checkout,
                   env=env, timeout=args.timeout)
@@ -271,6 +297,8 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                                 raise ValueError("indexed client identities do not match the requested worktrees")
                         if args.save_body:
                             source_save(row, registration_root, fixture, expected, clients[0])
+                        if args.reconnect_module:
+                            module_reconnect(args, env, runtime, tree, row, clients[0], client_targets[0][0])
                     row["afterAgentsExit"] = tree.sample(memory=True)
         finally:
             memory = [sample["pssBytes"] for sample in row.get("steady", [])]
@@ -311,6 +339,8 @@ def evaluate(args):
         header["trace"] = {"profiles": bool(args.profiles)}
     if args.save_body:
         header["saveVariant"] = "body"
+    if args.reconnect_module:
+        header["saveVariant"] = "module-comment-reconnect"
     cgroup = scale_worktrees.CGROUP
     if (cgroup / "cpu.max").exists():
         header["cgroup"] = {name: (cgroup / name).read_text().strip()
@@ -378,7 +408,9 @@ def main():
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--trace-log", type=Path, help="capture private service traces for one indexed trial")
     parser.add_argument("--profiles", type=Path, help="write profiles into a new private directory during a trace trial")
-    parser.add_argument("--save-body", action="store_true", help="time an oracle-verified body edit in an owned clone")
+    mutation = parser.add_mutually_exclusive_group()
+    mutation.add_argument("--save-body", action="store_true", help="time an oracle-verified body edit in an owned clone")
+    mutation.add_argument("--reconnect-module", action="store_true", help="time a verified reconnect after a go.mod comment edit")
     args = parser.parse_args()
     maximum = oracle.manifest()["comparison"]["initialWorktrees"]
     if any(not 1 <= count <= maximum for count in args.contexts) or min(args.repeats, args.rounds, args.timeout) <= 0:
@@ -386,12 +418,14 @@ def main():
     if any(len(values) != len(set(values)) for values in (args.arms, args.scenarios, args.contexts)):
         parser.error("select unique arms, scenarios, and context counts")
     if not 1 <= args.clients_per_worktree <= 16 or (args.clients_per_worktree > 1 and
-                                                   (args.arms != [INDEXED] or args.save_body or args.trace_log)):
+                                                   (args.arms != [INDEXED] or args.save_body or args.reconnect_module or args.trace_log)):
         parser.error("multiple clients require 2–16 clients per worktree and an indexed-only timing run")
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
-    if args.save_body and (args.contexts != [1] or args.variant != "identical"):
-        parser.error("a body-save trial starts from one unchanged checkout")
+    if (args.save_body or args.reconnect_module) and (args.contexts != [1] or args.variant != "identical"):
+        parser.error("an edit trial starts from one unchanged checkout")
+    if args.reconnect_module and args.scenarios != ["saved"]:
+        parser.error("the module reconnect uses saved-file clients")
     if args.trace_log and (args.resume or args.arms != [INDEXED] or args.contexts != [1]
                            or len(args.scenarios) != 1 or args.repeats != 1):
         parser.error("trace requires one indexed MCP trial with one worktree")

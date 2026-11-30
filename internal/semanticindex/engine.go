@@ -118,6 +118,7 @@ type Engine struct {
 	base        packageSet
 	artifacts   map[string]*artifact
 	checkouts   map[string]*checkout
+	handoffs    map[*packageSnapshot]struct{}
 	number      uint64
 	builds      int
 	totals      Work
@@ -165,6 +166,28 @@ type Publication struct {
 // Attach builds and publishes a new checkout.
 func (e *Engine) Attach(ctx context.Context, checkout, root string, tags []string) (Publication, error) {
 	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags}, false)
+}
+
+// HoldForReplacement retains the current package facts for a caller-owned
+// handoff. It leaves query and release rules for the checkout in effect. A
+// new build must derive and match the complete key before reusing a fact.
+func (e *Engine) HoldForReplacement(checkoutID string) (release func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	live := e.checkouts[checkoutID]
+	if !e.reuse || live == nil || live.current == 0 {
+		return nil
+	}
+	prior := live.versions[live.current].packageSnapshot
+	if e.handoffs == nil {
+		e.handoffs = make(map[*packageSnapshot]struct{})
+	}
+	e.handoffs[&prior] = struct{}{}
+	return func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		delete(e.handoffs, &prior)
+	}
 }
 
 // Update publishes a successor to the expected current generation.
@@ -294,6 +317,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 }
 
 func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (packageSet, *externalWitness, error) {
+	e.mu.RLock()
+	handoffs := slices.Collect(maps.Keys(e.handoffs))
+	e.mu.RUnlock()
 	start := time.Now()
 	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
 	if err != nil {
@@ -347,6 +373,9 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 		key := version.key
 		payload := e.artifacts[key]
 		if payload == nil {
+			payload = handoffArtifact(handoffs, input.ImportPath, key)
+		}
+		if payload == nil {
 			stats.Misses++
 			reason := "new-package"
 			if !e.reuse {
@@ -370,6 +399,19 @@ func (e *Engine) build(ctx context.Context, p publishRequest, stats *Work) (pack
 		set[input.ImportPath] = binding{payload, !input.DepOnly}
 	}
 	return set, external, nil
+}
+
+func handoffArtifact(handoffs []*packageSnapshot, importPath, key string) *artifact {
+	for _, prior := range handoffs {
+		pkg, changed := prior.delta[importPath]
+		if !changed {
+			pkg = prior.base[importPath]
+		}
+		if pkg.artifact != nil && pkg.artifact.key == key {
+			return pkg.artifact
+		}
+	}
+	return nil
 }
 
 func (e *Engine) addMetrics(stats Work) {
@@ -659,7 +701,7 @@ func (e *Engine) Stats() any {
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
 	return map[string]any{"work": total, "builds": e.builds, "liveCheckouts": len(e.checkouts),
-		"generations": generations, "basePackages": len(e.base), "deltaEntries": deltas,
+		"generations": generations, "basePackages": len(e.base), "deltaEntries": deltas, "replacementHandoffs": len(e.handoffs),
 		"snapshotMetadataEstimateBytes": snapshotMetadata, "maxCheckoutMetadataEstimateBytes": maxCheckoutMetadata,
 		"sharedBaseMetadataEstimateBytes": sharedBaseMetadata,
 		"liveUniquePayloads":              len(liveKeys), "unreferencedBasePayloads": unreferencedBase,

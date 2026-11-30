@@ -74,9 +74,6 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 		return nil, err
 	}
 	defer release()
-	if err := s.retireSuperseded(ctx, *resolved); err != nil {
-		return nil, err
-	}
 	spec, err := contextSpec(*resolved)
 	if err != nil {
 		return nil, err
@@ -86,6 +83,21 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 		if err != nil {
 			return nil, err
 		}
+	}
+	var beforeClose func([]string)
+	if spec.Indexed {
+		var releaseArtifacts func()
+		beforeClose = func(ids []string) {
+			releaseArtifacts = s.index.pinReplacement(spec.ShardKey, ids)
+		}
+		defer func() {
+			if releaseArtifacts != nil {
+				releaseArtifacts()
+			}
+		}()
+	}
+	if err := s.retireSuperseded(ctx, *resolved, beforeClose); err != nil {
+		return nil, err
 	}
 	lease, err := s.manager.Acquire(ctx, spec, clientID, 0)
 	if err != nil {
@@ -98,7 +110,7 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 	return binding, nil
 }
 
-func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Context) error {
+func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Context, beforeClose func([]string)) error {
 	if err := s.checkResolution(ctx, resolved); err != nil {
 		return err
 	}
@@ -111,6 +123,9 @@ func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Conte
 		}
 	}
 	s.mu.Unlock()
+	if beforeClose != nil {
+		beforeClose(ids)
+	}
 	for _, id := range ids {
 		if err := s.closeContext(ctx, id); err != nil {
 			return err

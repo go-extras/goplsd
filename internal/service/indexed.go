@@ -64,23 +64,25 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 }
 
 type indexGroup struct {
-	engine *semanticindex.Engine
-	epoch  uint64
-	users  int
-}
-
-// The manager owns all indexed leases. Groups keep only engines with an
-// opening or live session, and use the same active-context budget as gopls.
-type indexPool struct {
-	mu       sync.Mutex
-	groups   map[string]*indexGroup
+	engine   *semanticindex.Engine
+	sessions map[string]*indexedSession
 	epoch    uint64
-	maxBytes int64
-	maxFiles int
+	users    int
 }
 
-func newIndexPool(maxFiles int, maxBytes int64) *indexPool {
-	return &indexPool{groups: make(map[string]*indexGroup), maxFiles: maxFiles, maxBytes: maxBytes}
+// The manager owns all indexed leases. Groups live while they have a session
+// or a bounded replacement handoff.
+type indexPool struct {
+	mu           sync.Mutex
+	groups       map[string]*indexGroup
+	handoffSlots chan struct{}
+	epoch        uint64
+	maxBytes     int64
+	maxFiles     int
+}
+
+func newIndexPool(maxFiles int, maxBytes int64, maxHandoffs int) *indexPool {
+	return &indexPool{groups: make(map[string]*indexGroup), handoffSlots: make(chan struct{}, max(0, maxHandoffs)), maxFiles: maxFiles, maxBytes: maxBytes}
 }
 
 func (p *indexPool) acquire(spec manager.Spec) *indexGroup {
@@ -93,7 +95,7 @@ func (p *indexPool) acquire(spec manager.Spec) *indexGroup {
 			GoExecutable: spec.GoExecutable, BuildKey: spec.ProfileKey,
 			Environment: append(append([]string{}, spec.Environment...), "GOFLAGS=-mod=readonly", "GOPACKAGESDRIVER=off"),
 			Reuse:       true, Layout: "postings", MaxInputBytes: p.maxBytes, MaxInputFiles: p.maxFiles,
-		})}
+		}), sessions: make(map[string]*indexedSession)}
 		p.groups[spec.ShardKey] = group
 	}
 	group.users++
@@ -103,10 +105,48 @@ func (p *indexPool) acquire(spec manager.Spec) *indexGroup {
 func (p *indexPool) release(shard string, group *indexGroup) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.releaseLocked(shard, group)
+}
+
+func (p *indexPool) releaseLocked(shard string, group *indexGroup) {
 	group.users--
 	if group.users == 0 {
 		delete(p.groups, shard)
 	}
+}
+
+// pinReplacement keeps one predecessor's facts in the same profile shard.
+// Handoffs consume their own slots and expire when the replacing attach exits.
+// A saturated pool continues the ordinary retiring and opening path.
+func (p *indexPool) pinReplacement(shard string, ids []string) func() {
+	if len(ids) == 0 {
+		return nil
+	}
+	select {
+	case p.handoffSlots <- struct{}{}:
+	default:
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if group := p.groups[shard]; group != nil {
+		for _, id := range ids {
+			session := group.sessions[id]
+			if session == nil {
+				continue
+			}
+			if release := group.engine.HoldForReplacement(session.checkout); release != nil {
+				group.users++
+				return func() {
+					release()
+					p.release(shard, group)
+					<-p.handoffSlots
+				}
+			}
+		}
+	}
+	<-p.handoffSlots
+	return nil
 }
 
 func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint64) (manager.Session, error) {
@@ -121,6 +161,9 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 	session := &indexedSession{pool: p, group: group, shard: spec.ShardKey, root: spec.Root, checkout: publication.Checkout,
 		done: make(chan struct{}), closing: make(chan struct{}, 1)}
 	session.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
+	p.mu.Lock()
+	group.sessions[spec.ContextID] = session
+	p.mu.Unlock()
 	return session, nil
 }
 
@@ -245,7 +288,13 @@ func (s *indexedSession) Close(ctx context.Context) error {
 		return err
 	}
 	p := s.pool
-	p.release(s.shard, s.group)
+	p.mu.Lock()
+	id := s.Identity().ContextID
+	if s.group.sessions[id] == s {
+		delete(s.group.sessions, id)
+	}
+	p.releaseLocked(s.shard, s.group)
+	p.mu.Unlock()
 	close(s.done)
 	return nil
 }

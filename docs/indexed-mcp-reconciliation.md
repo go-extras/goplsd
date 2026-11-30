@@ -85,6 +85,31 @@ with `-benchtime=16x -count=1` per sample. For the middle variant, build
 `ffe85d1` with the revision-formatting loop and imports from `7ef907e`.
 [Raw scan trials](../research/performance-evidence/indexed-mcp-scan-metadata.json)
 
+Two paired Linux amd64 blocks compared the scan changes through five MCP
+clients on one worktree. Each of the four trials checked 20 warm pairs
+against the independent oracle. Every trial completed without an OOM kill.
+
+| Five clients on one worktree | Existing scanner, `374995e` | Updated scanner, `ffe85d1` |
+| --- | ---: | ---: |
+| Median pair latency by trial | 2.70, 2.70 s | 2.48, 2.52 s |
+| Warm burst elapsed | 10.83, 10.82 s | 9.95, 10.11 s |
+| Warm burst CPU | 20.04, 20.04 s | 18.38, 18.64 s |
+| Steady PSS | 365, 362 MiB | 369, 371 MiB |
+| Peak PSS | 897, 869 MiB | 937, 895 MiB |
+
+![Warm query latency, duration, and CPU for the two paired scanner trials](scale-figures/indexed-mcp-file-metadata.svg)
+
+The per-trial latency median fell by 8.4% in the first block and 6.7% in the
+second. Warm CPU fell by 8.3% and 7.0%. Steady PSS was 5–9 MiB higher in the
+updated build. The experiment measures a reduction in the cost of exact
+validation. Full-content validation remains on each observation.
+
+Use `--contexts 1 --clients-per-worktree 5 --scenarios saved --repeats 1
+--rounds 4 --extended --arms indexed-mcp` in the five-client workload. Run
+the original, updated, updated, and original binaries in order. Supply the
+four `observation-file-metadata-*.json` [raw files](../research/performance-evidence/indexed-observations)
+as separate variants to `compare_indexed_observations.py` to plot the trials.
+
 ## Git worktree routing
 
 The resolver used to prove Git membership for every registered worktree each
@@ -314,6 +339,17 @@ dependency language version, and different definition positions after a
 replacement. The MCP integration test also reconnects the edited worktree and
 verifies that the neighboring worktree continues to answer against its own
 sources in the same shared index epoch.
+
+An indexed attach replacing a binding in the same profile can hold the prior
+package facts across retirement, even when the prior binding was the only
+resident context. The predecessor's routes and generation still retire. The
+new build must prove the complete package keys before reusing those facts.
+The handoff holds immutable package maps for the duration of the replacement
+and uses a separate capacity equal to the initialization limit. If that
+capacity is full, the ordinary reopen path proceeds. A native MCP test
+performs four declaration replacements and checks that only the first
+binding type-checks, while the superseded bindings reject tool requests and
+the last retirement releases the shard.
 
 Six alternating blocks used an isolated macOS arm64 fixture with 160 Go
 packages and Go 1.27.4. Each sample covered eight reconciliations with a new

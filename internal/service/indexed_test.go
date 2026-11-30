@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,9 +19,69 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/semanticindex"
 	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/watch"
 )
+
+func TestIndexedMCPReplacementRetainsPackageFacts(t *testing.T) {
+	c := qt.New(t)
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(stop)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	declaration := filepath.Join(root, "go.mod")
+	const mod = "module example.test/replacement\n\ngo 1.26.11\n"
+	const source = "package fixture\n\nfunc Lookup() {}\nfunc Use() { Lookup() }\n"
+	name := filepath.Join(root, "fixture.go")
+	c.Assert(os.WriteFile(declaration, []byte(mod), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(name, []byte(source), 0o600), qt.IsNil)
+	s, factory, runtimeDir := serveIndexedFixture(t, ctx)
+	registration := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
+		Root: root, Profiles: map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}},
+	}})
+	c.Assert(registration.Error, qt.IsNil)
+	args := map[string]any{"uri": watch.PathURI(name), "byteOffset": strings.LastIndex(source, "Lookup")}
+	selection := bridge.Selection{Root: root, Indexed: true}
+	client, _ := selectedNativeClient(t, ctx, runtimeDir, selection)
+	first := callIndexedTool(t, ctx, client, indexDefinition, args)
+	before := s.manager.Status().Contexts
+	c.Assert(before, qt.HasLen, 1)
+	initial := before[0]
+	const replacements = 4
+	for i := range replacements {
+		c.Assert(os.WriteFile(declaration, []byte(fmt.Sprintf("%s\n// Rebind %d.\n", mod, i)), 0o600), qt.IsNil)
+		previous := client
+		client, _ = selectedNativeClient(t, ctx, runtimeDir, selection)
+		answer := callIndexedTool(t, ctx, client, indexDefinition, args)
+		c.Assert(answer.Locations, qt.DeepEquals, first.Locations)
+		stale, err := previous.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: args})
+		c.Assert(err, qt.IsNil)
+		c.Assert(stale.IsError, qt.IsTrue)
+	}
+	after := s.manager.Status().Contexts
+	c.Assert(after, qt.HasLen, 1)
+	c.Assert(after[0].Identity.ContextID, qt.Not(qt.Equals), initial.Identity.ContextID)
+	c.Assert(after[0].Identity.BackendEpoch, qt.Equals, initial.Identity.BackendEpoch)
+	s.index.mu.Lock()
+	engine := s.index.groups[after[0].ShardKey].engine
+	s.index.mu.Unlock()
+	stats, ok := engine.Stats().(map[string]any)
+	c.Assert(ok, qt.IsTrue)
+	work, ok := stats["work"].(semanticindex.Work)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(work.Hits, qt.Equals, replacements)
+	c.Assert(work.TypeChecks, qt.Equals, 1)
+	c.Assert(stats["replacementHandoffs"], qt.Equals, 0)
+	c.Assert(stats["liveCheckouts"], qt.Equals, 1)
+	c.Assert(s.closeContext(ctx, after[0].ContextID), qt.IsNil)
+	s.index.mu.Lock()
+	groups := len(s.index.groups)
+	s.index.mu.Unlock()
+	c.Assert(groups, qt.Equals, 0)
+	c.Assert(s.index.handoffSlots, qt.HasLen, 0)
+	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+}
 
 func TestIndexedMCPWorktreeIsolation(t *testing.T) {
 	c := qt.New(t)

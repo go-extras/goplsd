@@ -88,6 +88,7 @@ type Service struct {
 	registry        *project.Registry
 	resolver        *workspace.Resolver
 	manager         *manager.Manager
+	index           *indexPool
 	editors         *editor.Registry
 	observer        *Observer
 	mu              sync.Mutex
@@ -119,11 +120,12 @@ func New(config Config, factory manager.Factory) (*Service, error) {
 		config.Logger = slog.New(slog.NewJSONHandler(io.Discard, nil))
 	}
 	observer := NewObserver(config.Logger)
-	contexts, err := manager.New(&observedFactory{Factory: factory, observer: observer, index: newIndexPool(config.Limits.MaxFiles, config.Limits.MaxInventoryBytes)}, config.Limits)
+	index := newIndexPool(config.Limits.MaxFiles, config.Limits.MaxInventoryBytes, config.Limits.MaxInitializations)
+	contexts, err := manager.New(&observedFactory{Factory: factory, observer: observer, index: index}, config.Limits)
 	if err != nil {
 		return nil, err
 	}
-	return &Service{config: config, registry: registry, resolver: workspace.NewResolver(config.Go, config.Environment), manager: contexts, observer: observer, contexts: make(map[string]ContextRecord), connections: make(map[net.Conn]struct{}), searchSlots: make(chan struct{}, min(4, config.Limits.MaxConcurrent))}, nil
+	return &Service{config: config, registry: registry, resolver: workspace.NewResolver(config.Go, config.Environment), manager: contexts, index: index, observer: observer, contexts: make(map[string]ContextRecord), connections: make(map[net.Conn]struct{}), searchSlots: make(chan struct{}, min(4, config.Limits.MaxConcurrent))}, nil
 }
 
 func (s *Service) identity() string {
