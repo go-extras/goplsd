@@ -1,4 +1,4 @@
-package main
+package semanticindex
 
 import (
 	"bytes"
@@ -17,14 +17,11 @@ import (
 	"golang.org/x/tools/go/types/objectpath"
 )
 
-type span struct {
+// Span contains a logical file identity and a zero-based UTF-16 range.
+type Span struct {
 	File                   string
 	StartLine, StartColumn int
 	EndLine, EndColumn     int
-}
-
-func (s span) asSlice() []any {
-	return []any{s.File, s.StartLine, s.StartColumn, s.EndLine, s.EndColumn}
 }
 
 type occurrence struct {
@@ -42,15 +39,15 @@ type artifact struct {
 
 type factIndex interface {
 	lookup(file string, offset int) (occurrence, bool)
-	definition(symbol string) (span, bool)
-	references(symbol string) []span
+	definition(symbol string) (Span, bool)
+	references(symbol string) []Span
 	hasMappedLocation(symbol string) bool
 }
 
 type plainFacts struct {
 	byFile map[string][]occurrence
-	defs   map[string]span
-	refs   map[string][]span
+	defs   map[string]Span
+	refs   map[string][]Span
 	mapped map[string]struct{}
 }
 
@@ -58,7 +55,7 @@ type packageBatch struct {
 	fset      *token.FileSet
 	packages  map[string]*types.Package
 	artifacts map[string]*artifact
-	stats     *metrics
+	stats     *Work
 	layout    string
 }
 
@@ -144,7 +141,10 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 		result.facts = plain
 		if b.layout != "plain" {
 			start = time.Now()
-			dense := pack(plain, b.layout == "postings")
+			dense, err := pack(plain, b.layout == "postings")
+			if err != nil {
+				return nil, err
+			}
 			b.stats.FactBytes += int64(dense.postingBytes())
 			b.stats.elapsed("layout-encoding", start)
 			result.facts = dense
@@ -186,9 +186,9 @@ func supported(obj types.Object) bool {
 func utf16Column(line []byte) int {
 	column := 0
 	for len(line) > 0 {
-		rune, width := utf8.DecodeRune(line)
+		character, width := utf8.DecodeRune(line)
 		column++
-		if rune > 0xffff {
+		if character > 0xffff {
 			column++
 		}
 		line = line[width:]
@@ -222,8 +222,8 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 		data[src.name] = src.data
 	}
 	a.byFile = make(map[string][]occurrence)
-	a.defs = make(map[string]span)
-	a.refs = make(map[string][]span)
+	a.defs = make(map[string]Span)
+	a.refs = make(map[string][]Span)
 	for _, declared := range []bool{true, false} {
 		identifiers := info.Uses
 		if declared {
@@ -247,7 +247,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 				a.mapped[key] = struct{}{}
 			}
 			body := data[start.Filename]
-			location := span{
+			location := Span{
 				File:        start.Filename,
 				StartLine:   start.Line - 1,
 				StartColumn: utf16Column(body[start.Offset-start.Column+1 : start.Offset]),
@@ -288,12 +288,12 @@ func (a *plainFacts) lookup(file string, offset int) (occurrence, bool) {
 	return sites[at], true
 }
 
-func (a *plainFacts) definition(symbol string) (span, bool) {
+func (a *plainFacts) definition(symbol string) (Span, bool) {
 	value, ok := a.defs[symbol]
 	return value, ok
 }
 
-func (a *plainFacts) references(symbol string) []span {
+func (a *plainFacts) references(symbol string) []Span {
 	return a.refs[symbol]
 }
 

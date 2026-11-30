@@ -17,6 +17,8 @@ import (
 	"runtime"
 	"runtime/debug"
 	"time"
+
+	"github.com/go-extras/goplsd/internal/semanticindex"
 )
 
 type request struct {
@@ -25,20 +27,35 @@ type request struct {
 	Params params          `json:"params"`
 }
 
-func (e *engine) dispatch(ctx context.Context, r request) (any, error) {
+type params struct {
+	semanticindex.Query
+	Root string   `json:"root"`
+	Tags []string `json:"tags"`
+}
+
+func dispatch(ctx context.Context, index *semanticindex.Engine, r request) (any, error) {
 	switch r.Method {
 	case "index", "attach":
-		return e.publish(ctx, r.Params, false)
+		return index.Attach(ctx, r.Params.Checkout, r.Params.Root, r.Params.Tags)
 	case "update":
-		return e.publish(ctx, r.Params, true)
+		return index.Update(ctx, r.Params.Checkout, r.Params.Generation, r.Params.Tags)
 	case "definition", "references":
-		return e.query(r.Params, r.Method == "references")
+		result, err := index.Lookup(ctx, r.Params.Query, r.Method == "references")
+		if err != nil {
+			return nil, err
+		}
+		locations := make([][]any, 0, len(result.Locations))
+		for _, loc := range result.Locations {
+			locations = append(locations, []any{loc.File, loc.StartLine, loc.StartColumn, loc.EndLine, loc.EndColumn})
+		}
+		return map[string]any{"checkout": result.Checkout, "generation": result.Generation, "tags": result.Tags,
+			"coverage": "complete", "locations": locations, "historical": result.Historical}, nil
 	case "release":
-		return nil, e.release(r.Params)
+		return nil, index.Release(ctx, r.Params.Checkout, r.Params.Generation)
 	case "stats":
-		return e.stats(), nil
+		return index.Stats(), nil
 	case "measureLayoutWire":
-		return e.measureWire()
+		return index.MeasureWire()
 	case "probeAllocator":
 		if os.Getenv("SHARED_INDEX_ALLOCATOR_DIAGNOSTIC") != "1" {
 			return nil, errors.New("allocator diagnostic is disabled")
@@ -63,8 +80,12 @@ func probeAllocator() any {
 	return map[string]any{"before": before, "after": read(), "wallNanos": elapsed.Nanoseconds()}
 }
 
-func (e *engine) serve(conn net.Conn) {
-	defer conn.Close()
+func serve(index *semanticindex.Engine, conn net.Conn) {
+	defer func() {
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			fmt.Fprintln(os.Stderr, err)
+		}
+	}()
 	lines := bufio.NewScanner(conn)
 	lines.Buffer(make([]byte, 4096), 32<<20)
 	replies := json.NewEncoder(conn)
@@ -74,14 +95,14 @@ func (e *engine) serve(conn net.Conn) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		result, err := e.dispatch(ctx, call)
+		result, err := dispatch(ctx, index, call)
 		cancel()
 		reply := map[string]any{"jsonrpc": "2.0", "id": call.ID}
 		if err != nil {
 			// Stderr is owned by the caller and excluded from published results.
 			fmt.Fprintln(os.Stderr, err)
 			code, message := -32001, "index request rejected"
-			if errors.Is(err, errStaleGeneration) {
+			if errors.Is(err, semanticindex.ErrStaleGeneration) {
 				code, message = -32002, "stale generation"
 			}
 			reply["error"] = map[string]any{"code": code, "message": message}
@@ -95,13 +116,14 @@ func (e *engine) serve(conn net.Conn) {
 }
 
 func buildKey(goPath string) (string, error) {
+	// #nosec G304 -- The caller explicitly selects the absolute Go executable to hash.
 	binary, err := os.Open(goPath)
 	if err != nil {
 		return "", err
 	}
-	defer binary.Close()
 	key := sha256.New()
-	if _, err := io.Copy(key, binary); err != nil {
+	_, readErr := io.Copy(key, binary)
+	if err := errors.Join(readErr, binary.Close()); err != nil {
 		return "", err
 	}
 	environment, err := exec.Command(goPath, "env", "-json", "GOOS", "GOARCH", "CGO_ENABLED", "GOWORK",
@@ -122,7 +144,7 @@ func buildKey(goPath string) (string, error) {
 	return hex.EncodeToString(key.Sum(nil)), nil
 }
 
-func run() error {
+func run() (err error) {
 	socket := flag.String("socket", "", "path to an owned Unix socket")
 	goPath := flag.String("go", "", "absolute pinned Go executable path")
 	reuse := flag.String("reuse", "on", "share package artifacts across checkout incarnations (on or off)")
@@ -135,14 +157,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	index := &engine{goPath: *goPath, buildKey: key, reuse: *reuse == "on", layout: *layout,
-		artifacts: make(map[string]*artifact), checkouts: make(map[string]*checkout),
-		totals: metrics{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}}
+	index := semanticindex.New(semanticindex.Config{
+		GoExecutable: *goPath, BuildKey: key, Layout: *layout, Reuse: *reuse == "on",
+	})
 	listener, err := net.Listen("unix", *socket)
 	if err != nil {
 		return err
 	}
-	defer listener.Close()
+	defer func() { err = errors.Join(err, listener.Close()) }()
 	if err := os.Chmod(*socket, 0o600); err != nil {
 		return err
 	}
@@ -151,7 +173,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		go index.serve(conn)
+		go serve(index, conn)
 	}
 }
 

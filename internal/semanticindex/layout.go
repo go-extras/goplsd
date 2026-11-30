@@ -1,9 +1,11 @@
-package main
+package semanticindex
 
 import (
 	"cmp"
 	"encoding/binary"
+	"errors"
 	"maps"
+	"math"
 	"slices"
 )
 
@@ -34,29 +36,42 @@ type denseFacts struct {
 	mapped    map[string]struct{}
 }
 
-func (d *denseFacts) intern(symbol string) uint32 {
+type layoutPacker struct {
+	*denseFacts
+	overflow bool
+}
+
+func (d *layoutPacker) number(value int) uint32 {
+	if value < 0 || int64(value) > math.MaxUint32 {
+		d.overflow = true
+		return 0
+	}
+	return uint32(value)
+}
+
+func (d *layoutPacker) intern(symbol string) uint32 {
 	if symbol == "" {
 		return 0
 	}
 	if id := d.symbolIDs[symbol]; id != 0 {
 		return id
 	}
-	id := uint32(len(d.symbols))
+	id := d.number(len(d.symbols))
 	d.symbolIDs[symbol] = id
 	d.symbols = append(d.symbols, symbol)
 	return id
 }
 
-func (d *denseFacts) encodeSpan(s span) coordinate {
-	return coordinate{d.fileIDs[s.File], uint32(s.StartLine), uint32(s.StartColumn), uint32(s.EndLine), uint32(s.EndColumn)}
+func (d *layoutPacker) encodeSpan(s Span) coordinate {
+	return coordinate{d.fileIDs[s.File], d.number(s.StartLine), d.number(s.StartColumn), d.number(s.EndLine), d.number(s.EndColumn)}
 }
 
-func (d *denseFacts) decodeSpan(c coordinate) span {
-	return span{d.files[c[0]], int(c[1]), int(c[2]), int(c[3]), int(c[4])}
+func (d *denseFacts) decodeSpan(c coordinate) Span {
+	return Span{d.files[c[0]], int(c[1]), int(c[2]), int(c[3]), int(c[4])}
 }
 
-func pack(a *plainFacts, compressed bool) *denseFacts {
-	d := &denseFacts{
+func pack(a *plainFacts, compressed bool) (*denseFacts, error) {
+	d := layoutPacker{denseFacts: &denseFacts{
 		fileIDs:   make(map[string]uint32, len(a.byFile)),
 		files:     slices.Sorted(maps.Keys(a.byFile)),
 		symbolIDs: make(map[string]uint32),
@@ -64,14 +79,14 @@ func pack(a *plainFacts, compressed bool) *denseFacts {
 		defs:      make(map[uint32]coordinate, len(a.defs)),
 		encoded:   compressed,
 		mapped:    a.mapped,
-	}
+	}}
 	for number, file := range d.files {
-		d.fileIDs[file] = uint32(number)
-		start := uint32(len(d.sites))
+		d.fileIDs[file] = d.number(number)
+		start := d.number(len(d.sites))
 		for _, site := range a.byFile[file] {
-			d.sites = append(d.sites, denseOccurrence{d.intern(site.symbol), uint32(site.start), uint32(site.end)})
+			d.sites = append(d.sites, denseOccurrence{d.intern(site.symbol), d.number(site.start), d.number(site.end)})
 		}
-		d.fileRows = append(d.fileRows, row{start, uint32(len(d.sites))})
+		d.fileRows = append(d.fileRows, row{start, d.number(len(d.sites))})
 	}
 	for _, key := range slices.Sorted(maps.Keys(a.defs)) {
 		d.defs[d.intern(key)] = d.encodeSpan(a.defs[key])
@@ -93,7 +108,7 @@ func pack(a *plainFacts, compressed bool) *denseFacts {
 		d.refCount += len(coords)
 		at := d.symbolIDs[key]
 		if compressed {
-			start := uint32(len(d.postings))
+			start := d.number(len(d.postings))
 			var previous coordinate
 			for _, current := range coords {
 				for field := range current {
@@ -101,14 +116,17 @@ func pack(a *plainFacts, compressed bool) *denseFacts {
 				}
 				previous = current
 			}
-			d.refRows[at] = row{start, uint32(len(d.postings))}
+			d.refRows[at] = row{start, d.number(len(d.postings))}
 		} else {
-			start := uint32(len(d.refs))
+			start := d.number(len(d.refs))
 			d.refs = append(d.refs, coords...)
-			d.refRows[at] = row{start, uint32(len(d.refs))}
+			d.refRows[at] = row{start, d.number(len(d.refs))}
 		}
 	}
-	return d
+	if d.overflow {
+		return nil, errors.New("package facts exceed the packed layout range")
+	}
+	return d.denseFacts, nil
 }
 
 func (d *denseFacts) lookup(file string, offset int) (occurrence, bool) {
@@ -138,24 +156,24 @@ func (d *denseFacts) lookup(file string, offset int) (occurrence, bool) {
 	return occurrence{d.symbols[site.symbol], int(site.start), int(site.end), site.symbol != 0}, true
 }
 
-func (d *denseFacts) definition(symbol string) (span, bool) {
+func (d *denseFacts) definition(symbol string) (Span, bool) {
 	value, ok := d.defs[d.symbolIDs[symbol]]
 	if !ok {
-		return span{}, false
+		return Span{}, false
 	}
 	return d.decodeSpan(value), true
 }
 
-func (d *denseFacts) references(symbol string) []span {
+func (d *denseFacts) references(symbol string) []Span {
 	run := d.refRows[d.symbolIDs[symbol]]
 	if !d.encoded {
-		result := make([]span, 0, run.end-run.start)
+		result := make([]Span, 0, run.end-run.start)
 		for _, value := range d.refs[run.start:run.end] {
 			result = append(result, d.decodeSpan(value))
 		}
 		return result
 	}
-	var result []span
+	var result []Span
 	var current coordinate
 	stream := d.postings[run.start:run.end]
 	for len(stream) > 0 {
@@ -164,6 +182,7 @@ func (d *denseFacts) references(symbol string) []span {
 			if length <= 0 {
 				panic("corrupt in-memory postings")
 			}
+			// #nosec G115 -- The in-memory delta reverses a subtraction of two validated uint32 coordinates.
 			current[field] = uint32(int64(current[field]) + delta)
 			stream = stream[length:]
 		}

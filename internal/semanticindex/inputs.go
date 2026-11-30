@@ -1,5 +1,4 @@
-// This source is part of the shared-index research executable.
-package main
+package semanticindex
 
 import (
 	"bytes"
@@ -48,7 +47,8 @@ type packageVersion struct {
 	sources []source
 }
 
-type metrics struct {
+// Work records the verified inputs and analysis performed for one publication.
+type Work struct {
 	MetadataJobs     int              `json:"metadataJobs"`
 	LogicalBytesRead int64            `json:"logicalBytesRead"`
 	BytesHashed      int64            `json:"bytesHashed"`
@@ -62,11 +62,11 @@ type metrics struct {
 	MissReasons      map[string]int   `json:"missReasons"`
 }
 
-func (m *metrics) elapsed(stage string, start time.Time) {
+func (m *Work) elapsed(stage string, start time.Time) {
 	m.StageNanos[stage] += time.Since(start).Nanoseconds()
 }
 
-func (m *metrics) digest(data []byte) string {
+func (m *Work) digest(data []byte) string {
 	start := time.Now()
 	m.BytesHashed += int64(len(data))
 	sum := sha256.Sum256(data)
@@ -83,16 +83,21 @@ func logical(root, path string) string {
 	return "external:" + filepath.ToSlash(path)
 }
 
-func packageOrder(ctx context.Context, goPath, root string, tags []string, stats *metrics) ([]packageInput, error) {
+func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, stats *Work) ([]packageInput, error) {
 	start := time.Now()
 	defer stats.elapsed("metadata-load", start)
 	stats.MetadataJobs++
+	// #nosec G204 -- Callers verify the Go SDK executable; package metadata is queried with explicit arguments and no shell.
 	command := exec.CommandContext(ctx, goPath, "list", "-deps", "-json=Name,ImportPath,Dir,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors", "-tags="+strings.Join(tags, ","), "./...")
 	command.Dir = root
+	command.Env = environment
 	commandStart := time.Now()
 	output, err := command.Output()
 	stats.elapsed("go-list-command", commandStart)
 	if err != nil {
+		if cancelled := ctx.Err(); cancelled != nil {
+			return nil, cancelled
+		}
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			return nil, fmt.Errorf("go list: %w: %s", err, bytes.TrimSpace(exit.Stderr))
 		}
@@ -125,7 +130,7 @@ type moduleKey struct {
 
 type keyBuilder struct {
 	root      string
-	stats     *metrics
+	stats     *Work
 	configs   map[string]string
 	toolchain string
 	namespace string
@@ -134,6 +139,7 @@ type keyBuilder struct {
 
 func (b *keyBuilder) read(path string) ([]byte, error) {
 	start := time.Now()
+	// #nosec G304 -- The resolved Go package metadata selects the build inputs to hash.
 	data, err := os.ReadFile(path)
 	b.stats.elapsed("verified-input-read", start)
 	b.stats.LogicalBytesRead += int64(len(data))

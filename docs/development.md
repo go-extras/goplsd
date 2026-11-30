@@ -49,7 +49,11 @@ and automated evidence. M2 adds `lspwire`/`editor` for forwarding and overlays, 
 platform lifecycle, and deterministic packaging/release qualification scripts.
 The [M2 acceptance map](m2-acceptance.md) identifies their native gates.
 M3 adds [explicit cross-project search](search.md) and the [controlled measurement harness](m3-measurements.md). The [performance research report](performance-research.md) and [Ptah experiments](ptah-scale.md) cover request costs, cache reuse, and larger active cohorts.
-The [shared-index experiment](shared-index-experiment.md) adds a standalone saved-file index and a paired resource harness.
+The [shared-index experiment](shared-index-experiment.md) adds a standalone
+saved-file index and a paired resource harness. Its research driver uses the
+same [semantic index engine](../internal/semanticindex) that is being integrated
+into the service. The published measurements refer to the frozen source revisions
+listed in the experiment report.
 
 `cmd/goplsd` owns signals and process exit. `internal/cli.RunContext` accepts
 context, arguments and streams; protocol invocations use private broker IPC.

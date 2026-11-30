@@ -447,7 +447,7 @@ rejection of source-mapped results by all three layouts. The executable
 test checks named Go type identity after rehydrating multiple cached
 dependencies. [Pilot review](https://github.com/go-extras/goplsd/pull/54#issuecomment-7263485464) ·
 [mapped-source review](https://github.com/go-extras/goplsd/pull/54#discussion_r4733471096) ·
-[type and coverage tests](../research/shared-index/facts_test.go)
+[type and coverage tests](../internal/semanticindex/facts_test.go)
 
 The reducer keeps pilot charts outside the decision path. A second reduction
 of the archived primary, direct-process, and layout data reproduced all 14
