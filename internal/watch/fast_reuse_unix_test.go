@@ -93,6 +93,7 @@ func TestParallelReuseRejectsFilesystemChanges(t *testing.T) {
 	c.Check(current.Revision, qt.Equals, baseline.Revision)
 	c.Check(current.HashedBytes, qt.Equals, int64(0))
 	c.Check(current.ReusedBytes, qt.Equals, baseline.Bytes)
+	// #nosec G304 -- Opens a fixed file in this test's owned temporary tree.
 	file, err := os.Open(filepath.Join(root, "file-002.go"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(file.Close(), qt.IsNil)
@@ -123,6 +124,7 @@ func TestParallelReuseRejectsFilesystemChanges(t *testing.T) {
 	c.Assert(os.WriteFile(selected, []byte("package fixture\n"), info.Mode()), qt.IsNil)
 	baseline, err = Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
+	// #nosec G302 -- The broader mode is the mutation this owned fixture must detect.
 	c.Assert(os.Chmod(selected, 0o640), qt.IsNil)
 	_, reused, err = reuseUnchangedSnapshot(t.Context(), options, baseline)
 	c.Assert(err, qt.IsNil)
@@ -165,6 +167,7 @@ func TestParallelReuseRejectsFilesystemChanges(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	mappedInfo, err := os.Stat(mappedPath)
 	c.Assert(err, qt.IsNil)
+	// #nosec G304 -- Opens a fixed file in this test's owned temporary tree.
 	mappedFile, err := os.OpenFile(mappedPath, os.O_RDWR, 0)
 	c.Assert(err, qt.IsNil)
 	mapped, err := unix.Mmap(int(mappedFile.Fd()), 0, int(mappedInfo.Size()), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
