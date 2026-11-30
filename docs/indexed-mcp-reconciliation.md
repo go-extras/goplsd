@@ -935,6 +935,103 @@ per arm. The `alternate-module-*.json`
 query timings, corroborating service counters, and process-tree samples.
 Render the chart with `compare_indexed_observations.py`.
 
+### Consolidating scanned file metadata checks
+
+An inventory now compares the opened descriptor with the scanner's initial
+`Lstat` before reading any bytes. One final `Lstat`, while the descriptor
+remains open, verifies pathname identity, regular-file type, size, mode, and
+mtime. This reduces five explicit metadata observations to three per observed
+regular file. The final check applies to complete hashes and projected Go
+headers. A same-stat atomic replacement or a size change during a prefix read
+rejects the observation. Ordinary non-inventory safe reads retain their
+pre-read pathname checks. [Go file identity](https://pkg.go.dev/os#SameFile)
+and [Go root-relative operations](https://pkg.go.dev/os#Root).
+
+On macOS arm64, four alternating blocks of 16 scans yielded 10.07 → 9.55 ms
+and approximately 13,505 → 11,456 allocations per scan on the 512-file
+fixture. The 512-shallow-root fixture measured 38.06 → 37.58 ms. Run
+`go test ./internal/watch -run '^$' -bench '^BenchmarkScanMany(SmallFiles|ShallowRoots)$'
+-benchtime=16x`. For the prior variant, overlay `internal/safefs/read.go` and
+`internal/watch/scan.go` from `19d532f`. [Raw scan data](../research/performance-evidence/indexed-file-fence-scans.json)
+
+The paired Linux amd64 product comparison used one active worktree and six
+warm pairs followed by one body save per trial. It ran prior, consolidated,
+two independent gopls controls, consolidated, prior. All six trials returned
+the expected answer digests with no failed attempts or OOM kills. Indexed
+saves retained their epoch. Both builds used the same SDK, backend, fixture,
+and oracle.
+
+| Mode | Warm pair by block | Warm burst CPU by block | Save to correct pair by block | Save cycle CPU by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 48.8 ms pooled | 0.475 s pooled | 72.1 ms pooled | 0.60 s pooled |
+| Prior, `0a31e31` | 1.043, 1.035 s | 10.46, 10.28 s | 4.859, 4.869 s | 9.56, 9.52 s |
+| Consolidated, `63d22d4` | 0.908, 0.917 s | 8.93, 9.31 s | 4.528, 4.530 s | 9.13, 9.10 s |
+
+![Warm MCP pairs, post-save answers, and CPU time after consolidating file checks](scale-figures/indexed-mcp-file-fence.svg)
+
+Warm pairs fell 11–13% and warm burst CPU fell 9–15%. Save latency fell 7%.
+Steady tree PSS ranged from 354 to 355 MiB in the revised build, 357 to 360
+MiB in the preceding build, and had a pooled median of 2,965 MiB for the
+independent controls. Use the same saved-file workload with the harness
+from `63d22d4`. Its save CPU window starts before the fixture edit and ends
+at the first correct pair. [Raw product samples](../research/performance-evidence/indexed-observations)
+are named `scan-leaf-*.json`.
+
+### Overlapping independent checks after a save
+
+Reconciliation on a qualified profile can observe the previous pinned
+external scope while Go loads the package graph. The build consumes that
+early observation only if the whole graph, alternate-provider scope, and
+prior external revision all match. On a mismatch, reconciliation discards
+the early work and observes the new scope. It still runs the required Go
+confirmation before analysis. After analysis, the final checkout and
+external observations run concurrently. Both must complete successfully
+before the successor becomes visible.
+
+The deterministic tests make each checkout check wait for the external
+check to start. They cover a successful publication gate, an external
+revision mismatch, and cancellation of an external observer after a
+checkout failure. Native MCP regressions cover dependency topology changes
+and recovery, and the live editor test checks overlay isolation.
+
+Two paired Linux amd64 blocks repeated the single-worktree body save with the
+scanner change present in both builds. The order was sequential, overlapping,
+two fresh independent gopls controls, overlapping, sequential. All checked
+answers matched the oracle, both indexed builds retained the epoch, and
+there were no failed attempts or OOM kills.
+
+| Mode | Warm pair by block | Save to correct pair by block | Save cycle CPU by block | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 52.3 ms pooled | 75.8 ms pooled | 0.595 s pooled | 2,905 MiB pooled |
+| Sequential, `63d22d4` | 0.908, 0.913 s | 4.478, 4.478 s | 9.00, 9.02 s | 358, 359 MiB |
+| Overlapping, `441f322` | 0.907, 0.907 s | 3.790, 3.773 s | 9.04, 9.01 s | 358, 353 MiB |
+
+![Warm MCP pairs, post-save answers, and CPU time after overlapping save checks](scale-figures/indexed-mcp-overlapping-save.svg)
+
+Overlapping reduced elapsed save latency by 15–16%, with about 9 CPU
+seconds per save in both builds. These trials isolate scheduling savings.
+The final indexed build took about 50 times as long after a save as the
+independent control. The `save-fences-*.json`
+[raw product samples](../research/performance-evidence/indexed-observations)
+retain the measurements and exact binary identities. Reuse the same harness
+and sequence as for the scanned-file comparison and build `441f322` for the
+overlapping variant.
+
+One final Linux trial per arm ran five simultaneously active worktrees and
+five clients with `--contexts 5 --scenarios saved --rounds 5 --extended`.
+Each arm returned all 25 correct pairs without failures or OOM kills. The
+indexed arm used `441f322` and the control started five independent gopls
+processes. Steady PSS includes every descendant, including launchers.
+
+| Mode | Median warm pair and range | Full warm burst | Warm burst CPU | Steady tree PSS | Peak tree PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 61.8 ms (54.2–90.8 ms) | 0.346 s | 2.37 s | 11,934 MiB | 11,934 MiB |
+| Current indexed build | 1.804 s (1.383–1.828 s) | 9.014 s | 24.64 s | 383 MiB | 846 MiB |
+
+The indexed arm used 31 times less steady tree PSS and took 29 times as
+long per pair in this cohort. The result represents one burst per mode.
+See `save-fences-five-*.json` in the raw runs linked above.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations

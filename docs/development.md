@@ -66,6 +66,11 @@ the source presence that can make an import ambiguous. Use
 `go test ./internal/service -run '^TestIndexedMCPRejectsNewAlternateModulePackage$'`
 for the native IPC regression.
 
+Inventory reads compare descriptor identity with the initial pathname and
+verify the pathname and metadata once more after reading. During an indexed
+save, a matching prior external observation can overlap Go metadata discovery.
+Publication waits for both final input proofs after package analysis.
+
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
 from the [request-trace patch](../research/goplsd-patches/request-trace.patch),

@@ -1,0 +1,31 @@
+{
+  "platform": "darwin/arm64",
+  "cpu": "Apple M3 Pro",
+  "goVersion": "go1.27.4",
+  "gomaxprocs": 11,
+  "scansPerBlock": 16,
+  "baselineRevision": "19d532f325df327524f1fa0d8bfc0b1bdd28dda1",
+  "candidateRevision": "63d22d46429fcaf2760c725d963c73772d2b7110",
+  "blocks": [
+    {
+      "variant": "prior",
+      "smallFiles": {"nsPerScan": 10202112, "bytesAllocatedPerScan": 1428397, "allocationsPerScan": 13504},
+      "shallowRoots": {"nsPerScan": 38405458, "bytesAllocatedPerScan": 3687554, "allocationsPerScan": 24114}
+    },
+    {
+      "variant": "consolidated",
+      "smallFiles": {"nsPerScan": 9625977, "bytesAllocatedPerScan": 1198949, "allocationsPerScan": 11456},
+      "shallowRoots": {"nsPerScan": 37790424, "bytesAllocatedPerScan": 3470813, "allocationsPerScan": 22067}
+    },
+    {
+      "variant": "consolidated",
+      "smallFiles": {"nsPerScan": 9472794, "bytesAllocatedPerScan": 1198618, "allocationsPerScan": 11456},
+      "shallowRoots": {"nsPerScan": 37362930, "bytesAllocatedPerScan": 3470455, "allocationsPerScan": 22066}
+    },
+    {
+      "variant": "prior",
+      "smallFiles": {"nsPerScan": 9945740, "bytesAllocatedPerScan": 1428456, "allocationsPerScan": 13505},
+      "shallowRoots": {"nsPerScan": 37717297, "bytesAllocatedPerScan": 3687869, "allocationsPerScan": 24114}
+    }
+  ]
+}
