@@ -1,0 +1,180 @@
+--- a/internal/manager/lease.go
++++ b/internal/manager/lease.go
+@@ -10,6 +10,7 @@
+ 
+ 	"github.com/go-extras/goplsd/internal/contract"
+ 	"github.com/go-extras/goplsd/internal/editguard"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/watch"
+ )
+ 
+@@ -110,7 +111,9 @@
+ 	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
+ 	stop := context.AfterFunc(l.ctx, cancel)
+ 	cleanup := func() { stop(); cancel() }
++	admitted := perftrace.Scope("request.admission")
+ 	permit, err := m.admitLane(ctx, l.clientID, bytes, e)
++	admitted()
+ 	if err != nil {
+ 		cleanup()
+ 		return nil, nil, Metadata{}, nil, err
+@@ -153,7 +156,9 @@
+ }
+ 
+ func (m *Manager) refresh(ctx context.Context, e *entry) error {
++	scanned := perftrace.Start("request.checkout.before")
+ 	snapshot, err := watch.Scan(ctx, e.watchOptions)
++	scanned(snapshot.Bytes, len(snapshot.Entries))
+ 	if err != nil {
+ 		m.markDegraded(e, err)
+ 		return err
+@@ -178,7 +183,9 @@
+ 		}
+ 	}
+ 	if healthy && snapshot.Revision == previous {
++		verified := perftrace.Scope("request.external.before")
+ 		current, err := snapshotCurrent(ctx, session)
++		verified()
+ 		if err != nil {
+ 			m.markDegraded(e, err)
+ 			return err
+@@ -297,7 +304,9 @@
+ 	if len(data) > m.options.MaxResultBytes {
+ 		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
+ 	}
++	scanned := perftrace.Start("request.checkout.after")
+ 	snapshot, err := watch.Scan(ctx, e.watchOptions)
++	scanned(snapshot.Bytes, len(snapshot.Entries))
+ 	if err != nil {
+ 		m.markDegraded(e, err)
+ 		return err
+@@ -305,7 +314,9 @@
+ 	m.mu.Lock()
+ 	session := e.session
+ 	m.mu.Unlock()
++	verified := perftrace.Scope("request.external.after")
+ 	current, err := snapshotCurrent(ctx, session)
++	verified()
+ 	if err != nil {
+ 		m.markDegraded(e, err)
+ 		return err
+--- a/internal/manager/manager.go
++++ b/internal/manager/manager.go
+@@ -15,6 +15,7 @@
+ 	"time"
+ 
+ 	"github.com/go-extras/goplsd/internal/contract"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/watch"
+ )
+ 
+@@ -627,11 +628,15 @@
+ 			}
+ 			var snapshot watch.Snapshot
+ 			if err == nil {
++				scanned := perftrace.Start("background.checkout")
+ 				snapshot, err = watch.Scan(ctx, e.watchOptions)
++				scanned(snapshot.Bytes, len(snapshot.Entries))
+ 			}
+ 			current := false
+ 			if err == nil {
++				verified := perftrace.Scope("background.external")
+ 				current, err = snapshotCurrent(ctx, session)
++				verified()
+ 			}
+ 			select {
+ 			case <-session.Done():
+--- a/internal/semanticindex/external.go
++++ b/internal/semanticindex/external.go
+@@ -6,6 +6,7 @@
+ 	"maps"
+ 	"slices"
+ 
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/watch"
+ )
+ 
+@@ -56,7 +57,9 @@
+ 	if w == nil {
+ 		return true, ctx.Err()
+ 	}
++	scanned := perftrace.Start("index.external.inventory")
+ 	snapshot, err := watch.Scan(ctx, w.options)
++	scanned(snapshot.Bytes, len(snapshot.Entries))
+ 	return err == nil && w.revision == snapshot.Revision, err
+ }
+ 
+--- a/internal/service/indexed_tool.go
++++ b/internal/service/indexed_tool.go
+@@ -13,6 +13,7 @@
+ 	"github.com/modelcontextprotocol/go-sdk/mcp"
+ 
+ 	"github.com/go-extras/goplsd/internal/contract"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/project"
+ 	"github.com/go-extras/goplsd/internal/semanticindex"
+ 	"github.com/go-extras/goplsd/internal/watch"
+@@ -129,9 +130,11 @@
+ 	if err != nil || relative == "." || !filepath.IsLocal(relative) {
+ 		return nil, contract.NewError(contract.CodePermissionDenied, s.identity, err)
+ 	}
++	lookup := perftrace.Scope("index.lookup")
+ 	result, err := s.group.engine.Lookup(ctx, semanticindex.Query{Checkout: s.checkout,
+ 		Generation: s.generation, File: filepath.ToSlash(relative), Offset: *args.ByteOffset,
+ 		IncludeDeclaration: args.IncludeDeclaration == nil || *args.IncludeDeclaration}, references)
++	lookup()
+ 	switch {
+ 	case errors.Is(err, semanticindex.ErrUnsupported):
+ 		return nil, contract.NewError(contract.CodeIndexQuery, s.identity, err)
+--- a/internal/service/routing.go
++++ b/internal/service/routing.go
+@@ -19,6 +19,7 @@
+ 	"github.com/go-extras/goplsd/internal/bridge"
+ 	"github.com/go-extras/goplsd/internal/contract"
+ 	"github.com/go-extras/goplsd/internal/manager"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/project"
+ 	"github.com/go-extras/goplsd/internal/watch"
+ 	"github.com/go-extras/goplsd/internal/workspace"
+@@ -428,6 +429,7 @@
+ }
+ 
+ func (b *checkedBinding) check(ctx context.Context) error {
++	defer perftrace.Scope("request.resolve")()
+ 	return b.service.checkResolution(ctx, b.resolved)
+ }
+ 
+@@ -469,6 +471,7 @@
+ 	return b.lease.ListTools(ctx, params, sequence)
+ }
+ func (b *checkedBinding) CallTool(ctx context.Context, params *mcp.CallToolParams, sequence uint64) (*mcp.CallToolResult, manager.Metadata, error) {
++	defer perftrace.Scope("request.total")()
+ 	finish, err := b.service.admitOperation(ctx)
+ 	if err != nil {
+ 		return nil, manager.Metadata{}, err
+--- a/internal/workspace/commands.go
++++ b/internal/workspace/commands.go
+@@ -7,6 +7,7 @@
+ 	"encoding/hex"
+ 	"errors"
+ 	"fmt"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"os"
+ 	"os/exec"
+ 	"path/filepath"
+@@ -68,6 +69,7 @@
+ }
+ 
+ func (r *Resolver) command(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
++	defer perftrace.Scope(perftrace.Command(arguments))()
+ 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+ 	defer cancel()
+ 	if err := ctx.Err(); err != nil {
+@@ -175,6 +177,7 @@
+ }
+ 
+ func fileDigest(ctx context.Context, path string, maxBytes int64) (digest string, err error) {
++	defer perftrace.Scope("resolve.file-digest")()
+ 	root, err := safefs.OpenRoot(filepath.Dir(path))
+ 	if err != nil {
+ 		return "", err

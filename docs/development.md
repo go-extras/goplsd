@@ -50,6 +50,17 @@ python3 scripts/scale_indexed_report.py "$output" --summary "$summary" --figure 
 The report verifies the raw PSS samples and query counts before computing
 medians and ranges. Matplotlib is required only for rendering the figure.
 
+For request-stage attribution, use a scratch copy of the measured source at
+`85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
+from the [request-trace patch](../research/goplsd-patches/request-trace.patch),
+then apply the [indexed MCP trace patch](../research/goplsd-patches/indexed-mcp-trace.patch).
+Build this copy with `go build -trimpath -buildvcs=false ./cmd/goplsd` and
+select that binary in a separate trial with `--scenarios saved --arms indexed-mcp
+--contexts 1 --repeats 1 --trace-log "$trace"`. Pass the private trace file to the
+reporter with `--trace-log "$trace"`. In a second trial, add `--profiles` with a
+fresh directory for CPU, allocation, heap, block, mutex, and goroutine profiles.
+Keep trace and profile runs separate from the control timing series.
+
 M0 also includes [internal/contract](../internal/contract), an executable shared
 state/request/error policy with scripted transport-contract tests, and the
 opt-in [stock-gopls experiment](feasibility.md). The latter demonstrates isolated

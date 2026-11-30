@@ -72,7 +72,8 @@ def product(args, env, runtime, arm, tree):
             yield
         return
 
-    with tempfile.TemporaryFile() as log, scale_request_path.serve(args, runtime, env, log) as daemon:
+    output = args.trace_log.open("xb") if args.trace_log else tempfile.TemporaryFile()
+    with output as log, scale_request_path.serve(args, runtime, env, log) as daemon:
         tree.add(daemon.pid, "broker")
         try:
             config = runtime / "project.json"
@@ -164,6 +165,10 @@ def service_state(args, runtime, env):
 
 def execute_cell(args, runtime, targets, row):
     env = oracle.environment(runtime, args.go, runtime)
+    if args.trace_log:
+        env["GOPLSD_EXPERIMENT_TRACE"] = "1"
+    if args.profiles:
+        env["GOPLSD_EXPERIMENT_PROFILES"] = str(args.profiles)
     shared.seed_caches(args.prepared, runtime)
     arm = row["arm"]
     with shared.ProductTree() as tree:
@@ -191,6 +196,8 @@ def execute_cell(args, runtime, targets, row):
                         warm = tree.cpu_seconds()
                         row["attachCPUSeconds"] = cpu_change(attach, warm)
                         started = time.monotonic_ns()
+                        if args.trace_log:
+                            row["warmTraceStartUnixNs"] = time.time_ns()
                         with ThreadPoolExecutor(max_workers=len(clients) + int(view is not None)) as pool:
                             jobs = [pool.submit(burst, client, probes, args.rounds)
                                     for client, probes in zip(clients, targets, strict=True)]
@@ -198,6 +205,8 @@ def execute_cell(args, runtime, targets, row):
                             row["warm"] = [job.result() for job in jobs]
                             if view_job:
                                 row["editor"]["warmOverlayMs"] = view_job.result()
+                        if args.trace_log:
+                            row["warmTraceEndUnixNs"] = time.time_ns()
                         row["warmWallMs"] = scale_worktrees.ms(started)
                         row["warmCPUSeconds"] = cpu_change(warm, tree.cpu_seconds())
                         row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)
@@ -246,6 +255,8 @@ def evaluate(args):
                         "goplsDisk": "empty per cell", "os": "uncontrolled"},
               "requestedContexts": args.contexts, "scenarios": args.scenarios, "arms": args.arms, "repeats": args.repeats,
               "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default"}
+    if args.trace_log:
+        header["trace"] = {"profiles": bool(args.profiles)}
     cgroup = scale_worktrees.CGROUP
     if (cgroup / "cpu.max").exists():
         header["cgroup"] = {name: (cgroup / name).read_text().strip()
@@ -308,6 +319,8 @@ def main():
     parser.add_argument("--extended", action="store_true")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--trace-log", type=Path, help="capture private service traces for one indexed trial")
+    parser.add_argument("--profiles", type=Path, help="write profiles into a new private directory during a trace trial")
     args = parser.parse_args()
     maximum = oracle.manifest()["comparison"]["initialWorktrees"]
     if any(not 1 <= count <= maximum for count in args.contexts) or min(args.repeats, args.rounds, args.timeout) <= 0:
@@ -316,6 +329,14 @@ def main():
         parser.error("select unique arms, scenarios, and context counts")
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
+    if args.trace_log and (args.resume or args.arms != [INDEXED] or args.contexts != [1]
+                           or len(args.scenarios) != 1 or args.repeats != 1):
+        parser.error("trace requires one indexed MCP trial with one worktree")
+    if args.profiles:
+        if not args.trace_log:
+            parser.error("profiles require --trace-log")
+        args.profiles = args.profiles.resolve()
+        args.profiles.mkdir(mode=0o700)
     args.mode = "control"
     args.prepared = args.prepared.resolve()
     args.manifest = args.manifest.resolve()

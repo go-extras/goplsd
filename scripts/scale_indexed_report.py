@@ -77,6 +77,57 @@ def summarize(raw):
     return rows
 
 
+TRACE_PARTS = {
+    "admission": ("request.admission",),
+    "resolution": ("request.resolve",),
+    "checkoutInventory": ("request.checkout.before", "request.checkout.after"),
+    "externalInventory": ("request.external.before", "request.external.after"),
+    "lookup": ("index.lookup",),
+}
+
+
+def trace_attribution(raw, path):
+    if not raw.get("trace") or len(raw["observations"]) != 1:
+        raise ValueError("trace attribution requires one captured trial")
+    row, = raw["observations"]
+    if not row["complete"] or row["contexts"] != 1 or row["arm"] != benchmark.INDEXED:
+        raise ValueError("trace attribution requires a successful single indexed context")
+    start = row["warmTraceStartUnixNs"]
+    duration = (row["warmTraceEndUnixNs"] - start) / 1e6
+    with path.open(encoding="utf-8") as stream:
+        spans = [span for span in scale.trace_records(stream, start)
+                 if 0 <= span["startMs"] and span["startMs"] + span["ms"] <= duration]
+    calls = [span for span in spans if span["stage"] == "request.total"]
+    if len(calls) != 2 * raw["samples"]["warmRoundsPerContext"]:
+        raise ValueError("trace request spans do not cover all warm operations")
+    durations = defaultdict(list)
+    for call in calls:
+        begin, end = call["startMs"], call["startMs"] + call["ms"]
+        within = [span for span in spans if begin <= span["startMs"] and span["startMs"] + span["ms"] <= end]
+        measured = 0
+        for name, stages in TRACE_PARTS.items():
+            matching = [span for span in within if span["stage"] in stages]
+            if sorted(span["stage"] for span in matching) != sorted(stages):
+                raise ValueError(f"trace lacks one span per stage for {name}")
+            elapsed = sum(span["ms"] for span in matching)
+            durations[name].append(elapsed)
+            measured += elapsed
+        if measured > call["ms"]:
+            raise ValueError("trace stages overlap")
+        durations["other"].append(call["ms"] - measured)
+        durations["request"].append(call["ms"])
+    inventory = {}
+    for stage in ("request.checkout.before", "request.checkout.after", "index.external.inventory", "background.checkout"):
+        matches = [span for span in spans if span["stage"] == stage]
+        inventory[stage] = {"bytes": distribution(span["bytes"] for span in matches),
+                            "entries": distribution(span["entries"] for span in matches)}
+    return {"operations": len(calls), "traceLogSHA256": scale.digest(path),
+            "callStages": {stage: dict(distribution(values), totalMs=sum(values)) for stage, values in durations.items()},
+            "inventory": inventory,
+            "resolveSubprocesses": {stage: sum(span["stage"] == stage for span in spans)
+                                    for stage in sorted({span["stage"] for span in spans if span["stage"].startswith("resolve.command")})}}
+
+
 def plot(rows, destination):
     import matplotlib
     matplotlib.use("Agg")
@@ -116,10 +167,14 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("--summary", type=Path, required=True)
     parser.add_argument("--figure", type=Path)
+    parser.add_argument("--trace-log", type=Path)
     args = parser.parse_args()
     data = json.loads(args.input.read_text(encoding="utf-8"))
     rows = summarize(data)
-    scale.dump(args.summary, {"observationsSHA256": scale.digest(args.input), "rows": rows})
+    result = {"observationsSHA256": scale.digest(args.input), "rows": rows}
+    if args.trace_log:
+        result["traceAttribution"] = trace_attribution(data, args.trace_log)
+    scale.dump(args.summary, result)
     if args.figure:
         plot(rows, args.figure)
 
