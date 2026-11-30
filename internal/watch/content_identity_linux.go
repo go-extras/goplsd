@@ -1,9 +1,15 @@
 package watch
 
 import (
+	"bufio"
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
+	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,16 +63,91 @@ func contentReuseFilesystem(path string) bool {
 	}
 }
 
-func contentReuseDomain(path string) (uint64, bool) {
+type contentReuseMount struct {
+	path string
+	id   uint64
+}
+
+type contentReuseDomains struct {
+	mounts []contentReuseMount
+}
+
+func newContentReuseDomains() contentReuseDomains {
 	if !linuxContentReuseSupported() {
-		return 0, false
+		return contentReuseDomains{}
 	}
-	var info unix.Statx_t
-	if err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT,
-		unix.STATX_MNT_ID_UNIQUE, &info); err != nil || info.Mask&unix.STATX_MNT_ID_UNIQUE == 0 {
-		return 0, false
+	file, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return contentReuseDomains{}
 	}
-	return info.Mnt_id, true
+	domains := parseContentReuseDomains(file)
+	if err := file.Close(); err != nil {
+		return contentReuseDomains{}
+	}
+	return domains
+}
+
+func parseContentReuseDomains(reader io.Reader) contentReuseDomains {
+	var mounts []contentReuseMount
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 5 {
+			return contentReuseDomains{}
+		}
+		id, err := strconv.ParseUint(fields[0], 10, 64)
+		path, ok := unescapeMountInfoPath(fields[4])
+		if err != nil || !ok {
+			return contentReuseDomains{}
+		}
+		mounts = append(mounts, contentReuseMount{path: filepath.Clean(path), id: id})
+	}
+	if scanner.Err() != nil {
+		return contentReuseDomains{}
+	}
+	slices.SortFunc(mounts, func(left, right contentReuseMount) int {
+		return cmp.Compare(len(right.path), len(left.path))
+	})
+	return contentReuseDomains{mounts: mounts}
+}
+
+func unescapeMountInfoPath(value string) (string, bool) {
+	var result strings.Builder
+	result.Grow(len(value))
+	for index := 0; index < len(value); index++ {
+		if value[index] != '\\' {
+			result.WriteByte(value[index])
+			continue
+		}
+		if index+3 >= len(value) {
+			return "", false
+		}
+		escape := value[index+1 : index+4]
+		switch escape {
+		case "011":
+			result.WriteByte('\t')
+		case "012":
+			result.WriteByte('\n')
+		case "040":
+			result.WriteByte(' ')
+		case "134":
+			result.WriteByte('\\')
+		default:
+			return "", false
+		}
+		index += 3
+	}
+	return result.String(), true
+}
+
+func (domains contentReuseDomains) lookup(path string) (uint64, bool) {
+	for _, mount := range domains.mounts {
+		if Within(mount.path, path) {
+			return mount.id, true
+		}
+	}
+	return 0, false
 }
 
 func contentReuseIdentity(_ string, info fs.FileInfo) ([reuseIdentitySize]byte, bool) {

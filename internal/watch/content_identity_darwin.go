@@ -14,7 +14,13 @@ func contentReuseFilesystem(string) bool {
 	return true
 }
 
-func contentReuseDomain(string) (uint64, bool) {
+type contentReuseDomains struct{}
+
+func newContentReuseDomains() contentReuseDomains {
+	return contentReuseDomains{}
+}
+
+func (contentReuseDomains) lookup(string) (uint64, bool) {
 	// Generation counts are independently validated per file, so a single
 	// scanner-local cache domain is sufficient for the cheap capability gate.
 	return 0, true

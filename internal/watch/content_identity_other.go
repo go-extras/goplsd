@@ -14,6 +14,12 @@ func contentReuseFilesystem(string) bool {
 	return false
 }
 
-func contentReuseDomain(string) (uint64, bool) {
+type contentReuseDomains struct{}
+
+func newContentReuseDomains() contentReuseDomains {
+	return contentReuseDomains{}
+}
+
+func (contentReuseDomains) lookup(string) (uint64, bool) {
 	return 0, false
 }
