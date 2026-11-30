@@ -1315,6 +1315,127 @@ The `published-snapshot-one.json` and `published-snapshot-five.json`
 the measurements. Use the same summary and figure functions as for the
 batch comparison.
 
+## Reusing the observations that detect a save
+
+A latest-input query verifies checkout and external files after lookup.
+An ordinary save can change the checkout while the external revision still
+matches. The same request may now carry that immutable external inventory
+into reconciliation. Its proof identifies the predecessor checkout,
+generation, pinned witness, and revision. A matching fresh Go graph and
+alternate-provider plan are required to consume it. The successor still
+observes both scopes after the replayed lookup.
+
+The engine regression changes dependency content with the same size and
+mtime after candidate analysis. It rejects the candidate. After restoring
+the dependency, it verifies one reuse on an ordinary source save. A proof
+from the predecessor and a changed package graph both take the fallback.
+Native IPC checks keep rejecting newly competing imports and preserve
+the separate unsaved editor view.
+
+### Isolating the external inventory reuse
+
+Two paired Linux amd64 blocks compared `e307c4f` and `1dbdedd` with the same
+qualified gopls, Go 1.27.4, frozen fixture, and independent oracle. Each
+trial used one client, eight warm definition/reference pairs through the
+batch API, and one body save. The order was prior, reuse, two independent
+gopls trials, reuse, prior. All six trials matched the oracle with zero
+failed operations or OOM kills. Every indexed save preserved its epoch.
+
+| Mode | Warm pair by block | Save to correct pair by block | Save CPU by block | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 55.8 ms pooled | 71.7 ms pooled | 0.56 s pooled | 3,036 MiB pooled |
+| Prior, `e307c4f` | 0.417, 0.422 s | 2.860, 2.922 s | 7.47, 7.55 s | 348, 348 MiB |
+| Reused inventory, `1dbdedd` | 0.426, 0.424 s | 2.876, 2.866 s | 7.06, 7.01 s | 360, 355 MiB |
+
+![Warm pairs, post-save answers, and warm CPU with external inventory reuse](scale-figures/indexed-mcp-reuse-input-scan.svg)
+
+Each updated save recorded one reuse and used 0.41–0.54 fewer CPU seconds.
+Elapsed save times overlapped. The excised scan had overlapped the first
+Go loader call. Measured peak PSS was 940–970 MiB with reuse and 833–864 MiB
+before it. Two runs per build give limited evidence about the peak.
+
+The five-worktree control ran five simultaneous agents making five warm
+pairs each and no saves. Each mode ran one burst. All 25 pairs matched
+the oracle per mode. All trials completed without failures or OOM kills.
+
+| Mode | Median warm pair and range | Warm burst CPU | Steady tree PSS | Peak tree PSS |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 62.4 ms (59.6–75.2) | 2.42 s | 11,886 MiB | 11,886 MiB |
+| Prior, `e307c4f` | 0.820 s (0.442–0.843) | 11.20 s | 386 MiB | 909 MiB |
+| Reused inventory, `1dbdedd` | 0.824 s (0.442–0.857) | 11.25 s | 386 MiB | 899 MiB |
+
+Use the `1dbdedd` harness and the [indexed benchmark commands](development.md#implemented-scope)
+with `--contexts 1 --scenarios saved --rounds 8 --extended --save-body`.
+Select `--arms indexed-batch --repeats 1` for each indexed block and
+`--arms independent-gopls --repeats 2` for the native control. For the
+five-worktree cohort, use `--contexts 5 --rounds 5 --repeats 1 --extended`
+and select one arm at a time. The `reused-inputs-*.json`
+[raw runs](../research/performance-evidence/indexed-observations) can reproduce
+the single-worktree chart with `compare_indexed_observations.py`.
+
+### Confirming the graph with one Go load
+
+With a qualified direct Go SDK, the input observations that rejected a
+query precede the first metadata load of the successor. If that load confirms
+the entire predecessor graph and alternate-provider scope, another Go process
+would repeat it within the same input checks. The builder uses the completed
+load, then observes both input scopes again after analysis and replay. If the
+external witness cannot be reused, the graph changes, or the profile cannot
+prove a direct SDK, the earlier confirmation rules apply. The regression
+asserts one Go command for an ordinary body edit and two when the package
+graph changes. Disabling final external verification makes the equal-stat
+dependency substitution test fail because the candidate is then published.
+
+Two more paired Linux amd64 blocks isolated the loader change. The workload,
+qualified backend, Go executable, oracle, and arm order were the same as the
+first comparison. Both indexed builds reused the earlier external inventory
+once per save. All six trials matched the oracle with zero failed operations
+or OOM kills, and the indexed saves preserved their epoch.
+
+| Mode | Warm pair by block | Save to correct pair by block | Save CPU by block | Go metadata loads per save | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 47.0 ms pooled | 66.5 ms pooled | 0.55 s pooled | — | 2,961 MiB pooled |
+| Two Go loads, `1dbdedd` | 0.426, 0.429 s | 2.883, 2.821 s | 7.02, 6.98 s | 2, 2 | 363, 370 MiB |
+| One Go load, `8ef85cd` | 0.426, 0.419 s | 1.855, 1.868 s | 4.19, 4.17 s | 1, 1 | 366, 361 MiB |
+
+![Warm pairs, post-save answers, and warm CPU for one and two Go loads](scale-figures/indexed-mcp-single-go-load.svg)
+
+One load reduced elapsed save latency by 34–36% and save-cycle CPU by 40%.
+The candidate still took about 28 times as long as independent gopls to
+return the first verified pair after a save. Warm latency was in the same
+range across the two indexed builds. Reproduce with the `8ef85cd` harness
+and the same saved-file arguments and arm order. The `confirmed-inputs-*.json`
+[raw runs](../research/performance-evidence/indexed-observations) include the
+post-save counter deltas, sampled separately from the measured interval.
+
+A separate trace of `8ef85cd` measured one verified save. The full cycle took
+1.861 s. Checkout and external observations ran concurrently in each of
+the two windows.
+
+| Stage | Elapsed |
+| --- | ---: |
+| Initial observations | 395 ms external, 245 ms checkout |
+| The remaining Go metadata load | 970 ms |
+| Package analysis and artifact reuse | 47 ms |
+| Final observations | 403 ms external, 238 ms checkout |
+| Full indexed call, excluding outer dispatch | 1,842 ms |
+
+The remaining Go metadata call accounted for about 53% of the indexed call.
+The two external observation windows accounted for about 43% combined.
+Package analysis accounted for about 3%. A faster package checker alone
+would have little effect on this measured save.
+
+Reproduce the trace by applying the `cmd/goplsd/main.go` and
+`internal/perftrace/trace.go` paths from the
+[request trace patch](../research/goplsd-patches/request-trace.patch), the
+[scan profile patch](../research/goplsd-patches/indexed-warm-scan-profile.patch),
+and the [save-stage trace patch](../research/goplsd-patches/indexed-save-stage-trace.patch)
+to a scratch copy of `8ef85cd`. Build with
+`go build -trimpath -buildvcs=false ./cmd/goplsd`. Use the one-worktree
+arguments with `--arms indexed-batch --repeats 1 --rounds 2 --trace-log "$trace"`.
+The [normalized spans](../research/performance-evidence/indexed-save-stage-trace.json)
+are relative to the start of the saved-file call and contain no source paths.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations

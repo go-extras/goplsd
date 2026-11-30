@@ -1,0 +1,87 @@
+diff --git a/internal/semanticindex/inputs.go b/internal/semanticindex/inputs.go
+--- a/internal/semanticindex/inputs.go
++++ b/internal/semanticindex/inputs.go
+@@ -17,6 +17,7 @@
+ 	"strings"
+ 	"time"
+ 
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/safefs"
+ 	"github.com/go-extras/goplsd/internal/watch"
+ )
+@@ -141,6 +142,7 @@
+ }
+ 
+ func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, maxBytes int64, stats *Work) ([]packageInput, error) {
++	defer perftrace.Scope("save.goMetadata")()
+ 	start := time.Now()
+ 	defer stats.elapsed("metadata-load", start)
+ 	stats.MetadataJobs++
+diff --git a/internal/semanticindex/engine.go b/internal/semanticindex/engine.go
+--- a/internal/semanticindex/engine.go
++++ b/internal/semanticindex/engine.go
+@@ -16,6 +16,7 @@
+ 	"sync"
+ 	"unsafe"
+ 
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/watch"
+ )
+ 
+@@ -261,6 +262,7 @@
+ }
+ 
+ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Publication, error) {
++	defer perftrace.Scope("save.publication")()
+ 	if err := e.ownBuild(ctx); err != nil {
+ 		return Publication{}, err
+ 	}
+@@ -316,7 +318,9 @@
+ 	}
+ 	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
+ 	builder.external = discovery.inputs.Entries
++	endBuild := perftrace.Scope("save.packageAnalysis")
+ 	built, err := e.build(ctx, discovery.order, handoffs, &builder)
++	endBuild()
+ 	if err != nil {
+ 		return Publication{}, err
+ 	}
+@@ -329,7 +333,10 @@
+ 		p.inspect(ctx, next.lookup)
+ 	}
+ 	if p.validate != nil {
+-		if err := verifySuccessor(ctx, next.external, p.validate); err != nil {
++		endValidation := perftrace.Scope("save.finalVerification")
++		err := verifySuccessor(ctx, next.external, p.validate)
++		endValidation()
++		if err != nil {
+ 			return Publication{}, err
+ 		}
+ 	}
+diff --git a/internal/manager/lease.go b/internal/manager/lease.go
+--- a/internal/manager/lease.go
++++ b/internal/manager/lease.go
+@@ -11,6 +11,7 @@
+ 
+ 	"github.com/go-extras/goplsd/internal/contract"
+ 	"github.com/go-extras/goplsd/internal/editguard"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/watch"
+ )
+ 
+@@ -193,6 +194,7 @@
+ }
+ 
+ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.Snapshot, observed SnapshotReconcile, inspect func(context.Context, SnapshotLookup)) error {
++	defer perftrace.Scope("save.refreshObserved")()
+ 	if !declarationsMatch(e, snapshot) {
+ 		err := requestError(ctx, m.entryIdentity(e), contract.CodeStaleGeneration, nil)
+ 		m.markDegraded(e, err)
+@@ -643,6 +645,7 @@
+ }
+ 
+ func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadata, params *mcp.CallToolParams) (*mcp.CallToolResult, Metadata, error) {
++	defer perftrace.Scope("save.indexedCall")()
+ 	// Index tools only read an immutable generation. Fence both successful and
+ 	// failed lookups against disk before making the result visible to the peer.
+ 	result, err := client.CallTool(ctx, params)
