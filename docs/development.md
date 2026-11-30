@@ -69,7 +69,11 @@ for the native IPC regression.
 Inventory reads compare descriptor identity with the initial pathname and
 verify the pathname and metadata once more after reading. During an indexed
 save, a matching prior external observation can overlap Go metadata discovery.
-Publication waits for both final input proofs after package analysis.
+When a semantic request triggers in-place reconciliation, the broker can replay
+that request privately against the successor. Publication and delivery require
+both final input proofs to run after the private lookup. A request that follows
+a successor published by someone else still verifies the inputs after its own
+lookup.
 
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths

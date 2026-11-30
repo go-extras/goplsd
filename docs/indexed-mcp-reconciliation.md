@@ -1032,6 +1032,58 @@ The indexed arm used 31 times less steady tree PSS and took 29 times as
 long per pair in this cohort. The result represents one burst per mode.
 See `save-fences-five-*.json` in the raw runs linked above.
 
+### Reusing the successor checks for the replayed query
+
+Previously, the query that rebuilt its snapshot opened a new indexed client
+after publication, looked up the answer again, and ran another checkout and
+external verification. The broker now runs the replay against the analyzed
+candidate before either final check starts. It releases the result after both
+input checks pass and the broker confirms the generation, session, result
+size, and delivery pin. A query that uses a successor published by a different
+request still runs its own verification after lookup.
+
+The index regression performs a second write after the private lookup while
+preserving the file's size and modification time. That write rejects the
+candidate, and the old generation remains owned. Reversing the order so that
+the final checks run before the lookup makes the same regression fail at the
+publication assertion. Native MCP worktree and external dependency tests
+exercise the request path. The native editor test compares definition and
+reference locations and covers overlay isolation.
+
+Two paired Linux amd64 blocks used one active worktree and one client. Each
+trial ran six warm definition/reference pairs and one function-body save. The
+order was prior, private replay, two independent gopls trials, private replay,
+prior. All six post-save answers matched the oracle. There were zero failed
+attempts and OOM kills, and the four indexed trials retained their epoch.
+Each arm had two steady product processes, including its launcher. The
+12-CPU, 44-GiB cgroup used the same Go 1.27.4 executable, backend, and offline
+fixture caches in all trials. The gopls disk cache began empty per trial.
+The OS file cache was uncontrolled.
+
+| Mode | Warm pair by block | Save to correct pair by block | Save cycle CPU by block | Steady tree PSS by block |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 47.7 ms pooled | 73.4 ms pooled (68.9–78.0 ms) | 0.60, 0.62 s | 2,952, 3,087 MiB |
+| Prior replay, `441f322` | 0.906, 0.913 s | 3.839, 3.835 s | 9.11, 9.14 s | 353, 361 MiB |
+| Private replay, `8824b9a` | 0.914, 0.920 s | 3.349, 3.432 s | 8.36, 8.43 s | 358, 361 MiB |
+
+![Warm MCP pairs, post-save answers, and warm CPU with private replay](scale-figures/indexed-mcp-replay.svg)
+
+The triggering request reached a correct answer 10–13% sooner. Its save
+cycle used about 8% less CPU. Routine warm requests still verified both
+input scopes after each lookup. On this workload, the candidate took
+about 19 times as long for a warm pair and 46 times as long after a save
+as independent gopls. The candidate used about one-eighth of the steady
+process-tree PSS.
+
+Reproduce with the [indexed benchmark commands](development.md#implemented-scope)
+and `--contexts 1 --scenarios saved --rounds 6 --extended --save-body`. Build
+`441f322` and `8824b9a` separately. For the two native control trials, use
+`--arms independent-gopls --repeats 2`. Use one repetition for each indexed
+block. The five `replay-fence-*.json`
+[raw runs](../research/performance-evidence/indexed-observations) contain the
+samples and exact binary identities. Give each file its own variant when
+rendering the chart with `compare_indexed_observations.py`.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations
