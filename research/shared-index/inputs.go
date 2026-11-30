@@ -1,0 +1,253 @@
+// This source is part of the shared-index research executable.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+type module struct {
+	Path, Version, Dir, GoMod, GoVersion string
+	Main                                 bool
+	Replace                              *module
+}
+
+type packageInput struct {
+	Name, ImportPath, Dir string
+	DepOnly, Incomplete   bool
+	GoFiles, CgoFiles     []string
+	EmbedFiles, SFiles    []string
+	SysoFiles, Imports    []string
+	ImportMap             map[string]string
+	Module                *module
+	Error                 *struct{ Err string }
+	DepsErrors            []struct{ Err string }
+}
+
+type source struct {
+	name string
+	data []byte
+}
+
+type packageVersion struct {
+	input   packageInput
+	key     string
+	local   string
+	sources []source
+}
+
+type metrics struct {
+	MetadataJobs     int              `json:"metadataJobs"`
+	LogicalBytesRead int64            `json:"logicalBytesRead"`
+	BytesHashed      int64            `json:"bytesHashed"`
+	Parses           int              `json:"parseActions"`
+	TypeChecks       int              `json:"typeCheckActions"`
+	Hits             int              `json:"cacheHits"`
+	Misses           int              `json:"cacheMisses"`
+	FactBytes        int64            `json:"encodedFactBytes"`
+	SerialBytes      int64            `json:"serializedBytes"`
+	StageNanos       map[string]int64 `json:"stageNanos"`
+	MissReasons      map[string]int   `json:"missReasons"`
+}
+
+func (m *metrics) elapsed(stage string, start time.Time) {
+	m.StageNanos[stage] += time.Since(start).Nanoseconds()
+}
+
+func (m *metrics) digest(data []byte) string {
+	start := time.Now()
+	m.BytesHashed += int64(len(data))
+	sum := sha256.Sum256(data)
+	key := hex.EncodeToString(sum[:])
+	m.elapsed("sha256-and-encoding", start)
+	return key
+}
+
+func logical(root, path string) string {
+	name, err := filepath.Rel(root, path)
+	if err == nil && filepath.IsLocal(name) {
+		return filepath.ToSlash(name)
+	}
+	return "external:" + filepath.ToSlash(path)
+}
+
+func packageOrder(ctx context.Context, goPath, root string, tags []string, stats *metrics) ([]packageInput, error) {
+	start := time.Now()
+	defer stats.elapsed("metadata-load", start)
+	stats.MetadataJobs++
+	command := exec.CommandContext(ctx, goPath, "list", "-deps", "-json=Name,ImportPath,Dir,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors", "-tags="+strings.Join(tags, ","), "./...")
+	command.Dir = root
+	commandStart := time.Now()
+	output, err := command.Output()
+	stats.elapsed("go-list-command", commandStart)
+	if err != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			return nil, fmt.Errorf("go list: %w: %s", err, bytes.TrimSpace(exit.Stderr))
+		}
+		return nil, fmt.Errorf("go list: %w", err)
+	}
+	decodeStart := time.Now()
+	defer stats.elapsed("metadata-decode", decodeStart)
+	decoder := json.NewDecoder(bytes.NewReader(output))
+	var packages []packageInput
+	for {
+		var pkg packageInput
+		err := decoder.Decode(&pkg)
+		if errors.Is(err, io.EOF) {
+			return packages, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if pkg.Incomplete || pkg.Error != nil || len(pkg.DepsErrors) != 0 || len(pkg.CgoFiles) != 0 {
+			return nil, fmt.Errorf("unsupported package graph for %s", pkg.ImportPath)
+		}
+		packages = append(packages, pkg)
+	}
+}
+
+type moduleKey struct {
+	Path, Version, Dir, ConfigHash, GoVersion string
+	Replace                                   *moduleKey
+}
+
+type keyBuilder struct {
+	root      string
+	stats     *metrics
+	configs   map[string]string
+	toolchain string
+	namespace string
+	tags      []string
+}
+
+func (b *keyBuilder) read(path string) ([]byte, error) {
+	start := time.Now()
+	data, err := os.ReadFile(path)
+	b.stats.elapsed("verified-input-read", start)
+	b.stats.LogicalBytesRead += int64(len(data))
+	return data, err
+}
+
+func (b *keyBuilder) config(path string, optional bool) (string, error) {
+	if cached, ok := b.configs[path]; ok {
+		return cached, nil
+	}
+	data, err := b.read(path)
+	if optional && errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	key := b.stats.digest(data)
+	b.configs[path] = key
+	return key, nil
+}
+
+func (b *keyBuilder) module(m *module) (*moduleKey, error) {
+	if m == nil {
+		return nil, nil
+	}
+	var hash string
+	if m.GoMod != "" {
+		digest, err := b.config(m.GoMod, false)
+		if err != nil {
+			return nil, err
+		}
+		hash = digest
+	}
+	replacement, err := b.module(m.Replace)
+	if err != nil {
+		return nil, err
+	}
+	return &moduleKey{m.Path, m.Version, logical(b.root, m.Dir), hash, m.GoVersion, replacement}, nil
+}
+
+func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (packageVersion, error) {
+	start := time.Now()
+	defer b.stats.elapsed("verified-input-hashing", start)
+	config, err := b.module(pkg.Module)
+	if err != nil {
+		return packageVersion{}, err
+	}
+	modHash, err := b.config(filepath.Join(b.root, "go.mod"), false)
+	if err != nil {
+		return packageVersion{}, err
+	}
+	sumHash, err := b.config(filepath.Join(b.root, "go.sum"), true)
+	if err != nil {
+		return packageVersion{}, err
+	}
+	type inputKey struct {
+		Name, Digest string
+		GoSource     bool
+	}
+	var files []inputKey
+	var sources []source
+	for fileSet, names := range [][]string{pkg.GoFiles, pkg.EmbedFiles, pkg.SFiles, pkg.SysoFiles} {
+		for _, name := range names {
+			path := filepath.Join(pkg.Dir, name)
+			data, err := b.read(path)
+			if err != nil {
+				return packageVersion{}, err
+			}
+			logicalName := logical(b.root, path)
+			files = append(files, inputKey{logicalName, b.stats.digest(data), fileSet == 0})
+			if fileSet == 0 {
+				sources = append(sources, source{logicalName, data})
+			}
+		}
+	}
+	imports := make(map[string]string, len(pkg.Imports)+len(pkg.ImportMap))
+	for _, imported := range pkg.Imports {
+		key, ok := dependencies[imported]
+		if !ok {
+			return packageVersion{}, fmt.Errorf("dependency order is incomplete for %s", imported)
+		}
+		imports[imported] = key
+	}
+	for alias, imported := range pkg.ImportMap {
+		key, ok := dependencies[imported]
+		if !ok {
+			return packageVersion{}, fmt.Errorf("unresolved package import %s", imported)
+		}
+		imports[alias] = key
+	}
+	value := struct {
+		Toolchain, Namespace, Name, ImportPath, Directory, GoMod, GoSum string
+		Module                                                          *moduleKey
+		Tags                                                            []string
+		Files                                                           []inputKey
+		ImportMap                                                       map[string]string
+	}{b.toolchain, b.namespace, pkg.Name, pkg.ImportPath, logical(b.root, pkg.Dir), modHash, sumHash,
+		config, b.tags, files, pkg.ImportMap}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return packageVersion{}, err
+	}
+	local := b.stats.digest(encoded)
+	deps, err := json.Marshal(imports)
+	if err != nil {
+		return packageVersion{}, err
+	}
+	return packageVersion{input: pkg, key: b.stats.digest(append([]byte(local), deps...)),
+		local: local, sources: sources}, nil
+}
+
+func normalizedTags(tags []string) []string {
+	tags = append([]string{}, tags...)
+	slices.Sort(tags)
+	return slices.Compact(tags)
+}

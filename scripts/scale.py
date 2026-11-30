@@ -112,6 +112,12 @@ def prepare(args):
     dump(root / "fixtures.json", fixtures)
 
 
+class RPCError(ValueError):
+    def __init__(self, method, code):
+        self.code = code
+        super().__init__(f"{method}: {code}")
+
+
 class Peer:
     """A small synchronous JSON-RPC client. One worker owns each connection."""
 
@@ -195,18 +201,18 @@ class Peer:
             message = self.receive(deadline)
             if message.get("id") == mid and "method" not in message:
                 if "error" in message:
-                    raise ValueError(f"{method}: {message['error'].get('code')}")
+                    raise RPCError(method, message["error"].get("code"))
                 return message.get("result")
             self.observe(message)
 
-    def initialize(self, root, env=None):
+    def initialize(self, root, env=None, options=None):
         start = time.monotonic_ns()
         if not self.lsp:
             self.call("initialize", {"protocolVersion": "2025-11-25", "clientInfo": {"name": "goplsd-scale", "version": "1"}, "capabilities": {}})
             self.send(method="notifications/initialized", params={})
             return (time.monotonic_ns() - start) / 1e6, None
         uri = root.as_uri()
-        options = {"verboseWorkDoneProgress": True, "diagnosticsDelay": "0s"}
+        options = {"verboseWorkDoneProgress": True, "diagnosticsDelay": "0s", **(options or {})}
         if env:
             options["env"] = env
         self.call("initialize", {"processId": os.getpid(), "rootUri": uri, "workspaceFolders": [{"uri": uri, "name": "scale"}], "capabilities": {"window": {"workDoneProgress": True}, "textDocument": {"documentSymbol": {"hierarchicalDocumentSymbolSupport": True}}}, "initializationOptions": options})

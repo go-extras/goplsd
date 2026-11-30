@@ -1,0 +1,66 @@
+package main
+
+import (
+	"context"
+	"testing"
+)
+
+func TestAllocatorProbeRequiresExplicitOptIn(t *testing.T) {
+	t.Setenv("SHARED_INDEX_ALLOCATOR_DIAGNOSTIC", "")
+	if _, err := new(engine).dispatch(context.Background(), request{Method: "probeAllocator"}); err == nil {
+		t.Fatal("forced collection was accepted without diagnostic opt-in")
+	}
+}
+
+func TestReleasePrunesObsoleteBaseAndRebasesAfterFullTurnover(t *testing.T) {
+	originalA := binding{&artifact{key: "a"}, true}
+	originalB := binding{&artifact{key: "b"}, true}
+	editedA := binding{&artifact{key: "new-a"}, true}
+	editedB := binding{&artifact{key: "new-b"}, true}
+	base := packageSet{"a": originalA, "b": originalB}
+	owner := &snapshot{packageSnapshot: packageSnapshot{base: base}, number: 1}
+	pinned := &snapshot{packageSnapshot: packageSnapshot{base, packageSet{"a": editedA}}, number: 2}
+	final := packageSet{"a": editedA, "b": editedB}
+	changed := &snapshot{packageSnapshot: packageSnapshot{base, deltaFrom(base, final)}, number: 3}
+	e := &engine{
+		base: base,
+		checkouts: map[string]*checkout{
+			"owner":   {current: 1, versions: map[uint64]*snapshot{1: owner}},
+			"sibling": {current: 3, versions: map[uint64]*snapshot{2: pinned, 3: changed}},
+		},
+	}
+	if err := e.release(params{Checkout: "owner", Generation: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.base) != 1 || e.base["b"] != originalB || len(e.artifacts) != 3 || e.artifacts["a"] != nil {
+		t.Fatalf("stale base or missing pinned data: base=%v, retained=%v", e.base, e.artifacts)
+	}
+	if pinned.base["a"] != originalA || pinned.delta["a"] != editedA {
+		t.Fatal("release mutated a snapshot an in-flight query might still hold")
+	}
+	if err := e.release(params{Checkout: "sibling", Generation: 2}); err != nil {
+		t.Fatal(err)
+	}
+	view := e.checkouts["sibling"].versions[3]
+	if len(view.delta) != 0 || len(e.artifacts) != 2 || view.base["a"] != editedA || view.base["b"] != editedB {
+		t.Fatalf("turnover did not share a fresh base: base=%v, delta=%v, retained=%v", e.base, view.delta, e.artifacts)
+	}
+}
+
+func TestReleaseKeepsRemovalInOlderReaderView(t *testing.T) {
+	a := binding{&artifact{key: "a"}, true}
+	b := binding{&artifact{key: "b"}, true}
+	base := packageSet{"a": a, "b": b}
+	removal := &snapshot{packageSnapshot: packageSnapshot{base, packageSet{"a": {}}}, number: 2}
+	e := &engine{base: base, checkouts: map[string]*checkout{
+		"old":       {current: 1, versions: map[uint64]*snapshot{1: {number: 1}}},
+		"remaining": {current: 2, versions: map[uint64]*snapshot{2: removal}},
+	}}
+	if err := e.release(params{Checkout: "old", Generation: 1}); err != nil {
+		t.Fatal(err)
+	}
+	got := e.checkouts["remaining"].versions[2]
+	if len(got.delta) != 0 || len(got.base) != 1 || got.base["b"] != b || len(removal.delta) != 1 {
+		t.Fatal("obsolete removal was retained or the reader's view was mutated")
+	}
+}

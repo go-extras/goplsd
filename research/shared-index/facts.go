@@ -1,0 +1,303 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/tools/go/gcexportdata"
+	"golang.org/x/tools/go/types/objectpath"
+)
+
+type span struct {
+	File                   string
+	StartLine, StartColumn int
+	EndLine, EndColumn     int
+}
+
+func (s span) asSlice() []any {
+	return []any{s.File, s.StartLine, s.StartColumn, s.EndLine, s.EndColumn}
+}
+
+type occurrence struct {
+	symbol     string
+	start, end int
+	supported  bool
+}
+
+type artifact struct {
+	key     string
+	local   string
+	exports []byte
+	facts   factIndex
+}
+
+type factIndex interface {
+	lookup(file string, offset int) (occurrence, bool)
+	definition(symbol string) (span, bool)
+	references(symbol string) []span
+	hasMappedLocation(symbol string) bool
+}
+
+type plainFacts struct {
+	byFile map[string][]occurrence
+	defs   map[string]span
+	refs   map[string][]span
+	mapped map[string]struct{}
+}
+
+type packageBatch struct {
+	fset      *token.FileSet
+	packages  map[string]*types.Package
+	artifacts map[string]*artifact
+	stats     *metrics
+	layout    string
+}
+
+type importer struct {
+	batch   *packageBatch
+	aliases map[string]string
+}
+
+func (i importer) Import(path string) (*types.Package, error) {
+	if mapped, ok := i.aliases[path]; ok {
+		path = mapped
+	}
+	return i.batch.load(path)
+}
+
+func (b *packageBatch) load(path string) (*types.Package, error) {
+	// Loading another export can populate part of this package in the shared
+	// identity map. Complete that same package before serving it as an import.
+	if pkg := b.packages[path]; pkg != nil && pkg.Complete() {
+		return pkg, nil
+	}
+	if path == "unsafe" {
+		return types.Unsafe, nil
+	}
+	dependency := b.artifacts[path]
+	if dependency == nil {
+		return nil, errors.New("analyzed dependency is unavailable")
+	}
+	start := time.Now()
+	pkg, err := gcexportdata.Read(bytes.NewReader(dependency.exports), b.fset, b.packages, path)
+	b.stats.elapsed("rehydration", start)
+	return pkg, err
+}
+
+func (b *packageBatch) check(version packageVersion) (*artifact, error) {
+	result := &artifact{key: version.key, local: version.local}
+	if version.input.ImportPath == "unsafe" {
+		return result, nil
+	}
+	start := time.Now()
+	files := make([]*ast.File, 0, len(version.sources))
+	for _, src := range version.sources {
+		b.stats.Parses++
+		file, err := parser.ParseFile(b.fset, src.name, src.data, parser.SkipObjectResolution|parser.ParseComments)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file)
+	}
+	b.stats.elapsed("parse", start)
+	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: types.SizesFor("gc", "amd64")}
+	if m := version.input.Module; m != nil && m.GoVersion != "" {
+		config.GoVersion = "go" + m.GoVersion
+	}
+	var info *types.Info
+	if !version.input.DepOnly || len(version.sources) != 0 && !strings.HasPrefix(version.sources[0].name, "external:") {
+		info = &types.Info{
+			Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
+			Implicits: make(map[ast.Node]types.Object),
+		}
+	}
+	start = time.Now()
+	b.stats.TypeChecks++
+	pkg, err := config.Check(version.input.ImportPath, b.fset, files, info)
+	b.stats.elapsed("type-check", start)
+	if err != nil {
+		return nil, err
+	}
+	b.packages[pkg.Path()] = pkg
+	start = time.Now()
+	var encoded bytes.Buffer
+	if err := gcexportdata.Write(&encoded, b.fset, pkg); err != nil {
+		return nil, err
+	}
+	result.exports = encoded.Bytes()
+	b.stats.SerialBytes += int64(len(result.exports))
+	b.stats.elapsed("export-serialization", start)
+	if info != nil {
+		start = time.Now()
+		plain := &plainFacts{}
+		plain.index(b.fset, version.sources, info)
+		b.stats.elapsed("fact-index", start)
+		result.facts = plain
+		if b.layout != "plain" {
+			start = time.Now()
+			dense := pack(plain, b.layout == "postings")
+			b.stats.FactBytes += int64(dense.postingBytes())
+			b.stats.elapsed("layout-encoding", start)
+			result.facts = dense
+		}
+	}
+	return result, nil
+}
+
+func symbol(fset *token.FileSet, obj types.Object) string {
+	if obj == nil || obj.Pkg() == nil || !obj.Pos().IsValid() {
+		return ""
+	}
+	if obj.Parent() == obj.Pkg().Scope() {
+		return obj.Pkg().Path() + "\x00package\x00" + obj.Name()
+	}
+	if name, err := objectpath.For(obj); err == nil {
+		return obj.Pkg().Path() + "\x00object\x00" + string(name)
+	}
+	pos := fset.PositionFor(obj.Pos(), false)
+	return obj.Pkg().Path() + "\x00local\x00" + pos.String()
+}
+
+func supported(obj types.Object) bool {
+	if obj == nil || obj.Name() == "_" {
+		return false
+	}
+	switch obj := obj.(type) {
+	case *types.Func:
+		return obj.Signature().Recv() == nil
+	case *types.Var:
+		return !obj.IsField()
+	case *types.Const, *types.TypeName, *types.Label:
+		return true
+	default:
+		return false
+	}
+}
+
+func utf16Column(line []byte) int {
+	column := 0
+	for len(line) > 0 {
+		rune, width := utf8.DecodeRune(line)
+		column++
+		if rune > 0xffff {
+			column++
+		}
+		line = line[width:]
+	}
+	return column
+}
+
+func recordSwitchDeclarations(info *types.Info) {
+	// Go assigns each case binding the header identifier's position. They
+	// have different types but share the declaration and reference group.
+	bindings := make(map[token.Pos]types.Object)
+	for node, object := range info.Implicits {
+		if _, isCase := node.(*ast.CaseClause); isCase && object != nil {
+			bindings[object.Pos()] = object
+		}
+	}
+	if len(bindings) == 0 {
+		return
+	}
+	for ident, object := range info.Defs {
+		if binding := bindings[ident.Pos()]; object == nil && binding != nil {
+			info.Defs[ident] = binding
+		}
+	}
+}
+
+func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.Info) {
+	recordSwitchDeclarations(info)
+	data := make(map[string][]byte, len(sources))
+	for _, src := range sources {
+		data[src.name] = src.data
+	}
+	a.byFile = make(map[string][]occurrence)
+	a.defs = make(map[string]span)
+	a.refs = make(map[string][]span)
+	for _, declared := range []bool{true, false} {
+		identifiers := info.Uses
+		if declared {
+			identifiers = info.Defs
+		}
+		for ident, obj := range identifiers {
+			if declared && !supported(obj) && supported(info.Uses[ident]) {
+				// An embedded field token doubles as a use of its type.
+				continue
+			}
+			var key string
+			if supported(obj) {
+				key = symbol(fset, obj)
+			}
+			start := fset.PositionFor(ident.Pos(), false)
+			end := fset.PositionFor(ident.End(), false)
+			if key != "" && (start != fset.PositionFor(ident.Pos(), true) || end != fset.PositionFor(ident.End(), true)) {
+				if a.mapped == nil {
+					a.mapped = make(map[string]struct{})
+				}
+				a.mapped[key] = struct{}{}
+			}
+			body := data[start.Filename]
+			location := span{
+				File:        start.Filename,
+				StartLine:   start.Line - 1,
+				StartColumn: utf16Column(body[start.Offset-start.Column+1 : start.Offset]),
+				EndLine:     end.Line - 1,
+				EndColumn:   utf16Column(body[end.Offset-end.Column+1 : end.Offset]),
+			}
+			site := occurrence{key, start.Offset, end.Offset, key != ""}
+			a.byFile[location.File] = append(a.byFile[location.File], site)
+			if site.supported {
+				if declared {
+					a.defs[key] = location
+				} else {
+					a.refs[key] = append(a.refs[key], location)
+				}
+			}
+		}
+	}
+	for file := range a.byFile {
+		slices.SortFunc(a.byFile[file], func(a, b occurrence) int { return cmp.Compare(a.start, b.start) })
+	}
+}
+
+func (a *plainFacts) lookup(file string, offset int) (occurrence, bool) {
+	sites := a.byFile[file]
+	at, _ := slices.BinarySearchFunc(sites, offset, func(site occurrence, point int) int {
+		switch {
+		case site.end <= point:
+			return -1
+		case site.start > point:
+			return 1
+		default:
+			return 0
+		}
+	})
+	if at == len(sites) || sites[at].start > offset || offset >= sites[at].end {
+		return occurrence{}, false
+	}
+	return sites[at], true
+}
+
+func (a *plainFacts) definition(symbol string) (span, bool) {
+	value, ok := a.defs[symbol]
+	return value, ok
+}
+
+func (a *plainFacts) references(symbol string) []span {
+	return a.refs[symbol]
+}
+
+func (a *plainFacts) hasMappedLocation(symbol string) bool {
+	_, ok := a.mapped[symbol]
+	return ok
+}

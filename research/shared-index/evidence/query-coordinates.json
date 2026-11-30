@@ -1,0 +1,130 @@
+{
+  "layoutProbeSHA256": "e33379c05f549507e0d5799d342ffc72955e83e938ae56d26867d704f07ecb03",
+  "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+  "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980",
+  "scenarios": {
+    "api": [
+      {
+        "file": "cmd/ptah/main.go",
+        "includeDeclaration": true,
+        "lspUTF16Position": {
+          "character": 6,
+          "line": 5
+        },
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "utf8ByteOffset": 71
+      },
+      {
+        "file": "cmd/ptah-compat/main.go",
+        "includeDeclaration": true,
+        "lspUTF16Position": {
+          "character": 6,
+          "line": 34
+        },
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "utf8ByteOffset": 1314
+      },
+      {
+        "file": "internal/cli/internal/cmdutil/cmdutil.go",
+        "includeDeclaration": true,
+        "lspUTF16Position": {
+          "character": 5,
+          "line": 269
+        },
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "utf8ByteOffset": 10675
+      }
+    ],
+    "body": [
+      {
+        "file": "cmd/ptah/main.go",
+        "includeDeclaration": true,
+        "lspUTF16Position": {
+          "character": 6,
+          "line": 5
+        },
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "utf8ByteOffset": 71
+      },
+      {
+        "file": "cmd/ptah-compat/main.go",
+        "includeDeclaration": true,
+        "lspUTF16Position": {
+          "character": 6,
+          "line": 34
+        },
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "utf8ByteOffset": 1314
+      },
+      {
+        "file": "internal/cli/internal/cmdutil/cmdutil.go",
+        "includeDeclaration": true,
+        "lspUTF16Position": {
+          "character": 5,
+          "line": 269
+        },
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "utf8ByteOffset": 10675
+      }
+    ],
+    "identical": [
+      {
+        "file": "cmd/ptah/main.go",
+        "includeDeclaration": true,
+        "lspUTF16Position": {
+          "character": 6,
+          "line": 5
+        },
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "utf8ByteOffset": 71
+      },
+      {
+        "file": "cmd/ptah-compat/main.go",
+        "includeDeclaration": true,
+        "lspUTF16Position": {
+          "character": 6,
+          "line": 34
+        },
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "utf8ByteOffset": 1314
+      },
+      {
+        "file": "internal/cli/internal/cmdutil/cmdutil.go",
+        "includeDeclaration": true,
+        "lspUTF16Position": {
+          "character": 5,
+          "line": 269
+        },
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "utf8ByteOffset": 10675
+      }
+    ]
+  }
+}

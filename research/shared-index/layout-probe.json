@@ -1,0 +1,7 @@
+{
+  "file": "internal/cli/internal/cmdutil/cmdutil.go",
+  "anchor": "func Fail(cmd *cobra.Command, err error) error {",
+  "token": "Fail",
+  "operations": ["definition", "references"],
+  "includeDeclaration": true
+}
