@@ -73,6 +73,7 @@ type Session interface {
 
 // SnapshotFreshness covers inputs outside the manager's checkout inventory.
 // An implementation must validate the exact session generation.
+// For indexed sessions, verification can overlap reads, publication, or close.
 type SnapshotFreshness interface {
 	SnapshotCurrent(context.Context) (bool, error)
 }

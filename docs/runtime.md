@@ -241,13 +241,20 @@ a child remains independently selectable despite the parent's filters.
 
 ## Freshness and edit proposals
 
-Every admitted semantic operation reconciles a bounded content-hash inventory
+Every admitted native semantic operation reconciles a bounded content-hash inventory
 before dispatch and checks it again before accepting the result. A detected
 change rebuilds the keeper, waits for initial load, validates package metadata,
 and reconnects that client's native MCP transport. The private backend's
 filesystem-cache generation patch prevents unchanged inode/mtime from defeating
 this reconstruction. Polling also discovers package additions, atomic file
 replacement, embedded resources, local dependencies and bulk Git changes.
+
+An opt-in indexed query can read the published immutable snapshot immediately.
+The broker verifies checkout and external content before delivering the answer.
+Ordinary saved-source changes can reconcile the index and trigger one retry
+within the original request deadline. Indexed maintenance checks readiness in
+the background when the request queue is empty. A new query in the same index
+shard cancels the background check and verifies the result on its own path.
 
 A delivered LSP notification is not a flush acknowledgement. Freshness means
 the broker accepted matching bounded disk observations around the operation.

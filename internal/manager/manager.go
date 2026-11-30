@@ -73,6 +73,7 @@ type Manager struct {
 	restarts          uint64
 	freshnessFailures uint64
 	watcherFailures   uint64
+	indexedPoll       *indexedPoll
 	joined            chan struct{}
 	shutdownOnce      sync.Once
 	now               func() time.Time
@@ -610,6 +611,10 @@ func (m *Manager) sweep() {
 		m.startRetirement(e)
 	}
 	for _, e := range entries {
+		if e.spec.Indexed {
+			m.pollIndexed(e)
+			continue
+		}
 		select {
 		case e.op <- struct{}{}:
 		default:

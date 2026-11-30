@@ -97,3 +97,19 @@ For the baseline, use `4c84712` with the same `discovery_test.go` from
 record all twelve measurements and both full revisions. Rebuild the figure
 with `python3 scripts/plot_indexed_routing.py <samples.json> <figure.svg>`
 using Matplotlib.
+
+## Foreground requests during background checks
+
+Previously, indexed maintenance acquired the same workspace lane as semantic
+requests, then retained it while it scanned checkout and external files. It
+now makes a read-only readiness observation without that lane. The manager
+starts at most one such observation while there is no admitted demand. An
+indexed request in the same shard cancels it, and the manager discards its
+outcome even if that I/O returns after the request verified its result.
+
+A regression test pauses that I/O and waits for an indexed query to finish
+its independent content checks before releasing the original operation. A
+second test changes a saved file while idle, observes a degraded generation,
+and verifies the next query returns the changed content. These tests check
+ordering and freshness. The process-tree comparison measures the runtime cost
+separately.
