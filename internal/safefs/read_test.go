@@ -65,6 +65,42 @@ func TestHashObservedFileRejectsSubstitutedEntry(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, ErrChanged)
 }
 
+func TestHashObservedPrefixChecksNameAndContentAfterReading(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		replace bool
+	}{
+		{"same-stat atomic replacement", true},
+		{"same-object size change", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path, root := rootFixture(t)
+			before, err := root.Lstat("source")
+			c.Assert(err, qt.IsNil)
+			// The selector is called after the checked descriptor supplied the
+			// prefix and before the reader certifies the final pathname.
+			selectPrefix := func(probe []byte) int {
+				c.Assert(string(probe), qt.Equals, "orig")
+				name := filepath.Join(path, "source")
+				if test.replace {
+					c.Assert(os.Rename(name, filepath.Join(path, "retired")), qt.IsNil)
+					c.Assert(os.WriteFile(name, []byte("modified"), 0o600), qt.IsNil)
+					c.Assert(os.Chtimes(name, before.ModTime(), before.ModTime()), qt.IsNil)
+				} else {
+					c.Assert(os.Truncate(name, 5), qt.IsNil)
+				}
+				return len(probe)
+			}
+			digest, info, prefix, err := HashObservedPrefix(t.Context(), root, "source", before, 16, make([]byte, 4), make([]byte, 4), selectPrefix)
+			c.Assert(err, qt.ErrorIs, ErrChanged)
+			c.Assert(info, qt.IsNil)
+			c.Assert(prefix, qt.Equals, 0)
+			c.Assert(digest, qt.Equals, [sha256.Size]byte{})
+		})
+	}
+}
+
 func symlinkFixture(t *testing.T, target, path string) {
 	t.Helper()
 	err := os.Symlink(target, path)

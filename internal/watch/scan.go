@@ -321,9 +321,6 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 		return failure(code, err)
 	}
-	if err := unchangedEntry(parent, name, after); err != nil {
-		return err
-	}
 	if err := s.add(logical, Fingerprint{Digest: digest, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}); err != nil {
 		return err
 	}

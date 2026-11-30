@@ -168,13 +168,14 @@ def service_state(args, runtime, env):
     return state
 
 
-def source_save(row, root, fixture, expected, client):
+def source_save(row, root, fixture, expected, client, tree):
     before, after = expected["identical"]["answers"], expected["body"]["answers"]
     witness = next((i for i, (old, new) in enumerate(zip(before, after, strict=True)) if old != new), None)
     if witness is None:
         raise ValueError("saved source fixture has no distinguishable semantic answer")
     previous = client.identity if isinstance(client, IndexedMCP) else None
     mutations = fixture["variants"]["body"]
+    cpu = tree.cpu_seconds()
     before_write = time.monotonic_ns()
     for mutation in mutations:
         oracle.replace(root, mutation)
@@ -200,6 +201,7 @@ def source_save(row, root, fixture, expected, client):
             saved["failedAttempts"].append(dict(scale_worktrees.failure(exc), elapsedMs=scale_worktrees.ms(started)))
             continue
         saved["firstCorrectMs"] = scale_worktrees.ms(written)
+        saved["cpuSeconds"] = cpu_change(cpu, tree.cpu_seconds())
         saved["answerSHA256"] = answer["answerSHA256"]
         return
     raise ValueError("saved edit did not return its oracle answer")
@@ -301,7 +303,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             if len(set(by_worktree)) != requested or context_ids != expected_ids:
                                 raise ValueError("indexed client identities do not match the requested worktrees")
                         if args.save_body:
-                            source_save(row, registration_root, fixture, expected, clients[0])
+                            source_save(row, registration_root, fixture, expected, clients[0], tree)
                         if args.reconnect_module:
                             module_reconnect(args, env, runtime, tree, row, clients[0], client_targets[0][0])
                     row["afterAgentsExit"] = tree.sample(memory=True)

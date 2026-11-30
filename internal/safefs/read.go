@@ -57,7 +57,8 @@ func OpenRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 }
 
 func openRegular(root *os.Root, name string, before fs.FileInfo) (*os.File, fs.FileInfo, error) {
-	if before == nil {
+	verifyNameBeforeRead := before == nil
+	if verifyNameBeforeRead {
 		var err error
 		before, err = root.Lstat(name)
 		if err != nil {
@@ -71,16 +72,27 @@ func openRegular(root *os.Root, name string, before fs.FileInfo) (*os.File, fs.F
 	if err != nil {
 		return nil, nil, err
 	}
-	opened, statErr := file.Stat()
-	after, pathErr := root.Lstat(name)
-	if err := errors.Join(statErr, pathErr); err != nil {
+	opened, err := file.Stat()
+	if err != nil {
 		return nil, nil, errors.Join(err, file.Close())
 	}
-	if !opened.Mode().IsRegular() || !after.Mode().IsRegular() {
+	if !opened.Mode().IsRegular() {
 		return nil, nil, errors.Join(ErrNotRegular, file.Close())
 	}
-	if !os.SameFile(before, opened) || !os.SameFile(opened, after) {
+	if !os.SameFile(before, opened) {
 		return nil, nil, errors.Join(ErrChanged, file.Close())
+	}
+	if verifyNameBeforeRead {
+		after, err := root.Lstat(name)
+		if err != nil {
+			return nil, nil, errors.Join(err, file.Close())
+		}
+		if !after.Mode().IsRegular() {
+			return nil, nil, errors.Join(ErrNotRegular, file.Close())
+		}
+		if !os.SameFile(opened, after) {
+			return nil, nil, errors.Join(ErrChanged, file.Close())
+		}
 	}
 	return file, opened, nil
 }
@@ -101,10 +113,9 @@ func HashFile(ctx context.Context, root *os.Root, name string, maxBytes int64) (
 	return hashFile(ctx, root, name, nil, maxBytes, nil)
 }
 
-// HashObservedFile uses the caller's preceding root.Lstat(name) as the first
-// pathname observation. It compares the descriptor and pathname to that
-// observation before reading, then verifies the descriptor again after reading.
-// The caller owns the scratch buffer, which is used only during the read.
+// HashObservedFile compares the opened object's identity to the caller's
+// preceding root.Lstat(name) before reading. It checks the name and metadata
+// against the still-open descriptor after hashing. The caller owns the buffer.
 func HashObservedFile(ctx context.Context, root *os.Root, name string, before fs.FileInfo, maxBytes int64, buffer []byte) ([sha256.Size]byte, fs.FileInfo, error) {
 	if before == nil {
 		return [sha256.Size]byte{}, nil, fs.ErrInvalid
@@ -146,8 +157,11 @@ func HashObservedPrefix(ctx context.Context, root *os.Root, name string, observe
 		prefix = selectPrefix(probe)
 	}
 	if prefix > 0 && prefix <= n && int64(prefix) < before.Size() {
-		after, err := verifyRead(ctx, file, before)
-		return sha256.Sum256(probe[:prefix]), after, prefix, err
+		after, err := verifyObservedRead(ctx, root, name, before)
+		if err != nil {
+			return [sha256.Size]byte{}, nil, 0, err
+		}
+		return sha256.Sum256(probe[:prefix]), after, prefix, nil
 	}
 	hash := sha256.New()
 	_, _ = hash.Write(probe)
@@ -161,8 +175,11 @@ func HashObservedPrefix(ctx context.Context, root *os.Root, name string, observe
 	if int64(n)+remaining != before.Size() {
 		return [sha256.Size]byte{}, nil, 0, ErrChanged
 	}
-	after, err := verifyRead(ctx, file, before)
-	return [sha256.Size]byte(hash.Sum(nil)), after, 0, err
+	after, err := verifyObservedRead(ctx, root, name, before)
+	if err != nil {
+		return [sha256.Size]byte{}, nil, 0, err
+	}
+	return [sha256.Size]byte(hash.Sum(nil)), after, 0, nil
 }
 
 func hashFile(ctx context.Context, root *os.Root, name string, before fs.FileInfo, maxBytes int64, buffer []byte) ([sha256.Size]byte, fs.FileInfo, error) {
@@ -204,7 +221,20 @@ func copyFile(ctx context.Context, root *os.Root, name string, observed fs.FileI
 	if n != before.Size() {
 		return nil, ErrChanged
 	}
+	if observed != nil {
+		return verifyObservedRead(ctx, root, name, before)
+	}
 	return verifyRead(ctx, file, before)
+}
+
+// The opened descriptor remains live while this checks the pathname. Matching
+// identity makes the pathname's metadata another observation of that object.
+func verifyObservedRead(ctx context.Context, root *os.Root, name string, before fs.FileInfo) (fs.FileInfo, error) {
+	after, err := root.Lstat(name)
+	if err != nil {
+		return nil, errors.Join(ErrChanged, err)
+	}
+	return verifiedMetadata(ctx, before, after)
 }
 
 func verifyRead(ctx context.Context, file *os.File, before fs.FileInfo) (fs.FileInfo, error) {
@@ -212,6 +242,10 @@ func verifyRead(ctx context.Context, file *os.File, before fs.FileInfo) (fs.File
 	if err != nil {
 		return nil, err
 	}
+	return verifiedMetadata(ctx, before, after)
+}
+
+func verifiedMetadata(ctx context.Context, before, after fs.FileInfo) (fs.FileInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
