@@ -31,6 +31,21 @@ selected through `GOPLSD_TEST_PRIVATE_GOPLS`, the
 reference locations against native LSP and exercises an unsaved editor buffer
 alongside the saved-file index.
 
+On Linux, use `scripts/scale_indexed_mcp.py` with a prepared [shared-index fixture](shared-index-experiment.md),
+its native oracle, and the matched broker, Go SDK, and backend. It runs independent
+gopls, retained shared gopls, and the indexed MCP CLI over the same query pairs.
+The mixed workload adds one live editor with an unsaved buffer to each arm. The
+measurement covers the product processes and their descendants, including the
+MCP and editor launchers. Raw samples, topology checks, and failed runs are
+preserved in JSON. Use `--extended` for 10 active worktrees under raised service
+limits. Record the default-limit run separately.
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah --prepared "$fixture" --oracle "$oracle" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" --go "$go" \
+  --contexts 1 5 10 --extended --output "$output"
+```
+
 M0 also includes [internal/contract](../internal/contract), an executable shared
 state/request/error policy with scripted transport-contract tests, and the
 opt-in [stock-gopls experiment](feasibility.md). The latter demonstrates isolated
