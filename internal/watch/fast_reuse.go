@@ -173,7 +173,8 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 
 	workerLimit := min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers)
 	frontier, prefixes := manifestFrontier(manifest, workerLimit*4)
-	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) {
+	reusePath := newContentReuseDomains()
+	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) {
 		return Snapshot{}, false, nil
 	}
 	if !validateReuseShallow(ctx, options, manifest) {
@@ -187,7 +188,6 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 	}
 	workers := min(workerLimit, len(frontier))
 	partitions := manifestPartitions(manifest, frontier, workers)
-	reusePath := newContentReuseDomains()
 	var changed atomic.Bool
 	var group sync.WaitGroup
 	group.Add(len(partitions))
@@ -212,7 +212,7 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
-	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) ||
+	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) ||
 		!validateReuseShallow(ctx, options, manifest) || !validateReuseExplicit(ctx, options, previous.Entries) {
 		return Snapshot{}, false, nil
 	}
@@ -266,7 +266,7 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 		if err != nil {
 			return false
 		}
-		valid := os.SameFile(info, opened) && validateReuseDirectory(ctx, directory, opened, c.manifest, entries, index)
+		valid := os.SameFile(info, opened) && c.validateDirectory(ctx, directory, opened, entries, index)
 		if valid {
 			for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
 				if !c.validateNode(ctx, directory, entries, int(child)) {
@@ -277,8 +277,7 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 		}
 		if valid {
 			after, err := parent.Lstat(name)
-			valid = err == nil && os.SameFile(opened, after) &&
-				validateReuseDirectory(ctx, directory, after, c.manifest, entries, index)
+			valid = err == nil && os.SameFile(opened, after) && c.validateDirectoryFence(ctx, directory, after, entries, index)
 		}
 		return directory.Close() == nil && valid
 	}
@@ -328,7 +327,7 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, 
 	node := c.manifest.nodes[index]
 	entry := entries[node.path]
 	info, err := root.Stat(".")
-	if err != nil || !entry.Mode.IsDir() || info.Mode() != entry.Mode || !validateReuseDirectory(ctx, root, info, c.manifest, entries, index) {
+	if err != nil || !entry.Mode.IsDir() || info.Mode() != entry.Mode || !c.validateDirectory(ctx, root, info, entries, index) {
 		return false
 	}
 	for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
@@ -337,7 +336,7 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, 
 		}
 	}
 	after, err := root.Stat(".")
-	return err == nil && os.SameFile(info, after) && validateReuseDirectory(ctx, root, after, c.manifest, entries, index)
+	return err == nil && os.SameFile(info, after) && c.validateDirectoryFence(ctx, root, after, entries, index)
 }
 
 func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.FileInfo, manifest *reuseManifest, entries map[string]Fingerprint, index int) bool {
@@ -536,8 +535,11 @@ func manifestPartitions(manifest *reuseManifest, frontier []int, workers int) []
 	return partitions
 }
 
-func validateReusePrefixes(ctx context.Context, options Options, manifest *reuseManifest, entries map[string]Fingerprint, prefixes []int) bool {
-	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root)}
+func validateReusePrefixes(ctx context.Context, options Options, manifest *reuseManifest, entries map[string]Fingerprint,
+	prefixes []int, reusePath contentReuseDomains,
+) bool {
+	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
+		reusePath: reusePath, reuseFS: make(map[uint64]bool)}
 	defer cache.close()
 	for _, index := range prefixes {
 		if !cache.validateShallowNode(ctx, entries, index) {
@@ -582,6 +584,30 @@ func (c *reuseParentCache) contentReuseIdentity(path string, info fs.FileInfo) (
 	return contentReuseIdentity(path, info)
 }
 
+func (c *reuseParentCache) validateDirectory(ctx context.Context, directory *os.Root, info fs.FileInfo,
+	entries map[string]Fingerprint, index int,
+) bool {
+	entry := entries[c.manifest.nodes[index].path]
+	if entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
+		identity, ok := c.contentReuseIdentity(c.manifest.nodes[index].path, info)
+		if !ok || identity != entry.ReuseIdentity {
+			return false
+		}
+	}
+	return validateReuseDirectory(ctx, directory, info, c.manifest, entries, index)
+}
+
+func (c *reuseParentCache) validateDirectoryFence(ctx context.Context, directory *os.Root, info fs.FileInfo,
+	entries map[string]Fingerprint, index int,
+) bool {
+	entry := entries[c.manifest.nodes[index].path]
+	if entry.ReuseIdentity == ([reuseIdentitySize]byte{}) {
+		return validateReuseDirectory(ctx, directory, info, c.manifest, entries, index)
+	}
+	identity, ok := c.contentReuseIdentity(c.manifest.nodes[index].path, info)
+	return ok && identity == entry.ReuseIdentity
+}
+
 func (c *reuseParentCache) validateShallowNode(ctx context.Context, entries map[string]Fingerprint, index int) bool {
 	if ctx.Err() != nil {
 		return false
@@ -593,7 +619,7 @@ func (c *reuseParentCache) validateShallowNode(ctx context.Context, entries map[
 			return false
 		}
 		info, err := root.Stat(".")
-		return err == nil && validateReuseDirectory(ctx, root, info, c.manifest, entries, index)
+		return err == nil && c.validateDirectory(ctx, root, info, entries, index)
 	}
 	parent, ok := c.parent(index)
 	if !ok {
@@ -609,7 +635,7 @@ func (c *reuseParentCache) validateShallowNode(ctx context.Context, entries map[
 	if err != nil {
 		return false
 	}
-	valid := os.SameFile(info, opened) && validateReuseDirectory(ctx, directory, opened, c.manifest, entries, index)
+	valid := os.SameFile(info, opened) && c.validateDirectory(ctx, directory, opened, entries, index)
 	return directory.Close() == nil && valid
 }
 

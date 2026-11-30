@@ -295,7 +295,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 			if err != nil {
 				return failure(contract.CodeUnavailableRoot, err)
 			}
-			if err := s.add(logical, Fingerprint{Mode: opened.Mode(), DirectoryIdentity: identity}); err != nil {
+			reuseIdentity, _ := s.contentReuseIdentity(physical, opened)
+			if err := s.add(logical, Fingerprint{Mode: opened.Mode(), DirectoryIdentity: identity,
+				ReuseIdentity: reuseIdentity}); err != nil {
 				return err
 			}
 		}
