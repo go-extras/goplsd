@@ -51,6 +51,8 @@ func TestIndexedMCPReusesRetainedGraphForBodyEdit(t *testing.T) {
 		t.Skip("requires qualified direct Go SDK with header evidence")
 	}
 	c.Assert(initial.RetainedGraphBytes > 0, qt.IsTrue, qt.Commentf("index status: %+v", initial))
+	c.Assert(initial.RetainedExternalSets > 0, qt.IsTrue, qt.Commentf("index status: %+v", initial))
+	c.Assert(initial.RetainedExternalFiles > 0, qt.IsTrue, qt.Commentf("index status: %+v", initial))
 
 	changed := strings.Replace(source, "func A() { _", "func A() {\n _", 1)
 	c.Assert(os.WriteFile(name, []byte(changed), 0o600), qt.IsNil)
@@ -58,7 +60,10 @@ func TestIndexedMCPReusesRetainedGraphForBodyEdit(t *testing.T) {
 	reused := s.index.status()
 	c.Assert(reused.MetadataJobs, qt.Equals, initial.MetadataJobs)
 	c.Assert(reused.MetadataReuses, qt.Equals, initial.MetadataReuses+1)
+	c.Assert(reused.SpeculativeReuses, qt.Equals, initial.SpeculativeReuses+1)
 	c.Assert(reused.RetainedGraphBytes, qt.Equals, initial.RetainedGraphBytes)
+	c.Assert(reused.RetainedExternalSets, qt.Equals, initial.RetainedExternalSets)
+	c.Assert(reused.RetainedExternalFiles, qt.Equals, initial.RetainedExternalFiles)
 
 	changed = strings.ReplaceAll(changed, "strings", "bytes")
 	changed = strings.ReplaceAll(changed, "Builder", "Buffer")
@@ -67,4 +72,5 @@ func TestIndexedMCPReusesRetainedGraphForBodyEdit(t *testing.T) {
 	after := s.index.status()
 	c.Assert(after.MetadataJobs, qt.Equals, reused.MetadataJobs+2)
 	c.Assert(after.MetadataReuses, qt.Equals, reused.MetadataReuses)
+	c.Assert(after.SpeculativeReuses, qt.Equals, reused.SpeculativeReuses)
 }

@@ -438,6 +438,7 @@ func (e *Engine) addMetrics(stats Work) {
 	e.totals.MetadataJobs += stats.MetadataJobs
 	e.totals.MetadataMatches += stats.MetadataMatches
 	e.totals.MetadataReuses += stats.MetadataReuses
+	e.totals.SpeculativeReuses += stats.SpeculativeReuses
 	e.totals.ExternalReuses += stats.ExternalReuses
 	e.totals.LogicalBytesRead += stats.LogicalBytesRead
 	e.totals.ObservedKeyBytes += stats.ObservedKeyBytes
@@ -670,21 +671,24 @@ func (e *Engine) pruneArtifacts() {
 // engine lookup map. Retiring snapshots held for replacement are counted as
 // handoffs. A busy slot can be building or releasing a generation.
 type Ownership struct {
-	Checkouts            int   `json:"checkouts"`
-	Snapshots            int   `json:"snapshots"`
-	ArtifactEntries      int   `json:"artifactEntries"`
-	Handoffs             int   `json:"handoffs"`
-	BusySlots            int   `json:"busySlots"`
-	MetadataJobs         int   `json:"metadataJobs"`
-	MetadataMatches      int   `json:"metadataMatches"`
-	MetadataReuses       int   `json:"metadataReuses"`
-	RetainedGraphBytes   int   `json:"retainedGraphBytes"`
-	ArtifactHits         int   `json:"artifactHits"`
-	TypeChecks           int   `json:"typeChecks"`
-	ExternalBytes        int64 `json:"externalBytes"`
-	ExternalHashedBytes  int64 `json:"externalHashedBytes"`
-	ExternalGoCandidates int   `json:"externalGoCandidates"`
-	ExternalReuses       int   `json:"externalObservationReuses"`
+	Checkouts             int   `json:"checkouts"`
+	Snapshots             int   `json:"snapshots"`
+	ArtifactEntries       int   `json:"artifactEntries"`
+	Handoffs              int   `json:"handoffs"`
+	BusySlots             int   `json:"busySlots"`
+	MetadataJobs          int   `json:"metadataJobs"`
+	MetadataMatches       int   `json:"metadataMatches"`
+	MetadataReuses        int   `json:"metadataReuses"`
+	SpeculativeReuses     int   `json:"speculativeMetadataReuses"`
+	RetainedGraphBytes    int   `json:"retainedGraphBytes"`
+	RetainedExternalSets  int   `json:"retainedExternalInventories"`
+	RetainedExternalFiles int   `json:"retainedExternalFiles"`
+	ArtifactHits          int   `json:"artifactHits"`
+	TypeChecks            int   `json:"typeChecks"`
+	ExternalBytes         int64 `json:"externalBytes"`
+	ExternalHashedBytes   int64 `json:"externalHashedBytes"`
+	ExternalGoCandidates  int   `json:"externalGoCandidates"`
+	ExternalReuses        int   `json:"externalObservationReuses"`
 }
 
 func (e *Engine) Ownership() Ownership {
@@ -693,9 +697,22 @@ func (e *Engine) Ownership() Ownership {
 	status := Ownership{Checkouts: len(e.checkouts), ArtifactEntries: len(e.artifacts),
 		Handoffs: len(e.handoffs), BusySlots: len(e.buildSlot), MetadataJobs: e.totals.MetadataJobs,
 		MetadataMatches: e.totals.MetadataMatches, MetadataReuses: e.totals.MetadataReuses,
-		ArtifactHits: e.totals.Hits, TypeChecks: e.totals.TypeChecks,
+		SpeculativeReuses: e.totals.SpeculativeReuses,
+		ArtifactHits:      e.totals.Hits, TypeChecks: e.totals.TypeChecks,
 		ExternalReuses: e.totals.ExternalReuses,
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
+	retainedExternal := make(map[*externalWitness]struct{})
+	countExternal := func(witness *externalWitness) {
+		if witness == nil || witness.inputs.Entries == nil {
+			return
+		}
+		if _, counted := retainedExternal[witness]; counted {
+			return
+		}
+		retainedExternal[witness] = struct{}{}
+		status.RetainedExternalSets++
+		status.RetainedExternalFiles += len(witness.inputs.Entries)
+	}
 	for _, live := range e.checkouts {
 		status.Snapshots += len(live.versions)
 		for _, snap := range live.versions {
@@ -703,10 +720,12 @@ func (e *Engine) Ownership() Ownership {
 			if snap.external != nil {
 				status.ExternalGoCandidates += len(snap.external.options.GoCandidates)
 			}
+			countExternal(snap.external)
 		}
 	}
 	for snap := range e.handoffs {
 		status.RetainedGraphBytes += cap(snap.metadata)
+		countExternal(snap.external)
 	}
 	return status
 }

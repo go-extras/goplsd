@@ -100,6 +100,14 @@ type SnapshotReconciler interface {
 	ReconcileSnapshot(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
 }
 
+// SnapshotSpeculativeReconciler may build privately from retained predecessor
+// inputs after a checkout change cancels an unfinished external observation.
+// Its implementation must require a complete final external proof before
+// publication.
+type SnapshotSpeculativeReconciler interface {
+	ReconcileSnapshotSpeculative(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
+}
+
 // SnapshotLookup runs one tool against the candidate during reconciliation.
 // The manager may deliver its result only after successful publication.
 type SnapshotLookup func(context.Context, *mcp.CallToolParams) (*mcp.CallToolResult, error)

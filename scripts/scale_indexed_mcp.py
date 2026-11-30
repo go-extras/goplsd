@@ -185,7 +185,8 @@ def service_state(args, runtime, env):
              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends)}
     index = status.get("index") or {}
     for key in ("externalBytes", "externalHashedBytes", "externalGoCandidates", "externalObservationReuses",
-                "metadataJobs", "metadataReuses", "retainedGraphBytes"):
+                "metadataJobs", "metadataReuses", "speculativeMetadataReuses", "retainedGraphBytes",
+                "retainedExternalInventories", "retainedExternalFiles"):
         if key in index:
             state[key] = index[key]
     return state
@@ -330,7 +331,8 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             source_save(row, registration_root, fixture, expected, clients[0], tree)
                             if arm in INDEXED_ARMS:
                                 saved_state = service_state(args, runtime, env)
-                                for key in ("externalObservationReuses", "metadataJobs", "metadataReuses"):
+                                for key in ("externalObservationReuses", "metadataJobs", "metadataReuses",
+                                            "speculativeMetadataReuses"):
                                     if key in state:
                                         row["save"][key] = saved_state[key] - state[key]
                         if args.reconnect_module:
