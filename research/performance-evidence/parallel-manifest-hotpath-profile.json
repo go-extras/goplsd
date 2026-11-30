@@ -1,0 +1,47 @@
+{
+  "format": "goplsd-parallel-manifest-hotpath-v1",
+  "platform": {
+    "os": "Linux",
+    "arch": "x86_64",
+    "logicalCPUs": 12
+  },
+  "sourceRevision": "3e1fc6ae315e91917102f04274ae1d52ca824897",
+  "fixture": {
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980",
+    "selectedEntries": 10611
+  },
+  "benchmark": {
+    "name": "BenchmarkScanExistingTreeReuse",
+    "iterationsPerProcess": 5,
+    "processes": 5,
+    "nsPerOp": [48544932, 49448863, 50202065, 48261792, 47265775],
+    "bytesPerOp": [7551545, 7551577, 7551686, 7538665, 7532936],
+    "allocationsPerOp": [113256, 113255, 113254, 113240, 113236]
+  },
+  "cpuProfile": {
+    "profiledIterations": 20,
+    "sampledCPUSeconds": 2.95,
+    "durationSeconds": 1.08,
+    "top": [
+      {"function": "internal/runtime/syscall/linux.Syscall6", "flatSeconds": 2.08, "flatPercent": 70.51},
+      {"function": "crypto/internal/fips140/sha256.blockSHANI", "flatSeconds": 0.08, "flatPercent": 2.71},
+      {"function": "internal/filepathlite.Base", "flatSeconds": 0.06, "flatPercent": 2.03},
+      {"function": "os.rootStat", "cumulativeSeconds": 1.35, "cumulativePercent": 45.76},
+      {"function": "internal/watch.readDirectory", "cumulativeSeconds": 0.67, "cumulativePercent": 22.71},
+      {"function": "internal/watch.reuseRevision", "cumulativeSeconds": 0.07, "cumulativePercent": 2.37}
+    ]
+  },
+  "allocationProfile": {
+    "profiledIterations": 20,
+    "sampledMiB": 172.17,
+    "topFlat": [
+      {"function": "os.lstatatWithName", "mebibytes": 93.52, "percent": 54.32},
+      {"function": "os.(*File).readdir", "mebibytes": 17.51, "percent": 10.17},
+      {"function": "os.newFile", "mebibytes": 11.50, "percent": 6.68},
+      {"function": "syscall.ByteSliceFromString", "mebibytes": 11.00, "percent": 6.39},
+      {"function": "os.splitPathInRoot", "mebibytes": 10.50, "percent": 6.10},
+      {"function": "internal/watch.validateReuseDirectory", "mebibytes": 4.00, "percent": 2.33}
+    ]
+  },
+  "interpretation": "Kernel metadata calls dominate CPU; generic os path and directory wrappers dominate allocation. Revision hashing is not a priority target."
+}

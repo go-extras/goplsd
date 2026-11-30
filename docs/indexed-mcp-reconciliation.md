@@ -1914,3 +1914,181 @@ python3 scripts/compare_indexed_observations.py \
 ```
 
 The five-context report uses the same command with `one` replaced by `five`.
+
+## Parallel validation of the retained inventory
+
+The standalone
+[interactive performance and optimization report](performance-optimization-map.html)
+connects these measurements to the profiled hot path, rejected experiments,
+base-plus-delta architecture, and the next platform-specific opportunities.
+
+Qualified content identities removed most repeated file reads, but they did
+not remove the serial walk over the retained external inventory. The measured
+inventory contains 15,072 entries. Every semantic request still opened and
+checked that tree in one goroutine and synchronously hashed the unsupported
+portion before it could trust the retained package graph. Per successful
+observation, 120,624,981 bytes were identity-qualified while 21,810,800 bytes
+still required hashing. That serialized proof remained on the request's
+critical path.
+
+The Linux and macOS scanners now build a compact immutable validation manifest
+from the complete snapshot. It records directory membership and tree links
+while the canonical fingerprints remain in `Snapshot.Entries`. A later
+unchanged scan:
+
+- validates root prefixes, shallow roots, explicit files, and Go-provider
+  presence before accepting the result;
+- partitions path-contiguous subtrees by entry count across at most four
+  workers so each worker can reuse checked root descriptors;
+- checks qualified change identities and hashes unsupported inputs through the
+  same descriptor-checked readers used by a full scan;
+- repeats the structural fences and recomputes the inventory revision; and
+- returns the prior immutable fingerprint map and manifest without cloning
+  either one.
+
+The retained external format now includes directory identities and rebuilds
+the in-memory plan after decoding. Alias-bearing trees, filters, exclusions,
+unsupported kernels and filesystems, inconsistent plans, and every mismatch
+or I/O error fail closed to the ordinary scanner. Linux inherits the qualified
+multigrain-timestamp boundary from content-identity reuse. macOS requires the
+per-file generation and incarnation checks described above; a missing
+generation hashes the file instead. No watcher event or timestamp-only claim
+is treated as freshness authority.
+
+The correctness suite covers identity-qualified and hash-only files,
+equal-size writes with restored modification time, atomic replacement,
+creation, deletion, rename, mode changes, hard-link writes, writable mappings,
+cancellation, aliases, filters, multiple deep and shallow roots, explicit
+files, Go candidates, and a retained external inventory round trip. The full
+Linux repository suite and race tests for `watch`, `semanticindex`, and
+`manager` passed at measured implementation revision `3e1fc6a`. The same
+mutation suite and focused race tests passed natively on macOS at `175a331`.
+
+### Exact product comparison
+
+The product comparison used clean Linux amd64 builds at baseline `7230837`
+and candidate `3e1fc6a`, with the measurement harness at `279ccb5`. Both arms
+used Go 1.27.4, 12 CPUs, a 44 GiB memory limit with swap disabled, the same
+frozen corpus revision, qualified backend, manifest, and answer oracle.
+Prepared module and build caches were reused; the gopls cache was empty for
+every cell and the OS file cache was uncontrolled.
+
+The one-context series contains ten independent blocks per arm with order
+alternated between arms. Each of the 20 product runs completed four warm
+semantic operations and an oracle-verified body save. There were no failed
+attempts or OOM kills, all saves retained the index epoch, and all answers
+matched the oracle.
+
+| One active context, ten blocks per arm | Baseline | Parallel manifest | Change |
+| --- | ---: | ---: | ---: |
+| Initial attach | 20.076 s | 19.367 s | -3.5% |
+| Warm definition/reference operation, p50 | 324.8 ms | 231.5 ms | -28.7% |
+| Warm definition/reference operation, p95 | 373.4 ms | 257.3 ms | -31.1% |
+| Four-operation burst elapsed | 1.311 s | 0.941 s | -28.2% |
+| Warm CPU | 2.000 s | 2.020 s | +1.0% |
+| Save to first correct answer | 569.8 ms | 529.1 ms | -7.1% |
+| Steady process-tree PSS after 3 s | 378.4 MiB | 378.3 MiB | -0.0% |
+| Peak process-tree PSS | 881.0 MiB | 875.7 MiB | -0.6% |
+
+![One-context latency, CPU, and memory after parallel inventory validation](scale-figures/parallel-manifest-dirid-final-one.svg)
+
+The five-context series contains five independent blocks per arm. All ten
+product runs completed, covering 50 active-context attaches and 100 warm
+semantic operations across both arms without failed attempts or OOM kills.
+Every answer matched the same oracle.
+
+| Five active contexts, five blocks per arm | Baseline | Parallel manifest | Change |
+| --- | ---: | ---: | ---: |
+| Initial attach per context | 4.478 s | 3.999 s | -10.7% |
+| Warm definition/reference operation, p50 | 649.0 ms | 463.6 ms | -28.6% |
+| Warm definition/reference operation, p95 | 678.8 ms | 503.8 ms | -25.8% |
+| Concurrent burst elapsed | 1.306 s | 0.947 s | -27.4% |
+| Warm CPU | 3.160 s | 3.400 s | +7.6% |
+| Steady process-tree PSS | 416.8 MiB | 406.7 MiB | -2.4% |
+| Peak process-tree PSS | 934.6 MiB | 889.0 MiB | -4.9% |
+
+![Five-context latency, CPU, and memory after parallel inventory validation](scale-figures/parallel-manifest-dirid-final-five.svg)
+
+The result is a repeatable 26--31% reduction in warm latency with neutral or
+lower memory. Cold attach changes by 3--11%: the manifest can help only after a
+complete inventory has been retained, so workspace discovery remains a
+separate target. Warm CPU is neutral at one context and 7.6% higher at five
+contexts. The four-worker setting is therefore a measured latency/CPU
+trade-off, not a CPU optimization. A three-worker product pilot was worse on
+both latency and CPU, so it was rejected. The next optimization target is the
+metadata syscall and allocation path, not a different worker count.
+
+### Memory phase control
+
+One candidate run in the three-second series sampled before Go had reclaimed
+pages after startup. Its steady-PSS maximum was 992.0 MiB even though the
+candidate median was 378.3 MiB. Earlier GC diagnostics showed both arms
+dropping from roughly 0.8 GiB of startup heap to roughly 0.12 GiB of live heap;
+the OS-visible pages were reclaimed later. The transient high RSS is real, so
+the primary three-second series alone is not sufficient evidence about
+retained memory.
+
+The harness therefore records an explicit memory-settle interval in every raw
+workload header. A separate five-block-per-arm cohort used ten seconds before
+PSS sampling. It is not mixed into the timing series above.
+
+| One active context after 10 s settling | Baseline | Parallel manifest | Change |
+| --- | ---: | ---: | ---: |
+| Warm definition/reference operation, p50 | 374.9 ms | 244.5 ms | -34.8% |
+| Warm CPU | 2.360 s | 2.100 s | -11.0% |
+| Save to first correct answer | 686.9 ms | 547.3 ms | -20.3% |
+| Steady process-tree PSS | 374.6 MiB | 365.7 MiB | -2.4% |
+| Steady PSS range | 367.5--376.7 MiB | 358.7--377.9 MiB | overlapping |
+| Peak process-tree PSS | 876.7 MiB | 889.9 MiB | +1.5% |
+
+![Settled one-context memory and latency after parallel inventory validation](scale-figures/parallel-manifest-dirid-settled-one.svg)
+
+### Native macOS scanner control
+
+The macOS fast path was exercised separately on Apple Silicon and APFS. This
+is a scanner microbenchmark, not a product-scale claim. Both arms scanned the
+same 772-entry archive of revision `175a331`; the serial baseline used
+production revision `34436d2`, and the parallel candidate used `175a331`.
+Each result below is the median of five independent benchmark processes with
+five iterations per process. The filesystem cache was uncontrolled.
+
+| macOS arm64 scanner | Serial content identity | Parallel manifest | Change |
+| --- | ---: | ---: | ---: |
+| Unchanged scan | 9.755 ms | 4.217 ms | -56.8% |
+| Allocated bytes per scan | 1,292,574 | 1,011,675 | -21.7% |
+| Allocations per scan | 10,792 | 9,453 | -12.4% |
+| Cold scan | 22.098 ms | 22.611 ms | +2.3% |
+
+All 772 selected entries had qualified generation identities. The native
+macOS mutation suite covers restored-mtime writes, atomic replacement,
+creation, deletion, rename, mode changes, hard-link writes, writable mappings,
+cancellation, aliases, and filters. The result shows that the platform support
+is active and materially faster on APFS, while leaving full product-scale
+macOS latency, CPU, and PSS as a separate measurement requirement.
+
+The machine-readable summaries are
+[`parallel-manifest-dirid-final-one-summary.json`](../research/performance-evidence/parallel-manifest-dirid-final-one-summary.json),
+[`parallel-manifest-dirid-final-five-summary.json`](../research/performance-evidence/parallel-manifest-dirid-final-five-summary.json),
+and
+[`parallel-manifest-dirid-settled-one-summary.json`](../research/performance-evidence/parallel-manifest-dirid-settled-one-summary.json).
+Their `inputs` arrays bind each row to the SHA-256 of its raw file. The raw
+samples are the `parallel-manifest-dirid-*.json` files in
+[`indexed-observations`](../research/performance-evidence/indexed-observations).
+The normalized native scanner and hot-path profiles are
+[`parallel-manifest-macos.json`](../research/performance-evidence/parallel-manifest-macos.json)
+and
+[`parallel-manifest-hotpath-profile.json`](../research/performance-evidence/parallel-manifest-hotpath-profile.json).
+
+Rebuild the primary one-context summary and chart with:
+
+```sh
+python3 scripts/compare_indexed_observations.py \
+  --variant Baseline research/performance-evidence/indexed-observations/parallel-manifest-dirid-final-one-baseline-r{1,2,3,4,5,6,7,8,9,10}.json \
+  --variant Parallel-manifest research/performance-evidence/indexed-observations/parallel-manifest-dirid-final-one-candidate-r{1,2,3,4,5,6,7,8,9,10}.json \
+  --summary research/performance-evidence/parallel-manifest-dirid-final-one-summary.json \
+  --figure docs/scale-figures/parallel-manifest-dirid-final-one.svg
+```
+
+Use the same command with the five `final-five` files or five `settled-one`
+files per arm to rebuild the other summaries and figures. The reducer rejects
+mixed harnesses, binaries, workload headers, or incomplete result cells.

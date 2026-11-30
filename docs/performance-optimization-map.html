@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>goplsd performance field report</title>
+  <style>
+    :root {
+      --ink: #18242d;
+      --ink-soft: #40515c;
+      --paper: #edf4f3;
+      --surface: #f9fbfa;
+      --line: #b8cbc8;
+      --line-strong: #718c89;
+      --measured: #087d78;
+      --baseline: #a33b5c;
+      --candidate: #087d78;
+      --hypothesis: #c47a12;
+      --verified: #37734b;
+      --rejected: #7c5965;
+      --focus: #155f9b;
+      --shadow: 0 18px 48px rgba(25, 50, 54, .12);
+      --sans: "Avenir Next", Avenir, "Segoe UI", Helvetica, Arial, sans-serif;
+      --mono: "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        linear-gradient(rgba(54, 105, 101, .055) 1px, transparent 1px) 0 0 / 100% 28px,
+        var(--paper);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.55;
+    }
+    button, a { font: inherit; }
+    button:focus-visible, a:focus-visible {
+      outline: 3px solid color-mix(in srgb, var(--focus) 68%, white);
+      outline-offset: 3px;
+    }
+    a { color: #075e75; text-underline-offset: 3px; }
+
+    .shell {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      max-width: 1540px;
+      margin: 0 auto;
+      min-height: 100vh;
+    }
+    .rail {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      padding: 28px 24px;
+      border-right: 1px solid var(--line);
+      background: rgba(237, 244, 243, .93);
+      backdrop-filter: blur(12px);
+      z-index: 10;
+    }
+    .rail-mark {
+      display: grid;
+      grid-template-columns: 14px 1fr;
+      gap: 11px;
+      align-items: center;
+      margin-bottom: 32px;
+      font-weight: 650;
+      letter-spacing: -.02em;
+    }
+    .rail-mark::before {
+      content: "";
+      width: 12px;
+      height: 44px;
+      background: repeating-linear-gradient(to bottom, var(--measured) 0 5px, transparent 5px 8px);
+      border: 1px solid var(--measured);
+    }
+    .rail nav { display: grid; gap: 4px; }
+    .rail nav a {
+      display: block;
+      padding: 8px 10px;
+      color: var(--ink-soft);
+      text-decoration: none;
+      border-left: 2px solid transparent;
+      font-size: .9rem;
+    }
+    .rail nav a:hover, .rail nav a[aria-current="true"] {
+      color: var(--ink);
+      border-left-color: var(--measured);
+      background: rgba(8, 125, 120, .07);
+    }
+    .rail-note {
+      position: absolute;
+      left: 24px;
+      right: 24px;
+      bottom: 26px;
+      color: var(--ink-soft);
+      font-size: .75rem;
+    }
+    .rail-note code { font-family: var(--mono); }
+
+    main { min-width: 0; }
+    section, header.hero { padding: 72px clamp(28px, 5vw, 82px); }
+    section { border-top: 1px solid var(--line); }
+    .hero {
+      min-height: 720px;
+      display: grid;
+      align-content: center;
+      gap: 38px;
+      background: var(--ink);
+      color: #eff9f7;
+      overflow: hidden;
+    }
+    .hero-copy { max-width: 1040px; }
+    .hero h1 {
+      max-width: 980px;
+      margin: 0 0 24px;
+      font-size: clamp(3.2rem, 7vw, 7.6rem);
+      font-weight: 520;
+      line-height: .93;
+      letter-spacing: -.065em;
+    }
+    .hero p {
+      max-width: 790px;
+      margin: 0;
+      color: #bed2cf;
+      font-size: clamp(1.06rem, 1.6vw, 1.35rem);
+    }
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 24px;
+      margin-top: 28px;
+      color: #8fb1ad;
+      font-family: var(--mono);
+      font-size: .76rem;
+    }
+
+    .trace-board {
+      position: relative;
+      padding: 34px 26px 28px;
+      border: 1px solid #49635f;
+      background: #101b21;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .trace-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 20px;
+      margin-bottom: 28px;
+    }
+    .trace-head strong { font-weight: 600; }
+    .trace-head span { color: #8fb1ad; font-family: var(--mono); font-size: .76rem; }
+    .replay {
+      border: 1px solid #78a19d;
+      padding: 8px 13px;
+      color: #e7f4f2;
+      background: transparent;
+      cursor: pointer;
+    }
+    .replay:hover { background: rgba(104, 177, 169, .13); }
+    .trace-path {
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(7, minmax(90px, 1fr));
+      gap: 12px;
+    }
+    .trace-path::before {
+      content: "";
+      position: absolute;
+      left: 3%; right: 3%; top: 20px;
+      height: 1px;
+      background: #52716d;
+    }
+    .trace-node {
+      position: relative;
+      z-index: 1;
+      border: 0;
+      padding: 46px 5px 0;
+      color: #a9c2bf;
+      background: transparent;
+      text-align: left;
+      font-size: .76rem;
+      cursor: pointer;
+    }
+    .trace-node::before {
+      content: "";
+      position: absolute;
+      top: 10px; left: 5px;
+      width: 20px; height: 20px;
+      border: 1px solid #6f928e;
+      background: #101b21;
+      transform: rotate(45deg);
+    }
+    .trace-node.hot::before { background: var(--hypothesis); border-color: #f1bc65; }
+    .trace-node.selected { color: white; }
+    .trace-node.selected::before { box-shadow: 0 0 0 5px rgba(123, 199, 190, .16); }
+    .trace-pulse {
+      position: absolute;
+      z-index: 2;
+      left: 3%; top: 16px;
+      width: 9px; height: 9px;
+      border-radius: 50%;
+      background: #7bd2c9;
+      box-shadow: 0 0 18px #7bd2c9;
+      opacity: 0;
+    }
+    .trace-board.playing .trace-pulse {
+      opacity: 1;
+      animation: trace-run 2.15s cubic-bezier(.3, .05, .25, 1) forwards;
+    }
+    @keyframes trace-run { from { left: 3%; } to { left: 96%; } }
+    .trace-detail {
+      min-height: 48px;
+      margin: 24px 0 0;
+      color: #cfe1de;
+      font-size: .88rem;
+    }
+
+    .section-head {
+      display: grid;
+      grid-template-columns: minmax(0, .7fr) minmax(300px, 1.3fr);
+      gap: 48px;
+      align-items: start;
+      margin-bottom: 48px;
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: clamp(2rem, 4vw, 4.6rem);
+      line-height: 1;
+      letter-spacing: -.05em;
+      font-weight: 560;
+    }
+    .section-head p { max-width: 720px; margin: 0; color: var(--ink-soft); }
+    .measure-note {
+      padding-left: 16px;
+      border-left: 4px solid var(--measured);
+      font-size: .9rem;
+    }
+
+    .scenario-tabs, .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 0 0 28px;
+    }
+    .scenario-tabs button, .filters button {
+      border: 1px solid var(--line-strong);
+      padding: 8px 13px;
+      color: var(--ink-soft);
+      background: transparent;
+      cursor: pointer;
+    }
+    .scenario-tabs button[aria-pressed="true"], .filters button[aria-pressed="true"] {
+      color: white;
+      border-color: var(--ink);
+      background: var(--ink);
+    }
+
+    .comparison {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(260px, .6fr);
+      gap: 42px;
+      align-items: start;
+    }
+    .metric-board { border-top: 2px solid var(--ink); }
+    .metric-row {
+      display: grid;
+      grid-template-columns: 180px minmax(120px, 1fr) 90px;
+      gap: 18px;
+      align-items: center;
+      padding: 18px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .metric-label strong { display: block; font-weight: 600; }
+    .metric-label span { color: var(--ink-soft); font-size: .75rem; }
+    .bar-pair { display: grid; gap: 7px; }
+    .bar-line { display: grid; grid-template-columns: 72px 1fr 70px; gap: 8px; align-items: center; }
+    .bar-line > span:first-child { color: var(--ink-soft); font-size: .72rem; }
+    .bar-track { height: 11px; background: #d8e3e1; overflow: hidden; }
+    .bar-fill { height: 100%; width: 0; transition: width .42s ease; }
+    .bar-fill.baseline { background: var(--baseline); }
+    .bar-fill.candidate { background: var(--candidate); }
+    .bar-value { text-align: right; font-family: var(--mono); font-size: .73rem; }
+    .delta { font-family: var(--mono); text-align: right; font-size: .85rem; }
+    .delta.good { color: var(--verified); }
+    .delta.bad { color: var(--baseline); }
+    .delta.neutral { color: var(--ink-soft); }
+    .scenario-summary {
+      padding: 24px 0 0 28px;
+      border-left: 1px solid var(--line-strong);
+    }
+    .scenario-summary h3 { margin: 0 0 14px; font-size: 1.35rem; }
+    .scenario-summary p { color: var(--ink-soft); }
+    .summary-number {
+      margin: 28px 0 4px;
+      font-size: clamp(3rem, 6vw, 6rem);
+      line-height: .9;
+      letter-spacing: -.06em;
+      color: var(--measured);
+    }
+    .summary-caption { font-size: .82rem; color: var(--ink-soft); }
+
+    .hotpath-grid {
+      display: grid;
+      grid-template-columns: minmax(300px, 1fr) minmax(300px, 1fr);
+      gap: 48px;
+    }
+    .profile-panel h3 { margin: 0 0 22px; font-size: 1.25rem; }
+    .profile-bar {
+      display: grid;
+      grid-template-columns: minmax(130px, 1fr) 3fr 62px;
+      gap: 12px;
+      align-items: center;
+      margin: 13px 0;
+    }
+    .profile-name { overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: .72rem; }
+    .profile-track { height: 19px; background: #dbe6e4; }
+    .profile-fill { height: 100%; background: var(--hypothesis); }
+    .profile-value { text-align: right; font-family: var(--mono); font-size: .75rem; }
+    .profile-callout {
+      margin-top: 26px;
+      padding: 20px 22px;
+      border: 1px solid var(--line-strong);
+      background: rgba(255,255,255,.42);
+    }
+    .profile-callout strong { color: var(--baseline); }
+
+    .ledger { border-top: 2px solid var(--ink); }
+    .ledger-row {
+      display: grid;
+      grid-template-columns: 140px minmax(180px, 1fr) minmax(260px, 1.4fr) 120px;
+      gap: 22px;
+      padding: 22px 0;
+      border-bottom: 1px solid var(--line);
+      align-items: start;
+    }
+    .state {
+      display: inline-flex;
+      width: fit-content;
+      padding: 4px 8px;
+      border: 1px solid currentColor;
+      font-family: var(--mono);
+      font-size: .68rem;
+    }
+    .state.measured { color: var(--measured); }
+    .state.rejected { color: var(--rejected); }
+    .state.prototype { color: var(--hypothesis); }
+    .ledger-row h3 { margin: 0; font-size: 1rem; }
+    .ledger-row p { margin: 0; color: var(--ink-soft); font-size: .88rem; }
+    .ledger-value { font-family: var(--mono); font-size: .8rem; text-align: right; }
+
+    .architecture {
+      display: grid;
+      grid-template-columns: 1fr 60px 1fr 60px 1fr;
+      gap: 10px;
+      align-items: stretch;
+    }
+    .arch-block {
+      padding: 24px;
+      border: 1px solid var(--line-strong);
+      background: rgba(255,255,255,.52);
+    }
+    .arch-block h3 { margin: 0 0 10px; }
+    .arch-block p { margin: 0; color: var(--ink-soft); font-size: .85rem; }
+    .arch-arrow { display: grid; place-items: center; color: var(--measured); font-size: 2rem; }
+    .arch-block.base { border-top: 7px solid var(--ink); }
+    .arch-block.delta { border-top: 7px solid var(--hypothesis); }
+    .arch-block.view { border-top: 7px solid var(--measured); }
+    .north-star {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border: 1px solid var(--line-strong);
+    }
+    .north-star > div { padding: 20px; border-right: 1px solid var(--line); }
+    .north-star > div:last-child { border-right: 0; }
+    .north-star strong { display: block; font-size: 1.35rem; }
+    .north-star span { color: var(--ink-soft); font-size: .78rem; }
+
+    .opportunity-table { width: 100%; border-collapse: collapse; }
+    .opportunity-table th, .opportunity-table td {
+      padding: 15px 12px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+      font-size: .83rem;
+    }
+    .opportunity-table th { border-bottom: 2px solid var(--ink); font-weight: 650; }
+    .opportunity-table td:first-child { font-weight: 600; }
+    .opportunity-table tr[hidden] { display: none; }
+    .tag { white-space: nowrap; font-family: var(--mono); font-size: .68rem; }
+    .risk-high { color: var(--baseline); }
+    .risk-medium { color: var(--hypothesis); }
+    .risk-low { color: var(--verified); }
+    .evidence-measured { color: var(--measured); }
+    .evidence-profiled { color: #5e5589; }
+    .evidence-hypothesis { color: var(--hypothesis); }
+
+    .roadmap {
+      display: grid;
+      grid-template-columns: 110px 1fr;
+      border-top: 2px solid var(--ink);
+    }
+    .roadmap > * { padding: 22px 0; border-bottom: 1px solid var(--line); }
+    .roadmap-time { font-family: var(--mono); color: var(--measured); }
+    .roadmap-item { display: grid; grid-template-columns: minmax(220px, .8fr) minmax(300px, 1.2fr); gap: 30px; }
+    .roadmap-item h3 { margin: 0; font-size: 1.05rem; }
+    .roadmap-item p { margin: 0; color: var(--ink-soft); font-size: .88rem; }
+
+    .evidence-links { display: grid; grid-template-columns: repeat(2, minmax(260px, 1fr)); gap: 12px 28px; }
+    .evidence-links a {
+      padding: 14px 0;
+      border-bottom: 1px solid var(--line);
+      text-decoration: none;
+    }
+    .evidence-links a:hover { border-bottom-color: var(--measured); }
+    .footnote { color: var(--ink-soft); font-size: .78rem; margin-top: 30px; }
+
+    @media (max-width: 1050px) {
+      .shell { grid-template-columns: 1fr; }
+      .rail { position: relative; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+      .rail nav { grid-template-columns: repeat(3, 1fr); }
+      .rail-note { display: none; }
+      .trace-path { grid-template-columns: repeat(4, 1fr); row-gap: 28px; }
+      .trace-path::before { display: none; }
+      .comparison, .hotpath-grid { grid-template-columns: 1fr; }
+      .scenario-summary { border-left: 0; border-top: 1px solid var(--line); padding: 24px 0 0; }
+    }
+    @media (max-width: 760px) {
+      section, header.hero { padding: 48px 20px; }
+      .hero { min-height: 620px; }
+      .section-head { grid-template-columns: 1fr; gap: 20px; }
+      .rail nav { grid-template-columns: 1fr 1fr; }
+      .metric-row { grid-template-columns: 1fr; gap: 9px; }
+      .delta { text-align: left; }
+      .ledger-row { grid-template-columns: 1fr; gap: 8px; }
+      .ledger-value { text-align: left; }
+      .architecture { grid-template-columns: 1fr; }
+      .arch-arrow { transform: rotate(90deg); min-height: 38px; }
+      .north-star { grid-template-columns: 1fr; }
+      .north-star > div { border-right: 0; border-bottom: 1px solid var(--line); }
+      .opportunity-scroll { overflow-x: auto; }
+      .opportunity-table { min-width: 900px; }
+      .roadmap-item { grid-template-columns: 1fr; gap: 8px; }
+      .evidence-links { grid-template-columns: 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .trace-board.playing .trace-pulse { animation: none; left: 96%; opacity: 1; }
+      .bar-fill { transition: none; }
+    }
+    @media print {
+      body { background: white; }
+      .shell { display: block; }
+      .rail, .replay, .filters, .scenario-tabs { display: none; }
+      .hero { min-height: auto; background: white; color: var(--ink); }
+      .hero p, .hero-meta { color: var(--ink-soft); }
+      section, header.hero { padding: 30px 0; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail" aria-label="Report navigation">
+      <div class="rail-mark">goplsd<br>performance field report</div>
+      <nav>
+        <a href="#outcome">Measured outcome</a>
+        <a href="#hotpath">Hot path</a>
+        <a href="#ledger">Experiment ledger</a>
+        <a href="#architecture">Shared base + delta</a>
+        <a href="#opportunities">Optimization frontier</a>
+        <a href="#plan">Execution plan</a>
+        <a href="#evidence">Evidence</a>
+      </nav>
+      <p class="rail-note">Linux product build <code>3e1fc6a</code><br>macOS scanner build <code>175a331</code></p>
+    </aside>
+
+    <main>
+      <header class="hero" id="top">
+        <div class="hero-copy">
+          <h1>The serial scan is no longer the floor.</h1>
+          <p>Parallel, fenced inventory validation removes roughly 28% of warm request latency without retaining more memory. The next ceiling is visible: kernel metadata calls, generic filesystem wrappers, and duplicated semantic state across worktrees.</p>
+          <div class="hero-meta">
+            <span>30 one-context product runs</span>
+            <span>10 five-context product runs</span>
+            <span>macOS APFS native control</span>
+            <span>oracle-verified answers</span>
+          </div>
+        </div>
+
+        <div class="trace-board" id="trace-board">
+          <div class="trace-head">
+            <div><strong>Saved-file semantic request</strong><br><span>select a stage to inspect its cost and authority</span></div>
+            <button class="replay" id="replay" type="button">Replay request</button>
+          </div>
+          <div class="trace-path" role="list" aria-label="Request path">
+            <button class="trace-node selected" data-stage="connect" type="button">Connect</button>
+            <button class="trace-node" data-stage="route" type="button">Route context</button>
+            <button class="trace-node" data-stage="before" type="button">Before fence</button>
+            <button class="trace-node hot" data-stage="inventory" type="button">Inventory proof</button>
+            <button class="trace-node" data-stage="lookup" type="button">Semantic lookup</button>
+            <button class="trace-node hot" data-stage="after" type="button">After fence</button>
+            <button class="trace-node" data-stage="answer" type="button">Answer</button>
+            <span class="trace-pulse" aria-hidden="true"></span>
+          </div>
+          <p class="trace-detail" id="trace-detail">The client reaches a retained indexed context. Short-lived launchers are counted in the product tree.</p>
+        </div>
+      </header>
+
+      <section id="outcome">
+        <div class="section-head">
+          <h2>Measured outcome</h2>
+          <div>
+            <p>The controls use the same backend, frozen source revision, prepared caches, answer oracle, CPU allocation, memory limit, and swap policy. Switch scenarios to see the paired medians. Lower is better for every plotted metric.</p>
+            <p class="measure-note"><strong>Do not combine cohorts.</strong> Each tab retains its own run count, settle interval, and workload header.</p>
+          </div>
+        </div>
+        <div class="scenario-tabs" id="scenario-tabs" aria-label="Measurement scenario">
+          <button type="button" data-scenario="one" aria-pressed="true">One active context</button>
+          <button type="button" data-scenario="five" aria-pressed="false">Five active contexts</button>
+          <button type="button" data-scenario="settled" aria-pressed="false">Settled memory</button>
+          <button type="button" data-scenario="mac" aria-pressed="false">macOS scanner</button>
+        </div>
+        <div class="comparison">
+          <div class="metric-board" id="metric-board" aria-live="polite"></div>
+          <aside class="scenario-summary">
+            <h3 id="scenario-title">One active context</h3>
+            <p id="scenario-copy"></p>
+            <div class="summary-number" id="summary-number">−28.7%</div>
+            <div class="summary-caption" id="summary-caption">median warm semantic latency</div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="hotpath">
+        <div class="section-head">
+          <h2>Where the remaining cost lives</h2>
+          <p>A real-tree Linux scanner profile at the selected candidate revision shows that the next step is not a broader cache or a faster hash. It is a narrow metadata engine that avoids generic path objects and repeated syscall setup.</p>
+        </div>
+        <div class="hotpath-grid">
+          <div class="profile-panel">
+            <h3>CPU profile, flat samples</h3>
+            <div class="profile-bar"><span class="profile-name">linux.Syscall6</span><div class="profile-track"><div class="profile-fill" style="width:70.51%"></div></div><span class="profile-value">70.5%</span></div>
+            <div class="profile-bar"><span class="profile-name">sha256.blockSHANI</span><div class="profile-track"><div class="profile-fill" style="width:2.71%"></div></div><span class="profile-value">2.7%</span></div>
+            <div class="profile-bar"><span class="profile-name">filepath.Base</span><div class="profile-track"><div class="profile-fill" style="width:2.03%"></div></div><span class="profile-value">2.0%</span></div>
+            <div class="profile-bar"><span class="profile-name">other sampled work</span><div class="profile-track"><div class="profile-fill" style="width:24.75%"></div></div><span class="profile-value">24.8%</span></div>
+            <div class="profile-callout"><strong>Revision hashing is 2.4% cumulative.</strong> Replacing SHA-256 or writing assembly for the digest loop cannot deliver a fundamental product win while metadata syscalls dominate.</div>
+          </div>
+          <div class="profile-panel">
+            <h3>Allocation profile, flat space</h3>
+            <div class="profile-bar"><span class="profile-name">os.lstatatWithName</span><div class="profile-track"><div class="profile-fill" style="width:54.32%"></div></div><span class="profile-value">54.3%</span></div>
+            <div class="profile-bar"><span class="profile-name">os.File.readdir</span><div class="profile-track"><div class="profile-fill" style="width:10.17%"></div></div><span class="profile-value">10.2%</span></div>
+            <div class="profile-bar"><span class="profile-name">os.newFile</span><div class="profile-track"><div class="profile-fill" style="width:6.68%"></div></div><span class="profile-value">6.7%</span></div>
+            <div class="profile-bar"><span class="profile-name">ByteSliceFromString</span><div class="profile-track"><div class="profile-fill" style="width:6.39%"></div></div><span class="profile-value">6.4%</span></div>
+            <div class="profile-bar"><span class="profile-name">splitPathInRoot</span><div class="profile-track"><div class="profile-fill" style="width:6.10%"></div></div><span class="profile-value">6.1%</span></div>
+            <div class="profile-callout">The measured unchanged Linux scan still allocates about <strong>7.5 MiB and 113,000 objects</strong> for 10,611 selected entries. A bulk platform backend has room to matter.</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="ledger">
+        <div class="section-head">
+          <h2>Experiment ledger</h2>
+          <p>Positive and negative results are both retained. A faster number is not accepted if it weakens freshness, hides a failed cell, or changes the supported workload.</p>
+        </div>
+        <div class="ledger">
+          <div class="ledger-row"><span class="state measured">measured</span><h3>Qualified content identities</h3><p>Reuse prior SHA-256 only when the OS proves the same unchanged file. Unsupported domains hash normally.</p><span class="ledger-value">−27…38% latency<br>−31…41% CPU</span></div>
+          <div class="ledger-row"><span class="state measured">measured</span><h3>Parallel manifest validation</h3><p>Path-contiguous subtrees, four workers, double file fences, directory change identities, and immutable map reuse.</p><span class="ledger-value">−26…31% latency<br>memory neutral/lower</span></div>
+          <div class="ledger-row"><span class="state measured">measured</span><h3>Native macOS path</h3><p>APFS generation identities and the same mutation suite. Scanner-level control; product-scale macOS remains open.</p><span class="ledger-value">9.755 → 4.217 ms<br>−56.8%</span></div>
+          <div class="ledger-row"><span class="state rejected">rejected</span><h3>Three validation workers</h3><p>The lower worker count returned latency but did not save product CPU under five active contexts.</p><span class="ledger-value">553 ms / 3.60 CPU s<br>worse than four</span></div>
+          <div class="ledger-row"><span class="state rejected">rejected</span><h3>Leaf-level inotify journal</h3><p>The real checkout needed 10,611 watches. A default 65,536-watch budget would cover only about six such checkouts.</p><span class="ledger-value">does not scale</span></div>
+          <div class="ledger-row"><span class="state prototype">prototype</span><h3>Exported-declaration cache</h3><p>Correct on its narrow artifact, but equivalence validation cost exceeded the value of the cached payload.</p><span class="ledger-value">not production</span></div>
+        </div>
+      </section>
+
+      <section id="architecture">
+        <div class="section-head">
+          <h2>The fundamental memory path</h2>
+          <p>Filesystem verification removes request overhead; it does not eliminate duplicated type information and semantic graphs. The long-term architecture must store one qualified base and only worktree-specific differences.</p>
+        </div>
+        <div class="architecture" aria-label="Shared base and per-worktree delta architecture">
+          <div class="arch-block base"><h3>Qualified semantic base</h3><p>Content-addressed source tree, build profile, toolchain, dependency graph, package facts, references, and diagnostics provenance.</p></div>
+          <div class="arch-arrow" aria-hidden="true">+</div>
+          <div class="arch-block delta"><h3>Worktree delta</h3><p>Changed files, overlays, package invalidations, new symbols, deleted edges, and branch-local configuration.</p></div>
+          <div class="arch-arrow" aria-hidden="true">=</div>
+          <div class="arch-block view"><h3>Context view</h3><p>Immutable base shards plus small delta shards, published atomically and released by reference count.</p></div>
+        </div>
+        <div class="north-star">
+          <div><strong>≥30% less RAM</strong><span>ten active same-repository worktrees, exact semantic parity</span></div>
+          <div><strong>≤10% broker overhead</strong><span>same backend binary, warm unchanged query</span></div>
+          <div><strong>No keeper rebuild</strong><span>ordinary saved source edit reaches the first correct answer incrementally</span></div>
+        </div>
+      </section>
+
+      <section id="opportunities">
+        <div class="section-head">
+          <h2>Optimization frontier</h2>
+          <p>Filter by platform or evidence. “Expected” is not a measured result. High-risk ideas require a pure-Go fallback and an end-to-end win before they can enter production.</p>
+        </div>
+        <div class="filters" id="filters" aria-label="Opportunity filters">
+          <button type="button" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" data-filter="macos" aria-pressed="false">macOS</button>
+          <button type="button" data-filter="linux" aria-pressed="false">Linux</button>
+          <button type="button" data-filter="cross" aria-pressed="false">Cross-platform</button>
+          <button type="button" data-filter="profiled" aria-pressed="false">Profile-backed</button>
+          <button type="button" data-filter="fundamental" aria-pressed="false">Fundamental memory</button>
+        </div>
+        <div class="opportunity-scroll">
+          <table class="opportunity-table">
+            <thead><tr><th>Change</th><th>Platform</th><th>Evidence</th><th>Expected mechanism</th><th>Risk</th><th>Acceptance gate</th></tr></thead>
+            <tbody id="opportunity-body">
+              <tr data-tags="macos profiled"><td><code>getattrlistbulk</code> verifier</td><td><span class="tag">macOS</span></td><td><span class="evidence-profiled">profile-backed</span></td><td>One directory call yields names and attributes; zero-copy parse into contiguous manifest slots.</td><td><span class="risk-high">high</span></td><td>−20% scanner CPU and allocations; mutation suite unchanged.</td></tr>
+              <tr data-tags="linux profiled"><td><code>getdents64</code> + <code>statx</code></td><td><span class="tag">Linux</span></td><td><span class="evidence-profiled">profile-backed</span></td><td>Use dirfd-relative metadata and reusable structs; remove generic path and <code>fs.FileInfo</code> wrappers.</td><td><span class="risk-high">high</span></td><td>−20% scanner CPU/allocations and no extra syscalls.</td></tr>
+              <tr data-tags="cross profiled"><td>Immutable SoA manifest arena</td><td><span class="tag">cross-platform</span></td><td><span class="evidence-profiled">profile-backed</span></td><td>Parent, basename, mode, size, and identity live in parallel arrays; workers use preallocated scratch.</td><td><span class="risk-medium">medium</span></td><td>Zero map clones; −25% allocations; memory cap proven.</td></tr>
+              <tr data-tags="macos linux cross"><td>Event-assisted dirty bitmap</td><td><span class="tag">macOS + Linux</span></td><td><span class="evidence-hypothesis">hypothesis</span></td><td>kqueue/inotify marks manifest indexes dirty; stream gaps and overflow fall back to full verification.</td><td><span class="risk-high">high</span></td><td>Strict missed-event recovery and −50% unchanged syscalls.</td></tr>
+              <tr data-tags="cross profiled"><td>PGO and escape-directed layout</td><td><span class="tag">cross-platform</span></td><td><span class="evidence-profiled">profile-backed</span></td><td>Use representative profiles for devirtualization/inlining; remove proven heap escapes in worker scratch.</td><td><span class="risk-low">low</span></td><td>≥10% product CPU or latency; otherwise discard.</td></tr>
+              <tr data-tags="macos linux profiled"><td>Unsafe zero-copy metadata parser</td><td><span class="tag">macOS + Linux</span></td><td><span class="evidence-profiled">profile-backed</span></td><td>View kernel bulk buffers without per-entry strings or structs; pointers never escape scratch lifetime.</td><td><span class="risk-high">high</span></td><td>checkptr/fuzz/race pass and ≥10% end-to-end win.</td></tr>
+              <tr data-tags="cross"><td>SIMD identity-vector compare</td><td><span class="tag">amd64 + arm64</span></td><td><span class="evidence-hypothesis">hypothesis</span></td><td>Compare dense metadata vectors with arch-specific kernels after syscalls stop dominating.</td><td><span class="risk-medium">medium</span></td><td>Hot loop ≥10% CPU first; pure-Go fallback required.</td></tr>
+              <tr data-tags="cross fundamental"><td>Content-addressed semantic base</td><td><span class="tag">cross-platform</span></td><td><span class="evidence-hypothesis">architecture</span></td><td>Share immutable package/type/reference shards for the same source and build profile across worktrees.</td><td><span class="risk-high">high</span></td><td>≥30% RAM reduction at ten worktrees, semantic oracle parity.</td></tr>
+              <tr data-tags="cross fundamental"><td>Per-worktree semantic delta</td><td><span class="tag">cross-platform</span></td><td><span class="evidence-hypothesis">architecture</span></td><td>Recompute only packages invalidated by changed files, overlays, configuration, or dependency edges.</td><td><span class="risk-high">high</span></td><td>Delta scales with changed packages, not repository size.</td></tr>
+              <tr data-tags="cross fundamental"><td>Cross-path startup snapshot</td><td><span class="tag">cross-platform</span></td><td><span class="evidence-hypothesis">hypothesis</span></td><td>Key metadata by source/build/toolchain/dependency identity instead of absolute checkout path.</td><td><span class="risk-high">high</span></td><td>Warm attach ≤110% of retained shared gopls, zero divergences.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="plan">
+        <div class="section-head">
+          <h2>Execution plan</h2>
+          <p>Each step has an automatic stop criterion. A microbenchmark win must survive the full indexed workload before it changes production.</p>
+        </div>
+        <div class="roadmap">
+          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Land parallel fenced manifests</h3><p>Linux product evidence, macOS native evidence, raw samples, correctness gates, and explicit CPU trade-off.</p></div>
+          <div class="roadmap-time">Next</div><div class="roadmap-item"><h3>Build two bulk metadata backends</h3><p>Linux <code>getdents64/statx</code> and macOS <code>getattrlistbulk</code>, behind the same verifier contract and portable fallback. Stop if scanner CPU/allocations improve less than 20%.</p></div>
+          <div class="roadmap-time">Then</div><div class="roadmap-item"><h3>Measure PGO, unsafe, and worker arenas</h3><p>Use exact workload profiles. Retain only changes that improve full-product latency or CPU by at least 10% without increasing steady memory.</p></div>
+          <div class="roadmap-time">Parallel research</div><div class="roadmap-item"><h3>Prototype shared semantic base + delta</h3><p>Freeze one repository/build profile, fork 1/5/10 worktrees, modify bounded package sets, and compare total PSS and semantic answers against independent gopls.</p></div>
+          <div class="roadmap-time">Gate</div><div class="roadmap-item"><h3>Prove the user-level target</h3><p>Broker overhead ≤10%, RAM −30% at ten worktrees, correct post-save answer without keeper reconstruction, and no regression at 50 active contexts.</p></div>
+        </div>
+      </section>
+
+      <section id="evidence">
+        <div class="section-head">
+          <h2>Evidence and reproduction</h2>
+          <p>The report contains no hostnames, user paths, login names, or private infrastructure labels. Machine-readable summaries bind every product row to raw-file SHA-256 inputs.</p>
+        </div>
+        <div class="evidence-links">
+          <a href="indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory">Full reconciliation narrative</a>
+          <a href="../research/performance-evidence/parallel-manifest-dirid-final-one-summary.json">One-context summary</a>
+          <a href="../research/performance-evidence/parallel-manifest-dirid-final-five-summary.json">Five-context summary</a>
+          <a href="../research/performance-evidence/parallel-manifest-dirid-settled-one-summary.json">Settled-memory summary</a>
+          <a href="../research/performance-evidence/parallel-manifest-macos.json">Native macOS samples</a>
+          <a href="../research/performance-evidence/parallel-manifest-hotpath-profile.json">Normalized hot-path profile</a>
+          <a href="../research/performance-evidence/indexed-observations/">Raw indexed observations</a>
+          <a href="scale-figures/parallel-manifest-dirid-final-five.svg">Static five-context figure</a>
+        </div>
+        <p class="footnote">Measured effects apply only to the stated revision, platform, workload, and cache state. Expected effects in the opportunity table are experiment targets, not performance claims.</p>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const scenarios = {
+      one: {
+        title: "One active context",
+        copy: "Ten interleaved blocks per arm. Every run completed four warm semantic operations and an oracle-verified body save; all ten candidate saves retained the index epoch.",
+        headline: "−28.7%",
+        caption: "median warm semantic latency",
+        metrics: [
+          ["Warm p50", "ms", 324.799, 231.528],
+          ["Warm p95", "ms", 373.361, 257.350],
+          ["Burst elapsed", "s", 1.311, .941],
+          ["Warm CPU", "s", 2.000, 2.020],
+          ["Save to correct", "ms", 569.827, 529.091],
+          ["Steady PSS", "MiB", 378.423, 378.286],
+          ["Peak PSS", "MiB", 880.972, 875.732]
+        ]
+      },
+      five: {
+        title: "Five active contexts",
+        copy: "Five interleaved blocks per arm, 50 context attaches and 100 warm operations across both arms. The four-worker setting prioritizes latency and increases warm CPU by 7.6%.",
+        headline: "−28.6%",
+        caption: "median latency under concurrent load",
+        metrics: [
+          ["Warm p50", "ms", 649.014, 463.561],
+          ["Warm p95", "ms", 678.805, 503.809],
+          ["Burst elapsed", "s", 1.306, .947],
+          ["Warm CPU", "s", 3.160, 3.400],
+          ["Attach/context", "s", 4.478, 3.999],
+          ["Steady PSS", "MiB", 416.836, 406.655],
+          ["Peak PSS", "MiB", 934.641, 888.979]
+        ]
+      },
+      settled: {
+        title: "Ten-second memory settling",
+        copy: "Five blocks per arm with an explicit ten-second delay before PSS sampling. This cohort separates retained memory from startup GC and page-reclamation timing.",
+        headline: "−2.4%",
+        caption: "steady process-tree PSS",
+        metrics: [
+          ["Warm p50", "ms", 374.936, 244.468],
+          ["Burst elapsed", "s", 1.516, .970],
+          ["Warm CPU", "s", 2.360, 2.100],
+          ["Save to correct", "ms", 686.940, 547.346],
+          ["Steady PSS", "MiB", 374.576, 365.691],
+          ["Peak PSS", "MiB", 876.657, 889.926]
+        ]
+      },
+      mac: {
+        title: "Native macOS APFS scanner",
+        copy: "Five benchmark processes with five iterations each on a fixed 772-entry source tree. This is scanner evidence, not a full macOS product-scale result.",
+        headline: "−56.8%",
+        caption: "unchanged scanner latency",
+        metrics: [
+          ["Unchanged scan", "ms", 9.755, 4.217],
+          ["Allocated", "KiB", 1262.279, 987.964],
+          ["Allocations", "count", 10792, 9453],
+          ["Cold scan", "ms", 22.098, 22.611]
+        ]
+      }
+    };
+
+    const stageText = {
+      connect: "The client reaches a retained indexed context. Short-lived launchers are counted in the product tree.",
+      route: "Context identity includes checkout incarnation and build profile. Similar module paths do not imply reusable state.",
+      before: "The first fence proves saved checkout and external inputs before semantic lookup begins.",
+      inventory: "Measured hot path: 15,072 retained entries. Qualified identities avoid most hashing; the manifest removes serial validation.",
+      lookup: "The retained package graph serves definition and references. A changed semantic generation builds a private successor.",
+      after: "The final fence prevents delivery if an input changes during lookup. The optimization preserves this second authority check.",
+      answer: "The answer is delivered only after generation, sequence, and oracle-relevant input proofs agree."
+    };
+
+    const formatValue = (value, unit) => {
+      if (unit === "count") return Math.round(value).toLocaleString("en-US");
+      const digits = value >= 100 ? 1 : value >= 10 ? 2 : 3;
+      return `${value.toFixed(digits)} ${unit}`;
+    };
+
+    function renderScenario(name) {
+      const scenario = scenarios[name];
+      const board = document.querySelector("#metric-board");
+      board.replaceChildren();
+      for (const [label, unit, baseline, candidate] of scenario.metrics) {
+        const maximum = Math.max(baseline, candidate);
+        const change = (candidate / baseline - 1) * 100;
+        const row = document.createElement("div");
+        row.className = "metric-row";
+        const direction = Math.abs(change) < .5 ? "neutral" : change < 0 ? "good" : "bad";
+        row.innerHTML = `
+          <div class="metric-label"><strong>${label}</strong><span>lower is better</span></div>
+          <div class="bar-pair">
+            <div class="bar-line"><span>baseline</span><div class="bar-track"><div class="bar-fill baseline"></div></div><span class="bar-value">${formatValue(baseline, unit)}</span></div>
+            <div class="bar-line"><span>candidate</span><div class="bar-track"><div class="bar-fill candidate"></div></div><span class="bar-value">${formatValue(candidate, unit)}</span></div>
+          </div>
+          <div class="delta ${direction}">${change > 0 ? "+" : ""}${change.toFixed(1)}%</div>`;
+        board.append(row);
+        requestAnimationFrame(() => {
+          row.querySelector(".baseline").style.width = `${baseline / maximum * 100}%`;
+          row.querySelector(".candidate").style.width = `${candidate / maximum * 100}%`;
+        });
+      }
+      document.querySelector("#scenario-title").textContent = scenario.title;
+      document.querySelector("#scenario-copy").textContent = scenario.copy;
+      document.querySelector("#summary-number").textContent = scenario.headline;
+      document.querySelector("#summary-caption").textContent = scenario.caption;
+    }
+
+    document.querySelector("#scenario-tabs").addEventListener("click", event => {
+      const button = event.target.closest("button[data-scenario]");
+      if (!button) return;
+      document.querySelectorAll("#scenario-tabs button").forEach(item => item.setAttribute("aria-pressed", String(item === button)));
+      renderScenario(button.dataset.scenario);
+    });
+
+    document.querySelectorAll(".trace-node").forEach(node => node.addEventListener("click", () => {
+      document.querySelectorAll(".trace-node").forEach(item => item.classList.toggle("selected", item === node));
+      document.querySelector("#trace-detail").textContent = stageText[node.dataset.stage];
+    }));
+
+    document.querySelector("#replay").addEventListener("click", () => {
+      const board = document.querySelector("#trace-board");
+      board.classList.remove("playing");
+      void board.offsetWidth;
+      board.classList.add("playing");
+    });
+
+    document.querySelector("#filters").addEventListener("click", event => {
+      const button = event.target.closest("button[data-filter]");
+      if (!button) return;
+      const filter = button.dataset.filter;
+      document.querySelectorAll("#filters button").forEach(item => item.setAttribute("aria-pressed", String(item === button)));
+      document.querySelectorAll("#opportunity-body tr").forEach(row => {
+        row.hidden = filter !== "all" && !row.dataset.tags.split(" ").includes(filter);
+      });
+    });
+
+    const navLinks = [...document.querySelectorAll(".rail nav a")];
+    const targets = navLinks.map(link => document.querySelector(link.getAttribute("href"))).filter(Boolean);
+    const observer = new IntersectionObserver(entries => {
+      const visible = entries.filter(entry => entry.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+      if (!visible) return;
+      navLinks.forEach(link => link.setAttribute("aria-current", String(link.getAttribute("href") === `#${visible.target.id}`)));
+    }, { rootMargin: "-20% 0px -65%", threshold: [0, .2, .5] });
+    targets.forEach(target => observer.observe(target));
+
+    renderScenario("one");
+  </script>
+</body>
+</html>
