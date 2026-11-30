@@ -125,14 +125,14 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
 	}
 	replaceSameStat("tag.go", strings.Replace(ignored, "freebsd", "linux  ", 1))
 	checkCurrent(false)
-	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, func(ctx context.Context) error { return ctx.Err() })
+	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, nil, func(ctx context.Context) error { return ctx.Err() })
 	if err != nil || pub.Work.MetadataJobs != 2 || pub.Work.TypeChecks != 2 {
 		t.Fatalf("activated source must be loaded and analyzed: work=%+v error=%v", pub.Work, err)
 	}
 	checkCurrent(true)
 	replaceSameStat("dep_test.go", strings.Replace(test, "package dep", "package bad", 1)+"// Smaller body.\n}\n")
 	checkCurrent(false)
-	if _, err := engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, func(ctx context.Context) error { return ctx.Err() }); err == nil {
+	if _, err := engine.Reconcile(ctx, pub.Checkout, pub.Generation, inputs, nil, func(ctx context.Context) error { return ctx.Err() }); err == nil {
 		t.Fatal("malformed test package was accepted")
 	}
 }
@@ -205,7 +205,7 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) 
 	}
 	update := func(base Publication, wantJobs, wantMatches int) Publication {
 		t.Helper()
-		next, err := engine.Reconcile(ctx, base.Checkout, base.Generation, observe(), func(ctx context.Context) error { return ctx.Err() })
+		next, err := engine.Reconcile(ctx, base.Checkout, base.Generation, observe(), nil, func(ctx context.Context) error { return ctx.Err() })
 		if err != nil || next.Work.MetadataJobs != wantJobs || next.Work.MetadataMatches != wantMatches {
 			t.Fatalf("reconcile got work %+v and error %v", next.Work, err)
 		}

@@ -133,6 +133,7 @@ type publishRequest struct {
 	Generation uint64
 	inputs     map[string]watch.Fingerprint
 	validate   func(context.Context) error
+	inspect    func(context.Context, SnapshotLookup)
 	goHeaders  bool
 }
 
@@ -211,13 +212,19 @@ func (e *Engine) Update(ctx context.Context, checkout string, generation uint64,
 
 // Reconcile validates the successor before replacing an unpinned generation.
 // The caller must fence the predecessor's deliveries and cancel admission of
-// requests that still name it. A failed validation preserves the old snapshot.
-func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, inputs watch.Snapshot, validate func(context.Context) error) (Publication, error) {
+// requests that still name it. The optional inspector runs before validation;
+// its lookup and result must remain private until both proofs succeed. The
+// callback must complete its lookups before returning.
+func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, inputs watch.Snapshot, inspect func(context.Context, SnapshotLookup), validate func(context.Context) error) (Publication, error) {
 	if inputs.Entries == nil || validate == nil {
 		return Publication{}, errors.New("replacement requires checkout validation")
 	}
-	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries, validate: validate}, true)
+	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries, validate: validate, inspect: inspect}, true)
 }
+
+// SnapshotLookup queries the private, fully analyzed candidate during Reconcile.
+// The bound checkout and generation are supplied by the engine.
+type SnapshotLookup func(context.Context, Query, bool) (Result, error)
 
 // Query identifies a source position by checkout-relative filename and UTF-8 byte offset.
 type Query struct {
@@ -275,6 +282,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		return Publication{}, errors.New("checkout already exists")
 	}
 	handoffs := slices.Collect(maps.Keys(e.handoffs))
+	base, generation := e.base, e.number+1
 	e.mu.RUnlock()
 	if p.Checkout == "" || !filepath.IsAbs(p.Root) {
 		return Publication{}, errors.New("checkout and absolute root are required")
@@ -310,9 +318,16 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if err != nil {
 		return Publication{}, err
 	}
-	external := discovery.external
+	if base == nil && e.reuse {
+		base = built
+	}
+	next := &snapshot{packageSnapshot{base: base, delta: deltaFrom(base, built)}, p.Checkout, p.Root, p.Tags,
+		generation, discovery.external, discovery.graph, discovery.workspace, p.goHeaders}
+	if p.inspect != nil {
+		p.inspect(ctx, next.lookup)
+	}
 	if p.validate != nil {
-		if err := verifySuccessor(ctx, external, p.validate); err != nil {
+		if err := verifySuccessor(ctx, next.external, p.validate); err != nil {
 			return Publication{}, err
 		}
 	}
@@ -321,20 +336,17 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if err := ctx.Err(); err != nil {
 		return Publication{}, err
 	}
-	external = e.shareWitness(external)
+	next.external = e.shareWitness(next.external)
 	for _, pkg := range built {
 		e.artifacts[pkg.artifact.key] = pkg.artifact
 	}
-	if e.base == nil && e.reuse {
-		e.base = built
-	}
-	set := packageSnapshot{base: e.base, delta: deltaFrom(e.base, built)}
-	e.number++
+	e.base = base
+	e.number = next.number
 	if live == nil {
 		live = &checkout{versions: make(map[uint64]*snapshot)}
 		e.checkouts[p.Checkout] = live
 	}
-	live.versions[e.number] = &snapshot{set, p.Checkout, p.Root, p.Tags, e.number, external, discovery.graph, discovery.workspace, p.goHeaders}
+	live.versions[e.number] = next
 	live.current = e.number
 	if p.validate != nil {
 		delete(live.versions, p.Generation)
@@ -456,12 +468,22 @@ func (e *Engine) Lookup(ctx context.Context, p Query, references bool) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
+	result, err := snapshot.lookup(ctx, p, references)
+	if err == nil && !p.Historical {
+		if _, err := e.find(p); err != nil {
+			return Result{}, err
+		}
+	}
+	return result, err
+}
+
+func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result, error) {
 	if !filepath.IsLocal(p.File) || filepath.ToSlash(filepath.Clean(p.File)) != p.File || p.Offset < 0 {
 		return Result{}, errors.New("invalid query source")
 	}
 	var selected occurrence
 	var found bool
-	snapshot.each(func(pkg binding) bool {
+	s.each(func(pkg binding) bool {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -479,7 +501,7 @@ func (e *Engine) Lookup(ctx context.Context, p Query, references bool) (Result, 
 	var matches []Span
 	var def *Span
 	mapped := false
-	snapshot.each(func(pkg binding) bool {
+	s.each(func(pkg binding) bool {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -518,12 +540,7 @@ func (e *Engine) Lookup(ctx context.Context, p Query, references bool) (Result, 
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if !p.Historical {
-		if _, err := e.find(p); err != nil {
-			return Result{}, err
-		}
-	}
-	return Result{Checkout: snapshot.checkout, Generation: snapshot.number, Tags: slices.Clone(snapshot.tags),
+	return Result{Checkout: s.checkout, Generation: s.number, Tags: slices.Clone(s.tags),
 		Historical: p.Historical, Locations: slices.Compact(matches)}, nil
 }
 

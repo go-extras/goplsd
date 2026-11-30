@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"unicode"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/semanticindex"
@@ -279,7 +281,7 @@ func (s *indexedSession) Connect(ctx context.Context) (manager.Client, error) {
 	return &indexedClient{session: s, snapshot: s.snapshot.Load()}, nil
 }
 
-func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint64, before watch.Snapshot, validate func(context.Context) error) error {
+func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint64, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
 	select {
 	case <-s.done:
 		return contract.NewError(contract.CodeStaleGeneration, s.Identity(), nil)
@@ -292,12 +294,20 @@ func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint6
 		return err
 	}
 	prior := s.snapshot.Load()
-	publication, err := s.group.engine.Reconcile(ctx, s.checkout, prior.generation, before, validate)
+	identity := prior.identity
+	identity.Generation = generation
+	var prepare func(context.Context, semanticindex.SnapshotLookup)
+	if inspect != nil {
+		prepare = func(ctx context.Context, lookup semanticindex.SnapshotLookup) {
+			inspect(ctx, func(ctx context.Context, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+				return s.lookupIndexedTool(ctx, identity, params, lookup)
+			})
+		}
+	}
+	publication, err := s.group.engine.Reconcile(ctx, s.checkout, prior.generation, before, prepare, validate)
 	if err != nil {
 		return indexLoadError(prior.identity, err)
 	}
-	identity := prior.identity
-	identity.Generation = generation
 	s.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
 	return nil
 }

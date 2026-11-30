@@ -134,7 +134,7 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
 	}
 	edited := strings.Replace(base, "func Lookup", "\nfunc Lookup", 1)
 	writeIndexedFile(t, root, edited)
-	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, oldInputs, func(ctx context.Context) error {
+	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, oldInputs, nil, func(ctx context.Context) error {
 		current, err := watch.Scan(ctx, options)
 		if err != nil {
 			return err
@@ -151,17 +151,60 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, newInputs, func(context.Context) error { return ErrInputsChanged })
+	editedQuery := Query{Checkout: "root", File: "fixture.go", Offset: strings.LastIndex(edited, "Lookup")}
+	var candidate Result
+	inspect := func(ctx context.Context, lookup SnapshotLookup) {
+		t.Helper()
+		var err error
+		candidate, err = lookup(ctx, editedQuery, false)
+		if err != nil || candidate.Checkout != "root" || len(candidate.Locations) != 1 || candidate.Locations[0].StartLine != 3 {
+			t.Fatalf("unexpected private candidate: result=%+v, error=%v", candidate, err)
+		}
+	}
+	editedFile := filepath.Join(root, "fixture.go")
+	fileInfo, err := os.Stat(editedFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateEdited := func(ctx context.Context) error {
+		current, err := watch.Scan(ctx, options)
+		if err != nil {
+			return err
+		}
+		if current.Revision != newInputs.Revision {
+			return ErrInputsChanged
+		}
+		return nil
+	}
+	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, newInputs, func(ctx context.Context, lookup SnapshotLookup) {
+		inspect(ctx, lookup)
+		writeIndexedFile(t, root, strings.Replace(edited, "func Use", "func Run", 1))
+		if err := os.Chtimes(editedFile, fileInfo.ModTime(), fileInfo.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}, validateEdited)
 	if !errors.Is(err, ErrInputsChanged) || engine.number != initial.Generation || len(engine.artifacts) != 2 {
 		t.Fatalf("failed validation changed live index: generation=%d, artifacts=%d, error=%v", engine.number, len(engine.artifacts), err)
+	}
+	editedQuery.Generation = candidate.Generation
+	if _, err := engine.Lookup(t.Context(), editedQuery, false); !errors.Is(err, ErrStaleGeneration) {
+		t.Fatalf("failed candidate is publicly accessible: %v", err)
 	}
 	prior, err := engine.Lookup(t.Context(), query, false)
 	if err != nil || len(prior.Locations) != 1 || prior.Locations[0].StartLine != 2 {
 		t.Fatalf("failed validation did not retain the owned predecessor: result=%+v, error=%v", prior, err)
 	}
-	updated, err := engine.Reconcile(t.Context(), "root", initial.Generation, newInputs, func(ctx context.Context) error { return ctx.Err() })
+	writeIndexedFile(t, root, edited)
+	newInputs, err = watch.Scan(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := engine.Reconcile(t.Context(), "root", initial.Generation, newInputs, inspect, validateEdited)
 	if err != nil || updated.Work.Hits != 1 || updated.Work.TypeChecks != 1 || updated.Work.Parses != 1 {
 		t.Fatalf("successor got work %+v and error %v", updated.Work, err)
+	}
+	if candidate.Generation != updated.Generation {
+		t.Fatalf("candidate generation = %d, published generation = %d", candidate.Generation, updated.Generation)
 	}
 	query.Historical = true
 	if _, err := engine.Lookup(t.Context(), query, false); !errors.Is(err, ErrStaleGeneration) {

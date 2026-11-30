@@ -45,7 +45,7 @@ func TestEquivalentModuleMetadataKeepsArtifactsButRequiresObservedBytes(t *testi
 	writeDeclarationFixture(t, root, "go.mod", mainMod+"\n// Root annotation.\n")
 	writeDeclarationFixture(t, root, "go.sum", strings.Replace(sum, "h1:A", "h1:B", 1))
 	writeDeclarationFixture(t, root, "dep/go.mod", depMod+"\n// Dependency annotation.\n")
-	_, err = engine.Reconcile(ctx, initial.Checkout, initial.Generation, previous, func(context.Context) error {
+	_, err = engine.Reconcile(ctx, initial.Checkout, initial.Generation, previous, nil, func(context.Context) error {
 		t.Fatal("verification accepted declarations that changed after observation")
 		return nil
 	})
@@ -56,7 +56,7 @@ func TestEquivalentModuleMetadataKeepsArtifactsButRequiresObservedBytes(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := engine.Reconcile(ctx, initial.Checkout, initial.Generation, current, func(ctx context.Context) error { return ctx.Err() })
+	next, err := engine.Reconcile(ctx, initial.Checkout, initial.Generation, current, nil, func(ctx context.Context) error { return ctx.Err() })
 	if err != nil || next.Work.Hits != 2 || next.Work.TypeChecks != 0 || next.Work.Parses != 0 || next.Work.Misses != 0 {
 		t.Fatalf("equivalent selected graph got work %+v, %v", next.Work, err)
 	}
@@ -116,7 +116,7 @@ func BenchmarkReconcileModuleAnnotation(b *testing.B) {
 			b.Fatal(err)
 		}
 		b.StartTimer()
-		current, err = engine.Reconcile(ctx, current.Checkout, current.Generation, inputs, func(ctx context.Context) error { return ctx.Err() })
+		current, err = engine.Reconcile(ctx, current.Checkout, current.Generation, inputs, nil, func(ctx context.Context) error { return ctx.Err() })
 		if err != nil {
 			b.Fatal(err)
 		}

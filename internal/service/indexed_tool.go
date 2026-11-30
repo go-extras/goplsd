@@ -103,7 +103,13 @@ func (c *indexedClient) CallTool(ctx context.Context, params *mcp.CallToolParams
 		return nil, err
 	}
 	s := c.session
-	identity := c.snapshot.identity
+	return s.lookupIndexedTool(ctx, c.snapshot.identity, params, func(ctx context.Context, query semanticindex.Query, references bool) (semanticindex.Result, error) {
+		query.Checkout, query.Generation = s.checkout, c.snapshot.generation
+		return s.group.engine.Lookup(ctx, query, references)
+	})
+}
+
+func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contract.Identity, params *mcp.CallToolParams, lookup semanticindex.SnapshotLookup) (*mcp.CallToolResult, error) {
 	references := params.Name == indexReferences
 	if !references && params.Name != indexDefinition {
 		return nil, contract.NewError(contract.CodeIndexQuery, identity, nil)
@@ -131,8 +137,7 @@ func (c *indexedClient) CallTool(ctx context.Context, params *mcp.CallToolParams
 	if err != nil || relative == "." || !filepath.IsLocal(relative) {
 		return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
 	}
-	result, err := s.group.engine.Lookup(ctx, semanticindex.Query{Checkout: s.checkout,
-		Generation: c.snapshot.generation, File: filepath.ToSlash(relative), Offset: *args.ByteOffset,
+	result, err := lookup(ctx, semanticindex.Query{File: filepath.ToSlash(relative), Offset: *args.ByteOffset,
 		IncludeDeclaration: args.IncludeDeclaration == nil || *args.IncludeDeclaration}, references)
 	switch {
 	case errors.Is(err, semanticindex.ErrUnsupported):
