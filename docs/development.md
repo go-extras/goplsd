@@ -44,7 +44,11 @@ limits. Record the default-limit run separately.
 python3 scripts/scale_indexed_mcp.py ptah --prepared "$fixture" --oracle "$oracle" \
   --broker "$broker" --backend "$backend" --manifest "$backend_manifest" --go "$go" \
   --contexts 1 5 10 --extended --output "$output"
+python3 scripts/scale_indexed_report.py "$output" --summary "$summary" --figure "$chart"
 ```
+
+The report verifies the raw PSS samples and query counts before computing
+medians and ranges. Matplotlib is required only for rendering the figure.
 
 M0 also includes [internal/contract](../internal/contract), an executable shared
 state/request/error policy with scripted transport-contract tests, and the
