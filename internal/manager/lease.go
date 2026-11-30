@@ -378,14 +378,10 @@ type indexedRetry struct {
 // An incompatible or failed inventory cannot drive a rebuild.
 func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result any, retry *indexedRetry) error {
 	m, e := l.manager, l.entry
-	if err := ctx.Err(); err != nil {
-		return requestError(ctx, metadata.Identity, contract.CodeCancelled, err)
-	}
-	data, err := json.Marshal(result)
+	oversized, err := l.resultTooLarge(ctx, metadata, result)
 	if err != nil {
-		return requestError(ctx, metadata.Identity, contract.CodeBackendFailure, err)
+		return err
 	}
-	oversized := len(data) > m.options.MaxResultBytes
 	if retry == nil && oversized {
 		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
 	}
@@ -416,13 +412,8 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		e.fresh, e.state, e.failure = false, "degraded", err
 		return err
 	}
-	select {
-	case <-e.session.Done():
-		e.fresh = false
-		e.state = "failed"
-		e.failure = requestError(ctx, e.identity, contract.CodeBackendFailure, e.session.Err())
-		return e.failure
-	default:
+	if err := l.checkSessionAliveLocked(ctx); err != nil {
+		return err
 	}
 	if snapshot.Revision != metadata.Revision || !current {
 		m.freshnessFailures++
@@ -441,6 +432,17 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
 	}
 	return nil
+}
+
+func (l *Lease) resultTooLarge(ctx context.Context, metadata Metadata, result any) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, requestError(ctx, metadata.Identity, contract.CodeCancelled, err)
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		return false, requestError(ctx, metadata.Identity, contract.CodeBackendFailure, err)
+	}
+	return len(data) > l.manager.options.MaxResultBytes, nil
 }
 
 // Search results need both observations before delivery. Running them together
@@ -484,13 +486,51 @@ func (l *Lease) checkObservationLocked(ctx context.Context, session Session, met
 	return nil
 }
 
+func (l *Lease) checkSessionAliveLocked(ctx context.Context) error {
+	e := l.entry
+	select {
+	case <-e.session.Done():
+		e.fresh = false
+		e.state = "failed"
+		e.failure = requestError(ctx, e.identity, contract.CodeBackendFailure, e.session.Err())
+		return e.failure
+	default:
+	}
+	return nil
+}
+
 func (l *Lease) InitializeResult(parent context.Context) (*mcp.InitializeResult, Metadata, error) {
-	ctx, client, metadata, finish, err := l.begin(parent, 0, 0, false)
+	indexed := l.entry.spec.Indexed
+	ctx, client, metadata, finish, err := l.begin(parent, 0, 0, indexed)
 	if err != nil {
 		return nil, Metadata{}, err
 	}
 	defer finish()
 	result := client.InitializeResult()
+	if indexed {
+		// Indexed instructions describe protocol capabilities only. The bridge
+		// sends their text without workspace metadata. Each tool call still
+		// proves its published generation against the complete input scope.
+		oversized, err := l.resultTooLarge(ctx, metadata, result)
+		if err == nil && oversized {
+			err = requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
+		}
+		if err != nil {
+			return nil, metadata, err
+		}
+		m := l.manager
+		m.mu.Lock()
+		err = l.checkObservationLocked(ctx, l.entry.session, metadata, nil)
+		if err == nil {
+			err = l.checkSessionAliveLocked(ctx)
+		}
+		m.mu.Unlock()
+		if err != nil {
+			return nil, metadata, err
+		}
+		metadata.Fresh = false // Capability text does not attest to current disk contents.
+		return result, metadata, nil
+	}
 	if err := l.accept(ctx, metadata, result); err != nil {
 		return nil, metadata, err
 	}

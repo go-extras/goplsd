@@ -450,6 +450,70 @@ Run before, after, independent, after, before. To rebuild the chart, supply
 each `module-reconnect-*.json` [raw file](../research/performance-evidence/indexed-observations)
 as one variant to `compare_indexed_observations.py`.
 
+### Reusing the input digests during indexing
+
+The same reconnect protocol compared the last-context handoff build with the
+build that derives file keys from inventory digests. Two trials per mode ran
+on Linux amd64 in the same before, after, independent, after, before order.
+All six trials returned the oracle's answer and completed without a failed
+attempt or OOM kill. Both indexed builds preserved the index epoch in both
+blocks.
+
+| Mode | Save to verified answer (median and range) | Reconnect CPU (median) | Initial connection (range) | Peak PSS (range) |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 1.75 s (1.75–1.76) | 6.45 s | 5.35–5.35 s | 3,214–3,369 MiB |
+| Indexed, read and hash sources again, `4a911b7` | 7.43 s (7.42–7.44) | 9.70 s | 21.29–21.77 s | 823–833 MiB |
+| Indexed, inventory digests, `30ed0aa` | 6.98 s (6.98–6.99) | 9.16 s | 21.76–21.79 s | 834–951 MiB |
+
+![Reconnect and initial connection measurements for the inventory digest comparison](scale-figures/indexed-mcp-inventory-key-reconnect.svg)
+
+The digest reuse saved about 0.44 s in both blocks, or 6.0% of the prior
+reconnect latency. In this workload the indexed reconnect still took four
+times as long as the independent control. The initial connection includes a
+cold index build and the first verified answer pair. Its ranges overlap, and
+peak PSS varied by 117 MiB between the two candidate trials.
+
+Use the same reconnect commands and harness revision as above with `4a911b7`
+and `30ed0aa`. Rebuild the chart with `compare_indexed_observations.py` using
+each `inventory-digest-reconnect-*.json`
+[raw file](../research/performance-evidence/indexed-observations) as a variant.
+
+One separately instrumented run on `30ed0aa` recorded 6.92 s from save to the
+first verified pair. The attach span lasted 3.85 s. The remaining client
+initialization interval and both query spans are shown separately.
+
+| Phase | Wall time in the trace |
+| --- | ---: |
+| Attach and workspace readiness | 3.85 s |
+| Within attach, two `go list` calls | 1.85 s |
+| Within attach, external inventory and readiness verification | 1.26 s |
+| Within attach, checkout inventories before and after indexing | 598 ms |
+| Within attach, package keys and analysis | 35 ms |
+| Attach completion to first tool call | 1.82 s |
+| Both verified tool calls | 1.24 s |
+
+The package phase reused all 2,045 artifacts and read 138,489 bytes. Each
+tool call spent about 0.60 s verifying external inputs while its checkout
+verification ran concurrently. The interval between attach and the first
+tool call includes the independent MCP initialization handler, whose indexed
+instructions are static. That handler previously refreshed and verified the
+workspace despite returning capability text. The indexed handler now uses
+the published binding for its instructions. The first semantic request still
+verifies checkout and external content. A regression changes a same-size file
+before `initialize`, then checks that the first tool request obtains the
+updated semantic result.
+
+To reproduce the trace, apply the `internal/perftrace/trace.go` path from the
+[request trace patch](../research/goplsd-patches/request-trace.patch) and the
+[reconnect trace patch](../research/goplsd-patches/indexed-reconnect-trace.patch)
+to a scratch copy of `30ed0aa`. Build with `go build -trimpath -buildvcs=false
+./cmd/goplsd`. Run the reconnect command above with `--arms indexed-mcp
+--repeats 1 --trace-log "$trace"`. The
+[recorded spans](../research/performance-evidence/indexed-reconnect-spans.tsv)
+contain only normalized intervals and counts from the second attach through
+the first definition/reference pair. The instrumented trial is separate from
+the latency A/B.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations

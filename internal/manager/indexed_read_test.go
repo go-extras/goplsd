@@ -52,6 +52,33 @@ func TestIndexedStartupRejectsSameStatChangeAfterInventory(t *testing.T) {
 	c.Assert(lease.Metadata().Identity, qt.Equals, stats.sessions[1].identity)
 }
 
+func TestIndexedInitializeUsesPublishedCapabilitiesAndVerifiesFirstQuery(t *testing.T) {
+	c := qt.New(t)
+	spec := fixture(t, "indexed-initialization")
+	spec.Indexed = true
+	f := &fakeFactory{onCall: func(_ context.Context, s *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+		return nativeResult(s.loaded), nil
+	}}
+	m := newTestManager(t, f, nil)
+	lease := acquire(t, m, spec, "client")
+	initial := lease.Metadata()
+	file := filepath.Join(spec.Root, "data.txt")
+	info, err := os.Stat(file)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(file, []byte("changed"), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(file, info.ModTime(), info.ModTime()), qt.IsNil)
+	init, metadata, err := lease.InitializeResult(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(init, qt.IsNotNil)
+	c.Assert(metadata.Identity, qt.Equals, initial.Identity)
+	c.Assert(metadata.Fresh, qt.IsFalse)
+	c.Assert(f.snapshot().opens, qt.Equals, 1)
+	answer, latest, err := lease.CallTool(t.Context(), &mcp.CallToolParams{Name: "goplsd_index_definition"}, 0)
+	c.Assert(err, qt.IsNil)
+	c.Assert(resultText(t, answer), qt.Equals, "changed")
+	c.Assert(latest.Identity.Generation > initial.Identity.Generation, qt.IsTrue)
+}
+
 func TestConcurrentIndexedReadersRecheckGenerationAfterSave(t *testing.T) {
 	c := qt.New(t)
 	spec := fixture(t, "indexed-concurrent")
