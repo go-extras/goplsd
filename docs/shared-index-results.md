@@ -1,8 +1,8 @@
 # Shared semantic index results
 
-**Status** — the synthetic qualification and first two corrected Ptah
-repetitions are complete. Three paired repetitions, the layout study, and the decision
-remain open in [#49](https://github.com/go-extras/goplsd/issues/49).
+**Status** — the synthetic qualification and first three corrected Ptah
+repetitions are complete. Two paired repetitions, the layout study, and the
+decision remain open in [#49](https://github.com/go-extras/goplsd/issues/49).
 
 The candidate builds immutable Go package artifacts. A worktree binds to a
 common package map and stores its own replacements and removals. The Go
@@ -94,48 +94,47 @@ above describes one repetition. The decision gates require all five.
 [normalized oracle spans](../research/shared-index/evidence/ptah-pilot/oracle.json.gz) ·
 [exact query coordinates](../research/shared-index/evidence/query-coordinates.json)
 
-## Results across the first two repetitions
+## Results across the first three repetitions
 
-These ranges compare shared gopls with the prototype using reuse. All values
-come from the two recorded repetitions. All 24 primary cells completed,
-with 2,676 definition/reference pairs replayed against the pinned oracle.
-The decision waits for five repetitions.
+These ranges compare shared gopls with the prototype using reuse. All 36
+primary cells completed, with 4,014 definition/reference pairs replayed
+against the pinned oracle. The decision waits for five repetitions.
 
 | Change in the eleventh checkout | PSS with ten (GiB) | Incremental CPU (s) | First correct added answer (s) |
 | --- | ---: | ---: | ---: |
-| Identical | 10.15–10.89 → 0.62–0.64 | 30.65–30.83 → 2.07–2.17 | 3.96–4.10 → 1.43–1.45 |
-| Function body | 10.46–10.56 → 0.61–0.63 | 30.65–30.89 → 2.09–2.19 | 4.05–4.06 → 1.45–1.50 |
-| Exported API | 10.25–10.57 → 0.62 | 30.30–30.71 → 2.19–2.20 | 3.81–4.17 → 1.45–1.46 |
+| Identical | 10.15–10.98 → 0.62–0.64 | 30.65–32.91 → 2.07–2.17 | 3.96–4.10 → 1.43–1.45 |
+| Function body | 10.08–10.56 → 0.61–0.63 | 30.65–32.11 → 2.06–2.19 | 4.02–4.06 → 1.44–1.50 |
+| Exported API | 10.10–10.57 → 0.62 | 26.95–30.71 → 2.17–2.20 | 3.81–4.17 → 1.44–1.46 |
 
-Across the three scenarios, warm p50 ranged from 62.71 to 65.25 ms for
-shared gopls and 0.64 to 0.71 ms with reuse. Warm p95 ranged from 69.51 to
-167.79 ms for shared gopls and 1.11 to 1.25 ms with reuse. The incremental
+Across the three scenarios, warm p50 ranged from 62.71 to 66.99 ms for
+shared gopls and 0.64 to 0.84 ms with reuse. Warm p95 ranged from 69.51 to
+199.78 ms for shared gopls and 1.11 to 1.25 ms with reuse. The incremental
 CPU threshold applies to the identical and function-body scenarios.
 
-In both identical comparisons, the reuse-on prototype recovered its cold
+In all three identical comparisons, the reuse-on prototype recovered its cold
 start penalty by the fifth checkout in the cumulative service time. Across
-ten checkouts that sum was 26.92–27.17 seconds with reuse and 39.27–40.23
+ten checkouts that sum was 26.84–27.17 seconds with reuse and 39.27–41.76
 seconds in shared gopls. Including scheduled pauses, the tenth checkout's
-first verified answer was ready at 100.46 seconds with reuse and
-102.42–102.57 seconds in shared gopls. These timings apply to the experiment's
+first verified answer was ready at 100.46–100.47 seconds with reuse and
+102.42–102.77 seconds in shared gopls. These timings apply to the experiment's
 saved-file operations and the frozen admission schedule.
 
 ### Where the prototype spends admission time
 
-The table uses the first two repetitions with reuse enabled. Each
+The table uses the first three repetitions with reuse enabled. Each
 non-control cell starts with an identical first checkout. The subsequent
 attach contains the identical, body-edit, or API-edit inputs for that cell.
 
-| Stage (wall time, ms) | First checkout, 6 samples | Identical attach, 2 samples | Edited attach, 4 samples |
+| Stage (wall time, ms) | First checkout, 9 samples | Identical attach, 3 samples | Edited attach, 6 samples |
 | --- | ---: | ---: | ---: |
-| `go list` subprocess | 1,368–1,530 | 1,190–1,206 | 1,192–1,242 |
-| Input validation and key construction | 285–304 | 230–231 | 231–237 |
-| File reads within input validation | 184–200 | 147.5–147.9 | 149–152 |
+| `go list` subprocess | 1,368–1,530 | 1,190–1,206 | 1,182–1,242 |
+| Input validation and key construction | 285–304 | 229–231 | 223–237 |
+| File reads within input validation | 184–200 | 147.5–147.9 | 142–152 |
 | SHA-256 and digest encoding within input validation | 57–58 | 56–57 | 55–59 |
-| Source parsing | 1,408–1,474 | 0 | 0.5–0.7 |
-| Type checking | 3,723–3,933 | 0 | 6.9–9.3 |
-| Definition and reference table construction | 5,615–5,820 | 0 | 1.2–1.3 |
-| Export serialization | 1,183–1,238 | 0 | 2.1–2.3 |
+| Source parsing | 1,387–1,551 | 0 | 0.5–0.7 |
+| Type checking | 3,714–3,933 | 0 | 6.9–9.3 |
+| Definition and reference table construction | 5,615–5,847 | 0 | 1.2–1.3 |
+| Export serialization | 1,183–1,396 | 0 | 2.0–2.3 |
 
 Type checking includes 6.0–8.1 ms of cached export rehydration in the edited
 attaches. The counters come from `initial[0].work.stageNanos` and

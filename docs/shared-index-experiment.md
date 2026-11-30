@@ -154,6 +154,10 @@ Report each paired observation and its range. A failed pair or undefined
 ratio leaves its gate unproven. A retry can recover a missing observation.
 The report retains the earlier failure and leaves the automatic gate
 unproven pending review of that failure.
+The measured run restarted its isolated benchmark container after the third
+repetition. The resume check binds the next two repetitions to the same
+inputs, executables, and resource limits. Each cell starts fresh product
+processes.
 
 The #49 owner records GO/NO-GO from raw results, reproducible commands,
 and an independent check of key completeness, type identity and benchmark
@@ -252,8 +256,9 @@ for the fixed frequent-reference declaration.
 The primary observations use the driver and candidate source at
 `acb3297e28a0ef49ab95c0cb96d7a14192264516`. The layout study uses the same
 candidate binary and the instrumented driver at
-`dd28d14ec12b93344f7712b018a10aeedfba00bf`. From that driver checkout, use your
-existing prepared Ptah directory and run the layout cells in this order.
+`dd28d14ec12b93344f7712b018a10aeedfba00bf`. Complete all five primary
+repetitions first. From the layout driver checkout, use the same prepared
+Ptah directory and run these cells in order.
 
 ```bash
 run=/tmp/shared-index-ptah
