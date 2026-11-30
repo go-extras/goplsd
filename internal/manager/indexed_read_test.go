@@ -14,6 +14,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -232,6 +233,49 @@ func TestIndexedExternalFailureCancelsCheckoutProof(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("checkout observation stayed live without a waiter")
 	}
+}
+
+func TestPublishedSnapshotAvoidsBothInputObservations(t *testing.T) {
+	c := qt.New(t)
+	spec := fixture(t, "indexed-published")
+	spec.Indexed = true
+	var scans atomic.Int32
+	unavailable := errors.New("input observation unavailable")
+	m := newTestManager(t, observedIndexFactory{fakeFactory: &fakeFactory{}, verify: func(context.Context) (bool, error) {
+		scans.Add(1)
+		return false, unavailable
+	}}, nil)
+	lease := acquire(t, m, spec, "reader")
+	lease.entry.indexedInventory.Close()
+	lease.entry.indexedInventory = watch.NewObservation(func(context.Context) (watch.Snapshot, error) {
+		scans.Add(1)
+		return watch.Snapshot{}, unavailable
+	})
+	snapshot := lease.Metadata().Snapshot
+	c.Assert(snapshot, qt.Not(qt.Equals), "")
+
+	params := &mcp.CallToolParams{Name: "goplsd_index_batch"}
+	result, metadata, err := lease.CallSnapshotTool(t.Context(), params, 0, snapshot)
+	c.Assert(err, qt.IsNil)
+	c.Assert(result, qt.IsNotNil)
+	c.Assert(metadata.Fresh, qt.IsFalse)
+	c.Assert(metadata.Snapshot, qt.Equals, snapshot)
+	_, release, err := lease.PinDelivery(t.Context(), metadata)
+	c.Assert(err, qt.IsNil)
+	release()
+	c.Assert(scans.Load(), qt.Equals, int32(0))
+
+	result, _, err = lease.CallTool(t.Context(), params, 0)
+	c.Assert(err, qt.ErrorIs, unavailable)
+	c.Assert(result, qt.IsNil)
+	c.Assert(scans.Load() > 0, qt.IsTrue)
+	before := scans.Load()
+	result, _, err = lease.CallSnapshotTool(t.Context(), params, 0, snapshot)
+	c.Assert(result, qt.IsNil)
+	typed, ok := errors.AsType[*contract.Error](err)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(typed.Data().Code, qt.Equals, contract.CodeStaleGeneration)
+	c.Assert(scans.Load(), qt.Equals, before)
 }
 
 func TestRetiringIndexJoinsCanceledDetachedReader(t *testing.T) {

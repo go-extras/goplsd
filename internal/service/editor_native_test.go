@@ -439,6 +439,17 @@ func TestNativeEditorAndIndexedMCPIsolation(t *testing.T) {
 	status := f.pool.Status()
 	c.Assert(status, qt.HasLen, 1)
 	c.Assert(status[0].Sessions, qt.Equals, 1)
+
+	// A changed registration must revoke access even before the old keeper is retired.
+	registered, err := f.s.registry.List(ctx)
+	c.Assert(err, qt.IsNil)
+	c.Assert(registered, qt.HasLen, 1)
+	config := registered[0].Config
+	config.Name = "changed snapshot registration"
+	_, err = f.s.registry.Update(ctx, registered[0].ID, registered[0].Revision, config)
+	c.Assert(err, qt.IsNil)
+	expectIndexedSnapshotFailure(t, ctx, indexed, successor.Snapshot, contract.CodeStaleGeneration,
+		map[string]any{"operation": "definition", "uri": arguments["uri"], "byteOffset": offset})
 }
 
 func TestEditorSelectionRefusedWithoutBackend(t *testing.T) {

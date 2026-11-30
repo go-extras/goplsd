@@ -1188,6 +1188,133 @@ use the `directory-names-five-*.json` prefix. For macOS, run `go test
 prior variant can use a Go overlay for `internal/watch/scan.go` and
 `internal/watch/path.go` from `36d2ce8`.
 
+## Batch queries and published snapshots
+
+The one-worktree profile above measured 401 ms per external observation and
+244 ms per checkout observation after directory enumeration was optimized.
+The broker can overlap those scopes for one call. Separate definition and
+reference calls still pay for two observation windows. The batch tool runs
+all of its lookups against one generation before checking both input scopes.
+If a save requires reconciliation, the broker reruns the full batch against
+the successor before the final checks. A malformed, unsupported, oversized,
+or invalidated batch returns an error without partial locations.
+
+### One verification for a batch
+
+Both indexed modes used the exact `aa62fc4` Linux amd64 broker. The native
+controls used the same qualified gopls and Go 1.27.4 SDK. In two single-worktree
+blocks, every client made eight warm definition/reference pairs and queried one
+saved body edit. At five worktrees, five agents each made five warm pairs
+concurrently. Each five-worktree mode ran one burst. All measured answers
+matched the native oracle and there were zero failures or OOM kills. Indexed
+saves retained the epoch.
+
+| Worktrees | Mode | Median warm pair and range | Warm burst CPU | Steady tree PSS |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Independent gopls | 47.3 ms (44.0–64.0) | 0.64 s | 2,794 MiB |
+| 1 | Two indexed calls | 842.6 ms (825.5–946.8) | 11.25 s | 356 MiB |
+| 1 | One indexed batch | 420.4 ms (412.7–430.9) | 5.63 s | 351 MiB |
+| 5 | Independent gopls | 62.5 ms (57.2–73.7) | 2.43 s | 11,667 MiB |
+| 5 | Retained shared gopls | 123.2 ms (56.9–172.5) | 5.55 s | 7,542 MiB |
+| 5 | Two indexed calls | 1,633.0 ms (1,251.0–1,653.0) | 22.23 s | 384 MiB |
+| 5 | One indexed batch | 815.8 ms (445.5–850.5) | 11.13 s | 385 MiB |
+
+![Steady PSS, warm query latency, and warm burst CPU for two requests and one batch](scale-figures/indexed-mcp-batch.svg)
+
+One batch halved warm elapsed time and CPU in these workloads. After the body
+save, the median to the verified pair fell from 3.264 to 2.842 s and median
+save CPU fell from 8.13 to 7.43 s. Independent gopls took 64.4 ms and 0.55 CPU s
+for that save. One indexed batch still took thirteen times as long as separate
+gopls at five active worktrees.
+
+Use the [indexed benchmark commands](development.md#implemented-scope) with the
+`aa62fc4` harness and binary. Run `--contexts 1 --rounds 8 --repeats 2
+--scenarios saved --extended --save-body --arms indexed-mcp indexed-batch
+independent-gopls` for the single-worktree comparison. For five worktrees, use
+`--contexts 5 --rounds 5 --repeats 1 --scenarios saved --extended --arms
+indexed-mcp independent-gopls indexed-batch shared-gopls`. The
+`indexed-batch-one.json` and `indexed-batch-five.json`
+[raw runs](../research/performance-evidence/indexed-observations) contain counts,
+answers, and process-tree samples. Render either file with
+`scale_indexed_report.py` or combine the two summaries with its `plot` function
+for the chart above.
+
+### Reads of an explicitly published version
+
+The verified result carries a token for the published snapshot. A batch
+that supplies this token asks for the exact immutable version. It checks the
+registration, indexed session, generation, limits, and transport delivery
+pin. It uses the stored source positions and performs no checkout or
+dependency inventory. An explicit-version answer reports `fresh: false`
+because it makes no claim about later disk writes. If the version is
+replaced or invalidated, the broker rejects the token. Tokens do not retain
+generations.
+
+The manager regression makes both input observations fail. A versioned read
+and its delivery pin succeed without calling either observer. A latest-disk
+read reports the injected failure, and the now-unavailable version is
+rejected without another observation. The real MCP tests exercise rejection
+of a sibling worktree token and the sequence from a verified result to a
+write, a read of the old version, a verified successor, and refusal of the
+old token. A native editor retains its separate unsaved view throughout.
+
+Two paired Linux amd64 blocks on one worktree used the same `e307c4f`
+binary for both indexed arms, with twelve warm pairs in each block. The
+published-version arm acquired its token through the ordinary verified batch
+as part of initial connection and first answer. The save trial discarded
+that token before requesting a current answer. All six trials matched the
+native oracle and there were no failed attempts or OOM kills. All four
+indexed saves retained the epoch.
+
+| Mode | Median warm pair and range | CPU for twelve warm pairs | Median connection and first verified pair | Median save to correct pair |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 47.24 ms (44.70–52.38) | 0.93 s | 5.25 s | 64.1 ms |
+| Verified indexed batch | 421.25 ms (410.13–523.89) | 8.48 s | 17.13 s | 2.911 s |
+| Published indexed snapshot | 0.621 ms (0.507–1.643) | 0.02 s | 17.02 s | 2.832 s |
+
+The median versioned read was 76 times as fast as the native query pair.
+The two modes establish different freshness facts. Token acquisition still
+includes indexed attachment and an ordinary verified call. A subsequent
+save still requires a verified successor and took about 44 times as long as
+the native control. The warm snapshot CPU measurement is near the sampler's
+resolution. One-worktree post-burst PSS was 365 and 921 MiB for the snapshot
+arm, 354 and 364 MiB for the verified batch, and 2,970 and 2,981 MiB for
+independent gopls. Sampling started after the warm burst, which finishes
+in milliseconds for snapshots and leaves a different interval for startup
+memory to settle.
+
+The five-worktree cohort ran five clients at once with eight warm pairs
+each. There was one burst per mode. All 40 pairs per mode matched the
+verified oracle. There were zero failed operations or OOM kills.
+
+| Mode | Median warm pair and range | Warm burst wall | Warm burst CPU | Steady tree PSS | Peak tree PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 62.22 ms (56.98–69.33) | 0.519 s | 3.94 s | 11,637 MiB | 11,637 MiB |
+| Retained shared gopls | 64.24 ms (58.76–74.92) | 0.535 s | 4.20 s | 6,937 MiB | 6,937 MiB |
+| Verified indexed batch | 816.19 ms (447.22–852.57) | 6.563 s | 17.81 s | 390 MiB | 921 MiB |
+| Published indexed snapshot | 0.735 ms (0.590–11.752) | 0.024 s | 0.03 s | 387 MiB | 984 MiB |
+
+![Process-tree memory and warm query results by verification mode](scale-figures/indexed-mcp-published-snapshot.svg)
+
+The published-snapshot median was 85 times as fast as independent gopls
+and 87 times as fast as retained shared gopls. It used one-thirtieth of the
+steady product PSS of independent gopls and one-eighteenth of retained
+shared gopls. The one-burst result shows the tradeoff at this cohort size.
+The verified latest-input batch still took 13 times as long as independent
+gopls. Token reuse addresses repeated reads of one version. Reducing
+verification work for new versions requires evidence that governs the
+shared baseline and all intervening writes.
+
+Reproduce with the `e307c4f` harness and binary using `--contexts 1
+--scenarios saved --rounds 12 --repeats 2 --extended --save-body --arms
+indexed-snapshot independent-gopls indexed-batch`. For five worktrees,
+use `--contexts 5 --scenarios saved --rounds 8 --repeats 1 --extended
+--arms indexed-batch indexed-snapshot independent-gopls shared-gopls`.
+The `published-snapshot-one.json` and `published-snapshot-five.json`
+[raw runs](../research/performance-evidence/indexed-observations) contain
+the measurements. Use the same summary and figure functions as for the
+batch comparison.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations
