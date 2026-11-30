@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,6 +81,32 @@ type indexPool struct {
 	epoch        uint64
 	maxBytes     int64
 	maxFiles     int
+}
+
+type IndexStatus struct {
+	Groups int `json:"groups"`
+	semanticindex.Ownership
+}
+
+// status samples resident shards. Build counters expire with their shard.
+func (p *indexPool) status() IndexStatus {
+	p.mu.Lock()
+	groups := slices.Collect(maps.Values(p.groups))
+	p.mu.Unlock()
+	status := IndexStatus{Groups: len(groups)}
+	for _, group := range groups {
+		owned := group.engine.Ownership()
+		status.Checkouts += owned.Checkouts
+		status.Snapshots += owned.Snapshots
+		status.ArtifactEntries += owned.ArtifactEntries
+		status.Handoffs += owned.Handoffs
+		status.BusySlots += owned.BusySlots
+		status.MetadataJobs += owned.MetadataJobs
+		status.MetadataMatches += owned.MetadataMatches
+		status.ArtifactHits += owned.ArtifactHits
+		status.TypeChecks += owned.TypeChecks
+	}
+	return status
 }
 
 func newIndexPool(maxFiles int, maxBytes int64, maxHandoffs int) *indexPool {

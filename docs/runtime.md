@@ -365,6 +365,13 @@ Context state, generation, epoch, lease/request counts, freshness, queues,
 watch registrations, configured budgets and recent removal events are distinct
 from process state. A live PID alone never means ready.
 
+The `index` section counts resident profile groups, checkouts, snapshots,
+package artifact entries, replacement handoffs, and occupied engine slots.
+It also totals metadata commands, verified metadata matches, artifact hits,
+and type checks from successful publications in the resident groups. These
+counters expire with a group. Use the manager's activity and queue fields
+alongside them when checking cleanup under load.
+
 `doctor` resolves a selected workspace and reports a concrete remediation on
 failure. `support --json` emits a local support bundle with project names and
 paths omitted by default; `--include-paths` explicitly includes them. Neither

@@ -637,6 +637,33 @@ func (e *Engine) pruneArtifacts() {
 	e.artifacts = retained
 }
 
+// Ownership reports counts for the retained index. Artifact entries count the
+// engine lookup map. Retiring snapshots held for replacement are counted as
+// handoffs. A busy slot can be building or releasing a generation.
+type Ownership struct {
+	Checkouts       int `json:"checkouts"`
+	Snapshots       int `json:"snapshots"`
+	ArtifactEntries int `json:"artifactEntries"`
+	Handoffs        int `json:"handoffs"`
+	BusySlots       int `json:"busySlots"`
+	MetadataJobs    int `json:"metadataJobs"`
+	MetadataMatches int `json:"metadataMatches"`
+	ArtifactHits    int `json:"artifactHits"`
+	TypeChecks      int `json:"typeChecks"`
+}
+
+func (e *Engine) Ownership() Ownership {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	status := Ownership{Checkouts: len(e.checkouts), ArtifactEntries: len(e.artifacts),
+		Handoffs: len(e.handoffs), BusySlots: len(e.buildSlot), MetadataJobs: e.totals.MetadataJobs,
+		MetadataMatches: e.totals.MetadataMatches, ArtifactHits: e.totals.Hits, TypeChecks: e.totals.TypeChecks}
+	for _, live := range e.checkouts {
+		status.Snapshots += len(live.versions)
+	}
+	return status
+}
+
 // Stats returns the current ownership and accumulated build measurements.
 func (e *Engine) Stats() any {
 	e.mu.RLock()

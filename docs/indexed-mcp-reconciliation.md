@@ -560,6 +560,38 @@ editing an external dependency with the same size and mtime, editing only
 the body of a checkout file, and adding a new Go file. It checks the number
 of Go commands and verifies the resulting index and external witness.
 
+Two paired Linux amd64 blocks measured the metadata check after appending a
+comment to `go.mod`. The independent gopls control ran twice between the
+blocks. All six trials returned the same oracle answer. The indexed builds
+retained their index epochs across the edit.
+
+| Mode | Save to verified answer (median and range) | Reconnect CPU (median) | Initial connection and verified pair (median) | Steady PSS (median) |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 1.96 s (1.79–2.13) | 6.82 s | 5.25 s | 3,077 MiB |
+| Indexed, two Go commands, `18984ee` | 5.16 s (5.16–5.17) | 7.27 s | 19.75 s | 354 MiB |
+| Indexed, verified metadata match, `4163b52` | 4.21 s (4.19–4.22) | 5.68 s | 20.05 s | 353 MiB |
+
+![Reconnect performance after confirming retained Go metadata](scale-figures/indexed-mcp-metadata-proof.svg)
+
+The indexed median fell by 19% and reconnect CPU fell by 22%. The indexed
+reconnect still took 2.1 times as long as the independent control. The cold
+connection has no matching previous graph and ran both Go commands. Its
+median rose by 0.30 s in these trials.
+
+Reproduce with the same harness and sequence as the handshake comparison,
+using `18984ee` and `4163b52`. Supply each `metadata-proof-reconnect-*.json`
+[raw file](../research/performance-evidence/indexed-observations) as a variant
+to `compare_indexed_observations.py`.
+
+An ordinary function-body edit exercised the fallback in one additional
+trial per mode. The time to a verified pair was 5.39 s on `18984ee`,
+5.40 s on `4163b52`, and 67 ms on independent gopls. Both indexed trials
+preserved the epoch. All three trials matched the same post-save answer.
+Reproduce these cells with `--save-body` in place of `--reconnect-module` and
+one trial per mode. The `metadata-proof-body-*.json`
+[raw files](../research/performance-evidence/indexed-observations) record the
+timings and digest.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations

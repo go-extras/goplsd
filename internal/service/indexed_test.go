@@ -19,7 +19,6 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/project"
-	"github.com/go-extras/goplsd/internal/semanticindex"
 	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -63,22 +62,23 @@ func TestIndexedMCPReplacementRetainsPackageFacts(t *testing.T) {
 	c.Assert(after, qt.HasLen, 1)
 	c.Assert(after[0].Identity.ContextID, qt.Not(qt.Equals), initial.Identity.ContextID)
 	c.Assert(after[0].Identity.BackendEpoch, qt.Equals, initial.Identity.BackendEpoch)
-	s.index.mu.Lock()
-	engine := s.index.groups[after[0].ShardKey].engine
-	s.index.mu.Unlock()
-	stats, ok := engine.Stats().(map[string]any)
-	c.Assert(ok, qt.IsTrue)
-	work, ok := stats["work"].(semanticindex.Work)
-	c.Assert(ok, qt.IsTrue)
-	c.Assert(work.Hits, qt.Equals, replacements)
-	c.Assert(work.TypeChecks, qt.Equals, 1)
-	c.Assert(stats["replacementHandoffs"], qt.Equals, 0)
-	c.Assert(stats["liveCheckouts"], qt.Equals, 1)
+	indexStatus := func() IndexStatus {
+		response := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "status"})
+		c.Assert(response.Error, qt.IsNil)
+		status, ok := response.Result.(Status)
+		c.Assert(ok, qt.IsTrue)
+		return status.Index
+	}
+	owned := indexStatus()
+	c.Assert(owned.MetadataJobs, qt.Equals, replacements+1)
+	c.Assert(owned.ArtifactHits, qt.Equals, replacements)
+	c.Assert(owned.TypeChecks, qt.Equals, 1)
+	c.Assert(owned.Checkouts, qt.Equals, 1)
+	c.Assert(owned.Snapshots, qt.Equals, 1)
+	c.Assert(owned.ArtifactEntries, qt.Equals, 1)
+	c.Assert(owned.Handoffs, qt.Equals, 0)
 	c.Assert(s.closeContext(ctx, after[0].ContextID), qt.IsNil)
-	s.index.mu.Lock()
-	groups := len(s.index.groups)
-	s.index.mu.Unlock()
-	c.Assert(groups, qt.Equals, 0)
+	c.Assert(indexStatus(), qt.Equals, IndexStatus{})
 	c.Assert(s.index.handoffSlots, qt.HasLen, 0)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
