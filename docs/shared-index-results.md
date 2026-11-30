@@ -75,6 +75,14 @@ read 125 MB of verified inputs. Metadata, reads, and key construction remain
 part of the reported admission cost. The independent-process mode reached
 25.06 GiB PSS with eleven active checkouts and had zero OOM kills.
 
+The schedule targets an 11-second interval between the first ten checkout
+starts. Serial initialization delayed actual starts by up to
+1.64 seconds in direct gopls, 2.03 seconds in shared gopls, 9.98 seconds with
+reuse, and 28.90 seconds with reuse off. Steady PSS is sampled after all ten
+checkouts are admitted and the warm query workload has finished. The added
+checkout runs the same two probe pairs while the ten live checkouts each
+run one background pair.
+
 The primary binaries and harness for this repetition are reproducible from
 `acb3297e28a0ef49ab95c0cb96d7a14192264516` using the [pinned protocol](shared-index-experiment.md#reproduce-the-experiment).
 The report uses the first definition/reference pair's return time and
