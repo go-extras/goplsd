@@ -1,7 +1,9 @@
 package watch
 
 import (
+	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -28,8 +30,11 @@ func (s *scanner) goProviders(roots map[string]scanRoot) ([]string, error) {
 		if excludedRoot(s.options, path) || excludedRoot(s.options, filepath.Join(base.physical, name)) {
 			return nil, failure(contract.CodePermissionDenied, nil)
 		}
-		found, err := hasGoSource(base.root, name)
+		found, err := hasGoSource(s.ctx, base.root, name)
 		if err != nil {
+			if s.ctx.Err() != nil {
+				return nil, failure(contextCode(s.ctx.Err()), err)
+			}
 			return nil, failure(contract.CodeUnavailableRoot, err)
 		}
 		if found {
@@ -39,7 +44,7 @@ func (s *scanner) goProviders(roots map[string]scanRoot) ([]string, error) {
 	return providers, nil
 }
 
-func hasGoSource(base *os.Root, name string) (_ bool, resultErr error) {
+func hasGoSource(ctx context.Context, base *os.Root, name string) (_ bool, resultErr error) {
 	info, err := base.Stat(name)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return false, nil
@@ -55,22 +60,8 @@ func hasGoSource(base *os.Root, name string) (_ bool, resultErr error) {
 	if !os.SameFile(info, opened) {
 		return false, failure(contract.CodeNotReady, nil)
 	}
-	found := false
-	if err := readDirectory(directory, func(entry fs.DirEntry) error {
-		if found || entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
-			return nil
-		}
-		// Go checks the presence of source before it applies build constraints.
-		if entry.Type().IsRegular() {
-			found = true
-			return nil
-		}
-		actual, err := base.Stat(filepath.Join(name, entry.Name()))
-		if err == nil {
-			found = actual.Mode().IsRegular()
-		}
-		return err
-	}); err != nil {
+	found, err := findGoSource(ctx, base, name, directory)
+	if err != nil {
 		return false, err
 	}
 	after, err := base.Stat(name)
@@ -78,4 +69,41 @@ func hasGoSource(base *os.Root, name string) (_ bool, resultErr error) {
 		return false, failure(contract.CodeNotReady, err)
 	}
 	return found, nil
+}
+
+func findGoSource(ctx context.Context, base *os.Root, name string, directory *os.Root) (_ bool, resultErr error) {
+	file, err := directory.Open(".")
+	if err != nil {
+		return false, err
+	}
+	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
+	var statErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		entries, readErr := file.ReadDir(128)
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
+				continue
+			}
+			// Go checks for source files before applying build constraints.
+			if entry.Type().IsRegular() {
+				return true, nil
+			}
+			actual, err := base.Stat(filepath.Join(name, entry.Name()))
+			if err == nil && actual.Mode().IsRegular() {
+				return true, nil
+			}
+			if statErr == nil {
+				statErr = err
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			return false, statErr
+		}
+		if readErr != nil {
+			return false, readErr
+		}
+	}
 }

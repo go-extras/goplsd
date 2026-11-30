@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,4 +35,18 @@ func TestGoCandidateObservationTracksPresenceWithoutReadingSource(t *testing.T) 
 	c.Assert(scan().Revision, qt.Equals, selected.Revision)
 	c.Assert(os.Remove(source), qt.IsNil)
 	c.Assert(scan().Revision, qt.Equals, missing.Revision)
+}
+
+func TestCandidateDirectoryReadHonorsCancellation(t *testing.T) {
+	c := qt.New(t)
+	path := t.TempDir()
+	write(t, filepath.Join(path, "candidate.go"), "package candidate\n")
+	root, err := os.OpenRoot(path)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(root.Close(), qt.IsNil) })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	found, err := hasGoSource(ctx, root, ".")
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(found, qt.IsFalse)
 }
