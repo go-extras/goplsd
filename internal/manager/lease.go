@@ -105,7 +105,7 @@ func (l *Lease) native(ctx context.Context) (Client, error) {
 
 // begin covers admission, refresh, native work and final validation with one
 // deadline. The caller must keep finish alive through native result handling.
-func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64) (context.Context, Client, Metadata, func(), error) {
+func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, usePublished bool) (context.Context, Client, Metadata, func(), error) {
 	m, e := l.manager, l.entry
 	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
 	stop := context.AfterFunc(l.ctx, cancel)
@@ -125,6 +125,14 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64) (
 		return nil, nil, Metadata{}, nil, err
 	}
 	e.active++
+	published := usePublished && e.fresh && e.sequence >= minSequence && e.session != nil && e.session.Identity() == e.identity
+	if published {
+		select {
+		case <-e.session.Done():
+			published = false
+		default:
+		}
+	}
 	m.mu.Unlock()
 	finish := func() {
 		m.mu.Lock()
@@ -134,9 +142,11 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64) (
 		permit.release()
 		cleanup()
 	}
-	if err := m.refresh(ctx, e); err != nil {
-		finish()
-		return nil, nil, Metadata{}, nil, err
+	if !published {
+		if err := m.refresh(ctx, e); err != nil {
+			finish()
+			return nil, nil, Metadata{}, nil, err
+		}
 	}
 	metadata := l.Metadata()
 	if metadata.Sequence < minSequence {
@@ -158,6 +168,10 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
 		m.markDegraded(e, err)
 		return err
 	}
+	return m.refreshObserved(ctx, e, snapshot, false)
+}
+
+func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.Snapshot, changed bool) error {
 	if !declarationsMatch(e, snapshot) {
 		err := requestError(ctx, m.entryIdentity(e), contract.CodeStaleGeneration, nil)
 		m.markDegraded(e, err)
@@ -177,7 +191,7 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
 		default:
 		}
 	}
-	if healthy && snapshot.Revision == previous {
+	if !changed && healthy && snapshot.Revision == previous {
 		current, err := snapshotCurrent(ctx, session)
 		if err != nil {
 			m.markDegraded(e, err)
@@ -341,6 +355,12 @@ func snapshotCurrent(ctx context.Context, session Session) (bool, error) {
 }
 
 func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error {
+	return l.acceptObserved(ctx, metadata, result, nil)
+}
+
+// acceptObserved optionally returns the observation that rejected a read for
+// changed content. A failed or incompatible scan cannot drive a rebuild.
+func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result any, changed *watch.Snapshot) error {
 	m, e := l.manager, l.entry
 	if err := ctx.Err(); err != nil {
 		return requestError(ctx, metadata.Identity, contract.CodeCancelled, err)
@@ -349,7 +369,8 @@ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error
 	if err != nil {
 		return requestError(ctx, metadata.Identity, contract.CodeBackendFailure, err)
 	}
-	if len(data) > m.options.MaxResultBytes {
+	oversized := len(data) > m.options.MaxResultBytes
+	if changed == nil && oversized {
 		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
 	}
 	snapshot, err := watch.Scan(ctx, e.watchOptions)
@@ -388,14 +409,19 @@ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error
 		code := contract.CodeNotReady
 		if !declarationsMatch(e, snapshot) {
 			code = contract.CodeStaleGeneration
+		} else if changed != nil {
+			*changed = snapshot
 		}
 		return requestError(ctx, metadata.Identity, code, nil)
+	}
+	if oversized {
+		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
 	}
 	return nil
 }
 
 func (l *Lease) InitializeResult(parent context.Context) (*mcp.InitializeResult, Metadata, error) {
-	ctx, client, metadata, finish, err := l.begin(parent, 0, 0)
+	ctx, client, metadata, finish, err := l.begin(parent, 0, 0, false)
 	if err != nil {
 		return nil, Metadata{}, err
 	}
@@ -412,7 +438,7 @@ func (l *Lease) ListTools(parent context.Context, params *mcp.ListToolsParams, m
 	if err != nil {
 		return nil, Metadata{}, err
 	}
-	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence)
+	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence, false)
 	if err != nil {
 		return nil, Metadata{}, err
 	}
@@ -432,20 +458,14 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 	if err != nil {
 		return nil, Metadata{}, err
 	}
-	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence)
+	m, e := l.manager, l.entry
+	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence, e.spec.Indexed)
 	if err != nil {
 		return nil, Metadata{}, err
 	}
 	defer finish()
-	m, e := l.manager, l.entry
 	if e.spec.Indexed {
-		// The indexed client exposes only its own read-only tools, not native
-		// provider schemas. The same acceptance fence validates both routes.
-		result, err := client.CallTool(ctx, params)
-		if checkErr := l.accept(ctx, metadata, result); checkErr != nil {
-			return nil, metadata, checkErr
-		}
-		return result, metadata, err
+		return l.callIndexed(ctx, client, metadata, params)
 	}
 	m.mu.Lock()
 	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
@@ -470,10 +490,37 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 	return result, metadata, err
 }
 
+func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadata, params *mcp.CallToolParams) (*mcp.CallToolResult, Metadata, error) {
+	// Index tools only read an immutable generation. Fence both successful and
+	// failed lookups against disk before making the result visible to the peer.
+	result, err := client.CallTool(ctx, params)
+	var changed watch.Snapshot
+	if checkErr := l.acceptObserved(ctx, metadata, result, &changed); checkErr != nil {
+		if changed.Revision == "" || ctx.Err() != nil {
+			return nil, metadata, checkErr
+		}
+		// Retry a side-effect-free read once after publishing a successor under
+		// the same admission permit and deadline. Reuse the rejecting inventory.
+		if err := l.manager.refreshObserved(ctx, l.entry, changed, true); err != nil {
+			return nil, metadata, err
+		}
+		metadata = l.Metadata()
+		client, err = l.native(ctx)
+		if err != nil {
+			return nil, metadata, err
+		}
+		result, err = client.CallTool(ctx, params)
+		if checkErr := l.acceptObserved(ctx, metadata, result, &changed); checkErr != nil {
+			return nil, metadata, checkErr
+		}
+	}
+	return result, metadata, err
+}
+
 // Refresh establishes the latest stable observed disk inventory without
 // invoking a native semantic tool. It can be used to obtain a minimum sequence.
 func (l *Lease) Refresh(parent context.Context) (Metadata, error) {
-	ctx, _, metadata, finish, err := l.begin(parent, 0, 0)
+	ctx, _, metadata, finish, err := l.begin(parent, 0, 0, false)
 	if err != nil {
 		return Metadata{}, err
 	}

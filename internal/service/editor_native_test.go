@@ -408,7 +408,9 @@ func TestNativeEditorAndIndexedMCPIsolation(t *testing.T) {
 
 	saved := strings.Replace(diskText, "func DiskMarker", "// Saved line one.\n// Saved line two.\nfunc DiskMarker", 1)
 	c.Assert(os.WriteFile(path, []byte(saved), 0o600), qt.IsNil)
-	arguments["byteOffset"] = strings.LastIndex(saved, "DiskMarker")
+	offset := strings.LastIndex(saved, "DiskMarker")
+	c.Assert(offset > len(diskText), qt.IsTrue) // A lookup against the old generation cannot answer this offset.
+	arguments["byteOffset"] = offset
 	newDefinition := callIndexedTool(t, ctx, indexed, indexDefinition, arguments)
 	c.Assert(newDefinition.Locations, qt.HasLen, 1)
 	c.Assert(newDefinition.Locations[0].Range.Start.Line, qt.Equals, 4)

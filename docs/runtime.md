@@ -152,6 +152,10 @@ replacing a generation and prunes unreferenced artifacts after publication.
 Indexed callers can share a dependency scan when they use the same pinned
 scope and were waiting before the scan began. Each later caller waits for its
 own observation window.
+For a ready generation the indexed tool can perform its read before the
+filesystem scan and validate the result before delivery. If the scan detects a
+compatible source change, the broker can publish a successor and retry the
+read once using the same request deadline.
 
 Use a separate native `goplsd mcp` connection for broader Go tools or explicit
 attachment to an editor's unsaved buffers. An indexed request uses its selected
