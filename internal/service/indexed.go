@@ -119,6 +119,9 @@ func (p *indexPool) status() IndexStatus {
 		status.ExternalHashedBytes += owned.ExternalHashedBytes
 		status.ExternalGoCandidates += owned.ExternalGoCandidates
 		status.ExternalReuses += owned.ExternalReuses
+		status.ExternalObservations += owned.ExternalObservations
+		status.ExternalObservedHashedBytes += owned.ExternalObservedHashedBytes
+		status.ExternalObservedReusedBytes += owned.ExternalObservedReusedBytes
 	}
 	return status
 }

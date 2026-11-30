@@ -109,6 +109,10 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
 		}
 	}
 	checkCurrent(true)
+	owned := engine.Ownership()
+	if owned.ExternalObservations != 1 || owned.ExternalObservedHashedBytes+owned.ExternalObservedReusedBytes == 0 {
+		t.Fatalf("external observation counters were not recorded: %+v", owned)
+	}
 	writeDeclarationFixture(t, dep, "dep_test.go", test+"// Smaller body.\n}\n")
 	checkCurrent(true)
 	replaceSameStat := func(name, data string) {

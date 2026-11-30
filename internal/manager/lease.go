@@ -184,7 +184,7 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 }
 
 func (m *Manager) refresh(ctx context.Context, e *entry) error {
-	snapshot, err := watch.Scan(ctx, e.watchOptions)
+	snapshot, err := m.scan(ctx, e)
 	if err != nil {
 		m.markDegraded(e, err)
 		return err
@@ -329,7 +329,7 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 	var after watch.Snapshot
 	validate := func(ctx context.Context) error {
 		var err error
-		after, err = watch.Scan(ctx, e.watchOptions)
+		after, err = watch.ScanReuse(ctx, e.watchOptions, before)
 		if err != nil {
 			return err
 		}
@@ -416,7 +416,7 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 	if retry != nil {
 		snapshot, current, reconcile, err = observeIndexedInputs(ctx, e.indexedInventory, session, metadata.Revision)
 	} else {
-		snapshot, err = watch.Scan(ctx, e.watchOptions)
+		snapshot, err = m.scan(ctx, e)
 		if err == nil {
 			current, err = snapshotCurrent(ctx, session)
 		}

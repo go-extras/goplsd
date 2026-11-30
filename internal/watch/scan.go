@@ -32,6 +32,8 @@ type scanScope struct {
 type scanner struct {
 	ctx       context.Context
 	options   Options
+	previous  map[string]Fingerprint
+	reuseFS   map[uint64]bool
 	filters   []directoryFilter
 	result    Snapshot
 	scopes    []scanScope
@@ -43,6 +45,17 @@ type scanner struct {
 // Explicit configuration trees bypass filters, while mandatory exclusions and
 // the original physical-root authorities remain in force in every pass.
 func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
+	return scan(ctx, options, Snapshot{})
+}
+
+// ScanReuse avoids rereading regular-file content when the preceding complete
+// hash is bound to the same non-restorable platform change identity. A missing
+// or unsupported identity falls back to the ordinary content proof.
+func ScanReuse(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, resultErr error) {
+	return scan(ctx, options, previous)
+}
+
+func scan(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, resultErr error) {
 	options, err := Pin(options)
 	if err != nil {
 		return Snapshot{}, err
@@ -51,7 +64,8 @@ func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	s := &scanner{ctx: ctx, options: options, filters: filters, result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
+	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reuseFS: make(map[uint64]bool), filters: filters,
+		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
 	roots := make(map[string]scanRoot, len(options.bindings))
 	defer func() {
 		for _, root := range roots {
@@ -302,6 +316,29 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if len(s.result.Entries) >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
+	if previous, ok := s.reuse(logical, physical, info); ok {
+		after, err := parent.Lstat(name)
+		identity, supported := [reuseIdentitySize]byte{}, false
+		if err == nil {
+			identity, supported = s.contentReuseIdentity(physical, after)
+		}
+		if err == nil && supported && identity == previous.ReuseIdentity && os.SameFile(info, after) &&
+			info.Mode() == after.Mode() && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) {
+			if after.Size() > s.options.MaxBytes-s.result.Bytes {
+				return failure(contract.CodeResourceExhausted, nil)
+			}
+			if err := s.add(logical, previous); err != nil {
+				return err
+			}
+			s.result.Bytes += after.Size()
+			reused := after.Size()
+			if previous.HeaderBytes > 0 {
+				reused = int64(previous.HeaderBytes)
+			}
+			s.result.ReusedBytes += reused
+			return nil
+		}
+	}
 	budget := s.options.MaxBytes - s.result.Bytes
 	var digest [sha256.Size]byte
 	var after fs.FileInfo
@@ -333,7 +370,8 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 		return failure(code, err)
 	}
-	if err := s.add(logical, Fingerprint{Digest: digest, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}); err != nil {
+	reuseIdentity, _ := s.contentReuseIdentity(physical, after)
+	if err := s.add(logical, Fingerprint{Digest: digest, ReuseIdentity: reuseIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}); err != nil {
 		return err
 	}
 	s.result.Bytes += after.Size()
@@ -343,6 +381,42 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	}
 	s.result.HashedBytes += hashed
 	return nil
+}
+
+func (s *scanner) reuse(path, physical string, current fs.FileInfo) (Fingerprint, bool) {
+	previous, ok := s.previous[path]
+	if !ok || previous.Size != current.Size() || previous.Mode != current.Mode() ||
+		!previous.Modified.Equal(current.ModTime()) {
+		return Fingerprint{}, false
+	}
+	identity, supported := s.contentReuseIdentity(physical, current)
+	if !supported || identity != previous.ReuseIdentity {
+		return Fingerprint{}, false
+	}
+	limit := s.options.goHeaderLimit(path)
+	if limit == 0 && previous.HeaderBytes != 0 || limit > 0 && previous.HeaderBytes != limit {
+		return Fingerprint{}, false
+	}
+	return previous, true
+}
+
+func (s *scanner) contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byte, bool) {
+	device, ok := contentReuseDevice(info)
+	if !ok {
+		return [reuseIdentitySize]byte{}, false
+	}
+	if s.reuseFS == nil {
+		s.reuseFS = make(map[uint64]bool)
+	}
+	supported, known := s.reuseFS[device]
+	if !known {
+		supported = contentReuseFilesystem(path)
+		s.reuseFS[device] = supported
+	}
+	if !supported {
+		return [reuseIdentitySize]byte{}, false
+	}
+	return contentReuseIdentity(path, info)
 }
 
 func unchangedEntry(parent *os.Root, name string, expected fs.FileInfo) error {

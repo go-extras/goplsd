@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -45,14 +46,14 @@ func retainExternalInputs(inputs watch.Snapshot) ([]byte, error) {
 	var decodedBytes int64
 	for _, path := range paths {
 		entry := inputs.Entries[path]
-		decodedBytes += int64(len(path) + len(entry.Digest) + 3*binary.MaxVarintLen64)
+		decodedBytes += int64(len(path) + len(entry.Digest) + len(entry.ReuseIdentity) + 5*binary.MaxVarintLen64)
 		if len(path) > maxRetainedExternalPath || decodedBytes > maxRetainedExternalDecoded || entry.Size < 0 || entry.HeaderBytes < 0 {
 			return nil, errors.Join(ErrInputBudget, compressed.Close())
 		}
 		if err := writeUvarint(uint64(len(path))); err != nil {
 			return nil, errors.Join(err, compressed.Close())
 		}
-		for _, part := range [][]byte{[]byte(path), entry.Digest[:]} {
+		for _, part := range [][]byte{[]byte(path), entry.Digest[:], entry.ReuseIdentity[:]} {
 			if err := write(part); err != nil {
 				return nil, errors.Join(err, compressed.Close())
 			}
@@ -61,6 +62,12 @@ func retainExternalInputs(inputs watch.Snapshot) ([]byte, error) {
 			return nil, errors.Join(err, compressed.Close())
 		}
 		if err := writeUvarint(uint64(entry.Mode)); err != nil {
+			return nil, errors.Join(err, compressed.Close())
+		}
+		if err := writeVarint(entry.Modified.Unix()); err != nil {
+			return nil, errors.Join(err, compressed.Close())
+		}
+		if err := writeVarint(int64(entry.Modified.Nanosecond())); err != nil {
 			return nil, errors.Join(err, compressed.Close())
 		}
 		if err := writeVarint(int64(entry.HeaderBytes)); err != nil {
@@ -109,6 +116,9 @@ func restoreExternalInputs(data []byte, witness *externalWitness) (watch.Snapsho
 		if _, err := io.ReadFull(reader, entry.Digest[:]); err != nil {
 			return watch.Snapshot{}, errors.Join(err, compressed.Close())
 		}
+		if _, err := io.ReadFull(reader, entry.ReuseIdentity[:]); err != nil {
+			return watch.Snapshot{}, errors.Join(err, compressed.Close())
+		}
 		entry.Size, err = binary.ReadVarint(reader)
 		if err != nil || entry.Size < 0 {
 			return watch.Snapshot{}, errors.Join(err, compressed.Close(),
@@ -120,6 +130,16 @@ func restoreExternalInputs(data []byte, witness *externalWitness) (watch.Snapsho
 				fmt.Errorf("invalid retained input mode %d: %w", mode, ErrInputsChanged))
 		}
 		entry.Mode = fs.FileMode(mode)
+		modifiedSeconds, err := binary.ReadVarint(reader)
+		if err != nil {
+			return watch.Snapshot{}, errors.Join(err, compressed.Close(), ErrInputsChanged)
+		}
+		modifiedNanoseconds, err := binary.ReadVarint(reader)
+		if err != nil || modifiedNanoseconds < 0 || modifiedNanoseconds >= int64(time.Second) {
+			return watch.Snapshot{}, errors.Join(err, compressed.Close(),
+				fmt.Errorf("invalid retained input modification nanoseconds %d: %w", modifiedNanoseconds, ErrInputsChanged))
+		}
+		entry.Modified = time.Unix(modifiedSeconds, modifiedNanoseconds)
 		header, err := binary.ReadVarint(reader)
 		if err != nil || header < 0 || uint64(header) > uint64(^uint(0)>>1) {
 			return watch.Snapshot{}, errors.Join(err, compressed.Close(),

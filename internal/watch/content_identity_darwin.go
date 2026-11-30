@@ -1,0 +1,79 @@
+package watch
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"io/fs"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+)
+
+func contentReuseDevice(info fs.FileInfo) (uint64, bool) {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Dev < 0 {
+		return 0, false
+	}
+	// #nosec G115 -- the negative dev_t values were rejected above.
+	return uint64(stat.Dev), true
+}
+
+func contentReuseFilesystem(string) bool {
+	return true
+}
+
+func contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byte, bool) {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Dev < 0 {
+		return [reuseIdentitySize]byte{}, false
+	}
+	generation, ok := fileGeneration(path)
+	if !ok {
+		return [reuseIdentitySize]byte{}, false
+	}
+	var data [5 * 8]byte
+	// #nosec G115 -- the negative dev_t values were rejected above.
+	binary.LittleEndian.PutUint64(data[0:8], uint64(stat.Dev))
+	binary.LittleEndian.PutUint64(data[8:16], stat.Ino)
+	// #nosec G115 -- two's-complement bit encoding intentionally preserves pre-epoch birth times.
+	binary.LittleEndian.PutUint64(data[16:24], uint64(stat.Birthtimespec.Sec))
+	// #nosec G115 -- two's-complement bit encoding intentionally preserves the signed ABI field.
+	binary.LittleEndian.PutUint64(data[24:32], uint64(stat.Birthtimespec.Nsec))
+	binary.LittleEndian.PutUint64(data[32:40], uint64(generation))
+	digest := sha256.Sum256(data[:])
+	return [reuseIdentitySize]byte(digest[:reuseIdentitySize]), true
+}
+
+func fileGeneration(path string) (uint32, bool) {
+	name, err := unix.BytePtrFromString(path)
+	if err != nil {
+		return 0, false
+	}
+	attributes := unix.Attrlist{
+		Bitmapcount: unix.ATTR_BIT_MAP_COUNT,
+		Commonattr:  unix.ATTR_CMN_RETURNED_ATTRS | unix.ATTR_CMN_GEN_COUNT,
+	}
+	result := struct {
+		Length     uint32
+		Returned   attributeSet
+		Generation uint32
+	}{}
+	//nolint:staticcheck // A libSystem wrapper would require cgo; the pure-Go release uses this stable Darwin ABI and fails closed on errno.
+	// #nosec G103 -- the synchronous documented syscall receives exact live request/result buffers and retains neither pointer.
+	_, _, errno := unix.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&attributes)), uintptr(unsafe.Pointer(&result)), unsafe.Sizeof(result), unix.FSOPT_ATTR_CMN_EXTENDED|unix.FSOPT_NOFOLLOW, 0)
+	if errno != 0 || result.Returned.Commonattr&unix.ATTR_CMN_GEN_COUNT == 0 || result.Generation == 0 {
+		return 0, false
+	}
+	return result.Generation, true
+}
+
+// ATTR_CMN_RETURNED_ATTRS yields attribute_set_t, not the request-side
+// attrlist. The former has five uint32 bitmaps and no leading bitmap count.
+type attributeSet struct {
+	Commonattr uint32
+	Volattr    uint32
+	Dirattr    uint32
+	Fileattr   uint32
+	Forkattr   uint32
+}
