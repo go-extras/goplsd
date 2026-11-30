@@ -2092,3 +2092,69 @@ python3 scripts/compare_indexed_observations.py \
 Use the same command with the five `final-five` files or five `settled-one`
 files per arm to rebuild the other summaries and figures. The reducer rejects
 mixed harnesses, binaries, workload headers, or incomplete result cells.
+
+## Retained Linux journals and the watch quota
+
+An initial product-scale journal build demonstrated two distinct outcomes.
+It cut steady process-tree PSS by 97.3% with ten worktrees, from 22.74 GiB
+for independent gopls to 626.4 MiB for indexed MCP. At that count the fresh
+MCP p50 was 623.8 ms, 4.7 times the 132.9 ms native control. With one worktree,
+the same MCP path had a p50 of 41.5 ms versus 56.1 ms for independent gopls.
+
+All 60 cells completed. Each arm ran with one client per worktree and five
+rotated blocks. Clients ran concurrently, with eight warm
+definition/reference pairs per client. The harness compared every answer to the frozen oracle and recorded
+zero OOM kills. Linux amd64 used a 12-CPU quota, a 44 GiB memory limit with
+swap disabled, and ext4 for the fixture and runtime cache. Go 1.27.4 and the
+private backend matched the [frozen manifest](../research/shared-index/experiment.json).
+The module and Go build caches were seeded for every cell. Each cell started
+with an empty gopls cache. The OS page cache was uncontrolled. The broker was
+a screening build without VCS metadata. Its SHA-256 is recorded in the raw
+header. The table applies to that binary.
+
+| Worktrees | Mode | Warm pair p50 / p95 | Concurrent burst | Burst CPU | Steady tree PSS |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Independent gopls | 56.1 / 84.5 ms | 463 ms | 0.73 s | 2,954 MiB |
+| 1 | Fresh indexed MCP | 41.5 / 43.6 ms | 339 ms | 0.35 s | 847 MiB |
+| 1 | Fresh indexed batch | 20.7 / 23.4 ms | 174 ms | 0.18 s | 833 MiB |
+| 1 | Published snapshot | 0.94 / 2.98 ms | 11 ms | 0.01 s | 834 MiB |
+| 5 | Independent gopls | 78.1 / 111.5 ms | 673 ms | 4.83 s | 11,646 MiB |
+| 5 | Fresh indexed MCP | 41.6 / 662.8 ms | 5,132 ms | 6.65 s | 516 MiB |
+| 5 | Fresh indexed batch | 21.7 / 318.0 ms | 2,515 ms | 3.29 s | 509 MiB |
+| 5 | Published snapshot | 1.02 / 2.38 ms | 33 ms | 0.04 s | 486 MiB |
+| 10 | Independent gopls | 132.9 / 203.9 ms | 1,202 ms | 12.41 s | 23,289 MiB |
+| 10 | Fresh indexed MCP | 623.8 / 864.5 ms | 6,450 ms | 38.46 s | 626 MiB |
+| 10 | Fresh indexed batch | 314.7 / 457.3 ms | 3,196 ms | 19.13 s | 629 MiB |
+| 10 | Published snapshot | 1.03 / 2.44 ms | 50 ms | 0.06 s | 567 MiB |
+
+Warm pair percentiles pool the observed queries per workload. The table gives
+the median of the five per-run burst, CPU, and steady PSS measurements. PSS
+was sampled after a three-second settle period and covers the product process
+tree. Kernel watch allocations are outside that metric. Published snapshot
+queries explicitly request a previously verified version and omit disk
+freshness checks during the burst.
+
+The inotify quota for this test was 65,536 watches per user. The live broker
+held 58,900 watches for the external inputs and four checkout journals. Each
+additional checkout required 10,611 watches. The next complete journal could
+not fit. Contexts without a retained journal repeated ordinary inventory
+scans. This accounts for the slowest requests at five worktrees and the
+throughput and CPU regression at ten.
+
+[Raw observations](../research/performance-evidence/indexed-observations/retained-journal-scale.json.gz)
+and [validated summary](../research/performance-evidence/retained-journal-scale-summary.json)
+include attach timings, peak PSS, the complete samples, and the executable
+and input digests. The measured harness is at revision `279ccb5`. Use the
+pinned fixture and oracle with this workload configuration:
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah \
+  --prepared "$fixture" --oracle "$oracle" --output "$output" \
+  --go "$go" --backend "$backend" --manifest "$backend_manifest" --broker "$broker" \
+  --arms independent-gopls indexed-mcp indexed-batch indexed-snapshot \
+  --scenarios saved --contexts 1 5 10 --repeats 5 --rounds 8 --extended
+```
+
+Decompress the raw artifact and pass it to `scripts/scale_indexed_report.py`
+with `--summary` to reproduce the aggregates. Qualification of the revised
+Linux journal uses source-stamped builds and includes a shared gopls control.
