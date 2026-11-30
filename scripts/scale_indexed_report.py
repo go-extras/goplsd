@@ -136,7 +136,7 @@ def trace_attribution(raw, path):
                                     for stage in sorted({span["stage"] for span in spans if span["stage"].startswith("resolve.command")})}}
 
 
-def plot(rows, destination):
+def plot(rows, destination, *, styles=STYLE, title="Semantic query latency and process-tree resources"):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -150,7 +150,7 @@ def plot(rows, destination):
         data = [row for row in rows if row["scenario"] == scenario]
         for j, (metric, label, axis_scale) in enumerate(columns):
             ax = axes[i][j]
-            for arm, (name, color, marker) in STYLE.items():
+            for arm, (name, color, marker) in styles.items():
                 points = [row for row in data if row["arm"] == arm and row[metric]["median"] is not None]
                 if points:
                     ax.plot([row["contexts"] for row in points], [row[metric]["median"] for row in points],
@@ -164,7 +164,7 @@ def plot(rows, destination):
     handles, labels = axes[0][0].get_legend_handles_labels()
     if handles:
         fig.legend(handles, labels, loc="outside lower center", ncol=len(handles), frameon=False)
-    fig.suptitle("Semantic query latency and process-tree resources", fontweight="bold")
+    fig.suptitle(title, fontweight="bold")
     fig.tight_layout(rect=(0, .07, 1, .95))
     save_chart(fig, destination, "Indexed MCP comparison on the frozen worktree corpus")
     plt.close(fig)
