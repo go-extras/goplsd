@@ -38,6 +38,7 @@ def compare(variants):
     rows, inputs, builds = [], [], {}
     seen = set()
     for name, *paths in variants:
+        combined = None
         for path in map(Path, paths):
             data = json.loads(path.read_text(encoding="utf-8"))
             current = {key: data[key] for key in WORKLOAD_KEYS}
@@ -57,16 +58,23 @@ def compare(variants):
             if builds.setdefault(name, identity) != identity:
                 raise ValueError(f"{path.name} does not use the clean build for {name}")
             inputs.append({"variant": name, "file": path.name, "sha256": scale.digest(path)})
-            report = summarize(data)
-            expected = {(scenario, count) for scenario in data["scenarios"] for count in data["requestedContexts"]}
-            if {(row["scenario"], row["contexts"]) for row in report} != expected:
-                raise ValueError(f"{path.name} does not contain exactly its requested scenarios")
-            for row in report:
-                cell = name, row["scenario"], row["contexts"]
-                if cell in seen:
-                    raise ValueError(f"duplicate cell {cell}")
-                seen.add(cell)
-                rows.append(row | {"arm": name, "productArm": row["arm"]})
+            if combined is None:
+                combined = dict(data, observations=[], repeats=0)
+            offset = combined["repeats"]
+            combined["observations"].extend(row | {"repeat": row["repeat"] + offset}
+                                            for row in data["observations"])
+            combined["repeats"] += data["repeats"]
+        report = summarize(combined)
+        expected = {(scenario, count) for scenario in combined["scenarios"]
+                    for count in combined["requestedContexts"]}
+        if {(row["scenario"], row["contexts"]) for row in report} != expected:
+            raise ValueError(f"{name} does not contain exactly its requested scenarios")
+        for row in report:
+            cell = name, row["scenario"], row["contexts"]
+            if cell in seen:
+                raise ValueError(f"duplicate cell {cell}")
+            seen.add(cell)
+            rows.append(row | {"arm": name, "productArm": row["arm"]})
     return {"workload": workload, "builds": builds, "inputs": inputs, "rows": rows}
 
 

@@ -114,6 +114,14 @@ they are decoded only for a speculative successor. Encoding or decoding failure
 disables speculative reuse and falls back to ordinary discovery. Index status
 reports both the logical file count and retained compressed bytes.
 
+The scanner can also reuse a prior SHA-256 digest when a platform-qualified
+file identity proves that the pathname still names the same unchanged file.
+The optimization is deliberately narrower than metadata-only freshness: it is
+enabled only for qualified macOS generation counters and qualified Linux
+mounts with multigrain change timestamps, and otherwise reads and hashes the
+file. The [reconciliation report](indexed-mcp-reconciliation.md#reusing-qualified-content-identities)
+documents the safety boundary, measured result, and raw evidence.
+
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
 from the [request-trace patch](../research/goplsd-patches/request-trace.patch),

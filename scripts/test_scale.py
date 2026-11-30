@@ -49,6 +49,57 @@ class ScaleTests(unittest.TestCase):
         self.assertEqual(compare_indexed_observations.build_identity(data, True),
                          {"revision": "backend-revision", "executableSHA256": "backend"})
 
+    def test_indexed_comparison_combines_independent_raw_blocks(self):
+        def raw(latency):
+            return {
+                "format": 1,
+                "platform": {"os": "Linux", "arch": "x86_64"},
+                "fixture": {"revision": "fixture"},
+                "variant": "identical",
+                "cache": {"goplsDisk": "empty per cell"},
+                "cgroup": {"cpu.max": "max", "memory.max": "max"},
+                "limits": "extended",
+                "samples": {"warmRoundsPerContext": 1, "clientsPerWorktree": 1},
+                "repeats": 1,
+                "harnessSHA256": "harness",
+                "oracleSHA256": "oracle",
+                "backendManifestSHA256": "manifest",
+                "tools": {"backendExecutableSHA256": "backend"},
+                "arms": ["indexed-batch"],
+                "scenarios": ["saved"],
+                "requestedContexts": [1],
+                "saveVariant": None,
+                "smoke": False,
+                "brokerSHA256": "broker",
+                "brokerVCS": {"vcs.modified": "false", "vcs.revision": "revision"},
+                "observations": [{
+                    "scenario": "saved",
+                    "contexts": 1,
+                    "arm": "indexed-batch",
+                    "complete": True,
+                    "repeat": 0,
+                    "initial": [{"elapsedMs": 100, "pairs": [{"answerSHA256": "answer"}]}],
+                    "warm": [[{"ms": latency, "answerSHA256": "answer"}]],
+                    "steady": [{"pssBytes": 1 << 20, "rootProcessCount": 2, "processCount": 2}],
+                    "steadyPSSBytes": 1 << 20,
+                    "peakPSSBytes": 1 << 20,
+                    "attachCPUSeconds": 0.1,
+                    "warmWallMs": latency,
+                    "warmCPUSeconds": 0.1,
+                    "oomKills": 0,
+                }],
+            }
+
+        with TemporaryDirectory() as directory:
+            first = Path(directory) / "first.json"
+            second = Path(directory) / "second.json"
+            scale.dump(first, raw(10))
+            scale.dump(second, raw(30))
+            result = compare_indexed_observations.compare([["candidate", str(first), str(second)]])
+        self.assertEqual(len(result["inputs"]), 2)
+        self.assertEqual(result["rows"][0]["completeTrials"], 2)
+        self.assertEqual(result["rows"][0]["warmPairMs"]["median"], 20)
+
     def test_summary_keeps_timeouts_and_mismatches(self):
         group = {"fixture": "small", "mode": "independent", "cacheState": "cold_cache"}
         rows = [dict(group, state="complete", semanticMs=value) for value in range(1, 21)]

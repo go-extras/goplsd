@@ -188,6 +188,7 @@ func rootInfo(path string) (fs.FileInfo, error) {
 
 type Fingerprint struct {
 	Digest            [sha256.Size]byte
+	ReuseIdentity     [reuseIdentitySize]byte `json:"-"`
 	Size              int64
 	Mode              fs.FileMode
 	Modified          time.Time
@@ -195,11 +196,14 @@ type Fingerprint struct {
 	HeaderBytes       int
 }
 
+const reuseIdentitySize = sha256.Size / 2
+
 type Snapshot struct {
 	Entries     map[string]Fingerprint
 	Revision    string
 	Bytes       int64
 	HashedBytes int64
+	ReusedBytes int64
 	Roots       map[string]RootIdentity
 	HasAliases  bool
 }

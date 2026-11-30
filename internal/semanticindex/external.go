@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/watch"
@@ -159,16 +160,19 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 // An external witness retains its package-key inventory for a private
 // speculative successor. Publication still requires a new complete scan.
 type externalWitness struct {
-	options          watch.Options
-	revision         string
-	inputs           []byte
-	inputFiles       int
-	inputBytes       int64
-	inputHashedBytes int64
-	inputAliases     bool
-	maxFiles         int
-	observations     *watch.Observation[watch.Snapshot]
-	moduleFiles      []string
+	options                watch.Options
+	revision               string
+	inputs                 []byte
+	inputFiles             int
+	inputBytes             int64
+	inputHashedBytes       int64
+	inputAliases           bool
+	maxFiles               int
+	observations           *watch.Observation[watch.Snapshot]
+	moduleFiles            []string
+	observationScans       atomic.Int64
+	observationHashedBytes atomic.Int64
+	observationReusedBytes atomic.Int64
 }
 
 func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
@@ -237,7 +241,24 @@ func newExternalWitness(options watch.Options, inputs watch.Snapshot, retain boo
 		}
 	}
 	witness.observations = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
-		return watch.Scan(ctx, witness.options)
+		var observed watch.Snapshot
+		var err error
+		if len(witness.inputs) != 0 {
+			previous, restoreErr := restoreExternalInputs(witness.inputs, witness)
+			if restoreErr == nil {
+				observed, err = watch.ScanReuse(ctx, witness.options, previous)
+			} else {
+				observed, err = watch.Scan(ctx, witness.options)
+			}
+		} else {
+			observed, err = watch.Scan(ctx, witness.options)
+		}
+		if err == nil {
+			witness.observationScans.Add(1)
+			witness.observationHashedBytes.Add(observed.HashedBytes)
+			witness.observationReusedBytes.Add(observed.ReusedBytes)
+		}
+		return observed, err
 	})
 	return witness
 }

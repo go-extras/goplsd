@@ -229,7 +229,7 @@ func (m *Manager) Acquire(parent context.Context, spec Spec, clientID string, qu
 			// A repaired disk workspace may recover, but unchanged permanent
 			// failures do not launch a new restart loop on every acquisition.
 			if revision != "" {
-				snapshot, scanErr := watch.Scan(ctx, e.watchOptions)
+				snapshot, scanErr := m.scan(ctx, e)
 				if scanErr != nil {
 					return nil, scanErr
 				}
@@ -261,6 +261,13 @@ func (m *Manager) watchOptions(spec Spec) watch.Options {
 	return watch.Options{Roots: spec.ReadRoots, IdentityRoots: spec.EditRoots, Files: spec.ConfigurationFiles, ExcludedRoots: spec.ExcludedRoots, Filters: spec.Filters, FilterRoot: spec.Root, MaxFiles: m.options.MaxFiles, MaxBytes: m.options.MaxInventoryBytes, MaxRegistrations: m.options.MaxRegistrations}
 }
 
+func (m *Manager) scan(ctx context.Context, e *entry) (watch.Snapshot, error) {
+	m.mu.Lock()
+	options, previous := e.watchOptions, e.inventory
+	m.mu.Unlock()
+	return watch.ScanReuse(ctx, options, previous)
+}
+
 func transientStartupFailure(err error) bool {
 	failure, ok := errors.AsType[*contract.Error](err)
 	if !ok {
@@ -284,7 +291,7 @@ func (m *Manager) initialize(e *entry) {
 		e.watchOptions = options
 		if e.spec.Indexed {
 			e.indexedInventory = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
-				return watch.Scan(ctx, options)
+				return m.scan(ctx, e)
 			})
 		}
 		err = m.build(ctx, e)
@@ -331,7 +338,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			case <-timer.C:
 			}
 		}
-		before, err := watch.Scan(ctx, e.watchOptions)
+		before, err := m.scan(ctx, e)
 		if err != nil {
 			return err
 		}
@@ -383,7 +390,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 		}
 		var after watch.Snapshot
 		if err == nil {
-			after, err = watch.Scan(ctx, e.watchOptions)
+			after, err = watch.ScanReuse(ctx, e.watchOptions, before)
 			if err == nil && !declarationsMatch(e, after) {
 				err = requestError(ctx, session.Identity(), contract.CodeStaleGeneration, nil)
 			} else if err == nil && before.Revision != after.Revision {
@@ -654,7 +661,7 @@ func (m *Manager) sweep() {
 			}
 			var snapshot watch.Snapshot
 			if err == nil {
-				snapshot, err = watch.Scan(ctx, e.watchOptions)
+				snapshot, err = m.scan(ctx, e)
 			}
 			current := false
 			if err == nil {

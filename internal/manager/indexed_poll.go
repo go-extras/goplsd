@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/go-extras/goplsd/internal/contract"
-	"github.com/go-extras/goplsd/internal/watch"
 )
 
 type indexedPoll struct {
@@ -30,7 +29,7 @@ func (m *Manager) pollIndexed(e *entry) {
 	m.indexedPoll = poll
 	m.mu.Unlock()
 
-	snapshot, err := watch.Scan(ctx, e.watchOptions)
+	snapshot, err := m.scan(ctx, e)
 	current := false
 	if err == nil {
 		current, err = snapshotCurrent(ctx, session)

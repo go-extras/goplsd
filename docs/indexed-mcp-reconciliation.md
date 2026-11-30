@@ -1792,3 +1792,125 @@ with the same four rounds and extended limits to reproduce this comparison.
 The two [raw files](../research/performance-evidence/indexed-observations)
 end in `serial-10-1.json` and `parallel-10-1.json`. Pass each to
 `compare_indexed_observations.py` as a separate variant to rebuild the figure.
+
+## Reusing qualified content identities
+
+The retained package graph removed repeated loader work after ordinary body
+edits, but each request still read and hashed every external input before it
+could trust that graph. This was the dominant remaining request-local cost in
+the saved-file path. A previous digest cannot be reused from size and
+modification time alone: an in-place write can preserve both values, and an
+atomic replacement can give the pathname a different inode.
+
+The scanner now retains a private 128-bit digest of a platform-qualified file
+identity next to the complete SHA-256 content digest. A later scan may reuse
+the content digest only when all of the following remain true:
+
+- the current pathname, descriptor, size, mode, and modification time match;
+- the platform identity matches the retained identity;
+- a second pathname and identity fence still matches after the decision; and
+- the reused size fits the same byte budget as a file that was read.
+
+The identity is not a content checksum and is never accepted by itself. It
+only proves that the kernel has not observed a write or replacement since the
+previous complete read. The 128-bit value is a deliberately non-restorable
+digest of platform metadata so the retained inventory does not expose device,
+inode, generation, or timestamp values.
+
+### Platform boundary
+
+On macOS the identity binds device, inode, birth time, and the
+`ATTR_CMN_GEN_COUNT` generation returned by `getattrlist(2)`. A missing or zero
+generation disables reuse. A writable shared mapping test confirms that a
+filesystem which does not advance the generation on mapped writes falls back
+to full hashing.
+
+On Linux the identity binds device, inode, and a multigrain change timestamp.
+It is enabled only on Linux 6.13 or newer and only for ext4, XFS, Btrfs, and
+tmpfs mounts. The scanner reads bounded `/proc/self/mountinfo` once per scan,
+selects the longest matching mount point, and caches qualification by mount
+ID. This matters because an overlay mount and a directly mounted filesystem
+can report the same device number. Overlay, network, unknown, old-kernel, and
+malformed-mountinfo cases fail closed to complete reads. The kernel
+[multigrain timestamp documentation](https://docs.kernel.org/filesystems/multigrain-ts.html)
+and [`proc_pid_mountinfo(5)`](https://man7.org/linux/man-pages/man5/proc_pid_mountinfo.5.html)
+define the two Linux inputs.
+
+Windows and other platforms always read and hash the file. A full scan also
+does not resolve reuse domains, so cold paths do not pay for mount discovery.
+
+The correctness suite covers equal-size/equal-mtime writes, atomic
+replacement, the byte limit, macOS generation behavior and mapped writes,
+Linux kernel-version parsing, mountinfo escaping and longest-prefix selection,
+and malformed input. The full repository gate and race tests for `watch`,
+`semanticindex`, and `manager` passed at `7230837`. An ext4 runtime stress test
+completed 100 repetitions of both same-stat mutation and atomic replacement;
+an overlay runtime test selected the full-hash path.
+
+### Exact-head measurement
+
+The product comparison used clean Linux amd64 builds at baseline `3c12182` and
+candidate `7230837`, Go 1.27.4, 12 CPUs, a 44 GiB memory limit with swap
+disabled, the same frozen corpus revision, qualified backend, manifest, and
+answer oracle. Prepared module and build caches were reused; the gopls cache
+was empty for every cell and the OS file cache was uncontrolled. Five
+independent blocks per arm were interleaved AB/BA/AB/BA/AB. All 20 product
+runs completed without failed attempts or OOM kills, and every result matched
+the oracle.
+
+The workload intentionally mixed qualified and fallback inputs: the owned
+workspace, runtime, and module cache were on a qualified filesystem, while the
+Go SDK was on an overlay mount. Per successful external observation, the
+candidate reused 120,624,981 bytes and read and hashed 21,810,800 bytes, an
+84.7% reuse ratio. The retained compressed external inventory was 901,120
+bytes and was shared by equivalent contexts.
+
+| One active context | Baseline | Content identity | Change |
+| --- | ---: | ---: | ---: |
+| Initial attach | 20.785 s | 19.367 s | -6.8% |
+| Warm definition/reference pair, p50 | 487.7 ms | 304.6 ms | -37.5% |
+| Warm definition/reference pair, p95 | 507.5 ms | 339.5 ms | -33.1% |
+| Four-pair burst elapsed | 1.950 s | 1.198 s | -38.6% |
+| Warm CPU | 3.18 s | 1.87 s | -41.2% |
+| Save to first correct answer | 807.9 ms | 557.7 ms | -31.0% |
+| Steady process-tree PSS | 384.4 MiB | 379.0 MiB | -1.4% |
+| Peak process-tree PSS | 901.2 MiB | 904.6 MiB | +0.4% |
+
+![One-context latency and CPU after qualified content reuse](scale-figures/indexed-content-identity-one.svg)
+
+| Five active contexts | Baseline | Content identity | Change |
+| --- | ---: | ---: | ---: |
+| Initial attach per context | 5.298 s | 4.982 s | -6.0% |
+| Warm definition/reference pair, p50 | 979.1 ms | 717.1 ms | -26.8% |
+| Warm definition/reference pair, p95 | 1,093.0 ms | 803.5 ms | -26.5% |
+| Two-pair burst elapsed | 1.914 s | 1.481 s | -22.7% |
+| Warm CPU | 5.26 s | 3.62 s | -31.2% |
+| Steady process-tree PSS | 406.0 MiB | 406.5 MiB | +0.1% |
+| Peak process-tree PSS | 940.6 MiB | 879.3 MiB | -6.5% |
+
+![Five-context latency, CPU, and memory after qualified content reuse](scale-figures/indexed-content-identity-five.svg)
+
+The steady-memory result is neutral: this change removes repeated I/O and CPU,
+not retained semantic state. The positive result is the 27--38% warm-latency
+reduction, 31--41% warm-CPU reduction, and 31% faster verified answer after a
+body save. Cold attach improves only 6--7%, so workspace discovery remains a
+separate target.
+
+The two machine-readable summaries are
+[`indexed-content-identity-one.json`](../research/performance-evidence/indexed-content-identity-one.json)
+and
+[`indexed-content-identity-five.json`](../research/performance-evidence/indexed-content-identity-five.json).
+Their `inputs` arrays bind every row to the SHA-256 of its raw file. The 20 raw
+observations are the `content-id-final-*.json` files in
+[`indexed-observations`](../research/performance-evidence/indexed-observations).
+Rebuild either summary and chart by supplying the five files for each arm:
+
+```sh
+python3 scripts/compare_indexed_observations.py \
+  --variant Baseline research/performance-evidence/indexed-observations/content-id-final-one-baseline-r{1,2,3,4,5}.json \
+  --variant Content-identity research/performance-evidence/indexed-observations/content-id-final-one-candidate-r{1,2,3,4,5}.json \
+  --summary research/performance-evidence/indexed-content-identity-one.json \
+  --figure docs/scale-figures/indexed-content-identity-one.svg
+```
+
+The five-context report uses the same command with `one` replaced by `five`.
