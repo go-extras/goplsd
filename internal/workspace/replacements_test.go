@@ -87,16 +87,16 @@ func TestRepeatedDeclarationReadKeepsTheFirstDigest(t *testing.T) {
 	root := canonical(t, t.TempDir())
 	singleModule(t, root, "example.com/main")
 	r := testResolver(t)
-	profile, _, err := r.resolveProfile(t.Context(), root, "default", "backend", project.Profile{})
+	build, err := r.resolveProfile(t.Context(), root, "default", "backend", project.Profile{}, false)
 	c.Assert(err, qt.IsNil)
 	path := filepath.Join(root, "go.mod")
 	arguments := []string{"mod", "edit", "-json", path}
 	var module moduleFile
 	declarations := map[string]string{}
-	c.Assert(r.declaration(t.Context(), profile, root, arguments, &module, declarations), qt.IsNil)
+	c.Assert(r.declaration(t.Context(), build.profile, root, arguments, &module, declarations), qt.IsNil)
 	first := declarations[path]
 	writeFixture(t, path, "module example.com/main\ngo 1.26.0\nreplace example.com/main => .\n")
-	err = r.declaration(t.Context(), profile, root, arguments, &module, declarations)
+	err = r.declaration(t.Context(), build.profile, root, arguments, &module, declarations)
 	c.Assert(code(t, err), qt.Equals, contract.CodeNotReady)
 	c.Assert(declarations[path], qt.Equals, first)
 }

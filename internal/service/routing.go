@@ -191,6 +191,10 @@ func contextSpec(resolved workspace.Context) (manager.Spec, error) {
 }
 
 func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*workspace.Context, error) {
+	resolve := s.resolver.Resolve
+	if selection.Indexed {
+		resolve = s.resolver.ResolveIndexed
+	}
 	if selection.ContextID != "" {
 		if selection.Root != "" || selection.Profile != "" || len(selection.Roots) > 0 {
 			return nil, failure(contract.CodeInvalidConfiguration, nil)
@@ -205,7 +209,7 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 		if err != nil {
 			return nil, failure(contract.CodeUnknownContext, err)
 		}
-		resolved, err := s.resolver.Resolve(ctx, p, record.Context.Root, record.Context.Profile.Name, s.identity())
+		resolved, err := resolve(ctx, p, record.Context.Root, record.Context.Profile.Name, s.identity())
 		if err != nil {
 			return nil, err
 		}
@@ -292,7 +296,7 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 	if len(candidates) > 1 && candidates[0].root == candidates[1].root && candidates[0].project.ID != candidates[1].project.ID {
 		return nil, failure(contract.CodeAmbiguousContext, nil)
 	}
-	resolved, err := s.resolver.Resolve(ctx, candidates[0].project, canonical, selection.Profile, s.identity())
+	resolved, err := resolve(ctx, candidates[0].project, canonical, selection.Profile, s.identity())
 	if err != nil {
 		if !explicit {
 			if typed, ok := errors.AsType[*contract.Error](err); ok && typed.Data().Code == contract.CodeUnavailableRoot && !goMarker(canonical) {
@@ -434,17 +438,7 @@ func (s *Service) checkResolution(ctx context.Context, previous workspace.Contex
 	if err != nil {
 		return failure(contract.CodeUnknownContext, err)
 	}
-	if p.Revision != previous.ProjectRevision {
-		return failure(contract.CodeStaleGeneration, nil)
-	}
-	resolved, err := s.resolver.Resolve(ctx, p, previous.Root, previous.Profile.Name, s.identity())
-	if err != nil {
-		return err
-	}
-	if resolved.ID != previous.ID {
-		return failure(contract.CodeStaleGeneration, nil)
-	}
-	return nil
+	return s.resolver.Revalidate(ctx, p, previous, s.identity())
 }
 
 func (b *checkedBinding) InitializeResult(ctx context.Context) (*mcp.InitializeResult, manager.Metadata, error) {

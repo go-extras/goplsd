@@ -164,13 +164,30 @@ and 431 MiB with one check. The earlier [matched pilot](indexed-mcp-pilot.md)
 reported about 94 ms for the independent gopls pair on that workload. The
 remaining indexed request latency is about 32 times that control.
 
+The next two builds isolated scoped Git routing and foreground priority at
+ten active worktrees. The table separates individual query latency from the
+elapsed time and CPU work of the entire concurrent burst.
+
+| Build | Saved median pair | Saved burst / CPU | Editor and agents median pair | Editor and agents burst / CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Single content check, `4c84712` | 3.01 s | 17.58 s / 67.09 s | 3.10 s | 18.35 s / 87.62 s |
+| Scoped Git routing, `b35439f` | 2.94 s | 17.89 s / 62.17 s | 3.22 s | 20.78 s / 87.51 s |
+| Foreground priority, `f839643` | 3.28 s | 16.20 s / 54.08 s | 3.64 s | 17.41 s / 74.46 s |
+
+Foreground priority used 13–15% less CPU and completed the bursts 9–16%
+sooner than the previous build. Individual medians rose 11–13%. Each cell
+was measured once. The controlled regression test establishes that blocked maintenance can
+no longer own the request lane, while these product trials show the observed
+throughput and latency tradeoff.
+
 The [raw observations](../research/performance-evidence/indexed-observations)
 preserve the failure, all warm pairs, memory snapshots, and executable and
 oracle hashes. To reproduce, use the pilot benchmark with `--contexts 1`,
 `--contexts 5`, or `--contexts 10`, and `--scenarios saved mixed-editor --repeats
 1 --rounds 4 --extended --arms indexed-mcp`. Use the harness from `fcaf55f`
-for the `5feaba0`, `65fb705`, and `4c84712` binaries. Generate the plot from
-the repository root with Matplotlib installed.
+for all five binaries in this comparison. The scoped and foreground-priority
+variants each ran at ten contexts. Generate the plot from the repository root
+with Matplotlib installed.
 
 ```sh
 raw=research/performance-evidence/indexed-observations
@@ -178,6 +195,8 @@ python3 scripts/compare_indexed_observations.py \
   --variant 'Original verification' "$raw"/observation-before-*.json \
   --variant 'Shared external checks' "$raw"/observation-batched-*.json \
   --variant 'Single content check' "$raw"/observation-one-scan.json \
+  --variant 'Scoped Git routing' "$raw"/observation-scoped-git-10.json \
+  --variant 'Foreground priority' "$raw"/observation-prioritized-10.json \
   --summary indexed-observations-summary.json \
   --figure docs/scale-figures/indexed-mcp-shared-checks.svg
 ```
@@ -203,3 +222,32 @@ Use the pilot benchmark with `--arms indexed-mcp --contexts 1
 to exercise shared checkout access. The harness verifies five distinct MCP
 clients on one context, validates each answer against the same native oracle,
 and includes all client launchers in process-tree memory sampling.
+
+| Five clients on one worktree | Serialized reads, `f839643` | Shared observations, `e8f5edb` |
+| --- | ---: | ---: |
+| Median definition/reference pair | 9.82 s | 3.35 s |
+| 95th percentile of 20 pairs | 9.92 s | 4.04 s |
+| Elapsed time for all 20 pairs | 39.39 s | 14.76 s |
+| CPU time for the burst | 41.77 s | 24.88 s |
+| Steady product PSS | 364.92 MiB | 364.43 MiB |
+
+![Latency, burst duration and CPU time with five clients sharing one worktree](scale-figures/indexed-mcp-five-clients.svg)
+
+Both builds completed one Linux amd64 trial. Each trial had five independent
+MCP launchers, one indexed context, and four pairs per client. The 20 pairs
+are observations within one concurrent burst. Baseline ran first. The
+[raw observations](../research/performance-evidence/indexed-observations)
+record the exact workload and build identities. Generate the figure with
+`compare_indexed_observations.py` using `observation-five-clients-baseline.json`
+and `observation-five-clients-concurrent.json` as separate variants.
+
+## Bound Go build facts
+
+An explicit indexed single-module binding can retain validated resolution
+evidence for a direct Go 1.26 or 1.27 SDK built with trimpath and cgo disabled.
+The resolver checks the same physical checkout and exclusion boundaries,
+registry configuration, Go executable and `go.env` bytes, `go.mod` bytes,
+and automatic vendor selection before reusing the bound build facts. Cases
+outside that scope use complete Go resolution. The tests exercise changing
+bytes without changing size or mtime, a removed SDK tool directory, changes
+to vendor selection, and a newly nested registered checkout.

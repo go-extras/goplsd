@@ -75,6 +75,7 @@ def summarize(raw):
                      "editorDefinitionMs": distribution(editor, latency=True),
                      "attachSeconds": distribution(item["elapsedMs"] / 1000 for row in passed for item in row["initial"]),
                      "attachCPUSeconds": distribution(row["attachCPUSeconds"] for row in passed),
+                     "warmWallSeconds": distribution(row["warmWallMs"] / 1000 for row in passed),
                      "warmCPUSeconds": distribution(row["warmCPUSeconds"] for row in passed),
                      "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])}
         if raw.get("saveVariant"):

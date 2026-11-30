@@ -259,6 +259,10 @@ within the original request deadline. Indexed maintenance checks readiness in
 the background when the request queue is empty. A new query in the same index
 shard cancels the background check and verifies the result on its own path.
 
+Repeated checks of a bound single-module index can reuse Go build facts after
+verifying the checkout, configuration, and supported direct SDK by content.
+Changes to a selection input fall back to full workspace resolution.
+
 A delivered LSP notification is not a flush acknowledgement. Freshness means
 the broker accepted matching bounded disk observations around the operation.
 It does not claim an atomic snapshot against arbitrary concurrent filesystem
