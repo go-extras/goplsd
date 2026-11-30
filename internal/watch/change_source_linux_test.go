@@ -21,15 +21,20 @@ func TestInotifyChangeSourceSignalsExistingAndNewDirectories(t *testing.T) {
 	t.Cleanup(func() { c.Check(source.Close(), qt.IsNil) })
 
 	c.Assert(os.WriteFile(file, []byte("package changed\n"), 0o600), qt.IsNil)
-	waitForChange(t, source)
+	waitForChange(t, source, func(batch ChangeBatch) bool {
+		return !batch.Reconcile && hasPathChange(batch, file, ChangeModified)
+	})
 
 	directory := filepath.Join(root, "new", "nested")
 	c.Assert(os.MkdirAll(directory, 0o700), qt.IsNil)
-	waitForChange(t, source)
+	waitForChange(t, source, func(batch ChangeBatch) bool { return batch.Reconcile })
 	// The directory-create signal may be consumed before its recursive watches
 	// are installed. The watcher installs them before publishing that signal.
-	c.Assert(os.WriteFile(filepath.Join(directory, "new.go"), []byte("package nested\n"), 0o600), qt.IsNil)
-	waitForChange(t, source)
+	created := filepath.Join(directory, "new.go")
+	c.Assert(os.WriteFile(created, []byte("package nested\n"), 0o600), qt.IsNil)
+	waitForChange(t, source, func(batch ChangeBatch) bool {
+		return !batch.Reconcile && hasPathChange(batch, created, ChangeCreated)
+	})
 }
 
 func TestInotifyChangeSourceCloseJoinsReader(t *testing.T) {
@@ -66,12 +71,28 @@ func BenchmarkInotifyChangeSourceExistingTreeArm(b *testing.B) {
 	}
 }
 
-func waitForChange(t *testing.T, source ChangeSource) {
+func waitForChange(t *testing.T, source ChangeSource, accept func(ChangeBatch) bool) {
 	t.Helper()
-	select {
-	case _, open := <-source.Changes():
-		qt.New(t).Assert(open, qt.IsTrue, qt.Commentf("source error: %v", source.Err()))
-	case <-time.After(3 * time.Second):
-		t.Fatal("filesystem change was not reported")
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case _, open := <-source.Changes():
+			qt.New(t).Assert(open, qt.IsTrue, qt.Commentf("source error: %v", source.Err()))
+			if accept(source.Drain()) {
+				return
+			}
+		case <-deadline.C:
+			t.Fatal("filesystem change was not reported")
+		}
 	}
+}
+
+func hasPathChange(batch ChangeBatch, path string, mask ChangeMask) bool {
+	for _, change := range batch.Changes {
+		if change.Path == path && change.Mask&mask == mask {
+			return true
+		}
+	}
+	return false
 }

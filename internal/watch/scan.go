@@ -39,6 +39,7 @@ type scanner struct {
 	result    Snapshot
 	scopes    []scanScope
 	traversed map[string]bool
+	journal   *platformSnapshotJournal
 	buffer    [32 << 10]byte
 }
 
@@ -46,31 +47,33 @@ type scanner struct {
 // Explicit configuration trees bypass filters, while mandatory exclusions and
 // the original physical-root authorities remain in force in every pass.
 func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
-	return scan(ctx, options, Snapshot{})
+	return scan(ctx, options, Snapshot{}, nil)
 }
 
 // ScanReuse avoids rereading regular-file content when the preceding complete
 // hash is bound to the same non-restorable platform change identity. A missing
 // or unsupported identity falls back to the ordinary content proof.
 func ScanReuse(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, resultErr error) {
-	return scan(ctx, options, previous)
+	return scan(ctx, options, previous, nil)
 }
 
-func scan(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, resultErr error) {
+func scan(ctx context.Context, options Options, previous Snapshot, journal *platformSnapshotJournal) (_ Snapshot, resultErr error) {
 	options, err := Pin(options)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if snapshot, reused, err := reuseUnchangedSnapshot(ctx, options, previous); err != nil {
-		return Snapshot{}, err
-	} else if reused {
-		return snapshot, nil
+	if journal == nil {
+		if snapshot, reused, err := reuseUnchangedSnapshot(ctx, options, previous); err != nil {
+			return Snapshot{}, err
+		} else if reused {
+			return snapshot, nil
+		}
 	}
 	filters, err := parseFilters(options.Filters)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters,
+	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
 	roots := make(map[string]scanRoot, len(options.bindings))
 	defer func() {
@@ -285,6 +288,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		if !os.SameFile(info, opened) {
 			return failure(contract.CodeNotReady, nil)
 		}
+		if s.journal != nil {
+			s.journal.watchDirectory(physical)
+		}
 		for _, ancestor := range ancestors {
 			if os.SameFile(ancestor, opened) {
 				return failure(contract.CodeInvalidConfiguration, nil)
@@ -333,6 +339,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 		if err == nil && supported && identity == previous.ReuseIdentity && os.SameFile(info, after) &&
 			info.Mode() == after.Mode() && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) {
+			if s.journal != nil {
+				s.journal.watchFile(parent, name, physical, after, previous)
+			}
 			if after.Size() > s.options.MaxBytes-s.result.Bytes {
 				return failure(contract.CodeResourceExhausted, nil)
 			}
@@ -380,7 +389,11 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		return failure(code, err)
 	}
 	reuseIdentity, _ := s.contentReuseIdentity(physical, after)
-	if err := s.add(logical, Fingerprint{Digest: digest, ReuseIdentity: reuseIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}); err != nil {
+	fingerprint := Fingerprint{Digest: digest, ReuseIdentity: reuseIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}
+	if s.journal != nil {
+		s.journal.watchFile(parent, name, physical, after, fingerprint)
+	}
+	if err := s.add(logical, fingerprint); err != nil {
 		return err
 	}
 	s.result.Bytes += after.Size()

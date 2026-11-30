@@ -50,37 +50,38 @@ type entry struct {
 }
 
 type Manager struct {
-	mu                sync.Mutex
-	factory           Factory
-	options           Options
-	ctx               context.Context
-	cancel            context.CancelFunc
-	entries           map[string]*entry
-	initializing      chan struct{}
-	workers           sync.WaitGroup
-	closed            bool
-	closing           int
-	nextGeneration    uint64
-	shardUses         map[string]int
-	draining          map[string]bool
-	retiring          map[*entry]struct{}
-	lastEviction      string
-	lastDrain         string
-	pending           int
-	active            int
-	queuedBytes       int64
-	clientPending     map[string]int
-	queues            map[string][]*admission
-	laneQueues        map[*entry][]*admission
-	order             []string
-	restarts          uint64
-	freshnessFailures uint64
-	watcherFailures   uint64
-	joined            chan struct{}
-	shutdownOnce      sync.Once
-	now               func() time.Time
-	deliveries        int
-	clientDeliveries  map[string]int
+	mu                    sync.Mutex
+	factory               Factory
+	options               Options
+	ctx                   context.Context
+	cancel                context.CancelFunc
+	entries               map[string]*entry
+	initializing          chan struct{}
+	workers               sync.WaitGroup
+	closed                bool
+	closing               int
+	nextGeneration        uint64
+	shardUses             map[string]int
+	draining              map[string]bool
+	retiring              map[*entry]struct{}
+	lastEviction          string
+	lastDrain             string
+	pending               int
+	active                int
+	queuedBytes           int64
+	clientPending         map[string]int
+	queues                map[string][]*admission
+	laneQueues            map[*entry][]*admission
+	order                 []string
+	restarts              uint64
+	freshnessFailures     uint64
+	watcherFailures       uint64
+	indexedInventoryScans uint64
+	joined                chan struct{}
+	shutdownOnce          sync.Once
+	now                   func() time.Time
+	deliveries            int
+	clientDeliveries      map[string]int
 }
 
 func New(factory Factory, options Options) (*Manager, error) {
@@ -288,12 +289,17 @@ func (m *Manager) initialize(e *entry) {
 	options, err := watch.Pin(m.watchOptions(e.spec))
 	if err == nil {
 		e.watchOptions = options
-		if e.spec.Indexed {
-			e.indexedInventory = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
-				return m.scan(ctx, e)
+		err = m.build(ctx, e)
+		if err == nil && e.spec.Indexed {
+			m.mu.Lock()
+			inventory := e.inventory
+			m.mu.Unlock()
+			e.indexedInventory = watch.NewSnapshotObservation(e.watchOptions, inventory, func(watch.Snapshot) {
+				m.mu.Lock()
+				m.indexedInventoryScans++
+				m.mu.Unlock()
 			})
 		}
-		err = m.build(ctx, e)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -992,7 +998,7 @@ func (m *Manager) Close(ctx context.Context) error {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	status := Status{Limits: m.options, Pending: m.pending, Active: m.active, Queued: m.pending - m.active, Closing: m.closing, Deliveries: m.deliveries, QueuedBytes: m.queuedBytes, Initializations: len(m.initializing), LastEviction: m.lastEviction, LastDrain: m.lastDrain, Restarts: m.restarts, FreshnessFailures: m.freshnessFailures, WatcherFailures: m.watcherFailures}
+	status := Status{Limits: m.options, Pending: m.pending, Active: m.active, Queued: m.pending - m.active, Closing: m.closing, Deliveries: m.deliveries, QueuedBytes: m.queuedBytes, Initializations: len(m.initializing), LastEviction: m.lastEviction, LastDrain: m.lastDrain, Restarts: m.restarts, FreshnessFailures: m.freshnessFailures, WatcherFailures: m.watcherFailures, IndexedInventoryScans: m.indexedInventoryScans}
 	entries := make([]*entry, 0, len(m.entries)+len(m.retiring))
 	for _, e := range m.entries {
 		entries = append(entries, e)

@@ -1,0 +1,111 @@
+package watch
+
+import "context"
+
+// SnapshotJournal is a fail-closed kernel observation established around a
+// complete inventory scan. It proves only that no selected filesystem change
+// has been reported since that scan; it never reconstructs changed content.
+type SnapshotJournal struct {
+	platform *platformSnapshotJournal
+}
+
+// ScanTracked establishes platform watches before the inventory reads their
+// directories and files. Unsupported roots still receive a complete scan and
+// return a nil journal so callers retain their ordinary verification path.
+func ScanTracked(ctx context.Context, options Options, previous Snapshot) (Snapshot, *SnapshotJournal, error) {
+	pinned, err := Pin(options)
+	if err != nil {
+		return Snapshot{}, nil, err
+	}
+	journal := newPlatformSnapshotJournal(pinned)
+	snapshot, err := scan(ctx, pinned, previous, journal)
+	if err != nil {
+		if journal != nil {
+			_ = journal.close()
+		}
+		return Snapshot{}, nil, err
+	}
+	if journal == nil {
+		return snapshot, nil, nil
+	}
+	if snapshot.HasAliases {
+		_ = journal.close()
+		return snapshot, nil, nil
+	}
+	current, currentErr := journal.current(ctx)
+	if currentErr != nil || !current {
+		_ = journal.close()
+		return snapshot, nil, currentErr
+	}
+	return snapshot, &SnapshotJournal{platform: journal}, nil
+}
+
+// Current reports whether the journal has observed no change, overflow,
+// invalidation, or watch loss. Once false, a journal never becomes current.
+func (j *SnapshotJournal) Current(ctx context.Context) (bool, error) {
+	if j == nil || j.platform == nil {
+		return false, nil
+	}
+	return j.platform.current(ctx)
+}
+
+// Close releases platform watch resources. It is safe to call repeatedly.
+func (j *SnapshotJournal) Close() error {
+	if j == nil || j.platform == nil {
+		return nil
+	}
+	return j.platform.close()
+}
+
+type snapshotObservationState struct {
+	options  Options
+	previous Snapshot
+	journal  *SnapshotJournal
+	onScan   func(Snapshot)
+	closed   bool
+}
+
+// NewSnapshotObservation batches concurrent callers like NewObservation and,
+// where the platform can prove an unchanged tracked snapshot, reuses that
+// proof for later callers. Unsupported or invalidated journals fail closed to
+// a new complete tracked scan.
+func NewSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot)) *Observation[Snapshot] {
+	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan}
+	return newObservationWithCleanup(state.scan, state.close)
+}
+
+// Observation serializes scan calls. The state therefore needs no second
+// mutex; its cleanup runs only after Observation has joined active work.
+func (s *snapshotObservationState) scan(ctx context.Context) (Snapshot, error) {
+	if s.closed {
+		return Snapshot{}, context.Canceled
+	}
+	if s.journal != nil {
+		current, err := s.journal.Current(ctx)
+		if err == nil && current {
+			return s.previous, nil
+		}
+		_ = s.journal.Close()
+		s.journal = nil
+		if err := ctx.Err(); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	snapshot, journal, err := ScanTracked(ctx, s.options, s.previous)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	s.previous, s.journal = snapshot, journal
+	if s.onScan != nil {
+		s.onScan(snapshot)
+	}
+	return snapshot, nil
+}
+
+func (s *snapshotObservationState) close() {
+	s.closed = true
+	if s.journal != nil {
+		_ = s.journal.Close()
+		s.journal = nil
+	}
+}

@@ -30,6 +30,14 @@ func (s *scanner) goProviders(roots map[string]scanRoot) ([]string, error) {
 		if excludedRoot(s.options, path) || excludedRoot(s.options, filepath.Join(base.physical, name)) {
 			return nil, failure(contract.CodePermissionDenied, nil)
 		}
+		// A candidate may be an existing empty directory that is not otherwise
+		// part of the selected inventory. Watch it before checking its entries;
+		// the pinned ancestor watch covers creation of a currently missing path.
+		if s.journal != nil {
+			if info, statErr := base.root.Stat(name); statErr == nil && info.IsDir() {
+				s.journal.watchDirectory(filepath.Join(base.physical, name))
+			}
+		}
 		found, err := hasGoSource(s.ctx, base.root, name)
 		if err != nil {
 			if s.ctx.Err() != nil {

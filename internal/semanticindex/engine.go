@@ -208,6 +208,7 @@ func (e *Engine) HoldForReplacement(checkoutID string) (release func()) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		delete(e.handoffs, &prior)
+		e.closeExternalIfUnusedLocked(prior.external)
 	}
 }
 
@@ -321,6 +322,15 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if err != nil {
 		return Publication{}, err
 	}
+	externalRetained := false
+	defer func() {
+		if externalRetained || discovery.external == nil {
+			return
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.closeExternalIfUnusedLocked(discovery.external)
+	}()
 	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
 	builder.external = discovery.inputs.Entries
 	built, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && !p.inputAliases)
@@ -359,9 +369,12 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	live.versions[e.number] = next
 	live.current = e.number
 	if p.validate != nil {
+		removedExternal := live.versions[p.Generation].external
 		delete(live.versions, p.Generation)
 		e.pruneArtifacts()
+		e.closeExternalIfUnusedLocked(removedExternal)
 	}
+	externalRetained = true
 	e.addMetrics(stats)
 	return Publication{Checkout: p.Checkout, Generation: e.number, Tags: slices.Clone(p.Tags), Work: stats}, nil
 }
@@ -633,6 +646,7 @@ func (e *Engine) Release(ctx context.Context, checkoutID string, generation uint
 	if live == nil || live.versions[generation] == nil {
 		return ErrStaleGeneration
 	}
+	releasedExternal := live.versions[generation].external
 	delete(live.versions, generation)
 	if live.current == generation {
 		live.current = 0
@@ -641,6 +655,7 @@ func (e *Engine) Release(ctx context.Context, checkoutID string, generation uint
 		delete(e.checkouts, checkoutID)
 	}
 	e.pruneArtifacts()
+	e.closeExternalIfUnusedLocked(releasedExternal)
 	return nil
 }
 

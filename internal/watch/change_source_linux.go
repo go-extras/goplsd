@@ -23,7 +23,7 @@ type inotifyChangeSource struct {
 	fd       int
 	wakeRead int
 	wakeSend int
-	changes  chan struct{}
+	journal  *changeJournal
 	done     chan struct{}
 	close    sync.Once
 	options  Options
@@ -41,7 +41,7 @@ func newChangeSource(options Options) (ChangeSource, error) {
 		_ = unix.Close(fd)
 		return nil, errors.Join(ErrChangeSourceUnavailable, err)
 	}
-	s := &inotifyChangeSource{fd: fd, wakeRead: wake[0], wakeSend: wake[1], changes: make(chan struct{}, 1), done: make(chan struct{}), options: options, watches: make(map[int32]string), paths: make(map[string]int32)}
+	s := &inotifyChangeSource{fd: fd, wakeRead: wake[0], wakeSend: wake[1], journal: newChangeJournal(options.MaxFiles), done: make(chan struct{}), options: options, watches: make(map[int32]string), paths: make(map[string]int32)}
 	if err := s.arm(); err != nil {
 		_ = unix.Close(s.wakeRead)
 		_ = unix.Close(s.wakeSend)
@@ -52,7 +52,9 @@ func newChangeSource(options Options) (ChangeSource, error) {
 	return s, nil
 }
 
-func (s *inotifyChangeSource) Changes() <-chan struct{} { return s.changes }
+func (s *inotifyChangeSource) Changes() <-chan struct{} { return s.journal.wake }
+func (s *inotifyChangeSource) Cursor() uint64           { return s.journal.cursor() }
+func (s *inotifyChangeSource) Drain() ChangeBatch       { return s.journal.drain() }
 
 func (s *inotifyChangeSource) Close() error {
 	s.close.Do(func() {
@@ -63,6 +65,14 @@ func (s *inotifyChangeSource) Close() error {
 }
 
 func (s *inotifyChangeSource) arm() error {
+	// An exact journal path must use the same spelling as the inventory. The
+	// signal-only fallback could watch an alias target, but mapping an event
+	// back through multiple aliases is ambiguous. Retain polling for aliases.
+	for logical, binding := range s.options.bindings {
+		if logical != binding.physical {
+			return ErrChangeSourceUnavailable
+		}
+	}
 	for _, root := range s.watchRoots() {
 		if err := s.addTree(root, true); err != nil {
 			return err
@@ -156,7 +166,7 @@ func (s *inotifyChangeSource) add(path string) error {
 
 func (s *inotifyChangeSource) run() {
 	defer close(s.done)
-	defer close(s.changes)
+	defer close(s.journal.wake)
 	defer func() {
 		_ = unix.Close(s.fd)
 		_ = unix.Close(s.wakeRead)
@@ -207,7 +217,6 @@ func (s *inotifyChangeSource) run() {
 
 func (s *inotifyChangeSource) consume(buffer []byte) bool {
 	const header = unix.SizeofInotifyEvent
-	dirty := false
 	for offset := 0; offset+header <= len(buffer); {
 		wd := int32(binary.NativeEndian.Uint32(buffer[offset:]))
 		mask := binary.NativeEndian.Uint32(buffer[offset+4:])
@@ -221,36 +230,52 @@ func (s *inotifyChangeSource) consume(buffer []byte) bool {
 		if zero := slices.Index(name, byte(0)); zero >= 0 {
 			name = name[:zero]
 		}
+		parent, known := s.watches[wd]
+		path := parent
+		if len(name) != 0 {
+			path = filepath.Join(parent, string(name))
+		}
 		if mask&unix.IN_IGNORED != 0 {
-			if path, exists := s.watches[wd]; exists {
+			if known {
 				delete(s.watches, wd)
-				delete(s.paths, path)
+				delete(s.paths, parent)
 			}
 		}
 		if mask&unix.IN_Q_OVERFLOW != 0 {
-			dirty = true
+			s.journal.record(PathChange{}, true)
+			offset = next
+			continue
 		}
-		if mask&(unix.IN_UNMOUNT|unix.IN_MOVE_SELF|unix.IN_DELETE_SELF) != 0 {
-			dirty = true
+		if !known {
+			s.journal.record(PathChange{}, true)
+			offset = next
+			continue
 		}
-		if mask&inotifyMask != 0 {
-			dirty = true
+		directory := mask&unix.IN_ISDIR != 0
+		reconcile := mask&(unix.IN_UNMOUNT|unix.IN_MOVE_SELF|unix.IN_DELETE_SELF|unix.IN_IGNORED) != 0
+		var change ChangeMask
+		if mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0 {
+			change |= ChangeCreated
+		}
+		if mask&(unix.IN_ATTRIB|unix.IN_CLOSE_WRITE|unix.IN_MODIFY) != 0 {
+			change |= ChangeModified
+		}
+		if mask&(unix.IN_DELETE|unix.IN_MOVED_FROM|unix.IN_DELETE_SELF) != 0 {
+			change |= ChangeDeleted
 		}
 		if mask&unix.IN_ISDIR != 0 && mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0 && len(name) != 0 {
-			if parent, exists := s.watches[wd]; exists {
-				if err := s.addTree(filepath.Join(parent, string(name)), true); err != nil && !errors.Is(err, os.ErrNotExist) {
-					s.setError(err)
-					return false
-				}
+			if err := s.addTree(path, true); err != nil && !errors.Is(err, os.ErrNotExist) {
+				s.setError(err)
+				return false
 			}
+			// A moved-in directory may already contain files for which inotify
+			// cannot retroactively report events.
+			reconcile = true
+		}
+		if change != 0 || reconcile {
+			s.journal.record(PathChange{Path: path, Mask: change, Directory: directory}, reconcile)
 		}
 		offset = next
-	}
-	if dirty {
-		select {
-		case s.changes <- struct{}{}:
-		default:
-		}
 	}
 	return true
 }

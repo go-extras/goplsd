@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -64,6 +65,71 @@ func BenchmarkScanManySmallFilesReuse(b *testing.B) {
 		previous, err = ScanReuse(b.Context(), options, previous)
 		if err != nil || previous.HashedBytes != 0 || previous.ReusedBytes != options.MaxBytes {
 			b.Fatalf("scan hashed %d, reused %d, and returned %v", previous.HashedBytes, previous.ReusedBytes, err)
+		}
+	}
+}
+
+func BenchmarkSnapshotJournalCurrent(b *testing.B) {
+	if runtime.GOOS != "linux" {
+		b.Skip("snapshot journal is Linux-only")
+	}
+	root := b.TempDir()
+	const files = 512
+	contents := bytes.Repeat([]byte{'x'}, 4096)
+	for i := range files {
+		path := filepath.Join(root, fmt.Sprintf("file-%03d.go", i))
+		// #nosec G703 -- The generated input paths are confined to the benchmark's temporary directory.
+		if err := os.WriteFile(path, contents, 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	options := Options{Roots: []string{root}, MaxFiles: files + 1, MaxBytes: files * int64(len(contents)), MaxRegistrations: 1}
+	_, journal, err := ScanTracked(b.Context(), options, Snapshot{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	if journal == nil {
+		b.Skip("filesystem does not support the snapshot journal")
+	}
+	b.Cleanup(func() { _ = journal.Close() })
+	b.SetBytes(options.MaxBytes)
+	b.ReportAllocs()
+	for b.Loop() {
+		current, err := journal.Current(b.Context())
+		if err != nil || !current {
+			b.Fatalf("journal is current=%v: %v", current, err)
+		}
+	}
+}
+
+func BenchmarkScanTrackedManySmallFiles(b *testing.B) {
+	if runtime.GOOS != "linux" {
+		b.Skip("snapshot journal is Linux-only")
+	}
+	root := b.TempDir()
+	const files = 512
+	contents := bytes.Repeat([]byte{'x'}, 4096)
+	for i := range files {
+		path := filepath.Join(root, fmt.Sprintf("file-%03d.go", i))
+		// #nosec G703 -- The generated input paths are confined to the benchmark's temporary directory.
+		if err := os.WriteFile(path, contents, 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	options := Options{Roots: []string{root}, MaxFiles: files + 1, MaxBytes: files * int64(len(contents)), MaxRegistrations: 1}
+	previous, err := Scan(b.Context(), options)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.SetBytes(options.MaxBytes)
+	b.ReportAllocs()
+	for b.Loop() {
+		_, journal, err := ScanTracked(b.Context(), options, previous)
+		if err != nil || journal == nil {
+			b.Fatalf("tracked scan returned a journal=%v: %v", journal != nil, err)
+		}
+		if err := journal.Close(); err != nil {
+			b.Fatal(err)
 		}
 	}
 }
@@ -139,6 +205,54 @@ func BenchmarkScanExistingTreeCold(b *testing.B) {
 			b.Fatalf("scan returned %d entries and %v", len(snapshot.Entries), err)
 		}
 	}
+}
+
+func BenchmarkSnapshotObservationExistingTree(b *testing.B) {
+	if runtime.GOOS != "linux" {
+		b.Skip("snapshot journal is Linux-only")
+	}
+	root := os.Getenv("GOPLSD_WATCH_BENCH_ROOT")
+	if root == "" {
+		b.Skip("GOPLSD_WATCH_BENCH_ROOT is not set")
+	}
+	options, err := Pin(Options{Roots: []string{root}, IdentityRoots: []string{root}, FilterRoot: root,
+		MaxFiles: 100_000, MaxBytes: 512 << 20, MaxRegistrations: 8})
+	if err != nil {
+		b.Fatal(err)
+	}
+	initial, err := Scan(b.Context(), options)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var scans atomic.Int64
+	observation := NewSnapshotObservation(options, initial, func(Snapshot) { scans.Add(1) })
+	b.Cleanup(observation.Close)
+	if _, err := observation.Observe(b.Context()); err != nil {
+		b.Fatal(err)
+	}
+	if scans.Load() != 1 {
+		b.Skip("filesystem or checkout topology does not support a retained snapshot journal")
+	}
+	query := os.Getenv("GOPLSD_WATCH_BENCH_QUERY")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if query != "" {
+			if _, err := filepath.EvalSymlinks(query); err != nil {
+				b.Fatal(err)
+			}
+			// Model a harness or agent validating one returned source file
+			// between semantic requests.
+			if _, err := os.ReadFile(query); err != nil {
+				b.Fatal(err)
+			}
+		}
+		if _, err := observation.Observe(b.Context()); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.StopTimer()
+	b.ReportMetric(float64(scans.Load()), "scans")
 }
 
 func BenchmarkScanExistingTreeChanged(b *testing.B) {

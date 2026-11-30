@@ -274,10 +274,10 @@ func (s *session) run(ctx, startup context.Context, initialized func()) error {
 
 func (s *session) poll(ctx context.Context) error {
 	if s.changeSource != nil {
-		// Kernel queues are the immediate path. A sparse complete observation
+		// Kernel queues are the immediate path. The ordinary bounded interval
 		// remains as defense against platform omissions such as mmap writes.
-		reconcileInterval := max(s.registry.limits.PollInterval, 5*time.Minute)
-		reconcile := time.NewTicker(reconcileInterval)
+		// Its expensive observation runs outside the semantic dispatch lane.
+		reconcile := time.NewTicker(s.registry.limits.PollInterval)
 		defer reconcile.Stop()
 		for {
 			select {
@@ -286,6 +286,9 @@ func (s *session) poll(ctx context.Context) error {
 			case _, ok := <-s.changeSource.Changes():
 				if !ok {
 					return s.pollInterval(ctx)
+				}
+				if batch := s.changeSource.Drain(); batch.First == 0 {
+					continue
 				}
 				if err := s.pollOnce(ctx); err != nil {
 					return err
@@ -318,9 +321,13 @@ func (s *session) pollInterval(ctx context.Context) error {
 func (s *session) pollOnce(ctx context.Context) error {
 	call, cancel := context.WithTimeout(ctx, s.registry.limits.RequestTimeout)
 	defer cancel()
-	err := s.lock(call)
+	observation, err := s.observeRefresh(call)
+	if err != nil {
+		return err
+	}
+	err = s.lock(call)
 	if err == nil {
-		err = s.refresh(call)
+		err = s.commitRefresh(call, observation)
 		s.unlock()
 	}
 	if err == nil {
