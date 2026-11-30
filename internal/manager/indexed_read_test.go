@@ -74,6 +74,7 @@ func TestConcurrentIndexedReadersRecheckGenerationAfterSave(t *testing.T) {
 }
 
 func TestIndexedDeliveryRequiresOverlappingCheckoutAndExternalProofs(t *testing.T) {
+	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	checkoutStarted, externalStarted := make(chan struct{}), make(chan struct{})
@@ -127,14 +128,15 @@ func TestIndexedDeliveryRequiresOverlappingCheckoutAndExternalProofs(t *testing.
 	close(allowExternal)
 	select {
 	case result := <-answer:
-		qt.Assert(t, result.err, qt.IsNil)
-		qt.Assert(t, resultText(t, result.result), qt.Equals, "initial")
+		c.Assert(result.err, qt.IsNil)
+		c.Assert(resultText(t, result.result), qt.Equals, "initial")
 	case <-ctx.Done():
 		t.Fatal("the verified result did not return")
 	}
 }
 
 func TestIndexedExternalFailureCancelsCheckoutProof(t *testing.T) {
+	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	checkoutStarted, checkoutStopped := make(chan struct{}), make(chan struct{})
@@ -159,9 +161,9 @@ func TestIndexedExternalFailureCancelsCheckoutProof(t *testing.T) {
 		return watch.Snapshot{}, ctx.Err()
 	})
 	result, _, err := lease.CallTool(ctx, &mcp.CallToolParams{Name: "goplsd_index_definition"}, 0)
-	qt.Assert(t, err, qt.ErrorIs, witnessErr)
-	qt.Assert(t, result, qt.IsNil)
-	qt.Assert(t, lease.Metadata().Fresh, qt.IsFalse)
+	c.Assert(err, qt.ErrorIs, witnessErr)
+	c.Assert(result, qt.IsNil)
+	c.Assert(lease.Metadata().Fresh, qt.IsFalse)
 	select {
 	case <-checkoutStopped:
 	case <-ctx.Done():

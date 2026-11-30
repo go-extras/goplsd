@@ -43,15 +43,17 @@ func TestBoundIndexedResolutionObservesContentAndTopology(t *testing.T) {
 	c.Assert(goCalls, qt.Equals, 3)
 
 	t.Run("equal-stat module bytes", func(t *testing.T) {
+		c := qt.New(t)
 		path := filepath.Join(root, "go.mod")
 		rewriteEqualStat(t, path, "example.com/shared", "example.com/edited")
 		t.Cleanup(func() { rewriteEqualStat(t, path, "example.com/edited", "example.com/shared") })
 		goCalls = 0
 		err := r.Revalidate(ctx, p, bound, "backend")
-		qt.Assert(t, code(t, err), qt.Equals, contract.CodeStaleGeneration)
-		qt.Assert(t, goCalls, qt.Equals, 3)
+		c.Assert(code(t, err), qt.Equals, contract.CodeStaleGeneration)
+		c.Assert(goCalls, qt.Equals, 3)
 	})
 	t.Run("equal-stat SDK defaults", func(t *testing.T) {
+		c := qt.New(t)
 		path := filepath.Join(sdk, "go.env")
 		before := "GOFLAGS=\n#" + strings.Repeat("x", len("-mod=readonly"))
 		after := "GOFLAGS=-mod=readonly\n#"
@@ -59,50 +61,54 @@ func TestBoundIndexedResolutionObservesContentAndTopology(t *testing.T) {
 		t.Cleanup(func() { rewriteEqualStat(t, path, after, before) })
 		goCalls = 0
 		err := r.Revalidate(ctx, p, bound, "backend")
-		qt.Assert(t, code(t, err), qt.Equals, contract.CodeStaleGeneration)
-		qt.Assert(t, goCalls, qt.Equals, 3)
+		c.Assert(code(t, err), qt.Equals, contract.CodeStaleGeneration)
+		c.Assert(goCalls, qt.Equals, 3)
 	})
 	t.Run("vendor directory appears", func(t *testing.T) {
+		c := qt.New(t)
 		vendor := filepath.Join(root, "vendor")
-		qt.Assert(t, os.Mkdir(vendor, 0o700), qt.IsNil)
-		t.Cleanup(func() { qt.Check(t, os.Remove(vendor), qt.IsNil) })
+		c.Assert(os.Mkdir(vendor, 0o700), qt.IsNil)
+		t.Cleanup(func() { c.Check(os.Remove(vendor), qt.IsNil) })
 		goCalls = 0
 		err := r.Revalidate(ctx, p, bound, "backend")
-		qt.Assert(t, code(t, err), qt.Equals, contract.CodeStaleGeneration)
-		qt.Assert(t, goCalls, qt.Equals, 3)
+		c.Assert(code(t, err), qt.Equals, contract.CodeStaleGeneration)
+		c.Assert(goCalls, qt.Equals, 3)
 	})
 	t.Run("nested checkout appears", func(subtest *testing.T) {
+		c := qt.New(subtest)
 		child := filepath.Join(root, "nested")
 		gitCommand(subtest, root, "worktree", "add", "--detach", child, "HEAD")
 		subtest.Cleanup(func() { gitCommand(t, root, "worktree", "remove", child) })
 		goCalls = 0
 		err := r.Revalidate(ctx, p, bound, "backend")
-		qt.Assert(subtest, code(subtest, err), qt.Equals, contract.CodeStaleGeneration)
-		qt.Assert(subtest, goCalls, qt.Equals, 3)
+		c.Assert(code(subtest, err), qt.Equals, contract.CodeStaleGeneration)
+		c.Assert(goCalls, qt.Equals, 3)
 	})
 	t.Run("SDK is no longer discoverable", func(t *testing.T) {
+		c := qt.New(t)
 		tools := filepath.Join(sdk, "pkg", "tool")
-		qt.Assert(t, os.Remove(tools), qt.IsNil)
-		t.Cleanup(func() { qt.Check(t, os.Mkdir(tools, 0o700), qt.IsNil) })
+		c.Assert(os.Remove(tools), qt.IsNil)
+		t.Cleanup(func() { c.Check(os.Mkdir(tools, 0o700), qt.IsNil) })
 		goCalls = 0
 		err := r.Revalidate(ctx, p, bound, "backend")
-		qt.Assert(t, code(t, err), qt.Equals, contract.CodeInvalidConfiguration)
-		qt.Assert(t, goCalls, qt.Equals, 1)
+		c.Assert(code(t, err), qt.Equals, contract.CodeInvalidConfiguration)
+		c.Assert(goCalls, qt.Equals, 1)
 	})
 	t.Run("equal-stat executable bytes", func(t *testing.T) {
+		c := qt.New(t)
 		info, err := os.Stat(program)
-		qt.Assert(t, err, qt.IsNil)
+		c.Assert(err, qt.IsNil)
 		// #nosec G304 -- Only the fixture-owned tool copy is changed.
 		file, err := os.OpenFile(program, os.O_WRONLY, 0)
-		qt.Assert(t, err, qt.IsNil)
+		c.Assert(err, qt.IsNil)
 		_, writeErr := file.WriteAt([]byte{0, 0, 0, 0}, 0)
-		qt.Assert(t, file.Close(), qt.IsNil)
-		qt.Assert(t, writeErr, qt.IsNil)
-		qt.Assert(t, os.Chtimes(program, info.ModTime(), info.ModTime()), qt.IsNil)
+		c.Assert(file.Close(), qt.IsNil)
+		c.Assert(writeErr, qt.IsNil)
+		c.Assert(os.Chtimes(program, info.ModTime(), info.ModTime()), qt.IsNil)
 		goCalls = 0
 		err = r.Revalidate(ctx, p, bound, "backend")
-		qt.Assert(t, code(t, err), qt.Equals, contract.CodeInvalidConfiguration)
-		qt.Assert(t, goCalls, qt.Equals, 1)
+		c.Assert(code(t, err), qt.Equals, contract.CodeInvalidConfiguration)
+		c.Assert(goCalls, qt.Equals, 1)
 	})
 }
 
@@ -170,7 +176,7 @@ func testDirectSDK(t *testing.T, r *Resolver) (root, program string) {
 func rewriteEqualStat(t *testing.T, path, before, after string) {
 	t.Helper()
 	c := qt.New(t)
-	c.Assert(len(before), qt.Equals, len(after))
+	c.Assert(before, qt.HasLen, len(after))
 	info, err := os.Stat(path)
 	c.Assert(err, qt.IsNil)
 	// #nosec G304 G703 -- All rewritten paths belong to this test's fixtures.
