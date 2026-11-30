@@ -2,14 +2,80 @@ package semanticindex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
+
+func TestSuccessorWaitsForBothInputProofs(t *testing.T) {
+	for _, externalCurrent := range []bool{true, false} {
+		t.Run(fmt.Sprintf("external-current=%t", externalCurrent), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			started := make(chan struct{})
+			checkoutDone := make(chan struct{})
+			observer := watch.NewObservation(func(ctx context.Context) (bool, error) {
+				close(started)
+				select {
+				case <-checkoutDone:
+					return externalCurrent, nil
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
+			})
+			t.Cleanup(observer.Close)
+			err := verifySuccessor(ctx, &externalWitness{observations: observer}, func(ctx context.Context) error {
+				select {
+				case <-started:
+					close(checkoutDone)
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+			if externalCurrent && err != nil || !externalCurrent && !errors.Is(err, ErrInputsChanged) {
+				t.Fatalf("successor verification returned %v for a current external scope of %t", err, externalCurrent)
+			}
+		})
+	}
+}
+
+func TestSuccessorCheckoutFailureCancelsIndependentExternalCheck(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started := make(chan struct{})
+	stopped := make(chan struct{})
+	observer := watch.NewObservation(func(ctx context.Context) (bool, error) {
+		close(started)
+		<-ctx.Done()
+		close(stopped)
+		return false, ctx.Err()
+	})
+	t.Cleanup(observer.Close)
+	failure := errors.New("changed checkout")
+	err := verifySuccessor(ctx, &externalWitness{observations: observer}, func(ctx context.Context) error {
+		select {
+		case <-started:
+			return failure
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	if !errors.Is(err, failure) {
+		t.Fatalf("successor verification returned %v, want %v", err, failure)
+	}
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("external observation remained live after its last caller stopped")
+	}
+}
 
 func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testing.T) {
 	ctx := t.Context()

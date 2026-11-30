@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/watch"
@@ -26,6 +27,24 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 	environment := e.environment
 	if p.inputs != nil {
 		environment = freshMetadataEnvironment(environment)
+	}
+	canReadPrior := p.inputs != nil && prior != nil && prior.external != nil && p.goHeaders == prior.goHeaders && slices.Equal(prior.tags, p.Tags)
+	var previousInputs watch.Snapshot
+	var previousErr error
+	var scanTime time.Duration
+	var priorScan sync.WaitGroup
+	var stopPriorScan context.CancelFunc
+	if canReadPrior && p.goHeaders && p.validate != nil {
+		// Speculate on the pinned scope during the metadata load. Only a
+		// matching graph, scope, and prior revision may consume this scan.
+		var scanCtx context.Context
+		scanCtx, stopPriorScan = context.WithCancel(ctx)
+		priorScan.Go(func() {
+			start := time.Now()
+			previousInputs, previousErr = watch.Scan(scanCtx, prior.external.options)
+			scanTime = time.Since(start)
+		})
+		defer func() { stopPriorScan(); priorScan.Wait() }()
 	}
 	start := time.Now()
 	order, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.maxBytes, stats)
@@ -53,21 +72,31 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		return discoveredInputs{}, err
 	}
 	start = time.Now()
-	if p.inputs != nil && prior != nil && prior.external != nil && p.goHeaders == prior.goHeaders && discovery.graph == prior.graph && slices.Equal(prior.tags, p.Tags) &&
+	if canReadPrior && discovery.graph == prior.graph &&
 		slices.Equal(alternates.directories, prior.external.options.GoCandidates) && slices.Equal(alternates.declarations, prior.external.alternateDeclarations) {
 		// The complete metadata, including every selected path, agrees with
 		// the prior build. The already pinned external scope covers it.
-		observed, scanErr := watch.Scan(ctx, prior.external.options)
-		if scanErr == nil && (!p.goHeaders || observed.Revision == prior.external.revision) {
+		if stopPriorScan != nil {
+			priorScan.Wait()
+			stats.StageNanos["prior-external-scan"] += int64(scanTime)
+		} else {
+			previousInputs, previousErr = watch.Scan(ctx, prior.external.options)
+		}
+		if previousErr == nil && (!p.goHeaders || previousInputs.Revision == prior.external.revision) {
 			discovery.external = prior.external
-			discovery.inputs = observed
-			if observed.Revision != prior.external.revision {
-				discovery.external = newExternalWitness(prior.external.options, observed.Revision)
+			discovery.inputs = previousInputs
+			if previousInputs.Revision != prior.external.revision {
+				discovery.external = newExternalWitness(prior.external.options, previousInputs.Revision)
 				discovery.external.alternateDeclarations = alternates.declarations
 			}
 		}
 	}
 	if discovery.external == nil {
+		if stopPriorScan != nil {
+			stopPriorScan()
+			priorScan.Wait()
+			previousInputs = watch.Snapshot{}
+		}
 		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes, p.goHeaders, alternates)
 	}
 	stats.elapsed("external-inventory", start)
@@ -173,6 +202,34 @@ func (w *externalWitness) current(ctx context.Context) (bool, error) {
 		return true, ctx.Err()
 	}
 	return w.observations.Observe(ctx)
+}
+
+// Both sides begin after analysis, must succeed, and finish before the
+// successor is visible. Cancellation only drops this caller's observation.
+func verifySuccessor(ctx context.Context, external *externalWitness, checkout func(context.Context) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if external == nil {
+		return checkout(ctx)
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var job sync.WaitGroup
+	job.Go(func() {
+		current, err := external.current(ctx)
+		if err == nil && !current {
+			err = ErrInputsChanged
+		}
+		if err != nil {
+			cancel(err)
+		}
+	})
+	if err := checkout(ctx); err != nil {
+		cancel(err)
+	}
+	job.Wait()
+	return context.Cause(ctx)
 }
 
 func (w *externalWitness) scan(ctx context.Context) (bool, error) {

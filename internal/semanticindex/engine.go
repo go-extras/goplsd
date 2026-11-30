@@ -312,14 +312,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	external := discovery.external
 	if p.validate != nil {
-		current, err := external.current(ctx)
-		if err != nil {
-			return Publication{}, err
-		}
-		if !current {
-			return Publication{}, ErrInputsChanged
-		}
-		if err := p.validate(ctx); err != nil {
+		if err := verifySuccessor(ctx, external, p.validate); err != nil {
 			return Publication{}, err
 		}
 	}
