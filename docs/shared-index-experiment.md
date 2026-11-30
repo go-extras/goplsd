@@ -210,7 +210,11 @@ It reports whole-product CPU through the end of the incremental boundary,
 the separate initial and incremental phases, and steady PSS sample ranges.
 The cold first-checkout summary adds worker startup, checkout admission, and
 the first verified query pair. This sum of recorded phases excludes gaps
-between the timers. The ten-checkout startup includes the fixed schedule.
+between the timers. Cumulative checkout service time sums the same admission
+and first-pair durations through each checkout, counting worker startup once
+and excluding scheduled pauses. The time to the last checkout's first answer
+uses its recorded start offset and includes the wait from the admission
+schedule. The ten-checkout startup also includes the full initial probe batch.
 With `--prepared`, the report validates the prepared worktrees and records
 the exact UTF-8 byte offsets, UTF-16 LSP positions, and query parameters as
 checkout-relative data. The first ten use the identical inputs. The

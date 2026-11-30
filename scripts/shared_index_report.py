@@ -4,6 +4,7 @@ import argparse
 from collections import defaultdict
 from hashlib import sha256
 from html import escape
+from itertools import accumulate
 import json
 import math
 from pathlib import Path
@@ -40,12 +41,15 @@ def observations(row, comparison):
 
 
 def resources(row):
-    first = row["initial"][0]
-    cold_ready = (row.get("workerStartupMs") or 0) + first["elapsedMs"]
+    initial = row["initial"]
+    startup = row.get("workerStartupMs") or 0
+    service = [item["elapsedMs"] + item["firstQueries"][0]["ms"] for item in initial]
     return {
         "workerStartupMs": row.get("workerStartupMs"),
-        "firstCheckoutReadyMs": cold_ready,
-        "firstCheckoutReadyAndQueryMs": cold_ready + first["firstQueries"][0]["ms"],
+        "firstCheckoutReadyMs": startup + initial[0]["elapsedMs"],
+        "firstCheckoutReadyAndQueryMs": startup + service[0],
+        "cumulativeCheckoutServiceMs": [startup + total for total in accumulate(service)],
+        "lastCheckoutFirstAnswerFromStartMs": startup + initial[-1]["actualStartOffsetMs"] + service[-1],
         "cohortStartupMs": row["initialWallMs"],
         "initialCPUSeconds": row["initialCPUSeconds"],
         "cpuThroughBoundarySeconds": row["boundary"].get("cpuAfterSeconds"),

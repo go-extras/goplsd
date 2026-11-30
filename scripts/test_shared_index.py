@@ -90,6 +90,17 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "decision manifest"):
             report.summarize(raw, controls, {}, "changed")
 
+    def test_checkout_service_time_excludes_scheduled_wait(self):
+        raw = report.oracle.MANIFEST.parent / "evidence" / "ptah" / "observations.json.gz"
+        row = next(r for r in evidence.read_json(raw)["observations"]
+                   if (r["repeat"], r["scenario"], r["arm"]) == (0, "identical", "prototype-reuse-on"))
+        timing = report.resources(row)
+        service = timing["cumulativeCheckoutServiceMs"]
+        self.assertEqual(len(service), 10)
+        self.assertEqual(service[0], timing["firstCheckoutReadyAndQueryMs"])
+        self.assertAlmostEqual(service[-1] / 1000, 26.92, places=2)
+        self.assertAlmostEqual(timing["lastCheckoutFirstAnswerFromStartMs"] / 1000, 100.46, places=2)
+
     def test_archived_pilot_rejects_a_wrong_warm_answer(self):
         pilot = report.oracle.MANIFEST.parent / "evidence" / "ptah-pilot"
         raw = evidence.read_json(pilot / "observations.json.gz")

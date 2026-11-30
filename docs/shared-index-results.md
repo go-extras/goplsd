@@ -1,7 +1,7 @@
 # Shared semantic index results
 
-**Status** — the synthetic qualification and first corrected Ptah repetition
-are complete. Four paired repetitions, the layout study, and the decision
+**Status** — the synthetic qualification and first two corrected Ptah
+repetitions are complete. Three paired repetitions, the layout study, and the decision
 remain open in [#49](https://github.com/go-extras/goplsd/issues/49).
 
 The candidate builds immutable Go package artifacts. A worktree binds to a
@@ -93,6 +93,32 @@ above describes one repetition. The decision gates require all five.
 [raw independent-process observations](../research/shared-index/evidence/ptah/independent.json.gz) ·
 [normalized oracle spans](../research/shared-index/evidence/ptah-pilot/oracle.json.gz) ·
 [exact query coordinates](../research/shared-index/evidence/query-coordinates.json)
+
+## Results across the first two repetitions
+
+These ranges compare shared gopls with the prototype using reuse. All values
+come from the two recorded repetitions. All 24 primary cells completed,
+with 2,676 definition/reference pairs replayed against the pinned oracle.
+The decision waits for five repetitions.
+
+| Change in the eleventh checkout | PSS with ten (GiB) | Incremental CPU (s) | First correct added answer (s) |
+| --- | ---: | ---: | ---: |
+| Identical | 10.15–10.89 → 0.62–0.64 | 30.65–30.83 → 2.07–2.17 | 3.96–4.10 → 1.43–1.45 |
+| Function body | 10.46–10.56 → 0.61–0.63 | 30.65–30.89 → 2.09–2.19 | 4.05–4.06 → 1.45–1.50 |
+| Exported API | 10.25–10.57 → 0.62 | 30.30–30.71 → 2.19–2.20 | 3.81–4.17 → 1.45–1.46 |
+
+Across the three scenarios, warm p50 ranged from 62.71 to 65.25 ms for
+shared gopls and 0.64 to 0.71 ms with reuse. Warm p95 ranged from 69.51 to
+167.79 ms for shared gopls and 1.11 to 1.25 ms with reuse. The incremental
+CPU threshold applies to the identical and function-body scenarios.
+
+In both identical comparisons, the reuse-on prototype recovered its cold
+start penalty by the fifth checkout in the cumulative service time. Across
+ten checkouts that sum was 26.92–27.17 seconds with reuse and 39.27–40.23
+seconds in shared gopls. Including scheduled pauses, the tenth checkout's
+first verified answer was ready at 100.46 seconds with reuse and
+102.42–102.57 seconds in shared gopls. These timings apply to the experiment's
+saved-file operations and the frozen admission schedule.
 
 ## Ptah identical-worktree pilot
 
