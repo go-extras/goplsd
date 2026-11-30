@@ -39,6 +39,10 @@ its native oracle, and the matched broker, Go SDK, and backend. It runs independ
 gopls, retained shared gopls, and the indexed MCP CLI over the same query pairs.
 Select `--arms indexed-mcp indexed-batch independent-gopls` to compare two
 MCP calls with one batch and the same native query pair.
+Add `indexed-snapshot` to measure explicitly versioned reads. Its first
+batch verifies the current inputs and obtains the token. The warm burst reads
+that version. The save workload discards the token after writing and measures
+the verified answer from a new version.
 The mixed workload adds one live editor with an unsaved buffer to each arm. The
 measurement covers the product processes and their descendants, including the
 MCP and editor launchers. Raw samples, topology checks, and failed runs are

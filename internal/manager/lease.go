@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -65,7 +66,8 @@ func (l *Lease) Metadata() Metadata {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e := l.entry
-	return Metadata{Identity: e.identity, Sequence: e.sequence, Revision: e.inventory.Revision, Fresh: e.fresh, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID}
+	return Metadata{Identity: e.identity, Sequence: e.sequence, Revision: e.inventory.Revision,
+		Fresh: e.fresh, Snapshot: e.snapshotToken, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID}
 }
 
 func (l *Lease) native(ctx context.Context) (Client, error) {
@@ -105,7 +107,7 @@ func (l *Lease) native(ctx context.Context) (Client, error) {
 
 // begin covers admission, refresh, native work and final validation with one
 // deadline. The caller must keep finish alive through native result handling.
-func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, usePublished bool) (context.Context, Client, Metadata, func(), error) {
+func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, usePublished bool, snapshot string) (context.Context, Client, Metadata, func(), error) {
 	m, e := l.manager, l.entry
 	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
 	stop := context.AfterFunc(l.ctx, cancel)
@@ -124,7 +126,6 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 		cleanup()
 		return nil, nil, Metadata{}, nil, err
 	}
-	e.active++
 	published := usePublished && e.fresh && e.sequence >= minSequence && e.session != nil && e.session.Identity() == e.identity
 	if published {
 		select {
@@ -133,6 +134,15 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 		default:
 		}
 	}
+	if snapshot != "" && (!published || !e.spec.Indexed || snapshot != e.snapshotToken) {
+		identity := e.identity
+		m.mu.Unlock()
+		permit.release()
+		err := requestError(ctx, identity, contract.CodeStaleGeneration, nil)
+		cleanup()
+		return nil, nil, Metadata{}, nil, err
+	}
+	e.active++
 	m.mu.Unlock()
 	detached := false
 	finish := func() {
@@ -342,6 +352,7 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 		return requestError(ctx, identity, contract.CodeStaleGeneration, nil)
 	}
 	e.inventory = after
+	e.snapshotToken = rand.Text()
 	e.fresh = true
 	e.failure = nil
 	e.state = "ready"
@@ -501,7 +512,7 @@ func (l *Lease) checkSessionAliveLocked(ctx context.Context) error {
 
 func (l *Lease) InitializeResult(parent context.Context) (*mcp.InitializeResult, Metadata, error) {
 	indexed := l.entry.spec.Indexed
-	ctx, client, metadata, finish, err := l.begin(parent, 0, 0, indexed)
+	ctx, client, metadata, finish, err := l.begin(parent, 0, 0, indexed, "")
 	if err != nil {
 		return nil, Metadata{}, err
 	}
@@ -542,7 +553,7 @@ func (l *Lease) ListTools(parent context.Context, params *mcp.ListToolsParams, m
 	if err != nil {
 		return nil, Metadata{}, err
 	}
-	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence, false)
+	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence, false, "")
 	if err != nil {
 		return nil, Metadata{}, err
 	}
@@ -563,7 +574,7 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 		return nil, Metadata{}, err
 	}
 	m, e := l.manager, l.entry
-	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence, e.spec.Indexed)
+	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence, e.spec.Indexed, "")
 	if err != nil {
 		return nil, Metadata{}, err
 	}
@@ -592,6 +603,32 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 		return nil, metadata, checkErr
 	}
 	return result, metadata, err
+}
+
+// CallSnapshotTool reads the explicitly named immutable indexed snapshot. It
+// checks the live binding and response limits without observing source inputs.
+func (l *Lease) CallSnapshotTool(parent context.Context, params *mcp.CallToolParams, minSequence uint64, snapshot string) (*mcp.CallToolResult, Metadata, error) {
+	if params == nil || snapshot == "" {
+		return nil, Metadata{}, requestError(parent, contract.Identity{}, contract.CodeInvalidConfiguration, nil)
+	}
+	data, err := json.Marshal(params)
+	if err != nil {
+		return nil, Metadata{}, requestError(parent, contract.Identity{}, contract.CodeInvalidConfiguration, err)
+	}
+	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence, true, snapshot)
+	if err != nil {
+		return nil, Metadata{}, err
+	}
+	defer finish()
+	result, err := client.CallTool(ctx, params)
+	if err != nil {
+		return nil, metadata, err
+	}
+	if err := l.acceptReconciled(ctx, metadata, result); err != nil {
+		return nil, metadata, err
+	}
+	metadata.Fresh = false
+	return result, metadata, nil
 }
 
 func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadata, params *mcp.CallToolParams) (*mcp.CallToolResult, Metadata, error) {
@@ -694,7 +731,7 @@ func (l *Lease) retryIndexed(ctx context.Context, previous Metadata, rejected wa
 // Refresh establishes the latest stable observed disk inventory without
 // invoking a native semantic tool. It can be used to obtain a minimum sequence.
 func (l *Lease) Refresh(parent context.Context) (Metadata, error) {
-	ctx, _, metadata, finish, err := l.begin(parent, 0, 0, false)
+	ctx, _, metadata, finish, err := l.begin(parent, 0, 0, false, "")
 	if err != nil {
 		return Metadata{}, err
 	}

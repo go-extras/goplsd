@@ -18,7 +18,8 @@ import shared_index_oracle as oracle
 
 INDEXED = "indexed-mcp"
 INDEXED_BATCH = "indexed-batch"
-INDEXED_ARMS = (INDEXED, INDEXED_BATCH)
+INDEXED_SNAPSHOT = "indexed-snapshot"
+INDEXED_ARMS = (INDEXED, INDEXED_BATCH, INDEXED_SNAPSHOT)
 SHARED = "shared-gopls"
 ARMS = (shared.INDEPENDENT, SHARED, INDEXED)
 SCENARIOS = ("saved", "mixed-editor")
@@ -27,11 +28,12 @@ ERROR_META = "go-extras.github.io/goplsd/error"
 
 
 class IndexedMCP:
-    def __init__(self, peer, root, *, batch=False):
+    def __init__(self, peer, root, arm):
         self.peer = peer
         self.root = root
-        self.batch = batch
+        self.arm = arm
         self.identity = None
+        self.snapshot = None
 
     def initialize(self):
         return self.peer.initialize(self.root)
@@ -43,10 +45,13 @@ class IndexedMCP:
             if operation == "references":
                 arguments["includeDeclaration"] = probe.query["includeDeclaration"]
             queries[operation] = arguments
-        if self.batch:
-            payload = self.call("goplsd_index_batch", {"queries": [
+        if self.arm != INDEXED:
+            arguments = {"queries": [
                 {"operation": operation, **arguments} for operation, arguments in queries.items()
-            ]})
+            ]}
+            if self.snapshot:
+                arguments["snapshot"] = self.snapshot
+            payload = self.call("goplsd_index_batch", arguments)
             return {operation: result["locations"] for operation, result in zip(queries, payload["results"], strict=True)}
         return {operation: self.call(f"goplsd_index_{operation}", arguments)["locations"]
                 for operation, arguments in queries.items()}
@@ -58,7 +63,7 @@ class IndexedMCP:
             raise ValueError(f"indexed query failed: {metadata.get(ERROR_META, {}).get('code', 'unknown')}")
         context = metadata.get(CONTEXT_META, {})
         identity = context.get("identity", {})
-        if not context.get("fresh") or not context.get("profileKey") or not all(identity.get(key) for key in
+        if context.get("fresh") is not (self.snapshot is None) or not context.get("profileKey") or not all(identity.get(key) for key in
                 ("contextId", "backendEpoch", "generation")):
             raise ValueError("indexed query lacks fresh generation provenance")
         if self.identity is None:
@@ -68,6 +73,11 @@ class IndexedMCP:
         payload = result.get("structuredContent", {})
         if payload.get("engine") != "shared-index" or payload.get("coverage") != "complete":
             raise ValueError("indexed query lacks complete coverage")
+        if self.arm == INDEXED_SNAPSHOT:
+            snapshot = context.get("snapshot")
+            if not snapshot or self.snapshot is not None and self.snapshot != snapshot:
+                raise ValueError("snapshot query changed its published version")
+            self.snapshot = snapshot
         return payload
 
 
@@ -104,7 +114,7 @@ def agent(args, env, runtime, arm, root, tree):
         command = [args.broker, "mcp", "--indexed", "--root", root, "--runtime-dir", runtime]
         with scale.process(command, env, root, "mcp-launcher", tree) as launch:
             peer = scale.Peer(launch.stdout.fileno(), launch.stdin.fileno(), args.timeout, lsp=False)
-            yield IndexedMCP(peer, root, batch=arm == INDEXED_BATCH)
+            yield IndexedMCP(peer, root, arm)
     else:
         mode = "retained" if arm == SHARED else "independent"
         with scale.lsp(args, env, root, mode, runtime, tree) as peer:
@@ -202,6 +212,7 @@ def source_save(row, root, fixture, expected, client, tree):
         started = time.monotonic_ns()
         if previous:
             client.identity = None
+            client.snapshot = None
         try:
             answer = observe_query(client, probe)
             if previous:
@@ -416,7 +427,7 @@ def main():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--go", default="go")
-    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH), default=list(ARMS))
+    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT), default=list(ARMS))
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--contexts", nargs="+", type=int, default=[1, 5, 10])
     parser.add_argument("--clients-per-worktree", type=int, default=1, metavar="N",

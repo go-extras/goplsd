@@ -169,6 +169,16 @@ All reads in a batch share this generation check and the checkout and
 dependency observations. A retry after a save reruns the whole batch against
 one successor.
 
+To request a particular published version, copy `snapshot` from
+`_meta["go-extras.github.io/goplsd/context"]` on a verified indexed result
+into the next batch's `snapshot` argument. Use the snapshot's canonical
+saved-file URIs, such as those returned in its locations. The answer uses the
+requested immutable input version and reports `fresh: false` because it does
+not observe disk changes. The token does not retain a snapshot. If the
+generation is replaced, retired, or unavailable, omit the token to get a
+newly verified version. After an edit, omit `snapshot` whenever the request
+must reflect the saved bytes.
+
 Use a separate native `goplsd mcp` connection for broader Go tools or explicit
 attachment to an editor's unsaved buffers. An indexed request uses its selected
 checkout and profile throughout and does not automatically open a native keeper.

@@ -65,10 +65,14 @@ func indexedQuerySchema(operation string, references bool) map[string]any {
 func indexedBatchTool() *mcp.Tool {
 	return &mcp.Tool{Name: indexBatch, Description: "Find definitions and references together in one verified saved-file snapshot.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"queries"}, "additionalProperties": false,
-			"properties": map[string]any{"queries": map[string]any{
-				"type": "array", "minItems": 1, "maxItems": maxIndexBatchQueries,
-				"items": map[string]any{"oneOf": []any{indexedQuerySchema("definition", false), indexedQuerySchema("references", true)}},
-			}},
+			"properties": map[string]any{
+				"queries": map[string]any{
+					"type": "array", "minItems": 1, "maxItems": maxIndexBatchQueries,
+					"items": map[string]any{"oneOf": []any{indexedQuerySchema("definition", false), indexedQuerySchema("references", true)}},
+				},
+				"snapshot": map[string]any{"type": "string", "minLength": 1, "maxLength": 128,
+					"description": "Read the published version identified in an indexed result. Omit to verify the latest inputs."},
+			},
 		}}
 }
 
@@ -150,7 +154,7 @@ func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contrac
 	if err := decodeIndexArguments(payload, &args); err != nil {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
-	locations, err := s.indexedLocations(ctx, identity, args, params.Name == indexReferences, lookup)
+	locations, err := s.indexedLocations(ctx, identity, args, params.Name == indexReferences, false, lookup)
 	if err != nil {
 		return nil, err
 	}
@@ -165,9 +169,33 @@ func decodeIndexArguments(payload []byte, target any) error {
 	return parser.Decode(target)
 }
 
+// The routing layer must distinguish a missing token from an invalid one. A
+// malformed version selection must never run as a latest disk query.
+func indexedSnapshotArgument(arguments any) (string, error) {
+	payload, err := json.Marshal(arguments)
+	if err != nil {
+		return "", failure(contract.CodeInvalidConfiguration, err)
+	}
+	var args struct {
+		Snapshot json.RawMessage `json:"snapshot"`
+	}
+	if err := json.Unmarshal(payload, &args); err != nil {
+		return "", failure(contract.CodeInvalidConfiguration, err)
+	}
+	if args.Snapshot == nil {
+		return "", nil
+	}
+	var token string
+	if err := json.Unmarshal(args.Snapshot, &token); err != nil || token == "" || len(token) > 128 {
+		return "", failure(contract.CodeInvalidConfiguration, err)
+	}
+	return token, nil
+}
+
 func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contract.Identity, payload []byte, lookup semanticindex.SnapshotLookup) (*mcp.CallToolResult, error) {
 	var args struct {
-		Queries []indexBatchQuery `json:"queries"`
+		Queries  []indexBatchQuery `json:"queries"`
+		Snapshot string            `json:"snapshot,omitempty"`
 	}
 	if err := decodeIndexArguments(payload, &args); err != nil || len(args.Queries) == 0 || len(args.Queries) > maxIndexBatchQueries {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
@@ -181,7 +209,7 @@ func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contra
 		if !references && query.Operation != "definition" {
 			return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, nil)
 		}
-		locations, err := s.indexedLocations(ctx, identity, query.indexArguments, references, lookup)
+		locations, err := s.indexedLocations(ctx, identity, query.indexArguments, references, args.Snapshot != "", lookup)
 		if err != nil {
 			return nil, err
 		}
@@ -202,7 +230,7 @@ func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contra
 	}}, nil
 }
 
-func (s *indexedSession) indexedLocations(ctx context.Context, identity contract.Identity, args indexArguments, references bool, lookup semanticindex.SnapshotLookup) ([]indexLocation, error) {
+func (s *indexedSession) indexedLocations(ctx context.Context, identity contract.Identity, args indexArguments, references, snapshot bool, lookup semanticindex.SnapshotLookup) ([]indexLocation, error) {
 	if args.ByteOffset == nil || *args.ByteOffset < 0 || (!references && args.IncludeDeclaration != nil) {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, nil)
 	}
@@ -210,9 +238,11 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 	if err != nil {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
-	path, err = project.CanonicalPath(path)
-	if err != nil || !watch.Within(s.root, path) {
-		return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
+	if !snapshot {
+		path, err = project.CanonicalPath(path)
+		if err != nil {
+			return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
+		}
 	}
 	relative, err := filepath.Rel(s.root, path)
 	if err != nil || relative == "." || !filepath.IsLocal(relative) {

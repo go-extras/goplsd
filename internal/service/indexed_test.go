@@ -19,6 +19,7 @@ import (
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/localipc"
+	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/semanticindex"
 	"github.com/go-extras/goplsd/internal/testmodule"
@@ -153,6 +154,13 @@ func TestIndexedMCPWorktreeIsolation(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(foreign.IsError, qt.IsTrue)
 	c.Assert(foreign.StructuredContent, qt.IsNil)
+	_, mainVersion := callIndexedBatchVersion(t, ctx, main, "", map[string]any{
+		"operation": "definition", "uri": watch.PathURI(mainFile), "byteOffset": strings.LastIndex(source, "Lookup"),
+	})
+	c.Assert(mainVersion.Snapshot, qt.Not(qt.Equals), "")
+	childQuery := map[string]any{"operation": "definition", "uri": watch.PathURI(childFile), "byteOffset": strings.LastIndex(changed, "Lookup")}
+	expectIndexedSnapshotFailure(t, ctx, other, mainVersion.Snapshot, contract.CodeStaleGeneration, childQuery)
+	expectIndexedSnapshotFailure(t, ctx, other, "", contract.CodeInvalidConfiguration, childQuery)
 	oldContexts := s.manager.Status().Contexts
 	c.Assert(oldContexts, qt.HasLen, 2)
 	epoch := oldContexts[0].Identity.BackendEpoch
@@ -383,8 +391,18 @@ func callIndexedTool(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 
 func callIndexedBatch(t *testing.T, ctx context.Context, client *mcp.ClientSession, queries ...map[string]any) [][]indexLocation {
 	t.Helper()
+	locations, _ := callIndexedBatchVersion(t, ctx, client, "", queries...)
+	return locations
+}
+
+func callIndexedBatchVersion(t *testing.T, ctx context.Context, client *mcp.ClientSession, snapshot string, queries ...map[string]any) ([][]indexLocation, manager.Metadata) {
+	t.Helper()
 	c := qt.New(t)
-	wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexBatch, Arguments: map[string]any{"queries": queries}})
+	args := map[string]any{"queries": queries}
+	if snapshot != "" {
+		args["snapshot"] = snapshot
+	}
+	wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexBatch, Arguments: args})
 	c.Assert(err, qt.IsNil)
 	c.Assert(wire.IsError, qt.IsFalse, qt.Commentf("result: %+v", wire))
 	payload, err := json.Marshal(wire.StructuredContent)
@@ -401,5 +419,23 @@ func callIndexedBatch(t *testing.T, ctx context.Context, client *mcp.ClientSessi
 	for i, item := range result.Results {
 		locations[i] = item.Locations
 	}
-	return locations
+	encoded, err := json.Marshal(wire.GetMeta()[bridge.MetadataKey])
+	c.Assert(err, qt.IsNil)
+	var metadata manager.Metadata
+	c.Assert(json.Unmarshal(encoded, &metadata), qt.IsNil)
+	return locations, metadata
+}
+
+func expectIndexedSnapshotFailure(t *testing.T, ctx context.Context, client *mcp.ClientSession, snapshot string, code contract.Code, queries ...map[string]any) {
+	t.Helper()
+	c := qt.New(t)
+	wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexBatch, Arguments: map[string]any{"queries": queries, "snapshot": snapshot}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(wire.IsError, qt.IsTrue)
+	c.Assert(wire.StructuredContent, qt.IsNil)
+	encoded, err := json.Marshal(wire.GetMeta()[contract.ErrorMetadataKey])
+	c.Assert(err, qt.IsNil)
+	var failure contract.Failure
+	c.Assert(json.Unmarshal(encoded, &failure), qt.IsNil)
+	c.Assert(failure.Code, qt.Equals, code)
 }
