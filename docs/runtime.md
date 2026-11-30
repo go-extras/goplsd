@@ -253,7 +253,8 @@ An opt-in indexed query can read the published immutable snapshot immediately.
 Indexed lookups and checkout verification can overlap within a context under
 the normal global request budget. A full checkout observation can serve the
 requests that registered before that observation started. The broker also
-verifies external content and the published generation before delivery.
+verifies external content alongside the checkout observation. Both checks
+and the published generation must agree before delivery.
 Ordinary saved-source changes can reconcile the index and trigger one retry
 within the original request deadline. Indexed maintenance checks readiness in
 the background when the request queue is empty. A new query in the same index

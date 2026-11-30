@@ -397,14 +397,14 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		return err
 	}
 	var snapshot watch.Snapshot
+	current := false
 	if retry != nil {
-		snapshot, err = e.indexedInventory.Observe(ctx)
+		snapshot, current, err = observeIndexedInputs(ctx, e.indexedInventory, session)
 	} else {
 		snapshot, err = watch.Scan(ctx, e.watchOptions)
-	}
-	current := false
-	if err == nil {
-		current, err = snapshotCurrent(ctx, session)
+		if err == nil {
+			current, err = snapshotCurrent(ctx, session)
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -441,6 +441,28 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
 	}
 	return nil
+}
+
+// Search results need both observations before delivery. Running them together
+// keeps independent checkout and dependency I/O within the same request slot.
+func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session) (watch.Snapshot, bool, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var current bool
+	var external sync.WaitGroup
+	external.Go(func() {
+		var err error
+		current, err = snapshotCurrent(ctx, session)
+		if err != nil {
+			cancel(err)
+		}
+	})
+	snapshot, err := checkout.Observe(ctx)
+	if err != nil {
+		cancel(err)
+	}
+	external.Wait()
+	return snapshot, current, context.Cause(ctx)
 }
 
 func (l *Lease) checkObservationLocked(ctx context.Context, session Session, metadata Metadata, retry *indexedRetry) error {

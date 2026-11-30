@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -11,6 +12,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 func TestConcurrentIndexedReadersRecheckGenerationAfterSave(t *testing.T) {
@@ -68,6 +71,102 @@ func TestConcurrentIndexedReadersRecheckGenerationAfterSave(t *testing.T) {
 	}
 	c.Assert(f.snapshot().opens, qt.Equals, 2)
 	c.Assert(m.Status().Active, qt.Equals, 0)
+}
+
+func TestIndexedDeliveryRequiresOverlappingCheckoutAndExternalProofs(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	checkoutStarted, externalStarted := make(chan struct{}), make(chan struct{})
+	checkoutDone, allowExternal := make(chan struct{}), make(chan struct{})
+	verify := func(ctx context.Context) (bool, error) {
+		close(externalStarted)
+		select {
+		case <-allowExternal:
+			return true, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	m := newTestManager(t, observedIndexFactory{fakeFactory: &fakeFactory{}, verify: verify}, nil)
+	spec := fixture(t, "indexed-parallel-proof")
+	spec.Indexed = true
+	lease := acquire(t, m, spec, "reader")
+	snapshot := lease.entry.inventory
+	lease.entry.indexedInventory.Close()
+	lease.entry.indexedInventory = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
+		close(checkoutStarted)
+		select {
+		case <-externalStarted:
+			close(checkoutDone)
+			return snapshot, nil
+		case <-ctx.Done():
+			return watch.Snapshot{}, ctx.Err()
+		}
+	})
+	type outcome struct {
+		result *mcp.CallToolResult
+		err    error
+	}
+	answer := make(chan outcome, 1)
+	go func() {
+		result, _, err := lease.CallTool(ctx, &mcp.CallToolParams{Name: "goplsd_index_definition"}, 0)
+		answer <- outcome{result, err}
+	}()
+	for _, step := range []<-chan struct{}{checkoutStarted, externalStarted, checkoutDone} {
+		select {
+		case <-step:
+		case <-ctx.Done():
+			t.Fatal("checkout and external verification did not overlap")
+		}
+	}
+	select {
+	case result := <-answer:
+		t.Fatalf("result returned before dependency verification: %+v", result)
+	default:
+	}
+	close(allowExternal)
+	select {
+	case result := <-answer:
+		qt.Assert(t, result.err, qt.IsNil)
+		qt.Assert(t, resultText(t, result.result), qt.Equals, "initial")
+	case <-ctx.Done():
+		t.Fatal("the verified result did not return")
+	}
+}
+
+func TestIndexedExternalFailureCancelsCheckoutProof(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	checkoutStarted, checkoutStopped := make(chan struct{}), make(chan struct{})
+	witnessErr := errors.New("external witness failed")
+	verify := func(ctx context.Context) (bool, error) {
+		select {
+		case <-checkoutStarted:
+			return false, witnessErr
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	m := newTestManager(t, observedIndexFactory{fakeFactory: &fakeFactory{}, verify: verify}, nil)
+	spec := fixture(t, "indexed-proof-failure")
+	spec.Indexed = true
+	lease := acquire(t, m, spec, "reader")
+	lease.entry.indexedInventory.Close()
+	lease.entry.indexedInventory = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
+		close(checkoutStarted)
+		<-ctx.Done()
+		close(checkoutStopped)
+		return watch.Snapshot{}, ctx.Err()
+	})
+	result, _, err := lease.CallTool(ctx, &mcp.CallToolParams{Name: "goplsd_index_definition"}, 0)
+	qt.Assert(t, err, qt.ErrorIs, witnessErr)
+	qt.Assert(t, result, qt.IsNil)
+	qt.Assert(t, lease.Metadata().Fresh, qt.IsFalse)
+	select {
+	case <-checkoutStopped:
+	case <-ctx.Done():
+		t.Fatal("checkout observation stayed live without a waiter")
+	}
 }
 
 func TestRetiringIndexJoinsCanceledDetachedReader(t *testing.T) {

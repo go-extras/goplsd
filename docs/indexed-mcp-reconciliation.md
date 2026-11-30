@@ -306,8 +306,7 @@ analysis, and publication after the driver records the edited inputs.
 
 The standalone benchmark retains a predecessor generation during each
 reconciliation. In the MCP reconnect path, the observed reuse has a resident
-sibling worktree. The larger paired run with an independent native oracle is
-in progress.
+sibling worktree.
 
 Run `go test ./internal/semanticindex -run '^$' -bench
 '^BenchmarkReconcileModuleAnnotation$' -benchtime=8x`. Use the same
@@ -315,3 +314,51 @@ Run `go test ./internal/semanticindex -run '^$' -bench
 [raw samples](../research/performance-evidence/indexed-mcp-module-reconciliation.json)
 identify both revisions. Rebuild the figure with
 `python3 scripts/plot_module_reconciliation.py <samples.json> <figure.svg>`.
+
+The same candidate engines also replayed the comment edit in the frozen
+2,045-package graph on Linux amd64. Each replay first changes source and
+positions, then adds a `go.mod` annotation to the live survivor. A fresh
+control and an independently launched gopls verify the final saved-file
+answers. Both builds matched the same normalized oracle digests in both
+blocks. The order was original, candidate, candidate, original.
+
+| Package key | Edit-to-publication observations | Median | Package hits | Parses | Type checks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| With declaration bytes, `2982d5d` | 13.11, 13.06 s | 13.09 s | 0 | 9,222 | 2,044 |
+| With selected inputs, `b1167e4` | 1.26, 1.19 s | 1.22 s | 2,045 | 0 | 0 |
+
+![Measured publication time and analysis work for the Go module annotation replay](scale-figures/indexed-mcp-module-replay.svg)
+
+The annotation stage was about 10.7 times faster in these two paired blocks.
+This measures the index publication after an edit with its previous generation
+retained. The [raw replays](../research/performance-evidence/indexed-declaration-replays)
+include the full churn and fresh-control stages, both exact binary identities,
+and the oracle digests. Build `./research/shared-index` from each measured
+revision. Use `scripts/shared_index_retention.py` from `b1167e4` for both
+builds, with the [frozen fixture and pinned tools](shared-index-experiment.md#reproduce-the-experiment)
+and `--repetitions 1` per run. Reduce and plot the timed stage with Matplotlib
+installed.
+
+```sh
+raw=research/performance-evidence/indexed-declaration-replays
+python3 scripts/reduce_module_reconciliation.py \
+  --before "$raw"/declaration-before-1.json "$raw"/declaration-before-2.json \
+  --after "$raw"/declaration-after-1.json "$raw"/declaration-after-2.json \
+  --summary declaration-replay-summary.json
+python3 scripts/plot_module_reconciliation.py declaration-replay-summary.json \
+  docs/scale-figures/indexed-mcp-module-replay.svg
+```
+
+## Overlapping checkout and dependency checks
+
+Immutable indexed queries can start the checkout and dependency observations
+together under one request slot and deadline. Delivery requires both proofs
+and the original generation and sequence. A failed check cancels the
+request's participation in the other observation. A shared observation can
+continue for its other callers.
+
+A regression test holds the external check open while the checkout check
+finishes. The query returns only after the external proof completes. A
+second test verifies that external I/O failure cancels an unshared checkout
+observation and prevents delivery. The process-tree A/B measures latency,
+CPU, and memory for this scheduling change.
