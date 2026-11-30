@@ -656,6 +656,48 @@ bound to disk observations now set `goindex=0` for package discovery, so Go
 reads the current selection and the index refuses the invalid package. The
 test also restores the file and verifies recovery to the previous answer.
 
+Two paired Linux amd64 blocks isolated the header proof with the original Go
+metadata loader. Each trial measured six warm definition/reference pairs
+and one function-body save. Two independent gopls trials used the same input
+and ran between the blocks. All trials matched the appropriate oracle, and
+both indexed builds retained their epoch after the save.
+
+| Mode | Warm pair (median by block) | Warm burst CPU by block | Save to verified answer by block |
+| --- | ---: | ---: | ---: |
+| Independent gopls | 47.6, 45.4 ms | 0.47, 0.44 s | 66.1, 64.7 ms |
+| Full hashes, `7b069c2` | 1.257, 1.263 s | 11.69, 11.79 s | 5.34, 5.37 s |
+| Header proof, `e5f2a9b` | 1.145, 1.149 s | 11.09, 10.92 s | 5.03, 5.08 s |
+
+![Warm queries, save response, and warm CPU after projecting Go headers](scale-figures/indexed-mcp-go-header-proof.svg)
+
+The initial external inventory hashed 142,428,167 of 255,494,379 bytes in
+the candidate, a 44% reduction. The median warm pair fell about 9% in both
+blocks and time to the first verified answer after a function-body edit fell
+5–6%. The independent gopls warm pair remained about 25 times faster.
+
+Use `scripts/scale_indexed_mcp.py` from `e5f2a9b`, with the accompanying
+`scale_shared_index.py`, and the same sequence as the reconnect comparison.
+Set `--contexts 1 --scenarios saved --rounds 6 --extended --save-body`. The
+`go-header-verify-*.json` [raw files](../research/performance-evidence/indexed-observations)
+include all verified pairs and the candidate's actual hash counters. Rebuild
+the chart with `compare_indexed_observations.py`.
+
+The final build `cd33e72` also bypasses the Go toolchain's module index for
+observed inputs. Two later trials used the identical harness and fixture.
+The pooled median warm pair was **1.137 s**, the median to the verified
+post-save pair was **5.144 s**, and median burst CPU was **10.92 s**. Median
+steady PSS was **354 MiB** versus **2,929 MiB** in the independent control.
+The median initial connection and checked pair took **18.81 s**. It took
+19.74 s across the two earlier header-proof trials. The final build hashed
+the same 142,428,167 bytes and retained the epoch in both saves. The two
+later trials show the combined behavior under this workload.
+
+![Current indexed build and independent gopls on the warm and save workload](scale-figures/indexed-mcp-go-header-current.svg)
+
+The two sequential trials are in `go-header-verify-fresh-loader.json`.
+Run `cd33e72` with `--repeats 2` and otherwise identical arguments. The chart
+uses that file, both full-hash trials, and the independent control.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations
