@@ -220,7 +220,26 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	if owned.ExternalBytes > owned.ExternalHashedBytes {
 		c.Assert(status.Contexts[0].Identity, qt.Equals, prior)
 	}
-	prior = status.Contexts[0].Identity
+
+	// A downloaded module has a Go metadata cache distinct from the index.
+	// Activating a second Value declaration must fail even if the original
+	// selected package stays in the toolchain's module metadata cache.
+	tagPath := filepath.Join(filepath.Dir(dependency), "tagged.go")
+	c.Assert(os.Chmod(tagPath, 0o600), qt.IsNil)
+	tagInfo, err := os.Stat(tagPath)
+	c.Assert(err, qt.IsNil)
+	active := strings.Replace(indexedDependencyTagged, "freebsd", "linux  ", 1)
+	c.Assert(int64(len(active)), qt.Equals, tagInfo.Size())
+	c.Assert(os.WriteFile(tagPath, []byte(active), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(tagPath, tagInfo.ModTime(), tagInfo.ModTime()), qt.IsNil)
+	failed, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: arguments})
+	c.Assert(err, qt.IsNil)
+	c.Assert(failed.IsError, qt.IsTrue)
+	c.Assert(failed.StructuredContent, qt.IsNil)
+	c.Assert(os.WriteFile(tagPath, []byte(indexedDependencyTagged), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(tagPath, tagInfo.ModTime(), tagInfo.ModTime()), qt.IsNil)
+	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, arguments), qt.DeepEquals, before)
+	prior = s.manager.Status().Contexts[0].Identity
 
 	info, err := os.Stat(dependency)
 	c.Assert(err, qt.IsNil)
@@ -288,13 +307,14 @@ func serveIndexedFixture(t *testing.T, ctx context.Context) (*Service, *coldFact
 }
 
 const indexedDependencySource = "package dependency\nvar Value int = 0\n"
+const indexedDependencyTagged = "//go:build freebsd\n\npackage dependency\n\nvar Value int = 1\n"
 
 func installIndexedDependency(t *testing.T, ctx context.Context, root, moduleCache string) string {
 	t.Helper()
 	c := qt.New(t)
 	const module = "example.test/dependency"
 	const filename = "dependency.go"
-	proxy := testmodule.Proxy(t, module, map[string]string{filename: indexedDependencySource})
+	proxy := testmodule.Proxy(t, module, map[string]string{filename: indexedDependencySource, "tagged.go": indexedDependencyTagged})
 	// #nosec G204 -- The verified test Go SDK loads a fixture from a local proxy in an owned temporary directory.
 	command := exec.CommandContext(ctx, testGo(t), "mod", "download", "-modcacherw", module)
 	command.Dir = root

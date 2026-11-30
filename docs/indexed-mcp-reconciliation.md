@@ -648,6 +648,14 @@ test-body edit and that changed selected dependency bytes still force a new
 generation. These are Linux target fixtures. Other Go SDKs keep the full
 hash policy.
 
+An additional MCP regression changes the tag of a file in an extracted Go
+module while preserving size and mtime. This brings a second declaration
+into the package. Before the fix, the toolchain's cached module metadata
+omitted the newly selected file and the MCP query succeeded. Indexed builds
+bound to disk observations now set `goindex=0` for package discovery, so Go
+reads the current selection and the index refuses the invalid package. The
+test also restores the file and verifies recovery to the previous answer.
+
 ## Overlapping checkout and dependency checks
 
 Immutable indexed queries can start the checkout and dependency observations

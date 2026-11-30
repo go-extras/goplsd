@@ -25,15 +25,16 @@ def compare(variants):
             current = {key: data[key] for key in WORKLOAD_KEYS}
             current["saveVariant"] = data.get("saveVariant")
             reconnect = current["saveVariant"] == "module-comment-reconnect"
+            body_save = current["saveVariant"] == "body"
             role_attribution = bool(current["samples"].get("pssByRole"))
             arms = data["arms"]
-            if reconnect:
+            if reconnect or body_save:
                 del current["repeats"]
-            if reconnect or role_attribution:
+            if reconnect or body_save or role_attribution:
                 del current["arms"]
             if workload is None:
                 workload = current
-            allowed = (["indexed-mcp"], ["independent-gopls"]) if reconnect or role_attribution else (["indexed-mcp"],)
+            allowed = (["indexed-mcp"], ["independent-gopls"]) if reconnect or body_save or role_attribution else (["indexed-mcp"],)
             if current != workload or arms not in allowed or data["smoke"]:
                 raise ValueError(f"{path.name} has a different workload")
             revision = data["brokerVCS"]["vcs.revision"]
@@ -138,6 +139,11 @@ def main():
                        ("reconnectCPUSeconds", "CPU for the reconnect", 1),
                        ("attachSeconds", "Initial connection", 1))
             plot_bursts(result["rows"], args.figure, styles, metrics, "Reconnect after a go.mod comment edit")
+        elif result["workload"]["saveVariant"] == "body" and {(row["scenario"], row["contexts"]) for row in result["rows"]} == {("saved", 1)}:
+            metrics = (("warmPairMs", "Median definition and references", 1000),
+                       ("saveToCorrectMs", "Save to verified answer", 1000),
+                       ("warmCPUSeconds", "CPU for the warm burst", 1))
+            plot_bursts(result["rows"], args.figure, styles, metrics, "Warm requests and a saved function-body edit")
         elif clients > 1 and {(row["scenario"], row["contexts"]) for row in result["rows"]} == {("saved", 1)}:
             metrics = (("warmPairMs", "Median definition and references", 1000),
                        ("warmWallSeconds", "Full concurrent burst", 1),

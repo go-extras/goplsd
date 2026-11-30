@@ -23,8 +23,12 @@ type discoveredInputs struct {
 
 func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, error) {
 	stats := builder.stats
+	environment := e.environment
+	if p.inputs != nil {
+		environment = freshMetadataEnvironment(environment)
+	}
 	start := time.Now()
-	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
+	order, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.maxBytes, stats)
 	if err != nil {
 		return discoveredInputs{}, err
 	}
@@ -81,7 +85,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		stats.MetadataMatches++
 		return discovery, nil
 	}
-	confirmed, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.maxBytes, stats)
+	confirmed, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.maxBytes, stats)
 	if err != nil {
 		return discoveredInputs{}, err
 	}
