@@ -206,6 +206,8 @@ still fail validation.
 
 The report checks the raw oracle's SHA-256 and replays the expected digest
 sequence for each initial, warm, background, and eleventh-worktree answer.
+It recomputes steady PSS from the five samples and incremental CPU from the
+two process-tree counters, rejecting inconsistent aggregates.
 It reports whole-product CPU through the end of the incremental boundary,
 the separate initial and incremental phases, and steady PSS sample ranges.
 The cold first-checkout summary adds worker startup, checkout admission, and

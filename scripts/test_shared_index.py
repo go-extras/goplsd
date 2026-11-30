@@ -101,6 +101,22 @@ class EvidenceTests(unittest.TestCase):
         self.assertAlmostEqual(service[-1] / 1000, 26.92, places=2)
         self.assertAlmostEqual(timing["lastCheckoutFirstAnswerFromStartMs"] / 1000, 100.46, places=2)
 
+    def test_resource_gates_rederive_pss_and_cpu(self):
+        folder = report.oracle.MANIFEST.parent / "evidence"
+        raw = evidence.read_json(folder / "ptah" / "observations.json.gz")
+        row = raw["observations"][0]
+        protocol = report.oracle.manifest()
+        comparison = protocol["comparison"]
+        report.observations(row, comparison)
+        with self.assertRaisesRegex(ValueError, "steady PSS differs"):
+            report.observations(dict(row, steadyPSSBytes=row["steadyPSSBytes"] + 1), comparison)
+        control = next(r for r in raw["observations"] if r["scenario"] == "ten-only")
+        boundary = dict(control["boundary"], cpuSeconds=control["boundary"]["cpuSeconds"] + 1)
+        controls = evidence.read_json(folder / "controls-fixed.json.gz")
+        with self.assertRaisesRegex(ValueError, "ten-only: recorded incremental CPU differs"):
+            report.summarize(dict(raw, observations=[dict(control, boundary=boundary)]), controls,
+                             protocol, scale.digest(report.oracle.MANIFEST))
+
     def test_archived_pilot_rejects_a_wrong_warm_answer(self):
         pilot = report.oracle.MANIFEST.parent / "evidence" / "ptah-pilot"
         raw = evidence.read_json(pilot / "observations.json.gz")

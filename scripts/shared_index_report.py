@@ -30,12 +30,22 @@ def observations(row, comparison):
     warm = [query["ms"] for client in row["warm"] for query in client]
     if len(warm) != comparison["initialWorktrees"] * comparison["warmRoundsPerWorktree"]:
         raise ValueError("observation has an incomplete warm workload")
+    samples = [sample["pssBytes"] for sample in row["steady"]]
+    if len(samples) != 5:
+        raise ValueError("observation has an incomplete steady PSS sampling window")
+    steady = statistics.median(samples) if None not in samples else None
+    if steady != row["steadyPSSBytes"]:
+        raise ValueError("recorded steady PSS differs from the sample median")
     boundary = row["boundary"]
+    before, after = boundary["cpuBeforeSeconds"], boundary["cpuAfterSeconds"]
+    cpu = after - before if None not in (before, after) else None
+    if cpu != boundary["cpuSeconds"]:
+        raise ValueError("recorded incremental CPU differs from the boundary counters")
     return {
-        "steadyPSS": row["steadyPSSBytes"],
+        "steadyPSS": steady,
         "warmP50": percentile(warm, .5),
         "warmP95": percentile(warm, .95),
-        "incrementalCPU": boundary["cpuSeconds"],
+        "incrementalCPU": cpu,
         "firstCorrect": boundary.get("firstCorrectMs"),
     }
 
@@ -77,12 +87,18 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
         raise ValueError("the decision requires first-pair latency and stable process CPU samples")
     comparison = protocol["comparison"]
     repeated = defaultdict(dict)
+    measured = defaultdict(dict)
     for row in raw["observations"]:
         key = (row["scenario"], row["repeat"])
         arm = row["arm"]
         if arm in repeated[key]:
             raise ValueError("duplicate paired observation")
         repeated[key][arm] = row
+        if row["complete"]:
+            try:
+                measured[key][arm] = observations(row, comparison)
+            except ValueError as error:
+                raise ValueError(f"{key[1]} {arm} {key[0]}: {error}") from error
     limits = protocol["gates"]
     gates = {}
     lifecycle = controls.get("lifecycle", {})
@@ -104,11 +120,10 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
         checks = {}
         ratios = defaultdict(list)
         for repeat in range(comparison["repetitions"]):
-            group = repeated[scenario, repeat]
-            native, sharing, control = (group.get(arm, {}) for arm in comparison["arms"])
-            if not all(row.get("complete") for row in (native, sharing, control)):
+            group = measured[scenario, repeat]
+            if any(arm not in group for arm in comparison["arms"]):
                 continue
-            before, after = (observations(row, comparison) for row in (native, sharing))
+            before, after = (group[arm] for arm in ("shared-gopls", "prototype-reuse-on"))
             for metric in before:
                 if before[metric] is not None and before[metric] > 0 and after[metric] is not None and after[metric] >= 0:
                     ratios[metric].append({"run": repeat, "baseline": before[metric], "sharing": after[metric],
@@ -142,7 +157,7 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
             off, on = (group.get(arm, {}) for arm in ("prototype-reuse-off", "prototype-reuse-on"))
             if not off.get("complete") or not on.get("complete"):
                 continue
-            before, after = (observations(row, comparison) for row in (off, on))
+            before, after = (measured[scenario, repeat][arm] for arm in ("prototype-reuse-off", "prototype-reuse-on"))
             paired = {name: {"reuseOff": before[name], "reuseOn": after[name]} for name in before}
             pairs.append({"run": repeat, "metrics": paired,
                           "reuseOffArtifacts": off["candidateStats"]["uniquePayloads"],
@@ -151,9 +166,9 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
                           "reuseOnWork": on["boundary"].get("added", {}).get("work")})
         reuse_pairs[scenario] = pairs
     ten_only = {
-        arm: [repeated["ten-only", repeat][arm]["boundary"]["cpuSeconds"]
+        arm: [measured["ten-only", repeat][arm]["incrementalCPU"]
               for repeat in range(comparison["repetitions"])
-              if repeated["ten-only", repeat].get(arm, {}).get("complete")]
+              if arm in measured["ten-only", repeat]]
         for arm in comparison["arms"]
     }
     no_duplicate = []
