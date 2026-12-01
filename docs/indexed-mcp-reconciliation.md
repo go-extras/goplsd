@@ -7651,3 +7651,98 @@ All ordinary calls still verified the checkout and external files. These
 measurements support the small allocation fix. They leave the incremental
 cost and end-to-end benefit of maintaining lookup tables open.
 [Raw timings, oracle checks, and exact patch](../research/performance-evidence/darwin-index-fact-routes.json.gz)
+
+
+## Reusing importer artifacts after private package edits
+
+The shared index normally includes every direct dependency's complete artifact
+key in the importing package's key. A private implementation edit can
+therefore invalidate every transitive importer. The experimental build
+keeps the complete source key for the package being edited. For an importer
+it computes a separate key from the exact serialized Go export data, the
+recursive import proofs, selected file names, non-Go input digests, toolchain,
+profile, module/provider identity, and import aliases. Imported external
+packages still use their full keys. Every checkout goes through its ordinary
+freshness checks. New or incompatible inputs rebuild the relevant packages. [Reviewable Go implementation and regression test](../research/goplsd-patches/importer-export-key.patch)
+
+### Two simultaneous checkout snapshots
+
+Both builds admitted the base checkout and then a second checkout to the same
+engine. In the frozen workload the API variant followed the body variant.
+The private-literal workload used a separate fresh engine per arm. The
+one-byte mutation kept file length and mtime fixed. We selected its package
+by counting workspace importers, then verified the changed checkout's
+definition and references with the independent native backend. Elapsed time
+includes discovery, inventory, and index construction for the added checkout.
+These are engine timings with one observation per cell on a shared Mac.
+
+| Corpus and edit | Packages type-checked | Go files parsed | Added checkout elapsed, s |
+| --- | ---: | ---: | ---: |
+| large · frozen · body | 8 → 8 | 10 → 10 | 1.414 → 2.573 |
+| large · frozen · api | 8 → 8 | 10 → 10 | 1.397 → 2.634 |
+| large · private-literal · body | 611 → 1 | 2555 → 24 | 8.735 → 1.501 |
+| x-net · frozen · body | 4 → 4 | 82 → 82 | 0.293 → 0.292 |
+| x-net · frozen · api | 4 → 4 | 82 → 82 | 0.311 → 0.296 |
+| x-net · private-literal · body | 7 → 7 | 47 → 47 | 0.455 → 0.392 |
+
+In the large private-literal workload, 610 workspace packages depended
+transitively on the changed package. The candidate checked one package
+and kept the other 610 artifacts. The owning package's updated source still
+went through the checker. The x/net private edit had six transitive importers.
+A diagnostic found that the changed package emitted different export bytes,
+so the candidate correctly declined reuse along that chain. The frozen edits
+also kept their original check counts. The size of the dependency graph and
+export equivalence both matter.
+
+The synthetic regression distinguishes a private change (18 checks to one)
+from an exported constant change (18 checks), confirms independent definition
+positions in divergent checkouts, and rejects an edit that makes a caller
+ill-typed. The semantic index race suite and four real service race tests passed.
+A separate regression compared a cold, source-checked package with an importer
+rehydrated from export data. It checked exact facts for a generic alias and
+an interface with a private method, an owning-package reference that changed
+between checkouts, and refusal to publish a now-invalid interface assignment.
+
+The measured patch omitted its two new hash operations from the internal
+hash counters. Measured wall time and process-tree CPU include both operations.
+The reviewable patch accounts for both export bytes and encoded proof bytes.
+It passed the index race suite and reproduced one type check in 3.69 seconds on
+the large independent checkout. The final row below measures that exact build. The archive includes both source revisions.
+
+### From saving a file to a changed answer
+
+This independent experiment used one large checkout on macOS and the same
+pinned backend in both indexed builds and both direct modes. It added a private test function to the
+high-fanout package. A save swapped two equal-length local variable names.
+The independent oracle confirmed different definition and reference positions
+before and after the write. Each completed row returned the new answer.
+The harness sent each direct LSP session a watched-file notification after the write.
+The indexed MCP connection discovered the edit on its next ordinary query.
+Each indexed arm also had to publish a successor generation. CPU covers
+the product process tree during the save. Footprint is the settled sample
+and run peak. Each row contains one save. The two indexed builds repeat in reverse order after the direct gopls controls. The first setup attempt
+failed before product startup while copying history from the source snapshot.
+The next attempt reached the save but then called a mixed-editor diagnostic in a saved-only cell. The measured trials used a one-revision clone and ran the editor diagnostic only when an editor was present.
+
+| Arm | First correct answer, ms | Save CPU, s | Failed attempts before success | Settled / peak footprint, GiB |
+| --- | ---: | ---: | ---: | ---: |
+| goplsd · Full dependency keys | 9054.4 | 10.11 | 0 | 0.83 / 0.90 |
+| goplsd · Export-based keys | 455.6 | 0.95 | 0 | 0.81 / 0.82 |
+| Retained shared gopls | 56.9 | 0.21 | 0 | 3.13 / 3.13 |
+| Independent gopls | 48.0 | 0.12 | 0 | 2.96 / 2.96 |
+| goplsd · Export-based keys, reverse order | 395.2 | 0.77 | 0 | 0.82 / 0.82 |
+| goplsd · Full dependency keys, reverse order | 7473.8 | 8.63 | 0 | 0.81 / 0.86 |
+| goplsd · Export-based keys, corrected counters | 384.2 | 0.84 | 0 | 0.80 / 0.84 |
+
+Across the two order blocks, the save-to-correct time changed from
+9.05 to 0.46 seconds and from
+7.47 to 0.40 seconds.
+The single direct observations were 57 and 48 ms for shared
+and independent gopls. The final build with the corrected counters returned the new pair in 384 ms.
+The broker still took longer to return its verified answer.
+
+The checkout experiment establishes a type-check reduction for one
+high-fanout edit. The service comparison tests the independently observable
+effect for an edit in that package. The share of ordinary edits with identical
+export bytes, the cost across longer churn, and parity with direct gopls for
+unchanged requests remain open. [Exact patch, raw observations, and selection rule](../research/performance-evidence/darwin-export-closure.json.gz)
