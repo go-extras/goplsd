@@ -375,6 +375,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	}
 	stats := builder.stats
 	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact),
+		sourceImports: make(map[string]packageVersion), readSources: builder.readSources,
 		stats: stats, layout: e.layout, goHeaders: goHeaders}
 	keys := make(map[string]string, len(order))
 	set := make(packageSet, len(order))
@@ -410,10 +411,18 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 			if err != nil {
 				return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
 			}
+			payload.importerKey, err = version.importerKey(payload.exports, stats)
+			if err != nil {
+				return nil, err
+			}
 		} else {
 			stats.Hits++
+			if payload.sourceExports {
+				// Facts still match. Only a checker importing this package needs its source.
+				batch.sourceImports[input.ImportPath] = packageVersion{input: input, sources: version.sources}
+			}
 		}
-		keys[input.ImportPath] = key
+		keys[input.ImportPath] = payload.importerKey
 		batch.artifacts[input.ImportPath] = payload
 		set[input.ImportPath] = binding{payload, !input.DepOnly}
 	}

@@ -180,8 +180,18 @@ M3 adds [explicit cross-project search](search.md) and the [controlled measureme
 The [shared-index experiment](shared-index-experiment.md) adds a standalone
 saved-file index and a paired resource harness. Its research driver uses the
 same [semantic index engine](../internal/semanticindex) that is being integrated
-into the service. The published measurements refer to the frozen source revisions
-listed in the experiment report.
+into the service. The index checks changed Go sources in their owning package.
+For a local dependency, unchanged Go export data can preserve its callers'
+artifacts across worktrees. Reuse also requires matching transitive import
+identities, selected file names, non-Go inputs, module resolution, build
+profile, and toolchain. Some inferred anonymous interfaces carry methods from
+another package. The pinned Go export format can lose the declaring package
+when it serializes such an interface through a facade. The index retains the
+matching lookup facts and uses verified source if a checker later imports this
+package or a dependent with the same limitation. The temporary type graph is
+scoped to the current build. An artifact hit can therefore coincide with a
+source type-check. The source-import timer includes nested imports. Published
+measurements refer to the frozen revisions listed in the experiment report.
 
 `cmd/goplsd` owns signals and process exit. `internal/cli.RunContext` accepts
 context, arguments and streams; protocol invocations use private broker IPC.
