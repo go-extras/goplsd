@@ -331,10 +331,11 @@ func TestPublishedSnapshotAvoidsBothInputObservations(t *testing.T) {
 	}}, nil)
 	lease := acquire(t, m, spec, "reader")
 	lease.entry.indexedInventory.Close()
-	lease.entry.indexedInventory = watch.NewObservation(func(context.Context) (watch.Snapshot, error) {
+	observeCheckout := func(context.Context) (watch.Snapshot, error) {
 		scans.Add(1)
 		return watch.Snapshot{}, unavailable
-	})
+	}
+	lease.entry.indexedInventory = watch.NewObservation(observeCheckout)
 	snapshot := lease.Metadata().Snapshot
 	c.Assert(snapshot, qt.Not(qt.Equals), "")
 
@@ -353,8 +354,13 @@ func TestPublishedSnapshotAvoidsBothInputObservations(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, unavailable)
 	c.Assert(result, qt.IsNil)
 	c.Assert(scans.Load() > 0, qt.IsTrue)
+	// The failed current request may cancel its waiter before the shared
+	// checkout worker exits. Join that work before measuring the stale request.
+	lease.entry.indexedInventory.Close()
+	lease.entry.indexedInventory = watch.NewObservation(observeCheckout)
 	before := scans.Load()
 	result, _, err = lease.CallSnapshotTool(t.Context(), params, 0, snapshot)
+	lease.entry.indexedInventory.Close()
 	c.Assert(result, qt.IsNil)
 	typed, ok := errors.AsType[*contract.Error](err)
 	c.Assert(ok, qt.IsTrue)
