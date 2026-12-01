@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macProofWorkerMixedComparison">macOS · Dynamic proof workers · Mixed comparison</option>
             <option value="macWarmPGOScreen">macOS · Warm PGO · Two execution orders</option>
             <option value="macOperationScopeShadow">macOS · Definition proof scope · Shadow study</option>
             <option value="macVerifierWorkerTrace">macOS · Warm proof workers · Trace</option>
@@ -1401,6 +1402,16 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macProofWorkerMixedComparison: {
+        title: "Fixed partitions and bounded dynamic proof chunks",
+        context: "Five active checkouts and one native editor. Blocks A and B ran in opposite orders.",
+        evidence: "dynamic-chunks-with-five-worktrees-and-one-native-editor",
+        metrics: [["First warm pair p50", "ms", 1], ["First warm CPU", "s", 2], ["First later mixed p50", "ms", 1], ["Second later mixed p50", "ms", 1], ["Combined later mixed CPU", "s", 2]],
+        rows: [["A-control", "baseline", 454.1043545, 34.27245983333336, 222.492021, 291.03754200000003, 32.43081104166666],
+               ["A-dynamic", "candidate", 471.2946045, 32.26452383333333, 241.1235625, 286.880875, 33.50428658333331],
+               ["B-dynamic", "candidate", 376.167646, 31.794374500000004, 241.584146, 243.28227049999998, 34.677314041666676],
+               ["B-control", "baseline", 635.0360215000001, 25.663625583333328, 418.9896875, 442.363709, 37.05358875000002]]
       },
       macWarmPGOScreen: {
         title: "Profile-guided optimization screening",

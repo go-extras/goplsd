@@ -7177,3 +7177,31 @@ directions. This benchmark uses one checkout. Mixed concurrency is the
 remaining test for this scheduler hypothesis.
 
 [Raw comparisons, tested overlay, and native probe](../research/performance-evidence/darwin-warm-compiler-libc-and-chunks.json.gz)
+
+
+### Dynamic chunks with five worktrees and one native editor
+
+The fixed and dynamic proof builds used the same backend, SDK and pinned
+inputs on the local Mac. Each cell served five active MCP agents and a
+native editor. The first burst and both later mixed bursts each verified
+60 saved-file query pairs and 12 overlay queries. The second execution
+block reversed the variant order. The late diagnostic runs only the two
+mixed windows and keeps all connections alive between them.
+
+| Block and arm | First warm p50, ms | First warm CPU, s | Later mixed p50, ms | Total CPU over both later mixed windows, s | Host busy fraction in later mixed windows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A-control | 454.1 | 34.27 | 222.5 / 291.0 | 32.43 | 85% / 92% |
+| A-dynamic | 471.3 | 32.26 | 241.1 / 286.9 | 33.50 | 85% / 90% |
+| B-dynamic | 376.2 | 31.79 | 241.6 / 243.3 | 34.68 | 85% / 86% |
+| B-control | 635.0 | 25.66 | 419.0 / 442.4 | 37.05 | 99% / 100% |
+
+Dynamic scheduling changed the combined CPU of the two late mixed
+windows by +3.3% in block A and -6.4% in block B.
+Host utilization includes the measured process tree and concurrent host
+work. The block B control ran at 99–100% host utilization, 13–15 percentage
+points higher than its dynamic arm. The CPU deltas change sign between
+blocks. This screen gives insufficient grounds for adopting the tested
+scheduler. The trace's ideal balancing estimate holds total worker time
+fixed. Dynamic chunks can change parent-cache locality and the number of
+times a parent directory is opened.
+[Raw timings and driver delta](../research/performance-evidence/darwin-dynamic-worker-mixed-comparison.json.gz)
