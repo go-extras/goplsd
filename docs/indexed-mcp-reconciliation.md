@@ -6286,3 +6286,38 @@ An independent filesystem study found mapped stores visible to readers before
 that count changed. Equality of that counter therefore cannot replace the
 current content-verification contract. [Darwin generation attribute](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/man/man2/getattrlist.2)
 [Independent APFS mutation measurements](https://github.com/jlevy/fdu/blob/main/docs/project/research/research-2026-09-27-disk-growth-change-sources.md)
+
+
+## Current append of an identical or body-edit worktree
+
+The exact current candidate and direct retained shared gopls use the same
+pinned Go SDK, backend, fixture, build profile, offline caches, and oracle.
+Ten active clients and one unsaved editor remain live while an additional
+checkout connects. The body-edit variant changes an answer verified against
+its own independent oracle. The ten initial agents always read the unchanged
+fixture. The append boundary runs the same ten fixed agent pairs and editor
+operation as the corresponding ten-only boundary, and also admits the
+additional checkout and verifies its two pairs. The first-correct time
+starts when that boundary starts and ends with the first verified pair.
+
+| Mode | Outcome | First correct pair at 11 | Full boundary CPU | Ten-only CPU | Estimated added CPU | Footprint at 10 / 11 | Initial warm p50 | Mac busy in boundary | Maximum initial admission lag |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shared gopls, body edit | Complete | 20.68 s | 44.97 s | 2.29 s | 42.68 s | 7.45 GiB / 8.28 GiB | 450.3 ms | 92.2 % | 40.96 s |
+| goplsd, body edit | Complete | 5.45 s | 10.95 s | 2.93 s | 8.02 s | 4.08 GiB / 4.07 GiB | 472.9 ms | 66.3 % | 26.12 s |
+| goplsd, identical | Complete | 4.83 s | 10.95 s | 2.93 s | 8.02 s | 4.08 GiB / 4.08 GiB | 417.3 ms | 64.2 % | 14.98 s |
+| Shared gopls, identical | Complete | 24.22 s | 46.34 s | 2.29 s | 44.05 s | 9.27 GiB / 6.92 GiB | 429.7 ms | 80.5 % | 60.86 s |
+
+**Function-body edit.** Estimated incremental CPU was 42.68 s with direct gopls and 8.02 s with the indexed service, a 5.32× ratio. First-correct user time was 20.68 s and 5.45 s, respectively. The indexed service recorded 2,037 package artifact hits, 8 type checks, one metadata job, and 0 newly hashed external bytes around admission. In the two later mixed windows, direct-to-indexed tree CPU changed from 18.69 to 24.10 s and from 14.38 to 25.62 s. Pair p50 changed from 381.8 to 331.5 ms and from 214.1 to 385.4 ms. The broker accounted for 85.1% and 83.6% of indexed tree CPU in those windows. With the editor still connected and idle, the two agent-only windows changed from 16.66 to 24.72 s and from 11.62 to 24.05 s.
+
+**Identical checkout.** Estimated incremental CPU was 44.05 s with direct gopls and 8.02 s with the indexed service, a 5.50× ratio. First-correct user time was 24.22 s and 4.83 s, respectively. The indexed service recorded 2,045 package artifact hits, 0 type checks, one metadata job, and 0 newly hashed external bytes around admission. In the two later mixed windows, direct-to-indexed tree CPU changed from 19.14 to 23.75 s and from 17.51 to 24.70 s. Pair p50 changed from 288.2 to 305.1 ms and from 240.4 to 348.7 ms. The broker accounted for 84.2% and 84.0% of indexed tree CPU in those windows. With the editor still connected and idle, the two agent-only windows changed from 20.81 to 22.90 s and from 16.09 to 23.02 s.
+
+The shared identical arm went from 9.27 to 6.92 GiB between its settled windows. These process-tree snapshots show current physical footprint and cannot isolate per-worktree allocation.
+
+Added CPU subtracts the ten-only boundary from a separate process tree
+measurement using the matching executable and fixture. Host conditions
+and actual start times varied across arms. Each mode and variant has one
+cell. Both fixture verification and fixed background work are required for
+reporting an estimated ratio. These local runs inform the acceptance gate
+while the full latency, sustained-memory, and platform qualification remain
+open.
+[Raw attempts, answer digests, and harness patch](../research/performance-evidence/darwin-current-eleven-admission.json.gz)

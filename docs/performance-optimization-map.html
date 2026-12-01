@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macCurrentElevenAdmission">macOS · Current candidate adding worktree eleven</option>
             <option value="macCurrentTenSteady">macOS · Current candidate at ten worktrees</option>
             <option value="macShallowMetadataLive">macOS · Shallow directory checks with a live editor</option>
             <option value="macSteadyProofSteps">macOS · Filesystem proof steps in late bursts</option>
@@ -896,6 +897,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
           <a href="../research/performance-evidence/darwin-sibling-directory-generation.json.gz">APFS sibling directory scanner comparison</a>
+          <a href="../research/performance-evidence/darwin-current-eleven-admission.json.gz">Current append of an identical or edited worktree</a>
           <a href="../research/performance-evidence/darwin-current-ten-steady-mixed.json.gz">Current ten-worktree steady mixed comparison</a>
           <a href="../research/performance-evidence/darwin-shallow-generation-metadata-live.json.gz">Shallow generation and native editor live comparison</a>
           <a href="../research/performance-evidence/darwin-steady-proof-steps-and-directory-attributes.json.gz">Late filesystem proof timings and directory checks</a>
@@ -1372,6 +1374,16 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macCurrentElevenAdmission: {
+        title: "Adding an eleventh worktree with a live editor",
+        context: "The same pinned backend and oracle on local macOS. Incremental CPU subtracts the matching ten-only boundary from a separate trial.",
+        evidence: "current-append-of-an-identical-or-body-edit-worktree",
+        metrics: [["First correct pair at 11", "ms", 0], ["Full boundary CPU", "s", 2], ["Estimated added CPU", "s", 2], ["Settled physical footprint at 10", "GiB", 2], ["Settled physical footprint at 11", "GiB", 2], ["Initial warm p50", "ms", 1]],
+        rows: [["Shared gopls, body edit", "baseline", 20680.0, 44.97, 42.68, 7.45, 8.28, 450.3],
+               ["goplsd, body edit", "candidate", 5455.0, 10.95, 8.02, 4.08, 4.07, 472.9],
+               ["goplsd, identical", "candidate", 4833.0, 10.95, 8.02, 4.08, 4.08, 417.3],
+               ["Shared gopls, identical", "baseline", 24223.0, 46.34, 44.05, 9.27, 6.92, 429.7]]
       },
       macCurrentTenSteady: {
         title: "The current goplsd candidate at ten active worktrees",
