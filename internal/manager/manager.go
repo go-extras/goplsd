@@ -136,8 +136,10 @@ func copySpec(spec Spec) (Spec, error) {
 
 // Acquire lazily retains a keeper. Concurrent acquisitions deduplicate on the
 // complete supplied key; registry discovery alone never calls this method.
+// A cold acquire may wait for initialization. An earlier caller deadline,
+// including the request budget on an ordinary dispatch, still takes priority.
 func (m *Manager) Acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
-	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
+	ctx, cancel := context.WithTimeout(parent, m.options.InitializationTimeout)
 	defer cancel()
 	permit, err := m.admit(ctx, clientID, queuedBytes)
 	if err != nil {

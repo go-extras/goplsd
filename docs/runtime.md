@@ -356,6 +356,12 @@ scanned data per context; the broker stores fingerprints, not all file contents.
 Idle unleased keepers expire after five minutes. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
 
+An MCP `initialize` with a selected checkout has a two-minute initialization
+budget. The broker shares that deadline across routing and waiting for the
+context to become ready. An earlier caller deadline takes precedence. Ordinary
+tool requests default to 30 seconds, including any context acquisition they
+perform.
+
 Tune explicit startup limits, for example:
 
 ```sh
