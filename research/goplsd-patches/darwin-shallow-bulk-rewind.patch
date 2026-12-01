@@ -1,0 +1,462 @@
+diff --git a/internal/watch/bulk_reuse_darwin.go b/internal/watch/bulk_reuse_darwin.go
+--- a/internal/watch/bulk_reuse_darwin.go
++++ b/internal/watch/bulk_reuse_darwin.go
+@@ -4,6 +4,7 @@
+ 	"bytes"
+ 	"context"
+ 	"encoding/binary"
++	"io"
+ 	"io/fs"
+ 	"os"
+ 	"path/filepath"
+@@ -15,7 +16,10 @@
+ )
+ 
+ const (
+-	bulkMinFiles       = 8
++	bulkMinFiles        = 8
++	bulkMinShallowFiles = 5
++	supportsShallowBulk = true
++
+ 	bulkMaxChildren    = 2048
+ 	bulkNameAttributes = unix.ATTR_CMN_RETURNED_ATTRS | unix.ATTR_CMN_NAME
+ 	bulkFileAttributes = bulkNameAttributes | unix.ATTR_CMN_DEVID | unix.ATTR_CMN_OBJTYPE |
+@@ -36,6 +40,7 @@
+ type bulkDirectoryProof struct {
+ 	page      []byte
+ 	remaining map[string]int
++	unmatched int
+ }
+ 
+ func (proof *bulkDirectoryProof) matches(ctx context.Context, directory *os.Root, info fs.FileInfo,
+@@ -72,24 +77,86 @@
+ 		proof.remaining[filepath.Base(manifest.nodes[child].path)] = int(child)
+ 	}
+ 	// #nosec G115 -- negative Darwin device IDs were rejected above.
+-	valid := proof.read(ctx, stream, uint32(stat.Dev), manifest, entries)
++	valid := proof.read(ctx, stream, uint32(stat.Dev), manifest, entries, false)
+ 	clear(proof.remaining)
+ 	return stream.Close() == nil && valid
+ }
+ 
++func bulkShallowFileCount(count int) bool {
++	return count >= bulkMinShallowFiles && count <= bulkMaxChildren
++}
++
++// The shallow verifier separately proves directory membership. These passes
++// prove the selected regular files and leave other entries to that verifier.
++func (proof *bulkDirectoryProof) matchesShallow(ctx context.Context, directory *os.Root, manifest *reuseManifest,
++	entries map[string]Fingerprint, files []int,
++) (valid bool) {
++	if ctx.Err() != nil || !bulkShallowFileCount(len(files)) {
++		return false
++	}
++	info, err := directory.Stat(".")
++	if err != nil {
++		return false
++	}
++	stat, ok := info.Sys().(*syscall.Stat_t)
++	if !ok || stat.Dev < 0 {
++		return false
++	}
++	if proof.page == nil {
++		proof.page = make([]byte, 64<<10)
++		proof.remaining = make(map[string]int)
++	}
++	stream, err := directory.Open(".")
++	if err != nil {
++		return false
++	}
++	defer func() { valid = stream.Close() == nil && valid }()
++	if !bulkStreamUsesAPFS(stream) {
++		return false
++	}
++	for pass := range 2 {
++		if pass != 0 {
++			if offset, err := stream.Seek(0, io.SeekStart); err != nil || offset != 0 {
++				return false
++			}
++		}
++		for _, index := range files {
++			proof.remaining[filepath.Base(manifest.nodes[index].path)] = index
++		}
++		// #nosec G115 -- negative Darwin device IDs were rejected above.
++		matched := proof.readQualified(ctx, stream, uint32(stat.Dev), manifest, entries, true)
++		clear(proof.remaining)
++		if !matched {
++			return false
++		}
++	}
++	return true
++}
++
++func bulkStreamUsesAPFS(stream *os.File) bool {
++	var filesystem unix.Statfs_t
++	return unix.Fstatfs(int(stream.Fd()), &filesystem) == nil && unix.ByteSliceToString(filesystem.Fstypename[:]) == "apfs"
++}
++
+ func (proof *bulkDirectoryProof) read(ctx context.Context, stream *os.File, device uint32,
+-	manifest *reuseManifest, entries map[string]Fingerprint,
++	manifest *reuseManifest, entries map[string]Fingerprint, selectedOnly bool,
+ ) bool {
+-	var filesystem unix.Statfs_t
+-	if err := unix.Fstatfs(int(stream.Fd()), &filesystem); err != nil || unix.ByteSliceToString(filesystem.Fstypename[:]) != "apfs" {
+-		return false
+-	}
++	return bulkStreamUsesAPFS(stream) && proof.readQualified(ctx, stream, device, manifest, entries, selectedOnly)
++}
++
++func (proof *bulkDirectoryProof) readQualified(ctx context.Context, stream *os.File, device uint32,
++	manifest *reuseManifest, entries map[string]Fingerprint, selectedOnly bool,
++) bool {
+ 	attributes := unix.Attrlist{
+ 		Bitmapcount: unix.ATTR_BIT_MAP_COUNT,
+ 		Commonattr:  bulkFileAttributes | unix.ATTR_CMN_ERROR,
+ 		Fileattr:    unix.ATTR_FILE_DATALENGTH,
+ 	}
+-	remainingRecords := len(proof.remaining) + 1 // Include the optional .git entry.
++	proof.unmatched = len(proof.remaining)
++	remainingRecords := proof.unmatched + 1 // Include the optional .git entry.
++	if selectedOnly {
++		remainingRecords = bulkMaxChildren
++	}
+ 	for ctx.Err() == nil {
+ 		//nolint:staticcheck // Use the documented Darwin ABI without requiring cgo.
+ 		// #nosec G103 -- The synchronous call does not retain either live buffer pointer.
+@@ -100,7 +167,7 @@
+ 			return false
+ 		}
+ 		if count == 0 {
+-			return len(proof.remaining) == 0
++			return proof.unmatched == 0
+ 		}
+ 		remainingRecords -= int(count)
+ 		page := proof.page
+@@ -112,7 +179,7 @@
+ 			if length < bulkHeaderBytes || length%8 != 0 || uint64(length) > uint64(len(page)) {
+ 				return false
+ 			}
+-			if !proof.matchRecord(page[:length], device, manifest, entries) {
++			if !proof.matchRecord(page[:length], device, manifest, entries, selectedOnly) {
+ 				return false
+ 			}
+ 			page = page[length:]
+@@ -121,7 +188,7 @@
+ 	return false
+ }
+ 
+-func (proof *bulkDirectoryProof) matchRecord(record []byte, device uint32, manifest *reuseManifest, entries map[string]Fingerprint) bool {
++func (proof *bulkDirectoryProof) matchRecord(record []byte, device uint32, manifest *reuseManifest, entries map[string]Fingerprint, selectedOnly bool) bool {
+ 	common := binary.NativeEndian.Uint32(record[4:8])
+ 	field := bulkHeaderBytes
+ 	if common&unix.ATTR_CMN_ERROR != 0 {
+@@ -152,6 +219,9 @@
+ 	}
+ 	child, expected := proof.remaining[string(name)]
+ 	if !expected {
++		return selectedOnly
++	}
++	if child < 0 {
+ 		return false
+ 	}
+ 	entry := entries[manifest.nodes[child].path]
+@@ -170,7 +240,13 @@
+ 	}
+ 	// Directory records prove membership only. The caller opens and checks
+ 	// the real child path using the ordinary identity fences.
+-	delete(proof.remaining, string(name))
++	proof.unmatched--
++	if selectedOnly {
++		// Keep the matched name so duplicate selected records are rejected.
++		proof.remaining[filepath.Base(manifest.nodes[child].path)] = ^child
++	} else {
++		delete(proof.remaining, string(name))
++	}
+ 	return true
+ }
+ 
+diff --git a/internal/watch/bulk_reuse_other.go b/internal/watch/bulk_reuse_other.go
+--- a/internal/watch/bulk_reuse_other.go
++++ b/internal/watch/bulk_reuse_other.go
+@@ -15,3 +15,11 @@
+ func (*bulkDirectoryProof) matches(context.Context, *os.Root, fs.FileInfo, *reuseManifest, map[string]Fingerprint, int) bool {
+ 	return false
+ }
++
++const supportsShallowBulk = false
++
++func bulkShallowFileCount(int) bool { return false }
++
++func (*bulkDirectoryProof) matchesShallow(context.Context, *os.Root, *reuseManifest, map[string]Fingerprint, []int) bool {
++	return false
++}
+diff --git a/internal/watch/fast_reuse.go b/internal/watch/fast_reuse.go
+--- a/internal/watch/fast_reuse.go
++++ b/internal/watch/fast_reuse.go
+@@ -29,6 +29,7 @@
+ 	nodes       []reuseManifestNode
+ 	roots       []int
+ 	shallow     []reuseShallowRoot
++	bulkShallow map[string]int
+ 	hashedBytes int64
+ 	reusedBytes int64
+ }
+@@ -46,6 +47,7 @@
+ 	path       string
+ 	children   []string
+ 	membership shallowDirectoryState
++	bulkFiles  []int
+ }
+ 
+ // A reuse attempt owns changes to its shallow evidence. A failed attempt
+@@ -137,6 +139,27 @@
+ 	}
+ 	for index := range manifest.shallow {
+ 		slices.Sort(manifest.shallow[index].children)
++	}
++	if supportsShallowBulk && len(shallowByPath) != 0 {
++		for _, index := range manifest.roots {
++			node := manifest.nodes[index]
++			group, ok := shallowByPath[node.base]
++			entry := snapshot.Entries[node.path]
++			if ok && filepath.Dir(node.path) == node.base && entry.Mode.IsRegular() && entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
++				manifest.shallow[group].bulkFiles = append(manifest.shallow[group].bulkFiles, index)
++			}
++		}
++		for index := range manifest.shallow {
++			root := &manifest.shallow[index]
++			if bulkShallowFileCount(len(root.bulkFiles)) {
++				if manifest.bulkShallow == nil {
++					manifest.bulkShallow = make(map[string]int)
++				}
++				manifest.bulkShallow[root.path] = index
++			} else {
++				root.bulkFiles = nil
++			}
++		}
+ 	}
+ 	return manifest
+ }
+@@ -629,13 +652,15 @@
+ }
+ 
+ type reuseParentCache struct {
+-	bulk      bulkDirectoryProof
+-	options   Options
+-	manifest  *reuseManifest
+-	opened    map[string]*os.Root
+-	reusePath contentReuseDomains
+-	reuseFS   map[uint64]bool
+-	buffer    [32 << 10]byte
++	bulk        bulkDirectoryProof
++	shallowPath string
++	shallowOK   bool
++	options     Options
++	manifest    *reuseManifest
++	opened      map[string]*os.Root
++	reusePath   contentReuseDomains
++	reuseFS     map[uint64]bool
++	buffer      [32 << 10]byte
+ }
+ 
+ func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fingerprint, index int) bool {
+@@ -645,7 +670,24 @@
+ 		return ok && c.validateRootNode(ctx, root, entries, index)
+ 	}
+ 	parent, ok := c.parent(index)
+-	return ok && c.validateNode(ctx, parent, entries, index)
++	if !ok {
++		return false
++	}
++	if supportsShallowBulk {
++		if group, ok := c.manifest.bulkShallow[node.base]; ok {
++			root := c.manifest.shallow[group]
++			if _, present := slices.BinarySearch(root.bulkFiles, index); present {
++				if c.shallowPath != root.path {
++					c.shallowPath = root.path
++					c.shallowOK = c.bulk.matchesShallow(ctx, parent, c.manifest, entries, root.bulkFiles)
++				}
++				if c.shallowOK {
++					return ctx.Err() == nil
++				}
++			}
++		}
++	}
++	return c.validateNode(ctx, parent, entries, index)
+ }
+ 
+ func (c *reuseParentCache) contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byte, bool) {
+diff --git a/internal/watch/bulk_shallow_darwin_test.go b/internal/watch/bulk_shallow_darwin_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/watch/bulk_shallow_darwin_test.go
+@@ -0,0 +1,113 @@
++package watch
++
++import (
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"syscall"
++	"testing"
++
++	qt "github.com/frankban/quicktest"
++	"golang.org/x/sys/unix"
++)
++
++func TestBulkShallowProofKeepsFileAndMembershipFences(t *testing.T) {
++	c := qt.New(t)
++	parent := parallelReuseTempDir(t)
++	path := filepath.Join(parent, "package")
++	c.Assert(os.Mkdir(path, 0o700), qt.IsNil)
++	root, err := os.OpenRoot(path)
++	c.Assert(err, qt.IsNil)
++	t.Cleanup(func() { c.Check(root.Close(), qt.IsNil) })
++	if !shallowDirectoryFilesystem(root) {
++		t.Skip("filesystem is not APFS")
++	}
++	const content = "package a\n"
++	for n := range minimumParallelReuseEntries {
++		write(t, filepath.Join(path, fmt.Sprintf("input-%03d.go", n)), content)
++	}
++	c.Assert(os.Mkdir(filepath.Join(path, "untracked"), 0o700), qt.IsNil)
++	selected := filepath.Join(path, "input-000.go")
++	linked := filepath.Join(parent, "alias.go")
++	c.Assert(os.Link(selected, linked), qt.IsNil)
++	c.Assert(os.Symlink(linked, filepath.Join(path, ".hidden")), qt.IsNil)
++	options, err := Pin(Options{
++		ShallowRoots: []string{path}, MaxFiles: minimumParallelReuseEntries + 8, MaxBytes: 1 << 20, MaxRegistrations: 1,
++	})
++	c.Assert(err, qt.IsNil)
++	baseline, err := Scan(t.Context(), options)
++	c.Assert(err, qt.IsNil)
++	c.Assert(baseline.reuseTree, qt.IsNotNil)
++	group, ok := baseline.reuseTree.bulkShallow[path]
++	c.Assert(ok, qt.IsTrue)
++	files := baseline.reuseTree.shallow[group].bulkFiles
++	c.Assert(files, qt.HasLen, minimumParallelReuseEntries)
++	cache := reuseParentCache{options: options, manifest: baseline.reuseTree, opened: make(map[string]*os.Root),
++		reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool)}
++	defer cache.close()
++	c.Assert(cache.validate(t.Context(), baseline.Entries, files[0]), qt.IsTrue)
++	c.Check(cache.shallowPath, qt.Equals, path)
++	c.Check(cache.shallowOK, qt.IsTrue)
++	seeded, reused, err := reuseUnchangedSnapshot(t.Context(), options, baseline)
++	c.Assert(err, qt.IsNil)
++	c.Assert(reused, qt.IsTrue)
++	c.Check(seeded.HashedBytes, qt.Equals, int64(0))
++
++	var proof bulkDirectoryProof
++	matches := func() bool {
++		return proof.matchesShallow(t.Context(), root, baseline.reuseTree, baseline.Entries, files)
++	}
++	added := filepath.Join(path, "added.go")
++	write(t, added, content)
++	c.Check(matches(), qt.IsTrue) // The directory-membership fence handles additions.
++	_, reused, err = reuseUnchangedSnapshot(t.Context(), options, seeded)
++	c.Assert(err, qt.IsNil)
++	c.Check(reused, qt.IsFalse)
++	c.Assert(os.Remove(added), qt.IsNil)
++	c.Assert(matches(), qt.IsTrue)
++
++	file, err := os.OpenFile(linked, os.O_RDWR, 0)
++	c.Assert(err, qt.IsNil)
++	t.Cleanup(func() { c.Check(file.Close(), qt.IsNil) })
++	mapped, err := unix.Mmap(int(file.Fd()), 0, len(content), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
++	c.Assert(err, qt.IsNil)
++	c.Check(matches(), qt.IsFalse)
++	c.Assert(unix.Munmap(mapped), qt.IsNil)
++	write(t, linked, "package b\n")
++	modified := baseline.Entries[selected].Modified
++	c.Assert(os.Chtimes(linked, modified, modified), qt.IsNil)
++	c.Check(matches(), qt.IsFalse)
++	updated, err := ScanReuse(t.Context(), options, seeded)
++	c.Assert(err, qt.IsNil)
++	c.Check(updated.Revision, qt.Not(qt.Equals), seeded.Revision)
++
++	t.Run("rewind observes a second filesystem pass", func(t *testing.T) {
++		c := qt.New(t)
++		entry, err := root.Stat(".")
++		c.Assert(err, qt.IsNil)
++		stat, ok := entry.Sys().(*syscall.Stat_t)
++		c.Assert(ok && stat.Dev >= 0, qt.IsTrue)
++		stream, err := root.Open(".")
++		c.Assert(err, qt.IsNil)
++		t.Cleanup(func() { c.Check(stream.Close(), qt.IsNil) })
++		c.Assert(bulkStreamUsesAPFS(stream), qt.IsTrue)
++		proof := bulkDirectoryProof{page: make([]byte, 64<<10), remaining: make(map[string]int)}
++		group := updated.reuseTree.bulkShallow[path]
++		read := func() bool {
++			clear(proof.remaining)
++			for _, index := range updated.reuseTree.shallow[group].bulkFiles {
++				proof.remaining[filepath.Base(updated.reuseTree.nodes[index].path)] = index
++			}
++			// #nosec G115 -- The fixture already checked the device number.
++			return proof.readQualified(t.Context(), stream, uint32(stat.Dev), updated.reuseTree, updated.Entries, true)
++		}
++		c.Assert(read(), qt.IsTrue)
++		write(t, linked, "package c\n")
++		c.Assert(os.Chtimes(linked, modified, modified), qt.IsNil)
++		offset, err := stream.Seek(0, io.SeekStart)
++		c.Assert(err, qt.IsNil)
++		c.Assert(offset, qt.Equals, int64(0))
++		c.Check(read(), qt.IsFalse)
++	})
++}
+diff --git a/internal/watch/bulk_shallow_bench_test.go b/internal/watch/bulk_shallow_bench_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/watch/bulk_shallow_bench_test.go
+@@ -0,0 +1,51 @@
++package watch
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func BenchmarkScanReuseGroupedShallowFiles(b *testing.B) {
++	base, err := filepath.EvalSymlinks(b.TempDir())
++	if err != nil {
++		b.Fatal(err)
++	}
++	const roots, files = 128, 16
++	options := Options{MaxFiles: roots * files, MaxBytes: roots * files * 1024, MaxRegistrations: 1}
++	for i := range roots {
++		path := filepath.Join(base, fmt.Sprintf("pkg-%03d", i))
++		if err := os.Mkdir(path, 0o700); err != nil {
++			b.Fatal(err)
++		}
++		for j := range files {
++			name := filepath.Join(path, fmt.Sprintf("input-%03d.go", j))
++			// #nosec G703 -- The benchmark owns the generated fixture directory.
++			if err := os.WriteFile(name, []byte("package example\n"), 0o600); err != nil {
++				b.Fatal(err)
++			}
++		}
++		options.ShallowRoots = append(options.ShallowRoots, path)
++	}
++	options, err = Pin(options)
++	if err != nil {
++		b.Fatal(err)
++	}
++	previous, err := Scan(b.Context(), options)
++	if err != nil || len(previous.Entries) != roots*files || previous.reuseTree == nil {
++		b.Fatalf("could not create fixture reuse plan: %v", err)
++	}
++	requireQualifiedReuse(b, previous)
++	previous, err = ScanReuse(b.Context(), options, previous)
++	if err != nil || len(previous.Entries) != roots*files || previous.reuseTree == nil {
++		b.Fatalf("could not warm fixture with %d roots: %v", roots, err)
++	}
++	b.ReportAllocs()
++	for b.Loop() {
++		snapshot, err := ScanReuse(b.Context(), options, previous)
++		if err != nil || snapshot.reuseTree != previous.reuseTree || snapshot.HashedBytes != 0 {
++			b.Fatalf("scan hashed %d bytes and returned %v", snapshot.HashedBytes, err)
++		}
++	}
++}

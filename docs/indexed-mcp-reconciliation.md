@@ -3120,3 +3120,174 @@ The [direct pilot samples](../research/performance-evidence/darwin-git-anchor-di
 record the three cells. Rerun the previous direct pilot with the guarded
 candidate binary. Separate local service tests exercised linked-worktree
 isolation, changes in external modules, and native unsaved-editor isolation.
+
+## APFS bulk verification of shallow files
+
+### Where the remaining scan time goes
+
+A separate profiled trial used the guarded Git build at `946166e`. Five
+saved-file clients verified 40 pairs with 16 fresh external observations.
+Eight observations served one request each and eight served four each.
+The median request waited 146.22 ms for its external observation to start.
+The observation itself took 158.48 ms median, including 82.12 ms inside the
+external file workers. Full external proof took 266.77 ms median. Checkout
+proof took 127.87 ms and index lookup took 0.99 ms. Individual medians have
+different denominators and phases overlap.
+
+The CPU profile covered startup and the warm burst. Of 30.26 sampled CPU
+seconds, 8.92 s were tagged as checkout work and 6.52 s as external work.
+Within the external work, `(*reuseParentCache).validateFile` accounted for
+2.32 cumulative CPU seconds and the existing bulk directory matcher for
+0.12 s. The existing matcher covered leaves in deep trees, while selected
+files under shallow directories were scheduled as standalone roots.
+
+| Minimum eligible files per shallow directory | Eligible files covered | Directories |
+| --- | ---: | ---: |
+| 1 | 13,646 | 1,213 |
+| 3 | 12,947 | 764 |
+| 5 | 12,219 | 551 |
+| 8 | 11,358 | 403 |
+| 12 | 10,203 | 279 |
+
+These counts come from each observed manifest. Eligibility requires a
+standalone regular file with a usable reuse identity whose parent is a
+bound shallow root. Files can still fall back to scalar verification.
+
+### Grouped verification experiment
+
+The two-stream prototype groups between 5 and 2,048 eligible files in a shallow directory. A worker
+proves selected files with two APFS `getattrlistbulk` passes. It compares
+file type, mode, device, inode, birth time, size, mtime, and a nonzero file
+generation. A missing, changed, or duplicate target record or an unsupported
+filesystem sends the work back through the scalar path. The shallow name
+and directory identity checks still establish membership. The explicit-file,
+Go-provider, and pinned-root fences still run. [Two-stream patch](../research/goplsd-patches/darwin-shallow-bulk.patch) [Darwin bulk attribute ABI](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlistbulk.2)
+
+The APFS regression exercises group dispatch, zero hashing on unchanged
+files, a new source discovered by the membership fence, an unqualified
+counter while a writable shared mapping is open, and an external hard-link
+write that preserves size and mtime. The full `watch` package passed with
+the race detector.
+
+| Scan of 128 shallow directories with 16 retained files each | Median | Range | Bytes allocated per scan | Allocations per scan |
+| --- | ---: | ---: | ---: | ---: |
+| Scalar control | 9.14 ms | 8.98–9.75 ms | 1,970,854 | 17,908 |
+| Two-stream bulk | 8.83 ms | 8.40–9.33 ms | 825,886 | 7,567 |
+
+Each arm used four eight-iteration samples. Timing ranges overlap, while
+median allocated bytes dropped 58.1% and median allocations dropped 57.7%.
+
+Two alternating product blocks exercised five active indexed MCP clients
+and verified 80 warm pairs per build. Both builds reported 31 external
+observations per trial, including startup, and zero native sessions. The
+full process tree was sampled after 20 seconds of settle time.
+
+| Metric | Guarded Git control | Two-stream bulk |
+| --- | ---: | ---: |
+| Warm pair p50 | 348.1 ms | 288.6 ms |
+| Observed warm pair p95 | 497.0 ms | 339.4 ms |
+| Warm pair range | 277.2–534.1 ms | 242.6–345.5 ms |
+| Median warm burst wall time | 2.919 s | 2.366 s |
+| Median warm burst CPU | 16.24 s | 14.41 s |
+| Steady process-tree footprint, range of trial snapshots | 473–786 MiB | 484–541 MiB |
+| Peak process-tree footprint, range of trial peaks | 916–1,043 MiB | 931–988 MiB |
+
+Warm p50 fell 17.1%, observed p95 fell 31.7%, and median warm CPU fell
+11.3%. Both blocks improved on all three measures. Steady and peak
+footprint ranges overlap.
+
+The study data contains the normalized trace, scan benchmarks, and
+oracle-verified trial samples with executable hashes. [Raw study](../research/performance-evidence/darwin-shallow-bulk-study.json.gz)
+
+Build the control at `946166e` and the
+prototype with `go build -trimpath -buildvcs=false ./cmd/goplsd`. Apply the
+benchmark file to both trees and run `BenchmarkScanReuseGroupedShallowFiles`
+with `-benchtime=8x -count=2 -benchmem`, reversing the order in the second
+block. Repeat the product run with the pinned Darwin sampler, using the
+saved `indexed-batch` workload with `--contexts 5 --repeats 1 --rounds 8
+--extended --smoke --memory-settle-seconds 20`. For the attribution trial,
+apply the guarded Git trace stack followed by the coverage probe. Then
+rerun with `--trace-log` and `--profiles`. [Coverage probe](../research/goplsd-patches/darwin-shallow-bulk-coverage.patch)
+
+### Rewinding one directory stream
+
+The second prototype opens a single stream, checks its filesystem once, and
+seeks back to offset zero between independent bulk passes. It also reuses
+the known basename when recording matched entries. A native test reads to
+EOF, changes a selected file through a hard link with the same mtime, and
+confirms that a rewound pass rejects the old proof. The full `watch` race
+suite passed on this variant. [Rewind patch](../research/goplsd-patches/darwin-shallow-bulk-rewind.patch)
+
+| Metric | Open twice | Rewind once |
+| --- | ---: | ---: |
+| Median synthetic scan | 8.72 ms | 8.32 ms |
+| Synthetic scan range | 8.63–8.97 ms | 8.15–8.61 ms |
+| Median synthetic bytes allocated per scan | 826,479 | 728,628 |
+| Median synthetic allocations per scan | 7,568 | 2,704 |
+| Warm pair p50 across both product blocks | 279.6 ms | 340.7 ms |
+| Observed warm pair p95 | 341.8 ms | 429.4 ms |
+| Warm pair p50, block 1 | 279.1 ms | 395.8 ms |
+| Warm pair p50, block 2 | 287.7 ms | 292.7 ms |
+| Median warm burst CPU | 14.66 s | 14.48 s |
+
+Both product arms verified 80 pairs and reported 31 external observations
+per trial. The planned promotion gate required at least 3% lower warm p50
+and at most 3% higher warm CPU in each block. The rewind variant saved
+allocations in the microbenchmark and missed the latency gate in both
+product blocks. The first block accounts for most of the latency gap, and
+its cause remains unverified. Carry forward the two-stream implementation.
+The raw study contains both alternating comparisons. Reproduce the second
+comparison with the same arguments, using the two-stream build as control.
+
+### Direct gopls controls with shallow file groups
+
+One local arm64 macOS pilot ran five independent gopls processes, the
+indexed two-stream build, and one shared gopls daemon in that order. Five
+clients and worktrees remained active in each mode. All 120 saved-file
+pairs matched the independent oracle. The direct modes used the same
+pinned backend binary. The indexed workload opened zero native sessions.
+All three modes completed within the 18 GiB process-tree guard.
+
+| Mode | Warm p50 | Observed p95 | Attach p50 | Attach CPU | Warm burst CPU | Steady footprint | Sampled peak | Steady processes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Five independent gopls processes | 191.9 ms | 410.6 ms | 5.512 s | 122.11 s | 9.01 s | 13,055 MiB | 13,209 MiB | 10 |
+| Indexed goplsd with shallow file groups | 301.5 ms | 349.4 ms | 4.891 s | 58.85 s | 14.86 s | 824 MiB | 973 MiB | 6 |
+| One shared gopls daemon | 142.0 ms | 231.4 ms | 6.145 s | 129.75 s | 7.55 s | 9,261 MiB | 9,262 MiB | 2 |
+
+Indexed goplsd used 93.7% less steady footprint than separate processes
+and 91.1% less than shared gopls. Attach CPU fell 51.8% and 54.6%,
+respectively. Its warm median remained 1.57× and 2.12× higher. Its
+observed p95 was 14.9% below independent gopls and 51.0% above shared gopls.
+Warm CPU exceeded both direct modes. Each result comes from one trial of
+40 pairs per mode. Attach includes the first verified pairs. The process
+counts and Darwin physical-footprint samples cover the product tree.
+The memory result applies to this saved-file indexed MCP workload.
+
+Repeat the same five-worktree command with the two-stream binary and the
+18 GiB sampler guard. Run `independent-gopls`, `indexed-batch`, and
+`shared-gopls` in that order. The pinned SDK is Go 1.27.4. The raw samples
+include the SDK, backend, broker, harness, and oracle provenance. [Direct pilot samples](../research/performance-evidence/darwin-shallow-bulk-direct-pilot.json.gz) [Sampler guard](../research/goplsd-patches/darwin-local-footprint-guard.patch)
+### Candidate verification
+
+The two-stream review commit reproduced the measured Darwin executable
+byte for byte. The `watch` race tests and service checks for divergent
+worktrees, external module edits, and native editor overlays passed locally.
+The watch tests cross-compiled for Linux arm64 and Windows amd64. The pinned
+lint pass reported the same six pre-existing findings against the control
+and candidate. Formatting, policy, quicktest lint, and lint justification
+checks passed. [Review commit](https://github.com/go-extras/goplsd/commit/9445a0541e7c65e51ff47768b40df3c5cc4d7dff)
+
+### Next attribution check
+
+In the guarded control trace, the last of the four requests assigned to the
+second observation reached the external proof a median of 80.53 ms after
+the first observation started across eight warm bursts (23.52–119.86 ms).
+The first observation had already started collecting evidence when those
+requests arrived. Inviting them into that observation would change the
+freshness contract. The next experiment will test whether an already-bound
+request can register intent earlier while routing and checkout work overlap.
+It must validate the exact context and index epoch before consuming evidence
+and fall back after any binding change or cancellation. Compare external
+observations per burst, queue time, CPU, and end-to-end p50 for both one and
+five active clients. Include a dependency write between request arrivals
+and compare with independent gopls.

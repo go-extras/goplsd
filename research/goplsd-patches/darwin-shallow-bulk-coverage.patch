@@ -1,0 +1,66 @@
+diff --git a/internal/watch/fast_reuse.go b/internal/watch/fast_reuse.go
+--- a/internal/watch/fast_reuse.go
++++ b/internal/watch/fast_reuse.go
+@@ -4,6 +4,7 @@
+ 	"context"
+ 	"crypto/sha256"
+ 	"encoding/hex"
++	"fmt"
+ 	"io/fs"
+ 	"maps"
+ 	"math"
+@@ -16,6 +17,7 @@
+ 	"sync"
+ 	"sync/atomic"
+ 
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/safefs"
+ )
+ 
+@@ -137,6 +139,26 @@
+ 	}
+ 	for index := range manifest.shallow {
+ 		slices.Sort(manifest.shallow[index].children)
++	}
++	if len(shallowByPath) != 0 {
++		counts := make(map[string]int, len(shallowByPath))
++		for _, index := range manifest.roots {
++			node := manifest.nodes[index]
++			entry := snapshot.Entries[node.path]
++			if _, ok := shallowByPath[node.base]; ok && filepath.Dir(node.path) == node.base && entry.Mode.IsRegular() && entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
++				counts[node.base]++
++			}
++		}
++		for _, minimum := range []int{1, 3, 5, 8, 12} {
++			groups, files := 0, 0
++			for _, count := range counts {
++				if count >= minimum {
++					groups++
++					files += count
++				}
++			}
++			perftrace.Start(fmt.Sprintf("reuse.shallow.coverage.%d", minimum))(int64(files), groups)
++		}
+ 	}
+ 	return manifest
+ }
+@@ -200,6 +222,11 @@
+ 		}
+ 		return Snapshot{}, false, nil
+ 	}
++	label := "checkout"
++	if len(options.ShallowRoots) != 0 {
++		label = "external"
++	}
++	work := perftrace.Scope("reuse.workers." + label)
+ 	workers := min(workerLimit, len(frontier))
+ 	partitions := manifestPartitions(manifest, frontier, workers)
+ 	var changed atomic.Bool
+@@ -223,6 +250,7 @@
+ 		}()
+ 	}
+ 	group.Wait()
++	work()
+ 	if err := ctx.Err(); err != nil {
+ 		return Snapshot{}, false, failure(contextCode(err), err)
+ 	}
