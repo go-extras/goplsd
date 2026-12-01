@@ -6862,3 +6862,46 @@ already updated second agent. These are separate launches.
 | Direct separate processes | 3 / 3 | 71.5 (67.3–342.1) | 75.1 (72.0–228.5) | 64.2 (61.6–139.9) | 9.40 / 9.42 |
 
 [Complete raw samples, test drivers, and experimental source](../research/performance-evidence/darwin-native-source-manifest-repair.json.gz)
+
+
+## Current 10-to-11 worktree comparison
+
+The macOS cohort uses the standalone broker at `37b73dd`, the qualified
+private backend, and the same Go SDK across all arms. The prior oracle bound
+an older backend digest. The preflight refused it, so the oracle was
+regenerated with the measured executable before any timed cohort. The
+prepared checkout and answer schedule stay fixed. All complete modes hold
+ten saved-file worktrees plus one real editor, then add a worktree with a
+body-only edit while the first ten clients and the editor remain active.
+
+| Mode | Verified worktrees | Warm pair p50 / observed p95, ms | Warm tree CPU, s | Added first correct answer, s | Combined boundary CPU, s | Settled before / after / peak footprint, GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| goplsd indexed batch | 10 → 11 | 355.1 / 661.2 | 35.93 | 5.92 | 12.83 | 4.48 / 4.49 / 6.67 |
+| Direct shared gopls | 10 → 11 | 280.1 / 2,431.1 | 27.72 | 14.35 | 38.84 | 10.37 / 8.31 / 11.14 |
+| Direct separate processes | 6/10, incomplete | — | — | — | — | 18.06 at guard |
+
+- Direct separate processes ended after 6 of ten initial worktrees. Reason recorded by the harness is `local process-tree footprint guard reached`.
+
+The completed indexed boundary records 2,037 package
+artifact hits, 8 type checks, 1
+metadata job, and 0 hashed external
+bytes across the interval. Within this indexed cohort, the editor, native
+session and native backend counts stay at one before and after the add.
+Five steady physical footprint samples bracket admission in each complete
+mode. The ceiling recorded for a partial cohort describes its process tree
+at interruption, with a different number of concurrently verified clients.
+
+The indexed warm burst recorded 80 checkout observations and 16 shared
+external observations, with zero rehashed external bytes, type checks, or
+metadata jobs. The broker accounted for 22.36 seconds of the 35.93 seconds
+of whole-tree warm CPU. The observed cost includes validating retained
+inputs and dispatching queries over existing analysis.
+
+The combined boundary CPU includes ten existing worktree queries and the
+editor overlay query alongside the new worktree. It omits subtraction of
+the same background workload, so it remains a combined observation. Each
+mode ran once. The result uses macOS physical footprint, an offline copied
+Go cache, and a fresh per-cell gopls disk cache. Late host load observations
+and per-role CPU counters remain in the archive.
+
+[All attempts, digests, process samples, and counters](../research/performance-evidence/darwin-native-indexed-10-to-11-current.json.gz)
