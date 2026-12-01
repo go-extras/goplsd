@@ -6541,6 +6541,43 @@ experimental classifier's existing-file guard still needs a qualified
 source-versus-loader-metadata boundary, including build constraints, embed
 directives, generated inputs and dependency or scope changes. The test
 checks responses through the existing SDK/backend rather than waiting for
-asynchronous diagnostics. Large-corpus, direct gopls, CPU and memory
-measurements for this path remain open.
+asynchronous diagnostics. The [large-checkout comparison](#retained-native-saves-on-a-large-checkout)
+measures CPU and memory through the broker. Direct gopls and production
+qualification remain open.
 [Raw timings, exact research patch, and tests](../research/performance-evidence/darwin-native-acknowledged-save.json.gz)
+
+
+## Retained native saves on a large checkout
+
+The frozen large corpus ran in a new disposable checkout per cell with
+copied offline module and Go build caches. Every cell kept two native MCP
+agents on one disk keeper and one separate native editor with an unsaved
+buffer. The six timed writes alternate the frozen function-body edit and its
+reversal. The first agent queried references immediately after writing. The
+test required the explicit edited reference line and both normalized
+control-answer digests. The second agent checked the same result and
+generation. A subsequent editor query proved its unsaved declaration stayed
+visible. These latter checks ran outside the first-answer timing.
+
+The first reconstruction attempt encountered a closed connection after
+initial readiness and before recording a verified edit. The retry added
+phase-specific diagnostics and completed all four cells in the planned
+opposite orders. The initial incomplete result remains in the raw data.
+
+| Arm | Write to first correct answer, s | Process-tree CPU per edit, s | Settled physical footprint, GiB | Sampled peak, GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Rebuild A | 8.83 (4.63–20.05) | 14.49 (12.26–38.22) | 6.96 | 7.19 |
+| Retain A | 1.35 (0.53–7.00) | 4.27 (0.89–20.64) | 7.23 | 7.36 |
+| Retain B | 2.77 (0.48–5.64) | 8.49 (0.86–15.01) | 7.51 | 7.54 |
+| Rebuild B | 14.15 (6.41–20.63) | 22.56 (13.88–34.95) | 7.48 | 7.91 |
+
+Values show the median and range across six edits, except for footprint.
+The retained path was 6.55× and 5.11× faster in the
+two blocks and used 70.5% and 62.4% less median
+process-tree CPU. It kept the keeper generation through all 12 retained edits.
+The background process mix on the Mac was uncontrolled. The settled
+footprint is one snapshot ten seconds after the edits. The peak comes from
+periodic samples. These measurements show a latency and CPU gain for the
+body-edit operation along with broadly similar physical footprint. The
+experiment compares two broker paths using the same pinned backend.
+[Raw timings, resource samples, and verifier](../research/performance-evidence/darwin-native-acknowledged-save-large.json.gz)
