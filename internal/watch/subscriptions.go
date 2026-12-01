@@ -208,6 +208,23 @@ func (s *Set) AdvanceAcknowledgedBaseline(previous, next Snapshot) int {
 	return advanced
 }
 
+// MatchesObservedRevision reports whether every complete registration already
+// covers the supplied observation in this Set's pinned scope. The caller must
+// independently observe disk before using this as an empty-delta shortcut.
+func (s *Set) MatchesObservedRevision(revision string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if revision == "" || s.closed || s.degraded || s.registrationFailed {
+		return false
+	}
+	for _, registration := range s.registrations {
+		if !registration.ready || registration.baseline.Revision != revision {
+			return false
+		}
+	}
+	return true
+}
+
 // Poll advances observations only after the owner successfully delivers all
 // notifications. Failure preserves the old baseline for reconciliation.
 func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) error) error {

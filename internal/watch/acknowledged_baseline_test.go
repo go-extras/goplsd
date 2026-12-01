@@ -37,6 +37,7 @@ func TestAcknowledgedBaselinePreservesPendingChanges(t *testing.T) {
 			next, err := Scan(t.Context(), set.options)
 			c.Assert(err, qt.IsNil)
 			c.Assert(set.AdvanceAcknowledgedBaseline(previous, next), qt.Equals, 1)
+			c.Assert(set.MatchesObservedRevision(next.Revision), qt.Equals, !differing)
 			var received []Event
 			c.Assert(set.Poll(t.Context(), func(_ context.Context, events []Event) error {
 				received = append(received, events...)
@@ -47,13 +48,22 @@ func TestAcknowledgedBaselinePreservesPendingChanges(t *testing.T) {
 			} else {
 				c.Assert(received, qt.HasLen, 0)
 			}
+			c.Assert(set.MatchesObservedRevision(next.Revision), qt.IsTrue)
 			write(t, other, "package r\n")
+			changed, err := Scan(t.Context(), set.options)
+			c.Assert(err, qt.IsNil)
+			c.Assert(set.MatchesObservedRevision(changed.Revision), qt.IsFalse)
 			received = nil
 			c.Assert(set.Poll(t.Context(), func(_ context.Context, events []Event) error {
 				received = append(received, events...)
 				return nil
 			}), qt.IsNil)
 			c.Assert(received, qt.DeepEquals, []Event{{PathURI(other), Changed}})
+			c.Assert(set.MatchesObservedRevision(changed.Revision), qt.IsTrue)
+			set.MarkDegraded()
+			c.Assert(set.MatchesObservedRevision(changed.Revision), qt.IsFalse)
+			set.Close()
+			c.Assert(set.MatchesObservedRevision(changed.Revision), qt.IsFalse)
 		})
 	}
 }

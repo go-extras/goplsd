@@ -223,10 +223,15 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 			return err
 		}
 		if current {
-			if err := subscriptions.Poll(ctx, session.NotifyChanges); err != nil {
-				m.countWatchFailure()
-				m.markDegraded(e, err)
-				return err
+			// A complete native observation of the same pinned scope proves
+			// that matching subscriptions have no pending change to deliver.
+			// The request still verifies disk again before accepting its result.
+			if e.spec.Indexed || !subscriptions.MatchesObservedRevision(snapshot.Revision) {
+				if err := subscriptions.Poll(ctx, session.NotifyChanges); err != nil {
+					m.countWatchFailure()
+					m.markDegraded(e, err)
+					return err
+				}
 			}
 			m.mu.Lock()
 			e.fresh = true
