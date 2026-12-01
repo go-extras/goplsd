@@ -5694,3 +5694,103 @@ settled footprint samples moved in opposite directions. Each p95 describes
 The paired results support a median and CPU gain in this workload and raise
 a tail-latency regression. The change remains experimental.
 [Raw attempts and reproducibility inputs](../research/performance-evidence/darwin-apfs-flat-stream-product.json.gz)
+
+
+## Reusing a directory descriptor for APFS descent and listing
+
+The checkout proof profile attributed much of `openat` to two operations
+on the same directory. The scanner opens it for rooted descent and opens
+it again to obtain an independent name stream. This prototype reads the
+first stream from the descriptor already selected for descent. Descendant
+opens are relative to that descriptor and accept one component at a time.
+Each directory must match its retained identity and nonzero generation.
+A separate relative pathname check binds the nested descriptor to the name
+its parent selected. Sparse directories still list all names and check each
+regular file twice. Dense directories still use two complete bulk passes,
+with an independent stream for the second pass. Unsupported or changed
+inputs take the existing rooted scanner.
+
+| Order | One checkout control → cursor | Five concurrent checkouts control → cursor | Five-checkout allocations control → cursor |
+| --- | ---: | ---: | ---: |
+| Control then cursor | 45.87 → 33.33 ms | 185.83 → 123.80 ms | 263,429 → 154,722 |
+| Cursor then control | 36.07 → 40.72 ms | 133.61 → 113.75 ms | 263,434 → 154,724 |
+
+Each cell contains two benchmark samples with five measured passes per
+sample. The five concurrent checkouts improved in both orders. The one-checkout
+latency moved in opposite directions. The first five-checkout control ranged
+from 146.87 to 224.79 ms. The raw artifact retains that spread and the
+reverse-order result. All passes verified the retained revision and hashed
+zero source bytes.
+
+The watch race suite passed. The recursive regression retained equality
+with a cold scan across a hard-link content edit with restored mtime,
+new-file membership with restored directory mtime, and a renamed child.
+It also exercised symlink and FIFO replacements and cancellation. The
+engineering comparison uses the [Darwin attribute ABI](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlist.2)
+and [single-component descriptor-relative opens](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/open.2).
+[Raw scanner samples, regression, and tested patch](../research/performance-evidence/darwin-apfs-recursive-cursor-scanner.json.gz)
+
+
+### Five active worktrees with recursive APFS descent
+
+Each completed cell used five saved-file agents and a live native editor.
+It verified 40 semantic pairs and eight queries into the unsaved overlay.
+The indexed cells ran in both orders. The direct shared and independent
+controls each ran once with the same backend, SDK, fixture, and oracle.
+The memory values are single settled physical-footprint samples.
+
+| Mode | Outcome | Agent p50 / observed p95 | Whole-tree warm CPU | Broker warm CPU | Settled footprint | Editor p50 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Indexed control, A | Complete | 661.9 / 1,090.2 ms | 27.07 s | 11.48 s | 4,132.8 MiB | 16.34 ms |
+| Recursive cursor, A | Complete | 878.4 / 1,122.2 ms | 28.22 s | 11.43 s | 6,017.6 MiB | 15.39 ms |
+| Indexed control, B | Complete | 697.7 / 994.5 ms | 29.43 s | 11.05 s | 5,683.3 MiB | 9.35 ms |
+| Recursive cursor, B | 0 ready, RPC `-32803` | — | — | — | — | — |
+| Retained shared gopls | Complete | 818.3 / 1,325.3 ms | 22.46 s | — | 10,656.5 MiB | 3.59 ms |
+| Independent gopls processes | Complete | 719.6 / 1,118.0 ms | 21.58 s | — | 16,372.5 MiB | 12.20 ms |
+
+The completed candidate had higher latency and nearly identical broker CPU
+in block A. Block B stopped on a request failure before the first verified
+agent answer. The failure code does not identify the underlying cause.
+The scanner result alone does not establish a product speedup. This
+prototype remains experimental.
+
+The save comparison uses one owned checkout with one agent and a native
+editor. The fixture edits a function body and chooses an oracle answer that
+differs from the original result. It checks the context and generation of
+the correct answer and the retained index epoch. Each row describes one edit.
+
+| Mode | Outcome | Save to first correct answer | Same index epoch | Failed attempts |
+| --- | --- | ---: | --- | ---: |
+| Indexed control | Complete | 538.4 ms | Yes | 0 |
+| Recursive cursor | Complete | 594.4 ms | Yes | 0 |
+
+The four pinned-backend service checks passed. The Linux arm64 and Windows
+amd64 command builds succeeded. The experiment ran natively on macOS.
+Both save cells published the independently expected answer, retained the
+index epoch, and recorded zero additional metadata jobs. The 538.4 and
+594.4 ms single edits describe latency in this pair.
+[Raw attempts and direct controls](../research/performance-evidence/darwin-apfs-recursive-cursor-product.json.gz)
+
+
+### Where the cursor ran in the product
+
+A counted build verified 40 agent pairs and eight overlay queries in a
+separate mixed run. The counters cover every retained verification worker.
+During the timed query window they observed 47 deep-only scans and eight
+scans with shallow roots. The manager counted 40 indexed checkout proofs
+since admission. The deep-only diagnostic includes other scanner callers,
+so it cannot be read as a per-agent count.
+
+| Diagnostic scope | Scans | Manifest nodes examined by all paths | Nodes verified by the cursor | Cursor attempts completed |
+| --- | ---: | ---: | ---: | ---: |
+| Five-worktree scanner fixture | 10 | 106,110 | 78,440 | 460 / 460 |
+| Mixed product, deep-only roots | 47 | 498,717 | 368,668 | 2,162 / 2,162 |
+| Mixed product, includes shallow roots | 8 | 120,576 | 5,656 | 8 / 8 |
+
+The cursor covered 73.9% of manifest nodes in both deep-only samples and
+4.7% in observations with shallow roots. Every attempted cursor traversal
+completed. The live deep-only traversal therefore reached the same coverage
+as the scanner fixture. The remaining question is which stages account for
+CPU and elapsed time during the live burst. The separate timing trials use
+an uninstrumented build.
+[Raw counts and diagnostic patches](../research/performance-evidence/darwin-apfs-recursive-cursor-coverage.json.gz)

@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macRecursiveCursorProduct">macOS · Recursive APFS descent at five worktrees</option>
             <option value="macFlatStreamProduct">macOS · APFS descriptor reuse at five worktrees</option>
             <option value="macIntegratedRegistration">macOS · Shared live dependency proof at ten worktrees</option>
             <option value="macIntegratedWarmCPU">macOS · Warm integrated broker CPU profile</option>
@@ -885,6 +886,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
+          <a href="../research/performance-evidence/darwin-apfs-recursive-cursor-product.json.gz">Recursive APFS descent with direct gopls controls</a>
           <a href="../research/performance-evidence/darwin-apfs-flat-stream-product.json.gz">APFS descriptor reuse with five agents and an editor</a>
           <a href="../research/performance-evidence/darwin-integrated-registration.json.gz">Routing registration and live dependency checks</a>
           <a href="../research/performance-evidence/darwin-integrated-warm-broker-profile.json.gz">Warm broker CPU profile, sample stacks, and instrumentation</a>
@@ -1351,6 +1353,17 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macRecursiveCursorProduct: {
+        title: "Recursive APFS descent with five worktrees and one editor",
+        context: "The candidate B request failed before an agent answer. See the table for the failed observation and the one-worktree save checks.",
+        evidence: "five-active-worktrees-with-recursive-apfs-descent",
+        metrics: [["Agent pair p50", "ms", 1], ["Observed agent pair p95", "ms", 1], ["Whole-tree warm CPU", "s", 2], ["Settled physical footprint", "MiB", 1], ["Editor overlay p50", "ms", 2]],
+        rows: [["Indexed control, A", "baseline", 661.9, 1090.2, 27.07, 4132.8, 16.34],
+               ["Recursive cursor, A", "candidate", 878.4, 1122.2, 28.22, 6017.6, 15.39],
+               ["Indexed control, B", "baseline", 697.7, 994.5, 29.43, 5683.3, 9.35],
+               ["Retained shared gopls", "baseline", 818.3, 1325.3, 22.46, 10656.5, 3.59],
+               ["Independent gopls processes", "baseline", 719.6, 1118.0, 21.58, 16372.5, 12.2]]
       },
       macFlatStreamProduct: {
         title: "One checked APFS directory descriptor in the mixed workload",
