@@ -2092,3 +2092,43 @@ python3 scripts/compare_indexed_observations.py \
 Use the same command with the five `final-five` files or five `settled-one`
 files per arm to rebuild the other summaries and figures. The reducer rejects
 mixed harnesses, binaries, workload headers, or incomplete result cells.
+
+## Verifying one observed Go source on macOS
+
+The indexed agent can verify a changed regular Go file through its pinned parent, then check the complete candidate checkout inventory. Over-budget growth, scope changes, and ambiguous or multiple modifications use the ordinary scan. The serial fallback also checks that a reusable generation survives hashing. A concurrent same-inode rewrite with a restored timestamp cannot bind an old digest to a new generation.
+
+The component workload used the public goplsd tree at `1383a542` on macOS arm64 with Go 1.27.4 and `GOMAXPROCS=2`. Each of eight fresh processes performed five timed scans. The benchmark alternated a same-size edit and reversal, and checked the expected digest and hashed byte count for every scan. The table shows medians of four block averages per build. The ranges overlap.
+
+| Product source | Changed-file scan, ms (range) | Allocated bytes per scan | Allocations per scan |
+| --- | ---: | ---: | ---: |
+| Observer, `3dbc2ff` | 14.72 (14.16–18.48) | 1,786,514 | 13,497.5 |
+| Observer with source repair, `abf1edf` | 11.97 (10.59–17.20) | 1,452,872 | 11,975 |
+
+Median scan time fell 18.7% and allocated bytes fell 18.7%. The byte counter measures cumulative Go allocations in the scanner. Retained memory and semantic request latency require process-tree measurement. [Raw blocks and rejected product attempts](../research/performance-evidence/darwin-observed-checkout-source-proof.json)
+
+The large-checkout series scheduled the candidate and the observer alone in both orders, plus direct retained shared and independent gopls. All six attempts ended without a usable observation during system-wide file-table exhaustion. The sampler process could not finish driver cleanup or launch later cells. A postmortem host sample had 219 free slots out of 276,480. Re-run the four-mode series with adequate descriptor headroom before claiming an end-to-end gain from the combination.
+
+In an earlier large-checkout experiment without the event observer, one-file verification reduced median time from save to correct answer from 751.5 to 637.5 ms in one order and from 713.2 to 536.3 ms in the reverse order. Direct shared gopls took 58.5 ms and independent gopls 60.7 ms. The observer alone has a separate completed experiment including both native modes. [Earlier checkout proof and controls](https://github.com/go-extras/goplsd/blob/54baadc728a934d6a09f4ee3b113af13ef2d7558/docs/indexed-mcp-reconciliation.md#alternating-scope-bound-checkout-verification) · [Observer and controls](https://github.com/go-extras/goplsd/blob/54baadc728a934d6a09f4ee3b113af13ef2d7558/docs/indexed-mcp-reconciliation.md#publishing-a-successor-from-a-native-checkout-event)
+
+### Reproduce the scanner comparison
+
+Use the PR checkout and two disposable directories. The baseline uses the same benchmark with its existing production entry point. Go test binaries run outside the checkout being edited. Warm filesystem cache and host load are uncontrolled.
+
+```sh
+study=$(mktemp -d)
+mkdir "$study/fixture"
+git archive 1383a542 | tar -xf - -C "$study/fixture"
+git worktree add --detach "$study/control" 3dbc2ff
+sed -e 's/benchmarkChangedFile(b, ScanIndexedCheckout, true)/benchmarkChangedFile(b, ScanReuse, true)/' \
+    -e 's/entry.Size > maximumRepairBytes/entry.Size > 1<<20/' \
+    internal/watch/scan_bench_test.go > "$study/control/internal/watch/scan_bench_test.go"
+go test -c -o "$study/candidate" ./internal/watch
+(cd "$study/control" && go test -c -o "$study/base" ./internal/watch)
+for arm in base candidate candidate base candidate base base candidate; do
+  GOMAXPROCS=2 GOPLSD_WATCH_BENCH_ROOT="$study/fixture" "$study/$arm" \
+    -test.run '^$' -test.bench '^BenchmarkScanExistingTreeChangedGoSource$' \
+    -test.benchtime 5x -test.benchmem
+done
+git -C "$study/control" restore -- internal/watch/scan_bench_test.go
+git worktree remove "$study/control"
+```

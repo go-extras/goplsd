@@ -2,6 +2,8 @@ package watch
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -138,6 +140,16 @@ func BenchmarkScanExistingTreeCold(b *testing.B) {
 }
 
 func BenchmarkScanExistingTreeChanged(b *testing.B) {
+	benchmarkChangedFile(b, ScanReuse, false)
+}
+
+// BenchmarkScanExistingTreeChangedGoSource times the production checkout
+// verifier on a saved Go file in the caller-supplied disposable checkout.
+func BenchmarkScanExistingTreeChangedGoSource(b *testing.B) {
+	benchmarkChangedFile(b, ScanIndexedCheckout, true)
+}
+
+func benchmarkChangedFile(b *testing.B, scan func(context.Context, Options, Snapshot) (Snapshot, error), goSource bool) {
 	root := os.Getenv("GOPLSD_WATCH_BENCH_ROOT")
 	if root == "" {
 		b.Skip("GOPLSD_WATCH_BENCH_ROOT is not set")
@@ -152,6 +164,9 @@ func BenchmarkScanExistingTreeChanged(b *testing.B) {
 	}
 	var target string
 	for path, entry := range previous.Entries {
+		if goSource && (filepath.Ext(path) != ".go" || entry.Size > maximumRepairBytes) {
+			continue
+		}
 		if entry.Mode.IsRegular() && entry.Size != 0 && (target == "" || path < target) {
 			target = path
 		}
@@ -179,6 +194,7 @@ func BenchmarkScanExistingTreeChanged(b *testing.B) {
 			b.Errorf("restore benchmark timestamp: %v", err)
 		}
 	})
+	digests := [2][sha256.Size]byte{sha256.Sum256(changed), sha256.Sum256(original)}
 	b.ReportAllocs()
 	iteration := 0
 	for b.Loop() {
@@ -191,10 +207,11 @@ func BenchmarkScanExistingTreeChanged(b *testing.B) {
 		if err := os.WriteFile(target, contents, info.Mode()); err != nil {
 			b.Fatal(err)
 		}
+		expected := digests[iteration%2]
 		iteration++
 		b.StartTimer()
-		previous, err = ScanReuse(b.Context(), options, previous)
-		if err != nil || previous.HashedBytes != int64(len(contents)) {
+		previous, err = scan(b.Context(), options, previous)
+		if err != nil || previous.HashedBytes != int64(len(contents)) || previous.Entries[target].Digest != expected {
 			b.Fatalf("scan hashed %d bytes and returned %v", previous.HashedBytes, err)
 		}
 	}

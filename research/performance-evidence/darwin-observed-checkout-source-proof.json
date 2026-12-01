@@ -1,0 +1,129 @@
+{
+  "format": 1,
+  "workload": "One changed Go file per iteration in an extracted public repository tree. Each scan verifies the changed-file byte count and target digest.",
+  "sourceRepository": "go-extras/goplsd",
+  "fixtureRevision": "1383a542fe6cbb6a11915bb219d70c427536e329",
+  "platform": "darwin/arm64",
+  "sdk": "go1.27.4",
+  "gomaxprocs": 2,
+  "productRevisions": {
+    "base": "3dbc2ff7042f1ece058eda0926ebaf1dfbacec2f",
+    "candidate": "abf1edf479241865c04bd12a1455dad6fd789e71"
+  },
+  "control": "The baseline runs the same benchmark with its production ScanReuse. Both binaries were compiled with go test -c. Each sampled process executed five timed saves using one disposable tree, restored during benchmark cleanup.",
+  "limits": "Shared host under descriptor pressure. Warm kernel cache uncontrolled. Timing covers the checkout scan only. B/op measures Go allocations per operation and is not retained or process-tree memory.",
+  "rows": [
+    {
+      "arm": "base",
+      "iterations": 5,
+      "nsPerOp": 18482767,
+      "bytesPerOp": 1785140,
+      "allocsPerOp": 13484
+    },
+    {
+      "arm": "candidate",
+      "iterations": 5,
+      "nsPerOp": 12344542,
+      "bytesPerOp": 1451596,
+      "allocsPerOp": 11961
+    },
+    {
+      "arm": "candidate",
+      "iterations": 5,
+      "nsPerOp": 10593267,
+      "bytesPerOp": 1454148,
+      "allocsPerOp": 11989
+    },
+    {
+      "arm": "base",
+      "iterations": 5,
+      "nsPerOp": 14901166,
+      "bytesPerOp": 1790153,
+      "allocsPerOp": 13538
+    },
+    {
+      "arm": "candidate",
+      "iterations": 5,
+      "nsPerOp": 17203758,
+      "bytesPerOp": 1465134,
+      "allocsPerOp": 12095
+    },
+    {
+      "arm": "base",
+      "iterations": 5,
+      "nsPerOp": 14546467,
+      "bytesPerOp": 1785596,
+      "allocsPerOp": 13489
+    },
+    {
+      "arm": "base",
+      "iterations": 5,
+      "nsPerOp": 14164300,
+      "bytesPerOp": 1787432,
+      "allocsPerOp": 13506
+    },
+    {
+      "arm": "candidate",
+      "iterations": 5,
+      "nsPerOp": 11588650,
+      "bytesPerOp": 1449812,
+      "allocsPerOp": 11943
+    }
+  ],
+  "summary": {
+    "base": {
+      "nsPerOp": [
+        14723816.5,
+        14164300,
+        18482767
+      ],
+      "bytesPerOp": [
+        1786514.0,
+        1785140,
+        1790153
+      ],
+      "allocsPerOp": [
+        13497.5,
+        13484,
+        13538
+      ]
+    },
+    "candidate": {
+      "nsPerOp": [
+        11966596.0,
+        10593267,
+        17203758
+      ],
+      "bytesPerOp": [
+        1452872.0,
+        1449812,
+        1465134
+      ],
+      "allocsPerOp": [
+        11975.0,
+        11943,
+        12095
+      ]
+    }
+  },
+  "productAttempts": {
+    "order": [
+      "candidate1",
+      "base1",
+      "shared",
+      "independent",
+      "base2",
+      "candidate2"
+    ],
+    "exitCodes": [
+      1,
+      1,
+      134,
+      1,
+      1,
+      1
+    ],
+    "completedCells": 0,
+    "failure": "macOS system-wide file table exhaustion (ENFILE). The first driver failed cleaning its temporary cache and no cell published a valid observation. Terminal statuses are retained. The host had 219 free file slots at the first successful postmortem sample. The comparison remains unresolved."
+  }
+}
