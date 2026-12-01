@@ -7793,3 +7793,62 @@ The uninstrumented comparison used ordinary builds of master (`1383a542`) and th
 | Isolated PR | 593.9 | 1.25 | 0.41 |
 
 In the separate two-checkout engine workload on master and the first PR commit (`03927ec4`), admission of the divergent checkout took 10.471 seconds on master and 1.788 seconds on the PR. Type checks fell from 611 to 1, and Go parses from 2,555 to 24. The native oracle checked the selected answers in both snapshots. [Raw observations, instrumentation, and replay method](../research/performance-evidence/darwin-importer-master-and-save-stages.json.gz)
+
+
+## Package keys and one-file checkout verification after a save
+
+Eight fresh broker processes each served one agent in a large checkout on macOS arm64. Each experiment used its own control/candidate/candidate/control sequence and the same exporter-enabled baseline. The first experiment changes package identity computation after metadata verification. The second enables the existing bounded Darwin source repair on the indexed checkout. The changes were measured independently.
+
+The two numbers in a cell follow launch order **within that row**. Each warm value is the median of two definition/references pairs before the edit. The save column runs from the completed write to the first response with both the new definition and reference ranges. Direct sessions received a watched-file notification. All eight broker saves published a successor generation in the original epoch, and all ten displayed runs matched the independent answers on the first attempt. Settled physical footprint covers the product process tree before the save. The two direct gopls rows are earlier single observations on the same fixture, backend binary, Go SDK, and cache settings. The OS file cache and workstation load were uncontrolled.
+
+| Mode | Save to correct pair, ms | Save tree CPU, s | Settled tree footprint, GiB | Warm pair, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Existing package keys | 356.8 / 421.1 | 0.717 / 0.809 | 0.82 / 0.83 | 126.8 / 142.0 |
+| Reuse verified package keys | 341.7 / 356.5 | 0.697 / 0.705 | 0.82 / 0.84 | 117.7 / 146.8 |
+| Existing checkout scan | 531.0 / 376.9 | 1.021 / 0.782 | 0.83 / 0.80 | 172.1 / 121.0 |
+| One-file checkout proof | 330.1 / 543.5 | 0.823 / 1.086 | 0.81 / 0.82 | 235.3 / 199.3 |
+| Independent gopls | 48.0 | 0.124 | 2.96 | 23.3 |
+| Retained shared gopls | 56.9 | 0.205 | 3.13 | 24.8 |
+
+### What changed inside the request
+
+Two additional marked requests per checkout variant give the following durations. The checkout and external observations overlap within each combined row. The timings come from different launches than the uninstrumented comparison above.
+
+| Stage | Existing checkout scan, ms | One-file checkout proof, ms |
+| --- | ---: | ---: |
+| Routing | 52.1 / 51.5 | 65.1 / 43.0 |
+| Initial checkout | 166.2 / 162.3 | 56.1 / 59.0 |
+| Initial external dependencies | 70.4 / 68.1 | 56.1 / 59.0 |
+| Initial checks together | 166.2 / 162.3 | 56.1 / 59.0 |
+| Package build | 59.4 / 56.3 | 50.5 / 52.9 |
+| Final checkout | 43.6 / 41.7 | 32.7 / 48.3 |
+| Final external dependencies | 76.7 / 75.4 | 59.7 / 74.3 |
+| Final checks together | 76.8 / 75.4 | 59.7 / 74.3 |
+
+Reusing verified package keys reduced save latency in both adjacent comparisons, by 15.0 and 64.6 ms. CPU fell in both. The samples overlap across launches, and two comparisons cannot establish a typical percentage. The one-file checkout proof had opposite whole-request outcomes, 531.0 to 330.1 ms in the first pairing and 376.9 to 543.5 ms in the second. Its settled footprint stayed within the control range. Neither experiment approached the single-checkout latency of direct gopls in these fresh-process trials.
+
+The request traces localize a repeatable reduction within the initial checkout stage, from 162–166 ms to 56–59 ms. The two candidate requests took 287.7 and 286.3 ms end to end. Final verification of external dependencies still took 59.7 and 74.3 ms, and metadata discovery took 51.3 and 52.7 ms. The final freshness check prevents a changed dependency from entering a published answer. These measurements justify comparing both checkout paths in the same live broker, reversing the treatment order and the direction of the edit, before selecting a default. The external task in the initial check includes time waiting until cancellation. Both controls completed its observation, and neither used speculative metadata. In both candidate traces the checkout found the edit first, canceled that task, and the engine used speculative metadata once. Both candidates still completed the final external observation before publication. This changes where work happens when the checkout gets faster.
+
+The package-key fast path needs a fully verified graph from the same checkout and unchanged importer identities. Inputs embedded as resources, assembly, and syso objects keep their complete keys. Every selected input is charged against the existing cumulative byte budget. A negative control that omitted this step accepted an over-budget graph. The corrected build passed the regression, a test with an embedded Go file billed in both roles, and the semantic index race suite. The Darwin candidate matched an independent full scan after equal-size/equal-mtime edits, atomic replacement, multiple edits, and directory membership changes. Focused race tests covered cancellation and recovery, worktree isolation and changes in an external Go module.
+
+[Raw process-tree samples, source diffs, verified traces, and replay method](../research/performance-evidence/darwin-indexed-save-verification.json.gz)
+
+
+### Alternating checkout verification in the same live broker
+
+The crossover keeps the checkout, client, and broker process alive. Only the checkout verification method switches. Each process first performs four warm-up saves. The next 16 alternate the original edit and its reversal, with equal counts in each direction for each method. A second broker process runs the inverse treatment order. Separate fresh shared and independent gopls processes exercise the same edit/restore sequence with their LSP sessions held open. All four use the same backend binary and SDK. All 80 writes, including the 16 warm-ups, returned the expected definition and references on the first attempt. Each indexed write advanced the generation in the original epoch.
+
+| Process and verification | Measured writes | Save to correct pair, ms (median and range) | Tree CPU, s (median and range) | Pre-save settled tree footprint, GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed first, existing scan | 8 | 396.2 (378.8–446.9) | 0.838 (0.773–0.872) | 0.82 |
+| Indexed first, one-file proof | 8 | 317.4 (300.4–351.7) | 0.867 (0.802–0.940) | 0.82 |
+| Indexed reversed, existing scan | 8 | 356.4 (340.5–373.7) | 0.704 (0.665–0.762) | 0.80 |
+| Indexed reversed, one-file proof | 8 | 288.8 (266.2–300.8) | 0.788 (0.692–0.805) | 0.80 |
+| Retained shared gopls | 16 | 51.8 (31.1–63.1) | 0.249 (0.126–0.299) | 2.83 |
+| Independent gopls | 16 | 38.7 (35.1–50.0) | 0.192 (0.170–0.278) | 3.09 |
+
+The one-file proof reduced median save-to-answer time by 19.9% in the first process and 19.0% with treatment order reversed. Both candidate ranges fall below their corresponding control ranges. Median tree CPU increased by 3.4% and 12.0%. The result supports using the one-file path to improve responsiveness for this workload. CPU remains an open tradeoff. The traces show that the faster checkout can cancel the first external observation and enter speculative metadata reuse, which restores a compressed copy of external inputs. The observer already retains immutable input entries. The next comparison tests borrowing those entries for a private successor while preserving the independent final check. The direct shared and independent gopls controls still delivered the changed semantic pair substantially sooner.
+
+Each indexed process has one pre-save memory reading for both methods. This comparison measures a single already-active saved-file checkout. The direct controls implement native LSP, and the indexed comparisons exercise the broker's batched saved-file definition/references path. Editor overlays and new worktree admission have separate measurements.
+
+[All 80 write observations, process-tree samples, treatment order, source diffs, and replay method](../research/performance-evidence/darwin-indexed-checkout-crossover.json.gz)
