@@ -5794,3 +5794,93 @@ as the scanner fixture. The remaining question is which stages account for
 CPU and elapsed time during the live burst. The separate timing trials use
 an uninstrumented build.
 [Raw counts and diagnostic patches](../research/performance-evidence/darwin-apfs-recursive-cursor-coverage.json.gz)
+
+
+## Why a faster checkout proof did not shorten the live request
+
+The harness assigned a numeric marker to each agent pair. The broker used
+that marker to record admission, binding revalidation, lookup, both filesystem
+proofs, and response writing. Observation workers labeled their sampled CPU
+by scope. Each completed cell verified 40 pairs and eight queries into the
+unsaved editor overlay. This is diagnostic timing with tracing and CPU
+profiling enabled. The uninstrumented product trial remains the comparison
+for deciding whether to adopt the recursive cursor.
+
+| Diagnostic cell | Outcome | Client p50 / observed p95 | Routing p50 | Checkout p50 | Dependency p50 | Combined proof p50 | Dependencies finished last | Sampled checkout / dependency / routing CPU | Total sampled broker CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Indexed control, A | Complete | 413.8 / 1,000.0 ms | 175.6 ms | 157.3 ms | 230.0 ms | 230.2 ms | 40/40 | 6.20 / 2.16 / 0.74 s | 9.97 s |
+| Recursive cursor, A | Complete | 479.4 / 1,040.3 ms | 208.4 ms | 126.7 ms | 229.9 ms | 230.2 ms | 40/40 | 5.63 / 2.03 / 0.71 s | 9.61 s |
+| Recursive cursor, B | Complete | 431.1 / 862.7 ms | 216.2 ms | 131.2 ms | 196.9 ms | 198.1 ms | 40/40 | 5.19 / 2.01 / 0.74 s | 9.15 s |
+| Indexed control, B | 0 ready, RPC `-32803` | — | — | — | — | — | — | — | — |
+
+The first matched block reduced the checkout median from 157.3 to 126.7 ms
+and sampled checkout CPU from 6.20 to 5.63 s. Its dependency median stayed
+near 230 ms. The combined proof median moved from 230.2 to 230.2 ms. Both
+filesystem proofs run concurrently. In all 120 verified queries the dependency
+proof finished last. Routing contributed another 175.6–216.2 ms at the median.
+The paired stage data preserves overlap and supports per-request attribution.
+
+Each completed cell contained 40 independent checkout observations and eight
+shared dependency observations. Thirty-two of the 40 dependency callers
+joined a scan that had started by the time they reached its coordinator.
+Their request registrations preceded the scan start. Starts after arrival
+added at most 0.10 ms in these cells. The measured dependency cost was mainly
+the live verification itself. Manager admission medians were below 0.02 ms.
+
+The reverse control failed before the first verified agent answer with RPC
+`-32803`. The earlier uninstrumented cursor cell also reported this generic
+status. The traces do not identify their underlying causes.
+[Raw request spans, observation timings, CPU labels, and instrumentation](../research/performance-evidence/darwin-apfs-critical-path.json.gz)
+
+
+## Combine final shallow membership and pathname checks
+
+The retained scanner ran a second shallow membership check and then opened
+and statted every pinned pathname again. On APFS, the qualified membership
+observation already binds the canonical pathname and returns the device,
+inode, birth time, access, and generation. Its lookup rejects symlinks in
+any path component. The candidate runs that second observation after all
+other input checks and uses the matching attributes for both final checks.
+Unqualified or changed directories still use the ordinary enumeration
+and final pathname check. Root identity in the result stays the same.
+[Darwin pathname attribute lookup](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/vfs/vfs_attrlist.c)
+
+| Order | Existing scanner median | Combined check median | Existing allocations | Combined allocations |
+| --- | ---: | ---: | ---: | ---: |
+| Control then candidate | 29.65 ms | 23.15 ms | 9,945 | 8,920 |
+| Candidate then control | 26.29 ms | 25.13 ms | 9,945 | 8,920 |
+
+Each cell used two samples of 12 scans across 512 seeded shallow roots.
+The reverse candidate samples ranged from 21.69 to 28.56 ms. The allocation
+reduction held in both orders. The race suite passed. The focused check
+exercised retained APFS identity, a benign membership change, replacement
+after restoring mtime, a loss of list permission, and a symlinked root.
+[Raw scanner measurements and tested patch](../research/performance-evidence/darwin-apfs-shallow-final-scanner.json.gz)
+
+
+### Five worktrees with the combined final check
+
+Five saved-file agents and one native editor run in each cell. Each successful
+cell checks 40 agent pairs and eight queries into the unsaved overlay. The
+pair runs in both orders. The status scan count covers the warm burst and
+both settle windows. The measurements use the uninstrumented broker.
+
+| Final root proof | Outcome | Agent p50 / observed p95 | Broker warm CPU | Whole-tree warm CPU | Settled footprint | External scans |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Existing check, A | Complete | 367.8 / 1,074.6 ms | 11.28 s | 23.86 s | 6,256.7 MiB | 8 |
+| Combined check, A | Complete | 538.9 / 1,099.5 ms | 11.18 s | 24.89 s | 6,573.3 MiB | 8 |
+| Existing check, B | Complete | 852.8 / 1,230.8 ms | 11.32 s | 28.98 s | 6,138.2 MiB | 8 |
+| Combined check, B | Complete | 953.0 / 1,562.0 ms | 12.24 s | 30.38 s | 5,534.5 MiB | 8 |
+
+All four cells completed with eight shared dependency scans and 40 checkout
+scans after admission. The candidate increased agent p50 in both orders,
+from 367.9 to 538.9 ms and from 852.9 to 953.0 ms. Broker CPU moved from
+11.28 to 11.18 s and from 11.32 to 12.24 s. The single-cell settled memory
+values moved in opposite directions. This experiment supports a scanner
+allocation reduction. It does not justify enabling the combined check for
+the product workload.
+
+The native overlay, worktree isolation, external dependency change, and
+incremental body edit service checks passed. The candidate builds for Linux
+arm64 and Windows amd64. The runtime samples were collected on macOS.
+[Raw attempts and reproducibility inputs](../research/performance-evidence/darwin-apfs-shallow-final-product.json.gz)
