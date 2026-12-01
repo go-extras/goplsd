@@ -242,12 +242,12 @@ func TestResolveChecksOnlySelectedAndNestedGitMemberships(t *testing.T) {
 	listed, err := r.Discover(t.Context(), p)
 	c.Assert(err, qt.IsNil)
 	c.Assert(listed, qt.HasLen, 6)
-	c.Assert(gitCalls, qt.Equals, 2+3*len(listed))
+	c.Assert(gitCalls, qt.Equals, 2+len(listed))
 	gitCalls = 0
 	containing, err := r.DiscoverContaining(t.Context(), p, child)
 	c.Assert(err, qt.IsNil)
 	c.Check(containing, qt.ContentEquals, []Checkout{checkoutAt(t, listed, root), checkoutAt(t, listed, child)})
-	c.Check(gitCalls, qt.Equals, 2+3*len(containing))
+	c.Check(gitCalls, qt.Equals, 2+len(containing))
 	for _, target := range []struct {
 		root     string
 		excluded []string
@@ -262,7 +262,7 @@ func TestResolveChecksOnlySelectedAndNestedGitMemberships(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 		c.Check(resolved.Checkout, qt.DeepEquals, checkoutAt(t, listed, target.root))
 		c.Check(resolved.ExcludedRoots, qt.ContentEquals, target.excluded)
-		c.Check(gitCalls, qt.Equals, 2+3*target.members)
+		c.Check(gitCalls, qt.Equals, 2+target.members)
 	}
 	// An unavailable record still bounds the parent while Git lists it.
 	c.Assert(os.Rename(child, filepath.Join(t.TempDir(), "moved")), qt.IsNil)

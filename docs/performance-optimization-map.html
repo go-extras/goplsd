@@ -603,6 +603,9 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCold">macOS · cold client attach</option>
             <option value="macResources">macOS · process-tree resources</option>
+            <option value="macRoutingFive">macOS · Git routing at 5 worktrees</option>
+            <option value="macMixed">macOS · editor and agent</option>
+            <option value="macShallow">macOS · external proof prototype</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
         </div>
@@ -860,6 +863,34 @@
                ["Shared gopls", "baseline", 3523.63, 3523.63, 43.05, .69, 57.6],
                ["Indexed goplsd control", "baseline", 779.17, 881.85, 24.24, 3.73, 226.0],
                ["Indexed goplsd with encoder reuse", "candidate", 581.83, 838.24, 23.06, 5.27, 361.6]]
+      },
+      macRoutingFive: {
+        title: "The five-worktree median stayed flat",
+        context: "One concurrent burst per build, with 40 verified pairs in each. Grouping Git calls did not change the count of external input observations. The observed p95 and CPU moved down in this block.",
+        evidence: "isolated-git-membership-grouping-in-the-product",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1],
+                  ["Warm burst CPU", "s", 2], ["Sampled steady footprint", "MiB", 0]],
+        rows: [["Separate Git calls", "baseline", 520.7, 594.3, 21.24, 456.32],
+               ["Grouped Git call", "candidate", 521.0, 541.7, 19.92, 523.15]]
+      },
+      macMixed: {
+        title: "One editor and one saved-file agent",
+        context: "One trial per mode on one worktree. The editor verifies its unsaved buffer while the agent verifies the saved file. Shared gopls used the least memory and warm CPU in this pilot.",
+        evidence: "mixed-editor-and-indexed-agent-pilot",
+        metrics: [["Agent pair p50", "ms", 1], ["Editor overlay p50", "ms", 2],
+                  ["Warm burst CPU", "s", 2], ["Sampled steady footprint", "MiB", 0]],
+        rows: [["Independent gopls", "baseline", 58.1, 2.26, 2.83, 6948.73],
+               ["Shared gopls", "baseline", 64.5, .24, 2.32, 5987.08],
+               ["Indexed goplsd control", "baseline", 236.9, 1.16, 4.47, 7028.63],
+               ["Indexed goplsd with grouped Git", "candidate", 224.7, 1.02, 6.71, 6694.82]]
+      },
+      macShallow: {
+        title: "A faster external proof costs more CPU",
+        context: "Two alternating blocks per build on one worktree. The prototype uses a single descriptor per directory and parallel membership checks. All 32 warm pairs matched the oracle.",
+        evidence: "darwin-shallow-directory-membership-prototypes",
+        metrics: [["Warm pair p50", "ms", 1], ["Median eight-pair burst", "s", 3], ["Warm burst CPU", "s", 2]],
+        rows: [["Grouped Git control", "baseline", 212.0, 1.785, 3.67],
+               ["Parallel single-descriptor proof", "candidate", 166.5, 1.353, 4.92]]
       }
     };
 

@@ -1,0 +1,31 @@
+--- a/internal/watch/fast_reuse.go
++++ b/internal/watch/fast_reuse.go
+@@ -381,27 +381,7 @@
+ }
+ 
+ func validateReuseShallow(ctx context.Context, options Options, manifest *reuseManifest) bool {
+-	roots := manifest.shallow
+-	const minimumRootsPerWorker = 32
+-	workers := min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers, len(roots)/minimumRootsPerWorker)
+-	if runtime.GOOS != "darwin" || workers < 2 {
+-		return validateReuseShallowRange(ctx, options, roots)
+-	}
+-
+-	// Join the entire membership pass before entering the next observation
+-	// phase. Workers share the pinned scopes and own each directory they open.
+-	ctx, cancel := context.WithCancel(ctx)
+-	defer cancel()
+-	var group sync.WaitGroup
+-	for partition := range slices.Chunk(roots, (len(roots)+workers-1)/workers) {
+-		group.Go(func() {
+-			if !validateReuseShallowRange(ctx, options, partition) {
+-				cancel()
+-			}
+-		})
+-	}
+-	group.Wait()
+-	return ctx.Err() == nil
++	return validateReuseShallowRange(ctx, options, manifest.shallow)
+ }
+ 
+ func validateReuseShallowRange(ctx context.Context, options Options, roots []reuseShallowRoot) bool {

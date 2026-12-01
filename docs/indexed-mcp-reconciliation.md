@@ -2452,3 +2452,137 @@ prepared corpus and oracle, and `--scenarios saved --contexts 1 --rounds 8
 --repeats 1 --extended --smoke --memory-settle-seconds 2`. The companion
 [`probe_darwin_tree.py`](../research/performance-evidence/darwin-process-tree/probe_darwin_tree.py)
 checks the live-to-waited transition with a known local CPU and memory load.
+
+## Isolated Git membership grouping in the product
+
+Worktree listing remains NUL-delimited. After listing, the resolver asks
+Git for the top-level checkout, common directory, and per-checkout Git
+metadata directory in one call. It accepts a grouped answer only when the
+three output paths have unambiguous boundaries and the first two match the
+canonical roots. Newline paths and unexpected output use the independent
+path checks. Checkout incarnation checks still apply to every selected
+record. The real-worktree resolver regression checks five Git calls down to
+three when the request selects a worktree with no nested checkout. It also
+covers explicit selection and unresolved nested records.
+
+The local APFS experiment uses `3501c35` as its control. The candidate adds
+only grouped Git membership. Both use the same Go 1.27.4 SDK, pinned gopls
+backend, frozen source, and independent oracle. The one-worktree arms ran
+in two alternating blocks. The five-worktree arms completed one concurrent
+warm burst each. Each active client issued eight definition/reference pairs.
+Darwin resource sampling used the companion process-tree sampler and a
+two-second steady settle interval.
+
+| Active worktrees | Git membership | Verified warm pairs | Warm p50 | Observed p95 | Full warm burst | Warm CPU | Sampled steady footprint |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Separate calls | 16 | 226.6 ms | — | 1.821 s | 3.63 s | 602 MiB |
+| 1 | Grouped call | 16 | 213.7 ms | — | 1.762 s | 3.85 s | 540 MiB |
+| 5 | Separate calls | 40 | 520.7 ms | 594.3 ms | 4.239 s | 21.24 s | 456 MiB |
+| 5 | Grouped call | 40 | 521.0 ms | 541.7 ms | 4.192 s | 19.92 s | 523 MiB |
+
+The one-worktree warm median fell 5.7%. Its first cold median moved from
+12.24 s to 14.88 s. The warm ranges overlap at 221.9–240.0 ms for the
+control and 199.7–273.3 ms for the candidate. At five worktrees, both arms
+kept five MCP clients active with zero native sessions, completed all 40
+pairs, and reported the same 31 external observations and 50 checkout
+scans. Grouping left the five-worktree median essentially unchanged. The
+observed tail and CPU fell in the single block. Additional blocks are
+needed to establish the repeatability of tail, CPU, and footprint changes.
+
+### Mixed editor and indexed agent pilot
+
+Four additional trials held one native editor and one saved-file agent active
+against the same worktree. The editor queried an unsaved overlay while the
+agent queried the disk version. Every trial verified both answers eight
+times during the warm burst. The two indexed modes each retained exactly
+one native session for the editor. The independent gopls mode used two
+process roots. Shared gopls retained both sessions in one process root.
+
+| Mode | Agent pair p50 | Editor overlay p50 | Warm burst CPU | Sampled steady footprint | Sampled peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 58.1 ms | 2.26 ms | 2.83 s | 6,949 MiB | 6,949 MiB |
+| Shared gopls | 64.5 ms | 0.24 ms | 2.32 s | 5,987 MiB | 5,990 MiB |
+| Indexed goplsd, separate Git calls | 236.9 ms | 1.16 ms | 4.47 s | 7,029 MiB | 7,170 MiB |
+| Indexed goplsd, grouped Git call | 224.7 ms | 1.02 ms | 6.71 s | 6,695 MiB | 7,048 MiB |
+
+Grouped goplsd used more memory and warm CPU than shared gopls in this
+pilot. The memory savings from the saved-file-only cohort did not carry over
+at one worktree with a native editor. The editor and agent resource numbers
+describe the full process tree, including background work during the warm
+burst. One trial per mode cannot isolate a change in editor or background
+CPU caused by grouping. The resource figures use the macOS physical
+footprint metric and sampled peaks defined above.
+
+### Reproduce the Git membership comparison
+
+Use the existing
+`BenchmarkRevalidateIndexedResolution/retained-evidence` on Go 1.27.4 to
+isolate the routing change. Six samples per build at five iterations each
+reduced the median from 59.76 ms (58.33–63.50 ms) to 38.86 ms
+(38.49–40.47 ms). Both builds ran zero Go subprocesses in this benchmark.
+The end-to-end trials above include input verification and query delivery.
+
+The [machine-readable runs](../research/performance-evidence/darwin-production-git-membership.json.gz)
+retain every recorded trial and the routing samples. Rebuild the control
+and candidate with `go build -trimpath -buildvcs=false ./cmd/goplsd`. Run the
+[Darwin sampler](../research/performance-evidence/darwin-process-tree/measure_resources.py)
+from the repository root with the same prepared corpus, oracle, and pinned
+backend as the earlier macOS comparison. Use `--repeats 1 --rounds 8
+--extended --smoke --memory-settle-seconds 2`. The saved-file trials select
+`--scenarios saved --arms indexed-batch` and `--contexts 1` or `--contexts 5`.
+The editor trials select `--scenarios mixed-editor --contexts 1` and the
+reported backend mode. All trials use the same fixed Go profile.
+
+## Darwin shallow directory membership prototypes
+
+Shallow package scopes check directory membership before and after the
+per-file proof. The first prototype runs each membership pass with up to
+four workers, joining them before it enters the next phase. The second
+also uses one no-follow Darwin directory descriptor per check. It checks
+the pinned directory identity with that descriptor, enumerates names, and
+classifies unknown entries relative to the same descriptor. An unknown
+symlink still invalidates reuse. The per-file proof, provider checks, and
+root incarnation checks remain in place. Local race tests included
+rejection of a new directory alias and new package inputs.
+
+The synthetic benchmark repeatedly verifies 512 shallow directories with
+one unchanged Go file each. Every iteration reuses the same published
+manifest. Four samples per arm used eight iterations each.
+
+| Membership implementation | Median scan reuse | Range |
+| --- | ---: | ---: |
+| Existing serial directory checks | 44.05 ms | 43.61–44.42 ms |
+| Parallel directory checks | 23.13 ms | 23.04–23.67 ms |
+| Parallel checks with one descriptor per directory | 17.64 ms | 17.28–18.08 ms |
+
+The product experiment adds the parallel single-descriptor prototype on top
+of the grouped Git build. It uses two alternating blocks with one active
+worktree and eight warm query pairs per trial. All 32 pairs verified.
+
+| Mode | Warm p50 | Median full burst | Median warm CPU |
+| --- | ---: | ---: | ---: |
+| Grouped Git control | 212.0 ms | 1.785 s | 3.67 s |
+| Parallel single-descriptor proof | 166.5 ms | 1.353 s | 4.92 s |
+
+Wall latency improved in both blocks and pooled warm p50 fell 21.5%.
+Warm CPU rose 34% by the median. This prototype remains experimental.
+
+A separate pair of trials removed parallel directory membership while
+retaining the single-descriptor path. Relative to its own grouped Git
+control, its warm p50 rose from 200.8 ms to 284.9 ms and warm CPU from
+3.55 s to 4.93 s. Both trials verified all eight pairs and recorded ten
+checkout scans, eleven external observations, and zero fresh external bytes
+hashed. That single block did not demonstrate a lower-CPU alternative.
+
+The [machine-readable prototype data](../research/performance-evidence/darwin-shallow-membership-pilot.json.gz)
+retain the synthetic samples, both alternating product blocks, and the
+serial pilot. To reproduce the synthetic comparison, apply only the
+`scan_bench_test.go` portion of the
+[single-descriptor patch](../research/goplsd-patches/darwin-shallow-root-proof.patch)
+for the control, the [parallel membership patch](../research/goplsd-patches/darwin-parallel-membership-only.patch)
+for the parallel-only build, and the complete single-descriptor patch for
+the combined build. Run `BenchmarkScanReuseManyShallowRoots` with
+`-benchtime=8x -benchmem`. The product comparison uses the grouped Git build
+with and without the full single-descriptor patch. For the serial pilot,
+apply the [serial membership patch](../research/goplsd-patches/darwin-serial-shallow-root-proof.patch)
+on top of the combined prototype. All prototype changes are research patches.

@@ -1,0 +1,102 @@
+--- a/internal/watch/fast_reuse.go
++++ b/internal/watch/fast_reuse.go
+@@ -381,9 +381,33 @@
+ }
+ 
+ func validateReuseShallow(ctx context.Context, options Options, manifest *reuseManifest) bool {
+-	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root)}
++	roots := manifest.shallow
++	const minimumRootsPerWorker = 32
++	workers := min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers, len(roots)/minimumRootsPerWorker)
++	if runtime.GOOS != "darwin" || workers < 2 {
++		return validateReuseShallowRange(ctx, options, roots)
++	}
++
++	// Join the entire membership pass before entering the next observation
++	// phase. Workers share the pinned scopes and own each directory they open.
++	ctx, cancel := context.WithCancel(ctx)
++	defer cancel()
++	var group sync.WaitGroup
++	for partition := range slices.Chunk(roots, (len(roots)+workers-1)/workers) {
++		group.Go(func() {
++			if !validateReuseShallowRange(ctx, options, partition) {
++				cancel()
++			}
++		})
++	}
++	group.Wait()
++	return ctx.Err() == nil
++}
++
++func validateReuseShallowRange(ctx context.Context, options Options, roots []reuseShallowRoot) bool {
++	cache := reuseParentCache{options: options, opened: make(map[string]*os.Root)}
+ 	defer cache.close()
+-	for _, shallow := range manifest.shallow {
++	for _, shallow := range roots {
+ 		if ctx.Err() != nil {
+ 			return false
+ 		}
+@@ -391,7 +415,7 @@
+ 		if !ok {
+ 			return false
+ 		}
+-		if err := readDirectory(root, func(name string) error {
++		err := readDirectory(root, func(name string) error {
+ 			_, expected := slices.BinarySearch(shallow.children, name)
+ 			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || expected {
+ 				return nil
+@@ -401,7 +425,11 @@
+ 				return fs.ErrInvalid
+ 			}
+ 			return nil
+-		}); err != nil {
++		})
++		// Each shallow root appears once per pass. Release its descriptor
++		// before moving on so parallel membership does not multiply the cache.
++		cache.close()
++		if err != nil {
+ 			return false
+ 		}
+ 	}
+--- a/internal/watch/scan_bench_test.go
++++ b/internal/watch/scan_bench_test.go
+@@ -380,3 +380,39 @@
+ 		}
+ 	}
+ }
++
++func BenchmarkScanReuseManyShallowRoots(b *testing.B) {
++	base, err := filepath.EvalSymlinks(b.TempDir())
++	if err != nil {
++		b.Fatal(err)
++	}
++	const roots = 512
++	base = filepath.Join(base, "cache", "module", "example.com", "library@v1.0.0", "internal")
++	options := Options{MaxFiles: roots, MaxBytes: roots * 1024, MaxRegistrations: 1}
++	for i := range roots {
++		path := filepath.Join(base, fmt.Sprintf("pkg-%03d", i))
++		if err := os.MkdirAll(path, 0o700); err != nil {
++			b.Fatal(err)
++		}
++		// #nosec G703 -- The benchmark owns the generated fixture directory.
++		if err := os.WriteFile(filepath.Join(path, "file.go"), []byte("package example\n"), 0o600); err != nil {
++			b.Fatal(err)
++		}
++		options.ShallowRoots = append(options.ShallowRoots, path)
++	}
++	options, err = Pin(options)
++	if err != nil {
++		b.Fatal(err)
++	}
++	previous, err := Scan(b.Context(), options)
++	if err != nil || previous.reuseTree == nil {
++		b.Fatalf("could not create fixture reuse plan: %v", err)
++	}
++	b.ReportAllocs()
++	for b.Loop() {
++		snapshot, err := ScanReuse(b.Context(), options, previous)
++		if err != nil || len(snapshot.Entries) != roots || snapshot.reuseTree != previous.reuseTree {
++			b.Fatalf("scan returned %d files and %v", len(snapshot.Entries), err)
++		}
++	}
++}

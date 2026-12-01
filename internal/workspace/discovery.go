@@ -224,8 +224,25 @@ func (r *Resolver) checkoutMembership(ctx context.Context, git, root, common str
 	if err != nil {
 		return "", err
 	}
-	// Query each path separately: Git's rev-parse output is newline terminated,
-	// and newline characters inside legal checkout paths must stay intact.
+	// Git prints one path per line and leaves embedded newlines as-is. The
+	// grouped query can prove membership only when all three paths are
+	// unambiguous and the first two match the canonical roots exactly.
+	if !strings.ContainsRune(root, '\n') && !strings.ContainsRune(common, '\n') {
+		paths, err := r.command(ctx, git, root, environment, []string{"rev-parse", "--path-format=absolute",
+			"--show-toplevel", "--git-common-dir", "--absolute-git-dir"})
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return "", err
+		}
+		if err == nil {
+			parts := strings.SplitN(string(paths), "\n", 5)
+			if len(parts) == 4 && filepath.FromSlash(parts[0]) == root && filepath.FromSlash(parts[1]) == common &&
+				filepath.IsAbs(parts[2]) && parts[3] == "" {
+				return project.CanonicalPath(parts[2])
+			}
+		}
+	}
+	// Compare each path independently for aliases, embedded newlines, or Git
+	// implementations that cannot produce the combined response.
 	for _, query := range []struct{ flag, expected string }{{"--show-toplevel", root}, {"--git-common-dir", common}} {
 		data, err := r.command(ctx, git, root, environment, []string{"rev-parse", "--path-format=absolute", query.flag})
 		if err != nil {
