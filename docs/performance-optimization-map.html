@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macCurrentTenSteady">macOS · Current candidate at ten worktrees</option>
             <option value="macShallowMetadataLive">macOS · Shallow directory checks with a live editor</option>
             <option value="macSteadyProofSteps">macOS · Filesystem proof steps in late bursts</option>
             <option value="macSteadyNativeComparison">macOS · Steady worktrees vs native gopls</option>
@@ -894,6 +895,8 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
+          <a href="../research/performance-evidence/darwin-sibling-directory-generation.json.gz">APFS sibling directory scanner comparison</a>
+          <a href="../research/performance-evidence/darwin-current-ten-steady-mixed.json.gz">Current ten-worktree steady mixed comparison</a>
           <a href="../research/performance-evidence/darwin-shallow-generation-metadata-live.json.gz">Shallow generation and native editor live comparison</a>
           <a href="../research/performance-evidence/darwin-steady-proof-steps-and-directory-attributes.json.gz">Late filesystem proof timings and directory checks</a>
           <a href="../research/performance-evidence/darwin-steady-mixed-native-comparison.json.gz">First and later warm bursts against native gopls</a>
@@ -1369,6 +1372,15 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macCurrentTenSteady: {
+        title: "The current goplsd candidate at ten active worktrees",
+        context: "Ten saved-file clients and one native editor. One arm per build with fixed admission pacing, six query workers and the same pinned backend and oracle.",
+        evidence: "current-ten-worktree-steady-comparison",
+        metrics: [["First mixed p50", "ms", 1], ["Later mixed #1 p50", "ms", 1], ["Later mixed #2 p50", "ms", 1], ["Later mixed #1 CPU", "s", 2], ["Later mixed #2 CPU", "s", 2], ["Settled physical footprint", "GiB", 2], ["Ten-only boundary CPU", "s", 2]],
+        rows: [["Previous goplsd", "baseline", 292.7, 279.9, 279.1, 23.35, 23.62, 4.42, 3.26],
+               ["Direct shared gopls", "baseline", 478.2, 758.2, 639.3, 19.93, 16.9, 7.59, 2.29],
+               ["Current goplsd", "candidate", 413.0, 356.8, 335.2, 25.41, 24.02, 4.05, 2.93]]
       },
       macShallowMetadataLive: {
         title: "Metadata-only directory checks with a live editor",

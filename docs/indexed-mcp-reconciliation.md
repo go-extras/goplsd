@@ -6205,3 +6205,84 @@ function body edit. It cross-built for Linux arm64 and Windows amd64. These live
 latency and footprint observations were collected on macOS arm64.
 [Exact candidate source](https://github.com/go-extras/goplsd/commit/46413686e04c0ab04f4ce7573c1ec06db4824a42)
 [Raw attempts, answer digests, and matching inputs](../research/performance-evidence/darwin-shallow-generation-metadata-live.json.gz)
+
+
+## Current ten-worktree steady comparison
+
+Each completed arm kept ten saved-file clients and one editor with an unsaved
+buffer live. Admission was scheduled at 11 s intervals.
+The initial warm burst and the two later mixed windows each used the frozen
+six-worker concurrency. Each mixed window verified 80 agent definition and
+references pairs and eight queries into the unsaved overlay. The ten-only
+boundary ran ten fixed background pairs and one editor operation without
+opening another worktree. The raw samples keep actual admission times and
+include the five settled physical-footprint observations in each arm.
+
+The direct shared mode uses the same pinned backend and SDK, fixture, build
+profile, prepared offline caches and oracle. The benchmark obtained the ten
+native agent views through direct LSP. Both goplsd arms used indexed MCP for
+saved-file queries and an independent native editor session for the overlay.
+Two attempts stopped in progress logging before any timed burst. The corrected series ran existing goplsd first, followed by direct
+shared gopls and then current goplsd.
+
+| Mode | Outcome | First warm p50 / observed p95 | Later p50 | Later observed p95 | Later whole-tree CPU | Mac CPU busy, later | Settled footprint | Ten-only boundary CPU | Maximum admission lag |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous goplsd | Complete | 292.7 / 922.4 ms | 279.9 ms / 279.1 ms | 350.3 ms / 354.6 ms | 23.35 s / 23.62 s | 79.0 % / 82.7 % | 4.42 GiB | 3.26 s | 10.07 s |
+| Direct shared gopls | Complete | 478.2 / 1,476.0 ms | 758.2 ms / 639.3 ms | 2,624.8 ms / 1,662.0 ms | 19.93 s / 16.90 s | 100.0 % / 100.0 % | 7.59 GiB | 2.29 s | 49.52 s |
+| Current goplsd | Complete | 413.0 / 810.2 ms | 356.8 ms / 335.2 ms | 617.7 ms / 679.5 ms | 25.41 s / 24.02 s | 89.9 % / 88.0 % | 4.05 GiB | 2.93 s | 21.68 s |
+
+Compared with the previous build, the current build changed later p50 by +27.5% and +20.1%. The corresponding tree CPU changes were +8.9% and +1.7%. Settled footprints were 4.42 and 4.05 GiB. The broker occupied 0.61 and 0.72 GiB. The native editor backend occupied 3.72 and 3.23 GiB.
+
+Compared with direct shared gopls in this block, the current build changed later p50 by -52.9% and -47.6%, and changed tree CPU by +27.5% and +42.1%. The current build's settled footprint was 46.7% lower. These are single observations per build. The host was 100.0 and 100.0% busy in the two later shared windows and 89.9 and 88.0% busy in the corresponding indexed windows. The native process tree averaged 1.21 and 1.53 cores worth of CPU during those shared windows. This spread in host conditions prevents a stable relative latency claim.
+
+Both indexed arms recorded 80 checkout scans, 16 external proofs, zero newly
+hashed external bytes, and zero new type checks between admission and the
+first settled sample. The five-worktree latency and CPU gains do not
+reproduce against the earlier build in this ten-worktree block. The
+candidate remains under evaluation at this scale.
+
+The paced ten-only results preserve a denominator for measuring incremental admission. This block leaves identical and body-change 10-to-11 admission, the ten-worktree latency target under comparable host load, and sustained footprint across process restarts open.
+
+Whole-tree CPU covers the owned product processes and their descendants.
+The Mac was running other work. Its busy ticks include the measured processes,
+so the percentages provide context for variability. They do not measure other
+work's CPU independently. The steady ten-only boundary is the fixed-work
+control for separately measured 10-to-11 admission.
+[Raw attempts, answer digests, and harness patch](../research/performance-evidence/darwin-current-ten-steady-mixed.json.gz)
+
+
+## Grouping sibling package directories in one APFS read
+
+A separate scanner probe checked whether Darwin can return the same retained
+structural attributes for several shallow roots through their common parent.
+It used the existing metadata-only scalar check as the control. The bulk
+path opened the parent with no symlink traversal, read its full directory
+stream, and required each selected child to match its retained identity and
+generation. Records for mount points, triggers, and unsupported attribute
+sets are ineligible. A live APFS race test observed two bulk calls for an
+unchanged group and rejected a substituted parent symlink, a child symlink,
+and changed membership with the old mtime restored.
+
+| Selected siblings | Scalar, A | Bulk, A | Scalar, B | Bulk, B |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 2.25 µs | 17.41 µs | 1.87 µs | 17.03 µs |
+| 4 | 4.23 µs | 17.99 µs | 3.65 µs | 16.86 µs |
+| 8 | 7.90 µs | 21.88 µs | 7.54 µs | 17.60 µs |
+| 16 | 16.74 µs | 28.54 µs | 15.73 µs | 24.59 µs |
+| 32 | 32.39 µs | 36.69 µs | 30.14 µs | 30.17 µs |
+| 64 | 63.50 µs | 63.00 µs | 65.39 µs | 47.40 µs |
+
+Each group also contained three unrelated entries. The table reports medians
+of two 750-iteration samples in each order. Bulk reads lost through 16
+siblings in both orders. At 32 they were slower or tied. At 64 the difference
+ranged from 0.8% to 27.5% faster. The result gives no basis for substituting
+bulk reads across the ordinary shallow-root population. This probe stopped at
+the scanner gate. [Darwin bulk attribute ABI](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/man/man2/getattrlistbulk.2)
+[Raw samples and probe source](../research/performance-evidence/darwin-sibling-directory-generation.json.gz)
+
+Darwin separately exposes a recursive generation count on APFS directories
+with directory statistics enabled. The ordinary unmarked case returns zero.
+An independent filesystem study found mapped stores visible to readers before
+that count changed. Equality of that counter therefore cannot replace the
+current content-verification contract. [Darwin generation attribute](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/man/man2/getattrlist.2)
+[Independent APFS mutation measurements](https://github.com/jlevy/fdu/blob/main/docs/project/research/research-2026-09-27-disk-growth-change-sources.md)
