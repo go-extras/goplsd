@@ -151,3 +151,46 @@ func Mapped() { Plain() }
 		})
 	}
 }
+
+func TestGenericFunctionBindingsRemainDistinct(t *testing.T) {
+	const text = `package fixture
+func First[T ~int](value T) T { return value }
+func Second[T ~string](value T) T { return value }
+`
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			for _, test := range []struct {
+				anchor string
+				shift  int
+				line   int
+				count  int
+			}{
+				{"First[", len("First["), 1, 3},
+				{"Second[", len("Second["), 2, 3},
+				{"value T) T { return value", 0, 1, 2},
+			} {
+				request := fixtureQuery(text, test.anchor, test.shift)
+				definition, err := index.Lookup(t.Context(), request, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(definition.Locations) != 1 || definition.Locations[0].StartLine != test.line {
+					t.Fatalf("%q resolved to %v", test.anchor, definition.Locations)
+				}
+				references, err := index.Lookup(t.Context(), request, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(references.Locations) != test.count {
+					t.Fatalf("%q has %d references, want %d", test.anchor, len(references.Locations), test.count)
+				}
+				for _, reference := range references.Locations {
+					if reference.StartLine != test.line {
+						t.Fatalf("%q picked up a binding from another scope: %v", test.anchor, reference)
+					}
+				}
+			}
+		})
+	}
+}

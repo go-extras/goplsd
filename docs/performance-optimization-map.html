@@ -602,6 +602,7 @@
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCold">macOS · cold client attach</option>
+            <option value="macResources">macOS · process-tree resources</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
         </div>
@@ -848,6 +849,17 @@
                ["Shared gopls", "baseline", 10.34],
                ["Fresh encoder per occurrence", "baseline", 17.18],
                ["Encoder per package", "candidate", 13.74]]
+      },
+      macResources: {
+        title: "Memory and CPU on macOS",
+        context: "One instrumented trial per mode on one active worktree. The pilot sampled macOS physical footprint across the product tree. Warm CPU covers eight verified pairs. The two indexed builds performed the same workload.",
+        evidence: "macos-process-tree-resource-pilot",
+        metrics: [["Steady physical footprint", "MiB", 0], ["Sampled peak footprint", "MiB", 0],
+                  ["Attach CPU", "s", 2], ["Warm burst CPU", "s", 2], ["Warm pair p50", "ms", 1]],
+        rows: [["Independent gopls", "baseline", 3314.49, 3314.58, 39.55, .49, 32.5],
+               ["Shared gopls", "baseline", 3523.63, 3523.63, 43.05, .69, 57.6],
+               ["Indexed goplsd control", "baseline", 779.17, 881.85, 24.24, 3.73, 226.0],
+               ["Indexed goplsd with encoder reuse", "candidate", 581.83, 838.24, 23.06, 5.27, 361.6]]
       }
     };
 

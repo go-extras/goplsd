@@ -1,0 +1,42 @@
+--- /dev/null
++++ b/internal/semanticindex/facts_encoder_bench_test.go
+@@ -0,0 +1,39 @@
++package semanticindex
++
++import (
++	"fmt"
++	"go/ast"
++	"go/parser"
++	"go/token"
++	"go/types"
++	"strings"
++	"testing"
++)
++
++func BenchmarkIndexRepeatedGenericFacts(b *testing.B) {
++	var input strings.Builder
++	input.WriteString("package fixture\n")
++	for i := 0; i < 160; i++ {
++		fmt.Fprintf(&input, "func Function%03d[T ~int](argument T) T { x := argument; return x+x+x+x+x+x }\n", i)
++	}
++	contents := input.String()
++	fset := token.NewFileSet()
++	file, err := parser.ParseFile(fset, "fixture.go", contents, parser.SkipObjectResolution)
++	if err != nil {
++		b.Fatal(err)
++	}
++	info := &types.Info{Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object)}
++	var config types.Config
++	if _, err := config.Check("fixture", fset, []*ast.File{file}, info); err != nil {
++		b.Fatal(err)
++	}
++	sources := []source{{name: "fixture.go", data: []byte(contents)}}
++	b.ReportAllocs()
++	for b.Loop() {
++		var facts plainFacts
++		facts.index(fset, sources, info)
++		if len(facts.defs) != 4*160 {
++			b.Fatalf("unexpected definition count %d", len(facts.defs))
++		}
++	}
++}

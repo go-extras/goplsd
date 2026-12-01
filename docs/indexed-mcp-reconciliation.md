@@ -2377,3 +2377,78 @@ shared gopls. The
 retain the four runs and their order. Repeat the grouped Git build with and
 without the encoder patch on the same saved-file batch workload. CPU and
 peak allocation changes for the new build still need a separate profile.
+
+## Isolated object-path reuse in the product
+
+The product change reuses the encoder and symbol keys inside one call to
+`plainFacts.index`. It retains the existing symbol formats and releases the
+cache when it finishes that package. A lookup regression checks generic type
+parameters and argument references across the plain, dense, and postings
+layouts. The fixture uses identical parameter names in two different
+functions to check that reference groups remain separate.
+
+Two alternating A/B blocks compared `03de349` with only the encoder change
+applied. They ran the same saved-file batch workload on one active worktree
+with eight warm pairs per trial. Each arm used the same Go 1.27.4 SDK,
+prepared APFS fixture, gopls backend binary, and independent oracle as the
+previous Darwin experiments. Both broker binaries used `go build -trimpath
+-buildvcs=false ./cmd/goplsd`. The candidate excludes the experimental APFS
+and Git patches from the preceding combined comparison.
+
+| Encoder strategy | First cold answer by trial | Median first cold answer | Warm pairs | Median warm pair and range |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh encoder per occurrence | 18.90 s, 18.18 s | 18.54 s | 16 | 251.9 ms (223.8–379.3 ms) |
+| Reuse within each package | 12.29 s, 18.27 s | 15.28 s | 16 | 270.0 ms (233.7–385.5 ms) |
+
+All 32 warm pairs matched the oracle. The pooled cold median fell 17.6%.
+The candidate won the first block and was 0.09 s slower in the reverse
+block. Neither parser nor type checker changed. The warm ranges overlap and
+the patch targets index construction.
+
+A [synthetic benchmark](../research/goplsd-patches/index-fact-encoder-benchmark.patch)
+indexes the same already type-checked package of 160 generic functions. It
+isolates fact construction. Six samples per arm used five benchmark
+iterations per sample under Go 1.27.4. The median fell from 35.43 ms to
+2.26 ms, or about 16× faster. Allocated bytes per operation fell from
+7.67 MB to 0.94 MB. The synthetic figure describes one package designed to
+repeat object-path resolution. The end-to-end trials above include the
+remaining workspace costs.
+
+### macOS process-tree resource pilot
+
+A separate saved-file pilot ran each mode once under the same corpus and
+build profile. The sampler follows the broker, launchers, backends, and any
+Go children from owned roots. It adds own and waited CPU time. It discards
+unstable samples if a child spawn, exit, or reap changes the tree during the
+walk. A controlled local process test verified that CPU already consumed by
+a child remains visible after reap. [Apple XNU resource interface](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/resource.h)
+
+Physical footprint is the sum of macOS per-process ledger charges. Linux PSS
+uses proportional attribution for shared pages. Sampled peaks use a 500 ms
+interval. Each steady sample was taken two seconds after the warm burst.
+Attach CPU includes initialization and the two initial verified query pairs.
+Warm CPU covers the subsequent eight pairs. The four modes returned the
+same answers. All 147 periodic snapshots of live product trees succeeded.
+
+| Mode | First cold answer | Warm p50 | Attach CPU | Warm burst CPU | Steady footprint | Sampled peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 11.65 s | 32.5 ms | 39.55 s | 0.49 s | 3,314 MiB | 3,315 MiB |
+| Shared gopls | 10.56 s | 57.6 ms | 43.05 s | 0.69 s | 3,524 MiB | 3,524 MiB |
+| Indexed goplsd control | 19.70 s | 226.0 ms | 24.24 s | 3.73 s | 779 MiB | 882 MiB |
+| Indexed goplsd with encoder reuse | 16.35 s | 361.6 ms | 23.06 s | 5.27 s | 582 MiB | 838 MiB |
+
+Both indexed modes used much less memory and less attach CPU in this pilot.
+Both spent more CPU serving the warm burst and returned slower warm answers.
+One resource run per mode cannot establish a memory or warm CPU effect of
+the encoder itself. Editor overlays and multicheckout scaling require their
+own resource comparison.
+
+The [Darwin measurements](../research/performance-evidence/darwin-production-index-encoder.json.gz)
+retain the warm and cold latency series and the independent resource pilot
+in execution order. Run the existing indexed MCP harness from the repository
+root via `python3 research/performance-evidence/darwin-process-tree/measure_resources.py`
+to repeat the resource pilot. Pass the same explicit Go SDK, backend manifest,
+prepared corpus and oracle, and `--scenarios saved --contexts 1 --rounds 8
+--repeats 1 --extended --smoke --memory-settle-seconds 2`. The companion
+[`probe_darwin_tree.py`](../research/performance-evidence/darwin-process-tree/probe_darwin_tree.py)
+checks the live-to-waited transition with a known local CPU and memory load.
