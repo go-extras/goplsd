@@ -5272,3 +5272,50 @@ MCP clients in one indexed context, five LSP sessions with one gopls daemon,
 and five separate LSP backend processes.
 
 [Live checkout proof, samples, and source patches](../research/performance-evidence/darwin-same-checkout-join.json.gz)
+
+
+## Sharing a live Git worktree listing
+
+Git revalidation launches `git worktree list` and selected-checkout
+membership checks in parallel. The candidate lets requests reuse a
+still-running listing for the same repository root, Git executable,
+and common-directory incarnation. A request must have entered Git
+validation before the listing started. It still validates its own
+checkout membership and fences its Git pointers and root identity.
+The last waiter cancels and joins the listing, and completed results
+leave no cache entry.
+
+The controlled scheduler test covers matching and replaced common
+directories, requests admitted after a scan starts, leader cancellation,
+and cleanup. The workspace and watch race suites passed on macOS, as did
+the three real-backend checks for worktree and editor isolation and external
+module changes. The workspace tests cross-compiled for Linux arm64.
+
+All four trials matched the saved-file oracle for 60 warm pairs across five
+concurrently active worktrees. Both blocks used fresh processes and opposite
+arm orders. The SDK, backend, source corpus, and pre-warm pause match the
+[direct shared and independent gopls controls](#five-worktree-controls).
+Those separate direct runs measured warm p50 of 242.4 and 272.8 ms and a
+settled process-tree footprint of 9,106 and 13,297 MiB.
+
+| Fresh saved-file mode | Warm p50 / p95 | Warm CPU | Pre-warm idle CPU | Settled footprint | Attach CPU | Checkout / external scans |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Indexed control, block A | 253.5 / 289.0 ms | 16.37 s | 0.002 s | 765.8 MiB | 51.14 s | 70 / 35 |
+| Share Git listing, block A | 264.1 / 413.6 ms | 17.18 s | 0.002 s | 743.4 MiB | 47.41 s | 70 / 35 |
+| Indexed control, block B | 220.0 / 275.0 ms | 15.68 s | 0.002 s | 808.1 MiB | 50.98 s | 70 / 35 |
+| Share Git listing, block B | 226.4 / 364.5 ms | 14.79 s | 0.003 s | 473.7 MiB | 45.51 s | 70 / 35 |
+
+Warm p50 rose from 253.5 to 264.1 ms in the first block and from 220.0
+to 226.4 ms in the second. Observed p95 rose from 289.0 to 413.6 ms and
+from 275.0 to 364.5 ms. Whole-tree CPU rose from 16.37 to 17.18 seconds
+in the first block and fell to 14.79 seconds from 15.68 in the second.
+Checkout and external scan counts stayed at 70 and 35. The deterministic
+test proves that concurrent callers can share a listing. The four product
+trials show a p95 regression in both blocks, so the candidate remains a
+research patch.
+
+The raw archive contains the full samples, executable and oracle digests,
+and source patch. Apply it to the guarded control used for the previous
+five-worktree comparison and run the same saved-file arguments.
+
+[Live Git listing, samples, and source patch](../research/performance-evidence/darwin-git-listing-join.json.gz)
