@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,22 +47,36 @@ type scanner struct {
 // Explicit configuration trees bypass filters, while mandatory exclusions and
 // the original physical-root authorities remain in force in every pass.
 func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
-	return scan(ctx, options, Snapshot{})
+	return scan(ctx, options, Snapshot{}, reuseUnchangedSnapshot)
 }
 
 // ScanReuse avoids rereading regular-file content when the preceding complete
 // hash is bound to the same non-restorable platform change identity. A missing
 // or unsupported identity falls back to the ordinary content proof.
 func ScanReuse(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, resultErr error) {
-	return scan(ctx, options, previous)
+	return scan(ctx, options, previous, reuseUnchangedSnapshot)
 }
 
-func scan(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, resultErr error) {
+// ScanIndexedCheckout verifies saved checkout inputs. On macOS, one changed
+// Go source can be rehashed and checked against the entire existing manifest.
+func ScanIndexedCheckout(ctx context.Context, options Options, previous Snapshot) (Snapshot, error) {
+	if runtime.GOOS != "darwin" {
+		return ScanReuse(ctx, options, previous)
+	}
+	return scan(ctx, options, previous, reuseOneChangedSource)
+}
+
+func scan(ctx context.Context, options Options, previous Snapshot, reuse func(context.Context, Options, Snapshot) (Snapshot, bool, error)) (_ Snapshot, resultErr error) {
 	options, err := Pin(options)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if snapshot, reused, err := reuseUnchangedSnapshot(ctx, options, previous); err != nil {
+	// A retained plan only enumerates the inputs of its original scope. A
+	// changed plan may also require full content where the old one used a header.
+	if previous.reuseTree != nil && !options.SamePinnedScope(previous.reuseTree.scope) {
+		previous = Snapshot{}
+	}
+	if snapshot, reused, err := reuse(ctx, options, previous); err != nil {
 		return Snapshot{}, err
 	} else if reused {
 		return snapshot, nil
@@ -325,7 +340,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if len(s.result.Entries) >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
-	if previous, ok := s.reuse(logical, physical, info); ok {
+	if previous, ok := s.reuse(logical, physical, info, shallow); ok {
 		after, err := parent.Lstat(name)
 		identity, supported := [reuseIdentitySize]byte{}, false
 		if err == nil {
@@ -392,7 +407,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	return nil
 }
 
-func (s *scanner) reuse(path, physical string, current fs.FileInfo) (Fingerprint, bool) {
+func (s *scanner) reuse(path, physical string, current fs.FileInfo, shallow bool) (Fingerprint, bool) {
 	previous, ok := s.previous[path]
 	if !ok || previous.Size != current.Size() || previous.Mode != current.Mode() ||
 		!previous.Modified.Equal(current.ModTime()) {
@@ -402,7 +417,10 @@ func (s *scanner) reuse(path, physical string, current fs.FileInfo) (Fingerprint
 	if !supported || identity != previous.ReuseIdentity {
 		return Fingerprint{}, false
 	}
-	limit := s.options.goHeaderLimit(path)
+	limit := 0
+	if shallow {
+		limit = s.options.goHeaderLimit(path)
+	}
 	if limit == 0 && previous.HeaderBytes != 0 || limit > 0 && previous.HeaderBytes != limit {
 		return Fingerprint{}, false
 	}
