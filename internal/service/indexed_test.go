@@ -412,6 +412,12 @@ func callIndexedBatchVersion(t *testing.T, ctx context.Context, client *mcp.Clie
 	}
 	wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexBatch, Arguments: args})
 	c.Assert(err, qt.IsNil)
+	return decodeIndexedBatch(t, wire, len(queries))
+}
+
+func decodeIndexedBatch(t *testing.T, wire *mcp.CallToolResult, count int) ([][]indexLocation, manager.Metadata) {
+	t.Helper()
+	c := qt.New(t)
 	c.Assert(wire.IsError, qt.IsFalse, qt.Commentf("result: %+v", wire))
 	payload, err := json.Marshal(wire.StructuredContent)
 	c.Assert(err, qt.IsNil)
@@ -422,7 +428,7 @@ func callIndexedBatchVersion(t *testing.T, ctx context.Context, client *mcp.Clie
 	c.Assert(json.Unmarshal(payload, &result), qt.IsNil)
 	c.Assert(result.Engine, qt.Equals, "shared-index")
 	c.Assert(result.Coverage, qt.Equals, "complete")
-	c.Assert(result.Results, qt.HasLen, len(queries))
+	c.Assert(result.Results, qt.HasLen, count)
 	locations := make([][]indexLocation, len(result.Results))
 	for i, item := range result.Results {
 		locations[i] = item.Locations
@@ -439,6 +445,12 @@ func expectIndexedSnapshotFailure(t *testing.T, ctx context.Context, client *mcp
 	c := qt.New(t)
 	wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexBatch, Arguments: map[string]any{"queries": queries, "snapshot": snapshot}})
 	c.Assert(err, qt.IsNil)
+	assertIndexedSnapshotFailure(t, wire, code)
+}
+
+func assertIndexedSnapshotFailure(t *testing.T, wire *mcp.CallToolResult, code contract.Code) {
+	t.Helper()
+	c := qt.New(t)
 	c.Assert(wire.IsError, qt.IsTrue)
 	c.Assert(wire.StructuredContent, qt.IsNil)
 	encoded, err := json.Marshal(wire.GetMeta()[contract.ErrorMetadataKey])

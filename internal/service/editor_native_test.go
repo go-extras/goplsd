@@ -413,13 +413,26 @@ func TestNativeEditorAndIndexedMCPIsolation(t *testing.T) {
 	c.Assert(initial.Snapshot, qt.Not(qt.Equals), "")
 	prior := f.s.manager.Status().Contexts[0].Identity
 
+	assertOriginal := func(locations [][]indexLocation, pinned manager.Metadata) {
+		t.Helper()
+		c.Assert(locations, qt.DeepEquals, diskBatch)
+		c.Assert(pinned.Snapshot, qt.Equals, initial.Snapshot)
+		c.Assert(pinned.Identity, qt.Equals, initial.Identity)
+		c.Assert(pinned.Fresh, qt.IsFalse)
+	}
+	assertOriginal(callIndexedBatchVersion(t, ctx, indexed, initial.Snapshot, diskQueries...))
 	saved := strings.Replace(diskText, "func DiskMarker", "// Saved line one.\n// Saved line two.\nfunc DiskMarker", 1)
 	c.Assert(os.WriteFile(path, []byte(saved), 0o600), qt.IsNil)
-	published, pinned := callIndexedBatchVersion(t, ctx, indexed, initial.Snapshot, diskQueries...)
-	c.Assert(published, qt.DeepEquals, diskBatch)
-	c.Assert(pinned.Snapshot, qt.Equals, initial.Snapshot)
-	c.Assert(pinned.Identity, qt.Equals, initial.Identity)
-	c.Assert(pinned.Fresh, qt.IsFalse)
+	// A native checkout event can publish the successor before the old token
+	// arrives. An accepted token must still return exactly the original ranges.
+	wire, err := indexed.CallTool(ctx, &mcp.CallToolParams{Name: indexBatch,
+		Arguments: map[string]any{"queries": diskQueries, "snapshot": initial.Snapshot}})
+	c.Assert(err, qt.IsNil)
+	if wire.IsError {
+		assertIndexedSnapshotFailure(t, wire, contract.CodeStaleGeneration)
+	} else {
+		assertOriginal(decodeIndexedBatch(t, wire, len(diskQueries)))
+	}
 	offset := strings.LastIndex(saved, "DiskMarker")
 	c.Assert(offset > len(diskText), qt.IsTrue) // A lookup against the old generation cannot answer this offset.
 	savedBatch, successor := callIndexedBatchVersion(t, ctx, indexed, "",
