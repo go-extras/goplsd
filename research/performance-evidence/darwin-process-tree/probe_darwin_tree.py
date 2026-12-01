@@ -30,7 +30,7 @@ sys.stdin.readline()
 
 def collect(tree, pid, *, memory):
     for _ in range(5):
-        data = tree.sample([pid], memory=memory)
+        data = tree.sample({pid: 'fixture'}, memory=memory)
         if data is not None:
             return data
         time.sleep(.02)
@@ -53,6 +53,10 @@ def main():
             retired = collect(tree, parent.pid, memory=True)
             after = collect(tree, parent.pid, memory=False)
             assert retired['processCount'] == 1
+            assert set(live['physicalFootprintByRoleBytes']) == {'fixture', 'fixture-descendants'}
+            assert set(retired['physicalFootprintByRoleBytes']) == {'fixture'}
+            for sample in (live, retired):
+                assert sum(sample['physicalFootprintByRoleBytes'].values()) == sample['physicalFootprintBytes']
             assert live['physicalFootprintBytes'] - retired['physicalFootprintBytes'] >= 24 * 1024 * 1024
             assert abs(after['cpuSeconds'] - before['cpuSeconds']) < .03, (before, after)
             print('Observed', live['processCount'], 'live processes and',retired['processCount'],'after reap.')

@@ -57,11 +57,12 @@ class DarwinTree:
         return None
 
     def sample(self, roots, *, memory):
-        pending = list(roots)
+        pending = list(roots.items())
         captured = {}
+        by_role = {}
         cpu = footprint = 0
         while pending:
-            pid = pending.pop()
+            pid, family = pending.pop()
             if pid in captured:
                 continue
             usage = self.usage(pid)
@@ -73,7 +74,11 @@ class DarwinTree:
             captured[pid] = usage, children
             cpu += usage.user + usage.system + usage.child_user + usage.child_system
             footprint += usage.footprint
-            pending.extend(children)
+            family = roots.get(pid, family)
+            if memory:
+                role = family if pid in roots else family + "-descendants"
+                by_role[role] = by_role.get(role, 0) + usage.footprint
+            pending.extend((child, family) for child in children)
         # A reaped child moves from the live tree into its parent's child CPU
         # counters. Reject a sample if that transfer overlaps the tree walk.
         for pid, (before, children) in captured.items():
@@ -86,5 +91,6 @@ class DarwinTree:
                 return None
         return {"cpuSeconds": None if memory else cpu * self.seconds_per_tick,
                 "physicalFootprintBytes": footprint if memory else None,
+                "physicalFootprintByRoleBytes": by_role if memory else None,
                 "pssBytes": None, "processCount": len(captured),
                 "rootProcessCount": len(roots), "descriptors": None}

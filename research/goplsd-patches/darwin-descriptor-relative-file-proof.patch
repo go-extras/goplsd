@@ -1,0 +1,253 @@
+--- a/internal/watch/content_identity_darwin.go
++++ b/internal/watch/content_identity_darwin.go
+@@ -35,17 +35,21 @@
+ 	if !ok {
+ 		return [reuseIdentitySize]byte{}, false
+ 	}
++	// #nosec G115 -- the negative dev_t values were rejected above.
++	return darwinReuseKey(uint32(stat.Dev), stat.Ino, stat.Birthtimespec.Sec, stat.Birthtimespec.Nsec, generation), true
++}
++
++func darwinReuseKey(device uint32, inode uint64, bornSeconds, bornNanos int64, generation uint32) [reuseIdentitySize]byte {
+ 	var data [5 * 8]byte
+-	// #nosec G115 -- the negative dev_t values were rejected above.
+-	binary.LittleEndian.PutUint64(data[0:8], uint64(stat.Dev))
+-	binary.LittleEndian.PutUint64(data[8:16], stat.Ino)
++	binary.LittleEndian.PutUint64(data[0:8], uint64(device))
++	binary.LittleEndian.PutUint64(data[8:16], inode)
+ 	// #nosec G115 -- two's-complement bit encoding intentionally preserves pre-epoch birth times.
+-	binary.LittleEndian.PutUint64(data[16:24], uint64(stat.Birthtimespec.Sec))
+-	// #nosec G115 -- two's-complement bit encoding intentionally preserves the signed ABI field.
+-	binary.LittleEndian.PutUint64(data[24:32], uint64(stat.Birthtimespec.Nsec))
++	binary.LittleEndian.PutUint64(data[16:24], uint64(bornSeconds))
++	// #nosec G115 -- the signed ABI field retains its bit pattern.
++	binary.LittleEndian.PutUint64(data[24:32], uint64(bornNanos))
+ 	binary.LittleEndian.PutUint64(data[32:40], uint64(generation))
+ 	digest := sha256.Sum256(data[:])
+-	return [reuseIdentitySize]byte(digest[:reuseIdentitySize]), true
++	return [reuseIdentitySize]byte(digest[:reuseIdentitySize])
+ }
+ 
+ func fileGeneration(path string) (uint32, bool) {
+--- /dev/null
++++ b/internal/watch/direct_file_darwin.go
+@@ -0,0 +1,90 @@
++package watch
++
++import (
++	"encoding/binary"
++	"io/fs"
++	"os"
++	"runtime"
++	"unsafe"
++
++	"golang.org/x/sys/unix"
++)
++
++const directFileCommon = unix.ATTR_CMN_RETURNED_ATTRS | unix.ATTR_CMN_DEVID |
++	unix.ATTR_CMN_OBJTYPE | unix.ATTR_CMN_CRTIME | unix.ATTR_CMN_MODTIME |
++	unix.ATTR_CMN_ACCESSMASK | unix.ATTR_CMN_FLAGS | unix.ATTR_CMN_GEN_COUNT | unix.ATTR_CMN_FILEID
++
++// Compare metadata and content generation on the same vnode and through the
++// checked parent descriptor. Unknown attributes use the ordinary proof.
++func (c *reuseParentCache) validateDirectFile(parent *os.Root, name string, entry Fingerprint) (handled, valid bool) {
++	if c.attributeParent != parent {
++		c.closeAttributeDirectory()
++		directory, err := parent.Open(".")
++		if err != nil {
++			return false, false
++		}
++		c.attributeParent, c.attributeDirectory = parent, directory
++	}
++	fileName, err := unix.BytePtrFromString(name)
++	if err != nil {
++		return false, false
++	}
++	for range 2 {
++		if supported, match := directFileAttributes(c.attributeDirectory, fileName, entry); !supported || !match {
++			return supported, false
++		}
++	}
++	return true, true
++}
++
++func directFileAttributes(directory *os.File, name *byte, entry Fingerprint) (handled, valid bool) {
++	attributes := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Commonattr: directFileCommon, Fileattr: unix.ATTR_FILE_DATALENGTH}
++	var record [92]byte
++	//nolint:staticcheck // Use the Darwin ABI without requiring cgo, and fall back on any unsupported result.
++	// #nosec G103 -- The synchronous call uses supplied buffers only until it returns.
++	_, _, errno := unix.Syscall6(unix.SYS_GETATTRLISTAT, directory.Fd(), uintptr(unsafe.Pointer(name)),
++		uintptr(unsafe.Pointer(&attributes)), uintptr(unsafe.Pointer(&record[0])), uintptr(len(record)),
++		unix.FSOPT_ATTR_CMN_EXTENDED|unix.FSOPT_NOFOLLOW)
++	runtime.KeepAlive(directory)
++	if errno != 0 || binary.NativeEndian.Uint32(record[:4]) != uint32(len(record)) ||
++		binary.NativeEndian.Uint32(record[4:8]) != directFileCommon ||
++		binary.NativeEndian.Uint32(record[16:20]) != unix.ATTR_FILE_DATALENGTH {
++		return false, false
++	}
++	generation := binary.NativeEndian.Uint32(record[72:76])
++	if generation == 0 || binary.NativeEndian.Uint32(record[68:72])&unix.SF_FIRMLINK != 0 {
++		return false, false
++	}
++	const regularFile = 1 // Darwin VREG.
++	// #nosec G115 -- Darwin timespec fields are signed.
++	modifiedSeconds := int64(binary.NativeEndian.Uint64(record[48:56]))
++	// #nosec G115 -- Time nanoseconds are always non-negative.
++	modifiedNanos := uint64(entry.Modified.Nanosecond())
++	if binary.NativeEndian.Uint32(record[28:32]) != regularFile || modifiedSeconds != entry.Modified.Unix() ||
++		binary.NativeEndian.Uint64(record[56:64]) != modifiedNanos ||
++		binary.NativeEndian.Uint32(record[64:68])&0o7777 != directFileMode(entry.Mode) ||
++		entry.Size < 0 || binary.NativeEndian.Uint64(record[84:92]) != uint64(entry.Size) {
++		return true, false
++	}
++	device := binary.NativeEndian.Uint32(record[24:28])
++	// #nosec G115 -- Darwin birth times retain their signed bit patterns.
++	bornSeconds := int64(binary.NativeEndian.Uint64(record[32:40]))
++	// #nosec G115 -- Darwin birth times retain their signed bit patterns.
++	bornNanos := int64(binary.NativeEndian.Uint64(record[40:48]))
++	inode := binary.NativeEndian.Uint64(record[76:84])
++	return true, darwinReuseKey(device, inode, bornSeconds, bornNanos, generation) == entry.ReuseIdentity
++}
++
++func directFileMode(mode fs.FileMode) uint32 {
++	permissions := uint32(mode.Perm())
++	if mode&fs.ModeSetuid != 0 {
++		permissions |= unix.S_ISUID
++	}
++	if mode&fs.ModeSetgid != 0 {
++		permissions |= unix.S_ISGID
++	}
++	if mode&fs.ModeSticky != 0 {
++		permissions |= unix.S_ISVTX
++	}
++	return permissions
++}
+--- /dev/null
++++ b/internal/watch/direct_file_darwin_test.go
+@@ -0,0 +1,59 @@
++package watch
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++
++	qt "github.com/frankban/quicktest"
++	"golang.org/x/sys/unix"
++
++	"github.com/go-extras/goplsd/internal/safefs"
++)
++
++func TestDirectFileProofUsesAnchoredAPFSAttributes(t *testing.T) {
++	c := qt.New(t)
++	outside := parallelReuseTempDir(t)
++	directory := filepath.Join(outside, "inside")
++	c.Assert(os.Mkdir(directory, 0o700), qt.IsNil)
++	const name = "selected.go"
++	selected := filepath.Join(directory, name)
++	alias := filepath.Join(outside, "outside-link")
++	c.Assert(os.WriteFile(selected, []byte("package original\n"), 0o600), qt.IsNil)
++	c.Assert(os.Link(selected, alias), qt.IsNil)
++	options, err := Pin(Options{Roots: []string{directory}, MaxFiles: 10, MaxBytes: 1024, MaxRegistrations: 1})
++	c.Assert(err, qt.IsNil)
++	snapshot, err := Scan(t.Context(), options)
++	c.Assert(err, qt.IsNil)
++	entry := snapshot.Entries[selected]
++	if entry.ReuseIdentity == ([reuseIdentitySize]byte{}) {
++		t.Skip("filesystem does not expose a content generation for the fixture")
++	}
++	root, err := safefs.OpenRoot(directory)
++	c.Assert(err, qt.IsNil)
++	t.Cleanup(func() { c.Check(root.Close(), qt.IsNil) })
++	var checked reuseParentCache
++	t.Cleanup(checked.close)
++	confirmed, valid := checked.validateDirectFile(root, name, entry)
++	c.Check(confirmed, qt.IsTrue)
++	c.Check(valid, qt.IsTrue)
++
++	c.Assert(os.WriteFile(alias, []byte("package modified\n"), 0o600), qt.IsNil)
++	c.Assert(os.Chtimes(alias, entry.Modified, entry.Modified), qt.IsNil)
++	confirmed, valid = checked.validateDirectFile(root, name, entry)
++	c.Check(confirmed, qt.IsTrue)
++	c.Check(valid, qt.IsFalse)
++
++	latest, err := Scan(t.Context(), options)
++	c.Assert(err, qt.IsNil)
++	file, err := os.OpenFile(alias, os.O_RDWR, 0)
++	c.Assert(err, qt.IsNil)
++	t.Cleanup(func() { c.Check(file.Close(), qt.IsNil) })
++	mapping, err := unix.Mmap(int(file.Fd()), 0, int(entry.Size), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
++	c.Assert(err, qt.IsNil)
++	t.Cleanup(func() { c.Check(unix.Munmap(mapping), qt.IsNil) })
++	mapping[8] = 'a'
++	confirmed, valid = checked.validateDirectFile(root, name, latest.Entries[selected])
++	c.Check(confirmed, qt.IsFalse)
++	c.Check(valid, qt.IsFalse)
++}
+--- /dev/null
++++ b/internal/watch/direct_file_other.go
+@@ -0,0 +1,9 @@
++//go:build !darwin
++
++package watch
++
++import "os"
++
++func (*reuseParentCache) validateDirectFile(*os.Root, string, Fingerprint) (bool, bool) {
++	return false, false
++}
+--- a/internal/watch/fast_reuse.go
++++ b/internal/watch/fast_reuse.go
+@@ -262,6 +262,11 @@
+ 	node := c.manifest.nodes[index]
+ 	entry := entries[node.path]
+ 	name := filepath.Base(node.path)
++	if entry.Mode.IsRegular() && entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
++		if handled, valid := c.validateDirectFile(parent, name, entry); handled {
++			return valid
++		}
++	}
+ 	info, err := parent.Lstat(name)
+ 	if err != nil || info.Mode() != entry.Mode {
+ 		return false
+@@ -555,12 +560,14 @@
+ }
+ 
+ type reuseParentCache struct {
+-	options   Options
+-	manifest  *reuseManifest
+-	opened    map[string]*os.Root
+-	reusePath contentReuseDomains
+-	reuseFS   map[uint64]bool
+-	buffer    [32 << 10]byte
++	options            Options
++	manifest           *reuseManifest
++	opened             map[string]*os.Root
++	reusePath          contentReuseDomains
++	reuseFS            map[uint64]bool
++	buffer             [32 << 10]byte
++	attributeParent    *os.Root
++	attributeDirectory *os.File
+ }
+ 
+ func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fingerprint, index int) bool {
+@@ -701,6 +708,7 @@
+ }
+ 
+ func (c *reuseParentCache) close() {
++	c.closeAttributeDirectory()
+ 	for _, root := range c.opened {
+ 		if err := root.Close(); err != nil {
+ 			continue
+@@ -708,3 +716,11 @@
+ 	}
+ 	clear(c.opened)
+ }
++
++func (c *reuseParentCache) closeAttributeDirectory() {
++	if c.attributeDirectory != nil {
++		_ = c.attributeDirectory.Close() //nolint:errcheck // Discard the descriptor and never use it again.
++	}
++	c.attributeDirectory = nil
++	c.attributeParent = nil
++}

@@ -606,6 +606,9 @@
             <option value="macRoutingFive">macOS · Git routing at 5 worktrees</option>
             <option value="macMixed">macOS · editor and agent</option>
             <option value="macShallow">macOS · external proof prototype</option>
+            <option value="macBatch">macOS · sharing external proofs</option>
+            <option value="macRoles">macOS · editor memory by process role</option>
+            <option value="macAttributes">macOS · descriptor-relative APFS proof</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
         </div>
@@ -891,6 +894,33 @@
         metrics: [["Warm pair p50", "ms", 1], ["Median eight-pair burst", "s", 3], ["Warm burst CPU", "s", 2]],
         rows: [["Grouped Git control", "baseline", 212.0, 1.785, 3.67],
                ["Parallel single-descriptor proof", "candidate", 166.5, 1.353, 4.92]]
+      },
+      macBatch: {
+        title: "Sharing proofs improves the median and raises the tail",
+        context: "Five active worktrees and two alternating blocks per arm. Every result matched the oracle. The prototype waits up to 64 ms before opening any files so concurrent requests can share the check.",
+        evidence: "sharing-an-external-input-observation-across-callers",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1],
+                  ["Warm burst CPU", "s", 2], ["External observations per trial", "", 0]],
+        rows: [["Existing queue", "baseline", 495.4, 541.5, 20.14, 31],
+               ["64 ms collection per batch", "candidate", 358.7, 636.7, 17.18, 25]]
+      },
+      macRoles: {
+        title: "Memory in the broker and native processes",
+        context: "Each mode held one editor and one saved-file client active. Descendants include every process below the tracked main process. The indexed run had one native editor session. One local sample per mode.",
+        evidence: "process-ownership-in-a-mixed-macos-session",
+        metrics: [["Steady footprint total", "MiB", 0], ["Main process footprint", "MiB", 0],
+                  ["Descendant footprint", "MiB", 0], ["Separate launchers", "MiB", 0]],
+        rows: [["Shared gopls", "baseline", 6345.1, 6235.3, 109.8, 0],
+               ["Indexed goplsd and editor", "candidate", 7027.6, 610.4, 6403.1, 14.1]]
+      },
+      macAttributes: {
+        title: "Composite APFS reads reduce saved-file MCP CPU",
+        context: "One active worktree and two eight-pair bursts per build. Every result matched the oracle. Steady memory varied between blocks. Allocated bytes come from a separate microbenchmark on the same public checkout.",
+        evidence: "descriptor-relative-file-attributes-on-apfs",
+        metrics: [["Warm pair p50", "ms", 1], ["Median eight-pair burst", "s", 3],
+                  ["Warm burst CPU", "s", 3], ["Bytes allocated per scan", "B", 0]],
+        rows: [["Existing proof", "baseline", 224.1, 1.943, 4.025, 11958892],
+               ["Composite APFS proof", "candidate", 194.9, 1.600, 3.194, 6141687]]
       }
     };
 

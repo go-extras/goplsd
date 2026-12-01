@@ -15,6 +15,7 @@ class SampledTree(benchmark.shared.ProductTree):
         super().__init__(*args, **kwargs)
         self.darwin = DarwinTree()
         self.darwin_peak = None
+        self.darwin_peak_roles = None
         self.valid_darwin_samples = 0
         self.rejected_darwin_samples = 0
         opened.append(self)
@@ -27,15 +28,18 @@ class SampledTree(benchmark.shared.ProductTree):
                 self.rejected_darwin_samples += 1
             elif footprint > 0:
                 self.valid_darwin_samples += 1
-                self.darwin_peak = max(self.darwin_peak or 0, footprint)
+                if footprint > (self.darwin_peak or 0):
+                    self.darwin_peak = footprint
+                    self.darwin_peak_roles = sample['physicalFootprintByRoleBytes']
             self.stop.wait(self.sample_interval)
 
     def sample(self, *, memory=False):
         with self.lock:
-            pids = tuple(self.roots)
-        sample = self.darwin.sample(pids, memory=memory)
+            roots = self.roots.copy()
+        sample = self.darwin.sample(roots, memory=memory)
         return sample if sample is not None else {key: None for key in (
-            'cpuSeconds', 'physicalFootprintBytes', 'pssBytes', 'processCount', 'rootProcessCount', 'descriptors')}
+            'cpuSeconds', 'physicalFootprintBytes', 'physicalFootprintByRoleBytes', 'pssBytes',
+            'processCount', 'rootProcessCount', 'descriptors')}
 
 
 def execute_cell(args, runtime, targets, row, fixture, expected):
@@ -48,6 +52,11 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
             row['steadyPhysicalFootprintBytes'] = statistics.median(steady) if steady and None not in steady else None
             peaks = [x for x in (tree.darwin_peak, *steady) if x is not None]
             row['peakPhysicalFootprintBytes'] = max(peaks) if peaks else None
+            peak_roles = tree.darwin_peak_roles
+            for sample in row.get('steady', []):
+                if sample['physicalFootprintBytes'] == row['peakPhysicalFootprintBytes']:
+                    peak_roles = sample.get('physicalFootprintByRoleBytes')
+            row['peakPhysicalFootprintByRoleBytes'] = peak_roles
             row['darwinPeriodicSamples'] = {'observed': tree.valid_darwin_samples,
                                             'rejected': tree.rejected_darwin_samples}
 

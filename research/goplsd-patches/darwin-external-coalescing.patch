@@ -1,0 +1,214 @@
+--- a/internal/watch/observation.go
++++ b/internal/watch/observation.go
+@@ -3,11 +3,14 @@
+ import (
+ 	"context"
+ 	"sync"
++	"time"
+ )
+ 
+ type observationBatch[T any] struct {
+ 	done    chan struct{}
+ 	waiters int
++	window  time.Duration
++	joining bool
+ 	cancel  context.CancelFunc
+ 	value   T
+ 	err     error
+@@ -36,6 +39,12 @@
+ }
+ 
+ func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
++	return b.ObserveCoalesced(ctx, 0)
++}
++
++// ObserveCoalesced can reserve a short interval for other callers to join
++// before it starts a scan. After the interval, only a new batch can join.
++func (b *Observation[T]) ObserveCoalesced(ctx context.Context, window time.Duration) (T, error) {
+ 	var zero T
+ 	if err := ctx.Err(); err != nil {
+ 		return zero, err
+@@ -45,10 +54,13 @@
+ 		b.mu.Unlock()
+ 		return zero, context.Canceled
+ 	}
+-	if b.pending == nil {
+-		b.pending = &observationBatch[T]{done: make(chan struct{})}
++	batch := b.active
++	if batch == nil || !batch.joining {
++		if b.pending == nil {
++			b.pending = &observationBatch[T]{done: make(chan struct{}), window: window}
++		}
++		batch = b.pending
+ 	}
+-	batch := b.pending
+ 	batch.waiters++
+ 	b.start()
+ 	b.mu.Unlock()
+@@ -99,6 +111,7 @@
+ 		b.pending = nil
+ 	}
+ 	if b.active == batch {
++		batch.joining = false
+ 		batch.cancel()
+ 	}
+ }
+@@ -114,10 +127,28 @@
+ 	b.active = batch
+ 	ctx, cancel := context.WithCancel(context.Background())
+ 	batch.cancel = cancel
++	window := batch.window
++	batch.joining = window > 0 && batch.waiters == 1
++	collect := batch.joining
+ 	go func() {
+-		value, err := b.scan(ctx)
++		if collect {
++			timer := time.NewTimer(window)
++			select {
++			case <-timer.C:
++			case <-ctx.Done():
++				timer.Stop()
++			}
++			b.mu.Lock()
++			batch.joining = false
++			b.mu.Unlock()
++		}
++		var value T
++		err := ctx.Err()
+ 		if err == nil {
+-			err = ctx.Err()
++			value, err = b.scan(ctx)
++			if err == nil {
++				err = ctx.Err()
++			}
+ 		}
+ 		cancel()
+ 		b.mu.Lock()
+--- a/internal/watch/observation_test.go
++++ b/internal/watch/observation_test.go
+@@ -6,6 +6,7 @@
+ 	"runtime"
+ 	"sync/atomic"
+ 	"testing"
++	"testing/synctest"
+ 	"time"
+ )
+ 
+@@ -180,3 +181,78 @@
+ 		t.Fatalf("new observer received %v", err)
+ 	}
+ }
++
++func TestCoalescedObservationSealsBeforeReading(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		const window = 15 * time.Millisecond
++		started := make(chan int, 2)
++		firstRead := make(chan struct{})
++		var scans int
++		b := NewObservation(func(ctx context.Context) (int, error) {
++			scans++
++			started <- scans
++			if scans == 1 {
++				select {
++				case <-firstRead:
++				case <-ctx.Done():
++					return 0, ctx.Err()
++				}
++			}
++			return scans, nil
++		})
++		defer b.Close()
++		attach := func() <-chan int {
++			answer := make(chan int, 1)
++			go func() {
++				value, err := b.ObserveCoalesced(t.Context(), window)
++				if err != nil {
++					t.Error(err)
++				}
++				answer <- value
++			}()
++			return answer
++		}
++		first := attach()
++		synctest.Wait()
++		time.Sleep(window / 2)
++		peer := attach()
++		synctest.Wait()
++		select {
++		case <-started:
++			t.Fatal("scan started before its window elapsed")
++		default:
++		}
++		if value := <-started; value != 1 {
++			t.Fatalf("first scan returned %d", value)
++		}
++		late := attach()
++		synctest.Wait()
++		close(firstRead)
++		if a, b := <-first, <-peer; a != 1 || b != 1 {
++			t.Fatalf("early callers did not share the first scan: %d and %d", a, b)
++		}
++		if value := <-late; value != 2 {
++			t.Fatalf("late caller received earlier evidence: %d", value)
++		}
++	})
++}
++
++func TestCoalescedObservationCloseCancelsWindow(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		var scans int
++		b := NewObservation(func(context.Context) (bool, error) {
++			scans++
++			return true, nil
++		})
++		result := make(chan error, 1)
++		go func() {
++			_, err := b.ObserveCoalesced(t.Context(), time.Second)
++			result <- err
++		}()
++		synctest.Wait()
++		b.Close()
++		if err := <-result; !errors.Is(err, context.Canceled) || scans != 0 {
++			t.Fatalf("closed observer returned %v after %d scans", err, scans)
++		}
++	})
++}
+--- a/internal/semanticindex/external.go
++++ b/internal/semanticindex/external.go
+@@ -5,6 +5,7 @@
+ 	"crypto/sha256"
+ 	"errors"
+ 	"maps"
++	"os"
+ 	"path/filepath"
+ 	"reflect"
+ 	"slices"
+@@ -380,6 +381,8 @@
+ 		o.generation == prior.number && o.inputs.Revision == prior.external.revision
+ }
+ 
++var trialExternalWindow, _ = time.ParseDuration(os.Getenv("GOPLSD_EXPERIMENT_EXTERNAL_WINDOW"))
++
+ // ObserveExternal checks the published scope and returns its reusable input
+ // inventory only when it matches the named generation.
+ func (e *Engine) ObserveExternal(ctx context.Context, checkout string, generation uint64) (bool, ExternalObservation, error) {
+@@ -391,7 +394,7 @@
+ 	if witness == nil {
+ 		return true, ExternalObservation{}, ctx.Err()
+ 	}
+-	inputs, err := witness.observations.Observe(ctx)
++	inputs, err := witness.observations.ObserveCoalesced(ctx, trialExternalWindow)
+ 	if err != nil || inputs.Revision != witness.revision {
+ 		return false, ExternalObservation{}, err
+ 	}
+--- a/scripts/scale_indexed_mcp.py
++++ b/scripts/scale_indexed_mcp.py
+@@ -262,6 +262,8 @@
+ 
+ def execute_cell(args, runtime, targets, row, fixture, expected):
+     env = oracle.environment(runtime, args.go, runtime)
++    if delay := os.environ.get("GOPLSD_EXPERIMENT_EXTERNAL_WINDOW"):
++        env["GOPLSD_EXPERIMENT_EXTERNAL_WINDOW"] = delay
+     if args.trace_log:
+         env["GOPLSD_EXPERIMENT_TRACE"] = "1"
+     if args.profiles:

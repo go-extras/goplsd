@@ -1,0 +1,11 @@
+--- a/internal/watch/observation.go
++++ b/internal/watch/observation.go
+@@ -128,7 +128,7 @@
+ 	ctx, cancel := context.WithCancel(context.Background())
+ 	batch.cancel = cancel
+ 	window := batch.window
+-	batch.joining = window > 0 && batch.waiters == 1
++	batch.joining = window > 0
+ 	collect := batch.joining
+ 	go func() {
+ 		if collect {

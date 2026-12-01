@@ -2586,3 +2586,170 @@ the combined build. Run `BenchmarkScanReuseManyShallowRoots` with
 with and without the full single-descriptor patch. For the serial pilot,
 apply the [serial membership patch](../research/goplsd-patches/darwin-serial-shallow-root-proof.patch)
 on top of the combined prototype. All prototype changes are research patches.
+
+## Sharing an external input observation across callers
+
+A separate profiled trial used the grouped Git build at `4c6b988` with five
+active saved-file worktrees. It verified 40 warm definition/reference
+pairs. The five clients shared one external witness. Seventeen filesystem
+observations served those 40 requests. Nine served one request each, seven
+served four each, and one served three. The first five requests reached
+external verification over a 25.7 ms interval.
+
+| Traced warm operation | Observations | Median | Range |
+| --- | ---: | ---: | ---: |
+| Wait before the external scan starts | 40 | 278.0 ms | 0.04–538.8 ms |
+| External scan | 17 | 311.0 ms | 201.0–558.4 ms |
+| Full external proof including the wait | 40 | 516.4 ms | 444.8–849.8 ms |
+| Checkout scan | 40 | 179.4 ms | 80.5–299.1 ms |
+
+The Go daemon CPU profile covers startup and the warm run. Of 36.78 s
+sampled, 12.14 s was labeled checkout verification and 9.18 s was labeled
+external verification. The external portion included 6.83 s in the raw
+syscall function and 3.47 s of cumulative CPU in shallow directory checks.
+These are inclusive profile entries with overlapping stacks.
+
+### Bounded collection before filesystem reads
+
+The prototype holds an observation briefly before scanning. Only callers
+present before the first read share its result. Later arrivals join the next
+observation. Cancellation detaches a caller and stops unused work. Closing
+joins both a pending collection window and active I/O. Tests exercise the
+cutoff and cancellation using a virtual clock.
+
+The first variant collects for 32 ms when a scan would otherwise start with
+one requester. Two alternating blocks used the same instrument-free binary,
+Go SDK, pinned backend, APFS inputs, and five-worktree oracle. Each arm
+verified 80 warm pairs in total.
+
+| Mode | Warm p50 | Observed p95 | Median full warm burst | Median warm CPU | External observations by trial |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Existing queue | 494.27 ms | 535.70 ms | 3.966 s | 20.09 s | 31, 31 |
+| 32 ms collection for singleton batches | 493.97 ms | 515.05 ms | 3.889 s | 19.31 s | 30, 30 |
+
+Observation counts include initialization. Median warm latency was flat in
+this comparison. A second variant gives an already queued group the same
+collection opportunity before it opens any input files.
+
+With a 64 ms window before every batch, a separate pair of alternating
+blocks produced the following results. Each arm verified 80 warm pairs.
+
+| Mode | Warm p50 | Observed p95 | Median full warm burst | Median warm CPU | External observations by trial |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Existing queue | 495.40 ms | 541.48 ms | 3.979 s | 20.14 s | 31, 31 |
+| 64 ms collection for every batch | 358.72 ms | 636.68 ms | 3.255 s | 17.18 s | 25, 25 |
+
+Median warm latency fell 27.6%, median burst CPU fell 14.7%, and observed
+p95 rose 17.6%. A single additional trial used 32 ms before every batch.
+It recorded 765.7 ms p50, 1,104.8 ms p95, 20.29 CPU seconds, and 31
+external observations. The shorter window remains unqualified. The variants
+remain experimental. A production policy also needs a separate single-client
+evaluation of the fixed delay.
+
+The [machine-readable study](../research/performance-evidence/darwin-external-observation-study.json.gz)
+contains the raw timing cells and normalized trace spans. The
+[trace patch](../research/goplsd-patches/darwin-external-coalescing-trace.patch)
+captures the external and checkout scopes and their CPU attribution.
+Apply the [collection patch](../research/goplsd-patches/darwin-external-coalescing.patch)
+to `4c6b988` for the first variant. Add the
+[every-batch patch](../research/goplsd-patches/darwin-external-coalescing-every-batch.patch)
+for the second. Run the same Darwin sampler and saved-file `indexed-batch`
+arm at five contexts, with eight rounds and two seconds of memory settle.
+Set `GOPLSD_EXPERIMENT_EXTERNAL_WINDOW` to `0ms`, `32ms`, or `64ms`, according
+to the recorded row. The real local MCP/LSP tests exercised external
+module mutation, divergent worktrees, and unsaved buffers with the larger
+window enabled.
+
+## Process ownership in a mixed macOS session
+
+The Darwin sampler now charges each live process to an explicitly tracked
+role or its nearest tracked ancestor. Sampled peak and steady values retain
+this breakdown. The owned process fixture checks that child footprint
+appears under its parent before reap, the totals add up, and the child CPU
+remains accounted for after reap.
+
+Two separate trials each held an unsaved LSP editor and a saved-file agent
+on one active worktree. Both verified eight editor queries and eight agent
+definition/reference pairs. The indexed run used the grouped Git build with
+external batching disabled, and reported one native backend with one native
+editor session.
+
+| Mode | Main process | Its descendants | Separate launchers | Sampled steady total |
+| --- | ---: | ---: | ---: | ---: |
+| Shared gopls | 6,235.3 MiB | 109.8 MiB | 0 MiB | 6,345.1 MiB |
+| Indexed goplsd and native editor | 610.4 MiB | 6,403.1 MiB | 14.1 MiB | 7,027.6 MiB |
+
+The indexed total includes five processes. The broker owns the two
+unregistered descendants at the snapshot. Its descendants account for
+91% of the indexed footprint. Native editor memory stays material even
+though the indexed agent itself requires no additional native session.
+One sample per arm establishes role attribution for these snapshots.
+
+## Descriptor-relative file attributes on APFS
+
+A separate local [API fixture](../research/performance-evidence/darwin-process-tree/attribute-at-probe.c)
+checked whether Darwin `getattrlistat` can return the same device, inode,
+birth time, modification time, permissions, size, and content generation
+through a pinned directory descriptor. It detected a write through an
+external hard link with size and mtime restored, refused to provide a
+valid generation while a writable mapping was live, and reported the new
+inode after name replacement. The fixture operates in a caller-supplied
+empty APFS directory. [Apple XNU ABI and attribute semantics](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlist.2)
+
+The [Go proof prototype](../research/goplsd-patches/darwin-descriptor-relative-file-proof.patch)
+uses two composite attribute reads in place of two separate stat and content
+generation read pairs for eligible files. Both reads use the same parent
+descriptor and compare against the remembered fingerprint. The existing proof
+handles unsupported attributes. A mismatch triggers revalidation. Focused race
+tests exercised a same-size, same-mtime hard-link write, a live writable mapping,
+aliases, input filters, and external roots.
+
+Two alternating blocks per arm used the same Go SDK on macOS arm64, with
+four samples of five iterations per arm. The public checkout had 10,611
+tracked scan entries and the synthetic input had 512 files. The benchmarks
+verified zero bytes hashed on reuse.
+
+| Workload and mode | Median scan | Range | Median allocated bytes per scan | Median allocations per scan |
+| --- | ---: | ---: | ---: | ---: |
+| Public checkout, existing proof | 49.75 ms | 49.35–50.54 ms | 11,958,892 | 133,120 |
+| Public checkout, composite proof | 49.08 ms | 44.71–109.05 ms | 6,141,687 | 73,718 |
+| Synthetic files, existing proof | 5.26 ms | 5.07–5.49 ms | 892,081 | 6,341 |
+| Synthetic files, composite proof | 5.16 ms | 5.07–5.41 ms | 893,112 | 6,342 |
+
+Composite reads cut allocated bytes by 48.6% and allocation count by 44.6%
+on the public checkout. Scan latency overlapped in both workloads. The
+reduction applies to per-operation allocation and measures heap traffic.
+
+The saved-file MCP test compared those builds in alternating order on one
+active worktree. It kept the pinned backend, Go SDK, and oracle fixed. Each
+arm verified 16 warm definition/reference pairs across two eight-pair bursts.
+
+| Metric | Existing proof | Composite proof |
+| --- | ---: | ---: |
+| Warm pair median and range | 224.1 ms, 212.4–461.3 | 194.9 ms, 191.7–225.8 |
+| Median warm burst wall time | 1.943 s | 1.600 s |
+| Median warm burst CPU | 4.025 s | 3.194 s |
+| Steady process-tree footprint, range of trial medians | 534–949 MiB | 853–875 MiB |
+| Peak process-tree footprint, range of trial peaks | 850–951 MiB | 853–875 MiB |
+
+Warm pair p50 fell 13.0% and warm CPU fell 20.7%. Both alternating blocks
+improved on both metrics. Footprint changed direction between blocks. The
+observed ranges leave steady memory and request tails open for qualification
+under longer, multi-worktree loads. The direct shared and independent gopls
+controls in the earlier sections are separate trials.
+
+The [raw comparison](../research/performance-evidence/darwin-descriptor-relative-file-proof-study.json.gz)
+contains the scan measurements and all four oracle-verified MCP trials.
+Build both versions with `go build -trimpath -buildvcs=false ./cmd/goplsd`.
+Run the Darwin sampler using the saved-file `indexed-batch` arm at one
+context with `--repeats 1 --rounds 8 --extended --smoke --memory-settle-seconds 2`.
+
+To reproduce the scan comparison, build `internal/watch` test binaries
+at `4c6b988` with and without the proof patch. Point
+`GOPLSD_WATCH_BENCH_ROOT` at the prepared public checkout and run each
+binary with `-test.run='^$'`,
+`-test.bench='BenchmarkScan(ManySmallFilesReuse|ExistingTreeReuse)$'`,
+`-test.benchtime=5x`, `-test.count=2`, and `-test.benchmem` in alternating
+order. The targeted regression is `TestDirectFileProofUsesAnchoredAPFSAttributes`.
+Compile the independent ABI fixture with `xcrun clang -Wall -Wextra -Werror`
+and run it against an owned empty APFS directory.
