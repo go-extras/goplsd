@@ -178,7 +178,10 @@ var V api.Alias[int] = api.Make(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cached.Work.Hits != 1 || cached.Work.TypeChecks != 2 || cached.Work.StageNanos["rehydration"] == 0 || full.Work.TypeChecks != 3 {
+	// elapsed records the stage even when a platform's monotonic clock cannot
+	// resolve this small export decode and reports a zero duration.
+	_, rehydrated := cached.Work.StageNanos["rehydration"]
+	if cached.Work.Hits != 1 || cached.Work.TypeChecks != 2 || !rehydrated || full.Work.TypeChecks != 3 {
 		t.Fatalf("required cold and rehydrated paths were not exercised: warm=%+v cold=%+v", cached.Work, full.Work)
 	}
 	for _, op := range []struct {
