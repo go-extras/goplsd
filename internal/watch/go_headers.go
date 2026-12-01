@@ -3,11 +3,14 @@ package watch
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"go/ast"
 	"go/parser"
 	goscan "go/scanner"
 	"go/token"
+	"io"
 	"maps"
+	"slices"
 	"strings"
 )
 
@@ -32,8 +35,9 @@ func ProveGoHeader(data []byte) GoHeader {
 }
 
 type goHeaderPlan struct {
-	full   map[string]bool
-	prefix map[string]int
+	full      map[string]bool
+	prefix    map[string]int
+	selection [sha256.Size]byte
 }
 
 // WithUnselectedGoHeaders enables header proofs for regular Go files observed
@@ -44,8 +48,30 @@ func (o Options) WithUnselectedGoHeaders(full []string) Options {
 	for _, path := range full {
 		plan.full[path] = true
 	}
+	hash := sha256.New()
+	var length [8]byte
+	for _, path := range slices.Sorted(maps.Keys(plan.full)) {
+		binary.LittleEndian.PutUint64(length[:], uint64(len(path)))
+		hash.Write(length[:])
+		_, _ = io.WriteString(hash, path)
+	}
+	hash.Sum(plan.selection[:0])
 	o.goHeaders = plan
 	return o
+}
+
+// SamePinnedDiscoveryScope compares a new selection with the exact requested
+// scope that produced a retained observation. The retained prefix boundaries
+// are reusable only with a fresh observation of that same scope and revision.
+func (o Options) SamePinnedDiscoveryScope(retained Options) bool {
+	if o.goHeaders == nil || retained.goHeaders == nil {
+		return o.SamePinnedScope(retained)
+	}
+	if o.goHeaders.prefix != nil || retained.goHeaders.prefix == nil || o.goHeaders.selection != retained.goHeaders.selection {
+		return false
+	}
+	o.goHeaders = retained.goHeaders
+	return o.SamePinnedScope(retained)
 }
 
 // FixGoHeaders records each safe header boundary established on a successful
@@ -55,7 +81,7 @@ func (o Options) FixGoHeaders(snapshot Snapshot) Options {
 	if o.goHeaders == nil {
 		return o
 	}
-	plan := &goHeaderPlan{prefix: make(map[string]int)}
+	plan := &goHeaderPlan{prefix: make(map[string]int), selection: o.goHeaders.selection}
 	for path, entry := range snapshot.Entries {
 		if entry.HeaderBytes > 0 && entry.HeaderBytes <= goHeaderProbeSize {
 			plan.prefix[path] = entry.HeaderBytes

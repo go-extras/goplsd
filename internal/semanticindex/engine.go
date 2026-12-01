@@ -101,6 +101,7 @@ type snapshot struct {
 	goHeaders     bool
 	metadata      []byte
 	inputRevision string
+	moduleDigest  [sha256.Size]byte
 }
 
 type checkout struct {
@@ -279,6 +280,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		return Publication{}, err
 	}
 	defer func() { <-e.buildSlot }()
+	defer e.releasePublishingExternal()
 	e.mu.Lock()
 	live := e.checkouts[p.Checkout]
 	var prior *snapshot
@@ -307,14 +309,8 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 			}
 		}
 	}
-	if prior != nil && prior.external != nil {
+	if prior != nil {
 		e.publishingExternal = prior.external
-		defer func() {
-			e.mu.Lock()
-			e.publishingExternal = nil
-			e.closeExternalIfUnusedLocked(prior.external)
-			e.mu.Unlock()
-		}()
 	}
 	e.mu.Unlock()
 	if p.Checkout == "" || !filepath.IsAbs(p.Root) {
@@ -357,7 +353,8 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	next := &snapshot{packageSnapshot: packageSnapshot{base: base, delta: deltaFrom(base, built)}, checkout: p.Checkout,
 		root: p.Root, tags: p.Tags, number: generation, external: discovery.external, graph: discovery.graph,
-		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision}
+		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision,
+		moduleDigest: p.inputs[filepath.Join(p.Root, "go.mod")].Digest}
 	if p.inspect != nil {
 		p.inspect(ctx, next.lookup)
 	}

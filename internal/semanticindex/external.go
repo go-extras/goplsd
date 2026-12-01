@@ -53,6 +53,14 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		})
 		defer func() { stopPriorScan(); priorScan.Wait() }()
 	}
+	share := e.reuse && prior == nil && p.inputs != nil && p.goHeaders && !p.inputAliases
+	var before externalPreflight
+	if share {
+		before = e.checkExternalBeforeDiscovery(ctx, p)
+		if err := ctx.Err(); err != nil {
+			return discoveredInputs{}, err
+		}
+	}
 	start := time.Now()
 	order, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.maxBytes, stats)
 	if err != nil {
@@ -120,8 +128,11 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			priorScan.Wait()
 			previousInputs = watch.Snapshot{}
 		}
-		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes,
-			p.goHeaders, modules, len(discovery.metadata) != 0)
+		discovery.external, discovery.inputs, err = e.externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes,
+			p.goHeaders, modules, len(discovery.metadata) != 0, share, &before)
+		if share && discovery.external != nil && discovery.external == e.publishingExternal {
+			stats.ExternalReuses++
+		}
 	}
 	stats.elapsed("external-inventory", start)
 	if err != nil {
@@ -142,6 +153,10 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 	// loader has just confirmed the same graph and scope between those
 	// observations and the final publication proofs. Without that ordering,
 	// reuse the first load only when the checkout also matches the prior build.
+	if before.confirmed {
+		stats.MetadataMatches++
+		return discovery, nil
+	}
 	checkedBeforeDiscovery := p.goHeaders && reuseObservation
 	if prior != nil && discovery.external == prior.external && (checkedBeforeDiscovery || discovery.workspace == prior.workspace) {
 		stats.MetadataMatches++
@@ -181,8 +196,8 @@ func (w *externalWitness) close() {
 	}
 }
 
-func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
-	modules moduleInputScope, retain bool,
+func (e *Engine) externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
+	modules moduleInputScope, retain, share bool, before *externalPreflight,
 ) (*externalWitness, watch.Snapshot, error) {
 	deep, shallow, files := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, name := range modules.files {
@@ -225,6 +240,26 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 	}
 	if goHeaders {
 		options = options.WithUnselectedGoHeaders(selected)
+	}
+	if share {
+		if witness := before.witness; witness != nil && slices.Equal(modules.files, witness.moduleFiles) && options.SamePinnedDiscoveryScope(witness.options) {
+			observed, err := witness.observations.Observe(ctx)
+			if err == nil && observed.Revision == witness.revision && !observed.HasAliases {
+				before.confirmed = true
+				return witness, observed, nil
+			}
+		}
+		if witness := e.holdExternal(func(s *snapshot) bool {
+			return slices.Equal(modules.files, s.external.moduleFiles) && options.SamePinnedDiscoveryScope(s.external.options)
+		}); witness != nil {
+			observed, err := witness.observations.Observe(ctx)
+			if err == nil && observed.Revision == witness.revision && !observed.HasAliases {
+				return witness, observed, nil
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, watch.Snapshot{}, err
+			}
+		}
 	}
 	snapshot, err := watch.Scan(ctx, options)
 	if err != nil {
@@ -294,6 +329,61 @@ func verifySuccessor(ctx context.Context, external *externalWitness, checkout fu
 	}
 	job.Wait()
 	return context.Cause(ctx)
+}
+
+type externalPreflight struct {
+	witness   *externalWitness
+	confirmed bool
+}
+
+// A fresh observation of a candidate scope can precede the Go command. The
+// module digest only selects a candidate. The full planned scope and an
+// independent external observation must still confirm it after discovery.
+func (e *Engine) checkExternalBeforeDiscovery(ctx context.Context, p publishRequest) externalPreflight {
+	declaration := p.inputs[filepath.Join(p.Root, "go.mod")].Digest
+	if declaration == ([sha256.Size]byte{}) {
+		return externalPreflight{}
+	}
+	witness := e.holdExternal(func(s *snapshot) bool {
+		return s.goHeaders && s.moduleDigest == declaration && slices.Equal(p.Tags, s.tags)
+	})
+	if witness == nil {
+		return externalPreflight{}
+	}
+	inputs, err := witness.observations.Observe(ctx)
+	if err != nil || inputs.Revision != witness.revision || inputs.HasAliases {
+		return externalPreflight{}
+	}
+	return externalPreflight{witness: witness}
+}
+
+// holdExternal pins a published witness until the serialized build either
+// publishes its own generation or exits. It holds no lock during I/O.
+func (e *Engine) holdExternal(matches func(*snapshot) bool) *externalWitness {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var selected *externalWitness
+	var newest uint64
+	for _, live := range e.checkouts {
+		current := live.versions[live.current]
+		if current == nil || current.number <= newest || current.external == nil {
+			continue
+		}
+		witness := current.external
+		if len(witness.inputs) != 0 && matches(current) {
+			selected, newest = witness, current.number
+		}
+	}
+	e.publishingExternal = selected
+	return selected
+}
+
+func (e *Engine) releasePublishingExternal() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	witness := e.publishingExternal
+	e.publishingExternal = nil
+	e.closeExternalIfUnusedLocked(witness)
 }
 
 // shareWitness runs under the engine mutex. Snapshots share equivalent pinned

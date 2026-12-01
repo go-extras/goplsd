@@ -118,6 +118,19 @@ they are decoded only for a speculative successor. Encoding or decoding failure
 disables speculative reuse and falls back to ordinary discovery. Index status
 reports both the logical file count and retained compressed bytes.
 
+A new indexed checkout can borrow a current external-input observation
+from a live checkout in the same engine. The checkout declaration digest
+and build tags select a possible donor. A Go metadata load then resolves
+all selected dependencies for the new checkout. An exact match of the
+pinned discovery scope and module files, followed by an independent
+observation of the same external revision, lets the build skip a second
+metadata command. The new checkout still needs its own final input checks
+before publication. Changes to the scope, aliases, unavailable retained
+evidence, and incompatible profiles use the ordinary discovery path.
+`TestObservedAttachSharesOnlyFreshExternalWorktreeInputs` exercises reuse,
+release, a same-stat dependency change, and a dependency change during the
+Go command.
+
 The scanner can also reuse a prior SHA-256 digest when a platform-qualified
 file identity proves that the pathname still names the same unchanged file.
 The optimization is deliberately narrower than metadata-only freshness: it is
