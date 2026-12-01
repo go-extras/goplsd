@@ -4013,3 +4013,128 @@ patch to `83b3ac7`, use the same local resource sampler, set `--contexts 5` and
 `--rounds 8`, and select `mixed-editor` for the two paired blocks. For the
 single-worktree edit use `--scenarios saved --contexts 1 --save-body`. Keep
 `--memory-settle-seconds 20` and a new process tree per trial. [Raw samples and adaptive patch](../research/performance-evidence/darwin-checkout-worker-replication.json.gz) [Previous fixed-cap patch and scope pilot](../research/performance-evidence/darwin-apfs-worker-cap-scope-pilot.json.gz)
+
+## Attributing CPU and memory in the mixed workload
+
+### CPU by process role
+
+A third mixed block ran the adaptive checkout budget first and the default
+four-worker build second. Both trials used five saved-file clients and one
+native editor. The saved-file pairs and unsaved overlay answers matched the
+same checks as the original series. The sampler took process-tree CPU
+checkpoints before attach, before the warm burst, and at its end. It
+compared the own user and system counters of processes with matching IDs
+and start times at both checkpoints. The difference between the total and
+the attributed counters includes transient and reaped child processes. It
+remained unassigned to a role.
+
+| Mode | Saved-file p50 | Total warm CPU | Broker own CPU | Stable broker descendant CPU | Unassigned warm CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Four checkout workers | 255.6 ms | 13.00 s | 11.89 s | 0.01 s | 1.09 s |
+| Shared additional slots | 270.8 ms | 13.60 s | 11.62 s | 0.75 s | 1.22 s |
+
+Editor and MCP launchers together used about 0.01 s of attributable warm CPU
+in each trial. The adaptive build lowered broker-own CPU by 2.3% and raised
+total warm CPU by 4.6%. The stable descendants contributed the largest
+increase. More than 85% of warm CPU in each trial accrued in the broker.
+The memory-heavy editor subtree remains a separate optimization target.
+During attach the stable broker descendants used 29.33 and 30.06 s, and
+about 40 s per arm remained unassigned. The warm split does not describe the
+attach phase. The earlier CPU blocks lacked this attribution, so this
+block cannot assign their differences to the broker or the editor.
+
+### Native backend garbage collection
+
+A separate executable set `GOGC=50` in the qualified native backend launch
+environment. The broker and indexed worktree settings used the existing
+profile. Go's runtime uses the lower value to start collection at a lower
+heap target. The test recorded the full product process tree, so any child
+process effects also remained in scope. The native backend used the pinned
+executable in each cell. The three real-backend checks for worktree isolation,
+external module edits, and native editor overlays passed on the experimental
+build. [Go garbage collection guide](https://go.dev/doc/gc-guide#GOGC) [Process environment semantics](https://pkg.go.dev/os/exec@go1.27.4#Cmd)
+
+The sampler matched the loaded native executable to the manifest-qualified
+path on the Mac. It then assigned that process its own memory and CPU role.
+The two blocks used opposite order. Each arm answered 40 saved-file pairs
+and eight warm overlay queries with five indexed worktrees and one native
+editor. The tree settled for 20 seconds before the memory sample. Warm CPU
+covers the burst immediately after all clients returned their first answer.
+The reported p95 describes 40 correlated samples per arm.
+
+| Block | Native launch | Saved-file p50 | Saved-file p95 | Overlay p50 | Whole-tree warm CPU | Native own warm CPU | Native settled footprint | Whole-tree settled / peak |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| First | Default GC | 266.8 ms | 390.6 ms | 0.23 ms | 14.39 s | 1.54 s | 5,039 MiB | 6,023 / 6,734 MiB |
+| First | `GOGC=50` | 268.0 ms | 526.4 ms | 1.24 ms | 17.55 s | 4.75 s | 4,451 MiB | 5,305 / 5,328 MiB |
+| Reverse | Default GC | 272.9 ms | 432.7 ms | 1.69 ms | 15.24 s | 2.10 s | 5,773 MiB | 6,434 / 6,783 MiB |
+| Reverse | `GOGC=50` | 274.4 ms | 483.7 ms | 4.12 ms | 18.64 s | 5.51 s | 4,167 MiB | 4,818 / 5,474 MiB |
+
+The treatment reduced settled tree footprint by 11.9% and 25.1%. Sampled
+peak footprint fell by 20.9% and 19.3%. Total warm CPU rose by 22.0% and 22.4%,
+with approximately 3.2 and 3.4 additional CPU seconds accruing in the native
+backend itself. Saved-file p50 changed by less than 1% in each block. Saved-file
+p95 and editor median increased in both. The result establishes a local
+memory versus CPU and latency tradeoff. The treatment does not qualify as
+the product default.
+
+### Direct gopls controls in the fresh mixed series
+
+The shared and independent gopls variants ran the equivalent saved-file
+queries over LSP, with one additional editor and the same pinned backend and
+oracle. They followed the GC blocks. The table pools request times within
+mode, takes medians of per-trial CPU and settled footprint, and shows the
+largest sampled peak for each mode. The direct modes contributed one trial
+each. Their order was shared then independent.
+
+| Mode | Trials | Saved-file p50 | Saved-file p95 | Overlay p50 | Warm CPU | Settled footprint | Largest peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls processes | 1 | 198.0 ms | 438.2 ms | 1.66 ms | 11.22 s | 15,371 MiB | 16,081 MiB |
+| Shared gopls daemon | 1 | 263.0 ms | 843.7 ms | 1.80 ms | 13.76 s | 11,609 MiB | 11,609 MiB |
+| goplsd, default native GC | 2 | 266.8 ms | 431.7 ms | 0.89 ms | 14.81 s | 6,228 MiB | 6,783 MiB |
+| goplsd, native `GOGC=50` | 2 | 268.0 ms | 517.4 ms | 1.89 ms | 18.10 s | 5,061 MiB | 5,474 MiB |
+
+Default goplsd used 59.5% less settled footprint than independent gopls and
+46.4% less than the shared daemon. It had a higher saved-file median and warm
+CPU than both controls. In the previous mixed series it had a lower median
+than shared gopls. That advantage did not repeat here. Retain the independent
+and shared controls when judging a performance change.
+
+### Checkout verification profile
+
+The existing-tree benchmark profiled the same source revision with five
+concurrent APFS worktree observations. It completed 120 passes at 135.2 ms
+per five-worktree pass. Every pass required the same revision and zero bytes
+read for content hashing on the retained validation path. This is a scanner
+profile, separate from the product latency measurement. The profile includes
+setup. The 131.97 CPU seconds are sampled time across all threads.
+
+`Openat` was on the stack for 64.81 CPU seconds, or 49.1% of the profile.
+The nearest caller within the filesystem proof accounts for each of those
+samples once. `OpenDirectory` and `readDirectory` together explain 49.46 CPU
+seconds. By comparison, `Fstatfs` was on the stack for 1.28 CPU seconds.
+
+| Nearest caller of `Openat` | Sampled CPU |
+| --- | ---: |
+| Safe directory descent | 33.68 s |
+| Directory name stream | 15.78 s |
+| Direct bulk leaf validation | 12.45 s |
+| Bulk directory match | 1.94 s |
+| Regular-file open and parent binding | 0.96 s |
+
+Prioritize the extra directory opens shared by safe descent and membership
+verification. Test whether a descriptor can serve both roles while keeping
+relative-path containment, directory identity checks, independent observations
+of membership, and ordinary fallback. The profile gives each caller's CPU
+contribution. The achievable savings require a separate benchmark and the
+rename, symlink, permission, and mutation checks against the same oracle.
+
+All eight product cells completed within the local 18 GiB guard. They verified
+320 saved-file pairs and 64 editor overlay queries. The raw attachment contains
+both sampler versions, the exact GC launch patch, the profile summary and
+its benchmark, the executable digests, and the per-cell outcomes. To rerun
+the product comparison, apply the GC patch to `83b3ac7` and use the native-role
+sampler with `--contexts 5 --rounds 8 --scenarios mixed-editor` and
+`--memory-settle-seconds 20`. For the isolated CPU profile, add the archived
+benchmark source to `internal/watch`, set `GOPLSD_WATCH_BENCH_WORKTREES` to the
+five pinned worktrees, and run `BenchmarkScanExistingWorktreesReuse` at
+`-benchtime=120x` with `-cpuprofile`. [Raw samples, patch, and profiler](../research/performance-evidence/darwin-mixed-cpu-and-native-gc.json.gz)

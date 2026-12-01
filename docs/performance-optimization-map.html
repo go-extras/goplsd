@@ -631,7 +631,11 @@
             <option value="macLeafSave">macOS · first correct answer after saving</option>
             <option value="macFreshnessDirect">macOS · reviewed goplsd versus direct gopls</option>
             <option value="macWorkerSplit">macOS · separate checkout and dependency caps</option>
-            <option value="macCheckoutMixed" selected>macOS · five worktrees and one editor versus gopls</option>
+            <option value="macCheckoutMixed">macOS · five worktrees and one editor versus gopls</option>
+            <option value="macNativeGCDirect" selected>macOS · new mixed-workload gopls controls</option>
+            <option value="macNativeGC">macOS · native gopls GC and mixed-workload memory</option>
+            <option value="macCheckoutOpenCPU">macOS · checkout verifier Openat callers</option>
+            <option value="macMixedOwnCPU">macOS · mixed-workload CPU by process role</option>
             <option value="macAdaptiveCheckout">macOS · adaptive worker budget with an editor</option>
             <option value="macCheckoutRepeat">macOS · reversed checkout-worker comparison</option>
             <option value="macCheckoutSave">macOS · checkout workers after a save</option>
@@ -816,7 +820,7 @@
           <p>Each step has an automatic stop criterion. A microbenchmark win must survive the full indexed workload before it changes production.</p>
         </div>
         <div class="roadmap">
-          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Attribute mixed-client CPU and native memory</h3><p>The fixed checkout cap regressed in a reverse-order run. The adaptive cap saved CPU and raised observed p95 in both mixed blocks. Separate broker and native costs before changing scheduling or retention.</p></div>
+          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Reduce APFS directory opens</h3><p>Openat consumed just under half of the checkout verification profile. Test using the verified directory stream for safe descent and membership while preserving both checks and ordinary fallback.</p></div>
           <div class="roadmap-time">P0</div><div class="roadmap-item"><h3>Replace periodic polling with a change journal</h3><p>FSEvents on macOS and directory inotify on Linux feed manifest-index dirty sets. Overflow, gaps, replacement, and unsupported filesystems use the existing complete proof. Preserve both response fences.</p></div>
           <div class="roadmap-time">Fallback</div><div class="roadmap-item"><h3>Build two bulk metadata backends</h3><p>Use Linux <code>getdents64/statx</code> and macOS <code>getattrlistbulk</code> to make overflow reconciliation cheap. Stop if scanner CPU/allocations improve less than 20%.</p></div>
           <div class="roadmap-time">Parallel research</div><div class="roadmap-item"><h3>Prototype shared semantic base + delta</h3><p>Freeze one repository/build profile, fork 1/5/10 worktrees, modify bounded package sets, and compare total PSS and semantic answers against independent gopls.</p></div>
@@ -1181,6 +1185,46 @@
                ["Shared gopls daemon", "baseline", 11587, 11587, 413.4, 723.1, 2.53, 11.01],
                ["goplsd, four checkout workers", "candidate", 5932, 6908, 353.0, 643.8, 0.86, 18.77],
                ["goplsd, one checkout worker", "candidate", 6447, 6892, 266.6, 421.7, 0.72, 14.40]]
+      },
+      macNativeGCDirect: {
+        title: "The mixed-workload memory advantage repeats",
+        context: "Five live saved-file clients and one unsaved editor overlay. One trial per direct mode and two per goplsd setting. The mixed latency advantage versus shared gopls from the previous series did not repeat.",
+        evidence: "direct-gopls-controls-in-the-fresh-mixed-series",
+        metrics: [["Settled tree footprint", "MiB", 0], ["Largest sampled peak", "MiB", 0], ["Saved-file p50", "ms", 1],
+                  ["Observed p95", "ms", 1], ["Overlay p50", "ms", 2], ["Median warm CPU", "s", 2]],
+        rows: [["Independent gopls processes", "baseline", 15371, 16081, 198.0, 438.2, 1.66, 11.22],
+               ["Shared gopls daemon", "baseline", 11609, 11609, 263.0, 843.7, 1.80, 13.76],
+               ["goplsd, default native GC", "candidate", 6228, 6783, 266.8, 431.7, 0.89, 14.81],
+               ["goplsd, native GOGC=50", "candidate", 5061, 5474, 268.0, 517.4, 1.89, 18.10]]
+      },
+      macNativeGC: {
+        title: "A lower native heap target reduces memory and raises CPU",
+        context: "Two mixed-workload blocks in opposite order. The pinned native gopls executable used the lower GC target in the treatment. Median latency stayed within 1% in both blocks, while observed p95 increased.",
+        evidence: "native-backend-garbage-collection",
+        metrics: [["Tree settled footprint", "MiB", 0], ["Tree sampled peak", "MiB", 0], ["Native settled footprint", "MiB", 0],
+                  ["Tree warm CPU", "s", 2], ["Native own warm CPU", "s", 2], ["Saved-file p50", "ms", 1], ["Observed p95", "ms", 1]],
+        rows: [["Block 1, default GC", "baseline", 6023, 6734, 5039, 14.39, 1.54, 266.8, 390.6],
+               ["Block 1, GOGC=50", "candidate", 5305, 5328, 4451, 17.55, 4.75, 268.0, 526.4],
+               ["Block 2, default GC", "baseline", 6434, 6783, 5773, 15.24, 2.10, 272.9, 432.7],
+               ["Block 2, GOGC=50", "candidate", 4818, 5474, 4167, 18.64, 5.51, 274.4, 483.7]]
+      },
+      macCheckoutOpenCPU: {
+        title: "Directory opens dominate the checkout verification profile",
+        context: "120 passes across five concurrent APFS worktrees. Openat appears in 64.81 of 131.97 sampled CPU seconds. Each bar uses the nearest filesystem proof caller, so Openat samples are counted once.",
+        evidence: "checkout-verification-profile",
+        metrics: [["CPU with Openat on the stack", "s", 2]],
+        rows: [["Safe directory descent", "baseline", 33.68], ["Directory name stream", "baseline", 15.78],
+               ["Direct bulk leaf validation", "candidate", 12.45], ["Bulk directory match", "candidate", 1.94],
+               ["Other file and parent opens", "candidate", 0.96]]
+      },
+      macMixedOwnCPU: {
+        title: "The broker accounts for most warm CPU",
+        context: "One adaptive trial followed by one four-worker control. Stable process counters are matched by PID and start time. Transient and reaped child CPU remain unassigned to a role.",
+        evidence: "cpu-by-process-role",
+        metrics: [["Broker own warm CPU", "s", 2], ["Whole-tree warm CPU", "s", 2], ["Stable broker descendant warm CPU", "s", 2],
+                  ["Unassigned warm CPU", "s", 2], ["Saved-file p50", "ms", 1]],
+        rows: [["Four checkout workers", "baseline", 11.89, 13.00, 0.01, 1.09, 255.6],
+               ["Shared additional slots", "candidate", 11.62, 13.60, 0.75, 1.22, 270.8]]
       },
       macAdaptiveCheckout: {
         title: "Adaptive checkout workers trade CPU for tail latency and footprint",
