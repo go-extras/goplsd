@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macXNetExportedAPIAppend">macOS · x/net API edit · Three-way comparison</option>
             <option value="macPairedIndexedAppendCPU">macOS · Same-process worktree admission CPU</option>
             <option value="macCurrentNativeIndexedAppend">macOS · Current 10 to 11 worktrees</option>
             <option value="macStandaloneNativeAtomicSaves">macOS · Normal builds after atomic saves</option>
@@ -910,6 +911,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
           <a href="../research/performance-evidence/darwin-sibling-directory-generation.json.gz">APFS sibling directory scanner comparison</a>
+          <a href="../research/performance-evidence/darwin-x-net-api-admission-three-way.json.gz">Three-way x/net API edit comparison</a>
           <a href="../research/performance-evidence/darwin-native-indexed-10-to-11-same-process.json.gz">Same-process worktree CPU comparison</a>
           <a href="../research/performance-evidence/darwin-native-indexed-10-to-11-current.json.gz">Current worktree comparison</a>
           <a href="../research/performance-evidence/darwin-native-source-manifest-repair.json.gz">Changed source proofs and direct repeat controls</a>
@@ -1396,6 +1398,15 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macXNetExportedAPIAppend: {
+        title: "Worktree admission after an exported API edit in x/net",
+        context: "Three modes, a pinned backend, ten live worktrees and one editor. All modes completed after adding worktree eleven.",
+        evidence: "three-way-xnet-comparison-with-an-exported-api-edit",
+        metrics: [["First verified answer from worktree 11", "s", 3], ["Estimated added CPU", "s", 2], ["Warm query p50", "ms", 1], ["Whole-tree warm CPU", "s", 2], ["Settled footprint at ten", "GiB", 3]],
+        rows: [["Independent gopls", "baseline", 0.8233075, 2.3302097499999945, 77.4649795, 9.862445166666667, 3.844562388956547],
+               ["Retained shared gopls", "baseline", 1.030249042, 4.345690166666664, 63.360583, 9.390890791666664, 1.3355739042162895],
+               ["goplsd indexed batch", "candidate", 0.883049958, 1.0972804166666563, 81.2057085, 6.364391041666664, 0.5144448056817055]]
       },
       macPairedIndexedAppendCPU: {
         title: "Worktree admission with a matched in-process CPU control",

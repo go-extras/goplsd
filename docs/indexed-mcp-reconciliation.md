@@ -6994,3 +6994,47 @@ mutation signal and an equivalent index artifact are separate facts.
 [Buck2 DICE](https://buck2.build/docs/insights_and_knowledge/modern_dice/)
 [Linux liburing statx submission](https://github.com/axboe/liburing/blob/master/man/io_uring_prep_statx.3)
 [Go PGO guide](https://go.dev/doc/pgo)
+
+
+## Three-way x/net comparison with an exported API edit
+
+The local Darwin arm64 run used public [golang.org/x/net input](
+https://go.googlesource.com/net/+/88d385c99a78826b3b1c65abafca3e52234d7952),
+Go 1.27.4 and the [indexed candidate](
+https://github.com/go-extras/goplsd/commit/f86e0afaac88a71e9d990df7e2b23e8d77af72da).
+Every arm used the same pinned backend executable. The Go build and module
+caches came from the prepared offline fixture. The gopls disk cache started
+empty for each arm. The OS page cache and background host load were
+uncontrolled. The execution order was independent, indexed, then shared.
+
+Each arm kept ten active worktrees and one native editor session with an
+unsaved overlay. Independent gopls used eleven backend processes before
+admission. Shared gopls used eleven sessions in one backend. The broker served
+ten MCP clients through the shared index and one editor session through its
+backend. The measurement included the broker and client launchers. Each mode
+verified 80 warm definition/reference pairs and eight warm editor overlay
+queries before admitting the eleventh worktree. The three matched control
+bursts ran in the same live tree. Estimated added CPU subtracts their median
+from the CPU of the measured admission and background burst.
+
+| Mode | Background CPU, s (3 bursts) | Estimated added CPU, s | Eleventh first verified answer, s | Warm pair median (min–max), ms | Whole-tree warm CPU, s | Settled at ten / eleven, GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 1.33 / 0.95 / 0.91 | 2.33 | 0.823 | 77.5 (33.1–325.5) | 9.86 | 3.845 / 4.106 |
+| Retained shared gopls | 2.10 / 1.18 / 1.02 | 4.35 | 1.030 | 63.4 (30.2–205.7) | 9.39 | 1.336 / 1.199 |
+| goplsd indexed batch | 0.94 / 0.83 / 0.69 | 1.10 | 0.883 | 81.2 (65.0–203.2) | 6.36 | 0.514 / 0.530 |
+
+All three arms finished and matched the independent native oracle, including
+the result changed by the exported API edit. During admission, the indexed
+arm recorded 285 artifact hits, four type checks, one metadata job, and zero
+newly hashed external bytes. Estimated added CPU was 53% lower than
+independent gopls and 75% lower than retained shared gopls.
+
+In the warm burst goplsd used 35% less CPU than independent gopls and 32%
+less than shared gopls. It still took 5% longer at the median than independent
+gopls and 28% longer than shared. Its settled physical footprint at ten was
+87% below independent gopls and 62% below shared gopls. The goplsd first
+answer at eleven took 60 ms longer than independent gopls and 147 ms less
+than shared gopls. There is one observed process tree and one edited
+addition per mode. The results describe this workload and cannot settle
+run-to-run variance or the large-corpus warm CPU regression.
+[Raw observations, oracle digests, and harness delta](../research/performance-evidence/darwin-x-net-api-admission-three-way.json.gz)
