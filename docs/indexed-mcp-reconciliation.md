@@ -4138,3 +4138,176 @@ sampler with `--contexts 5 --rounds 8 --scenarios mixed-editor` and
 benchmark source to `internal/watch`, set `GOPLSD_WATCH_BENCH_WORKTREES` to the
 five pinned worktrees, and run `BenchmarkScanExistingWorktreesReuse` at
 `-benchtime=120x` with `-cpuprofile`. [Raw samples, patch, and profiler](../research/performance-evidence/darwin-mixed-cpu-and-native-gc.json.gz)
+
+## Extending APFS bulk verification to small flat directories
+
+The checkout profile put 49.46 sampled CPU seconds in directory descent and
+name-stream opens alone. The first screen combined direct name streams for
+non-recursive directory checks with the existing two-pass bulk proof for flat
+leaves containing one to four files. The direct streams matched pathname and
+descriptor identity before reading and rechecked the pathname afterward.
+The ordinary path remained available when the proof did not qualify. Their
+separate screen showed little improvement and more allocations. The next
+screen retained the existing naming path and changed only the minimum file
+count for the already checked flat-leaf bulk proof. General directory bulk
+eligibility and the partitioning rule still used five files.
+
+| Initial variant | One checkout median (range) | Five concurrent checkout median (range) | Median bytes allocated per five-checkout pass |
+| --- | ---: | ---: | ---: |
+| Control | 30.73 ms (30.47–31.10) | 131.22 ms (129.53–133.98) | 29,005,923 |
+| Direct name streams | 30.66 ms (30.61–30.69) | 130.96 ms (130.41–139.34) | 29,244,962 |
+| Direct name streams and smaller bulk leaves | 27.26 ms (27.12–27.44) | 118.41 ms (117.41–118.80) | 16,867,649 |
+
+| Minimum files for direct bulk leaves | One checkout median (range) | Five concurrent checkout median (range) | Median bytes allocated per five-checkout pass |
+| ---: | ---: | ---: | ---: |
+| 5 | 37.36 ms (31.22–39.11) | 147.85 ms (134.86–167.24) | 29,005,846 |
+| 1 | 30.11 ms (27.67–33.34) | 130.22 ms (125.24–133.19) | 16,832,128 |
+| 2 | 31.13 ms (28.39–34.47) | 126.23 ms (123.19–143.73) | 19,169,582 |
+| 3 | 30.32 ms (29.43–32.17) | 128.88 ms (126.19–149.31) | 23,746,992 |
+
+Each cell contains four five-iteration samples. Order reversed in the
+second block of each screen. Every pass required the same revision and zero
+bytes read for content hashing on the validation path. Control timing differed
+between the two screens, and the five-worktree ranges of the three reduced
+thresholds overlap. The second screen selected one and two files for live
+MCP tests. The one-file variant allocated 42.0% fewer bytes than its control.
+The two-file variant allocated 33.9% fewer.
+
+Both candidates exercised the qualified two-file fast path and rejected a
+same-size write with restored mtime through a hard link, a FIFO replacement,
+and a symlink outside the authorized tree. The same test failed to select the
+small leaf on the control. Both `watch` race suites and real-backend checks
+for divergent worktrees, external edits, and native editor overlays passed.
+
+### Live saved-file MCP thresholds
+
+Six indexed product trials kept five saved-file clients active and used
+counterbalanced order. Each arm ran eight warm rounds, with 40 verified
+pairs per trial. All indexed trials recorded zero native sessions, the same
+50 checkout observations, and 23 shared dependency observations. The change
+reuses the existing descriptor-bound bulk record parser and both stream
+observations. The indexed workload and checkout partitioning were identical.
+
+| Block | Minimum direct files | Saved-file p50 | Saved-file p95 | Warm CPU | Settled / peak footprint |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 5 | 226.8 ms | 236.6 ms | 12.68 s | 474 / 915 MiB |
+| First | 1 | 214.7 ms | 222.3 ms | 11.94 s | 483 / 872 MiB |
+| First | 2 | 218.8 ms | 230.8 ms | 11.84 s | 592 / 955 MiB |
+| Reverse | 5 | 229.6 ms | 235.4 ms | 12.94 s | 468 / 854 MiB |
+| Reverse | 1 | 215.2 ms | 239.1 ms | 12.18 s | 453 / 845 MiB |
+| Reverse | 2 | 216.4 ms | 222.0 ms | 12.13 s | 453 / 901 MiB |
+
+Two files reduced warm CPU by 6.6% and 6.3%. It also reduced observed p95
+by 2.4% and 5.7%. One file gave a lower median in this workload and allocated
+less in the scanner benchmark. Its observed p95 regressed in the reverse
+product block. The experiment selected two files for the mixed product check.
+The memory observations are variable. The two-file candidate had a higher
+settled footprint in the first block and a lower footprint in the reverse
+block. Do not infer a product memory reduction from scanner allocation volume.
+
+### New direct gopls controls on five saved-file worktrees
+
+The shared and independent gopls modes used the same pinned backend and
+answered the equivalent read-only queries through LSP. Both direct modes ran
+after the counterbalanced indexed blocks. The table pools request times within
+mode, reports median CPU and settled footprint over trials, and uses the
+largest sampled peak for each mode.
+
+| Mode | Trials | Saved-file p50 | Saved-file p95 | Warm CPU | Settled footprint | Largest peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls processes | 1 | 149.2 ms | 370.5 ms | 7.17 s | 13,170 MiB | 13,170 MiB |
+| Shared gopls daemon | 1 | 393.7 ms | 867.2 ms | 10.05 s | 8,864 MiB | 8,864 MiB |
+| goplsd, five-file threshold | 2 | 229.1 ms | 236.3 ms | 12.81 s | 471 MiB | 915 MiB |
+| goplsd, one-file threshold | 2 | 215.2 ms | 238.6 ms | 12.06 s | 468 MiB | 872 MiB |
+| goplsd, two-file threshold | 2 | 217.1 ms | 230.6 ms | 11.98 s | 523 MiB | 955 MiB |
+
+The selected candidate used 96.0% less settled footprint than independent
+gopls and 94.1% less than shared gopls. Its median was higher than the
+independent mode. Its warm CPU exceeded both direct modes. The shared daemon
+was faster in earlier saved-file series. This trial extends the observed
+range and cannot establish a lasting candidate latency advantage.
+
+### Two-file bulk proof with a live editor
+
+The candidate ran first in this single mixed pair. Each trial kept five
+indexed worktrees and one native editor active. Both trials matched 40
+saved-file pairs and eight queries into the unsaved editor overlay.
+
+| Mode | Saved-file p50 | Saved-file p95 | Overlay p50 | Broker own warm CPU | Native own warm CPU | Whole-tree warm CPU | Settled / peak footprint |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control | 240.2 ms | 265.4 ms | 0.24 ms | 12.26 s | 0.00 s | 13.31 s | 6,565 / 6,821 MiB |
+| Two files | 229.0 ms | 363.6 ms | 0.28 ms | 11.25 s | 1.51 s | 13.81 s | 5,488 / 6,613 MiB |
+
+Broker CPU fell by 8.3%. Whole-tree CPU rose by 3.8% with more native CPU
+in the candidate trial. The higher observed p95 and the differences in
+footprint need a repeated mixed comparison. The exact two-file source is
+a review candidate, with a worktree-scoped change and independent tests.
+[Two-file review commit](https://github.com/go-extras/goplsd/commit/8887b2c5ea358e553c937e289d6118470828ea5b)
+
+### Using the directory descriptor for each file attribute check
+
+A separate prototype uses the first name stream for two `getattrlistat`
+observations of each qualified regular file in a one- to four-file leaf.
+It checks file identity, mode, size, generation, and mtime against the same
+retained fingerprints. The single-component lookup uses the checked
+stream descriptor and rejects symlinks. The final pathname and directory
+identity must still match. If the directory has no qualified generation,
+the verifier opens an independent second membership stream. An unsupported
+call falls back to the existing scanner. [Darwin attribute ABI](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlist.2)
+
+| Variant | One checkout median (range) | Five concurrent checkout median (range) | Median bytes allocated per five-checkout pass |
+| --- | ---: | ---: | ---: |
+| Control | 30.37 ms (30.32–31.12) | 131.43 ms (129.57–134.55) | 29,004,664 |
+| Two-file bulk threshold | 27.60 ms (27.54–27.81) | 119.71 ms (118.91–120.36) | 19,169,024 |
+| Descriptor-relative file attributes | 23.32 ms (22.94–24.13) | 97.46 ms (96.17–98.42) | 23,714,968 |
+
+Four five-iteration samples per cell used the same five frozen worktrees.
+The descriptor-relative variant cut five-checkout wall time by 25.8%
+relative to the control and by 18.6% relative to the two-file variant. It
+allocated fewer bytes than the original control and more than the two-file
+variant. The watch race suite and the small-leaf mutation test passed.
+
+### Live MCP with descriptor-relative file attributes
+
+The descriptor-relative variant ran first in a single paired comparison on
+five saved-file worktrees. Both arms kept five indexed clients active without
+native sessions. They matched 40 query pairs against the independent oracle
+and recorded 50 checkout and 23 shared dependency observations each.
+
+| Mode | Saved-file p50 (range) | Observed p95 | Broker own warm CPU | Whole-tree warm CPU | Settled / peak footprint |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two-file bulk threshold | 228.3 ms (220.5–242.2) | 241.9 ms | 11.48 s | 12.50 s | 469 / 932 MiB |
+| Descriptor-relative file attributes | 191.6 ms (185.8–200.9) | 200.3 ms | 9.40 s | 10.37 s | 472 / 1,021 MiB |
+
+Median latency fell 16.1%, whole-tree warm CPU fell 17.0%, and peak
+footprint rose 9.5%. Steady footprint differed by less than 1%. The three
+real-backend checks for divergent worktrees, external edits, and native
+editor overlays passed on this source. Repeat in reverse order and with an
+active editor to check the timing, peak footprint, and mixed-workload tail
+before considering a default change. The independent gopls trial in this
+study still has the lowest recorded saved-file median and warm CPU.
+
+### Reproduce the small-leaf trials
+
+The [raw attachment](../research/performance-evidence/darwin-sparse-directory-proof.json.gz)
+contains 12 product trials covering 480 warm saved-file pairs and 16 warm
+editor overlay queries, executable digests, the variant patches, the
+microbenchmark source, and individual benchmark samples. Every cell completed
+within an 18 GiB local guard. Use its recorded Go SDK, backend, and frozen
+fixture. Use physical footprint for process-tree memory on macOS, with a
+20-second settled sampling window. The fixture and dependency preparation are
+outside the measured phases.
+
+Rebuild `83b3ac7` and each chosen variant with `go build -trimpath
+-buildvcs=false ./cmd/goplsd`. Apply the `patches` entries to independent copies
+of that revision. Run the native-role resource sampler from the
+[preceding mixed study](../research/performance-evidence/darwin-mixed-cpu-and-native-gc.json.gz)
+with `--contexts 5 --repeats 1 --rounds 8 --extended --smoke --timeout 120
+--memory-settle-seconds 20`. Select `--arms indexed-batch` for the broker, or
+`--arms shared-gopls` or `--arms independent-gopls` for the direct backend. Use
+`--scenarios saved` for five saved-file contexts and `--scenarios mixed-editor`
+for the editor and saved-file contexts. To reproduce the isolated scans,
+place the attached `benchmarkSource` at `internal/watch/parallel_bench_test.go`,
+set `GOPLSD_WATCH_BENCH_WORKTREES` to the prepared fixture worktrees, and run
+`BenchmarkScanExistingTreeReuse` and `BenchmarkScanExistingWorktreesReuse`
+at `-benchtime=5x`, reversing the arm order in the second block.

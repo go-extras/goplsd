@@ -632,8 +632,13 @@
             <option value="macFreshnessDirect">macOS · reviewed goplsd versus direct gopls</option>
             <option value="macWorkerSplit">macOS · separate checkout and dependency caps</option>
             <option value="macCheckoutMixed">macOS · five worktrees and one editor versus gopls</option>
-            <option value="macNativeGCDirect" selected>macOS · new mixed-workload gopls controls</option>
+            <option value="macNativeGCDirect">macOS · new mixed-workload gopls controls</option>
             <option value="macNativeGC">macOS · native gopls GC and mixed-workload memory</option>
+            <option value="macSparseProofDirect" selected>macOS · smaller bulk leaves versus direct gopls</option>
+            <option value="macRelativeSparseMCP">macOS · relative file attributes through MCP</option>
+            <option value="macRelativeSparseProof">macOS · relative file attributes for small leaves</option>
+            <option value="macSparseProofMixed">macOS · small bulk leaves with a live editor</option>
+            <option value="macSparseProofThresholds">macOS · direct bulk proof thresholds</option>
             <option value="macCheckoutOpenCPU">macOS · checkout verifier Openat callers</option>
             <option value="macMixedOwnCPU">macOS · mixed-workload CPU by process role</option>
             <option value="macAdaptiveCheckout">macOS · adaptive worker budget with an editor</option>
@@ -820,7 +825,7 @@
           <p>Each step has an automatic stop criterion. A microbenchmark win must survive the full indexed workload before it changes production.</p>
         </div>
         <div class="roadmap">
-          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Reduce APFS directory opens</h3><p>Openat consumed just under half of the checkout verification profile. Test using the verified directory stream for safe descent and membership while preserving both checks and ordinary fallback.</p></div>
+          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Repeat the relative APFS attribute comparison</h3><p>The first MCP pair reduced warm CPU by 17% and raised peak footprint by 9.5%. Repeat in reverse order and with an editor. Keep the two observation fences and compare mixed-workload p95 and peak footprint.</p></div>
           <div class="roadmap-time">P0</div><div class="roadmap-item"><h3>Replace periodic polling with a change journal</h3><p>FSEvents on macOS and directory inotify on Linux feed manifest-index dirty sets. Overflow, gaps, replacement, and unsupported filesystems use the existing complete proof. Preserve both response fences.</p></div>
           <div class="roadmap-time">Fallback</div><div class="roadmap-item"><h3>Build two bulk metadata backends</h3><p>Use Linux <code>getdents64/statx</code> and macOS <code>getattrlistbulk</code> to make overflow reconciliation cheap. Stop if scanner CPU/allocations improve less than 20%.</p></div>
           <div class="roadmap-time">Parallel research</div><div class="roadmap-item"><h3>Prototype shared semantic base + delta</h3><p>Freeze one repository/build profile, fork 1/5/10 worktrees, modify bounded package sets, and compare total PSS and semantic answers against independent gopls.</p></div>
@@ -841,6 +846,7 @@
           <a href="ptah-scale.md#what-the-cohort-comparison-established">Worktree cohort methodology</a>
           <a href="../research/m3-evidence/ptah-scale.csv">Direct worktree comparison CSV</a>
           <a href="m3-measurements.md#session-comparison">Four-route M3 session control</a>
+          <a href="../research/performance-evidence/darwin-sparse-directory-proof.json.gz">Small APFS leaf samples and source patches</a>
           <a href="indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory">Full reconciliation narrative</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-one-summary.json">One-context summary</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-five-summary.json">Five-context summary</a>
@@ -1207,6 +1213,54 @@
                ["Block 1, GOGC=50", "candidate", 5305, 5328, 4451, 17.55, 4.75, 268.0, 526.4],
                ["Block 2, default GC", "baseline", 6434, 6783, 5773, 15.24, 2.10, 272.9, 432.7],
                ["Block 2, GOGC=50", "candidate", 4818, 5474, 4167, 18.64, 5.51, 274.4, 483.7]]
+      },
+      macSparseProofDirect: {
+        title: "Smaller bulk leaves cut warm CPU in the indexed controls",
+        context: "Five live saved-file worktrees. Two indexed trials per threshold and one trial per direct mode. The shared daemon was faster in previous series.",
+        evidence: "new-direct-gopls-controls-on-five-saved-file-worktrees",
+        metrics: [["Saved-file p50", "ms", 1], ["Observed p95", "ms", 1], ["Median warm CPU", "s", 2],
+                  ["Settled tree footprint", "MiB", 0], ["Largest sampled peak", "MiB", 0]],
+        rows: [["Independent gopls processes", "baseline", 149.2, 370.5, 7.17, 13170, 13170],
+               ["Shared gopls daemon", "baseline", 393.7, 867.2, 10.05, 8864, 8864],
+               ["goplsd, 5 files", "baseline", 229.1, 236.3, 12.81, 471, 915],
+               ["goplsd, 1 file", "candidate", 215.2, 238.6, 12.06, 468, 872],
+               ["goplsd, 2 files", "candidate", 217.1, 230.6, 11.98, 523, 955]]
+      },
+      macRelativeSparseMCP: {
+        title: "Relative file attributes lowered latency and CPU in a live MCP pair",
+        context: "Five indexed worktrees and no native sessions. One 40-pair trial per build, with the prototype first. Peak footprint rose 9.5%.",
+        evidence: "live-mcp-with-descriptor-relative-file-attributes",
+        metrics: [["Saved-file p50", "ms", 1], ["Observed p95", "ms", 1], ["Broker own warm CPU", "s", 2],
+                  ["Tree warm CPU", "s", 2], ["Settled tree footprint", "MiB", 0], ["Largest sampled peak", "MiB", 0]],
+        rows: [["Two-file bulk threshold", "baseline", 228.3, 241.9, 11.48, 12.50, 469, 932],
+               ["Relative file attributes", "candidate", 191.6, 200.3, 9.40, 10.37, 472, 1021]]
+      },
+      macSparseProofMixed: {
+        title: "Fewer bulk directory opens lowered broker CPU with a live editor",
+        context: "Five indexed worktrees and one native editor. One 40-pair trial per build, with the candidate first. Native CPU was higher in the candidate trial, as were total CPU and observed p95.",
+        evidence: "two-file-bulk-proof-with-a-live-editor",
+        metrics: [["Broker own warm CPU", "s", 2], ["Tree warm CPU", "s", 2], ["Saved-file p50", "ms", 1],
+                  ["Observed p95", "ms", 1], ["Settled tree footprint", "MiB", 0], ["Largest sampled peak", "MiB", 0]],
+        rows: [["Five-file control", "baseline", 12.26, 13.31, 240.2, 265.4, 6565, 6821],
+               ["Two-file bulk threshold", "candidate", 11.25, 13.81, 229.0, 363.6, 5488, 6613]]
+      },
+      macRelativeSparseProof: {
+        title: "Relative file attributes shorten the isolated checkout proof",
+        context: "Four samples per microbenchmark cell. The directory stream is reused for two relative file attribute checks. The largest timing reduction is in the five-concurrent-checkout case.",
+        evidence: "using-the-directory-descriptor-for-each-file-attribute-check",
+        metrics: [["One checkout median", "ms", 2], ["Five concurrent checkout median", "ms", 2],
+                  ["Five-checkout bytes allocated per pass", "bytes", 0]],
+        rows: [["Control", "baseline", 30.37, 131.43, 29004664], ["Two-file bulk threshold", "candidate", 27.60, 119.71, 19169024],
+               ["Relative file attributes", "candidate", 23.32, 97.46, 23714968]]
+      },
+      macSparseProofThresholds: {
+        title: "Bulk verification of smaller leaves reduces allocation",
+        context: "Four samples per microbenchmark cell. The direct leaf threshold changes while the partitioning and general bulk threshold stay at five. The five-worktree timing ranges for the experimental thresholds overlap.",
+        evidence: "extending-apfs-bulk-verification-to-small-flat-directories",
+        metrics: [["One checkout median", "ms", 2], ["Five concurrent checkout median", "ms", 2],
+                  ["Five-checkout bytes allocated per pass", "bytes", 0]],
+        rows: [["5 files", "baseline", 37.36, 147.85, 29005846], ["1 file", "candidate", 30.11, 130.22, 16832128],
+               ["2 files", "candidate", 31.13, 126.23, 19169582], ["3 files", "candidate", 30.32, 128.88, 23746992]]
       },
       macCheckoutOpenCPU: {
         title: "Directory opens dominate the checkout verification profile",
