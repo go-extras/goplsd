@@ -2790,3 +2790,97 @@ reported a replacement inode. This verifies the API behavior on the tested
 APFS volume. The next comparison needs two complete directory passes,
 strict handling of missing attributes and mount boundaries, and a
 five-worktree latency and CPU measurement. [Apple XNU bulk attribute interface](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlistbulk.2)
+
+## Bulk directory verification on APFS
+
+The [Go prototype](../research/goplsd-patches/darwin-bulk-directory-proof.patch)
+uses two independent `getattrlistbulk` passes on eligible pinned directories.
+Each pass compares the exact child set and checks regular-file mode, size,
+mtime, device, inode, birth time, and content generation against the retained
+fingerprints. Subdirectories retain their ordinary descriptor and pathname
+checks. The second pass is followed by one more directory pathname check.
+The prototype qualifies APFS through the directory descriptor, bounds the
+record count and per-worker buffer, and falls back on missing attributes,
+unknown identities, or unsupported layouts. Flat eligible directories stay
+together when the scanner partitions work across workers.
+
+On the public checkout, four samples per arm used eight scan iterations
+each. Both arms reused the same 10,611-entry inventory without hashing
+file contents.
+
+| Mode | Median scan | Range | Median allocated bytes per scan | Median allocations per scan |
+| --- | ---: | ---: | ---: | ---: |
+| Existing proof | 48.52 ms | 48.37–49.01 ms | 11,958,790 | 133,122 |
+| Bulk directory proof | 37.55 ms | 37.42–37.80 ms | 6,598,722 | 71,867 |
+
+Scan latency fell 22.6% and allocated bytes fell 44.8%. The separate
+512-file benchmark returned 4.99 ms and 5.04 ms in the two arms. That
+fixture uses the default temporary path and exercises the alias fallback.
+The focused Go regression uses a canonical APFS directory and exercises
+the bulk path, equal-metadata hard-link writes, writable mappings, exact
+membership, and atomic replacement. The `watch` package passed with the
+race detector.
+
+Two alternating blocks compared the prototype against `4c6b988` with
+five separate indexed MCP clients on five worktrees. Both builds used the
+same Go 1.27.4 SDK, backend, fixture, and oracle. Each arm verified 80 warm
+definition/reference pairs. Both retained the same indexed service topology
+with zero native sessions and ran 31 external observations per trial,
+including startup. The physical-footprint sample followed 20 seconds of
+settle time.
+
+| Metric | Existing proof | Bulk directory proof |
+| --- | ---: | ---: |
+| Warm pair p50 | 554.1 ms | 454.6 ms |
+| Observed warm pair p95 | 602.0 ms | 500.7 ms |
+| Warm pair range | 382.6–682.4 ms | 316.9–530.7 ms |
+| Median warm burst wall time | 4.496 s | 3.707 s |
+| Median warm burst CPU | 21.10 s | 16.82 s |
+| Steady process-tree footprint, range of trial medians | 586–809 MiB | 481–660 MiB |
+| Peak process-tree footprint, range of trial peaks | 880–933 MiB | 868–932 MiB |
+
+Warm p50 fell 18.0%, observed p95 fell 16.8%, and median warm CPU fell
+20.3%. Both blocks improved on all three measures. The footprint ranges
+overlap. These measurements qualify the prototype for broader lifecycle
+and platform verification.
+
+The [raw samples](../research/performance-evidence/darwin-bulk-directory-proof-study.json.gz)
+retain the four MCP trials and the scan samples. Build `4c6b988` with and
+without the prototype patch using `go build -trimpath -buildvcs=false
+./cmd/goplsd`. Apply the preceding scan reproduction with eight iterations
+per sample. For the product trials, use the Darwin sampler with
+`--contexts 5 --scenarios saved --arms indexed-batch --repeats 1 --rounds 8
+--extended --smoke --memory-settle-seconds 20`, keeping the SDK and oracle
+fixed and reversing the execution order in the second block.
+
+### Direct gopls controls on five worktrees
+
+A separate local pilot ran independent gopls, the bulk prototype, and
+shared gopls in that order. Each mode kept five clients and worktrees
+active through the warm burst. All 120 definition/reference pairs matched
+the same oracle. The direct modes used the same pinned gopls binary as the
+prototype configuration. The indexed workload itself opened zero native
+sessions. All modes ran within the 18 GiB local process-tree guard.
+
+| Mode | Warm p50 | Observed p95 | Attach CPU | Warm burst CPU | Steady footprint | Sampled peak | Steady processes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Five independent gopls processes | 169.9 ms | 477.3 ms | 122.18 s | 9.05 s | 12,642 MiB | 12,642 MiB | 10 |
+| Indexed goplsd with bulk proof | 483.1 ms | 533.0 ms | 60.45 s | 16.89 s | 461 MiB | 915 MiB | 6 |
+| One shared gopls daemon | 106.6 ms | 217.0 ms | 148.72 s | 5.06 s | 7,658 MiB | 7,658 MiB | 2 |
+
+Steady footprint was 96.4% below independent gopls and 94.0% below shared
+gopls. The indexed warm p50 was 2.84× and 4.53× higher, respectively. The
+process totals include launchers and descendants. Attach CPU includes the
+first verified queries. These are single-trial physical-footprint and
+latency samples for saved files on macOS.
+
+The [direct comparison data](../research/performance-evidence/darwin-bulk-proof-direct-pilot.json.gz)
+record the three cells. Use the same Darwin sampler and arguments, selecting
+`independent-gopls`, `indexed-batch`, and `shared-gopls` in that order.
+Apply the [local footprint guard](../research/goplsd-patches/darwin-local-footprint-guard.patch)
+to interrupt the isolated run if an owned process-tree snapshot reaches
+18 GiB.
+
+Local service regressions also verified distinct worktree answers, edits in
+an external module, and a native editor with an unsaved overlay while the
+indexed MCP client read saved files.

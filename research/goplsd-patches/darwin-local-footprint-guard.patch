@@ -1,0 +1,22 @@
+--- a/research/performance-evidence/darwin-process-tree/measure_resources.py
++++ b/research/performance-evidence/darwin-process-tree/measure_resources.py
+@@ -1,6 +1,8 @@
+ """Run the indexed MCP harness with experimental Darwin resource samples."""
+ 
++import os
+ from pathlib import Path
++import signal
+ import statistics
+ import sys
+ 
+@@ -24,6 +26,10 @@
+         while not self.stop.is_set():
+             sample = self.sample(memory=True)
+             footprint = sample['physicalFootprintBytes']
++            if footprint is not None and footprint >= 18 * 2**30:
++                print('Stopped local comparison after an 18 GiB process-tree snapshot.', file=sys.stderr, flush=True)
++                os.kill(os.getpid(), signal.SIGINT)
++                return
+             if footprint is None:
+                 self.rejected_darwin_samples += 1
+             elif footprint > 0:
