@@ -19,6 +19,11 @@ import (
 )
 
 type entry struct {
+	hintsDone        chan struct{}
+	hintQueued       bool
+	hintPending      bool
+	watchingCheckout bool
+	observedUpdates  uint64
 	spec             Spec
 	ctx              context.Context
 	cancel           context.CancelFunc
@@ -50,6 +55,8 @@ type entry struct {
 }
 
 type Manager struct {
+	changedCheckouts      chan checkoutWake
+	indexedPoll           *indexedPoll
 	mu                    sync.Mutex
 	factory               Factory
 	options               Options
@@ -95,6 +102,8 @@ func New(factory Factory, options Options) (*Manager, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), laneQueues: make(map[*entry][]*admission), joined: make(chan struct{}), now: time.Now}
+	m.changedCheckouts = make(chan checkoutWake, min(32, options.MaxContexts))
+	m.workers.Go(m.observeChanges)
 	m.workers.Go(m.maintain)
 	return m, nil
 }
@@ -253,6 +262,11 @@ func (m *Manager) Acquire(parent context.Context, spec Spec, clientID string, qu
 			e.state = "ready"
 		}
 		m.mu.Unlock()
+		// Release this acquisition before asking background work to start.
+		permit.release()
+		m.mu.Lock()
+		m.queueCheckoutHintLocked(e)
+		m.mu.Unlock()
 		return lease, nil
 	}
 }
@@ -299,6 +313,9 @@ func (m *Manager) initialize(e *entry) {
 				m.indexedInventoryScans++
 				m.mu.Unlock()
 			})
+		}
+		if _, ok := e.session.(SnapshotReconciler); err == nil && e.spec.Indexed && ok {
+			m.startCheckoutHints(e, e.inventory)
 		}
 	}
 	m.mu.Lock()
@@ -557,6 +574,9 @@ func (m *Manager) retire(e *entry) {
 		// An operation that returns later must still release all owned resources.
 		e.op <- struct{}{}
 	}
+	if e.hintsDone != nil {
+		<-e.hintsDone
+	}
 	if e.indexedInventory != nil {
 		e.indexedInventory.Close()
 		e.indexedReaders.Wait()
@@ -636,6 +656,12 @@ func (m *Manager) sweep() {
 	}
 	entries := make([]*entry, 0, len(m.entries))
 	for _, e := range m.entries {
+		if e.hintPending && !e.hintQueued && m.indexedPoll == nil && m.canRefreshCheckoutLocked(e) {
+			m.queueCheckoutHintLocked(e)
+			if e.hintQueued {
+				continue
+			}
+		}
 		entries = append(entries, e)
 	}
 	m.mu.Unlock()
@@ -1007,7 +1033,7 @@ func (m *Manager) Status() Status {
 		entries = append(entries, e)
 	}
 	for _, e := range entries {
-		s := ContextStatus{Indexed: e.spec.Indexed, ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
+		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
 		if _, retiring := m.retiring[e]; retiring {
 			s.State = "closing"
 		}
