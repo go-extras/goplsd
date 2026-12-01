@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,13 +58,29 @@ func ScanReuse(ctx context.Context, options Options, previous Snapshot) (_ Snaps
 	return scan(ctx, options, previous, nil)
 }
 
-func scan(ctx context.Context, options Options, previous Snapshot, journal *platformSnapshotJournal) (_ Snapshot, resultErr error) {
+// ScanReuseSource checks native saved-file input. On macOS an existing
+// manifest can absorb one verified changed source and its parent. The full
+// scan remains the fallback when the compact proof cannot verify the result.
+func ScanReuseSource(ctx context.Context, options Options, previous Snapshot) (Snapshot, error) {
+	if runtime.GOOS != "darwin" {
+		return ScanReuse(ctx, options, previous)
+	}
+	return scanWithReuse(ctx, options, previous, nil, reuseOneChangedSource)
+}
+
+func scan(ctx context.Context, options Options, previous Snapshot, journal *platformSnapshotJournal) (Snapshot, error) {
+	return scanWithReuse(ctx, options, previous, journal, reuseUnchangedSnapshot)
+}
+
+func scanWithReuse(ctx context.Context, options Options, previous Snapshot, journal *platformSnapshotJournal,
+	observe func(context.Context, Options, Snapshot) (Snapshot, bool, error),
+) (_ Snapshot, resultErr error) {
 	options, err := Pin(options)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	if journal == nil {
-		if snapshot, reused, err := reuseUnchangedSnapshot(ctx, options, previous); err != nil {
+		if snapshot, reused, err := observe(ctx, options, previous); err != nil {
 			return Snapshot{}, err
 		} else if reused {
 			return snapshot, nil

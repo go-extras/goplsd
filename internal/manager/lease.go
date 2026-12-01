@@ -234,6 +234,11 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 				}
 			}
 			m.mu.Lock()
+			if !e.spec.Indexed {
+				// The semantic revision is unchanged. Keep the newly validated
+				// file and directory identities for the next physical proof.
+				e.inventory = snapshot
+			}
 			e.fresh = true
 			e.failure = nil
 			e.state = "ready"

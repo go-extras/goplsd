@@ -66,7 +66,11 @@ func TestNativeKeeperRetainsVerifiedDiskEdits(t *testing.T) {
 	last := verifyReference(first, "FirstChoice", true)
 	secondBefore := verifyReference(second, "OtherChoice", false)
 	c.Assert(secondBefore.Identity, qt.Equals, last.Identity)
-	for i := range 8 {
+	edits := 8
+	if runtime.GOOS == "darwin" {
+		edits += 4
+	}
+	for i := range edits {
 		prior, err := os.Stat(consumer)
 		c.Assert(err, qt.IsNil)
 		body := changed
@@ -75,14 +79,21 @@ func TestNativeKeeperRetainsVerifiedDiskEdits(t *testing.T) {
 			body = initial
 		}
 		preserve := i%4 < 2
-		c.Assert(os.WriteFile(consumer, []byte(body), 0o600), qt.IsNil)
+		atomicSave := i >= 8
+		if atomicSave {
+			temp := filepath.Join(f.root, ".atomic-save")
+			c.Assert(os.WriteFile(temp, []byte(body), 0o600), qt.IsNil)
+			c.Assert(os.Rename(temp, consumer), qt.IsNil)
+		} else {
+			c.Assert(os.WriteFile(consumer, []byte(body), 0o600), qt.IsNil)
+		}
 		if preserve {
 			c.Assert(os.Chtimes(consumer, prior.ModTime(), prior.ModTime()), qt.IsNil)
 		}
 		metadata := verifyReference(first, "FirstChoice", !swapped)
 		info, err := os.Stat(consumer)
 		c.Assert(err, qt.IsNil)
-		c.Assert(os.SameFile(prior, info), qt.IsTrue)
+		c.Assert(os.SameFile(prior, info), qt.Equals, !atomicSave)
 		c.Assert(info.Size(), qt.Equals, prior.Size())
 		c.Assert(info.ModTime().Equal(prior.ModTime()), qt.Equals, preserve)
 		secondAfter := verifyReference(second, "OtherChoice", swapped)

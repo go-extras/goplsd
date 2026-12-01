@@ -267,6 +267,9 @@ func (m *Manager) scan(ctx context.Context, e *entry) (watch.Snapshot, error) {
 	m.mu.Lock()
 	options, previous := e.watchOptions, e.inventory
 	m.mu.Unlock()
+	if !e.spec.Indexed {
+		return watch.ScanReuseSource(ctx, options, previous)
+	}
 	return watch.ScanReuse(ctx, options, previous)
 }
 

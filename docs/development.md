@@ -227,6 +227,13 @@ service regression is `TestNativeKeeperRetainsVerifiedDiskEdits` and the private
 wire regression is `TestVersionedNativeDiskProof`. Both use the native backend
 built and qualified from this checkout.
 
+For native saved-file queries on macOS, the file observer can validate a
+single changed Go source file against the retained manifest, including an
+atomic replacement in an existing directory. The complete compact proof
+checks the new candidate. Other namespace changes or unproved inputs follow
+the full scanner. `TestOneSourceRepairMatchesFullInventory` exercises both
+save styles, a second changed file, a new member, and a symlink substitution.
+
 ## Toolchain and first run
 
 [go.mod](../go.mod) is the source of truth for the minimum supported Go version

@@ -187,6 +187,10 @@ func reuseBase(options Options, path string) string {
 // shallow roots must gain no relevant files, and Go-provider presence remains
 // part of the same revision.
 func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
+	return reuseSnapshotWithRepairHint(ctx, options, previous, nil)
+}
+
+func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous Snapshot, hint *reuseRepairHints) (Snapshot, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
@@ -210,7 +214,7 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 	workerLimit := min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers)
 	frontier, prefixes := manifestFrontier(manifest, workerLimit*4)
 	reusePath := newContentReuseDomains()
-	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) {
+	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath, hint) {
 		return Snapshot{}, false, nil
 	}
 	shallow := shallowReuse{roots: manifest.shallow}
@@ -232,7 +236,7 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 		go func() {
 			defer group.Done()
 			parents := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
-				reusePath: reusePath, reuseFS: make(map[uint64]bool)}
+				reusePath: reusePath, reuseFS: make(map[uint64]bool), repairHint: hint}
 			defer parents.close()
 			for _, index := range partition {
 				if changed.Load() {
@@ -249,7 +253,7 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
-	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) ||
+	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath, hint) ||
 		!shallow.validate(ctx, options) || !validateReuseExplicit(ctx, options, previous.Entries) {
 		return Snapshot{}, false, nil
 	}
@@ -324,11 +328,13 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 
 func (c *reuseParentCache) validateFile(ctx context.Context, parent *os.Root, name, path string, info fs.FileInfo, entry Fingerprint) bool {
 	if info.Size() != entry.Size || !info.ModTime().Equal(entry.Modified) {
+		c.noteFileRepair(ctx, parent, name, path, info, entry)
 		return false
 	}
 	if entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
 		identity, ok := c.contentReuseIdentity(path, info)
 		if !ok || identity != entry.ReuseIdentity {
+			c.noteFileRepair(ctx, parent, name, path, info, entry)
 			return false
 		}
 		after, err := parent.Lstat(name)
@@ -650,10 +656,10 @@ func manifestPartitions(manifest *reuseManifest, frontier []int, workers int) []
 }
 
 func validateReusePrefixes(ctx context.Context, options Options, manifest *reuseManifest, entries map[string]Fingerprint,
-	prefixes []int, reusePath contentReuseDomains,
+	prefixes []int, reusePath contentReuseDomains, hint *reuseRepairHints,
 ) bool {
 	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
-		reusePath: reusePath, reuseFS: make(map[uint64]bool)}
+		reusePath: reusePath, reuseFS: make(map[uint64]bool), repairHint: hint}
 	defer cache.close()
 	for _, index := range prefixes {
 		if !cache.validateShallowNode(ctx, entries, index) {
@@ -665,6 +671,7 @@ func validateReusePrefixes(ctx context.Context, options Options, manifest *reuse
 
 type reuseParentCache struct {
 	bulk        bulkDirectoryProof
+	repairHint  *reuseRepairHints
 	shallowPath string
 	shallowOK   bool
 	options     Options
@@ -723,6 +730,9 @@ func (c *reuseParentCache) validateDirectory(ctx context.Context, directory *os.
 	if entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
 		identity, ok := c.contentReuseIdentity(c.manifest.nodes[index].path, info)
 		if !ok || identity != entry.ReuseIdentity {
+			if ok {
+				c.noteDirectoryRepair(ctx, directory, info, entries, index, identity)
+			}
 			return false
 		}
 	}

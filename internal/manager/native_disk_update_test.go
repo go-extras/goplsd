@@ -241,3 +241,44 @@ func TestNativeDiskUpdateKeepsSingleAuthorityAcrossSweep(t *testing.T) {
 	}
 	c.Assert(factory.snapshot().opens, qt.Equals, 1)
 }
+
+func TestNativeDiskUpdateRetainsLatestUnchangedObservation(t *testing.T) {
+	c := qt.New(t)
+	spec := fixture(t, "native-save-unchanged")
+	file := filepath.Join(spec.Root, "edit.go")
+	const source = "package fixture\nfunc Value() int { return 1 }\n"
+	c.Assert(os.WriteFile(file, []byte(source), 0o600), qt.IsNil)
+	factory := &updatingFakeFactory{}
+	factory.register = true
+	factory.ack = func(_ context.Context, _ *fakeSession) (bool, error) {
+		t.Fatal("an unchanged semantic revision should not require a disk transition")
+		return false, nil
+	}
+	m := newTestManager(t, factory, nil)
+	lease := acquire(t, m, spec, "reader")
+	_, before, err := search(t, lease)
+	c.Assert(err, qt.IsNil)
+	m.mu.Lock()
+	previous := lease.entry.inventory.Entries[file]
+	m.mu.Unlock()
+	var empty watch.Fingerprint
+	if previous.ReuseIdentity == empty.ReuseIdentity {
+		t.Skip("filesystem lacks a reusable file identity")
+	}
+
+	temp := filepath.Join(spec.Root, ".atomic-save")
+	c.Assert(os.WriteFile(temp, []byte(source), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(temp, previous.Modified, previous.Modified), qt.IsNil)
+	c.Assert(os.Rename(temp, file), qt.IsNil)
+	result, after, err := search(t, lease)
+	c.Assert(err, qt.IsNil)
+	c.Assert(resultText(t, result), qt.Equals, source)
+	c.Assert(after.Identity, qt.Equals, before.Identity)
+	c.Assert(after.Revision, qt.Equals, before.Revision)
+	m.mu.Lock()
+	current := lease.entry.inventory.Entries[file]
+	m.mu.Unlock()
+	c.Assert(current.Digest, qt.Equals, previous.Digest)
+	c.Assert(current.ReuseIdentity, qt.Not(qt.Equals), previous.ReuseIdentity)
+	c.Assert(factory.snapshot().opens, qt.Equals, 1)
+}
