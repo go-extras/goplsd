@@ -7378,3 +7378,44 @@ The prototype reduced both elapsed time and process CPU in this synthetic
 scope. The next comparison measures the actual shared witness in the
 mixed product, with fresh-stream control and both direct gopls modes.
 [Raw timings, tested overlay, and race coverage](../research/performance-evidence/darwin-retained-external-stream-scanner.json.gz)
+
+
+### Shared dependency streams in the live comparison
+
+The indexed arms used two counterbalanced blocks on the same Mac. The two
+indexed builds differ only in the link-time value enabling shared external
+stream retention. The direct shared and independent gopls arms followed
+these blocks and use the same native binary directly. Each completed cell
+served five worktrees plus one native editor session with an unsaved overlay.
+Its first burst and both later mixed bursts each verified 60 saved-file query
+pairs and 12 overlay queries. Native controls use one retained shared backend
+or separate processes. The product sampler includes every owned descendant.
+CPU totals cover both late mixed windows. Each p95 describes 60 correlated
+pairs in the respective window. Descriptor counts cover the broker after the
+first warm burst and its memory settle.
+
+| Arm | Outcome | Later mixed p50, ms | Later observed p95, ms | Later whole-tree CPU, s | Later broker CPU, s | Later host busy fraction | Settled broker descriptors | Settled / peak product footprint, GiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A · Fresh streams | Complete, 5/5 | 370.6 / 276.5 | 435.8 / 300.5 | 39.00 | 33.15 | 94% / 89% | 18 | 5.50 / 6.81 |
+| A · Retained external | Complete, 5/5 | 201.0 / 256.3 | 238.6 / 306.9 | 35.18 | 30.62 | 78% / 89% | 530 | 5.73 / 6.50 |
+| B · Retained external | Complete, 5/5 | 267.8 / 262.0 | 297.6 / 323.4 | 34.83 | 29.17 | 100% / 100% | 530 | 4.72 / 6.46 |
+| B · Fresh streams | Complete, 5/5 | 332.6 / 346.7 | 364.2 / 402.5 | 36.47 | 30.61 | 100% / 100% | 18 | 3.75 / 5.30 |
+| Retained shared gopls | Complete, 5/5 | 127.3 / 122.4 | 202.9 / 404.6 | 15.60 | — | 100% / 100% | — | 12.12 / 12.13 |
+| Independent gopls | Complete, 5/5 | 105.9 / 94.2 | 158.5 / 184.9 | 18.70 | — | 77% / 95% | — | 15.97 / 16.66 |
+
+Whole-tree late CPU changed by -9.8% in block A. Whole-tree late CPU changed by -4.5% in block B.
+Host utilization includes the measured processes and concurrent host work.
+During the initial warm burst, all four indexed cells performed 60 checkout
+scans, with zero newly hashed external bytes, package type checks, and
+metadata jobs. The external scan counts were 12 in both A arms and the
+B control, and 20 in the B retained arm. Retention improves a scan's cost,
+and the service-level outcome can also depend on how many requests share it.
+
+The retained indexed arms occupied 4.72–5.73 GiB, compared with 12.12 GiB
+for shared gopls and 15.97 GiB for independent gopls. They used 512
+additional broker descriptors. Their combined late CPU was 2.23–2.25 times
+shared and 1.86–1.88 times independent gopls. All four indexed-retained late
+medians exceeded both direct controls' medians. The native baselines have
+one process tree per mode and the comparison covers five worktrees. The
+ten-worktree warm and admission budgets remain open.
+[Raw timings, oracle results, and driver delta](../research/performance-evidence/darwin-retained-external-stream-product.json.gz)

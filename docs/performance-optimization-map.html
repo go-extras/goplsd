@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macRetainedExternalDirectoryProduct">macOS · Shared external streams · Mixed comparison</option>
             <option value="macRetainedExternalDirectoryScreen">macOS · Shared external streams · Scanner screen</option>
             <option value="macRetainedBulkDirectoryProduct">macOS · Retained directory streams · Mixed comparison</option>
             <option value="macRetainedBulkDirectoryScreen">macOS · Retained directory streams · Scanner screen</option>
@@ -1407,6 +1408,18 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macRetainedExternalDirectoryProduct: {
+        title: "Shared external directory streams in the mixed product",
+        context: "Five active checkouts and one native editor. Indexed blocks ran in opposite orders; direct gopls controls followed.",
+        evidence: "shared-dependency-streams-in-the-live-comparison",
+        metrics: [["First warm pair p50", "ms", 1], ["First later mixed p50", "ms", 1], ["Second later mixed p50", "ms", 1], ["Combined later mixed CPU", "s", 2], ["Settled product footprint", "GiB", 2], ["Peak product footprint", "GiB", 2]],
+        rows: [["A · Fresh streams", "baseline", 365.0954165, 370.609646, 276.490896, 39.00275883333336, 5.496440462768078, 6.805689066648483],
+               ["A · Retained external", "candidate", 237.1126875, 200.9951465, 256.339667, 35.17930800000002, 5.732875131070614, 6.49952244758606],
+               ["B · Retained external", "candidate", 380.87008349999996, 267.839521, 262.0045005, 34.83321799999999, 4.721888802945614, 6.459499359130859],
+               ["B · Fresh streams", "baseline", 411.746167, 332.6346245, 346.736562, 36.467750499999994, 3.7526040077209473, 5.302530787885189],
+               ["Retained shared gopls", "baseline", 337.152896, 127.3155835, 122.353729, 15.603946249999979, 12.118006341159344, 12.126246087253094],
+               ["Independent gopls", "baseline", 181.9655835, 105.918375, 94.22470849999999, 18.69738083333334, 15.970631778240204, 16.66245001554489]]
       },
       macRetainedExternalDirectoryScreen: {
         title: "Retained streams for the shared external proof",
