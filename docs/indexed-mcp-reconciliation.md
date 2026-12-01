@@ -6411,3 +6411,83 @@ this profile cannot split between their wrapper and the kernel. A meaningful
 low-level candidate would need to reduce the number or cost of kernel
 operations, with separate measurements for the wrapper and filesystem work.
 [Decoded CPU samples](../research/performance-evidence/darwin-integrated-warm-broker-profile.json.gz)
+
+
+## Checking shallow membership in the existing bulk reads
+
+A shallow external root can join the new path after the ordinary scanner
+has established its supported directory generation and the manifest holds a
+regular-file generation fingerprint for every immediate input. The two
+existing APFS attribute streams then verify both the selected files and the
+presence or absence of relevant names. The scans accept ordinary child
+directories and ignored names. A visible new regular file, symlink, other
+record type, or missing attribute fails the combined proof. The full scanner
+handles that result. The ordinary final pathname, binding and access checks
+remain in place. [Darwin bulk attribute ABI](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/man/man2/getattrlistbulk.2)
+
+The scanner fixture had 512 shallow roots with 12 files each. It checked the
+same authoritative revision with zero content bytes hashed on every reuse.
+An initial 32-scan screen had two samples per arm per block and mixed elapsed
+results. A second screen recorded getrusage process CPU and elapsed time over
+48 scans per sample, three samples per arm per block. The table shows sample
+medians. Six focused race tests and four service tests with the private backend
+passed. They cover renamed directories, symlink replacement, removed access,
+new files, incomplete or changed input proofs, live mappings on external
+hard links, worktree isolation, editor overlays and ordinary source edits.
+
+| Block | Elapsed per scan, ms | Process CPU per scan, ms | Allocations per scan |
+| --- | ---: | ---: | ---: |
+| A | 28.11 → 22.15 (-21.2%) | 69.65 → 60.43 (-13.2%) | 25,847 → 24,823 |
+| B | 28.37 → 20.41 (-28.1%) | 72.84 → 58.01 (-20.4%) | 25,847 → 24,823 |
+
+### Cost across five active worktrees with an editor
+
+Both arms run indexed MCP with the same pinned native backend and a separate
+native editor. The first burst follows admission and a fixed quiet window.
+In each later mixed window, five agents run 40 saved-file definition and
+references pairs while the editor requests eight definitions from its unsaved
+buffer. Each cell has one complete or failed attempt and one footprint sample after
+a ten-second settle. The raw series exposes host CPU load and per-process
+attribution.
+
+| Build and block | Outcome | Later saved-file p50 | Later observed p95 | Later broker CPU | Later whole-tree CPU | Mac CPU busy, later | Settled footprint |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Existing A | Complete | 258.5 ms / 279.3 ms | 327.2 ms / 328.2 ms | 9.41 s / 9.43 s | 10.93 s / 11.04 s | 86.6 % / 87.6 % | 5.15 GiB |
+| Fused A | Complete | 357.5 ms / 341.5 ms | 491.2 ms / 456.1 ms | 12.34 s / 12.03 s | 14.07 s / 13.69 s | 92.5 % / 92.3 % | 4.05 GiB |
+| Fused B | Complete | 704.4 ms / 367.9 ms | 1,106.6 ms / 622.1 ms | 9.98 s / 8.03 s | 11.91 s / 9.61 s | 99.9 % / 99.4 % | 5.77 GiB |
+| Existing B | Complete | 457.2 ms / 249.5 ms | 1,909.8 ms / 311.5 ms | 11.81 s / 9.35 s | 14.01 s / 10.98 s | 84.5 % / 86.7 % | 6.11 GiB |
+
+| Block | Change in p50 | Change in observed p95 | Change in broker CPU | Change in whole-tree CPU |
+| --- | ---: | ---: | ---: | ---: |
+| A | +38.3% / +22.3% | +50.1% / +39.0% | +31.1% / +27.6% | +28.8% / +24.0% |
+| B | +54.1% / +47.4% | -42.1% / +99.7% | -15.5% / -14.2% | -15.0% / -12.5% |
+
+Broker CPU across the two later windows changed by +29.3% in block A. Indexed checkout scans were 50 and 50, and external observations were 31 and 31, sampled after the first burst.
+
+Broker CPU across the two later windows changed by -14.9% in block B. Indexed checkout scans were 50 and 50, and external observations were 31 and 31, sampled after the first burst.
+
+The screening gate required at least 5% less combined broker CPU in both blocks and at most 10% higher per-window p50 and observed p95. The candidate did not meet the local screening gate. The scanner improvement alone leaves the full-service change experimental. Each p95 describes 40 correlated requests from one cell. The matched blocks preserve host activity and check counts because CPU and latency can move independently.
+
+### Coverage of the combined proof
+
+A separate instrumented one-worktree run verified the same saved-file answers
+with the native oracle. Its 15,072-entry external scope had
+1,213 shallow roots and recorded 549 to 549 eligible roots per seeded scan. In that
+scope, 10 of 10 seeded observations completed retained reuse. The scanner recorded
+5,500 passed group proofs and 0 failed group
+proofs. This counts worker attempts, so a group can be counted more than once.
+The instrumentation did not contribute to any of the paired timings.
+
+### Build-profile filename exclusions
+
+A separate directory count agreed with the 13,646 immediate regular files
+from the service scope diagnostic. With the frozen Linux amd64 analysis
+profile, the pinned Go loader reports 1,381 Go source names with mismatching
+platform suffixes as ignored. The 1,376 names in roots using the bulk path
+already arrive in the same full directory attribute streams. Only five
+were in scalar roots, and seven roots would cross below the current bulk
+threshold. This static count establishes no reduction in filesystem calls
+and gives little reason to build a standalone filename filter. Deep embed
+scopes stayed outside the count.
+
+[Raw samples, exact patches, and filename scope counts](../research/performance-evidence/darwin-fused-shallow-membership.json.gz)
