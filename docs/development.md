@@ -136,6 +136,15 @@ fall back to a complete scan. The
 [parallel-validation result](indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory)
 records the production comparison and raw evidence.
 
+The indexed manager owns an optional native checkout listener per active
+context and joins it during retirement. A filesystem notification schedules a
+cancellable exact scan. A confirmed edit takes the existing publication lane
+and follows the normal external and final checkout proofs. Latest reads still
+verify their inputs. The service test
+`TestIndexedCheckoutEventPublishesBeforeQuery` makes an equal-size atomic
+replacement with restored mtime, waits for publication without sending a
+semantic request, and verifies divergent reference locations across worktrees.
+
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
 from the [request-trace patch](../research/goplsd-patches/request-trace.patch),
