@@ -271,18 +271,11 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 		if err != nil {
 			return false
 		}
-		valid := os.SameFile(info, opened) && c.validateDirectory(ctx, directory, opened, entries, index)
-		if valid {
-			for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
-				if !c.validateNode(ctx, directory, entries, int(child)) {
-					valid = false
-					break
-				}
-			}
-		}
-		if valid {
-			after, err := parent.Lstat(name)
-			valid = err == nil && os.SameFile(opened, after) && c.validateDirectoryFence(ctx, directory, after, entries, index)
+		valid := false
+		if os.SameFile(info, opened) {
+			valid = c.validateDirectoryContents(ctx, directory, opened, entries, index, func() (fs.FileInfo, error) {
+				return parent.Lstat(name)
+			})
 		}
 		return directory.Close() == nil && valid
 	}
@@ -332,29 +325,75 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, 
 	node := c.manifest.nodes[index]
 	entry := entries[node.path]
 	info, err := root.Stat(".")
-	if err != nil || !entry.Mode.IsDir() || info.Mode() != entry.Mode || !c.validateDirectory(ctx, root, info, entries, index) {
+	if err != nil || !entry.Mode.IsDir() || info.Mode() != entry.Mode {
+		return false
+	}
+	return c.validateDirectoryContents(ctx, root, info, entries, index, func() (fs.FileInfo, error) {
+		return root.Stat(".")
+	})
+}
+
+func (c *reuseParentCache) validateDirectoryContents(ctx context.Context, directory *os.Root, opened fs.FileInfo,
+	entries map[string]Fingerprint, index int, observePath func() (fs.FileInfo, error),
+) bool {
+	node := c.manifest.nodes[index]
+	bulk := c.bulk.matches(ctx, directory, opened, c.manifest, entries, index)
+	if bulk {
+		if !c.validateBulkDirectoryIdentity(ctx, directory, opened, entries, index) {
+			return false
+		}
+	} else if !c.validateDirectory(ctx, directory, opened, entries, index) {
 		return false
 	}
 	for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
-		if !c.validateNode(ctx, root, entries, int(child)) {
+		if bulk && entries[c.manifest.nodes[child].path].Mode.IsRegular() {
+			continue
+		}
+		if !c.validateNode(ctx, directory, entries, int(child)) {
 			return false
 		}
 	}
-	after, err := root.Stat(".")
-	return err == nil && os.SameFile(info, after) && c.validateDirectoryFence(ctx, root, after, entries, index)
-}
-
-func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.FileInfo, manifest *reuseManifest, entries map[string]Fingerprint, index int) bool {
-	if ctx.Err() != nil {
+	after, err := observePath()
+	if err != nil || !os.SameFile(opened, after) {
 		return false
 	}
-	node := manifest.nodes[index]
-	entry := entries[node.path]
-	if opened.Mode() != entry.Mode {
+	if bulk {
+		if !c.validateBulkDirectoryIdentity(ctx, directory, after, entries, index) ||
+			!c.bulk.matches(ctx, directory, after, c.manifest, entries, index) {
+			return false
+		}
+		final, err := observePath()
+		return err == nil && final.Mode() == opened.Mode() && os.SameFile(opened, final)
+	}
+	return c.validateDirectoryFence(ctx, directory, after, entries, index)
+}
+
+func (c *reuseParentCache) validateBulkDirectoryIdentity(ctx context.Context, directory *os.Root, info fs.FileInfo,
+	entries map[string]Fingerprint, index int,
+) bool {
+	path := c.manifest.nodes[index].path
+	entry := entries[path]
+	if !validateReuseDirectoryIdentity(ctx, directory, info, entry) {
+		return false
+	}
+	if entry.ReuseIdentity == ([reuseIdentitySize]byte{}) {
+		return true
+	}
+	identity, ok := c.contentReuseIdentity(path, info)
+	return ok && identity == entry.ReuseIdentity
+}
+
+func validateReuseDirectoryIdentity(ctx context.Context, directory *os.Root, opened fs.FileInfo, entry Fingerprint) bool {
+	if ctx.Err() != nil || opened.Mode() != entry.Mode {
 		return false
 	}
 	identity, err := directoryIdentity(directory, opened)
-	if err != nil || identity != entry.DirectoryIdentity {
+	return err == nil && identity == entry.DirectoryIdentity
+}
+
+func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.FileInfo, manifest *reuseManifest, entries map[string]Fingerprint, index int) bool {
+	node := manifest.nodes[index]
+	if !validateReuseDirectoryIdentity(ctx, directory, opened, entries[node.path]) {
 		return false
 	}
 	names := make([]string, 0, node.childCount)
@@ -496,7 +535,7 @@ func manifestFrontier(manifest *reuseManifest, limit int) ([]int, []int) {
 		var largest int32
 		for position, index := range frontier {
 			node := manifest.nodes[index]
-			if node.childCount != 0 && node.subtreeSize > largest {
+			if node.childCount != 0 && node.subtreeSize > largest && !bulkReuseLeaf(node) {
 				largestAt, largest = position, node.subtreeSize
 			}
 		}
@@ -555,6 +594,7 @@ func validateReusePrefixes(ctx context.Context, options Options, manifest *reuse
 }
 
 type reuseParentCache struct {
+	bulk      bulkDirectoryProof
 	options   Options
 	manifest  *reuseManifest
 	opened    map[string]*os.Root

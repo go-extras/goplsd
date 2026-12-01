@@ -136,6 +136,13 @@ fall back to a complete scan. The
 [parallel-validation result](indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory)
 records the production comparison and raw evidence.
 
+On APFS, the directory verifier can check qualified regular-file fingerprints
+and child membership together in two descriptor-relative passes. It keeps
+ordinary checks for subdirectories, explicit paths, shallow roots, and
+Go-provider presence. Missing or unsupported attributes use the ordinary
+scanner. `TestBulkDirectoryProofReadsSnapshotInputs` exercises the bulk path
+and verifies content and pathname changes against a retained inventory.
+
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
 from the [request-trace patch](../research/goplsd-patches/request-trace.patch),
