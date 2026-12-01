@@ -7598,3 +7598,56 @@ Reproduce the four snapshots with
 `python3 scripts/reference_scope_oracle.py --go /path/to/go --backend /path/to/gopls`.
 The accompanying data includes the scope-counting script for prepared workloads
 and all four native answers. [Counts and raw locations](../research/performance-evidence/darwin-direct-function-reference-scope.json)
+
+
+## Finding indexed reference facts across worktrees
+
+The published snapshot now has a candidate implementation that selects packages
+using the file under the cursor and the owner package encoded in a type-checked
+symbol. The first checkout builds the shared lookup tables. Every lookup still
+checks the checkout's package delta, including new packages, and honors
+replacements and deletions. Mapped locations still invalidate unsupported
+results. A second change stores the definition span by value. The original loop
+took the address of a loop-local span for every successful lookup of a
+declaration. The allocator ran per inspected package in the original build.
+
+On a published snapshot we measured a definition and references for each frozen
+query and verified all positions against the independent native oracle. Each
+number covers 200 repeated pairs. Ranges span the two run orders on this Mac.
+Time is in microseconds per pair, followed by allocations per pair.
+
+| Corpus and query | Scan, pointer | Scan, value | Shared routes, value |
+| --- | ---: | ---: | ---: |
+| large 1 | 248.06–275.19 / 1660 | 215.24–234.39 / 4 | 0.91–0.99 / 4 |
+| large 2 | 263.71–333.13 / 1662 | 230.70–235.02 / 6 | 1.06–1.06 / 6 |
+| x-net 1 | 13.58–14.31 / 92 | 12.67–12.87 / 8 | 0.93–0.96 / 8 |
+| x-net 2 | 19.31–20.16 / 104 | 18.77–18.82 / 20 | 6.51–6.57 / 20 |
+
+The large graph had 2,045 packages and 3,024 source-file keys. The x/net graph
+had 289 packages and 260 file keys. A real MCP session observed a new dot
+importer on the next query, refused a selector rebound to an unsupported
+method, and dropped the importer once a build constraint excluded its file.
+The race checks also covered diverging worktrees and native editor overlays.
+
+The following x/net comparison used five active worktrees, one native editor,
+the same pinned backend and oracle, and 40 agent pairs per mixed window.
+Each row used a fresh product process tree. The direct shared and independent
+gopls controls ran on the same Mac after the two reversed broker comparisons.
+The OS file cache and other applications were uncontrolled. Observed p95 is
+descriptive for the 40 correlated requests in each window.
+
+| Arm | Later mixed p50, ms | Later observed p95, ms | Combined later CPU, s | Settled footprint, GiB |
+| --- | ---: | ---: | ---: | ---: |
+| A · Scan | 69.9 / 75.8 | 87.3 / 97.5 | 5.78 | 0.78 |
+| A · Value and routes | 70.0 / 68.7 | 106.8 / 89.5 | 5.54 | 0.76 |
+| B · Value and routes | 86.6 / 87.7 | 112.7 / 116.1 | 8.24 | 0.74 |
+| B · Scan | 71.8 / 65.9 | 93.5 / 85.5 | 5.48 | 0.74 |
+| Retained shared gopls | 57.9 / 55.7 | 135.7 / 111.6 | 9.82 | 1.57 |
+| Independent gopls | 50.0 / 49.9 | 67.2 / 70.2 | 7.40 | 2.64 |
+
+The narrow lookup reduced CPU work inside the index. The two order blocks
+did not show a repeatable reduction in user-visible latency or whole-tree CPU.
+All ordinary calls still verified the checkout and external files. These
+measurements support the small allocation fix. They leave the incremental
+cost and end-to-end benefit of maintaining lookup tables open.
+[Raw timings, oracle checks, and exact patch](../research/performance-evidence/darwin-index-fact-routes.json.gz)

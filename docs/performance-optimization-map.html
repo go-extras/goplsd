@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macIndexedFactRouting">macOS · Indexed fact lookup · Mixed comparison</option>
             <option value="macParallelRetainedShallowMembership">macOS · Parallel external membership · Mixed comparison</option>
             <option value="macRetainedExternalCriticalPath">macOS · Filesystem proof · CPU and wait time</option>
             <option value="macRetainedExternalSDKProduct">macOS · SDK file proof · Mixed x/net comparison</option>
@@ -1412,6 +1413,7 @@
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
       },
+      macIndexedFactRouting: {"title": "Finding indexed references across worktrees", "context": "Five x/net worktrees and one native editor. Four broker trials and two fresh direct gopls controls.", "evidence": "finding-indexed-reference-facts-across-worktrees", "metrics": [["First later mixed pair p50", "ms", 1], ["Second later mixed pair p50", "ms", 1], ["Combined later mixed CPU", "s", 2], ["Settled process-tree footprint", "GiB", 2]], "rows": [["A · Scan", "baseline", 69.9301045, 75.8048755, 5.783420541666668, 0.7776556089520454], ["A · Value and routes", "candidate", 70.040854, 68.728167, 5.536775458333334, 0.7588720172643661], ["B · Value and routes", "candidate", 86.6095415, 87.659187, 8.238294666666661, 0.739218607544899], ["B · Scan", "baseline", 71.762562, 65.912625, 5.475508875000003, 0.7354650124907494], ["Retained shared gopls", "baseline", 57.890125, 55.6672085, 9.820650166666663, 1.5696589425206184], ["Independent gopls", "baseline", 49.950083, 49.926145500000004, 7.399236124999998, 2.6372021213173866]]},
       macParallelRetainedShallowMembership: {
         title: "Parallel membership checks on a retained external witness",
         context: "Five active checkouts and one native editor. The last serial arm failed before saving. Direct gopls rows come from an earlier matched workload.",
