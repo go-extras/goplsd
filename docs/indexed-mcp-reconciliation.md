@@ -7881,3 +7881,48 @@ Four additional fresh launches marked the changed request and timed the followin
 The two marked decodes took 25.2 and 35.3 ms. Borrowing took 1.5 and 2.3 microseconds. Package-order decoding and computing the workspace declaration digest still took 11–19 ms each across the four runs. The semantic index race suite passed. Focused service tests exercised divergent worktrees and external module edits. A regression test checked the original private reader across a revision change, alias rejection and fail-closed fallback on a corrupt compressed inventory. The reported gain applies to private rebuilds that enter speculative metadata reuse with matching immutable entries.
 
 [Raw samples, per-write counters, request traces, experimental diffs, and replay method](../research/performance-evidence/darwin-indexed-borrowed-inputs.json.gz)
+
+
+## Reviewed importer reuse and a scope-bound checkout proof
+
+The saved-file index reduces rechecking of importers after private edits. The reviewed implementation preserves the declaring package of private interface methods reexported by other packages. It can reuse a package's lookup facts even when a changed consumer needs to load its Go types from verified source. The compiler-oracle regression also checks that unrelated private methods cannot become interchangeable.
+
+On the large two-checkout engine workload the reviewed build (`4101c4be`) admitted a checkout with one changed private literal in 3.145 s, with 1 package type-check, 24 Go parses and 2,044 artifact hits. Master (`1383a542`) took 10.471 s with 611 checks, 2,555 parses and 1,434 hits. Each arm ran once. Independent native answers verified the selected ranges in both checkout generations. [Importer implementation and regression](https://github.com/go-extras/goplsd/pull/70)
+
+### Fresh processes on macOS arm64
+
+One active saved checkout underwent the same private binding swap in each fresh process. All ten cells returned the original pairs, verified two warm pairs, and returned the changed answer on the first attempt. All indexed saves stayed in the original epoch. Each row is one observation. The warm column is the median of two ordinary query pairs. Memory is the product tree's settled physical footprint before editing. The native controls used the same pinned binary directly with watched-file notifications. The indexed controls used the broker's batched saved-file definition/references path. The offline Go caches were seeded, the gopls disk cache started empty in every cell, and host load and filesystem cache were uncontrolled.
+
+| Process | Save to correct pair, ms | Save tree CPU, s | Warm pair, ms | Steady tree, GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Master | 7685.8 | 9.19 | 317.4 | 0.47 |
+| Master + early checkout proof | 7053.9 | 8.23 | 287.9 | 0.41 |
+| Earlier PR, first process | 645.1 | 1.40 | 294.7 | 0.40 |
+| Earlier PR + early proof, first process | 776.9 | 1.40 | 431.2 | 0.83 |
+| Earlier PR + early proof, second process | 507.3 | 1.06 | 299.0 | 0.42 |
+| Earlier PR, second process | 819.4 | 1.91 | 322.1 | 0.41 |
+| Retained shared gopls | 72.4 | 0.18 | 44.9 | 3.29 |
+| Independent gopls | 63.8 | 0.27 | 43.6 | 2.65 |
+| PR with reviewed fix | 611.0 | 1.33 | 402.3 | 0.39 |
+| Reviewed PR + scope-bound checkout proof | 437.8 | 0.99 | 291.9 | 0.42 |
+
+The first eight rows came from the earlier round. The early proof could miss a newly added shallow input root. Tightening scope binding and matching the Darwin generation count to the stat-observed object are part of the reviewed combination. The fresh early pairs favor opposite methods in their two process orders. The last two rows use clean builds of the reviewed importer and its combination with the corrected checkout change. Whole-process comparisons also include startup and host-load differences in the state preceding each observation.
+
+### Alternating scope-bound checkout verification
+
+The following experiment alternated the regular scan and a single-source repair in the same live, scope-bound broker. Both paths checked the same filesystem identity and observed roots. The second broker inverted the order. The first four of twenty writes in each process were warm-ups. Each indexed method then served four edits and four reversals per process. Two direct native controls ran the same twenty-write sequence. The driver verified all 80 answers on the first attempt and checked that every indexed save advanced its generation in the original epoch. Each memory measurement applies to both methods within that process.
+
+The original indexed-first process stopped during initialize after 30.7 s (timeout). Its raw observation is retained. The successful repeat used the same binary and limits.
+
+| Method | Measured writes | Save to correct pair, ms (median and range) | Tree CPU, s (median and range) | Steady tree, GiB |
+| --- | ---: | ---: | ---: | ---: |
+| First broker, regular scan | 8 | 751.5 (552.3–911.6) | 1.597 (1.173–1.668) | 0.39 |
+| First broker, single-file proof | 8 | 637.5 (497.5–757.0) | 1.310 (1.069–1.377) | 0.39 |
+| Second broker, regular scan | 8 | 713.2 (595.0–1106.2) | 1.502 (1.281–1.613) | 0.33 |
+| Second broker, single-file proof | 8 | 536.3 (493.5–772.4) | 1.214 (1.100–1.547) | 0.33 |
+| Retained shared gopls | 16 | 58.5 (47.8–95.9) | 0.237 (0.182–0.457) | 3.29 |
+| Independent gopls | 16 | 60.7 (33.6–105.5) | 0.262 (0.095–0.486) | 3.28 |
+
+The single-file proof reduced median save latency by 15.2% in the first completed indexed sequence and 24.8% with the opposite order. Median tree CPU fell by 17.9% and 19.1%, respectively. The ranges overlap. The original first indexed launch timed out at initialization and its repeat ran last. This is grounds to carry the scope-bound change forward for this edit pattern. Latency after eight ordinary edits per treatment remains far above the direct native controls. The next implementation should start reconciliation from a filesystem change event before another agent asks for a current result, while preserving recovery when events are delayed or lost.
+
+[Raw process-tree samples, source patches, verified answer ordinals, treatment order, and replay method](../research/performance-evidence/darwin-reviewed-importer-and-checkout-proof.json.gz)
