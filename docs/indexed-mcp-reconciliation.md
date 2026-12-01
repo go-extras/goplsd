@@ -6491,3 +6491,56 @@ and gives little reason to build a standalone filename filter. Deep embed
 scopes stayed outside the count.
 
 [Raw samples, exact patches, and filename scope counts](../research/performance-evidence/darwin-fused-shallow-membership.json.gz)
+
+
+## Acknowledging a native source change before rebuilding the keeper
+
+The qualified gopls v0.24.0 dispatcher can report the return value of its
+watched-file handler when exercised as a request on the original keeper
+connection. The probe verified a null success acknowledgment and a JSON-RPC
+parse error for malformed parameters. The externally documented LSP method
+is a notification. This experimental build uses the request shape only on
+the owned connection to the exact pinned backend. Shipping the capability
+requires an explicit, versioned private contract and qualification of newer
+backends. [LSP watched-file notification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification#workspace_didChangeWatchedFiles)
+[Gopls v0.24.0 dispatch](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/protocol/tsserver.go#L926-L932)
+
+The first probe times the supervisor's rebuild or acknowledged update,
+followed by two reference requests on the native keeper's authenticated MCP
+connection. The second probe routes the first reference request through the
+real broker while a second disk agent shares the keeper and a separate native
+editor retains an unsaved overlay. Each arm uses a fresh process tree on local
+macOS and a small owned Go module. Each cell has eight function-body edits,
+split between ordinary writes and writes preserving inode, size, and mtime.
+Every operation checked the expected change to the reference set. The table
+reports medians and ranges. Keeper and broker columns describe different
+cycles.
+
+| Arm | Keeper-only write to two verified answers | Broker write to first verified answer | Broker ordinary writes | Broker equal-mtime writes |
+| --- | ---: | ---: | ---: | ---: |
+| Rebuild A | 260.24 ms (133.01–621.94) | 211.03 ms (180.83–258.26) | 220.30 ms (190.04–258.26) | 204.66 ms (180.83–222.40) |
+| Retain A | 1.62 ms (1.26–3.12) | 45.16 ms (41.42–59.73) | 47.54 ms (41.43–59.73) | 42.69 ms (41.42–46.39) |
+| Retain B | 2.07 ms (1.43–2.83) | 44.60 ms (42.08–60.62) | 44.60 ms (42.52–51.50) | 44.19 ms (42.08–60.62) |
+| Rebuild B | 200.72 ms (139.29–487.85) | 167.64 ms (157.58–182.71) | 167.64 ms (160.56–182.71) | 166.60 ms (157.58–178.52) |
+
+Broker median time fell by a factor of 4.67 in block A and
+3.76 in reverse order. Both disk clients saw the correct post-save
+reference set on the same published generation. The sequence and disk
+revision advanced. The editor kept its unsaved content. Adding a source
+file took the ordinary reconstruction path and produced its expected answer
+in all four cells. Four focused race checks also passed, covering the product
+probe, existing editor and worktree isolation, and pinned editor behavior
+under a native-session budget.
+
+The experimental broker routes eligible saved-file changes through the
+acknowledgment after revoking previous delivery rights. It scans the exact
+scope again and publishes only a matching post-acknowledgment revision.
+A failed or ambiguous acknowledgment takes the ordinary reconstruction
+path. This first proof covers body edits to existing Go files. The
+experimental classifier's existing-file guard still needs a qualified
+source-versus-loader-metadata boundary, including build constraints, embed
+directives, generated inputs and dependency or scope changes. The test
+checks responses through the existing SDK/backend rather than waiting for
+asynchronous diagnostics. Large-corpus, direct gopls, CPU and memory
+measurements for this path remain open.
+[Raw timings, exact research patch, and tests](../research/performance-evidence/darwin-native-acknowledged-save.json.gz)

@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macNativeKeeperSave">macOS · Native keeper after an ordinary save</option>
             <option value="macFusedShallowMembership">macOS · Combined shallow membership and file proof</option>
             <option value="macCurrentElevenAdmission">macOS · Current candidate adding worktree eleven</option>
             <option value="macCurrentTenSteady">macOS · Current candidate at ten worktrees</option>
@@ -898,6 +899,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
           <a href="../research/performance-evidence/darwin-sibling-directory-generation.json.gz">APFS sibling directory scanner comparison</a>
+          <a href="../research/performance-evidence/darwin-native-acknowledged-save.json.gz">Ordinary save on a retained native keeper</a>
           <a href="../research/performance-evidence/darwin-fused-shallow-membership.json.gz">Combined APFS membership and file proof</a>
           <a href="../research/performance-evidence/darwin-current-eleven-admission.json.gz">Current append of an identical or edited worktree</a>
           <a href="../research/performance-evidence/darwin-current-ten-steady-mixed.json.gz">Current ten-worktree steady mixed comparison</a>
@@ -1376,6 +1378,16 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macNativeKeeperSave: {
+        title: "Ordinary save on a retained native keeper",
+        context: "Small module. Broker timings include the first verified MCP answer. Keeper-only timings measure both verified native replies.",
+        evidence: "acknowledging-a-native-source-change-before-rebuilding-the-keeper",
+        metrics: [["Broker write to first answer", "ms", 2], ["Broker write with old mtime", "ms", 2], ["Keeper write to two answers", "ms", 2]],
+        rows: [["Rebuild A", "baseline", 211.03, 204.66, 260.24],
+               ["Retain A", "candidate", 45.16, 42.69, 1.62],
+               ["Retain B", "candidate", 44.6, 44.19, 2.07],
+               ["Rebuild B", "baseline", 167.64, 166.6, 200.72]]
       },
       macFusedShallowMembership: {
         title: "Combining APFS membership and selected-file proofs",
