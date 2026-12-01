@@ -21,6 +21,7 @@ type reuseRepair struct {
 type reuseRepairHints struct {
 	file, directory atomic.Pointer[reuseRepair]
 	allowDirectory  bool
+	remainingBytes  int64 // bytes available in addition to the size of the replaced file
 }
 
 // noteFileRepair records a bounded input for a separate, complete proof.
@@ -28,14 +29,18 @@ func (c *reuseParentCache) noteFileRepair(ctx context.Context, parent *os.Root, 
 	if c.repairHint == nil || c.repairHint.file.Load() != nil || len(c.options.Roots) != 1 ||
 		!Within(c.options.Roots[0], path) || filepath.Ext(path) != ".go" ||
 		c.options.goHeaderLimit(path) != 0 || !info.Mode().IsRegular() || info.Mode() != previous.Mode ||
-		previous.ReuseIdentity == ([reuseIdentitySize]byte{}) || info.Size() > maximumRepairBytes {
+		previous.ReuseIdentity == ([reuseIdentitySize]byte{}) {
+		return
+	}
+	budget := min(int64(maximumRepairBytes), c.repairHint.remainingBytes+previous.Size)
+	if info.Size() > budget {
 		return
 	}
 	before, ok := c.contentReuseIdentity(path, info)
 	if !ok {
 		return
 	}
-	digest, after, err := safefs.HashObservedFile(ctx, parent, name, info, maximumRepairBytes, c.buffer[:])
+	digest, after, err := safefs.HashObservedFile(ctx, parent, name, info, budget, c.buffer[:])
 	if err != nil || !os.SameFile(info, after) {
 		return
 	}

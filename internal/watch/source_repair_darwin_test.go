@@ -2,14 +2,18 @@ package watch
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/contract"
 )
 
 func TestOneSourceRepairMatchesFullInventory(t *testing.T) {
@@ -223,4 +227,62 @@ func TestIndexedCheckoutRequiresFullDigestForDeepRoot(t *testing.T) {
 	if err != nil || got.Revision != want.Revision || !maps.Equal(got.Entries, want.Entries) {
 		t.Fatalf("deep root reused a shallow header: %v", err)
 	}
+	opts.ShallowRoots, opts.Roots = opts.Roots, nil
+	rediscovered, err := ScanIndexedCheckout(t.Context(), opts, got)
+	if err != nil || rediscovered.Revision != prior.Revision || !maps.Equal(rediscovered.Entries, prior.Entries) {
+		t.Fatalf("shallow root skipped header discovery: %v", err)
+	}
+}
+
+func TestIndexedRepairRejectsGrowthBeforeHash(t *testing.T) {
+	c := qt.New(t)
+	root := parallelReuseTempDir(t)
+	opts, err := Pin(testOptions(root))
+	c.Assert(err, qt.IsNil)
+	for i := range minimumParallelReuseEntries {
+		write(t, filepath.Join(root, fmt.Sprintf("f%d.go", i)), "package p\n")
+	}
+	opts.MaxBytes = int64(minimumParallelReuseEntries*len("package p\n") + 32)
+	prior, err := Scan(t.Context(), opts)
+	c.Assert(err, qt.IsNil)
+	path := filepath.Join(root, "f0.go")
+	if prior.Entries[path].ReuseIdentity == ([reuseIdentitySize]byte{}) {
+		t.Skip("filesystem does not expose a reusable generation")
+	}
+	write(t, path, strings.Repeat("x", 256))
+	var hint reuseRepairHints
+	_, reused, err := reuseSnapshotWithRepairHint(t.Context(), opts, prior, &hint)
+	c.Assert(err, qt.IsNil)
+	c.Assert(reused, qt.IsFalse)
+	c.Assert(hint.file.Load(), qt.IsNil)
+	_, err = ScanIndexedCheckout(t.Context(), opts, prior)
+	assertCode(t, err, contract.CodeResourceExhausted)
+}
+
+func TestIndexedFallbackCannotRetainDigestAcrossGenerationChange(t *testing.T) {
+	c := qt.New(t)
+	root := parallelReuseTempDir(t)
+	path := filepath.Join(root, "f.go")
+	write(t, path, "package p\n")
+	opts, err := Pin(testOptions(root))
+	c.Assert(err, qt.IsNil)
+	before, err := Scan(t.Context(), opts)
+	c.Assert(err, qt.IsNil)
+	old := before.Entries[path]
+	if old.ReuseIdentity == ([reuseIdentitySize]byte{}) {
+		t.Skip("filesystem does not expose a reusable generation")
+	}
+	// The descriptor read finished with the old bytes. Change the same inode
+	// before the scanner is allowed to attach a generation to that digest.
+	afterRead, err := os.Lstat(path)
+	c.Assert(err, qt.IsNil)
+	write(t, path, "package q\n")
+	c.Assert(os.Chtimes(path, old.Modified, old.Modified), qt.IsNil)
+	scan := scanner{ctx: t.Context(), options: opts, reusePath: newContentReuseDomains(), result: Snapshot{Entries: make(map[string]Fingerprint)}}
+	err = scan.recordHashedFile(path, path, afterRead, old)
+	assertCode(t, err, contract.CodeNotReady)
+	c.Assert(len(scan.result.Entries), qt.Equals, 0)
+	got, err := ScanIndexedCheckout(t.Context(), opts, before)
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Entries[path].Digest, qt.Equals, sha256.Sum256([]byte("package q\n")))
 }

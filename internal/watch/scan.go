@@ -364,6 +364,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 	}
 	budget := s.options.MaxBytes - s.result.Bytes
+	beforeIdentity, _ := s.contentReuseIdentity(physical, info)
 	var digest [sha256.Size]byte
 	var after fs.FileInfo
 	var headerBytes int
@@ -394,14 +395,30 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 		return failure(code, err)
 	}
-	reuseIdentity, _ := s.contentReuseIdentity(physical, after)
-	if err := s.add(logical, Fingerprint{Digest: digest, ReuseIdentity: reuseIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}); err != nil {
+	return s.recordHashedFile(logical, physical, after, Fingerprint{
+		Digest: digest, ReuseIdentity: beforeIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes,
+	})
+}
+
+// Bind the digest to the generation observed before hashing. A same-inode
+// writer can preserve size and mtime while the descriptor is being verified.
+func (s *scanner) recordHashedFile(logical, physical string, after fs.FileInfo, file Fingerprint) error {
+	if file.ReuseIdentity != ([reuseIdentitySize]byte{}) {
+		identity, supported := s.contentReuseIdentity(physical, after)
+		if supported && identity != file.ReuseIdentity {
+			return failure(contract.CodeNotReady, safefs.ErrChanged)
+		}
+		if !supported {
+			file.ReuseIdentity = [reuseIdentitySize]byte{}
+		}
+	}
+	if err := s.add(logical, file); err != nil {
 		return err
 	}
-	s.result.Bytes += after.Size()
-	hashed := after.Size()
-	if headerBytes > 0 {
-		hashed = int64(headerBytes)
+	s.result.Bytes += file.Size
+	hashed := file.Size
+	if file.HeaderBytes > 0 {
+		hashed = int64(file.HeaderBytes)
 	}
 	s.result.HashedBytes += hashed
 	return nil
@@ -421,7 +438,9 @@ func (s *scanner) reuse(path, physical string, current fs.FileInfo, shallow bool
 	if shallow {
 		limit = s.options.goHeaderLimit(path)
 	}
-	if limit == 0 && previous.HeaderBytes != 0 || limit > 0 && previous.HeaderBytes != limit {
+	// Discovery must establish the boundary for the current plan. A cached
+	// full digest or a previously fixed prefix does not establish that boundary.
+	if limit < 0 || previous.HeaderBytes != limit {
 		return Fingerprint{}, false
 	}
 	return previous, true

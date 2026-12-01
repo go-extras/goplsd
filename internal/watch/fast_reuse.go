@@ -176,6 +176,9 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 		}
 	}
 
+	if hint != nil {
+		hint.remainingBytes = options.MaxBytes - previous.Bytes
+	}
 	workerLimit := min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers)
 	frontier, prefixes := manifestFrontier(manifest, workerLimit*4)
 	reusePath := newContentReuseDomains()
