@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macFusedLeafDescriptorMixed">macOS · Fused leaf attributes · Mixed comparison</option>
             <option value="macFusedLeafDescriptorScanner">macOS · Fused leaf attributes · Five checkout proofs</option>
             <option value="macProofWorkerMixedComparison">macOS · Dynamic proof workers · Mixed comparison</option>
             <option value="macWarmPGOScreen">macOS · Warm PGO · Two execution orders</option>
@@ -1403,6 +1404,16 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macFusedLeafDescriptorMixed: {
+        title: "Fusing leaf descriptor attributes in mixed workloads",
+        context: "Five active checkouts and one native editor. Blocks A and B ran in opposite orders.",
+        evidence: "fused-apfs-attributes-with-five-worktrees-and-one-native-editor",
+        metrics: [["First warm pair p50", "ms", 1], ["First warm CPU", "s", 2], ["First later mixed p50", "ms", 1], ["Second later mixed p50", "ms", 1], ["Combined later mixed CPU", "s", 2]],
+        rows: [["A-control", "baseline", 496.6779795, 29.267450208333344, 274.7195625, 291.522521, 34.82424579166667],
+               ["A-fused", "candidate", 458.8596455, 28.94906479166667, 317.07675, 254.909563, 34.497313666666685],
+               ["B-fused", "candidate", 379.7289585, 31.957625416666673, 339.23825, 426.51850049999996, 36.611798625000006],
+               ["B-control", "baseline", 463.71875, 33.94317891666665, 270.63906199999997, 275.290896, 34.606075000000004]]
       },
       macFusedLeafDescriptorScanner: {
         title: "Fusing directory attributes in concurrent checkout proofs",

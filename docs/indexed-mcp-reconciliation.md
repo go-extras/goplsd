@@ -7238,3 +7238,30 @@ no general latency conclusion. Use the mixed product comparison to
 establish the effect on verified queries.
 [XNU descriptor attribute ABI](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlist.2)
 [Raw samples, tests, and source overlay](../research/performance-evidence/darwin-fused-apfs-leaf-attributes-scanner.json.gz)
+
+
+### Fused APFS attributes with five worktrees and one native editor
+
+The base and fused builds used the same backend binary, Go SDK and
+fixed fixture. Each cell served five active MCP worktrees and one native
+editor with an unsaved overlay. The first burst and both later mixed
+bursts each verified 60 saved-file query pairs and 12 overlay queries.
+The second execution block reversed the variant order.
+
+| Block and arm | First warm p50, ms | First warm CPU, s | Later mixed p50, ms | Whole-tree CPU over both later windows, s | Broker CPU over both later windows, s | Host busy fraction in later mixed windows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A-control | 496.7 | 29.27 | 274.7 / 291.5 | 34.82 | 29.64 | 90% / 94% |
+| A-fused | 458.9 | 28.95 | 317.1 / 254.9 | 34.50 | 29.50 | 91% / 88% |
+| B-fused | 379.7 | 31.96 | 339.2 / 426.5 | 36.61 | 30.52 | 98% / 98% |
+| B-control | 463.7 | 33.94 | 270.6 / 275.3 | 34.61 | 29.70 | 87% / 88% |
+
+Combined CPU over the two late mixed windows changed by
+-0.9% in block A and +5.8% in block B.
+Host utilization includes the measured processes and concurrent host
+work. It was about 10 percentage points higher for the fused build in
+block B. The first-burst pair median improved in both blocks. The two
+later medians moved in opposite directions in A and both rose in B. The
+broker's own CPU moved by -0.5% and +2.8% over the later windows. These
+observations provide insufficient grounds to adopt the fused path for
+the purpose of reducing steady request cost.
+[Raw timings and oracle-verified observations](../research/performance-evidence/darwin-fused-apfs-leaf-attributes-mixed.json.gz)
