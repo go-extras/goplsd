@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macFlatStreamProduct">macOS · APFS descriptor reuse at five worktrees</option>
             <option value="macIntegratedRegistration">macOS · Shared live dependency proof at ten worktrees</option>
             <option value="macIntegratedWarmCPU">macOS · Warm integrated broker CPU profile</option>
             <option value="macBoundDirectoryProof" selected>macOS · Isolated APFS proof versus direct gopls</option>
@@ -884,6 +885,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
+          <a href="../research/performance-evidence/darwin-apfs-flat-stream-product.json.gz">APFS descriptor reuse with five agents and an editor</a>
           <a href="../research/performance-evidence/darwin-integrated-registration.json.gz">Routing registration and live dependency checks</a>
           <a href="../research/performance-evidence/darwin-integrated-warm-broker-profile.json.gz">Warm broker CPU profile, sample stacks, and instrumentation</a>
           <a href="../research/performance-evidence/darwin-paced-editor-isolated-apfs.json.gz">Isolated APFS proof at ten worktrees with an editor</a>
@@ -1349,6 +1351,16 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macFlatStreamProduct: {
+        title: "One checked APFS directory descriptor in the mixed workload",
+        context: "Five saved-file agents and one editor. The candidate runs first in block B. Observed p95 increased in both blocks.",
+        evidence: "apfs-descriptor-reuse-with-five-agents-and-an-editor",
+        metrics: [["Agent pair p50", "ms", 1], ["Observed agent pair p95", "ms", 1], ["Warm CPU", "s", 2], ["Broker CPU", "s", 2], ["Editor overlay p50", "ms", 2]],
+        rows: [["Two descriptors, A", "baseline", 709.8, 897.2, 26.85, 12.55, 23.37],
+               ["One descriptor, A", "candidate", 555.7, 1012.4, 23.4, 11.2, 10.31],
+               ["Two descriptors, B", "baseline", 700.9, 1091.6, 29.37, 12.16, 16.61],
+               ["One descriptor, B", "candidate", 639.2, 1240.3, 27.04, 11.57, 9.7]]
       },
       macIntegratedRegistration: {
         title: "Sharing live dependency verification across ten worktrees",

@@ -5669,3 +5669,28 @@ candidate. Across all four samples per arm, allocations fell from about
 leaf directories of 16 Go files. Measuring impact on the mixed agent and
 editor workload requires an end-to-end comparison.
 [Raw samples, regression, and prototype source](../research/performance-evidence/darwin-apfs-flat-stream.json.gz)
+
+
+### APFS descriptor reuse with five agents and an editor
+
+The product comparison used the pinned backend and the early-registration
+build as control. All four cells completed with five saved-file MCP agents
+and a native LSP editor. Each cell verified 40 agent pairs and eight queries
+into the unsaved overlay. Block B reversed the order. The race suite and
+three pinned-backend tests passed, including overlay and worktree isolation
+and external dependency revalidation.
+
+| Directory stream | Agent p50 / observed p95 | Whole-tree warm CPU | Broker warm CPU | Editor p50 | Settled footprint | Checkout / external scans |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two descriptors, A | 709.8 / 897.2 ms | 26.85 s | 12.55 s | 23.37 ms | 6,528.6 MiB | 40 / 8 |
+| One descriptor, A | 555.7 / 1,012.4 ms | 23.40 s | 11.20 s | 10.31 ms | 5,475.4 MiB | 40 / 9 |
+| Two descriptors, B | 700.9 / 1,091.6 ms | 29.37 s | 12.16 s | 16.61 ms | 6,213.2 MiB | 40 / 8 |
+| One descriptor, B | 639.2 / 1,240.3 ms | 27.04 s | 11.57 s | 9.70 ms | 6,609.0 MiB | 40 / 8 |
+
+The candidate reduced agent p50 by 21.7% and 8.8%, and broker warm CPU by
+10.8% and 4.9%. Observed agent p95 increased by 12.8% and 13.6%. The two
+settled footprint samples moved in opposite directions. Each p95 describes
+40 pairs in one trial, and each footprint is one sample after ten seconds.
+The paired results support a median and CPU gain in this workload and raise
+a tail-latency regression. The change remains experimental.
+[Raw attempts and reproducibility inputs](../research/performance-evidence/darwin-apfs-flat-stream-product.json.gz)
