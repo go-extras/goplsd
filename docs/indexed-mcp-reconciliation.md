@@ -4466,3 +4466,167 @@ allocation and collection timing as a variable and does not establish where
 all of the additional footprint came from. A separate controlled collection
 and allocation profile can distinguish the currently reachable heap from
 transient allocations and outside-runtime footprint. [Raw role samples and diagnostic patches](../research/performance-evidence/darwin-sparse-directory-heap.json.gz)
+
+### Controlled collection and scanner allocation profile
+
+Two counterbalanced local blocks repeated the five-worktree saved-file
+workload with a test-only collection hook. All four cells matched 40 pairs
+against the oracle. After 20 seconds of idle time, the sampler asked the
+owned broker to collect once, waited two seconds, then asked it to collect
+and release available pages and waited another two seconds. Each action
+advanced the forced collection counter by exactly one. The primary timings
+remain the uninstrumented trial results.
+
+| Block | Mode | Broker footprint before GC | After GC | After collection and page release | Go live heap after GC |
+| --- | --- | ---: | ---: | ---: | ---: |
+| First | Two-file bulk threshold | 742.5 MiB | 677.0 MiB | 676.8 MiB | 146.0 MiB |
+| First | Relative file attributes | 429.2 MiB | 421.9 MiB | 374.0 MiB | 146.1 MiB |
+| Reverse | Two-file bulk threshold | 426.9 MiB | 412.3 MiB | 370.2 MiB | 146.1 MiB |
+| Reverse | Relative file attributes | 620.1 MiB | 571.2 MiB | 543.3 MiB | 146.1 MiB |
+
+The live Go heap converged to 146.0–146.1 MiB across all four cells. The
+physical-footprint difference flipped between blocks and remained after both
+operations. Go `Sys` minus released heap pages ended between 345.5 and 358.2
+MiB across all cells. The retained Go heap and runtime page totals do not
+explain the full difference in Darwin's footprint. The result weakens the
+hypothesis that the faster path grew the live index. It does establish a
+scanner allocation cost that can be investigated independently of residency.
+
+Two isolated profiles ran 80 iterations of the same five-checkout scanner
+benchmark. The reported byte totals are cumulative allocation volume.
+
+| Scanner | Bytes per pass | Allocations per pass | Sampled bytes in `os.(*File).readdir` over 80 iterations |
+| --- | ---: | ---: | ---: |
+| Two-file bulk threshold | 19,159,398 | 246,023 | 352.58 MB |
+| Relative file attributes | 23,705,020 | 263,405 | 849.95 MB |
+
+The relative variant called `Readdirnames` to prove membership of a small
+leaf before its per-file checks. `readDirectoryStream` under that first
+relative pass accounted for 658.88 MB in the sampled allocation profile.
+Combining the first file checks with an existing bulk membership observation
+targets that call path while preserving a second relative observation. The
+profile is isolated from timing comparisons. [Raw product trials, diagnostic patches, and allocation profiles](../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz)
+
+## Paced admission from ten indexed worktrees to eleven
+
+The local pilot exercised the indexed service through its regular MCP
+entry point at review revision `83b3ac7` plus the descriptor-relative APFS
+patch. The retained shared comparison used the same pinned native backend
+directly through LSP. Both arms used the frozen large-corpus revision,
+prepared offline Go caches, 11-second scheduled admission spacing, eight
+warm pairs per context, and six warm-query workers. The admission boundary
+issued one fixed background pair for each of the ten existing worktrees and
+the eleventh worktree's two probes. The separate ten-only controls issued
+the same ten background pairs. The median of five process-tree footprint
+samples follows 20 seconds of settling. One of the shared daemon's five
+ten-worktree samples was rejected, so its reported median covers four
+valid samples.
+
+| Metric | Indexed goplsd | Retained shared gopls |
+| --- | ---: | ---: |
+| Steady process-tree footprint at ten | 748.2 MiB | 11,245.8 MiB |
+| Steady process-tree footprint at eleven | 765.6 MiB | 10,635.5 MiB |
+| Largest sampled footprint | 958.3 MiB | 12,130.3 MiB |
+| Initial ten admissions, total CPU | 109.67 s | 307.04 s |
+| Initial admission median | 5.35 s | 7.86 s |
+| Largest initial admission start lag | 3.44 s | 0.01 s |
+| Warm pair p50 / p95 | 216.5 / 247.1 ms | 108.4 / 219.5 ms |
+| Warm burst CPU | 20.91 s | 12.49 s |
+| Whole admission boundary CPU | 12.79 s | 43.37 s |
+| First correct pair for the eleventh checkout | 5.74 s | 10.45 s |
+
+In this pair of trials, indexed goplsd used 93.3% less steady footprint at
+ten and 29.5% of the shared daemon's whole-boundary CPU. It delivered the
+first correct answer for the added checkout 45.1% sooner. Its warm median was 2.00 times
+the shared daemon's and observed p95 was 12.6% higher. The warm latency
+budget remains unmet. Individual changes in settled physical footprint are
+reported directly because process-tree footprint can move during the two
+idle windows.
+
+All eleven indexed contexts remained live with no native sessions. The
+transition added two metadata jobs, no metadata reuses, and 142,435,781
+bytes hashed in the external-input build path. The retained external
+inventory count stayed at one and its encoded size stayed at 1,032,192
+bytes. The retained graph grew by 262,144 bytes. `Engine.discover` builds
+an external inventory for a fresh checkout. `Engine.shareWitness` merges
+equivalent inventories after the build. Sharing retained storage therefore
+leaves repeat startup work on this path. An earlier reuse experiment needs
+to prove the exact selected external scope, filesystem root incarnation,
+and fresh file identities before reusing the compact witness. The existing
+publication and request freshness checks still apply.
+
+| Ten-only control | Indexed goplsd | Retained shared gopls |
+| --- | ---: | ---: |
+| Settled footprint | 789.1 MiB | 11,324.1 MiB |
+| Warm pair p50 / p95 | 216.3 / 227.7 ms | 163.9 / 262.6 ms |
+| Warm burst CPU | 20.52 s | 11.61 s |
+| Ten fixed background pairs, CPU | 2.67 s | 4.55 s |
+| Admission boundary CPU less ten-only control | 10.12 s | 38.83 s |
+
+The separate background controls preserve the same operation count and
+give a 3.84-fold estimated difference after subtraction. Admitting the
+extra worktree can change scheduling and background request costs, so the
+subtraction is an estimate. Use the complete boundary CPU for the primary
+comparison. Shared gopls warmed faster at p50 in both comparisons. Its p95
+varied between runs.
+
+Four product cells completed and verified 320 warm pairs, 40 fixed
+background pairs, and four queries on the added checkout. The indexed runs
+kept ten retained contexts and the append run kept eleven. The corresponding
+direct runs kept one shared daemon and ten or eleven LSP sessions. The pilot
+covers the identical append scenario. Local body and API mutations, a second
+corpus, and the full qualification sequence remain open. The raw attachment
+contains both harness patches, the measurement adapter patch, and per-context
+target and actual starts. To reproduce, apply the patches to `83b3ac7`, use the
+relative file-attribute source from the repeat attachment, and pass
+`--contexts 10 --scenarios saved --rounds 8 --repeats 1 --extended --smoke
+--timeout 120 --memory-settle-seconds 20`. Select `--paced-append identical`
+or `--paced-append ten-only` and the corresponding `indexed-batch` or
+`shared-gopls` arm. [Paced trials and harness patches](../research/performance-evidence/darwin-paced-indexed-admission.json.gz)
+
+## Combining the first APFS membership and attribute read
+
+The next candidate replaces `Readdirnames` and the first relative file
+check with the existing complete `getattrlistbulk` pass. The pass reads
+membership and initial attributes together into the worker's existing
+buffer. A second `getattrlistat` still verifies each file relative to the
+same descriptor. The directory identity and pathname checks are unchanged.
+When the directory lacks a usable generation, the fallback opens a separate
+stream for the final membership check.
+
+| Isolated scanner | One checkout median (range) | Five concurrent checkout median (range) | Bytes per five-checkout pass | Allocations per five-checkout pass |
+| --- | ---: | ---: | ---: | ---: |
+| Relative file attributes | 23.13 ms (23.08–23.18) | 97.49 ms (96.32–98.14) | 23,714,792 | 263,424 |
+| Combined first bulk read | 22.35 ms (22.10–22.52) | 92.67 ms (92.43–93.83) | 14,640,933 | 211,830 |
+
+Four five-iteration samples per arm used counterbalanced order. The
+combined path reduced allocated bytes by 38.3%, allocations by 19.6%,
+and five-checkout median time by 4.9%. Each scan matched the frozen revision
+and reported zero bytes read for content hashing. The `watch` race suite
+passed, including a same-size hard-link mutation, mapped files, and pathname
+replacement. Three real-backend checks verified editor-overlay isolation,
+divergent worktrees, and external module changes. These scanner allocations
+are distinct from the naturally settled product footprint.
+
+### Live MCP and editor pilot
+
+Each pair kept five saved-file MCP clients active. The mixed pair also kept
+one native editor and its unsaved buffer active. The saved-file pair ran
+control first. The mixed pair ran the combined variant first. Each trial
+verified 40 saved-file pairs, and each mixed trial verified eight overlay
+queries. All cells recorded 50 checkout and 23 shared dependency observations.
+
+| Workload | Mode | Saved-file p50 / p95 | Overlay p50 | Broker own warm CPU | Native own warm CPU | Tree warm CPU | Settled / peak footprint |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Saved | Relative file attributes | 196.8 / 212.0 ms | — | 9.39 s | — | 10.46 s | 499 / 904 MiB |
+| Saved | Combined first bulk read | 207.4 / 339.3 ms | — | 8.83 s | — | 9.94 s | 493 / 859 MiB |
+| Mixed | Relative file attributes | 450.3 / 904.5 ms | 10.80 ms | 10.25 s | 10.58 s | 22.34 s | 6,728 / 6,735 MiB |
+| Mixed | Combined first bulk read | 214.2 / 351.8 ms | 0.32 ms | 9.20 s | 0.85 s | 11.18 s | 5,412 / 6,309 MiB |
+
+Broker CPU fell by approximately 6% and 10% in the saved and mixed pairs.
+All five saved-file clients saw a late-burst delay in the candidate run.
+The saved p50 and observed p95 were higher. In the mixed pair the native
+backend accounted for 9.73 s of the 11.16 s whole-tree CPU difference. The
+mixed timings therefore cannot establish a latency improvement caused by
+the scanner alone. Keep the candidate in the experiment while the tail
+behavior is unresolved. [Raw product samples, source patch, and scanner runs](../research/performance-evidence/darwin-combined-directory-proof.json.gz)

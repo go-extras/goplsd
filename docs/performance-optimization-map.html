@@ -639,6 +639,11 @@
             <option value="macRelativeSparseMCP">macOS · relative file attributes, repeated MCP comparison</option>
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
+            <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macPacedAppend">macOS · paced ten-to-eleven worktree admission</option>
+            <option value="macScannerAlloc">macOS · scanner allocation profile</option>
+            <option value="macCombinedBulk">macOS · combined first APFS bulk read</option>
+            <option value="macCombinedProduct">macOS · combined bulk read in live MCP</option>
             <option value="macFSEventFlush">macOS · FSEvents synchronous flush experiment</option>
             <option value="macSparseRewind">macOS · rewinding the bulk directory stream</option>
             <option value="macRelativeSparseProof">macOS · relative file attributes for small leaves</option>
@@ -830,7 +835,7 @@
           <p>Each step has an automatic stop criterion. A microbenchmark win must survive the full indexed workload before it changes production.</p>
         </div>
         <div class="roadmap">
-          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Explain footprint variation and reduce checkout work</h3><p>The relative APFS proof reduced warm CPU in four counterbalanced blocks. Account for the saved-file footprint increase and address remaining directory opens before selecting a default.</p></div>
+          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Reuse the verified external inventory during admission</h3><p>The indexed pilot retained one shared inventory. Adding an identical checkout still hashed 136 MiB of external inputs and loaded Go metadata twice. Qualify exact input scope and freshness before reuse.</p></div>
           <div class="roadmap-time">P0</div><div class="roadmap-item"><h3>Qualify change journals for freshness</h3><p>Linux journal reuse has a fail-closed coverage check. On macOS, the FSEvents synchronous flush returned before any of 200 observed mutations reached the callback. Use it as a scheduling hint and keep the request-time proof.</p></div>
           <div class="roadmap-time">Fallback</div><div class="roadmap-item"><h3>Build two bulk metadata backends</h3><p>Use Linux <code>getdents64/statx</code> and macOS <code>getattrlistbulk</code> to make overflow reconciliation cheap. Stop if scanner CPU/allocations improve less than 20%.</p></div>
           <div class="roadmap-time">Parallel research</div><div class="roadmap-item"><h3>Prototype shared semantic base + delta</h3><p>Freeze one repository/build profile, fork 1/5/10 worktrees, modify bounded package sets, and compare total PSS and semantic answers against independent gopls.</p></div>
@@ -854,6 +859,9 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-proof.json.gz">Small APFS leaf samples and source patches</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-repeat.json.gz">APFS repeat, direct controls, and FSEvents samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
+          <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
+          <a href="../research/performance-evidence/darwin-paced-indexed-admission.json.gz">Paced ten-to-eleven product trials</a>
+          <a href="../research/performance-evidence/darwin-combined-directory-proof.json.gz">Combined bulk proof and live product samples</a>
           <a href="indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory">Full reconciliation narrative</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-one-summary.json">One-context summary</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-five-summary.json">Five-context summary</a>
@@ -1285,6 +1293,57 @@
                ["20 s, relative file attributes", "candidate", 713.7, 150.7, 277.3, 88.5, 460.6],
                ["40 s, two-file bulk threshold", "baseline", 569.0, 147.0, 175.5, 144.1, 437.3],
                ["40 s, relative file attributes", "candidate", 714.7, 150.7, 278.3, 88.5, 461.6]]
+      },
+      macForcedGC: {
+        title: "The Go live heap converged after controlled collection",
+        context: "Five indexed worktrees and no native sessions. Two counterbalanced blocks verified 40 pairs per cell. The physical-footprint difference changed direction and persisted after page release.",
+        evidence: "controlled-collection-and-scanner-allocation-profile",
+        metrics: [["Broker footprint before GC", "MiB", 1], ["Footprint after GC", "MiB", 1],
+                  ["Footprint after page release", "MiB", 1], ["Live Go heap after GC", "MiB", 1]],
+        rows: [["First, two-file bulk threshold", "baseline", 742.5, 677.0, 676.8, 146.0],
+               ["First, relative file attributes", "candidate", 429.2, 421.9, 374.0, 146.1],
+               ["Reverse, two-file bulk threshold", "baseline", 426.9, 412.3, 370.2, 146.1],
+               ["Reverse, relative file attributes", "candidate", 620.1, 571.2, 543.3, 146.1]]
+      },
+      macScannerAlloc: {
+        title: "Directory name reads dominate the new scanner allocations",
+        context: "80 iterations of the isolated five-checkout benchmark per scanner. Profiled bytes are cumulative and sampled. They do not measure held memory.",
+        evidence: "controlled-collection-and-scanner-allocation-profile",
+        metrics: [["Bytes allocated per scanner pass", "bytes", 0], ["Allocations per scanner pass", "allocations", 0],
+                  ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
+        rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
+               ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macPacedAppend: {
+        title: "The indexed route admitted the eleventh worktree faster",
+        context: "One add-a-worktree pilot and one ten-only control per mode. Both phases use ten fixed background pairs. Warm median and p95 shown here are from the add-a-worktree pilots. Four valid ten-worktree footprint samples for shared gopls in that pilot.",
+        evidence: "paced-admission-from-ten-indexed-worktrees-to-eleven",
+        metrics: [["First correct pair at worktree eleven", "s", 2], ["Whole admission boundary CPU", "s", 2],
+                  ["Warm p50", "ms", 1], ["Observed warm p95", "ms", 1],
+                  ["Steady footprint at ten", "MiB", 1], ["Steady footprint at eleven", "MiB", 1],
+                  ["Ten-only control CPU", "s", 2], ["Estimated CPU above ten-only control", "s", 2]],
+        rows: [["Retained shared gopls", "baseline", 10.45, 43.37, 108.4, 219.5, 11245.8, 10635.5, 4.55, 38.83],
+               ["Indexed goplsd", "candidate", 5.74, 12.79, 216.5, 247.1, 748.2, 765.6, 2.67, 10.12]]
+      },
+      macCombinedBulk: {
+        title: "Combining the first bulk check reduced scanner allocation by 38%",
+        context: "Four five-iteration samples per arm. Membership and initial file attributes use an existing bulk buffer. Both variants still perform a second file observation.",
+        evidence: "combining-the-first-apfs-membership-and-attribute-read",
+        metrics: [["One checkout median", "ms", 2], ["Five concurrent checkout median", "ms", 2],
+                  ["Bytes allocated per five-checkout pass", "bytes", 0], ["Allocations per five-checkout pass", "allocations", 0]],
+        rows: [["Relative file attributes", "baseline", 23.13, 97.49, 23714792, 263424],
+               ["Combined first bulk read", "candidate", 22.35, 92.67, 14640933, 211830]]
+      },
+      macCombinedProduct: {
+        title: "The combined check reduced broker CPU and had mixed timing results",
+        context: "Five indexed clients. One pair with saved files and one with an active editor. The saved candidate had a later burst tail. The native backend drove most of the mixed CPU difference.",
+        evidence: "live-mcp-and-editor-pilot",
+        metrics: [["Saved-file p50", "ms", 1], ["Observed p95", "ms", 1], ["Broker own warm CPU", "s", 2],
+                  ["Whole-tree warm CPU", "s", 2], ["Settled tree footprint", "MiB", 0]],
+        rows: [["Saved, relative attributes", "baseline", 196.8, 212.0, 9.39, 10.46, 499],
+               ["Saved, combined first bulk read", "candidate", 207.4, 339.3, 8.83, 9.94, 493],
+               ["Mixed, relative attributes", "baseline", 450.3, 904.5, 10.25, 22.34, 6728],
+               ["Mixed, combined first bulk read", "candidate", 214.2, 351.8, 9.20, 11.18, 5412]]
       },
       macFSEventFlush: {
         title: "A synchronous FSEvents flush returned before the mutation event",
