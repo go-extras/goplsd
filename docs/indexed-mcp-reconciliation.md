@@ -5541,3 +5541,31 @@ record lists skipped cases. The Windows amd64 watcher tests cross-compiled.
 The performance rows above use the separate isolated APFS commit.
 [Integrated candidate source](https://github.com/go-extras/goplsd/commit/50725e2d044e2732e344e73ffdb47cd551a058bb)
 [Exact candidate verification record](../research/performance-evidence/integrated-indexed-admission-checks.json)
+
+## Warm CPU profile of the integrated broker
+
+A diagnostic build of the integrated candidate recorded the broker's CPU
+profile only during the warm burst. The local harness used start and stop
+signals to an owned process and wrote the profile to its private output
+directory. The benchmark kept ten active saved-file agents and one native
+editor. It verified all 80 warm agent pairs and eight overlay queries.
+Use the preceding uninstrumented trials for performance comparisons.
+
+The 9.39-second window produced 26.61 sampled broker CPU seconds.
+`syscall.rawsyscalln` and `syscall.Syscall6` accounted for 21.73 flat CPU
+seconds together, or 81.66% of all broker samples.
+
+| Stack or operation | Inclusive sampled CPU | Share |
+| --- | ---: | ---: |
+| Retained-snapshot verification workers | 20.07 s | 75.42% |
+| APFS bulk record reads | 6.10 s | 22.92% |
+| Openat | 5.56 s | 20.89% |
+| Small-leaf descriptor verification | 5.20 s | 19.54% |
+| Exact index lookup closure | 0.20 s | 0.75% |
+
+Inclusive stack rows overlap. The dominant cost is still filesystem proof
+work, including reading attributes and opening directories. The next
+comparison measures whether requests registered before routing can share
+more of the same live dependency verification. It keeps both the binding
+checks and generation fence for each request.
+[Decoded samples, exact instrumentation, and verified workload](../research/performance-evidence/darwin-integrated-warm-broker-profile.json.gz)

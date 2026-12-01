@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macIntegratedWarmCPU">macOS · Warm integrated broker CPU profile</option>
             <option value="macBoundDirectoryProof" selected>macOS · Isolated APFS proof versus direct gopls</option>
             <option value="macPacedEditorAPI">macOS · 10 to 11 with one editor versus shared gopls</option>
             <option value="macPacedEditorControls">macOS · Ten worktrees and one editor versus gopls</option>
@@ -882,6 +883,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
+          <a href="../research/performance-evidence/darwin-integrated-warm-broker-profile.json.gz">Warm broker CPU profile, sample stacks, and instrumentation</a>
           <a href="../research/performance-evidence/darwin-paced-editor-isolated-apfs.json.gz">Isolated APFS proof at ten worktrees with an editor</a>
           <a href="../research/performance-evidence/darwin-paced-editor-shared-retry.json.gz">Completed shared gopls API retry and diagnostic patch</a>
           <a href="../research/performance-evidence/darwin-paced-editor-admission.json.gz">Paced editor admission and ten-only controls</a>
@@ -1345,6 +1347,14 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macIntegratedWarmCPU: {
+        title: "CPU sampled during the integrated broker's warm burst",
+        context: "Ten saved-file agents and one live editor. CPU is sampled from the broker over the verified warm burst. These are disjoint flat sample groups.",
+        evidence: "warm-cpu-profile-of-the-integrated-broker",
+        metrics: [["Sampled CPU", "s", 2], ["Share of broker samples", "%", 2]],
+        rows: [["System call entry", "baseline", 21.73, 81.66],
+               ["Other samples", "candidate", 4.88, 18.34]]
       },
       macBoundDirectoryProof: {
         title: "Isolated APFS directory proof with a live editor",
