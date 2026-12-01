@@ -6742,3 +6742,56 @@ Large multi-worktree retention, long churn, and cross-platform native
 qualification remain separate.
 
 [Complete samples, private transition patch, and race tests](../research/performance-evidence/darwin-native-disk-notification-authority.json.gz)
+
+
+## Reusing the observed revision for native watch subscriptions
+
+The traced retained-keeper path separated the first correct MCP response
+from subsequent work on the same saved revision. The first request
+observes the saved state, obtains a private receipt, and independently
+verifies disk after application and before result delivery. The watch subscription
+poll subsequently performed a full scan even when matching registrations
+held the revision just observed by the manager.
+
+| Traced stage | Samples | Elapsed, ms (median and range) |
+| --- | ---: | ---: |
+| Initial checkout proof after write | 8 | 253.6 (138.9–727.8) |
+| Private native receipt | 8 | 2.7 (2.1–92.0) |
+| Post-receipt proof | 8 | 28.0 (24.0–99.7) |
+| First native tool call | 8 | 111.7 (91.5–1,721.9) |
+| First result proof | 8 | 28.8 (23.7–69.1) |
+| Subscription poll on unchanged revision | 12 | 434.5 (356.8–1,175.6) |
+
+The candidate checks that each complete registration's baseline matches the
+current revision in the same pinned scope. Pending registrations, mismatched
+baselines, unhealthy sets, and a missing revision use the full poll. The
+request still verifies disk after dispatch. The existing editor route keeps
+separate subscriptions. The focused race and real service checks verify
+preserved pending changes and the native and editor paths.
+
+The six instrumented cells ran on macOS with the same broker executable,
+qualified backend, fixed checkout, build profile, SDK, two disk MCP clients,
+and an editor holding an unsaved overlay. Each cell verified both agents
+and that overlay after each of six writes. All keepers remained live. The
+first pair ran full poll then reuse. The remaining four cells ran in the
+order shown below. Every second agent call took the intended branch.
+Each first-agent trace remained on the edit transition and never used the
+shortcut.
+
+| Mode | Write to first correct answer, ms (median and range) | Second agent on the same revision, ms (median and range) | Tree CPU through both agents, s (median and range) |
+| --- | ---: | ---: | ---: |
+| Full poll, first pair | 555.5 (342.2–2,139.5) | 837.6 (669.1–2,107.2) | 5.043 (1.629–17.631) |
+| Observation reuse, first pair | 957.3 (387.4–3,350.8) | 288.1 (192.3–1,005.6) | 3.866 (1.244–19.881) |
+| Observation reuse A | 753.0 (440.2–3,167.7) | 500.6 (193.1–1,120.4) | 4.833 (1.211–19.269) |
+| Full poll A | 947.7 (436.0–5,162.6) | 1,223.9 (821.6–2,253.3) | 7.924 (2.208–21.420) |
+| Full poll B | 417.1 (384.5–2,451.6) | 781.5 (550.8–1,451.5) | 4.727 (1.561–16.580) |
+| Observation reuse B | 703.1 (417.9–4,338.9) | 404.8 (187.9–1,139.4) | 4.252 (1.259–22.890) |
+
+The first-answer latency and combined CPU also contain the source-change
+proof and native query before the shortcut runs. Host and native work varied
+between launches. The repeated-query measurement is the directly affected
+metric. Six observations per cell support reporting medians and ranges.
+The direct gopls save controls above measured the first query after a known
+path notification. They do not measure the second-agent interval here.
+
+[Raw samples, stage traces, and exact candidate diff](../research/performance-evidence/darwin-native-observed-watch-poll.json.gz)

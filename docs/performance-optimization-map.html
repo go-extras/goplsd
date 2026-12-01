@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macObservedNativeWatchPoll">macOS · Repeated native request after a save</option>
             <option value="macInterleavedNativeDiskUpdate">macOS · Verified native saves versus both direct modes</option>
             <option value="macNativeDiskNotificationAuthority">macOS · Native keeper after background observation</option>
             <option value="macLargeDirectSaveControls">macOS · Large checkout versus direct gopls</option>
@@ -904,6 +905,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
           <a href="../research/performance-evidence/darwin-sibling-directory-generation.json.gz">APFS sibling directory scanner comparison</a>
+          <a href="../research/performance-evidence/darwin-native-observed-watch-poll.json.gz">Repeated native watch proof</a>
           <a href="../research/performance-evidence/darwin-native-disk-notification-authority.json.gz">Native disk notification authority</a>
           <a href="../research/performance-evidence/darwin-native-versioned-save-proof.json.gz">Versioned native disk proof</a>
           <a href="../research/performance-evidence/darwin-native-acknowledged-save-large.json.gz">Native saves and resource use on a large checkout</a>
@@ -1386,6 +1388,18 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macObservedNativeWatchPoll: {
+        title: "Repeated native request after a save",
+        context: "Six verified edits per cell on one large checkout. The first request always follows the source change path. The shortcut applies to the second request on the same proof.",
+        evidence: "reusing-the-observed-revision-for-native-watch-subscriptions",
+        metrics: [["Second agent on the same revision", "ms", 1], ["Write to first correct answer", "ms", 1], ["Whole-tree CPU through both agents", "s", 3]],
+        rows: [["Full poll, first pair", "baseline", 837.6, 555.5, 5.043],
+               ["Observation reuse, first pair", "candidate", 288.1, 957.3, 3.866],
+               ["Observation reuse A", "candidate", 500.6, 753.0, 4.833],
+               ["Full poll A", "baseline", 1223.9, 947.7, 7.924],
+               ["Full poll B", "baseline", 781.5, 417.1, 4.727],
+               ["Observation reuse B", "candidate", 404.8, 703.1, 4.252]]
       },
       macInterleavedNativeDiskUpdate: {
         title: "Verified native saves versus keeper reconstruction and direct gopls",
