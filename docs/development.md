@@ -143,6 +143,13 @@ Go-provider presence. Missing or unsupported attributes use the ordinary
 scanner. `TestBulkDirectoryProofReadsSnapshotInputs` exercises the bulk path
 and verifies content and pathname changes against a retained inventory.
 
+APFS shallow roots can also retain an in-memory membership observation from
+an ordinary complete directory walk bracketed by matching attributes. The
+observations include incarnation, list and search access, timestamps, and a
+nonzero directory generation. A different or unsupported observation uses
+the ordinary name walk. Known files, Go-provider presence, and the final
+pinned roots continue through their existing checks.
+
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
 from the [request-trace patch](../research/goplsd-patches/request-trace.patch),

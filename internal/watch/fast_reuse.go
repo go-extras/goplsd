@@ -43,8 +43,16 @@ type reuseManifestNode struct {
 }
 
 type reuseShallowRoot struct {
-	path     string
-	children []string
+	path       string
+	children   []string
+	membership shallowDirectoryState
+}
+
+// A reuse attempt owns changes to its shallow evidence. A failed attempt
+// leaves the published manifest and its evidence untouched.
+type shallowReuse struct {
+	roots   []reuseShallowRoot
+	changed bool
 }
 
 // PrepareReuse attaches an in-memory validation plan to a restored immutable
@@ -182,7 +190,8 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) {
 		return Snapshot{}, false, nil
 	}
-	if !validateReuseShallow(ctx, options, manifest) {
+	shallow := shallowReuse{roots: manifest.shallow}
+	if !shallow.validate(ctx, options) {
 		return Snapshot{}, false, nil
 	}
 	if !validateReuseExplicit(ctx, options, previous.Entries) {
@@ -218,7 +227,7 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
 	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) ||
-		!validateReuseShallow(ctx, options, manifest) || !validateReuseExplicit(ctx, options, previous.Entries) {
+		!shallow.validate(ctx, options) || !validateReuseExplicit(ctx, options, previous.Entries) {
 		return Snapshot{}, false, nil
 	}
 	providers, ok := reuseGoProviders(ctx, options)
@@ -241,6 +250,11 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 			return Snapshot{}, false, nil
 		}
 		roots[path] = RootIdentity{Physical: pinned.physical, Info: pinned.info}
+	}
+	if shallow.changed {
+		updated := *manifest
+		updated.shallow = shallow.roots
+		manifest = &updated
 	}
 	return Snapshot{
 		// Fingerprint maps are immutable after publication, so an unchanged
@@ -419,12 +433,20 @@ func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.F
 	return child < 0
 }
 
-func validateReuseShallow(ctx context.Context, options Options, manifest *reuseManifest) bool {
-	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root)}
+func (observed *shallowReuse) validate(ctx context.Context, options Options) bool {
+	cache := reuseParentCache{options: options, opened: make(map[string]*os.Root)}
 	defer cache.close()
-	for _, shallow := range manifest.shallow {
+	for index, shallow := range observed.roots {
 		if ctx.Err() != nil {
 			return false
+		}
+		binding, bound := options.bindings[shallow.path]
+		if !bound || binding.physical != shallow.path {
+			return false
+		}
+		before, qualified := observeShallowDirectory(binding)
+		if qualified && before == shallow.membership {
+			continue
 		}
 		root, ok := cache.base(shallow.path)
 		if !ok {
@@ -442,6 +464,19 @@ func validateReuseShallow(ctx context.Context, options Options, manifest *reuseM
 			return nil
 		}); err != nil {
 			return false
+		}
+		var verified shallowDirectoryState
+		if qualified && shallowDirectoryFilesystem(root) {
+			if after, current := observeShallowDirectory(binding); current && before == after {
+				verified = after
+			}
+		}
+		if shallow.membership != verified {
+			if !observed.changed {
+				observed.roots = slices.Clone(observed.roots)
+				observed.changed = true
+			}
+			observed.roots[index].membership = verified
 		}
 	}
 	return true
