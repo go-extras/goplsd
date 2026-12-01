@@ -4756,7 +4756,7 @@ Apply the implementation patch over the relative APFS variant. Apply the
 additional preflight patch for the before-and-after candidate. The same
 driver and resource sampler collect `--paced-append identical` and
 `--paced-append body` with `--arms indexed-batch` or `--arms shared-gopls`.
-A second corpus and native runtime checks outside Darwin remain open. [Raw samples, source patches, and runtime checks](../research/performance-evidence/darwin-cross-checkout-external.json.gz)
+Native runtime checks outside Darwin remain open. [Raw samples, source patches, and runtime checks](../research/performance-evidence/darwin-cross-checkout-external.json.gz)
 
 ## Admitting a worktree with an exported API change
 
@@ -4806,3 +4806,102 @@ backend, and patches from the [previous archive](../research/performance-evidenc
 Select `--paced-append api` and either `--arms shared-gopls` or
 `--arms indexed-batch`. The archive binds the exact binary and harness
 identities to that parent run. [Raw API-change trials](../research/performance-evidence/darwin-cross-checkout-api.json.gz)
+
+## Repeating the API-change admission on x/net
+
+The second corpus is the root module of `golang.org/x/net` at
+`v0.59.0`. Its Go module archive maps to upstream commit
+`540d04cfe5028e2655754591a4d3e08c586809f2` and the Go content checksum
+`h1:5zfYln+w5XCxwrnMMJPufRgNoXEaGxl0wo5GqPXyues=`. The fixture script verifies the archive bytes and creates the
+deterministic local Git commit `88d385c99a78826b3b1c65abafca3e52234d7952`. The same
+Linux/amd64, CGO-disabled Go profile selected 260 non-test source files on
+the local Darwin arm64 host. Dependency inputs came from an existing Go
+module cache. Each measured cell copied the same prepared Go caches and
+started with a fresh gopls disk cache.
+
+The eleventh worktree changed the signature of
+`internal/socket.NewConn`. The two probes covered its use from `ipv4`
+and references to the socket `Conn` type. The independent oracle produced
+distinct normalized answers for the identical, body-change, and API-change
+variants. The paced cells ran candidate, retained shared, indexed
+control, then independent. All retained the first ten clients while the
+eleventh joined under the same ten-query background load. The independent
+mode used ten separate gopls processes then eleven. The shared mode held
+one daemon and eleven LSP sessions by the end. Both indexed arms used real
+MCP clients and kept eleven indexed contexts with zero native sessions.
+
+| x/net API change at checkout eleven | Independent gopls | Retained shared gopls | Indexed goplsd control | Indexed goplsd candidate |
+| --- | ---: | ---: | ---: | ---: |
+| First correct pair on worktree eleven | 1.24 s | 1.24 s | 1.58 s | 0.94 s |
+| Whole admission boundary CPU | 4.37 s | 5.99 s | 2.91 s | 2.13 s |
+| Warm pair p50 | 94.6 ms | 64.0 ms | 65.0 ms | 63.3 ms |
+| Observed warm pair p95 | 232.7 ms | 132.2 ms | 78.2 ms | 69.8 ms |
+| Warm burst CPU | 10.05 s | 8.81 s | 5.35 s | 5.23 s |
+| Settled footprint at ten | 3,812.2 MiB | 1,586.1 MiB | 194.1 MiB | 152.6 MiB |
+| Largest sampled footprint | 5,003.2 MiB | 1,688.0 MiB | 221.1 MiB | 184.9 MiB |
+| Maximum initial admission start lag | 10.1 ms | 5.1 ms | 5.1 ms | 5.1 ms |
+| Go metadata jobs at append | — | — | 2 | 1 |
+| External input hashed at append | — | — | 24,258,294 bytes | 0 bytes |
+| New package type checks at append | — | — | 4 | 4 |
+| Package artifact hits at append | — | — | 285 | 285 |
+
+The candidate used 96.0% less settled footprint than independent
+gopls and 90.4% less than shared gopls. Its warm median was 33.1%
+lower than independent and within 1.0% of shared. Its warm CPU was
+48% below independent and 41% below shared. Admission boundary CPU fell
+51% and 64%, respectively. Maximum start lag was at most 10.1 ms
+across all four cells. Each mode ran once, with 80 warm samples. The
+observed p95 describes this run.
+
+The four full cells matched 320 warm pairs, 40 fixed background pairs,
+and eight queries on the newly added checkout. The one-worktree smoke
+verified eight more warm pairs. Both indexed arms rechecked four
+packages at append and recorded 285 artifact hits. External inventory
+reuse eliminated 24,258,294 bytes of hashing and reduced discovery
+from two metadata jobs to one.
+
+To reproduce, extract the fixture script, manifest, and fixture harness
+from the archive. Run the script against a cache containing the pinned
+`golang.org/x/net` module archive and its dependencies. Use the resulting
+`repository` as `--source` and `seed` as `--module-cache-seed` with
+`shared_index_oracle.py prepare x-net --offline-prepare`. Recompute the
+oracle with the same Go SDK and backend, then run the paced API-change
+protocol with the archived identities and each listed arm. [Raw x/net trials and fixture sources](../research/performance-evidence/darwin-cross-checkout-x-net.json.gz)
+
+## What the current warm request spends time on
+
+Separate instrumented runs of the before-and-after candidate kept five
+worktrees active on each corpus. Each run verified 60 warm definition and
+reference pairs. Instrumentation recorded two index lookups per pair and
+wall-clock spans across the binding and both proofs. The checkout and
+external checks overlap. The combined freshness proof is the request-level
+duration. Fingerprint revision hashing ran 75 times on x/net and 72 times
+on the large corpus. The timings above remain the uninstrumented comparison.
+
+| Traced stage | x/net median (range), ms | Large corpus median (range), ms |
+| --- | ---: | ---: |
+| Binding through semantic result | 62.2 (34.1–100.0) | 241.5 (231.3–264.0) |
+| Binding revalidation | 39.1 (25.7–72.9) | 48.8 (37.1–97.5) |
+| Combined freshness proof | 23.5 (2.9–41.5) | 192.0 (136.6–222.4) |
+| Checkout proof | 6.2 (2.9–18.6) | 128.9 (90.9–160.7) |
+| External dependency proof | 23.3 (2.4–41.5) | 190.8 (134.3–222.4) |
+| Index lookup per operation | 0.037 (0.011–1.308) | 0.715 (0.142–9.006) |
+| Fingerprint revision hashing per scan | 0.193 (0.156–1.198) | 2.929 (1.954–11.348) |
+
+Binding revalidation accounts for 39.1 ms of the measured path on x/net.
+On the large corpus the largest stage is external freshness at 190.8 ms,
+followed by checkout proof at 128.9 ms. Sixty x/net requests used 15
+actual external scans. The large corpus used 12. This confirms that
+sharing an observation removes duplicate work between concurrent requests
+while the underlying scan still dominates the large-workspace latency.
+
+The cumulative broker CPU profiles include startup and the warm burst.
+File digest verification under the workspace resolver took 0.89 of
+5.61 sampled CPU seconds on x/net and 0.87 of 34.93 on the large corpus.
+Recomputing the fingerprint revision took 0.02 and 0.31 seconds. These
+are overlapping profile totals. Caching the fingerprint revision alone
+targets a small part of the end-to-end delay. A direct content-proof
+comparison should measure coalescing for requests sharing one SDK on
+x/net, and the per-file and directory verification on the large corpus.
+The instrumentation and sanitized stage samples can be replayed independently
+of the timing trials. [Warm proof trace and profile summaries](../research/performance-evidence/darwin-current-warm-proof-attribution.json.gz)
