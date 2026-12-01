@@ -1,0 +1,240 @@
+--- a/cmd/goplsd/main.go
++++ b/cmd/goplsd/main.go
+@@ -3,6 +3,7 @@
+ 
+ import (
+ 	"context"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"os"
+ 	"os/signal"
+ 	"syscall"
+@@ -13,7 +14,9 @@
+ 
+ func main() {
+ 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
++	stopProfiles := perftrace.Profiles()
+ 	code := cli.RunContext(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr, version.Current())
++	stopProfiles()
+ 	cancel()
+ 	os.Exit(code)
+ }
+--- /dev/null
++++ b/internal/perftrace/trace.go
+@@ -0,0 +1,76 @@
++// Package perftrace provides isolated, opt-in performance research probes.
++package perftrace
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"runtime"
++	"runtime/pprof"
++	"time"
++)
++
++var enabled = os.Getenv("GOPLSD_EXPERIMENT_TRACE") == "1"
++
++func Start(stage string) func(int64, int) {
++	if !enabled {
++		return func(int64, int) {}
++	}
++	start := time.Now()
++	return func(bytes int64, entries int) {
++		fmt.Fprintf(os.Stderr, "goplsd_perf\t%s\t%d\t%d\t%d\t%d\n", stage, start.UnixNano(), time.Since(start).Nanoseconds(), bytes, entries)
++	}
++}
++
++func Scope(stage string) func() {
++	end := Start(stage)
++	return func() { end(0, 0) }
++}
++
++func Command(arguments []string) string {
++	if len(arguments) == 0 {
++		return "resolve.command"
++	}
++	switch arguments[0] {
++	case "env", "version", "list", "mod", "work":
++		return "resolve.command." + arguments[0]
++	default:
++		return "resolve.command"
++	}
++}
++
++// Profiles records a separate, explicitly selected profiling pass. The caller
++// creates the private empty destination before launching the owned broker.
++func Profiles() func() {
++	directory := os.Getenv("GOPLSD_EXPERIMENT_PROFILES")
++	if directory == "" || len(os.Args) < 2 || os.Args[1] != "serve" {
++		return func() {}
++	}
++	cpu, err := os.OpenFile(filepath.Join(directory, "cpu.pb.gz"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
++	if err != nil {
++		panic(err)
++	}
++	if err := pprof.StartCPUProfile(cpu); err != nil {
++		panic(err)
++	}
++	runtime.SetBlockProfileRate(1)
++	runtime.SetMutexProfileFraction(1)
++	return func() {
++		pprof.StopCPUProfile()
++		if err := cpu.Close(); err != nil {
++			panic(err)
++		}
++		for _, kind := range []string{"heap", "allocs", "block", "mutex", "goroutine"} {
++			f, err := os.OpenFile(filepath.Join(directory, kind+".pb.gz"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
++			if err != nil {
++				panic(err)
++			}
++			if err := pprof.Lookup(kind).WriteTo(f, 0); err != nil {
++				panic(err)
++			}
++			if err := f.Close(); err != nil {
++				panic(err)
++			}
++		}
++	}
++}
+--- a/internal/manager/lease.go
++++ b/internal/manager/lease.go
+@@ -5,6 +5,7 @@
+ 	"crypto/rand"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"sync"
+ 
+ 	"github.com/modelcontextprotocol/go-sdk/mcp"
+@@ -476,6 +477,7 @@
+ 	var externalErr error
+ 	var external sync.WaitGroup
+ 	external.Go(func() {
++		defer perftrace.Scope("proof.external")()
+ 		if observer, ok := session.(SnapshotObserver); ok {
+ 			current, reconcile, externalErr = observer.ObserveSnapshot(ctx)
+ 		} else {
+@@ -485,7 +487,9 @@
+ 			cancel(externalErr)
+ 		}
+ 	})
++	checkoutProof := perftrace.Start("proof.checkout")
+ 	snapshot, err := checkout.Observe(ctx)
++	checkoutProof(snapshot.HashedBytes, len(snapshot.Entries))
+ 	if err != nil {
+ 		cancel(err)
+ 	}
+@@ -669,7 +673,9 @@
+ func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadata, params *mcp.CallToolParams) (*mcp.CallToolResult, Metadata, error) {
+ 	// Index tools only read an immutable generation. Fence both successful and
+ 	// failed lookups against disk before making the result visible to the peer.
++	lookup := perftrace.Scope("indexed.lookup")
+ 	result, err := client.CallTool(ctx, params)
++	lookup()
+ 	var retry indexedRetry
+ 	if checkErr := l.acceptObserved(ctx, metadata, result, &retry); checkErr != nil {
+ 		if !retry.possible || ctx.Err() != nil {
+--- a/internal/watch/scan.go
++++ b/internal/watch/scan.go
+@@ -5,6 +5,7 @@
+ 	"crypto/sha256"
+ 	"encoding/hex"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"io"
+ 	"io/fs"
+ 	"os"
+@@ -58,17 +59,27 @@
+ }
+ 
+ func scan(ctx context.Context, options Options, previous Snapshot, journal *platformSnapshotJournal) (_ Snapshot, resultErr error) {
++
++	scope := "checkout"
++	if len(options.ShallowRoots) != 0 {
++		scope = "external"
++	}
+ 	options, err := Pin(options)
+ 	if err != nil {
+ 		return Snapshot{}, err
+ 	}
+ 	if journal == nil {
+-		if snapshot, reused, err := reuseUnchangedSnapshot(ctx, options, previous); err != nil {
++
++		reuse := perftrace.Start("scan.reuse." + scope)
++		snapshot, reused, err := reuseUnchangedSnapshot(ctx, options, previous)
++		reuse(snapshot.HashedBytes, len(snapshot.Entries))
++		if err != nil {
+ 			return Snapshot{}, err
+ 		} else if reused {
+ 			return snapshot, nil
+ 		}
+ 	}
++	defer perftrace.Scope("scan.serial." + scope)()
+ 	filters, err := parseFilters(options.Filters)
+ 	if err != nil {
+ 		return Snapshot{}, err
+--- a/internal/service/routing.go
++++ b/internal/service/routing.go
+@@ -5,6 +5,7 @@
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"io"
+ 	"os"
+ 	"path/filepath"
+@@ -447,6 +448,7 @@
+ }
+ 
+ func (s *Service) checkResolution(ctx context.Context, previous workspace.Context) error {
++	defer perftrace.Scope("routing.binding")()
+ 	p, err := s.registry.Get(ctx, previous.ProjectID)
+ 	if err != nil {
+ 		return failure(contract.CodeUnknownContext, err)
+--- a/internal/workspace/revalidate.go
++++ b/internal/workspace/revalidate.go
+@@ -5,6 +5,7 @@
+ 	"debug/buildinfo"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"go/version"
+ 	"os"
+ 	"path/filepath"
+@@ -124,6 +125,7 @@
+ 	if evidence := previous.evidence; evidence != nil && evidence.owner == r && evidence.backend == backend && evidence.matches(ctx, p, previous) {
+ 		return nil
+ 	}
++	defer perftrace.Scope("routing.binding.resolve")()
+ 	resolved, err := r.Resolve(ctx, p, previous.Root, previous.Profile.Name, backend)
+ 	if err != nil {
+ 		return err
+@@ -135,6 +137,7 @@
+ }
+ 
+ func (e *resolutionEvidence) matches(ctx context.Context, p project.Project, previous Context) bool {
++	defer perftrace.Scope("routing.binding.evidence")()
+ 	if e.config == "" || configDigest(p.Config) != e.config || p.ResolvedRoot != e.projectRoot {
+ 		return false
+ 	}
+@@ -142,7 +145,9 @@
+ 	if err != nil || root != previous.Root {
+ 		return false
+ 	}
++	discovery := perftrace.Scope("routing.binding.discovery")
+ 	checkouts, err := e.owner.discover(ctx, p, checkoutScope{target: root, includeNested: true})
++	discovery()
+ 	if err != nil {
+ 		return false
+ 	}
+@@ -159,7 +164,9 @@
+ 	if err != nil || program != e.sdk.program || !hasSDKTools(e.sdk.root) || !e.sdk.sameDefaults(ctx) {
+ 		return false
+ 	}
++	sdk := perftrace.Scope("routing.binding.sdk-digest")
+ 	digest, err := fileDigest(ctx, program, 256<<20)
++	sdk()
+ 	if err != nil || digest != e.sdk.executable {
+ 		return false
+ 	}

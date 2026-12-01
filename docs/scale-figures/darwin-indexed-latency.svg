@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="471" viewBox="0 0 800 471">
+<style>text{font-family:ui-sans-serif,system-ui,sans-serif;fill:#263238}.title{font-size:19px;font-weight:700}.heading{font-size:14px;font-weight:700}.label{font-size:12px}.value{font-size:12px;font-weight:600}.axis{stroke:#b0bec5;stroke-width:1}.grid{stroke:#eceff1;stroke-width:1}</style>
+<rect width="100%" height="100%" fill="#fff"/>
+<text class="title" x="400.0" y="30" text-anchor="middle">Verified definition and references on Darwin arm64 · 1 worktree</text>
+<text class="heading" x="205.0" y="58" text-anchor="middle">Median warm query pair (ms)</text>
+<line class="axis" x1="185" y1="72" x2="185" y2="401"/>
+<line class="grid" x1="185" y1="109" x2="360" y2="109"/>
+<text class="label" x="177" y="101" text-anchor="end">Independent gopls</text>
+<rect x="185" y="88" width="12.72" height="22" rx="3" fill="#526695"/>
+<text class="value" x="203.72" y="103">37.191</text>
+<line class="grid" x1="185" y1="156" x2="360" y2="156"/>
+<text class="label" x="177" y="148" text-anchor="end">Shared gopls</text>
+<rect x="185" y="135" width="12.14" height="22" rx="3" fill="#b65f16"/>
+<text class="value" x="203.14" y="150">35.490</text>
+<line class="grid" x1="185" y1="203" x2="360" y2="203"/>
+<text class="label" x="177" y="195" text-anchor="end">Indexed MCP control</text>
+<rect x="185" y="182" width="175.00" height="22" rx="3" fill="#565b78"/>
+<text class="value" x="366.00" y="197">511.562</text>
+<line class="grid" x1="185" y1="250" x2="360" y2="250"/>
+<text class="label" x="177" y="242" text-anchor="end">APFS bulk leaves</text>
+<rect x="185" y="229" width="173.45" height="22" rx="3" fill="#6b5b95"/>
+<text class="value" x="364.45" y="244">507.032</text>
+<line class="grid" x1="185" y1="297" x2="360" y2="297"/>
+<text class="label" x="177" y="289" text-anchor="end">APFS bulk shallow</text>
+<rect x="185" y="276" width="174.00" height="22" rx="3" fill="#946538"/>
+<text class="value" x="365.00" y="291">508.631</text>
+<line class="grid" x1="185" y1="344" x2="360" y2="344"/>
+<text class="label" x="177" y="336" text-anchor="end">APFS batch serial</text>
+<rect x="185" y="323" width="85.16" height="22" rx="3" fill="#997440"/>
+<text class="value" x="276.16" y="338">248.940</text>
+<line class="grid" x1="185" y1="391" x2="360" y2="391"/>
+<text class="label" x="177" y="383" text-anchor="end">APFS batch parallel</text>
+<rect x="185" y="370" width="65.93" height="22" rx="3" fill="#0b796e"/>
+<text class="value" x="256.93" y="385">192.739</text>
+<text class="heading" x="595.0" y="58" text-anchor="middle">Median warm burst (s)</text>
+<line class="axis" x1="575" y1="72" x2="575" y2="401"/>
+<line class="grid" x1="575" y1="109" x2="750" y2="109"/>
+<text class="label" x="567" y="101" text-anchor="end">Independent gopls</text>
+<rect x="575" y="88" width="18.25" height="22" rx="3" fill="#526695"/>
+<text class="value" x="599.25" y="103">0.439</text>
+<line class="grid" x1="575" y1="156" x2="750" y2="156"/>
+<text class="label" x="567" y="148" text-anchor="end">Shared gopls</text>
+<rect x="575" y="135" width="12.22" height="22" rx="3" fill="#b65f16"/>
+<text class="value" x="593.22" y="150">0.294</text>
+<line class="grid" x1="575" y1="203" x2="750" y2="203"/>
+<text class="label" x="567" y="195" text-anchor="end">Indexed MCP control</text>
+<rect x="575" y="182" width="170.24" height="22" rx="3" fill="#565b78"/>
+<text class="value" x="751.24" y="197">4.092</text>
+<line class="grid" x1="575" y1="250" x2="750" y2="250"/>
+<text class="label" x="567" y="242" text-anchor="end">APFS bulk leaves</text>
+<rect x="575" y="229" width="172.68" height="22" rx="3" fill="#6b5b95"/>
+<text class="value" x="753.68" y="244">4.150</text>
+<line class="grid" x1="575" y1="297" x2="750" y2="297"/>
+<text class="label" x="567" y="289" text-anchor="end">APFS bulk shallow</text>
+<rect x="575" y="276" width="175.00" height="22" rx="3" fill="#946538"/>
+<text class="value" x="756.00" y="291">4.206</text>
+<line class="grid" x1="575" y1="344" x2="750" y2="344"/>
+<text class="label" x="567" y="336" text-anchor="end">APFS batch serial</text>
+<rect x="575" y="323" width="85.79" height="22" rx="3" fill="#997440"/>
+<text class="value" x="666.79" y="338">2.062</text>
+<line class="grid" x1="575" y1="391" x2="750" y2="391"/>
+<text class="label" x="567" y="383" text-anchor="end">APFS batch parallel</text>
+<rect x="575" y="370" width="66.03" height="22" rx="3" fill="#0b796e"/>
+<text class="value" x="647.03" y="385">1.587</text>
+</svg>

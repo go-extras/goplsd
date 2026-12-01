@@ -2219,3 +2219,101 @@ python3 scripts/compare_indexed_observations.py \
   --summary research/performance-evidence/fanotify-scale-summary.json \
   --figure docs/scale-figures/fanotify-scale.svg
 ```
+
+## Warm verification on macOS
+
+The Darwin arm64 experiments ran on APFS with Go 1.27.4 and the same pinned
+backend and public corpus as the [qualification workload](shared-index-experiment.md).
+Each trial used one active worktree and one saved-file client. It verified each
+definition/reference pair against the direct gopls oracle. The Go build and
+module caches came from the prepared fixture, each trial started with an empty
+gopls disk cache, and the OS file cache was uncontrolled. The analysis target
+was `linux/amd64` with cgo disabled. The host ran macOS 27.2.1. The Linux
+process-tree sampler provides no aggregate CPU or memory measurements here.
+
+The first matched block compared two ordinary gopls modes with the indexed
+MCP control and a prototype that batches APFS file change identities in leaf
+directories. The shallow-directory pilot also applied the same checks to
+external packages without embedded resources. Neither prototype produced a
+material end-to-end gain for separate indexed tool calls.
+
+| Mode | Trials | Verified warm pairs | Warm median | Observed range |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 2 | 16 | 37.2 ms | 31.8–152.9 ms |
+| Shared gopls | 2 | 16 | 35.5 ms | 32.7–44.4 ms |
+| Indexed MCP control | 2 | 16 | 511.6 ms | 498.3–527.1 ms |
+| APFS bulk leaf proof | 2 | 16 | 507.0 ms | 499.7–596.6 ms |
+| APFS bulk shallow proof | 1 | 8 | 508.6 ms | 488.1–591.3 ms |
+| APFS batch with serial shallow proof | 2 | 16 | 248.9 ms | 243.3–339.6 ms |
+| APFS batch with parallel shallow proof | 2 | 16 | 192.7 ms | 166.5–290.8 ms |
+
+![Warm query and burst medians for the macOS controls and APFS experiments](scale-figures/darwin-indexed-latency.svg)
+
+### Where the 509 ms goes
+
+A separate profiled trial used the shallow proof and verified 16 pairs as 32
+individual tool calls. The median pair took 509.0 ms. Each individual call
+observed 10,611 checkout entries in 46.9 ms and 15,072 external entries in
+173.3 ms, with a median for each stage. The two observations overlapped and
+reused all content digests. The gap between observations motivated a second
+trace using the existing batch API, which shares one routing and input proof
+across the two operations. Its median pair took 256.0 ms.
+
+| Batch stage | Observations | Median | Observed range |
+| --- | ---: | ---: | ---: |
+| Binding revalidation | 16 | 79.4 ms | 77.4–127.1 ms |
+| Git discovery within revalidation | 16 | 71.5 ms | 68.8–107.2 ms |
+| Go executable digest within revalidation | 16 | 7.3 ms | 7.1–19.3 ms |
+| Indexed lookup and response preparation | 16 | 1.0 ms | 0.8–1.2 ms |
+| Checkout proof | 16 | 45.9 ms | 42.5–144.5 ms |
+| External proof | 16 | 171.9 ms | 166.1–287.8 ms |
+
+Binding revalidation executes `Resolver.Revalidate` and checks Git worktree
+membership before the indexed lease runs. The external proof then checks
+packaged source input identities in `watch.reuseUnchangedSnapshot`. These
+figures account for the critical path. Checkout and external proof times
+should be compared as concurrent stages. In the first trace, the whole
+broker CPU profile, including startup, sampled 27.74 CPU seconds. Darwin raw
+syscalls accounted for 11.50 seconds. `validateReuseShallow` accounted for
+4.59 cumulative sampled CPU seconds.
+
+### Parallel package proof
+
+The third prototype splits the shallow external roots across at most four
+workers. Each worker owns a bounded descriptor cache. The first pass collects
+private selections and the second pass verifies the same selections against
+the published identities. A worker failure cancels the group and falls back
+to the full proof. The two matched blocks used the batch API, with the serial
+version first in one block and last in the other. The pooled warm median
+improved by 22.6%, from 248.9 to 192.7 ms. Median full burst time fell from
+2.062 to 1.587 seconds. All 32 warm pairs matched the oracle. An APFS fixture
+with 65 shallow package roots also verified that a new file in another
+partition invalidates the proof. The focused race tests passed three times,
+including coverage for an external hard link and writable mapping.
+
+The package prototype still has a roughly fivefold warm latency gap against
+both native controls. The measurements cover one saved-file client with a
+warm session and a small sample. The next comparison needs equivalent CPU
+and descriptor sampling, additional active worktrees, and edits under active
+editor and agent sessions. These changes remain experimental.
+
+### Reproduce the macOS trials
+
+Use the [recorded samples and relative trace spans](../research/performance-evidence/darwin-indexed-observations.json.gz)
+for the exact binary and fixture fingerprints and trial order. Build the
+control from `962340c`. To reproduce the experimental builds, start from
+`0ad1d89` and apply the [bulk leaves patch](../research/goplsd-patches/darwin-apfs-bulk-leaves.patch),
+then the [bulk shallow patch](../research/goplsd-patches/darwin-apfs-bulk-shallow.patch).
+For the parallel variant, apply the [parallel shallow patch](../research/goplsd-patches/darwin-apfs-parallel-shallow.patch)
+on top. Use `scripts/scale_indexed_mcp.py` with the prepared offline corpus,
+the matching oracle, the exact Go SDK and backend, `--scenarios saved
+--contexts 1 --rounds 8 --repeats 1 --extended --smoke`, and the appropriate
+arm. The smoke flag allows explicit Darwin binary hashes in place of the
+frozen Linux hashes. The `indexed-mcp` arm calls each tool separately. The
+`indexed-batch` arm uses one freshness proof for the same pair.
+
+Reproduce the two trace trials from the bulk shallow build with the
+[stage trace patch](../research/goplsd-patches/darwin-indexed-stage-trace.patch).
+Run with 16 rounds and `--trace-log` to record the warm spans. Add
+`--profiles` on a separate trial when measuring process profiles. Retain the
+format and timing of standalone controls when interpreting a trace.

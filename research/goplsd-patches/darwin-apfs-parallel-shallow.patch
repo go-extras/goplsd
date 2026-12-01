@@ -1,0 +1,109 @@
+diff --git a/internal/watch/fast_reuse.go b/internal/watch/fast_reuse.go
+index da42ca8..9d41e92 100644
+--- a/internal/watch/fast_reuse.go
++++ b/internal/watch/fast_reuse.go
+@@ -404,10 +404,48 @@ func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.F
+ 
+ func validateReuseShallow(ctx context.Context, options Options, manifest *reuseManifest, entries map[string]Fingerprint,
+ 	bulk map[string]struct{}, firstPass bool,
++) bool {
++	const minimumRootsPerWorker = 32
++	workers := min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers, len(manifest.shallow)/minimumRootsPerWorker)
++	if !bulkShallowSupported || workers < 2 {
++		return validateReuseShallowRange(ctx, options, manifest, entries, manifest.shallow, bulk, firstPass)
++	}
++
++	ctx, cancel := context.WithCancel(ctx)
++	defer cancel()
++	var group sync.WaitGroup
++	var selections []map[string]struct{}
++	chunkSize := (len(manifest.shallow) + workers - 1) / workers
++	for roots := range slices.Chunk(manifest.shallow, chunkSize) {
++		selected := bulk
++		if firstPass {
++			selected = make(map[string]struct{}, len(roots))
++			selections = append(selections, selected)
++		}
++		group.Go(func() {
++			if !validateReuseShallowRange(ctx, options, manifest, entries, roots, selected, firstPass) {
++				cancel()
++			}
++		})
++	}
++	group.Wait()
++	if ctx.Err() != nil {
++		return false
++	}
++	for _, selection := range selections {
++		maps.Copy(bulk, selection)
++	}
++	return true
++}
++
++// Each worker owns its descriptor cache. The first pass collects private
++// package selections, and the second pass only reads the merged selections.
++func validateReuseShallowRange(ctx context.Context, options Options, manifest *reuseManifest, entries map[string]Fingerprint,
++	roots []reuseShallowRoot, bulk map[string]struct{}, firstPass bool,
+ ) bool {
+ 	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root)}
+ 	defer cache.close()
+-	for _, shallow := range manifest.shallow {
++	for _, shallow := range roots {
+ 		if ctx.Err() != nil {
+ 			return false
+ 		}
+diff --git a/internal/watch/fast_reuse_bulk_darwin_test.go b/internal/watch/fast_reuse_bulk_darwin_test.go
+index 7c8c0f2..38e8be6 100644
+--- a/internal/watch/fast_reuse_bulk_darwin_test.go
++++ b/internal/watch/fast_reuse_bulk_darwin_test.go
+@@ -139,3 +139,50 @@ func TestBulkAPFSShallowProofMatchesSelectedScope(t *testing.T) {
+ 		t.Fatalf("new selected file did not invalidate the inventory: %v", err)
+ 	}
+ }
++
++func TestBulkAPFSParallelShallowProofRejectsChangedPackage(t *testing.T) {
++	root, err := filepath.EvalSymlinks(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	var filesystem unix.Statfs_t
++	if err := unix.Statfs(root, &filesystem); err != nil || unix.ByteSliceToString(filesystem.Fstypename[:]) != "apfs" {
++		t.Skip("requires an APFS fixture")
++	}
++	const packages = 65
++	const filesPerPackage = 8
++	roots := make([]string, packages)
++	for i := range roots {
++		dir := filepath.Join(root, fmt.Sprintf("p%03d", i))
++		if err := os.Mkdir(dir, 0o700); err != nil {
++			t.Fatal(err)
++		}
++		roots[i] = dir
++		for j := range filesPerPackage {
++			write(t, filepath.Join(dir, fmt.Sprintf("f%03d.go", j)), "package p\n")
++		}
++	}
++	options, err := Pin(Options{ShallowRoots: roots, MaxFiles: packages*filesPerPackage + 1, MaxBytes: 1 << 20, MaxRegistrations: 1})
++	if err != nil {
++		t.Fatal(err)
++	}
++	before, err := Scan(t.Context(), options)
++	if err != nil || before.reuseTree == nil {
++		t.Fatalf("initial scan: manifest=%t err=%v", before.reuseTree != nil, err)
++	}
++	if before.Entries[filepath.Join(roots[0], "f000.go")].ReuseIdentity == ([reuseIdentitySize]byte{}) {
++		t.Skip("APFS does not expose per-file generation identities")
++	}
++	covered := make(map[string]struct{})
++	if !validateReuseShallow(t.Context(), options, before.reuseTree, before.Entries, covered, true) || len(covered) != packages {
++		t.Fatalf("initial proof covered %d of %d package roots", len(covered), packages)
++	}
++	write(t, filepath.Join(roots[packages-1], "selected.go"), "package p\n")
++	if validateReuseShallow(t.Context(), options, before.reuseTree, before.Entries, covered, false) {
++		t.Fatal("final proof accepted a new file in another partition")
++	}
++	observed, err := ScanReuse(t.Context(), options, before)
++	if err != nil || observed.Revision == before.Revision {
++		t.Fatalf("new package input did not invalidate the inventory: %v", err)
++	}
++}

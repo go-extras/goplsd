@@ -1,0 +1,287 @@
+diff --git a/internal/watch/fast_reuse.go b/internal/watch/fast_reuse.go
+index 15667d7..da42ca8 100644
+--- a/internal/watch/fast_reuse.go
++++ b/internal/watch/fast_reuse.go
+@@ -45,6 +45,7 @@ type reuseManifestNode struct {
+ type reuseShallowRoot struct {
+ 	path     string
+ 	children []string
++	nodes    []int
+ }
+ 
+ // PrepareReuse attaches an in-memory validation plan to a restored immutable
+@@ -122,9 +123,12 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
+ 		shallowByPath[path] = len(manifest.shallow)
+ 		manifest.shallow = append(manifest.shallow, reuseShallowRoot{path: path})
+ 	}
+-	for _, node := range manifest.nodes {
++	for child, node := range manifest.nodes {
+ 		if index, ok := shallowByPath[filepath.Dir(node.path)]; ok {
+ 			manifest.shallow[index].children = append(manifest.shallow[index].children, filepath.Base(node.path))
++			if bulkShallowSupported {
++				manifest.shallow[index].nodes = append(manifest.shallow[index].nodes, child)
++			}
+ 		}
+ 	}
+ 	for index := range manifest.shallow {
+@@ -182,7 +186,11 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
+ 	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) {
+ 		return Snapshot{}, false, nil
+ 	}
+-	if !validateReuseShallow(ctx, options, manifest) {
++	var bulkShallow map[string]struct{}
++	if bulkShallowSupported {
++		bulkShallow = make(map[string]struct{})
++	}
++	if !validateReuseShallow(ctx, options, manifest, previous.Entries, bulkShallow, true) {
+ 		return Snapshot{}, false, nil
+ 	}
+ 	if !validateReuseExplicit(ctx, options, previous.Entries) {
+@@ -200,7 +208,7 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
+ 		go func() {
+ 			defer group.Done()
+ 			parents := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
+-				reusePath: reusePath, reuseFS: make(map[uint64]bool)}
++				reusePath: reusePath, reuseFS: make(map[uint64]bool), bulkShallow: bulkShallow}
+ 			defer parents.close()
+ 			for _, index := range partition {
+ 				if changed.Load() {
+@@ -218,7 +226,7 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
+ 		return Snapshot{}, false, failure(contextCode(err), err)
+ 	}
+ 	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) ||
+-		!validateReuseShallow(ctx, options, manifest) || !validateReuseExplicit(ctx, options, previous.Entries) {
++		!validateReuseShallow(ctx, options, manifest, previous.Entries, bulkShallow, false) || !validateReuseExplicit(ctx, options, previous.Entries) {
+ 		return Snapshot{}, false, nil
+ 	}
+ 	providers, ok := reuseGoProviders(ctx, options)
+@@ -394,7 +402,9 @@ func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.F
+ 	return child < 0
+ }
+ 
+-func validateReuseShallow(ctx context.Context, options Options, manifest *reuseManifest) bool {
++func validateReuseShallow(ctx context.Context, options Options, manifest *reuseManifest, entries map[string]Fingerprint,
++	bulk map[string]struct{}, firstPass bool,
++) bool {
+ 	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root)}
+ 	defer cache.close()
+ 	for _, shallow := range manifest.shallow {
+@@ -405,6 +415,19 @@ func validateReuseShallow(ctx context.Context, options Options, manifest *reuseM
+ 		if !ok {
+ 			return false
+ 		}
++		if bulkShallowSupported {
++			if firstPass {
++				if cache.validateBulkShallow(ctx, root, entries, shallow) {
++					bulk[shallow.path] = struct{}{}
++					continue
++				}
++			} else if _, selected := bulk[shallow.path]; selected {
++				if !cache.validateBulkShallow(ctx, root, entries, shallow) {
++					return false
++				}
++				continue
++			}
++		}
+ 		if err := readDirectory(root, func(name string) error {
+ 			_, expected := slices.BinarySearch(shallow.children, name)
+ 			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || expected {
+@@ -569,16 +592,22 @@ func validateReusePrefixes(ctx context.Context, options Options, manifest *reuse
+ }
+ 
+ type reuseParentCache struct {
+-	options   Options
+-	manifest  *reuseManifest
+-	opened    map[string]*os.Root
+-	reusePath contentReuseDomains
+-	reuseFS   map[uint64]bool
+-	buffer    [32 << 10]byte
++	options     Options
++	manifest    *reuseManifest
++	opened      map[string]*os.Root
++	reusePath   contentReuseDomains
++	reuseFS     map[uint64]bool
++	bulkShallow map[string]struct{}
++	buffer      [32 << 10]byte
+ }
+ 
+ func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fingerprint, index int) bool {
+ 	node := c.manifest.nodes[index]
++	if bulkShallowSupported {
++		if _, ok := c.bulkShallow[node.base]; ok && filepath.Dir(node.path) == node.base && entries[node.path].Mode.IsRegular() {
++			return true
++		}
++	}
+ 	if node.path == node.base {
+ 		root, ok := c.base(node.base)
+ 		return ok && c.validateRootNode(ctx, root, entries, index)
+diff --git a/internal/watch/fast_reuse_bulk_darwin.go b/internal/watch/fast_reuse_bulk_darwin.go
+index c6c1d7d..004fc0c 100644
+--- a/internal/watch/fast_reuse_bulk_darwin.go
++++ b/internal/watch/fast_reuse_bulk_darwin.go
+@@ -6,6 +6,7 @@ import (
+ 	"io/fs"
+ 	"os"
+ 	"path/filepath"
++	"strings"
+ 	"unsafe"
+ 
+ 	"golang.org/x/sys/unix"
+@@ -15,6 +16,8 @@ const bulkReuseCommon = unix.ATTR_CMN_RETURNED_ATTRS | unix.ATTR_CMN_NAME | unix
+ 	unix.ATTR_CMN_OBJTYPE | unix.ATTR_CMN_CRTIME | unix.ATTR_CMN_MODTIME | unix.ATTR_CMN_GEN_COUNT |
+ 	unix.ATTR_CMN_ACCESSMASK | unix.ATTR_CMN_FLAGS | unix.ATTR_CMN_FILEID
+ 
++const bulkShallowSupported = true
++
+ func bulkLeafNode(node reuseManifestNode) bool {
+ 	return node.childCount >= 8 && node.subtreeSize == node.childCount+1
+ }
+@@ -29,7 +32,7 @@ type bulkReuseFile struct {
+ // Unknown filesystem records return false to the ordinary validation path.
+ func (c *reuseParentCache) validateBulkLeaf(ctx context.Context, directory *os.Root, info fs.FileInfo,
+ 	entries map[string]Fingerprint, index int,
+-) (valid bool) {
++) bool {
+ 	node := c.manifest.nodes[index]
+ 	if !bulkLeafNode(node) || ctx.Err() != nil {
+ 		return false
+@@ -54,6 +57,33 @@ func (c *reuseParentCache) validateBulkLeaf(ctx context.Context, directory *os.R
+ 		}
+ 		files[filepath.Base(path)] = bulkReuseFile{path: path}
+ 	}
++	return c.validateBulkEntries(ctx, directory, entries, files, false)
++}
++
++// validateBulkShallow matches the ordinary shallow-root scope. Non-hidden
++// names outside the manifest may be directories, but a new regular file or
++// alias invalidates the package-input proof.
++func (c *reuseParentCache) validateBulkShallow(ctx context.Context, directory *os.Root,
++	entries map[string]Fingerprint, shallow reuseShallowRoot,
++) bool {
++	if len(shallow.nodes) < 8 || ctx.Err() != nil {
++		return false
++	}
++	files := make(map[string]bulkReuseFile, len(shallow.nodes))
++	for _, index := range shallow.nodes {
++		node := c.manifest.nodes[index]
++		fingerprint := entries[node.path]
++		if node.base != shallow.path || !fingerprint.Mode.IsRegular() || fingerprint.ReuseIdentity == ([reuseIdentitySize]byte{}) {
++			return false
++		}
++		files[filepath.Base(node.path)] = bulkReuseFile{path: node.path}
++	}
++	return c.validateBulkEntries(ctx, directory, entries, files, true)
++}
++
++func (c *reuseParentCache) validateBulkEntries(ctx context.Context, directory *os.Root,
++	entries map[string]Fingerprint, files map[string]bulkReuseFile, shallow bool,
++) (valid bool) {
+ 	listing, err := directory.Open(".")
+ 	if err != nil {
+ 		return false
+@@ -91,11 +121,14 @@ func (c *reuseParentCache) validateBulkLeaf(ctx context.Context, directory *os.R
+ 			if !ok {
+ 				return false
+ 			}
+-			if name == ".git" {
+-				continue
+-			}
+ 			file, ok := files[name]
+-			if !ok || file.seen || !bulkReuseRecordMatches(record, entries[file.path]) {
++			if !ok {
++				if name == ".git" || shallow && bulkReuseIgnoredShallow(record, name) {
++					continue
++				}
++				return false
++			}
++			if file.seen || !bulkReuseRecordMatches(record, entries[file.path]) {
+ 				return false
+ 			}
+ 			file.seen = true
+@@ -106,6 +139,16 @@ func (c *reuseParentCache) validateBulkLeaf(ctx context.Context, directory *os.R
+ 	return false
+ }
+ 
++func bulkReuseIgnoredShallow(record []byte, name string) bool {
++	const directory = 2 // Darwin VDIR.
++	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
++		return true
++	}
++	const required = unix.ATTR_CMN_DEVID | unix.ATTR_CMN_OBJTYPE
++	return len(record) >= 40 && binary.NativeEndian.Uint32(record[4:8])&required == required &&
++		binary.NativeEndian.Uint32(record[36:40]) == directory
++}
++
+ func bulkReuseRead(directory *os.File, buffer []byte) (int, bool) {
+ 	attributes := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Commonattr: bulkReuseCommon, Fileattr: unix.ATTR_FILE_DATALENGTH}
+ 	//nolint:staticcheck // The pure-Go build uses the same Darwin syscall ABI as getattrlist.
+diff --git a/internal/watch/fast_reuse_bulk_darwin_test.go b/internal/watch/fast_reuse_bulk_darwin_test.go
+index c1780e6..7c8c0f2 100644
+--- a/internal/watch/fast_reuse_bulk_darwin_test.go
++++ b/internal/watch/fast_reuse_bulk_darwin_test.go
+@@ -96,3 +96,46 @@ func TestBulkAPFSProofTracksExternalEditsAndWritableMappings(t *testing.T) {
+ 		t.Fatalf("reuse scan diverged from the full scan: err=%v", err)
+ 	}
+ }
++
++func TestBulkAPFSShallowProofMatchesSelectedScope(t *testing.T) {
++	root, err := filepath.EvalSymlinks(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	var filesystem unix.Statfs_t
++	if err := unix.Statfs(root, &filesystem); err != nil || unix.ByteSliceToString(filesystem.Fstypename[:]) != "apfs" {
++		t.Skip("requires an APFS fixture")
++	}
++	const fileCount = minimumParallelReuseEntries
++	for i := range fileCount {
++		write(t, filepath.Join(root, fmt.Sprintf("f%04d.go", i)), "package p\n")
++	}
++	if err := os.Mkdir(filepath.Join(root, "nested"), 0o700); err != nil {
++		t.Fatal(err)
++	}
++	write(t, filepath.Join(root, "nested", "ignored.go"), "package nested\n")
++	write(t, filepath.Join(root, "_ignored.go"), "package ignored\n")
++	pinned, err := Pin(Options{ShallowRoots: []string{root}, MaxFiles: fileCount + 2, MaxBytes: 1 << 20, MaxRegistrations: 1})
++	if err != nil {
++		t.Fatal(err)
++	}
++	previous, err := Scan(t.Context(), pinned)
++	if err != nil || previous.reuseTree == nil {
++		t.Fatalf("initial scan: manifest=%t err=%v", previous.reuseTree != nil, err)
++	}
++	if previous.Entries[filepath.Join(root, "f0000.go")].ReuseIdentity == ([reuseIdentitySize]byte{}) {
++		t.Skip("APFS does not expose per-file generation identities")
++	}
++	covered := make(map[string]struct{})
++	if !validateReuseShallow(t.Context(), pinned, previous.reuseTree, previous.Entries, covered, true) || len(covered) != 1 {
++		t.Fatal("bulk verification did not match the ordinary shallow scope")
++	}
++	write(t, filepath.Join(root, "selected.go"), "package p\n")
++	if validateReuseShallow(t.Context(), pinned, previous.reuseTree, previous.Entries, covered, false) {
++		t.Fatal("final bulk proof accepted a new selected file")
++	}
++	changed, err := ScanReuse(t.Context(), pinned, previous)
++	if err != nil || changed.Revision == previous.Revision {
++		t.Fatalf("new selected file did not invalidate the inventory: %v", err)
++	}
++}
+diff --git a/internal/watch/fast_reuse_bulk_other.go b/internal/watch/fast_reuse_bulk_other.go
+index c49d7ee..bbbe4a7 100644
+--- a/internal/watch/fast_reuse_bulk_other.go
++++ b/internal/watch/fast_reuse_bulk_other.go
+@@ -8,8 +8,14 @@ import (
+ 	"os"
+ )
+ 
++const bulkShallowSupported = false
++
+ func bulkLeafNode(reuseManifestNode) bool { return false }
+ 
+ func (*reuseParentCache) validateBulkLeaf(context.Context, *os.Root, fs.FileInfo, map[string]Fingerprint, int) bool {
+ 	return false
+ }
++
++func (*reuseParentCache) validateBulkShallow(context.Context, *os.Root, map[string]Fingerprint, reuseShallowRoot) bool {
++	return false
++}

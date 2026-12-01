@@ -1,0 +1,405 @@
+diff --git a/internal/watch/content_identity_darwin.go b/internal/watch/content_identity_darwin.go
+index c396ff7..e85e796 100644
+--- a/internal/watch/content_identity_darwin.go
++++ b/internal/watch/content_identity_darwin.go
+@@ -35,17 +35,20 @@ func contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byt
+ 	if !ok {
+ 		return [reuseIdentitySize]byte{}, false
+ 	}
++	return darwinReuseKey(uint32(stat.Dev), stat.Ino, stat.Birthtimespec.Sec, stat.Birthtimespec.Nsec, generation), true
++}
++
++func darwinReuseKey(device uint32, inode uint64, bornSeconds, bornNanos int64, generation uint32) [reuseIdentitySize]byte {
+ 	var data [5 * 8]byte
+-	// #nosec G115 -- the negative dev_t values were rejected above.
+-	binary.LittleEndian.PutUint64(data[0:8], uint64(stat.Dev))
+-	binary.LittleEndian.PutUint64(data[8:16], stat.Ino)
++	binary.LittleEndian.PutUint64(data[0:8], uint64(device))
++	binary.LittleEndian.PutUint64(data[8:16], inode)
+ 	// #nosec G115 -- two's-complement bit encoding intentionally preserves pre-epoch birth times.
+-	binary.LittleEndian.PutUint64(data[16:24], uint64(stat.Birthtimespec.Sec))
++	binary.LittleEndian.PutUint64(data[16:24], uint64(bornSeconds))
+ 	// #nosec G115 -- two's-complement bit encoding intentionally preserves the signed ABI field.
+-	binary.LittleEndian.PutUint64(data[24:32], uint64(stat.Birthtimespec.Nsec))
++	binary.LittleEndian.PutUint64(data[24:32], uint64(bornNanos))
+ 	binary.LittleEndian.PutUint64(data[32:40], uint64(generation))
+ 	digest := sha256.Sum256(data[:])
+-	return [reuseIdentitySize]byte(digest[:reuseIdentitySize]), true
++	return [reuseIdentitySize]byte(digest[:reuseIdentitySize])
+ }
+ 
+ func fileGeneration(path string) (uint32, bool) {
+diff --git a/internal/watch/fast_reuse.go b/internal/watch/fast_reuse.go
+index c4e1260..15667d7 100644
+--- a/internal/watch/fast_reuse.go
++++ b/internal/watch/fast_reuse.go
+@@ -271,8 +271,12 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
+ 		if err != nil {
+ 			return false
+ 		}
+-		valid := os.SameFile(info, opened) && c.validateDirectory(ctx, directory, opened, entries, index)
+-		if valid {
++		valid := os.SameFile(info, opened)
++		bulk := valid && c.validateBulkLeaf(ctx, directory, opened, entries, index)
++		if !bulk {
++			valid = valid && c.validateDirectory(ctx, directory, opened, entries, index)
++		}
++		if valid && !bulk {
+ 			for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
+ 				if !c.validateNode(ctx, directory, entries, int(child)) {
+ 					valid = false
+@@ -283,6 +287,9 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
+ 		if valid {
+ 			after, err := parent.Lstat(name)
+ 			valid = err == nil && os.SameFile(opened, after) && c.validateDirectoryFence(ctx, directory, after, entries, index)
++			if valid && bulk {
++				valid = c.validateBulkLeaf(ctx, directory, after, entries, index)
++			}
+ 		}
+ 		return directory.Close() == nil && valid
+ 	}
+@@ -332,16 +339,23 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root,
+ 	node := c.manifest.nodes[index]
+ 	entry := entries[node.path]
+ 	info, err := root.Stat(".")
+-	if err != nil || !entry.Mode.IsDir() || info.Mode() != entry.Mode || !c.validateDirectory(ctx, root, info, entries, index) {
++	if err != nil || !entry.Mode.IsDir() || info.Mode() != entry.Mode {
+ 		return false
+ 	}
+-	for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
+-		if !c.validateNode(ctx, root, entries, int(child)) {
++	bulk := c.validateBulkLeaf(ctx, root, info, entries, index)
++	if !bulk {
++		if !c.validateDirectory(ctx, root, info, entries, index) {
+ 			return false
+ 		}
++		for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
++			if !c.validateNode(ctx, root, entries, int(child)) {
++				return false
++			}
++		}
+ 	}
+ 	after, err := root.Stat(".")
+-	return err == nil && os.SameFile(info, after) && c.validateDirectoryFence(ctx, root, after, entries, index)
++	return err == nil && os.SameFile(info, after) && c.validateDirectoryFence(ctx, root, after, entries, index) &&
++		(!bulk || c.validateBulkLeaf(ctx, root, after, entries, index))
+ }
+ 
+ func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.FileInfo, manifest *reuseManifest, entries map[string]Fingerprint, index int) bool {
+@@ -496,7 +510,7 @@ func manifestFrontier(manifest *reuseManifest, limit int) ([]int, []int) {
+ 		var largest int32
+ 		for position, index := range frontier {
+ 			node := manifest.nodes[index]
+-			if node.childCount != 0 && node.subtreeSize > largest {
++			if node.childCount != 0 && node.subtreeSize > largest && !bulkLeafNode(node) {
+ 				largestAt, largest = position, node.subtreeSize
+ 			}
+ 		}
+diff --git a/internal/watch/fast_reuse_bulk_darwin.go b/internal/watch/fast_reuse_bulk_darwin.go
+new file mode 100644
+index 0000000..c6c1d7d
+--- /dev/null
++++ b/internal/watch/fast_reuse_bulk_darwin.go
+@@ -0,0 +1,177 @@
++package watch
++
++import (
++	"context"
++	"encoding/binary"
++	"io/fs"
++	"os"
++	"path/filepath"
++	"unsafe"
++
++	"golang.org/x/sys/unix"
++)
++
++const bulkReuseCommon = unix.ATTR_CMN_RETURNED_ATTRS | unix.ATTR_CMN_NAME | unix.ATTR_CMN_DEVID |
++	unix.ATTR_CMN_OBJTYPE | unix.ATTR_CMN_CRTIME | unix.ATTR_CMN_MODTIME | unix.ATTR_CMN_GEN_COUNT |
++	unix.ATTR_CMN_ACCESSMASK | unix.ATTR_CMN_FLAGS | unix.ATTR_CMN_FILEID
++
++func bulkLeafNode(node reuseManifestNode) bool {
++	return node.childCount >= 8 && node.subtreeSize == node.childCount+1
++}
++
++type bulkReuseFile struct {
++	path string
++	seen bool
++}
++
++// validateBulkLeaf replaces individual observations only when every file in an
++// APFS leaf directory supplies the same qualified identity as its saved proof.
++// Unknown filesystem records return false to the ordinary validation path.
++func (c *reuseParentCache) validateBulkLeaf(ctx context.Context, directory *os.Root, info fs.FileInfo,
++	entries map[string]Fingerprint, index int,
++) (valid bool) {
++	node := c.manifest.nodes[index]
++	if !bulkLeafNode(node) || ctx.Err() != nil {
++		return false
++	}
++	entry := entries[node.path]
++	identity, err := directoryIdentity(directory, info)
++	if err != nil || identity != entry.DirectoryIdentity || info.Mode() != entry.Mode {
++		return false
++	}
++	if entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
++		current, ok := c.contentReuseIdentity(node.path, info)
++		if !ok || current != entry.ReuseIdentity {
++			return false
++		}
++	}
++	files := make(map[string]bulkReuseFile, node.childCount)
++	for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
++		path := c.manifest.nodes[child].path
++		fingerprint := entries[path]
++		if !fingerprint.Mode.IsRegular() || fingerprint.ReuseIdentity == ([reuseIdentitySize]byte{}) {
++			return false
++		}
++		files[filepath.Base(path)] = bulkReuseFile{path: path}
++	}
++	listing, err := directory.Open(".")
++	if err != nil {
++		return false
++	}
++	defer func() {
++		if err := listing.Close(); err != nil {
++			valid = false
++		}
++	}()
++	var filesystem unix.Statfs_t
++	if err := unix.Fstatfs(int(listing.Fd()), &filesystem); err != nil || unix.ByteSliceToString(filesystem.Fstypename[:]) != "apfs" {
++		return false
++	}
++	var seen int
++	for ctx.Err() == nil {
++		records, ok := bulkReuseRead(listing, c.buffer[:])
++		if !ok {
++			return false
++		}
++		if records == 0 {
++			return seen == len(files)
++		}
++		remaining := c.buffer[:]
++		for range records {
++			if len(remaining) < 4 {
++				return false
++			}
++			length := int(binary.NativeEndian.Uint32(remaining[:4]))
++			if length < 32 || length > len(remaining) || length%8 != 0 {
++				return false
++			}
++			record := remaining[:length]
++			remaining = remaining[length:]
++			name, ok := bulkReuseName(record)
++			if !ok {
++				return false
++			}
++			if name == ".git" {
++				continue
++			}
++			file, ok := files[name]
++			if !ok || file.seen || !bulkReuseRecordMatches(record, entries[file.path]) {
++				return false
++			}
++			file.seen = true
++			files[name] = file
++			seen++
++		}
++	}
++	return false
++}
++
++func bulkReuseRead(directory *os.File, buffer []byte) (int, bool) {
++	attributes := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Commonattr: bulkReuseCommon, Fileattr: unix.ATTR_FILE_DATALENGTH}
++	//nolint:staticcheck // The pure-Go build uses the same Darwin syscall ABI as getattrlist.
++	// #nosec G103 -- The synchronous call receives exact request and result buffers and retains neither pointer.
++	count, _, errno := unix.Syscall6(unix.SYS_GETATTRLISTBULK, directory.Fd(), uintptr(unsafe.Pointer(&attributes)),
++		uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)), unix.FSOPT_ATTR_CMN_EXTENDED, 0)
++	if errno != 0 || count > uintptr(len(buffer)/32) {
++		return 0, false
++	}
++	return int(count), true
++}
++
++func bulkReuseName(record []byte) (string, bool) {
++	if binary.NativeEndian.Uint32(record[4:8])&unix.ATTR_CMN_NAME == 0 {
++		return "", false
++	}
++	// Attribute references count from the reference field at byte 24. A high
++	// offset, including a negative signed offset, cannot point into this record.
++	start := 24 + int(binary.NativeEndian.Uint32(record[24:28]))
++	length := int(binary.NativeEndian.Uint32(record[28:32]))
++	if start < 32 || start >= len(record) || length <= 1 || length > len(record)-start || record[start+length-1] != 0 {
++		return "", false
++	}
++	return string(record[start : start+length-1]), true
++}
++
++func bulkReuseRecordMatches(record []byte, expected Fingerprint) bool {
++	const regularFile = 1 // Darwin VREG.
++	if len(record) < 100 || binary.NativeEndian.Uint32(record[4:8]) != bulkReuseCommon ||
++		binary.NativeEndian.Uint32(record[16:20]) != unix.ATTR_FILE_DATALENGTH ||
++		binary.NativeEndian.Uint32(record[36:40]) != regularFile ||
++		binary.NativeEndian.Uint32(record[76:80])&unix.SF_FIRMLINK != 0 {
++		return false
++	}
++	mode := binary.NativeEndian.Uint32(record[72:76])
++	size := binary.NativeEndian.Uint64(record[92:100])
++	// #nosec G115 -- Darwin timespec fields are signed and retain their bit pattern.
++	modifiedSeconds := int64(binary.NativeEndian.Uint64(record[56:64]))
++	modifiedNanos := binary.NativeEndian.Uint64(record[64:72])
++	generation := binary.NativeEndian.Uint32(record[80:84])
++	// #nosec G115 -- Time.Nanosecond always returns a value in [0, 999999999].
++	expectedNanos := uint64(expected.Modified.Nanosecond())
++	if generation == 0 || expected.Size < 0 || size != uint64(expected.Size) ||
++		modifiedSeconds != expected.Modified.Unix() || modifiedNanos != expectedNanos ||
++		mode&0o7777 != bulkReuseMode(expected.Mode) {
++		return false
++	}
++	device := binary.NativeEndian.Uint32(record[32:36])
++	inode := binary.NativeEndian.Uint64(record[84:92])
++	// #nosec G115 -- Darwin timespec fields are signed and retain their bit pattern.
++	bornSeconds := int64(binary.NativeEndian.Uint64(record[40:48]))
++	// #nosec G115 -- Darwin timespec fields are signed and retain their bit pattern.
++	bornNanos := int64(binary.NativeEndian.Uint64(record[48:56]))
++	return darwinReuseKey(device, inode, bornSeconds, bornNanos, generation) == expected.ReuseIdentity
++}
++
++func bulkReuseMode(mode fs.FileMode) uint32 {
++	permissions := uint32(mode.Perm())
++	if mode&fs.ModeSetuid != 0 {
++		permissions |= unix.S_ISUID
++	}
++	if mode&fs.ModeSetgid != 0 {
++		permissions |= unix.S_ISGID
++	}
++	if mode&fs.ModeSticky != 0 {
++		permissions |= unix.S_ISVTX
++	}
++	return permissions
++}
+diff --git a/internal/watch/fast_reuse_bulk_darwin_test.go b/internal/watch/fast_reuse_bulk_darwin_test.go
+new file mode 100644
+index 0000000..c1780e6
+--- /dev/null
++++ b/internal/watch/fast_reuse_bulk_darwin_test.go
+@@ -0,0 +1,98 @@
++package watch
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"golang.org/x/sys/unix"
++)
++
++func TestBulkAPFSProofTracksExternalEditsAndWritableMappings(t *testing.T) {
++	root, err := filepath.EvalSymlinks(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	var filesystem unix.Statfs_t
++	if err := unix.Statfs(root, &filesystem); err != nil || unix.ByteSliceToString(filesystem.Fstypename[:]) != "apfs" {
++		t.Skip("requires an APFS fixture")
++	}
++	const fileCount = minimumParallelReuseEntries
++	for i := range fileCount {
++		write(t, filepath.Join(root, fmt.Sprintf("f%04d.go", i)), "package p\n")
++	}
++	selected := filepath.Join(root, "f0000.go")
++	outside := filepath.Join(t.TempDir(), "outside.go")
++	if err := os.Link(selected, outside); err != nil {
++		t.Fatal(err)
++	}
++	options := Options{Roots: []string{root}, MaxFiles: fileCount + 2, MaxBytes: 1 << 20, MaxRegistrations: 1}
++	previous, err := Scan(t.Context(), options)
++	if err != nil || previous.reuseTree == nil || len(previous.reuseTree.roots) != 1 {
++		t.Fatalf("initial scan: manifest=%t err=%v", previous.reuseTree != nil, err)
++	}
++	if previous.Entries[selected].ReuseIdentity == ([reuseIdentitySize]byte{}) {
++		t.Skip("APFS does not expose per-file generation identities")
++	}
++	anchor, err := os.OpenRoot(root)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := anchor.Close(); err != nil {
++			t.Error(err)
++		}
++	})
++	info, err := anchor.Stat(".")
++	if err != nil {
++		t.Fatal(err)
++	}
++	cache := reuseParentCache{manifest: previous.reuseTree, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool)}
++	index := previous.reuseTree.roots[0]
++	if !cache.validateBulkLeaf(t.Context(), anchor, info, previous.Entries, index) {
++		t.Fatal("bulk parser did not reproduce the ordinary inventory proof")
++	}
++	if warm, err := ScanReuse(t.Context(), options, previous); err != nil || warm.Revision != previous.Revision || warm.HashedBytes != 0 {
++		t.Fatalf("unchanged scan: hash bytes=%d err=%v", warm.HashedBytes, err)
++	}
++
++	// #nosec G304 -- this path is an owned fixture link to the selected source.
++	file, err := os.OpenFile(outside, os.O_RDWR, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := file.Close(); err != nil {
++			t.Error(err)
++		}
++	})
++	mapping, err := unix.Mmap(int(file.Fd()), 0, len("package p\n"), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := unix.Munmap(mapping); err != nil {
++			t.Error(err)
++		}
++	})
++	if cache.validateBulkLeaf(t.Context(), anchor, info, previous.Entries, index) {
++		t.Fatal("bulk proof accepted a file with a writable shared mapping")
++	}
++	mapping[8] = 'q'
++	if err := unix.Msync(mapping, unix.MS_SYNC); err != nil {
++		t.Fatal(err)
++	}
++	timestamp := previous.Entries[selected].Modified
++	if err := os.Chtimes(outside, timestamp, timestamp); err != nil {
++		t.Fatal(err)
++	}
++	changed, err := ScanReuse(t.Context(), options, previous)
++	if err != nil || changed.Revision == previous.Revision || changed.HashedBytes == 0 {
++		t.Fatalf("mapped edit with restored time: hash bytes=%d err=%v", changed.HashedBytes, err)
++	}
++	exact, err := Scan(t.Context(), options)
++	if err != nil || exact.Revision != changed.Revision {
++		t.Fatalf("reuse scan diverged from the full scan: err=%v", err)
++	}
++}
+diff --git a/internal/watch/fast_reuse_bulk_other.go b/internal/watch/fast_reuse_bulk_other.go
+new file mode 100644
+index 0000000..c49d7ee
+--- /dev/null
++++ b/internal/watch/fast_reuse_bulk_other.go
+@@ -0,0 +1,15 @@
++//go:build !darwin
++
++package watch
++
++import (
++	"context"
++	"io/fs"
++	"os"
++)
++
++func bulkLeafNode(reuseManifestNode) bool { return false }
++
++func (*reuseParentCache) validateBulkLeaf(context.Context, *os.Root, fs.FileInfo, map[string]Fingerprint, int) bool {
++	return false
++}
