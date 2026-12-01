@@ -634,8 +634,12 @@
             <option value="macCheckoutMixed">macOS · five worktrees and one editor versus gopls</option>
             <option value="macNativeGCDirect">macOS · new mixed-workload gopls controls</option>
             <option value="macNativeGC">macOS · native gopls GC and mixed-workload memory</option>
-            <option value="macSparseProofDirect" selected>macOS · smaller bulk leaves versus direct gopls</option>
-            <option value="macRelativeSparseMCP">macOS · relative file attributes through MCP</option>
+            <option value="macRelativeMixedDirect" selected>macOS · local mixed workload versus direct gopls</option>
+            <option value="macSparseProofDirect">macOS · smaller bulk leaves versus direct gopls</option>
+            <option value="macRelativeSparseMCP">macOS · relative file attributes, repeated MCP comparison</option>
+            <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
+            <option value="macFSEventFlush">macOS · FSEvents synchronous flush experiment</option>
+            <option value="macSparseRewind">macOS · rewinding the bulk directory stream</option>
             <option value="macRelativeSparseProof">macOS · relative file attributes for small leaves</option>
             <option value="macSparseProofMixed">macOS · small bulk leaves with a live editor</option>
             <option value="macSparseProofThresholds">macOS · direct bulk proof thresholds</option>
@@ -825,8 +829,8 @@
           <p>Each step has an automatic stop criterion. A microbenchmark win must survive the full indexed workload before it changes production.</p>
         </div>
         <div class="roadmap">
-          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Repeat the relative APFS attribute comparison</h3><p>The first MCP pair reduced warm CPU by 17% and raised peak footprint by 9.5%. Repeat in reverse order and with an editor. Keep the two observation fences and compare mixed-workload p95 and peak footprint.</p></div>
-          <div class="roadmap-time">P0</div><div class="roadmap-item"><h3>Replace periodic polling with a change journal</h3><p>FSEvents on macOS and directory inotify on Linux feed manifest-index dirty sets. Overflow, gaps, replacement, and unsupported filesystems use the existing complete proof. Preserve both response fences.</p></div>
+          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Explain footprint variation and reduce checkout work</h3><p>The relative APFS proof reduced warm CPU in four counterbalanced blocks. Account for the saved-file footprint increase and address remaining directory opens before selecting a default.</p></div>
+          <div class="roadmap-time">P0</div><div class="roadmap-item"><h3>Qualify change journals for freshness</h3><p>Linux journal reuse has a fail-closed coverage check. On macOS, the FSEvents synchronous flush returned before any of 200 observed mutations reached the callback. Use it as a scheduling hint and keep the request-time proof.</p></div>
           <div class="roadmap-time">Fallback</div><div class="roadmap-item"><h3>Build two bulk metadata backends</h3><p>Use Linux <code>getdents64/statx</code> and macOS <code>getattrlistbulk</code> to make overflow reconciliation cheap. Stop if scanner CPU/allocations improve less than 20%.</p></div>
           <div class="roadmap-time">Parallel research</div><div class="roadmap-item"><h3>Prototype shared semantic base + delta</h3><p>Freeze one repository/build profile, fork 1/5/10 worktrees, modify bounded package sets, and compare total PSS and semantic answers against independent gopls.</p></div>
           <div class="roadmap-time">Low level</div><div class="roadmap-item"><h3>Measure PGO, unsafe, and worker arenas</h3><p>Apply them only inside profiled journal and reconciliation loops. Retain changes only when full-product CPU or latency improves by at least 10% with a portable fallback.</p></div>
@@ -847,6 +851,7 @@
           <a href="../research/m3-evidence/ptah-scale.csv">Direct worktree comparison CSV</a>
           <a href="m3-measurements.md#session-comparison">Four-route M3 session control</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-proof.json.gz">Small APFS leaf samples and source patches</a>
+          <a href="../research/performance-evidence/darwin-sparse-directory-repeat.json.gz">APFS repeat, direct controls, and FSEvents samples</a>
           <a href="indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory">Full reconciliation narrative</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-one-summary.json">One-context summary</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-five-summary.json">Five-context summary</a>
@@ -1227,13 +1232,15 @@
                ["goplsd, 2 files", "candidate", 217.1, 230.6, 11.98, 523, 955]]
       },
       macRelativeSparseMCP: {
-        title: "Relative file attributes lowered latency and CPU in a live MCP pair",
-        context: "Five indexed worktrees and no native sessions. One 40-pair trial per build, with the prototype first. Peak footprint rose 9.5%.",
-        evidence: "live-mcp-with-descriptor-relative-file-attributes",
+        title: "Relative file attributes lowered saved-file latency and CPU in both blocks",
+        context: "Five indexed worktrees and no native sessions. Two counterbalanced 40-pair trials per build. Settled footprint rose by up to 338 MiB.",
+        evidence: "repeating-the-descriptor-relative-apfs-proof",
         metrics: [["Saved-file p50", "ms", 1], ["Observed p95", "ms", 1], ["Broker own warm CPU", "s", 2],
                   ["Tree warm CPU", "s", 2], ["Settled tree footprint", "MiB", 0], ["Largest sampled peak", "MiB", 0]],
-        rows: [["Two-file bulk threshold", "baseline", 228.3, 241.9, 11.48, 12.50, 469, 932],
-               ["Relative file attributes", "candidate", 191.6, 200.3, 9.40, 10.37, 472, 1021]]
+        rows: [["Block 1, two-file bulk threshold", "baseline", 228.3, 241.9, 11.48, 12.50, 469, 932],
+               ["Block 1, relative file attributes", "candidate", 191.6, 200.3, 9.40, 10.37, 472, 1021],
+               ["Block 2, two-file bulk threshold", "baseline", 219.5, 224.3, 11.13, 12.17, 452, 899],
+               ["Block 2, relative file attributes", "candidate", 195.4, 211.3, 9.29, 10.35, 790, 876]]
       },
       macSparseProofMixed: {
         title: "Fewer bulk directory opens lowered broker CPU with a live editor",
@@ -1243,6 +1250,45 @@
                   ["Observed p95", "ms", 1], ["Settled tree footprint", "MiB", 0], ["Largest sampled peak", "MiB", 0]],
         rows: [["Five-file control", "baseline", 12.26, 13.31, 240.2, 265.4, 6565, 6821],
                ["Two-file bulk threshold", "candidate", 11.25, 13.81, 229.0, 363.6, 5488, 6613]]
+      },
+      macRelativeSparseMixed: {
+        title: "Relative file attributes reduced warm CPU in both mixed blocks",
+        context: "Five indexed worktrees plus one native editor. Two counterbalanced 40-pair trials per build, plus eight overlay queries in each trial. The direction of the footprint changes differed between blocks.",
+        evidence: "repeated-comparison-with-an-active-editor",
+        metrics: [["Saved-file p50", "ms", 1], ["Observed p95", "ms", 1], ["Broker own warm CPU", "s", 2],
+                  ["Tree warm CPU", "s", 2], ["Settled tree footprint", "MiB", 0], ["Largest sampled peak", "MiB", 0]],
+        rows: [["Block 1, two-file bulk threshold", "baseline", 237.7, 457.2, 11.32, 14.85, 5132, 6923],
+               ["Block 1, relative file attributes", "candidate", 203.7, 299.2, 9.14, 11.90, 5646, 6726],
+               ["Block 2, two-file bulk threshold", "baseline", 260.8, 527.7, 11.52, 14.95, 6912, 6991],
+               ["Block 2, relative file attributes", "candidate", 231.6, 451.0, 9.60, 12.93, 6608, 7092]]
+      },
+      macRelativeMixedDirect: {
+        title: "The relative proof narrowed the CPU gap with direct gopls",
+        context: "Five saved-file clients and one editor. Two trials per indexed variant and one per direct mode. The shared daemon had the lowest saved-file median and warm CPU in this series.",
+        evidence: "direct-gopls-controls-with-an-active-editor",
+        metrics: [["Saved-file p50", "ms", 1], ["Observed p95", "ms", 1], ["Overlay p50", "ms", 2],
+                  ["Tree warm CPU", "s", 2], ["Settled tree footprint", "MiB", 0], ["Largest sampled peak", "MiB", 0]],
+        rows: [["Six independent gopls processes", "baseline", 303.1, 663.5, 1.58, 16.76, 15565, 15974],
+               ["One shared gopls daemon", "baseline", 106.8, 170.5, 1.66, 5.93, 11020, 11021],
+               ["goplsd, two-file bulk threshold", "baseline", 248.8, 527.7, 0.94, 14.90, 6022, 6991],
+               ["goplsd, relative file attributes", "candidate", 224.4, 450.9, 0.96, 12.41, 6127, 7092]]
+      },
+      macFSEventFlush: {
+        title: "A synchronous FSEvents flush returned before the mutation event",
+        context: "Two local APFS runs with a confirmed live stream. Each mutation was visible to a fresh read first. Later events were counted after the final marker, and after synchronization and unmapping for the mapped case.",
+        evidence: "can-fsevents-replace-a-request-time-directory-scan",
+        metrics: [["Matching event at flush return", "of 40", 0], ["Matching event by final observation", "of 40", 0], ["Median flush", "µs", 1]],
+        rows: [["Same-stat write, closed", "baseline", 0, 40, 62.1], ["Same-stat write, held open", "baseline", 0, 40, 62.4],
+               ["External hard link", "baseline", 0, 40, 56.7], ["Atomic replacement", "baseline", 0, 40, 63.1],
+               ["Second mapped write", "baseline", 0, 40, 29.4]]
+      },
+      macSparseRewind: {
+        title: "Rewinding the bulk descriptor gave mixed scanner timing",
+        context: "Four samples per cell. Both variants read and compare the same metadata twice. The five-checkout ranges overlap, and the rewind variant has a higher one-checkout median.",
+        evidence: "rewinding-the-bulk-directory-stream",
+        metrics: [["One checkout median", "ms", 2], ["Five concurrent checkout median", "ms", 2], ["Five-checkout bytes allocated per pass", "bytes", 0]],
+        rows: [["Relative file attributes", "baseline", 23.09, 95.86, 23715036],
+               ["Relative attributes and rewind", "candidate", 26.66, 92.59, 23371774]]
       },
       macRelativeSparseProof: {
         title: "Relative file attributes shorten the isolated checkout proof",

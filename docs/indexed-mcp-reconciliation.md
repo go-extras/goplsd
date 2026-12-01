@@ -4311,3 +4311,130 @@ place the attached `benchmarkSource` at `internal/watch/parallel_bench_test.go`,
 set `GOPLSD_WATCH_BENCH_WORKTREES` to the prepared fixture worktrees, and run
 `BenchmarkScanExistingTreeReuse` and `BenchmarkScanExistingWorktreesReuse`
 at `-benchtime=5x`, reversing the arm order in the second block.
+
+## Repeating the descriptor-relative APFS proof
+
+The saved-file repeat reversed the original order while keeping the five
+clients, eight rounds, executable digests, and oracle fixed. Both blocks used
+50 checkout observations and 23 shared dependency observations per arm.
+
+| Block | Mode | Saved-file p50 | Observed p95 | Broker own warm CPU | Whole-tree warm CPU | Settled / peak footprint |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| First | Two-file bulk threshold | 228.3 ms | 241.9 ms | 11.48 s | 12.50 s | 469 / 932 MiB |
+| First | Relative file attributes | 191.6 ms | 200.3 ms | 9.40 s | 10.37 s | 472 / 1,021 MiB |
+| Reverse | Two-file bulk threshold | 219.5 ms | 224.3 ms | 11.13 s | 12.17 s | 452 / 899 MiB |
+| Reverse | Relative file attributes | 195.4 ms | 211.3 ms | 9.29 s | 10.35 s | 790 / 876 MiB |
+
+Both blocks reduced median latency by 11.0–16.1% and whole-tree warm CPU
+by 14.9–17.0%. The largest additional settled footprint was 338 MiB in the
+reverse block. The broker accounted for that increase, from 416 to 754 MiB.
+Each settled result is one whole-tree sample following the 20-second settle
+window. These samples do not isolate Go live heap, unreleased pages, or
+other private memory.
+
+### Repeated comparison with an active editor
+
+Each block kept five indexed MCP worktrees and one native editor active. The
+same executor, backend, source revision, and oracle verified 40 saved-file
+pairs and eight overlay queries per trial. The order was control, candidate,
+candidate, control. Each arm still performed 50 checkout observations and
+23 shared dependency observations.
+
+| Block | Mode | Saved-file p50 | Observed p95 | Overlay p50 | Broker own warm CPU | Tree warm CPU | Settled / peak footprint |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| First | Two-file bulk threshold | 237.7 ms | 457.2 ms | 1.81 ms | 11.32 s | 14.85 s | 5,132 / 6,923 MiB |
+| First | Relative file attributes | 203.7 ms | 299.2 ms | 0.72 ms | 9.14 s | 11.90 s | 5,646 / 6,726 MiB |
+| Reverse | Two-file bulk threshold | 260.8 ms | 527.7 ms | 0.62 ms | 11.52 s | 14.95 s | 6,912 / 6,991 MiB |
+| Reverse | Relative file attributes | 231.6 ms | 451.0 ms | 0.98 ms | 9.60 s | 12.93 s | 6,608 / 7,092 MiB |
+
+Whole-tree warm CPU fell by 13.5–19.9%, broker CPU by 16.7–19.2%, and
+saved-file median latency by 11.2–14.3%. Observed p95 fell by 14.5–34.6%.
+Settled footprint rose 10.0% in the first block and fell 4.4% in the
+reverse block. The eight overlay samples per trial show timing variation.
+The focused APFS regression also confirmed that relative attributes reject a
+previously qualified file while a writable mapping exposes changed bytes.
+
+### Direct gopls controls with an active editor
+
+The independent and retained shared gopls modes each ran one trial after
+the indexed blocks, with five saved-file LSP sessions and one editor
+session. Both used the same pinned backend and oracle as the indexed
+comparisons. Request and overlay times are pooled within mode. The table
+reports median CPU and settled footprint, and the highest sampled peak.
+
+| Mode | Trials | Saved-file p50 | Observed p95 | Overlay p50 | Warm CPU | Settled / peak footprint |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Six independent gopls processes | 1 | 303.1 ms | 663.5 ms | 1.58 ms | 16.76 s | 15,565 / 15,974 MiB |
+| One shared gopls daemon | 1 | 106.8 ms | 170.5 ms | 1.66 ms | 5.93 s | 11,020 / 11,021 MiB |
+| goplsd, two-file bulk threshold | 2 | 248.8 ms | 527.7 ms | 0.94 ms | 14.90 s | 6,022 / 6,991 MiB |
+| goplsd, relative file attributes | 2 | 224.4 ms | 450.9 ms | 0.96 ms | 12.41 s | 6,127 / 7,092 MiB |
+
+The relative prototype used 60.6% less settled footprint than independent
+gopls and 44.4% less than shared gopls. Its median and warm CPU were lower
+than the independent trial and about 2.1 times the shared trial. Both direct
+modes showed different timing in previous blocks, including the independent
+trial at 198.0 ms and 11.22 s of CPU. The counterbalanced results establish
+an improvement over the two-file variant. The direct trials give comparison
+points with one observation per mode.
+
+### Rewinding the bulk directory stream
+
+For eligible leaves with at least five files, a second prototype kept the
+checked directory descriptor and rewound it to offset zero between complete
+`getattrlistbulk` passes. It retained the path checks between and after the
+reads. The focused race run verified a second unchanged read on the same
+descriptor, then rejected a same-size write with restored mtime after
+rewinding again. The existing hard-link and pathname replacement tests also
+passed. [Darwin bulk attribute ABI](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlistbulk.2)
+
+| Variant | One checkout median (range) | Five concurrent checkout median (range) | Median bytes per five-checkout pass |
+| --- | ---: | ---: | ---: |
+| Relative file attributes | 23.09 ms (23.00–23.28) | 95.86 ms (95.20–97.09) | 23,715,036 |
+| Relative attributes and rewind | 26.66 ms (22.34–31.30) | 92.59 ms (88.27–95.54) | 23,371,774 |
+
+Each arm used four five-iteration samples. Rewind improved the five-worktree
+median by 3.4%, with overlapping ranges and a higher one-worktree median.
+That signal does not justify a product promotion.
+
+### Can FSEvents replace a request-time directory scan?
+
+A local C probe used live file-level events on a scoped APFS tree. It waited
+for a readiness event before testing and received a final marker on the same
+stream. Each mutation was visible to a fresh read before calling
+`FSEventStreamFlushSync`. The mapped case changed a previously dirtied page
+while the shared writable mapping was still open. The final observation
+followed `msync`, unmap, and close for that case. The hard link was outside
+the watched subtree and was created before the probe started. Both live
+runs reported no stream-gap flags. [Apple FSEvents programming guide](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html)
+
+| Mutation | Observations | Matching event when synchronous flush returned | Matching event by final observation | Median flush time |
+| --- | ---: | ---: | ---: | ---: |
+| Same-size, same-mtime write followed by close | 40 | 0 | 40 | 62.1 µs |
+| Same-size, same-mtime write with descriptor open | 40 | 0 | 40 | 62.4 µs |
+| Same-size, same-mtime write through external hard link | 40 | 0 | 40 | 56.7 µs |
+| Atomic replacement | 40 | 0 | 40 | 63.1 µs |
+| Second write to a mapped page | 40 | 0 | 40 | 29.4 µs |
+
+In this environment, new bytes were visible to the first read even though
+the callback had received no matching event when flush returned. Matching
+events reached the probe later. A plain synchronous flush therefore cannot
+certify request freshness.
+An advisory stream remains useful for scheduling checks. Any stronger design
+must prove the ordering of filesystem writes against observable events and
+handle writable mappings, stream gaps, and root replacement.
+
+### Repeat evidence and limits
+
+The [attachment](../research/performance-evidence/darwin-sparse-directory-repeat.json.gz)
+records ten completed cells, including the original saved-file pair, with
+400 verified saved-file pairs and 48 warm overlay queries. It preserves six
+failed local launches that occurred before timing because IPC was restricted.
+The working runs used ordinary local UNIX sockets. The attachment includes
+the focused tests, source patches, raw scanner runs, and the FSEvents source
+and samples. The FSEvents and scanner checks ran on macOS 27.2.1, Darwin
+27.2.0 arm64, on Apple M3 Pro. Build the FSEvents probe with `clang -std=gnu17
+-O2 -Wall -Wextra -Werror -framework CoreServices flush_probe.c -o
+flush_probe` and run it with one new empty APFS fixture directory per sample
+set. Use the same `saved` and `mixed-editor` product commands as the first
+comparison. The two-file and relative variants stay in review while the
+settled-footprint variation is investigated.
