@@ -94,6 +94,11 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 	}
 	start := time.Now()
 	if dependency.sourceExports {
+		// Source checking creates a new package. Replacing a partial package
+		// from the deep reader would split the identity of its named types.
+		if b.packages[path] != nil {
+			return nil, errors.New("source import conflicts with a partially decoded package")
+		}
 		version, ok := b.sourceImports[path]
 		if !ok {
 			return nil, errors.New("source for cached dependency is unavailable")

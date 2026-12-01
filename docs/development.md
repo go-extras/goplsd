@@ -189,8 +189,9 @@ another package. The pinned Go export format can lose the declaring package
 when it serializes such an interface through a facade. The index retains the
 matching lookup facts and uses verified source if a checker later imports this
 package or a dependent with the same limitation. The temporary type graph is
-scoped to the current build. The published measurements refer to the frozen
-source revisions listed in the experiment report.
+scoped to the current build. An artifact hit can therefore coincide with a
+source type-check. The source-import timer includes nested imports. Published
+measurements refer to the frozen revisions listed in the experiment report.
 
 `cmd/goplsd` owns signals and process exit. `internal/cli.RunContext` accepts
 context, arguments and streams; protocol invocations use private broker IPC.

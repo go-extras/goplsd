@@ -71,6 +71,11 @@ func TestCachedFacadePreservesInterfaceMethodOwner(t *testing.T) {
 	if _, sourceImport := warm.Work.StageNanos["source-import"]; !sourceImport || warm.Work.Hits == 0 {
 		t.Fatalf("expected both ordinary hits and source checks for cached facades: %+v", warm.Work)
 	}
+	// Only the changed library, the importing app, and the two facade types
+	// demanded by that app need checking. The other dependency stays cached.
+	if warm.Work.TypeChecks != 4 {
+		t.Fatalf("warm source checks = %d, want 4", warm.Work.TypeChecks)
+	}
 	// Distinct packages can declare identically spelled private methods.
 	// Reexporting their types through the same two facades must keep them distinct.
 	put("app/app.go", consumer+"\nfunc invalid() { x := next.X[0]; x = next.Other[0]; _ = x }\n")
@@ -108,5 +113,16 @@ func TestDeepExportsRetainRepresentableForeignTypes(t *testing.T) {
 	unsafe := check("facade", "package facade"+fromOrigin+"var B = origin.Pack(origin.I)")
 	if !unsafe.sourceExports || len(unsafe.exports) != 0 {
 		t.Fatal("foreign method in a generic argument was serialized")
+	}
+}
+
+func TestSourceImportKeepsPreviouslyDecodedPackageIdentity(t *testing.T) {
+	partial := types.NewPackage("facade", "facade")
+	batch := packageBatch{packages: map[string]*types.Package{"facade": partial}, artifacts: map[string]*artifact{"facade": {sourceExports: true}}}
+	if _, err := batch.load("facade"); err == nil || !strings.Contains(err.Error(), "partially decoded") {
+		t.Fatalf("source import over a partial package: %v", err)
+	}
+	if batch.packages["facade"] != partial {
+		t.Fatal("partial package was replaced")
 	}
 }

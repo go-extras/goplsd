@@ -31,7 +31,13 @@ func needsSourceExports(pkg *types.Package) bool {
 			return false
 		case *types.Map:
 			return check(t.Key(), owner) || check(t.Elem(), owner)
-		case interface{ Elem() types.Type }:
+		case *types.Pointer:
+			return check(t.Elem(), owner)
+		case *types.Slice:
+			return check(t.Elem(), owner)
+		case *types.Array:
+			return check(t.Elem(), owner)
+		case *types.Chan:
 			return check(t.Elem(), owner)
 		case *types.Named:
 			for arg := range t.TypeArgs().Types() {
@@ -52,7 +58,18 @@ func needsSourceExports(pkg *types.Package) bool {
 				}
 			}
 			for method := range t.Methods() {
-				if check(method.Type(), pkg) {
+				sig := method.Signature()
+				// The deep writer encodes a named type's method receiver and
+				// its type arguments in addition to the parameter/result list.
+				if recv := sig.Recv(); recv != nil && check(recv.Type(), recv.Pkg()) {
+					return true
+				}
+				for param := range sig.RecvTypeParams().TypeParams() {
+					if check(param, pkg) {
+						return true
+					}
+				}
+				if check(sig, pkg) {
 					return true
 				}
 			}
@@ -94,6 +111,9 @@ func needsSourceExports(pkg *types.Package) bool {
 				return false
 			}
 			fieldOwner := t.Field(0).Pkg()
+			if fieldOwner == nil {
+				return true
+			}
 			for field := range t.Fields() {
 				if field.Pkg() != fieldOwner || check(field.Type(), fieldOwner) {
 					return true
