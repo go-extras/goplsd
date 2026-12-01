@@ -627,8 +627,12 @@
             <option value="macLeafStreams">macOS · direct streams for flat directories</option>
             <option value="macLeafFive">macOS · direct leaf streams at five worktrees</option>
             <option value="macLeafLong">macOS · direct leaf streams over 40 rounds</option>
-            <option value="macLeafDirect" selected>macOS · direct leaf streams versus gopls</option>
+            <option value="macLeafDirect">macOS · direct leaf streams versus gopls</option>
             <option value="macLeafSave">macOS · first correct answer after saving</option>
+            <option value="macFreshnessDirect" selected>macOS · reviewed goplsd versus direct gopls</option>
+            <option value="macWorkerPilot">macOS · fixed worker cap in MCP</option>
+            <option value="macWorkers">macOS · workers per filesystem observation</option>
+            <option value="linuxFreshness">Linux · journal coverage and proof cost</option>
             <option value="macLeafMemory">macOS · broker footprint and Go heap</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
@@ -807,7 +811,7 @@
           <p>Each step has an automatic stop criterion. A microbenchmark win must survive the full indexed workload before it changes production.</p>
         </div>
         <div class="roadmap">
-          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Land parallel fenced manifests</h3><p>Linux product evidence, macOS native evidence, raw samples, correctness gates, and explicit CPU trade-off.</p></div>
+          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Separate checkout and dependency worker budgets</h3><p>The smaller shared cap cut warm CPU and raised median latency. Measure each scope independently at one and five active worktrees before changing the default.</p></div>
           <div class="roadmap-time">P0</div><div class="roadmap-item"><h3>Replace periodic polling with a change journal</h3><p>FSEvents on macOS and directory inotify on Linux feed manifest-index dirty sets. Overflow, gaps, replacement, and unsupported filesystems use the existing complete proof. Preserve both response fences.</p></div>
           <div class="roadmap-time">Fallback</div><div class="roadmap-item"><h3>Build two bulk metadata backends</h3><p>Use Linux <code>getdents64/statx</code> and macOS <code>getattrlistbulk</code> to make overflow reconciliation cheap. Stop if scanner CPU/allocations improve less than 20%.</p></div>
           <div class="roadmap-time">Parallel research</div><div class="roadmap-item"><h3>Prototype shared semantic base + delta</h3><p>Freeze one repository/build profile, fork 1/5/10 worktrees, modify bounded package sets, and compare total PSS and semantic answers against independent gopls.</p></div>
@@ -1140,6 +1144,43 @@
         metrics: [["Write to first correct answer", "ms", 1], ["External observations after the edit", "", 0]],
         rows: [["Earlier registration control", "baseline", 377.7, 2],
                ["Direct leaf streams", "candidate", 406.3, 2]]
+      },
+      macFreshnessDirect: {
+        title: "Indexed MCP preserves its memory advantage and trails in warm latency",
+        context: "Five live saved-file clients. Each direct mode verified 40 pairs, and the reviewed build verified 80. The chart includes initialization, warm CPU, and whole-tree physical footprint.",
+        evidence: "five-active-worktrees-after-the-review-changes",
+        metrics: [["Steady footprint", "MiB", 0], ["Sampled peak", "MiB", 0], ["Warm pair p50", "ms", 1],
+                  ["Observed warm pair p95", "ms", 1], ["Warm burst CPU", "s", 2], ["Attach CPU", "s", 2],
+                  ["Attach p50", "s", 3]],
+        rows: [["Independent gopls processes", "baseline", 12630, 12808, 140.9, 324.3, 7.33, 125.12, 5.323],
+               ["Shared gopls daemon", "baseline", 8512, 8512, 104.0, 230.4, 5.32, 127.51, 5.857],
+               ["Reviewed goplsd", "candidate", 479, 943, 228.4, 245.1, 12.72, 59.06, 5.109]]
+      },
+      macWorkerPilot: {
+        title: "The lower cap saves CPU and raises warm latency",
+        context: "One trial per cap with five active saved-file MCP clients and 40 correct pairs per trial. The fixed cap applies to checkout and dependency observations together.",
+        evidence: "five-worktree-product-pilot-with-a-fixed-worker-cap",
+        metrics: [["Warm burst CPU", "s", 2], ["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1],
+                  ["Attach p50", "s", 3], ["Steady footprint", "MiB", 0], ["Sampled peak", "MiB", 0]],
+        rows: [["Four workers", "baseline", 13.03, 236.4, 358.7, 4.827, 542, 860],
+               ["One worker", "candidate", 9.64, 271.7, 363.8, 5.510, 486, 1040]]
+      },
+      macWorkers: {
+        title: "A smaller worker cap helps five concurrent checkout scans",
+        context: "Four samples per cap and workload. A single worker is fastest for five concurrent checkouts and slowest for one checkout. Both workloads prove the retained inventory through the regular fast path.",
+        evidence: "screening-the-apfs-worker-budget",
+        metrics: [["One checkout median", "ms", 2], ["Five concurrent checkout median", "ms", 2],
+                  ["Five-checkout allocation median", "bytes", 0]],
+        rows: [["1 worker", "candidate", 76.19, 111.01, 26948574], ["2 workers", "candidate", 44.93, 128.59, 27789240],
+               ["4 workers", "baseline", 30.29, 130.17, 29004982], ["8 workers", "candidate", 28.74, 134.08, 33138584]]
+      },
+      linuxFreshness: {
+        title: "The Linux coverage checks add microseconds to warm reuse",
+        context: "Four samples per build, 5,000 operations per sample, in an offline arm64 Linux guest. All warm observations reused one qualified inventory. The after-read workload includes resolving and reading one file.",
+        evidence: "linux-freshness-proof-cost",
+        metrics: [["Unchanged observation median", "µs", 2], ["Observation after reading one file median", "µs", 2]],
+        rows: [["Previous Linux journal", "baseline", 8.62, 50.51],
+               ["With mount and lease checks", "candidate", 9.76, 53.00]]
       },
       macLeafMemory: {
         title: "The diagnostic pair has nearly equal live Go heap",

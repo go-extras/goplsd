@@ -3640,9 +3640,9 @@ amd64. The pinned full lint pass reported the same six pre-existing findings
 against the control and candidate. Formatting, policy, quicktest lint, and
 lint justification checks passed. [Review commit](https://github.com/go-extras/goplsd/commit/173bc199d51bd3dc429df4c9ed675e02615b35f6)
 
-Qualification of the stacked runtime also needs the Linux journal reviews,
-including descendant mounts and the first scan invalidated by a concurrent
-event. The Darwin evidence tests a separate path. [Descendant mount review](https://github.com/go-extras/goplsd/pull/69#discussion_r4747364721) [Invalidated first-scan review](https://github.com/go-extras/goplsd/pull/69#discussion_r4747364758)
+This commit predates the subsequent Linux journal fixes. The later study
+covers descendant mounts and an initial scan invalidated by a concurrent
+event. [Linux qualification](#closing-linux-journal-coverage-gaps) [Descendant mount review](https://github.com/go-extras/goplsd/pull/69#discussion_r4747364721) [Invalidated first-scan review](https://github.com/go-extras/goplsd/pull/69#discussion_r4747364758)
 
 ### Go heap and physical footprint
 
@@ -3669,3 +3669,179 @@ the physical-footprint variation open and supports no consistent increase
 in retained live Go heap from this change. Apply the memory probe to each
 build and use its harness changes with the standard five-worktree sampler.
 [Memory probe](../research/goplsd-patches/darwin-bulk-leaf-memory-probe.patch) [Diagnostic samples](../research/performance-evidence/darwin-bulk-leaf-memory-diagnostics.json.gz)
+
+## Closing Linux journal coverage gaps
+
+The candidate at `6287787` retains the saved-file fast path and closes the
+Linux freshness and editor polling gaps raised during review. It checks the mount namespace
+before reusing a covered journal. A bind mount can hide watched paths without
+an inotify notification. The candidate uses one nonblocking poll of a dedicated
+proc descriptor. The descriptor stays outside Go's runtime poller so an
+unrelated poll cannot consume the mount notification. A mount and unmount
+between requests still invalidate reuse. The watcher checks the filesystem of
+traversed directories and opened files and keeps temporary read leases until
+it verifies that the drain observed only its own opens. [Review commit](https://github.com/go-extras/goplsd/commit/628778745c57ff0c0f37547829c7127f21bb61cc) [Kernel mount notification implementation](https://raw.githubusercontent.com/gregkh/linux/v6.12.115/fs/proc_namespace.c) [Reviewed mount case](https://github.com/go-extras/goplsd/pull/69#discussion_r4747364721)
+
+An event that invalidates a fully covered initial scan causes a new portable
+scan from the preceding generation. The journal includes the parents of
+explicit files, including filtered paths and missing files. Go-provider
+entries that follow a symlink use a portable scan. The editor bounds initial
+inotify traversal and rearming by total entries read. A failed rearm requests
+reconciliation and retires the advisory source. `NotReady` on the first scan
+also leaves the editor connected and the unsaved overlay intact. [Reviewed first-scan case](https://github.com/go-extras/goplsd/pull/69#discussion_r4747364758) [Reviewed traversal case](https://github.com/go-extras/goplsd/pull/69#discussion_r4747434369)
+
+### Linux freshness proof cost
+
+Linux arm64 ran in a local Apple Virtualization guest with two vCPUs, 1 GiB
+RAM, no network, an Alpine 3.22.8 initramfs, and kernel `6.12.115-0-virt`.
+The watch suite and the editor polling and refresh tests passed. The focused
+watch suite also passed as an unprivileged guest user. Its four mount cases
+require mount permission and passed as guest root. The remaining coverage
+includes lost read leases, missing and existing explicit paths, Go-provider
+aliases, an invalidated initial scan, and partial advisory rearming. The
+qualified kernel path was exercised on tmpfs with regular-file bind mounts.
+
+The microbenchmark retained one inventory under a 512-file fixture with
+32 directories. The `read` workload resolves and reads one selected Go file
+before each observation. Both variants performed one full scan during setup
+and reused it throughout all measured iterations. Each row summarizes four
+5,000-iteration samples per build in control, candidate, candidate, control
+order. The numbers cover only the observer in this Linux guest.
+
+| Workload | Control median and range | Candidate median and range | Added median time | Allocations per operation |
+| --- | ---: | ---: | ---: | ---: |
+| Unchanged inventory | 8.62 µs (8.38–8.67) | 9.76 µs (9.37–9.95) | 1.15 µs | 8 in both |
+| After reading one file | 50.51 µs (50.02–51.14) | 53.00 µs (52.02–53.61) | 2.50 µs | 43 in both |
+
+Use Go 1.27.4 on Linux and make the fixture accessible to and owned by the
+benchmark user. Set `GOPLSD_WATCH_BENCH_ROOT` to the fixture and, for the
+second row, `GOPLSD_WATCH_BENCH_QUERY` to one file inside it. Run `go test
+./internal/watch -run '^$' -bench '^BenchmarkSnapshotObservationExistingTree$'
+-benchtime 5000x -count 2` for each step in the alternating sequence. Repeat
+the test suite on a disposable Linux host with mount privileges to exercise
+namespace changes. [Raw Linux benchmark samples](../research/performance-evidence/local-linux-freshness-review.json.gz)
+
+### Five active worktrees after the review changes
+
+The Darwin sampler used a pinned Go 1.27.4 SDK and one backend binary. The
+separate-process and shared-daemon modes used that binary directly. Each
+arm retained five clients on five worktrees of the same prepared Go corpus.
+The saved-file MCP arms ran with zero native sessions and backends. All six
+trials completed within the 18 GiB process-tree guard and every warm definition
+and reference pair matched the independent oracle. The direct modes contributed
+one trial each and each goplsd build contributed two alternating trials. The
+rows include 40 and 80 warm pairs per mode, respectively. A round contains
+five correlated query pairs. The observed p95 describes this short sample.
+
+| Mode | Verified warm pairs | Warm p50 | Observed p95 | Attach p50 | Attach CPU | Warm burst CPU | Steady footprint | Sampled peak | Steady processes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Five independent gopls processes | 40 | 140.9 ms | 324.3 ms | 5.323 s | 125.12 s | 7.33 s | 12,630 MiB | 12,808 MiB | 10 |
+| One shared gopls daemon | 40 | 104.0 ms | 230.4 ms | 5.857 s | 127.51 s | 5.32 s | 8,512 MiB | 8,512 MiB | 2 |
+| goplsd before Linux review changes | 80 | 256.7 ms | 270.6 ms | 4.960 s | 59.14 s | 15.46 s | 765 MiB | 930 MiB | 6 |
+| goplsd after Linux review changes | 80 | 228.4 ms | 245.1 ms | 5.109 s | 59.06 s | 12.72 s | 479 MiB | 943 MiB | 6 |
+
+Compared with the independent and shared gopls arms, the reviewed indexed
+build used 96.2% and 94.4% less steady physical footprint. Its warm median
+was 1.62× the independent mode and 2.20× the shared mode. Warm burst CPU was
+1.73× and 2.39× higher, respectively. Attach includes the first verified pairs.
+Attach CPU and warm burst CPU are process-tree totals. The memory sampler uses
+physical footprint on macOS after 20 seconds of settling and records periodic
+peaks. Across repeated modes, the CPU and footprint entries in the table are
+medians of trial aggregates.
+
+The Darwin file-proof implementation carried forward from the control. The
+control trial medians were 254.8 and 264.5 ms. The candidate medians were
+227.4 and 232.7 ms. The comparison does not isolate a cause for the Darwin
+latency and steady-footprint differences between these two builds. It checks
+that the reviewed build preserves saved-file behavior and the memory
+advantage over direct gopls on this workload. The indexed workload
+has a narrower scope than a full editor-backed LSP session. Reproduce with
+`--contexts 5 --rounds 8 --extended --smoke --repeats 1 --memory-settle-seconds 20`
+and the 18 GiB Darwin sampler. Use the independent, indexed control, indexed
+candidate, shared, indexed candidate, indexed control order. [Raw Darwin samples](../research/performance-evidence/darwin-linux-freshness-review.json.gz) [Sampler guard](../research/goplsd-patches/darwin-local-footprint-guard.patch)
+
+### Local qualification of the reviewed source
+
+The source at `83b3ac7` rebuilt the measured macOS executable byte
+for byte. The watch, editor, manager, and semantic-index race suites passed
+on macOS, along with private-backend checks for divergent worktrees, external
+module edits, and native editor overlays. The Linux guest passed its native
+watch and editor checks. The command built for Linux arm64 and Windows amd64.
+The pinned lint pass found the same six pre-existing findings in the control
+and candidate for both Darwin and Linux. Repository policy, formatting,
+quicktest, and lint justification checks passed.
+
+One earlier manager race run failed a scan counter assertion. A canceled
+checkout observer could finish after the test sampled the counter. The test
+now joins the earlier observer before measuring the stale request and joins
+any newly submitted observer before checking the result. The initial failure
+did not recur in 35 full manager race runs on the control. The final candidate
+passed the local gate after the test-only change. [Verified source](https://github.com/go-extras/goplsd/commit/83b3ac7d9d0bb2c848d6e578992ffd8ff104c277)
+
+## Screening the APFS worker budget
+
+A separate diagnostic changed only the maximum number of workers per
+retained-snapshot observation. Filesystem authority, fingerprint comparisons,
+and full-scan fallback stayed in the production path. The five-worktree
+microbenchmark required identical revisions and zero hashed bytes. The
+single-worktree probe selected 10,611 entries. The fixed cap influences the
+subtree partitions and the number of workers handling them. Each cell has
+four five-iteration samples. The cap sequence was 4, 2, 1, 8 and its reverse.
+
+| Worker cap per observation | One checkout median (range) | Five concurrent checkout median (range) | Median bytes allocated per five-checkout pass |
+| ---: | ---: | ---: | ---: |
+| 1 | 76.19 ms (76.11–76.98) | 111.01 ms (106.19–115.97) | 26,948,574 |
+| 2 | 44.93 ms (44.84–47.61) | 128.59 ms (127.00–130.68) | 27,789,240 |
+| 4 | 30.29 ms (30.10–30.41) | 130.17 ms (129.81–130.72) | 29,004,982 |
+| 8 | 28.74 ms (28.40–29.09) | 134.08 ms (133.37–134.76) | 33,138,584 |
+
+A one-worker cap lowered the five-checkout median 14.7% and allocated 7.1%
+fewer bytes. The same change made the single-checkout median 2.52× higher.
+An eight-worker cap improved the single-checkout median 5.1% and raised the
+five-checkout median 3.0%. The result identifies a tradeoff between latency
+for one active observation and throughput under concurrency. It leaves the
+relative effects of scheduler contention, directory partitioning, and I/O
+unresolved. Treat the results as an isolated diagnostic before changing the
+service's worker budget.
+
+To reproduce, use the same `parallel_bench_test.go` from the directory stream
+patch. Set `maximumParallelReuseWorkers` in `internal/watch/fast_reuse.go` for
+each arm and run the existing-tree and existing-worktrees benchmarks with
+`-benchtime=5x -count=2 -benchmem`, keeping the earlier fixture and reversing
+arm order in the second block. [Raw worker-cap samples](../research/performance-evidence/darwin-apfs-worker-cap-screen.json.gz) [Concurrent benchmark](../research/goplsd-patches/darwin-bulk-leaf-streams.patch)
+
+The preceding worker CPU profile attributed 0.06 of 30.39 CPU seconds to
+`reuseRevision`, including its callees. That profile covers attach and the
+warm burst on the earlier APFS build. Recomputing the revision is a visible
+linear pass in source, but this sample gives it about 0.2% of process CPU.
+It does not justify changing the revision proof ahead of the filesystem
+worker budget and descriptor path. [Raw profile summary](../research/performance-evidence/darwin-bulk-leaf-streams-study.json.gz)
+
+### Five-worktree product pilot with a fixed worker cap
+
+One local trial per cap used the real saved-file MCP entry point, five active
+clients and worktrees, eight warm rounds, the same backend and oracle, and
+the 18 GiB guard. Each trial verified 40 pairs with zero native sessions.
+The four-worker trial ran first. The change applied to both the checkout and
+external dependency observations.
+
+| Metric | Four workers | One worker |
+| --- | ---: | ---: |
+| Warm p50 | 236.4 ms | 271.7 ms |
+| Observed warm p95 | 358.7 ms | 363.8 ms |
+| Warm CPU | 13.03 s | 9.64 s |
+| Five-client warm burst wall time | 2.049 s | 2.215 s |
+| Attach p50 | 4.827 s | 5.510 s |
+| Attach CPU | 60.77 s | 58.85 s |
+| Settled physical footprint | 542 MiB | 486 MiB |
+| Sampled peak physical footprint | 860 MiB | 1,040 MiB |
+
+The fixed cap cut warm CPU by 26.0% while raising warm p50 by 14.9% and
+burst wall time by 8.1% in this pair. Keep the four-worker default. The
+isolated five-checkout improvement did not carry over to request latency.
+The product pilot varied the checkout and shared dependency worker counts
+together, so it leaves their individual effects open. Next vary the two
+budgets independently and trace the filesystem proof on the critical path.
+A production candidate needs lower CPU at five active worktrees without a
+warm or post-save latency regression at either one or five worktrees. The
+test must retain the current oracle and editor-overlay checks. [Raw product pilot](../research/performance-evidence/darwin-apfs-worker-cap-product-pilot.json.gz)
