@@ -7764,3 +7764,32 @@ While each existing client issued a background pair and the editor queried its o
 goplsd with export-based keys checked one package and reused 2,044 package artifacts during admission. goplsd with full dependency keys checked 611 packages and reused 1,434 package artifacts during admission. Independent gopls reached 18.06 GiB in the recorded peak sample. The first changed pair took 4.01 seconds with export-based keys, 11.13 seconds with full keys, and 8.54 seconds with shared gopls. The median warm pair at ten worktrees was 299.7 ms with export-based keys and 63.2 ms with shared gopls. These are separate workloads. Steady footprint readings can fall when the Go runtime or the OS reclaims memory. A single before/after footprint difference cannot establish the owned size of a worktree.
 
 [Redacted samples, exact runner changes, and replay parameters](../research/performance-evidence/darwin-export-worktree-admission.json.gz)
+
+
+## Where the first correct answer spends time after a save
+
+Two diagnostic runs traced the first correct definition/references pair after the same private local binding swap in one large checkout on macOS arm64. Both verified a new generation and the changed ranges on the first attempt. The instrumented research build took 389.6 and 378.8 ms from the write to the verified answer. The previously measured uninstrumented final build took 384.2 ms. The rows below describe elapsed time on the request path.
+
+| Stage | First save, ms | Second save, ms |
+| --- | ---: | ---: |
+| Request routing | 52.1 | 51.5 |
+| Initial checkout and external verification | 166.2 | 162.3 |
+| Metadata discovery and verification | 29.0 | 28.1 |
+| Package artifacts | 59.4 | 56.3 |
+| Lookup in replacement snapshot | 1.3 | 1.1 |
+| Final checkout and external verification | 76.8 | 75.4 |
+
+The checkout scan finished last during the initial verification. The external dependency scan finished last at publication. Each combined row includes the concurrent checkout and external observations. Within the package build, forming and verifying package keys took 40.0 and 38.4 ms. Type checking took 3.1 and 2.7 ms. These nested timings are included in the package row. The largest measured opportunities are checkout verification after a source edit, the final external observation, and route validation. The final observation protects against concurrent input changes before publication.
+
+### Isolated change against master
+
+The uninstrumented comparison used ordinary builds of master (`1383a542`) and the [isolated importer change](https://github.com/go-extras/goplsd/pull/70) (`4c6653eb`). Both executables reported clean Git sources. The original setup attempt on each build stopped before serving because the research backend had a different private patch digest. We used the backend pinned by master for all four measured arms and independently regenerated the native answers. Each arm verified both original queries and the changed pair. Each indexed arm also verified a successor generation. The harness sent a watched-file notification to each direct LSP session. Each arm ran once.
+
+| Build | Save to correct answer, ms | Save CPU, s | Settled footprint, GiB |
+| --- | ---: | ---: | ---: |
+| Master | 7448.5 | 8.76 | 0.64 |
+| Retained shared gopls | 46.7 | 0.15 | 3.27 |
+| Independent gopls | 70.4 | 0.13 | 3.22 |
+| Isolated PR | 593.9 | 1.25 | 0.41 |
+
+In the separate two-checkout engine workload on master and the first PR commit (`03927ec4`), admission of the divergent checkout took 10.471 seconds on master and 1.788 seconds on the PR. Type checks fell from 611 to 1, and Go parses from 2,555 to 24. The native oracle checked the selected answers in both snapshots. [Raw observations, instrumentation, and replay method](../research/performance-evidence/darwin-importer-master-and-save-stages.json.gz)
