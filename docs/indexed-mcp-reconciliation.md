@@ -2317,3 +2317,63 @@ Reproduce the two trace trials from the bulk shallow build with the
 Run with 16 rounds and `--trace-log` to record the warm spans. Add
 `--profiles` on a separate trial when measuring process profiles. Retain the
 format and timing of standalone controls when interpreting a trace.
+
+### Grouping Git membership checks
+
+The resolver normally starts three `rev-parse` processes to verify the
+checkout root, shared administrative directory, and per-checkout Git
+administrative directory. The [Git membership patch](../research/goplsd-patches/darwin-git-membership-batch.patch)
+uses one `rev-parse` invocation when Git returns three unambiguous canonical
+paths. It retains the separate checks for aliases, embedded newlines, and
+unsupported output. The worktree listing and configuration checks remain in
+place. The workspace tests passed on macOS, including a linked worktree
+with a newline in its path and a listed nested checkout that disappeared.
+
+Two more matched local blocks compared the same parallel APFS build with
+and without this change. Each block used one saved-file client and eight
+verified warm pairs per build. The two control runs had medians of 200.1
+and 166.7 ms. The two candidate runs had medians of 144.3 and 145.2 ms.
+The cold interval starts at client attach, after service startup and project
+registration, and ends with the first verified pair.
+
+| Parallel APFS batch mode | Warm pairs | Pooled median | Observed range | Median warm burst | Median first cold answer |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Separate Git membership commands | 16 | 180.5 ms | 164.4–280.4 ms | 1.517 s | 16.30 s |
+| Grouped Git membership command | 16 | 145.0 ms | 141.3–184.1 ms | 1.184 s | 17.78 s |
+
+Grouped membership reduced warm p50 by 19.7% in this small comparison.
+The cold observations showed no improvement. Warm latency remains about
+four times the native reference from the first macOS block. The
+[raw Git membership trials](../research/performance-evidence/darwin-git-membership-observations.json.gz)
+record the four runs in execution order. To repeat the comparison, use the
+parallel APFS patch for both builds, apply the Git membership patch to the
+candidate, and use the `indexed-batch` arm and the unchanged saved workload.
+
+### Reusing the Go object-path encoder during indexing
+
+The process profile attributed 3.48 sampled CPU seconds to `objectpath.For`.
+Indexing called it for every supported occurrence. The
+[encoder reuse patch](../research/goplsd-patches/darwin-index-encoder-reuse.patch)
+uses one `objectpath.Encoder` per completed package and reuses the same
+symbol key for occurrences of the same Go object. The temporary cache
+expires when that package's facts are built. It retains no type objects in
+the published index. The semantic index race suite passed locally.
+
+Two separate matched blocks added this change on top of grouped Git
+membership and the parallel package proof. Each build verified eight warm
+pairs per trial against the same oracle. The cold endpoint includes the
+client attach and first verified `indexed-batch` pair.
+
+| Encoder strategy | First cold answer by trial | Median first cold answer | Warm pairs | Warm median and range |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh encoder per occurrence | 16.02 s, 18.35 s | 17.18 s | 16 | 153.6 ms (140.5–177.6 ms) |
+| Reuse within each package | 12.06 s, 15.41 s | 13.74 s | 16 | 155.8 ms (140.9–216.3 ms) |
+
+Cold latency fell 20% in this small comparison. The warm medians differed
+by 2.3 ms and the prototype had a wider range. The earlier macOS block
+recorded cold medians of 9.70 s for independent gopls and 10.34 s for
+shared gopls. The
+[raw encoder trials](../research/performance-evidence/darwin-index-encoder-observations.json.gz)
+retain the four runs and their order. Repeat the grouped Git build with and
+without the encoder patch on the same saved-file batch workload. CPU and
+peak allocation changes for the new build still need a separate profile.

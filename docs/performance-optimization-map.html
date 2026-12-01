@@ -279,6 +279,12 @@
     .metric-label strong { display: block; font-weight: 600; }
     .metric-label span { color: var(--ink-soft); font-size: .75rem; }
     .bar-pair { display: grid; gap: 7px; }
+    .study-controls { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; margin: 0 0 18px; }
+    .study-controls label { display: grid; gap: 4px; font-size: .82rem; font-weight: 600; }
+    .study-controls select { font: inherit; color: var(--ink); background: var(--surface); padding: 7px; border: 1px solid var(--line-strong); }
+    .study-controls select:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+    .study-line { grid-template-columns: minmax(92px, 1fr) minmax(48px, 2fr) 92px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+    .study-line > span:first-child { font-size: .84rem; }
     .bar-line { display: grid; grid-template-columns: 72px 1fr 70px; gap: 8px; align-items: center; }
     .bar-line > span:first-child { color: var(--ink-soft); font-size: .72rem; }
     .bar-track { height: 11px; background: #d8e3e1; overflow: hidden; }
@@ -542,8 +548,9 @@
     <aside class="rail" aria-label="Report navigation">
       <div class="rail-mark">goplsd<br>performance field report</div>
       <nav>
-        <a href="#direct">Direct gopls control</a>
-        <a href="#outcome">Current optimization</a>
+        <a href="#latest">Latest indexed comparisons</a>
+        <a href="#direct">Historical LSP controls</a>
+        <a href="#outcome">Parallel inventory experiment</a>
         <a href="#hotpath">Hot path</a>
         <a href="#ledger">Experiment ledger</a>
         <a href="#architecture">Shared base + delta</a>
@@ -551,21 +558,18 @@
         <a href="#plan">Execution plan</a>
         <a href="#evidence">Evidence</a>
       </nav>
-      <p class="rail-note">Linux product build <code>3e1fc6a</code><br>macOS scanner build <code>175a331</code></p>
+      <p class="rail-note">Saved-file MCP and editor LSP benchmarks</p>
     </aside>
 
     <main>
       <header class="hero" id="top">
         <div class="hero-copy">
-          <h1>Polling, not brokering, is the latency tax.</h1>
-          <p>On the exact PR head, default goplsd is 1.9–3.7× slower than shared gopls. Defer the per-context polling loop and the same broker lands within 6% at one worktree, within 1% at five, and 16% faster at ten. The production task is now concrete: replace polling with a correct event-driven dirty journal.</p>
+          <h1>Shared indexing pays off when input verification stays cheap.</h1>
+          <p>On Linux with ten active worktrees, indexed goplsd with fanotify answered warm queries in 66.8 ms and used 641 MiB of steady process-tree PSS. On macOS with one active worktree, grouped checks cut an experimental indexed path to 145.0 ms. Ordinary gopls still answers that workload in 35–37 ms.</p>
           <div class="hero-meta">
-            <span>1 / 5 / 10 / 25 / 50 worktrees</span>
-            <span>independent + shared + broker</span>
-            <span>four-route M3 session control</span>
-            <span>exact head 32eeb2d</span>
-            <span>sparse-poll attribution: 3 blocks</span>
-            <span>oracle-verified answers</span>
+            <span>Linux and macOS</span>
+            <span>independent gopls, shared gopls, goplsd</span>
+            <span>oracle-verified definition and references</span>
           </div>
         </div>
 
@@ -588,9 +592,32 @@
         </div>
       </header>
 
+      <section id="latest">
+        <div class="section-head">
+          <h2>Latest indexed comparisons</h2>
+          <p>Each workload compares saved-file definition and references against the same answer oracle. Both native controls use the same backend as their corresponding goplsd trial.</p>
+        </div>
+        <div class="study-controls">
+          <label>Workload<select id="index-study">
+            <option value="linux">Linux · 10 active worktrees</option>
+            <option value="mac">macOS · 1 warm worktree</option>
+            <option value="macCold">macOS · cold client attach</option>
+          </select></label>
+          <label>Metric<select id="index-metric"></select></label>
+        </div>
+        <div class="direct-grid">
+          <div class="metric-board" id="index-result" aria-live="polite"></div>
+          <aside class="scenario-summary">
+            <h3 id="index-title"></h3>
+            <p id="index-context"></p>
+            <a id="index-evidence" href="indexed-mcp-reconciliation.md">Measurements and raw data</a>
+          </aside>
+        </div>
+      </section>
+
       <section id="direct">
         <div class="section-head">
-          <h2>Direct gopls control</h2>
+          <h2>Historical LSP controls</h2>
           <div>
             <p>This is the product-level comparison: the same qualified backend, pinned source, build profile, prepared caches, semantic probe, and process-tree accounting. The 1/5/10 tabs use three exact-head blocks per shared, default-broker, and sparse-poll arm. The 25/50 tabs retain the prior capacity study and say so explicitly.</p>
             <p class="measure-note"><strong>Measured revision boundary:</strong> the exact-head 1/5/10 comparison used goplsd <code>32eeb2d</code>. The historical 25/50 capacity controls used <code>94c9af1</code>.</p>
@@ -629,7 +656,7 @@
 
       <section id="outcome">
         <div class="section-head">
-          <h2>Current optimization</h2>
+          <h2>Earlier parallel inventory experiment</h2>
           <div>
             <p>The controls use the same backend, frozen source revision, prepared caches, answer oracle, CPU allocation, memory limit, and swap policy. Switch scenarios to see the paired medians. Lower is better for every plotted metric.</p>
             <p class="measure-note"><strong>Baseline scope:</strong> “serial validation” is the stacked goplsd content-identity implementation before this change. It is not direct gopls. Independent parallel gopls remains a separate product-level control.</p>
@@ -788,6 +815,80 @@
   </div>
 
   <script>
+    const indexedStudies = {
+      linux: {
+        title: "Warm wins at ten worktrees",
+        context: "Two alternating blocks per arm and 640 verified warm pairs overall. Fanotify beats both native latency controls. The first cold answer still takes 16.65 s. PSS covers the product process tree and excludes kernel watch memory.",
+        evidence: "keeping-journals-active-at-ten-worktrees",
+        metrics: [["Warm pair p50", "ms", 1], ["Warm pair p95", "ms", 1], ["First cold answer", "s", 2],
+                  ["Warm burst CPU", "s", 2], ["Steady process-tree PSS", "MiB", 0]],
+        rows: [["Independent gopls", "baseline", 116.1, 190.9, 6.05, 12.48, 22957],
+               ["Shared gopls", "baseline", 256.0, 512.9, 5.86, 21.20, 13017],
+               ["goplsd inotify", "baseline", 359.9, 436.4, 16.82, 20.70, 622],
+               ["goplsd fanotify", "candidate", 66.8, 86.4, 16.65, 3.73, 641]]
+      },
+      mac: {
+        title: "Verification still dominates",
+        context: "One saved-file client and 16 warm pairs per displayed mode. The experimental modes come from separate paired blocks. Git discovery and external input proofs dominate. The indexed lookup itself takes about 1 ms. The macOS harness reports timing.",
+        evidence: "warm-verification-on-macos",
+        metrics: [["Warm pair p50", "ms", 1], ["Median eight-pair burst", "s", 3]],
+        rows: [["Independent gopls", "baseline", 37.2, .439],
+               ["Shared gopls", "baseline", 35.5, .294],
+               ["Indexed MCP control", "baseline", 511.6, 4.092],
+               ["Batch with serial APFS proof", "baseline", 248.9, 2.062],
+               ["Batch with parallel APFS proof", "candidate", 192.7, 1.587],
+               ["Batch with grouped Git checks", "candidate", 145.0, 1.184]]
+      },
+      macCold: {
+        title: "Reuse starts inside the index build",
+        context: "The encoder prototype shaved 3.45 s from the median time to the first verified pair. Two trials per variant. Both native references come from the earlier macOS comparison.",
+        evidence: "reusing-the-go-object-path-encoder-during-indexing",
+        metrics: [["First cold answer", "s", 2]],
+        rows: [["Independent gopls", "baseline", 9.70],
+               ["Shared gopls", "baseline", 10.34],
+               ["Fresh encoder per occurrence", "baseline", 17.18],
+               ["Encoder per package", "candidate", 13.74]]
+      }
+    };
+
+    const studySelect = document.querySelector("#index-study");
+    const studyMetric = document.querySelector("#index-metric");
+    const metricNumber = (value, digits) => value.toLocaleString("en-US", {
+      minimumFractionDigits: digits, maximumFractionDigits: digits
+    });
+
+    function updateIndexedChart() {
+      const study = indexedStudies[studySelect.value];
+      const index = studyMetric.selectedIndex;
+      const [metric, unit, digits] = study.metrics[index];
+      const offset = index + 2;
+      const max = Math.max(...study.rows.map(row => row[offset]));
+      const board = document.querySelector("#index-result");
+      const heading = document.createElement("h3");
+      heading.textContent = metric;
+      board.replaceChildren(heading);
+      for (const [label, role, ...values] of study.rows) {
+        const value = values[index];
+        const row = document.createElement("div");
+        row.className = "bar-line study-line";
+        row.innerHTML = `<span>${label}</span><div class="bar-track" aria-hidden="true"><div class="bar-fill ${role}"></div></div><span class="bar-value">${metricNumber(value, digits)} ${unit}</span>`;
+        board.append(row);
+        requestAnimationFrame(() => { row.querySelector(".bar-fill").style.width = `${100 * value / max}%`; });
+      }
+    }
+
+    function changeIndexedStudy() {
+      const study = indexedStudies[studySelect.value];
+      studyMetric.replaceChildren(...study.metrics.map(([label]) => new Option(label)));
+      document.querySelector("#index-title").textContent = study.title;
+      document.querySelector("#index-context").textContent = study.context;
+      document.querySelector("#index-evidence").href = `indexed-mcp-reconciliation.md#${study.evidence}`;
+      updateIndexedChart();
+    }
+
+    studySelect.addEventListener("change", changeIndexedStudy);
+    studyMetric.addEventListener("change", updateIndexedChart);
+
     const directControls = {
       1: {
         title: "One active worktree · exact head",
@@ -1034,6 +1135,7 @@
     }, { rootMargin: "-20% 0px -65%", threshold: [0, .2, .5] });
     targets.forEach(target => observer.observe(target));
 
+    changeIndexedStudy();
     renderDirectControls("1");
     renderScenario("one");
   </script>
