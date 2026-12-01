@@ -166,6 +166,9 @@ proof checks the configured root identities and revalidates read opens while
 holding bounded file leases. Changes or loss of coverage require an ordinary
 inventory observation. Watch quota exhaustion and unsupported filesystems also
 use the ordinary observation path.
+When Linux supports unprivileged fanotify file identifiers, the journal uses
+inode marks for files and inotify for directory topology. Otherwise it can use
+inotify for both. The broker does not require elevated privileges.
 For a ready generation the indexed tool can perform its read before the
 filesystem scan and validate the result before delivery. If the scan detects a
 compatible source change, the broker can publish a successor and retry the

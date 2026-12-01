@@ -50,7 +50,8 @@ class ScaleTests(unittest.TestCase):
                          {"revision": "backend-revision", "executableSHA256": "backend"})
 
     def test_indexed_comparison_combines_independent_raw_blocks(self):
-        def raw(latency):
+        def raw(latency, arm):
+            roots = 2 if arm == "indexed-batch" else 1
             return {
                 "format": 1,
                 "platform": {"os": "Linux", "arch": "x86_64"},
@@ -65,7 +66,7 @@ class ScaleTests(unittest.TestCase):
                 "oracleSHA256": "oracle",
                 "backendManifestSHA256": "manifest",
                 "tools": {"backendExecutableSHA256": "backend"},
-                "arms": ["indexed-batch"],
+                "arms": [arm],
                 "scenarios": ["saved"],
                 "requestedContexts": [1],
                 "saveVariant": None,
@@ -75,12 +76,12 @@ class ScaleTests(unittest.TestCase):
                 "observations": [{
                     "scenario": "saved",
                     "contexts": 1,
-                    "arm": "indexed-batch",
+                    "arm": arm,
                     "complete": True,
                     "repeat": 0,
                     "initial": [{"elapsedMs": 100, "pairs": [{"answerSHA256": "answer"}]}],
                     "warm": [[{"ms": latency, "answerSHA256": "answer"}]],
-                    "steady": [{"pssBytes": 1 << 20, "rootProcessCount": 2, "processCount": 2}],
+                    "steady": [{"pssBytes": 1 << 20, "rootProcessCount": roots, "processCount": roots}],
                     "steadyPSSBytes": 1 << 20,
                     "peakPSSBytes": 1 << 20,
                     "attachCPUSeconds": 0.1,
@@ -90,15 +91,17 @@ class ScaleTests(unittest.TestCase):
                 }],
             }
 
-        with TemporaryDirectory() as directory:
-            first = Path(directory) / "first.json"
-            second = Path(directory) / "second.json"
-            scale.dump(first, raw(10))
-            scale.dump(second, raw(30))
-            result = compare_indexed_observations.compare([["candidate", str(first), str(second)]])
-        self.assertEqual(len(result["inputs"]), 2)
-        self.assertEqual(result["rows"][0]["completeTrials"], 2)
-        self.assertEqual(result["rows"][0]["warmPairMs"]["median"], 20)
+        for arm, binary in (("indexed-batch", "broker"), ("independent-gopls", "backend"), ("shared-gopls", "backend")):
+            with self.subTest(arm=arm), TemporaryDirectory() as directory:
+                first = Path(directory) / "first.json"
+                second = Path(directory) / "second.json"
+                scale.dump(first, raw(10, arm))
+                scale.dump(second, raw(30, arm))
+                result = compare_indexed_observations.compare([["variant", str(first), str(second)]])
+                self.assertEqual(len(result["inputs"]), 2)
+                self.assertEqual(result["rows"][0]["completeTrials"], 2)
+                self.assertEqual(result["rows"][0]["warmPairMs"]["median"], 20)
+                self.assertEqual(result["builds"]["variant"]["executableSHA256"], binary)
 
     def test_summary_keeps_timeouts_and_mismatches(self):
         group = {"fixture": "small", "mode": "independent", "cacheState": "cold_cache"}

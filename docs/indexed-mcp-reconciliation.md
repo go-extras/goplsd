@@ -2145,7 +2145,7 @@ throughput and CPU regression at ten.
 and [validated summary](../research/performance-evidence/retained-journal-scale-summary.json)
 include attach timings, peak PSS, the complete samples, and the executable
 and input digests. The measured harness is at revision `279ccb5`. Use the
-pinned fixture and oracle with this workload configuration:
+pinned fixture and oracle with this workload configuration.
 
 ```sh
 python3 scripts/scale_indexed_mcp.py ptah \
@@ -2158,3 +2158,64 @@ python3 scripts/scale_indexed_mcp.py ptah \
 Decompress the raw artifact and pass it to `scripts/scale_indexed_report.py`
 with `--summary` to reproduce the aggregates. Qualification of the revised
 Linux journal uses source-stamped builds and includes a shared gopls control.
+
+### Keeping journals active at ten worktrees
+
+The Linux journal can use inotify for directory topology and fanotify inode
+marks for file changes. File marks target the same leased inode that supplied
+the input proof. A rename or an outside hard link cannot silently redirect
+the mark. Both event queues must still establish freshness. The journal keeps
+the same bounded read leases, content proof, and invalidation on uncertain
+events. Systems without fanotify file identifiers can use the existing
+inotify journal. If the journal cannot establish coverage, the observer scans
+the inventory.
+
+The comparison ran eight cells with the same frozen workload in the order
+inotify, fanotify, separate gopls, shared gopls, shared gopls, separate gopls,
+fanotify, inotify. Each cell ran ten active worktrees and eight warm pairs per
+client. All 640 warm pairs matched the oracle. Both product binaries were
+clean Go 1.27.4 builds on Linux amd64 with cgo disabled. The control was
+`0ad1d89` and the measured candidate was `c7e01c8`. The raw headers and summary
+record both executable hashes. The native modes used the same pinned
+backend as the independent oracle. The host permitted fanotify without extra
+capabilities. The workload and caches followed the previous experiment.
+
+| Mode | First attach and correct pair | Warm pair p50 / p95 | Concurrent burst | Burst CPU | Steady tree PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Separate gopls | 6.05 s | 116.1 / 190.9 ms | 1,103 ms | 12.48 s | 22,957 MiB |
+| Shared gopls | 5.86 s | 256.0 / 512.9 ms | 2,306 ms | 21.20 s | 13,017 MiB |
+| goplsd with inotify | 16.82 s | 359.9 / 436.4 ms | 3,055 ms | 20.70 s | 622 MiB |
+| goplsd with fanotify | 16.65 s | 66.8 / 86.4 ms | 600 ms | 3.73 s | 641 MiB |
+
+![Warm latency, CPU, and steady memory for the indexed journal and two native controls](scale-figures/fanotify-scale.svg)
+
+Each inotify run recorded 124 complete checkout scans. Each fanotify run
+recorded 10, one per checkout. Compared with separate gopls, fanotify reduced
+warm p50 by 42%, concurrent burst time by 46%, burst CPU by 70%, and steady
+PSS by 97%. Compared with shared gopls, it reduced warm p50 by 74%, concurrent
+burst time by 74%, burst CPU by 82%, and steady PSS by 95%.
+
+Steady PSS rose by 19 MiB compared with the inotify broker. Median sampled peak
+PSS rose from 905 to 961 MiB. These process-tree measurements exclude kernel
+allocations for the marks. All contexts reached the first verified answer in
+50.6 seconds of serial attaches with fanotify versus 43.2 seconds with
+separate gopls and 43.0 seconds with shared gopls. The first cold context
+remains the largest measured product gap. This trial covers the frozen
+saved-file workload. Mixed editor sessions, edits, and churn require separate
+qualification.
+
+The [machine-readable comparison](../research/performance-evidence/fanotify-scale-summary.json)
+binds each row to the eight raw `fanotify-*.json` files in
+[`indexed-observations`](../research/performance-evidence/indexed-observations).
+Rebuild the figure and summary from those files.
+
+```sh
+inputs=research/performance-evidence/indexed-observations
+python3 scripts/compare_indexed_observations.py \
+  --variant fanotify "$inputs/fanotify-candidate-1.json" "$inputs/fanotify-candidate-2.json" \
+  --variant inotify "$inputs/fanotify-control-1.json" "$inputs/fanotify-control-2.json" \
+  --variant 'Separate gopls' "$inputs/fanotify-independent-1.json" "$inputs/fanotify-independent-2.json" \
+  --variant 'Shared gopls' "$inputs/fanotify-shared-1.json" "$inputs/fanotify-shared-2.json" \
+  --summary research/performance-evidence/fanotify-scale-summary.json \
+  --figure docs/scale-figures/fanotify-scale.svg
+```
