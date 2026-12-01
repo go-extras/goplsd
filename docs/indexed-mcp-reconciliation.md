@@ -5364,3 +5364,41 @@ the six warm workers come from the frozen workload. The raw samples keep
 both target and actual initial admission times. The sampler accounts for
 the product tree and preserves all five settled physical-footprint samples.
 [Raw mixed admission pilot, including incomplete direct controls](../research/performance-evidence/darwin-paced-editor-admission-pilot.json.gz)
+
+## Ten-worktree controls with a live editor
+
+The ten-only controls keep the same initial pacing, editor overlay, six warm
+workers, and eight saved-file pairs per agent. Their boundary serves ten
+background pairs and one editor operation. The API trials serve the same
+operations while opening one more checkout. The warm stage is identical in
+all completed cells up to that boundary.
+
+| Mode | Initial agents | Agent p50 / observed p95 | Warm CPU | Settled footprint at ten | Editor p50 | Boundary CPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Admission candidate, API append | 10 ready | 831.5 / 1,504.2 ms | 56.49 s | 4,577.6 MiB | 5.26 ms | 19.91 s |
+| Combined APFS build, API append | 10 ready | 570.0 / 1,329.5 ms | 33.25 s | 4,134.1 MiB | 1.90 ms | 10.83 s |
+| Shared gopls, API append | 6 ready, RPC error | — | — | — | — | — |
+| Independent gopls, API append | 5 ready, 18 GiB guard | — | — | — | — | — |
+| Shared gopls, ten-only control | 10 ready | 176.3 / 460.8 ms | 20.21 s | 11,144.1 MiB | 0.65 ms | 2.07 s |
+| Admission candidate, ten-only control | 10 ready | 786.1 / 1,532.2 ms | 54.61 s | 4,730.2 MiB | 4.30 ms | 5.55 s |
+
+The matched ten-only pair measured 176.3 ms p50 for shared gopls and
+786.1 ms for the admission candidate. The indexed control used 57.6% less
+settled physical footprint. Agent attachment CPU was 152.32 s for the indexed
+control and 369.08 s for shared gopls. The preceding editor startup used
+44.35 and 43.13 CPU seconds, respectively.
+
+The combined APFS build was 3.23× the shared median. The warm p50 threshold
+for this control is 193.9 ms. Each completed row reports one trial.
+
+After subtracting the 5.55 s indexed ten-only boundary from the 19.91 s
+indexed API boundary, the estimated added CPU is 14.36 s. The boundaries
+share ten fixed agent queries and one editor query. This subtraction combines
+two fresh processes and includes any change in background scheduling during
+the append.
+
+The scope is saved-file agent definitions and references alongside one native
+LSP editor. The agent result oracle and the shifted unsaved overlay checks
+passed in every completed cell. The failed API attempts remain part of the
+matrix. Read the pilot above for the API append and guard details.
+[Raw attempts and reproducibility patches](../research/performance-evidence/darwin-paced-editor-admission.json.gz)
