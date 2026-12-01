@@ -4438,3 +4438,31 @@ flush_probe` and run it with one new empty APFS fixture directory per sample
 set. Use the same `saved` and `mixed-editor` product commands as the first
 comparison. The two-file and relative variants stay in review while the
 settled-footprint variation is investigated.
+
+### Broker heap and physical footprint during idle
+
+One separate diagnostic pair added Go memory counters to the status call
+for both builds. Five MCP clients and no native sessions remained active
+during the idle window. Each trial verified 40 query pairs. The probe did
+not request a collection or page release. Use the uninstrumented blocks
+above for timing comparisons.
+
+| Phase | Mode | Broker physical footprint | Go live heap at last GC | Go heap allocated | Idle heap pages held | Go `Sys` minus released heap pages |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| After the warm burst | Two-file bulk threshold | 565.6 MiB | 147.0 MiB | 173.3 MiB | 144.1 MiB | 435.2 MiB |
+| After the warm burst | Relative file attributes | 713.7 MiB | 150.7 MiB | 276.2 MiB | 88.5 MiB | 459.6 MiB |
+| After 20 s idle | Two-file bulk threshold | 566.6 MiB | 147.0 MiB | 174.5 MiB | 144.1 MiB | 436.3 MiB |
+| After 20 s idle | Relative file attributes | 713.7 MiB | 150.7 MiB | 277.3 MiB | 88.5 MiB | 460.6 MiB |
+| After 40 s idle | Two-file bulk threshold | 569.0 MiB | 147.0 MiB | 175.5 MiB | 144.1 MiB | 437.3 MiB |
+| After 40 s idle | Relative file attributes | 714.7 MiB | 150.7 MiB | 278.3 MiB | 88.5 MiB | 461.6 MiB |
+
+The candidate held about 147 MiB more physical footprint at 20 seconds.
+Its last-GC live heap was 3.7 MiB higher and allocated heap was 102.8 MiB
+higher. It held fewer idle heap pages. The difference in `Sys` minus released
+pages was approximately 24 MiB. Darwin physical footprint and Go runtime
+counters cannot be subtracted as if they were a common ledger. Neither build
+ran another garbage collection during the idle window. This pair points to
+allocation and collection timing as a variable and does not establish where
+all of the additional footprint came from. A separate controlled collection
+and allocation profile can distinguish the currently reachable heap from
+transient allocations and outside-runtime footprint. [Raw role samples and diagnostic patches](../research/performance-evidence/darwin-sparse-directory-heap.json.gz)

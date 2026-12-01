@@ -638,6 +638,7 @@
             <option value="macSparseProofDirect">macOS · smaller bulk leaves versus direct gopls</option>
             <option value="macRelativeSparseMCP">macOS · relative file attributes, repeated MCP comparison</option>
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
+            <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macFSEventFlush">macOS · FSEvents synchronous flush experiment</option>
             <option value="macSparseRewind">macOS · rewinding the bulk directory stream</option>
             <option value="macRelativeSparseProof">macOS · relative file attributes for small leaves</option>
@@ -852,6 +853,7 @@
           <a href="m3-measurements.md#session-comparison">Four-route M3 session control</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-proof.json.gz">Small APFS leaf samples and source patches</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-repeat.json.gz">APFS repeat, direct controls, and FSEvents samples</a>
+          <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory">Full reconciliation narrative</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-one-summary.json">One-context summary</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-five-summary.json">Five-context summary</a>
@@ -1272,6 +1274,17 @@
                ["One shared gopls daemon", "baseline", 106.8, 170.5, 1.66, 5.93, 11020, 11021],
                ["goplsd, two-file bulk threshold", "baseline", 248.8, 527.7, 0.94, 14.90, 6022, 6991],
                ["goplsd, relative file attributes", "candidate", 224.4, 450.9, 0.96, 12.41, 6127, 7092]]
+      },
+      macRelativeHeap: {
+        title: "The broker footprint widened while last-GC live heap stayed close",
+        context: "One instrumented trial per build with five saved-file clients and no native sessions. No collection ran during the 40-second idle window. Darwin and Go use different memory accounting.",
+        evidence: "broker-heap-and-physical-footprint-during-idle",
+        metrics: [["Broker physical footprint", "MiB", 1], ["Live Go heap at last GC", "MiB", 1],
+                  ["Go heap allocated", "MiB", 1], ["Idle heap pages held", "MiB", 1], ["Go Sys minus released heap", "MiB", 1]],
+        rows: [["20 s, two-file bulk threshold", "baseline", 566.6, 147.0, 174.5, 144.1, 436.3],
+               ["20 s, relative file attributes", "candidate", 713.7, 150.7, 277.3, 88.5, 460.6],
+               ["40 s, two-file bulk threshold", "baseline", 569.0, 147.0, 175.5, 144.1, 437.3],
+               ["40 s, relative file attributes", "candidate", 714.7, 150.7, 278.3, 88.5, 461.6]]
       },
       macFSEventFlush: {
         title: "A synchronous FSEvents flush returned before the mutation event",
