@@ -102,6 +102,7 @@ type resolutionEvidence struct {
 	backend, projectRoot, config string
 	moduleDigest, vendorGo       string
 	automaticVendor              bool
+	gitAnchor                    gitAnchorEvidence
 }
 
 func configDigest(config project.Config) string {
@@ -142,18 +143,9 @@ func (e *resolutionEvidence) matches(ctx context.Context, p project.Project, pre
 	if err != nil || root != previous.Root {
 		return false
 	}
-	checkouts, err := e.owner.discover(ctx, p, checkoutScope{target: root, includeNested: true})
-	if err != nil {
+	if !e.gitAnchor.checkoutCurrent(ctx, e.owner, p, previous.Checkout, root) &&
+		!e.checkoutCurrent(ctx, p, previous.Checkout, root) {
 		return false
-	}
-	selected := deepestCheckout(checkouts, root)
-	if selected == nil || !selected.Available || selected.ID != previous.Checkout.ID || selected.Generation != previous.Checkout.Generation {
-		return false
-	}
-	for _, checkout := range checkouts {
-		if checkout.ID != selected.ID && checkout.Root != selected.Root && Contains(selected.Root, checkout.Root) {
-			return false
-		}
 	}
 	program, err := executablePath(e.sdk.name, map[string]string{"PATH": e.sdk.path})
 	if err != nil || program != e.sdk.program || !hasSDKTools(e.sdk.root) || !e.sdk.sameDefaults(ctx) {
@@ -174,4 +166,21 @@ func (e *resolutionEvidence) matches(ctx context.Context, p project.Project, pre
 		}
 	}
 	return ctx.Err() == nil
+}
+
+func (e *resolutionEvidence) checkoutCurrent(ctx context.Context, p project.Project, previous Checkout, root string) bool {
+	checkouts, err := e.owner.discover(ctx, p, checkoutScope{target: root, includeNested: true})
+	if err != nil {
+		return false
+	}
+	selected := deepestCheckout(checkouts, root)
+	if selected == nil || !selected.Available || selected.ID != previous.ID || selected.Generation != previous.Generation {
+		return false
+	}
+	for _, checkout := range checkouts {
+		if checkout.ID != selected.ID && checkout.Root != selected.Root && Contains(selected.Root, checkout.Root) {
+			return false
+		}
+	}
+	return true
 }

@@ -150,6 +150,13 @@ nonzero directory generation. A different or unsupported observation uses
 the ordinary name walk. Known files, Go-provider presence, and the final
 pinned roots continue through their existing checks.
 
+For bound ordinary APFS Git registrations, revalidation can use the live
+worktree listing and a concurrent selected-checkout membership command. It
+compares the registered `.git` incarnation and the linked Git markers across
+both observations, then checks the normal checkout identity. Changes to the
+bound layout or nested scope use the ordinary resolver. Both Git reads are
+joined within the request lifetime.
+
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
 from the [request-trace patch](../research/goplsd-patches/request-trace.patch),

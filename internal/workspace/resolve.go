@@ -349,7 +349,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && len(resolved.Profile.Settings) == 0 {
 		resolved.evidence = &resolutionEvidence{owner: r, sdk: *sdk, backend: backendIdentity,
 			projectRoot: p.ResolvedRoot, config: configDigest(config), moduleDigest: declarations[effective["GOMOD"]],
-			automaticVendor: automaticVendor, vendorGo: vendorGo}
+			automaticVendor: automaticVendor, vendorGo: vendorGo, gitAnchor: captureGitAnchor(p, *selected)}
 	}
 	resolved.ConfigurationFiles = uniquePaths(append(resolved.ConfigurationFiles, auxiliaryPaths...))
 	return resolved, nil
