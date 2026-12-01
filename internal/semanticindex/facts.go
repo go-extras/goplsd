@@ -33,12 +33,13 @@ type occurrence struct {
 }
 
 type artifact struct {
-	importerKey string
-	key         string
-	local       string
-	exports     []byte
-	facts       factIndex
-	headers     map[string]watch.GoHeader
+	importerKey   string
+	sourceExports bool
+	key           string
+	local         string
+	exports       []byte
+	facts         factIndex
+	headers       map[string]watch.GoHeader
 }
 
 type factIndex interface {
@@ -56,12 +57,14 @@ type plainFacts struct {
 }
 
 type packageBatch struct {
-	fset      *token.FileSet
-	packages  map[string]*types.Package
-	artifacts map[string]*artifact
-	stats     *Work
-	layout    string
-	goHeaders bool
+	sourceImports map[string]packageVersion
+	readSources   func([]source) error
+	fset          *token.FileSet
+	packages      map[string]*types.Package
+	artifacts     map[string]*artifact
+	stats         *Work
+	layout        string
+	goHeaders     bool
 }
 
 type importer struct {
@@ -90,6 +93,19 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 		return nil, errors.New("analyzed dependency is unavailable")
 	}
 	start := time.Now()
+	if dependency.sourceExports {
+		version, ok := b.sourceImports[path]
+		if !ok {
+			return nil, errors.New("source for cached dependency is unavailable")
+		}
+		if err := b.readSources(version.sources); err != nil {
+			return nil, err
+		}
+		pkg, _, err := b.checkTypes(version, nil)
+		b.stats.elapsed("source-import", start)
+		delete(b.sourceImports, path)
+		return pkg, err
+	}
 	pkg, err := gcexportdata.Read(bytes.NewReader(dependency.exports), b.fset, b.packages, path)
 	b.stats.elapsed("rehydration", start)
 	return pkg, err
@@ -100,51 +116,28 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 	if version.input.ImportPath == "unsafe" {
 		return result, nil
 	}
-	start := time.Now()
-	files := make([]*ast.File, 0, len(version.sources))
-	for _, src := range version.sources {
-		b.stats.Parses++
-		file, err := parser.ParseFile(b.fset, src.name, src.data, parser.SkipObjectResolution|parser.ParseComments)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, file)
-		if b.goHeaders && !strings.HasPrefix(src.name, "external:") {
-			if header := watch.ProveGoHeader(src.data); header.Bytes != 0 {
-				if result.headers == nil {
-					result.headers = make(map[string]watch.GoHeader, len(version.sources))
-				}
-				result.headers[src.name] = header
-			}
-		}
-	}
-	b.stats.elapsed("parse", start)
-	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: types.SizesFor("gc", "amd64")}
-	if m := version.input.Module; m != nil && m.GoVersion != "" {
-		config.GoVersion = "go" + m.GoVersion
-	}
-	var info *types.Info
-	if !version.input.DepOnly || len(version.sources) != 0 && !strings.HasPrefix(version.sources[0].name, "external:") {
-		info = &types.Info{
-			Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
-			Implicits: make(map[ast.Node]types.Object),
-		}
-	}
-	start = time.Now()
-	b.stats.TypeChecks++
-	pkg, err := config.Check(version.input.ImportPath, b.fset, files, info)
-	b.stats.elapsed("type-check", start)
+	pkg, info, err := b.checkTypes(version, result)
 	if err != nil {
 		return nil, err
 	}
-	b.packages[pkg.Path()] = pkg
-	start = time.Now()
-	var encoded bytes.Buffer
-	if err := gcexportdata.Write(&encoded, b.fset, pkg); err != nil {
-		return nil, err
+	start := time.Now()
+	// A deep export can also embed declarations from a dependency. Keep the
+	// same type-checked package graph for all consumers of a source-only export.
+	for _, imported := range pkg.Imports() {
+		if dependency := b.artifacts[imported.Path()]; dependency != nil && dependency.sourceExports {
+			result.sourceExports = true
+			break
+		}
 	}
-	result.exports = encoded.Bytes()
-	b.stats.SerialBytes += int64(len(result.exports))
+	result.sourceExports = result.sourceExports || needsSourceExports(pkg)
+	if !result.sourceExports {
+		var encoded bytes.Buffer
+		if err := gcexportdata.Write(&encoded, b.fset, pkg); err != nil {
+			return nil, err
+		}
+		result.exports = encoded.Bytes()
+		b.stats.SerialBytes += int64(len(result.exports))
+	}
 	b.stats.elapsed("export-serialization", start)
 	if info != nil {
 		start = time.Now()
@@ -164,6 +157,50 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 		}
 	}
 	return result, nil
+}
+
+// A cache-hit dependency only needs Go types during import. Its published
+// facts and headers were already checked against the current artifact key.
+func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*types.Package, *types.Info, error) {
+	start := time.Now()
+	files := make([]*ast.File, 0, len(version.sources))
+	for _, src := range version.sources {
+		b.stats.Parses++
+		file, err := parser.ParseFile(b.fset, src.name, src.data, parser.SkipObjectResolution|parser.ParseComments)
+		if err != nil {
+			return nil, nil, err
+		}
+		files = append(files, file)
+		if result != nil && b.goHeaders && !strings.HasPrefix(src.name, "external:") {
+			if header := watch.ProveGoHeader(src.data); header.Bytes != 0 {
+				if result.headers == nil {
+					result.headers = make(map[string]watch.GoHeader, len(version.sources))
+				}
+				result.headers[src.name] = header
+			}
+		}
+	}
+	b.stats.elapsed("parse", start)
+	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: types.SizesFor("gc", "amd64")}
+	if m := version.input.Module; m != nil && m.GoVersion != "" {
+		config.GoVersion = "go" + m.GoVersion
+	}
+	var info *types.Info
+	if result != nil && (!version.input.DepOnly || len(version.sources) != 0 && !strings.HasPrefix(version.sources[0].name, "external:")) {
+		info = &types.Info{
+			Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
+			Implicits: make(map[ast.Node]types.Object),
+		}
+	}
+	start = time.Now()
+	b.stats.TypeChecks++
+	pkg, err := config.Check(version.input.ImportPath, b.fset, files, info)
+	b.stats.elapsed("type-check", start)
+	if err != nil {
+		return nil, nil, err
+	}
+	b.packages[pkg.Path()] = pkg
+	return pkg, info, nil
 }
 
 func symbol(fset *token.FileSet, obj types.Object) string {

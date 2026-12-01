@@ -366,6 +366,9 @@ func (b *keyBuilder) fileKey(path string) (string, source, error) {
 }
 
 func (b *keyBuilder) readSources(sources []source) error {
+	if err := b.ctx.Err(); err != nil {
+		return err
+	}
 	for i := range sources {
 		if sources[i].path == "" {
 			continue
