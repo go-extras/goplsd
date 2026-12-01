@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -52,12 +53,15 @@ type ChangeSource interface {
 	Close() error
 }
 
-func NewChangeSource(options Options) (ChangeSource, error) {
+func NewChangeSource(ctx context.Context, options Options) (ChangeSource, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	pinned, err := Pin(options)
 	if err != nil {
 		return nil, err
 	}
-	return newChangeSource(pinned)
+	return newChangeSource(ctx, pinned)
 }
 
 type changeJournal struct {

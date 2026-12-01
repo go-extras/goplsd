@@ -30,6 +30,7 @@ const snapshotFileMask = unix.IN_ATTRIB | unix.IN_CLOSE_WRITE | unix.IN_DELETE_S
 type platformSnapshotJournal struct {
 	mu      sync.Mutex
 	fd      int
+	mountFD int
 	files   *fanotifyFileJournal
 	maximum int
 	roots   map[string]rootBinding
@@ -47,6 +48,21 @@ type snapshotFileProof struct {
 }
 
 func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
+	// Only the explicit poll in current may consume this descriptor's mount event.
+	mountFD, err := unix.Open("/proc/self/mountinfo", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil
+	}
+	owned := false
+	defer func() {
+		if !owned {
+			_ = unix.Close(mountFD) //nolint:errcheck // This constructor declined the optional kernel observation.
+		}
+	}()
+	var filesystem unix.Statfs_t
+	if unix.Fstatfs(mountFD, &filesystem) != nil || filesystem.Type != unix.PROC_SUPER_MAGIC {
+		return nil
+	}
 	for path, binding := range options.bindings {
 		if filepath.Clean(path) != filepath.Clean(binding.physical) || !snapshotJournalFilesystem(binding.physical) {
 			return nil
@@ -56,11 +72,12 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 	if err != nil {
 		return nil
 	}
+	owned = true
 	maximum := options.MaxFiles
 	if len(options.bindings) <= int(^uint(0)>>1)-maximum {
 		maximum += len(options.bindings)
 	}
-	journal := &platformSnapshotJournal{fd: fd, maximum: maximum, roots: options.bindings, watched: make(map[string]int32), proofs: make(map[int32]snapshotFileProof)}
+	journal := &platformSnapshotJournal{fd: fd, mountFD: mountFD, maximum: maximum, roots: options.bindings, watched: make(map[string]int32), proofs: make(map[int32]snapshotFileProof)}
 	if files := newFanotifyFileJournal(options.MaxFiles); files != nil {
 		journal.files = files
 		for _, binding := range options.bindings {
@@ -83,9 +100,10 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 
 func snapshotJournalFilesystem(path string) bool {
 	var info unix.Statfs_t
-	if err := unix.Statfs(path, &info); err != nil {
-		return false
-	}
+	return unix.Statfs(path, &info) == nil && supportedJournalFilesystem(info)
+}
+
+func supportedJournalFilesystem(info unix.Statfs_t) bool {
 	switch int64(info.Type) {
 	case unix.EXT4_SUPER_MAGIC, unix.XFS_SUPER_MAGIC, unix.BTRFS_SUPER_MAGIC, unix.TMPFS_MAGIC:
 		return true
@@ -95,6 +113,17 @@ func snapshotJournalFilesystem(path string) bool {
 }
 
 func (j *platformSnapshotJournal) watchDirectory(path string) {
+	j.mu.Lock()
+	_, exists := j.watched[filepath.Clean(path)]
+	skip := j.dirty || j.closed || exists
+	j.mu.Unlock()
+	if skip {
+		return
+	}
+	if !snapshotJournalFilesystem(path) {
+		j.invalidate()
+		return
+	}
 	_, _ = j.addWatch(path, path, snapshotDirectoryMask)
 }
 
@@ -117,7 +146,8 @@ func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root
 			j.invalidate()
 		}
 	}()
-	if !leaseSnapshotFile(file) {
+	var filesystem unix.Statfs_t
+	if unix.Fstatfs(int(file.Fd()), &filesystem) != nil || !supportedJournalFilesystem(filesystem) || !leaseSnapshotFile(file) {
 		j.invalidate()
 		return nil
 	}
@@ -155,7 +185,7 @@ func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root
 		}
 	}
 	after, afterErr := parent.Lstat(name)
-	if afterErr != nil || !sameSnapshotFile(leased, after) {
+	if afterErr != nil || !sameSnapshotFile(leased, after) || !snapshotReadLeaseCurrent(file) {
 		j.invalidate()
 		return failure(contract.CodeNotReady, afterErr)
 	}
@@ -171,6 +201,11 @@ func leaseSnapshotFile(file *os.File) bool {
 	}
 	_, err := unix.FcntlInt(file.Fd(), unix.F_SETLEASE, unix.F_RDLCK)
 	return err == nil
+}
+
+func snapshotReadLeaseCurrent(file *os.File) bool {
+	lease, err := unix.FcntlInt(file.Fd(), unix.F_GETLEASE, 0)
+	return err == nil && lease == unix.F_RDLCK
 }
 
 func sameSnapshotFile(left, right fs.FileInfo) bool {
@@ -208,6 +243,12 @@ func (j *platformSnapshotJournal) invalidate() {
 	j.mu.Unlock()
 }
 
+func (j *platformSnapshotJournal) hasCoverage() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return !j.dirty && !j.closed
+}
+
 func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, resultErr error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -215,6 +256,9 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 		return false, nil
 	}
 	defer func() {
+		if current && resultErr == nil {
+			current, resultErr = snapshotMountsCurrent(ctx, j.mountFD)
+		}
 		if !current || resultErr != nil {
 			j.dirty = true
 		}
@@ -246,7 +290,7 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 		if len(fileOpens) == 0 {
 			return true, nil
 		}
-		current, err := revalidateSnapshotOpens(ctx, j, fileOpens, j.files.proofs, func() (map[fanotifyFileKey]int, bool, error) {
+		current, err := revalidateSnapshotOpens(ctx, fileOpens, j.files.proofs, j.verifyOpenedFile, func() (map[fanotifyFileKey]int, bool, error) {
 			return j.files.drain(ctx, j.buffer[:])
 		})
 		if err != nil || !current {
@@ -258,11 +302,28 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 	if len(opens) == 0 {
 		return true, nil
 	}
-	return revalidateSnapshotOpens(ctx, j, opens, j.proofs, func() (map[int32]int, bool, error) { return j.drain(ctx) })
+	return revalidateSnapshotOpens(ctx, opens, j.proofs, j.verifyOpenedFile, func() (map[int32]int, bool, error) { return j.drain(ctx) })
 }
 
-func revalidateSnapshotOpens[K comparable](ctx context.Context, j *platformSnapshotJournal, opens map[K]int, proofs map[K]snapshotFileProof,
-	drain func() (map[K]int, bool, error)) (current bool, resultErr error) {
+// Mount overlays can hide watched paths without delivering inotify events.
+// A proc mountinfo descriptor remembers the namespace change counter at open.
+func snapshotMountsCurrent(ctx context.Context, mountFD int) (bool, error) {
+	// #nosec G115 -- Linux file descriptors fit the pollfd ABI's signed 32-bit field.
+	poll := []unix.PollFd{{Fd: int32(mountFD), Events: unix.POLLPRI}}
+	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		count, err := unix.Poll(poll, 0)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		return count == 0 && err == nil, err
+	}
+}
+
+func revalidateSnapshotOpens[K comparable](ctx context.Context, opens map[K]int, proofs map[K]snapshotFileProof,
+	verify func(context.Context, snapshotFileProof) (*os.File, error), drain func() (map[K]int, bool, error)) (current bool, resultErr error) {
 	const maxSimultaneousLeases = 64
 	if len(opens) > maxSimultaneousLeases {
 		return false, nil
@@ -281,7 +342,7 @@ func revalidateSnapshotOpens[K comparable](ctx context.Context, j *platformSnaps
 		if !ok {
 			return false, nil
 		}
-		file, err := j.verifyOpenedFile(ctx, proof)
+		file, err := verify(ctx, proof)
 		if err != nil || file == nil {
 			return false, err
 		}
@@ -299,6 +360,11 @@ func revalidateSnapshotOpens[K comparable](ctx context.Context, j *platformSnaps
 	}
 	for watch := range opens {
 		if selfOpens[watch] != 1 {
+			return false, nil
+		}
+	}
+	for _, file := range leases {
+		if !snapshotReadLeaseCurrent(file) {
 			return false, nil
 		}
 	}
@@ -420,5 +486,5 @@ func (j *platformSnapshotJournal) close() error {
 		return nil
 	}
 	j.closed = true
-	return errors.Join(unix.Close(j.fd), j.files.close())
+	return errors.Join(unix.Close(j.fd), unix.Close(j.mountFD), j.files.close())
 }

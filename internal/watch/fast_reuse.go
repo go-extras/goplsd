@@ -559,7 +559,7 @@ func reuseGoProviders(ctx context.Context, options Options) ([]string, bool) {
 		if err != nil {
 			return nil, false
 		}
-		found, err := hasGoSource(ctx, root, name)
+		found, err := hasGoSource(ctx, root, name, nil)
 		if err != nil {
 			return nil, false
 		}

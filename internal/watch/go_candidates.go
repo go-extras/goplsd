@@ -31,9 +31,9 @@ func (s *scanner) goProviders(roots map[string]scanRoot) ([]string, error) {
 			return nil, failure(contract.CodePermissionDenied, nil)
 		}
 		if s.journal != nil {
-			s.watchGoCandidate(base, name)
+			s.watchDirectoriesThrough(base, name)
 		}
-		found, err := hasGoSource(s.ctx, base.root, name)
+		found, err := hasGoSource(s.ctx, base.root, name, s.journal)
 		if err != nil {
 			if s.ctx.Err() != nil {
 				return nil, failure(contextCode(s.ctx.Err()), err)
@@ -47,9 +47,9 @@ func (s *scanner) goProviders(roots map[string]scanRoot) ([]string, error) {
 	return providers, nil
 }
 
-// Every existing ancestor is needed, including a candidate directory that is
-// empty. A missing component is covered by its immediate parent's watch.
-func (s *scanner) watchGoCandidate(base scanRoot, name string) {
+// Every existing ancestor must be watched. A missing component is covered by
+// its immediate parent's watch, starting with the already watched base.
+func (s *scanner) watchDirectoriesThrough(base scanRoot, name string) {
 	if name == "." {
 		return
 	}
@@ -71,7 +71,7 @@ func (s *scanner) watchGoCandidate(base scanRoot, name string) {
 	}
 }
 
-func hasGoSource(ctx context.Context, base *os.Root, name string) (_ bool, resultErr error) {
+func hasGoSource(ctx context.Context, base *os.Root, name string, journal *platformSnapshotJournal) (_ bool, resultErr error) {
 	info, err := base.Stat(name)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return false, nil
@@ -87,7 +87,7 @@ func hasGoSource(ctx context.Context, base *os.Root, name string) (_ bool, resul
 	if !os.SameFile(info, opened) {
 		return false, failure(contract.CodeNotReady, nil)
 	}
-	found, err := findGoSource(ctx, base, name, directory)
+	found, err := findGoSource(ctx, base, name, directory, journal)
 	if err != nil {
 		return false, err
 	}
@@ -98,7 +98,7 @@ func hasGoSource(ctx context.Context, base *os.Root, name string) (_ bool, resul
 	return found, nil
 }
 
-func findGoSource(ctx context.Context, base *os.Root, name string, directory *os.Root) (_ bool, resultErr error) {
+func findGoSource(ctx context.Context, base *os.Root, name string, directory *os.Root, journal *platformSnapshotJournal) (_ bool, resultErr error) {
 	file, err := directory.Open(".")
 	if err != nil {
 		return false, err
@@ -117,6 +117,9 @@ func findGoSource(ctx context.Context, base *os.Root, name string, directory *os
 			// Go checks for source files before applying build constraints.
 			if entry.Type().IsRegular() {
 				return true, nil
+			}
+			if journal != nil && entry.Type()&fs.ModeSymlink != 0 {
+				journal.invalidate()
 			}
 			actual, err := base.Stat(filepath.Join(name, entry.Name()))
 			if err == nil && actual.Mode().IsRegular() {
