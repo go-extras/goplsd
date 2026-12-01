@@ -32,6 +32,8 @@ func TestOneSourceRepairMatchesFullInventory(t *testing.T) {
 	other := filepath.Join(root, "p11", "f01.go")
 	stamp := time.Unix(1600000000, 0)
 	c.Assert(os.Chtimes(selected, stamp, stamp), qt.IsNil)
+	// Header discovery applies only to shallow inputs. All edits below are in a deep root.
+	options = options.WithUnselectedGoHeaders(nil)
 	old, err := Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
 	c.Assert(old.reuseTree, qt.IsNotNil)
@@ -281,7 +283,7 @@ func TestIndexedFallbackCannotRetainDigestAcrossGenerationChange(t *testing.T) {
 	scan := scanner{ctx: t.Context(), options: opts, reusePath: newContentReuseDomains(), result: Snapshot{Entries: make(map[string]Fingerprint)}}
 	err = scan.recordHashedFile(path, path, afterRead, old)
 	assertCode(t, err, contract.CodeNotReady)
-	c.Assert(len(scan.result.Entries), qt.Equals, 0)
+	c.Assert(scan.result.Entries, qt.HasLen, 0)
 	got, err := ScanIndexedCheckout(t.Context(), opts, before)
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Entries[path].Digest, qt.Equals, sha256.Sum256([]byte("package q\n")))

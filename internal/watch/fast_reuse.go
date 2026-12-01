@@ -160,6 +160,24 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 	return reuseSnapshotWithRepairHint(ctx, options, previous, nil)
 }
 
+// The serial walk visits deep and explicit inputs before shallow roots.
+// In a compact manifest, only a shallow file can lack its parent directory
+// without having been requested explicitly.
+func (o Options) compactGoHeaderLimit(path string, entries map[string]Fingerprint) int {
+	limit := o.goHeaderLimit(path)
+	if limit == 0 || entries[filepath.Dir(path)].Mode.IsDir() {
+		return 0
+	}
+	if _, pinned := o.configurationBases[path]; pinned {
+		for _, file := range o.Files {
+			if filepath.Clean(file) == path {
+				return 0
+			}
+		}
+	}
+	return limit
+}
+
 func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous Snapshot, hint *reuseRepairHints) (Snapshot, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, false, failure(contextCode(err), err)
@@ -175,7 +193,7 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 	}
 	for path, entry := range previous.Entries {
 		if !entry.Mode.IsDir() {
-			if limit := options.goHeaderLimit(path); limit == 0 && entry.HeaderBytes != 0 || limit > 0 && entry.HeaderBytes != limit {
+			if limit := options.compactGoHeaderLimit(path, previous.Entries); limit < 0 || limit != entry.HeaderBytes {
 				return Snapshot{}, false, nil
 			}
 		}
@@ -320,19 +338,16 @@ func (c *reuseParentCache) validateFile(ctx context.Context, parent *os.Root, na
 	var after fs.FileInfo
 	var headerBytes int
 	var err error
-	headerLimit := c.options.goHeaderLimit(path)
+	// The manifest-wide check has already matched HeaderBytes to the current scan plan.
+	headerLimit := entry.HeaderBytes
 	if headerLimit == 0 {
 		digest, after, err = safefs.HashObservedFile(ctx, parent, name, info, entry.Size, c.buffer[:])
 	} else {
-		var selectPrefix func([]byte) int
-		if headerLimit < 0 {
-			headerLimit, selectPrefix = goHeaderProbeSize, goHeaderLength
-		}
 		if headerLimit > len(c.buffer) {
 			return false
 		}
 		digest, after, headerBytes, err = safefs.HashObservedPrefix(ctx, parent, name, info, entry.Size,
-			c.buffer[:headerLimit], c.buffer[:], selectPrefix)
+			c.buffer[:headerLimit], c.buffer[:], nil)
 	}
 	return err == nil && digest == entry.Digest && after.Size() == entry.Size && after.Mode() == entry.Mode &&
 		after.ModTime().Equal(entry.Modified) && headerBytes == entry.HeaderBytes
@@ -369,14 +384,17 @@ func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.F
 	}
 	names := make([]string, 0, node.childCount)
 	if err := readDirectory(directory, func(name string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if name != ".git" {
+			if len(names) == int(node.childCount) {
+				return fs.ErrInvalid
+			}
 			names = append(names, name)
 		}
 		return nil
-	}); err != nil {
-		return false
-	}
-	if len(names) != int(node.childCount) {
+	}); err != nil || len(names) != int(node.childCount) || ctx.Err() != nil {
 		return false
 	}
 	slices.Sort(names)

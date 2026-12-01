@@ -331,10 +331,11 @@ func TestPublishedSnapshotAvoidsBothInputObservations(t *testing.T) {
 	}}, nil)
 	lease := acquire(t, m, spec, "reader")
 	lease.entry.indexedInventory.Close()
-	lease.entry.indexedInventory = watch.NewObservation(func(context.Context) (watch.Snapshot, error) {
+	observe := func(context.Context) (watch.Snapshot, error) {
 		scans.Add(1)
 		return watch.Snapshot{}, unavailable
-	})
+	}
+	lease.entry.indexedInventory = watch.NewObservation(observe)
 	snapshot := lease.Metadata().Snapshot
 	c.Assert(snapshot, qt.Not(qt.Equals), "")
 
@@ -353,6 +354,9 @@ func TestPublishedSnapshotAvoidsBothInputObservations(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, unavailable)
 	c.Assert(result, qt.IsNil)
 	c.Assert(scans.Load() > 0, qt.IsTrue)
+	// Join the previous request, then keep both inputs observable for the stale read.
+	lease.entry.indexedInventory.Close()
+	lease.entry.indexedInventory = watch.NewObservation(observe)
 	before := scans.Load()
 	result, _, err = lease.CallSnapshotTool(t.Context(), params, 0, snapshot)
 	c.Assert(result, qt.IsNil)

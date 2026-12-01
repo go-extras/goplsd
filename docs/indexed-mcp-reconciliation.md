@@ -2391,7 +2391,7 @@ The component workload used the public goplsd tree at `1383a542` on macOS arm64 
 
 Median scan time fell 18.7% and allocated bytes fell 18.7%. The byte counter measures cumulative Go allocations in the scanner. Retained memory and semantic request latency require process-tree measurement. [Raw blocks and rejected product attempts](../research/performance-evidence/darwin-observed-checkout-source-proof.json)
 
-The large-checkout series scheduled the candidate and the observer alone in both orders, plus direct retained shared and independent gopls. All six attempts ended without a usable observation during system-wide file-table exhaustion. The sampler process could not finish driver cleanup or launch later cells. A postmortem host sample had 219 free slots out of 276,480. Re-run the four-mode series with adequate descriptor headroom before claiming an end-to-end gain from the combination.
+Six preliminary attempts ended during system-wide file-table exhaustion. A host sample found 219 free slots out of 276,480. The sampler failed to finish cleanup or launch later cells. After capacity recovered, six fresh processes completed the comparison below.
 
 In an earlier large-checkout experiment without the event observer, one-file verification reduced median time from save to correct answer from 751.5 to 637.5 ms in one order and from 713.2 to 536.3 ms in the reverse order. Direct shared gopls took 58.5 ms and independent gopls 60.7 ms. The observer alone has a separate completed experiment including both native modes. [Earlier checkout proof and controls](https://github.com/go-extras/goplsd/blob/54baadc728a934d6a09f4ee3b113af13ef2d7558/docs/indexed-mcp-reconciliation.md#alternating-scope-bound-checkout-verification) · [Observer and controls](https://github.com/go-extras/goplsd/blob/54baadc728a934d6a09f4ee3b113af13ef2d7558/docs/indexed-mcp-reconciliation.md#publishing-a-successor-from-a-native-checkout-event)
 
@@ -2417,3 +2417,22 @@ done
 git -C "$study/control" restore -- internal/watch/scan_bench_test.go
 git worktree remove "$study/control"
 ```
+
+### Large-checkout comparison with the observer active
+
+On macOS arm64, six fresh processes exercised one active worktree and one saved-file client. Each process started with prepared offline Go caches and an empty gopls disk cache, then warmed its live session. Go 1.27.4, the backend binary, fixture, build profile, eight-write sequence, and answer oracle were identical. The file cache and machine load were uncontrolled. Direct gopls received a watched-file notification at the write. Both goplsd builds had a native observer armed and checked foreground freshness.
+
+Request latency starts when the client asks for the changed references and ends at the first correct answer. The first timing column uses an immediate request. The second column waits one second before sending it. Parentheses give the observed minimum and maximum. CPU starts at the write and includes work during the delay. Footprint is the pre-save physical footprint of the product process tree in GiB.
+
+| Mode | Processes sampled separately | Immediate request, ms | Request after 1 s, ms | Write to answer after 1 s, ms | CPU from write, s (immediate / delayed) | Footprint, GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| goplsd observer | 2 | 634.2 (532.3–761.8) | 356.7 (311.7–411.0) | 1361.6 | 1.43 / 1.81 | 0.326 |
+| goplsd observer + source repair | 2 | 550.6 (461.0–2604.2) | 298.4 (261.4–506.6) | 1300.8 | 1.31 / 1.78 | 0.335 |
+| Direct independent gopls | 1 | 52.6 (36.3–78.1) | 40.3 (20.2–69.5) | 1044.4 | 0.30 / 4.34 | 2.820 |
+| Direct shared gopls | 1 | 49.4 (35.2–59.4) | 45.2 (42.9–81.8) | 1050.3 | 0.25 / 4.56 | 2.940 |
+
+All 48 changes returned the expected answer on the first attempt. All 32 indexed saves retained the index epoch. Each process contributed four samples per delay, split evenly between changing and restoring the binding. The product revisions were `3dbc2ff` (observer) and `abf1edf` (observer plus repair), measured before the subsequent review adjustments. This workload exercises the macOS implementation.
+
+The delayed request improved in both run orders. In the first pair the medians went from 337.5 to 298.4 ms and in the second from 391.5 to 331.8 ms. Immediate requests had mixed results. The first pair went from 539.7 to 550.6 ms and the second from 740.4 to 582.6 ms. One candidate request took 2.60 s. Both direct controls used more memory and answered faster in both timing groups. These six processes establish neither a tail percentile nor a stable immediate-request improvement.
+
+Replay the eight-write sequence in fresh processes in the recorded order: candidate, observer, shared gopls, independent gopls, observer, candidate. Before each launch, the sampler required 4,096 free system file slots. Recompute the request columns from the raw save records by subtracting `writeToRequestMs` from `firstCorrectMs` before taking the median. The archive retains tool and public build identities, per-process records and failed-attempt exit codes. The large fixture is private. The public driver describes the workload and the normalized raw data supports checking the reported statistics. [Raw observations](../research/performance-evidence/darwin-combined-checkout-source-proof.json.gz) · [Driver and native control setup](https://github.com/go-extras/goplsd/blob/54baadc728a934d6a09f4ee3b113af13ef2d7558/research/performance-evidence/darwin-native-checkout-event-wakeup.json.gz)

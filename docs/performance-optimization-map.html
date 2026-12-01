@@ -601,6 +601,7 @@
           <label>Workload<select id="index-study">
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
+            <option value="macSave">macOS · save in a large checkout</option>
             <option value="macCold">macOS · cold client attach</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
@@ -679,6 +680,19 @@
             <div class="summary-number" id="summary-number">−28.7%</div>
             <div class="summary-caption" id="summary-caption">median warm semantic latency</div>
           </aside>
+        </div>
+        <div class="control-table-wrap">
+          <table class="control-table">
+            <caption>macOS · correct references after saving one Go file in a large checkout</caption>
+            <thead><tr><th scope="col">Mode</th><th scope="col">Immediate request</th><th scope="col">Request after 1 s</th><th scope="col">Pre-save footprint</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">goplsd observer</th><td>634.2 ms</td><td>356.7 ms</td><td>0.326 GiB</td></tr>
+              <tr><th scope="row">goplsd observer + source repair</th><td>550.6 ms</td><td>298.4 ms</td><td>0.335 GiB</td></tr>
+              <tr><th scope="row">Direct independent gopls</th><td>52.6 ms</td><td>40.3 ms</td><td>2.820 GiB</td></tr>
+              <tr><th scope="row">Direct shared gopls</th><td>49.4 ms</td><td>45.2 ms</td><td>2.940 GiB</td></tr>
+            </tbody>
+          </table>
+          <p class="measure-note">Six fresh processes, 48 verified saves and one active worktree. Request medians exclude the deliberate pause. One immediate candidate request took 2.60 s. <a href="indexed-mcp-reconciliation.md#large-checkout-comparison-with-the-observer-active">Run order, ranges, CPU and raw observations</a></p>
         </div>
       </section>
 
@@ -841,6 +855,18 @@
                ["Batch with parallel APFS proof", "candidate", 192.7, 1.587],
                ["Batch with grouped Git checks", "candidate", 145.0, 1.184]]
       },
+      macSave: {
+        title: "Less memory, longer waits after a save",
+        context: "One active worktree, six fresh processes and 48 verified saves. Immediate request medians varied by run order. With a one-second pause, source repair improved both paired comparisons. Both direct gopls controls still answered faster.",
+        evidence: "large-checkout-comparison-with-the-observer-active",
+        metrics: [["Immediate request", "ms", 1], ["Request after a one-second pause", "ms", 1],
+                  ["Write to correct answer including the pause", "ms", 1], ["Pre-save tree footprint", "GiB", 3],
+                  ["CPU from write, immediate request", "s", 2], ["CPU from write, delayed request", "s", 2]],
+        rows: [["Independent gopls", "baseline", 52.6, 40.3, 1044.4, 2.82, 0.3, 4.34],
+               ["Shared gopls", "baseline", 49.4, 45.2, 1050.3, 2.94, 0.25, 4.56],
+               ["goplsd observer", "baseline", 634.2, 356.7, 1361.6, 0.326, 1.43, 1.81],
+               ["goplsd observer + repair", "candidate", 550.6, 298.4, 1300.8, 0.335, 1.31, 1.78]]
+      },
       macCold: {
         title: "Reuse starts inside the index build",
         context: "The encoder prototype shaved 3.45 s from the median time to the first verified pair. Two trials per variant. Both native references come from the earlier macOS comparison.",
@@ -956,7 +982,7 @@
     const scenarios = {
       sourceEdit: {
         title: "Verify one saved Go file",
-        copy: "Public goplsd checkout. Four blocks per build, five changed-file scans per block. The comparison covers file verification only. The full-service series exhausted the host file table.",
+        copy: "Public goplsd checkout. Four blocks per build, five changed-file scans per block. The comparison covers file verification only. The four-mode product comparison below measures the full request.",
         labels: ["Observer", "Observer + repair"],
         headline: "−18.7%",
         caption: "median checkout scan time",
