@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macRetainedBulkDirectoryScreen">macOS · Retained directory streams · Scanner screen</option>
             <option value="macFusedLeafDescriptorMixed">macOS · Fused leaf attributes · Mixed comparison</option>
             <option value="macFusedLeafDescriptorScanner">macOS · Fused leaf attributes · Five checkout proofs</option>
             <option value="macProofWorkerMixedComparison">macOS · Dynamic proof workers · Mixed comparison</option>
@@ -1404,6 +1405,20 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macRetainedBulkDirectoryScreen: {
+        title: "Retained APFS directory streams",
+        context: "Five concurrently verified checkouts. Both orders compared the same fused directory attributes.",
+        evidence: "retained-apfs-directory-streams-and-acl-reauthorization",
+        metrics: [["Elapsed per five observations", "ms", 1], ["Process CPU per five observations", "ms", 1], ["Held cached descriptors", "descriptors", 0]],
+        rows: [["Extra effective-access check · A · Control", "baseline", 112.267673, 824.13519, 0],
+               ["Extra effective-access check · A · Retained", "candidate", 111.155526, 820.739238, 480],
+               ["Extra effective-access check · B · Control", "baseline", 114.753452, 820.5375, 0],
+               ["Extra effective-access check · B · Retained", "candidate", 119.975767, 808.91885, 480],
+               ["Authorization in the bulk read · A · Control", "baseline", 139.300183, 833.703438, 0],
+               ["Authorization in the bulk read · A · Retained", "candidate", 109.058479, 786.73615, 480],
+               ["Authorization in the bulk read · B · Control", "baseline", 105.733087, 830.984526, 0],
+               ["Authorization in the bulk read · B · Retained", "candidate", 118.256664, 777.130263, 480]]
       },
       macFusedLeafDescriptorMixed: {
         title: "Fusing leaf descriptor attributes in mixed workloads",

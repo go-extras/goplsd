@@ -7265,3 +7265,48 @@ broker's own CPU moved by -0.5% and +2.8% over the later windows. These
 observations provide insufficient grounds to adopt the fused path for
 the purpose of reducing steady request cost.
 [Raw timings and oracle-verified observations](../research/performance-evidence/darwin-fused-apfs-leaf-attributes-mixed.json.gz)
+
+
+## Retained APFS directory streams and ACL reauthorization
+
+The prototype reuses one open bulk directory stream across successive
+observations of a flat leaf. The observer owns the stream and clears it
+after a changed revision, an observation failure, or observer shutdown.
+The pool caps reservation at 96 per observation and 1,024 per broker.
+Both full membership and file-attribute passes run on every visit.
+The code rewinds the stream, verifies its identity and generation,
+and performs the existing relative pathname checks around the reads.
+
+A local list-only ACL change caused a fresh open to fail even though
+`fgetattrlist` on the previously opened descriptor still reported effective
+access. Both pathname and descriptor-relative `faccessat` checks observed
+the denial. The actual bulk operation separately returned `EACCES` on an
+already-open stream for list-only and search-only ACL changes. The XNU
+implementation computes the current VFS context and authorizes listing
+and, for the requested attributes, search on each bulk call. The extra
+preflight variant still requires the actual read to succeed.
+[The XNU bulk authorization and rewind path](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/vfs/vfs_attrlist.c#L4064-L4105)
+[Darwin access preflight semantics](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/access.2)
+
+The scan benchmark used five independently pinned roots with 53,055
+entries. The observer verified the expected revision with zero newly
+hashed bytes in every measured scan. Each block contains three samples
+per variant. Block B reverses the order. The control uses the fused
+descriptor attributes and opens a new stream for each pass.
+
+| Retained variant | Block | Median elapsed per five observations, ms | Median test-process CPU per five observations, ms | Held cached descriptors |
+| --- | --- | ---: | ---: | ---: |
+| Extra effective-access check | A | 112.3 → 111.2 | 824.1 → 820.7 (-0.4%) | 0 → 480 |
+| Extra effective-access check | B | 114.8 → 120.0 | 820.5 → 808.9 (-1.4%) | 0 → 480 |
+| Authorization in the bulk read | A | 139.3 → 109.1 | 833.7 → 786.7 (-5.6%) | 0 → 480 |
+| Authorization in the bulk read | B | 105.7 → 118.3 | 831.0 → 777.1 (-6.5%) | 0 → 480 |
+
+The race tests exercised same-mtime hard-link writes, generation and
+permission failures, bounded admission, and release after invalidation.
+The actual-read variant also tested both kinds of ACL denial directly at
+the kernel call. It reduced process CPU by 5.6% and 6.5% with 480 retained
+descriptors. Elapsed time improved in A and rose in B. The explicit-access
+variant reduced CPU by 0.4% and 1.4%. A product trial is needed to determine
+whether the read-authorized variant warrants the descriptor reserve. The
+scanner screen supplies no evidence of improved agent latency.
+[Raw attempts, timing samples, and tested patch](../research/performance-evidence/darwin-retained-apfs-bulk-stream-boundary.json.gz)
