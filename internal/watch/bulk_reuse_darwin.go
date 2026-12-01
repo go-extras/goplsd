@@ -46,7 +46,7 @@ func (proof *bulkDirectoryProof) matches(ctx context.Context, directory *os.Root
 	manifest *reuseManifest, entries map[string]Fingerprint, index int,
 ) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Dev < 0 || !bulkDirectoryQualified(ctx, manifest, entries, index) {
+	if !ok || stat.Dev < 0 || !bulkDirectoryQualified(ctx, manifest, entries, index, bulkMinFiles) {
 		return false
 	}
 	stream, err := directory.Open(".")
@@ -58,12 +58,12 @@ func (proof *bulkDirectoryProof) matches(ctx context.Context, directory *os.Root
 	return stream.Close() == nil && valid
 }
 
-func bulkDirectoryQualified(ctx context.Context, manifest *reuseManifest, entries map[string]Fingerprint, index int) bool {
+func bulkDirectoryQualified(ctx context.Context, manifest *reuseManifest, entries map[string]Fingerprint, index int, minimum int32) bool {
 	node := manifest.nodes[index]
-	if node.childCount < bulkMinFiles || node.childCount > bulkMaxChildren || ctx.Err() != nil {
+	if node.childCount < minimum || node.childCount > bulkMaxChildren || ctx.Err() != nil {
 		return false
 	}
-	files := 0
+	var files int32
 	for child := node.firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
 		entry := entries[manifest.nodes[child].path]
 		if entry.Mode.IsDir() {
@@ -74,7 +74,7 @@ func bulkDirectoryQualified(ctx context.Context, manifest *reuseManifest, entrie
 		}
 		files++
 	}
-	return files >= bulkMinFiles
+	return files >= minimum
 }
 
 func (proof *bulkDirectoryProof) readDirectory(ctx context.Context, stream *os.File, device uint32,
@@ -97,7 +97,8 @@ func (proof *bulkDirectoryProof) readDirectory(ctx context.Context, stream *os.F
 func (c *reuseParentCache) validateBulkLeaf(ctx context.Context, parent *os.Root, name string, before fs.FileInfo,
 	entries map[string]Fingerprint, index int,
 ) (handled, valid bool) {
-	if !bulkReuseLeaf(c.manifest.nodes[index]) || !bulkDirectoryQualified(ctx, c.manifest, entries, index) {
+	node := c.manifest.nodes[index]
+	if node.subtreeSize != node.childCount+1 || !bulkDirectoryQualified(ctx, c.manifest, entries, index, 2) {
 		return false, false
 	}
 	stat, ok := before.Sys().(*syscall.Stat_t)

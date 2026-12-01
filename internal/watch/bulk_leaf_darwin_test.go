@@ -11,6 +11,12 @@ import (
 )
 
 func TestBulkLeafOpensStreamsWithinPinnedParent(t *testing.T) {
+	t.Run("two files", func(t *testing.T) { testBulkLeafStreams(t, 2) })
+	t.Run("five files", func(t *testing.T) { testBulkLeafStreams(t, bulkMinFiles) })
+}
+
+func testBulkLeafStreams(t *testing.T, files int) {
+	t.Helper()
 	c := qt.New(t)
 	outer := parallelReuseTempDir(t)
 	root := filepath.Join(outer, "inputs")
@@ -19,7 +25,7 @@ func TestBulkLeafOpensStreamsWithinPinnedParent(t *testing.T) {
 	for n := range minimumParallelReuseEntries {
 		write(t, filepath.Join(root, fmt.Sprintf("filler-%03d.go", n)), "package a\n")
 	}
-	for n := range bulkMinFiles {
+	for n := range files {
 		write(t, filepath.Join(leaf, fmt.Sprintf("file-%02d.go", n)), "package a\n")
 	}
 	file := filepath.Join(leaf, "file-00.go")
