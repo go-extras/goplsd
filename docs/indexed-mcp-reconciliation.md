@@ -4630,3 +4630,131 @@ backend accounted for 9.73 s of the 11.16 s whole-tree CPU difference. The
 mixed timings therefore cannot establish a latency improvement caused by
 the scanner alone. Keep the candidate in the experiment while the tail
 behavior is unresolved. [Raw product samples, source patch, and scanner runs](../research/performance-evidence/darwin-combined-directory-proof.json.gz)
+
+## Reusing an external inventory during cross-checkout admission
+
+The candidate reruns Go discovery for the new checkout and computes its
+external input plan. It can borrow a published witness in the same index
+engine only when the exact selected names, Go header policy, module files,
+and pinned physical roots agree. The validation requires a newly completed
+observation with the same revision and no aliases. The serialized build
+holds the witness through publication or cancellation. A mismatch falls
+back to the complete external scan. Both Go metadata loads and the normal
+checkout and external readiness proofs still run.
+
+The two-checkout regression showed that a second checkout can borrow a
+current witness, that releasing the original checkout leaves the second
+one usable, and that a change to an external Go signature with the same
+size and mtime invalidates the old witness. The new checkout then uses a
+complete scan and analyzes both affected packages. The regression detects
+the missing reuse on the control. A separate scope test varies the selected
+file set and replaces a root directory while keeping its logical pathname.
+The full watch and semantic-index race suites passed. Three real-backend
+checks covered worktree isolation, editor overlays, and external module
+changes.
+
+Four paced product cells kept ten saved-file worktrees active and admitted
+one more while issuing the same ten background pairs. The identical pair
+ran control first. The body-change pair ran the candidate first. The body
+change was already present when the eleventh checkout joined. The pinned
+backend, Go SDK, exact runtime client counts, and independent oracle were
+the same as in the original paced pilot.
+
+| Eleventh checkout | Mode | First correct pair | Whole-boundary CPU | External bytes hashed during boundary | Go metadata jobs | Type checks | Footprint at ten / eleven |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Identical | Control | 7.53 s | 14.33 s | 142,435,781 | 2 | 0 | 551 / 579 MiB |
+| Identical | Reuse after discovery | 5.34 s | 13.59 s | 0 | 2 | 0 | 827 / 848 MiB |
+| Body change | Control | 7.19 s | 14.03 s | 142,435,781 | 2 | 8 | 960 / 947 MiB |
+| Body change | Reuse after discovery | 6.80 s | 13.37 s | 0 | 2 | 8 | 585 / 589 MiB |
+
+External hashing during the first ten admissions fell from 1,424,357,810
+to 142,435,781 bytes in both pairs, and the added checkout hashed zero
+external bytes. On this filesystem the observation counters also reported
+zero additional bytes hashed by the witness. The unchanged admission hit
+2,045 existing artifacts in both modes. The body change hit 2,037 and type
+checked the other eight. Whole-boundary CPU fell 5.1% and 4.7%,
+respectively. First-correct wall time fell 29.0% and 5.5% in these pairs.
+The order and timing of individual admissions varied, and the settled
+footprint difference changed direction. The wide wall-time difference in
+the identical pair exceeds the comparative CPU signal. Both paths still
+run two Go metadata jobs for the added checkout.
+
+### Checking the same external scope before and after Go discovery
+
+A second candidate selects one possible donor using the new checkout's
+observed `go.mod` digest and build tags. It records a fresh observation
+before Go discovery. After the Go command, the exact selected external
+scope must match the donor. An independent observation must confirm the
+same external revision again before the build can drop the second Go
+command. The ordinary readiness fences still apply. The test that mutates
+the dependency between the preflight and the Go command preserves size and
+mtime, forces full external discovery, and verifies that two Go commands
+run. The full watch and semantic-index race suites and the three native
+backend checks also passed on this candidate.
+
+| Eleventh checkout | Mode | Go jobs for first ten / eleventh | Initial ten admissions CPU | Whole-boundary CPU | First correct pair |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Identical | Control | 20 / 2 | 115.14 s | 14.33 s | 7.53 s |
+| Identical | Reuse after discovery | 20 / 2 | 111.27 s | 13.59 s | 5.34 s |
+| Identical | Reuse with before-and-after checks | 11 / 1 | 82.06 s | 11.64 s | 6.76 s |
+| Body change | Control | 20 / 2 | 128.64 s | 14.03 s | 7.19 s |
+| Body change | Reuse after discovery | 20 / 2 | 109.85 s | 13.37 s | 6.80 s |
+| Body change | Reuse with before-and-after checks | 11 / 1 | 80.44 s | 9.77 s | 4.82 s |
+
+With before-and-after checks, whole-boundary CPU fell 18.8% for an
+identical checkout and 30.3% for the body change versus control. CPU for
+the first ten admissions fell 28.7% and 37.5%. The second candidate had
+steady footprint of 578 / 585 MiB across ten / eleven worktrees in the
+identical cell and 706 / 721 MiB in the body-change cell. External hashing
+was zero for the appended checkout. The extra verification added one
+external observation per append compared with the first candidate. The
+body-edit run still analyzed the same eight packages. The first-response
+time in the identical run was lower than the original control and higher
+than the first candidate. These are single-cell observations, including
+natural scheduler and process-tree variation.
+
+| Warm workload before append | Control p50 / p95 | Reuse after discovery p50 / p95 | Before-and-after checks p50 / p95 |
+| --- | ---: | ---: | ---: |
+| Identical cell | 241.9 / 303.8 ms | 249.6 / 274.7 ms | 296.3 / 386.7 ms |
+| Body-change cell | 252.0 / 317.5 ms | 213.5 / 237.8 ms | 241.1 / 280.0 ms |
+
+Warm times vary even though these requests use the same ten identical
+worktrees. The before-and-after candidate remains experimental. Its
+qualifications are local Darwin runtime checks and Linux arm64 and Windows
+amd64 cross-builds. A counterbalanced repeat should isolate warm and first
+response latency before promoting the candidate.
+
+### Direct retained gopls control with the same body change
+
+One retained shared-daemon cell used the same Go SDK, backend, source
+revision, and exact body-change probes. It ran after the indexed cells.
+Both modes ran ten fixed background pairs during admission. The whole
+boundary includes those requests and the eleventh checkout's two probes.
+
+| Body change at checkout eleven | Retained shared gopls | Indexed goplsd with before-and-after checks |
+| --- | ---: | ---: |
+| Settled footprint at ten | 10,296.5 MiB | 705.6 MiB |
+| Settled footprint at eleven | 8,605.8 MiB | 720.9 MiB |
+| Warm pair p50 / p95 | 234.0 / 358.0 ms | 241.1 / 280.0 ms |
+| First correct pair at eleven | 20.87 s | 4.82 s |
+| Whole admission boundary CPU | 37.41 s | 9.77 s |
+| Maximum start lag among the initial ten admissions | 32.31 s | 6.60 s |
+
+The indexed route used 93.1% less settled footprint at ten, 26.1% of the
+boundary CPU, and returned its first correct pair 76.9% sooner. The first
+ten admission targets matched. The actual starts differed by up to the
+reported lag, so the two processes entered the append with different load
+histories. This body-change comparison has one observation per mode.
+The original identical shared pilot had substantially lower warm median
+latency than the indexed route. A balanced qualification series should
+measure both scenarios before drawing a general warm-latency conclusion.
+
+All seven cells completed. Together they verified 560 warm pairs, 70 fixed
+background pairs, and 14 queries on added worktrees. To reproduce, start
+with the [original paced protocol](#paced-admission-from-ten-indexed-worktrees-to-eleven).
+Apply the implementation patch over the relative APFS variant. Apply the
+additional preflight patch for the before-and-after candidate. The same
+driver and resource sampler collect `--paced-append identical` and
+`--paced-append body` with `--arms indexed-batch` or `--arms shared-gopls`.
+The API-change scenario, a second corpus, and native runtime checks outside
+Darwin remain open. [Raw samples, source patches, and runtime checks](../research/performance-evidence/darwin-cross-checkout-external.json.gz)

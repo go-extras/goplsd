@@ -641,6 +641,8 @@
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
             <option value="macPacedAppend">macOS · paced ten-to-eleven worktree admission</option>
+            <option value="macCrossCheckoutExternal">macOS · external inventory reuse at admission</option>
+            <option value="macCrossCheckoutBodyDirect">macOS · body-change admission versus direct gopls</option>
             <option value="macScannerAlloc">macOS · scanner allocation profile</option>
             <option value="macCombinedBulk">macOS · combined first APFS bulk read</option>
             <option value="macCombinedProduct">macOS · combined bulk read in live MCP</option>
@@ -835,7 +837,7 @@
           <p>Each step has an automatic stop criterion. A microbenchmark win must survive the full indexed workload before it changes production.</p>
         </div>
         <div class="roadmap">
-          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Reuse the verified external inventory during admission</h3><p>The indexed pilot retained one shared inventory. Adding an identical checkout still hashed 136 MiB of external inputs and loaded Go metadata twice. Qualify exact input scope and freshness before reuse.</p></div>
+          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Qualify the faster cross-checkout admission</h3><p>The prototype used one Go metadata job and zero external hashing when adding an identical or body-changed checkout. Repeat priority latency checks and extend the same protocol to an API change and a second corpus.</p></div>
           <div class="roadmap-time">P0</div><div class="roadmap-item"><h3>Qualify change journals for freshness</h3><p>Linux journal reuse has a fail-closed coverage check. On macOS, the FSEvents synchronous flush returned before any of 200 observed mutations reached the callback. Use it as a scheduling hint and keep the request-time proof.</p></div>
           <div class="roadmap-time">Fallback</div><div class="roadmap-item"><h3>Build two bulk metadata backends</h3><p>Use Linux <code>getdents64/statx</code> and macOS <code>getattrlistbulk</code> to make overflow reconciliation cheap. Stop if scanner CPU/allocations improve less than 20%.</p></div>
           <div class="roadmap-time">Parallel research</div><div class="roadmap-item"><h3>Prototype shared semantic base + delta</h3><p>Freeze one repository/build profile, fork 1/5/10 worktrees, modify bounded package sets, and compare total PSS and semantic answers against independent gopls.</p></div>
@@ -861,6 +863,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-paced-indexed-admission.json.gz">Paced ten-to-eleven product trials</a>
+          <a href="../research/performance-evidence/darwin-cross-checkout-external.json.gz">Cross-checkout admission optimization trials and patches</a>
           <a href="../research/performance-evidence/darwin-combined-directory-proof.json.gz">Combined bulk proof and live product samples</a>
           <a href="indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory">Full reconciliation narrative</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-one-summary.json">One-context summary</a>
@@ -1333,6 +1336,30 @@
                   ["Bytes allocated per five-checkout pass", "bytes", 0], ["Allocations per five-checkout pass", "allocations", 0]],
         rows: [["Relative file attributes", "baseline", 23.13, 97.49, 23714792, 263424],
                ["Combined first bulk read", "candidate", 22.35, 92.67, 14640933, 211830]]
+      },
+      macCrossCheckoutExternal: {
+        title: "Verified inventory reuse eliminated hashing and one Go job",
+        context: "One local cell per variant and scenario. The first ten contexts stayed active during the identical or body-changed append. The boundary CPU covers the admission and ten fixed background pairs.",
+        evidence: "reusing-an-external-inventory-during-cross-checkout-admission",
+        metrics: [["First correct pair at worktree eleven", "s", 2], ["Whole admission boundary CPU", "s", 2],
+                  ["External input hashed during admission", "MiB", 1], ["Go metadata jobs during admission", "", 0],
+                  ["Steady footprint after append", "MiB", 0], ["CPU for the first ten admissions", "s", 2]],
+        rows: [["Identical, control", "baseline", 7.53, 14.33, 135.8, 2, 579, 115.14],
+               ["Identical, reuse after discovery", "candidate", 5.34, 13.59, 0, 2, 848, 111.27],
+               ["Identical, before-and-after checks", "candidate", 6.76, 11.64, 0, 1, 585, 82.06],
+               ["Body change, control", "baseline", 7.19, 14.03, 135.8, 2, 947, 128.64],
+               ["Body change, reuse after discovery", "candidate", 6.80, 13.37, 0, 2, 589, 109.85],
+               ["Body change, before-and-after checks", "candidate", 4.82, 9.77, 0, 1, 721, 80.44]]
+      },
+      macCrossCheckoutBodyDirect: {
+        title: "The indexed route used less time, CPU, and memory for the body-change append",
+        context: "One local cell per mode. The eleventh checkout already held the same body edit. The initial ten admissions used the same scheduled targets, with different actual start lag.",
+        evidence: "direct-retained-gopls-control-with-the-same-body-change",
+        metrics: [["First correct pair at worktree eleven", "s", 2], ["Whole admission boundary CPU", "s", 2],
+                  ["Warm p50", "ms", 1], ["Observed warm p95", "ms", 1], ["Steady footprint at ten", "MiB", 1],
+                  ["Maximum start lag during initial admissions", "s", 2]],
+        rows: [["Retained shared gopls", "baseline", 20.87, 37.41, 234.0, 358.0, 10296.5, 32.31],
+               ["Indexed goplsd, before-and-after checks", "candidate", 4.82, 9.77, 241.1, 280.0, 705.6, 6.60]]
       },
       macCombinedProduct: {
         title: "The combined check reduced broker CPU and had mixed timing results",
