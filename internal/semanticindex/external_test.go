@@ -266,7 +266,7 @@ func TestReconcileReusesOnlyMatchingObservedExternalInputs(t *testing.T) {
 	}
 	observe := func(publication Publication) ExternalObservation {
 		t.Helper()
-		current, external, err := engine.ObserveExternal(ctx, publication.Checkout, publication.Generation)
+		current, external, err := engine.ObserveExternal(ctx, publication.Checkout, publication.Generation, time.Time{})
 		if err != nil || !current {
 			t.Fatalf("external observation: current=%t error=%v", current, err)
 		}

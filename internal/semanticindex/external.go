@@ -382,7 +382,7 @@ func (o ExternalObservation) matches(prior *snapshot) bool {
 
 // ObserveExternal checks the published scope and returns its reusable input
 // inventory only when it matches the named generation.
-func (e *Engine) ObserveExternal(ctx context.Context, checkout string, generation uint64) (bool, ExternalObservation, error) {
+func (e *Engine) ObserveExternal(ctx context.Context, checkout string, generation uint64, registeredAt time.Time) (bool, ExternalObservation, error) {
 	snapshot, err := e.find(Query{Checkout: checkout, Generation: generation})
 	if err != nil {
 		return false, ExternalObservation{}, err
@@ -391,7 +391,7 @@ func (e *Engine) ObserveExternal(ctx context.Context, checkout string, generatio
 	if witness == nil {
 		return true, ExternalObservation{}, ctx.Err()
 	}
-	inputs, err := witness.observations.Observe(ctx)
+	inputs, err := witness.observations.ObserveRegistered(ctx, registeredAt)
 	if err != nil || inputs.Revision != witness.revision {
 		return false, ExternalObservation{}, err
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -264,12 +265,12 @@ func (s *indexedSession) available(ctx context.Context) error {
 }
 
 func (s *indexedSession) SnapshotCurrent(ctx context.Context) (bool, error) {
-	_, current, _, err := s.observeSnapshot(ctx)
+	_, current, _, err := s.observeSnapshot(ctx, contract.Identity{}, time.Time{})
 	return current, err
 }
 
-func (s *indexedSession) ObserveSnapshot(ctx context.Context) (bool, manager.SnapshotReconcile, error) {
-	prior, current, observed, err := s.observeSnapshot(ctx)
+func (s *indexedSession) ObserveSnapshot(ctx context.Context, expected contract.Identity, registeredAt time.Time) (bool, manager.SnapshotReconcile, error) {
+	prior, current, observed, err := s.observeSnapshot(ctx, expected, registeredAt)
 	if err != nil || !current {
 		return current, nil, err
 	}
@@ -278,12 +279,15 @@ func (s *indexedSession) ObserveSnapshot(ctx context.Context) (bool, manager.Sna
 	}, nil
 }
 
-func (s *indexedSession) observeSnapshot(ctx context.Context) (*indexedSnapshot, bool, semanticindex.ExternalObservation, error) {
+func (s *indexedSession) observeSnapshot(ctx context.Context, expected contract.Identity, registeredAt time.Time) (*indexedSnapshot, bool, semanticindex.ExternalObservation, error) {
 	if err := s.available(ctx); err != nil {
 		return nil, false, semanticindex.ExternalObservation{}, err
 	}
 	prior := s.snapshot.Load()
-	current, observed, err := s.group.engine.ObserveExternal(ctx, s.checkout, prior.generation)
+	if prior.identity != expected {
+		registeredAt = time.Time{}
+	}
+	current, observed, err := s.group.engine.ObserveExternal(ctx, s.checkout, prior.generation, registeredAt)
 	if typed, ok := errors.AsType[*contract.Error](err); ok && typed.Data().Code == contract.CodeUnavailableRoot {
 		return nil, false, semanticindex.ExternalObservation{}, nil // The manager may rebuild against the new graph.
 	}

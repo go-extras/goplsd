@@ -88,7 +88,7 @@ type SnapshotFreshness interface {
 // SnapshotObserver may return a reconciler bound to the completed observation.
 // It is usable only by the request that observed the same published generation.
 type SnapshotObserver interface {
-	ObserveSnapshot(context.Context) (bool, SnapshotReconcile, error)
+	ObserveSnapshot(context.Context, contract.Identity, time.Time) (bool, SnapshotReconcile, error)
 }
 
 type SnapshotReconcile func(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error

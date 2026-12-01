@@ -415,3 +415,23 @@ func TestRetiringIndexJoinsCanceledDetachedReader(t *testing.T) {
 	c.Assert(f.snapshot().closes, qt.Equals, 1)
 	c.Assert(m.Status().Closing, qt.Equals, 0)
 }
+
+func TestIndexedReadRegistrationIsBoundToLeaseAndGeneration(t *testing.T) {
+	c := qt.New(t)
+	m := newTestManager(t, &fakeFactory{}, nil)
+	spec := fixture(t, "indexed-registration")
+	spec.Indexed = true
+	first := acquire(t, m, spec, "first")
+	second := acquire(t, m, spec, "second")
+	metadata := first.Metadata()
+	registration := first.RegisterIndexedRead(metadata.Sequence)
+	c.Assert(registration.forRequest(first, metadata).IsZero(), qt.IsFalse)
+	c.Check(registration.forRequest(second, metadata).IsZero(), qt.IsTrue)
+	c.Check(first.RegisterIndexedRead(metadata.Sequence+1).at.IsZero(), qt.IsTrue)
+	changed := metadata
+	changed.Sequence++
+	c.Check(registration.forRequest(first, changed).IsZero(), qt.IsTrue)
+	changed = metadata
+	changed.Identity.Generation++
+	c.Check(registration.forRequest(first, changed).IsZero(), qt.IsTrue)
+}

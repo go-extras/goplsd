@@ -159,8 +159,11 @@ session. Unchanged package artifacts stay available while the broker builds and
 validates the successor. The broker waits for prior result deliveries before
 replacing a generation and prunes unreferenced artifacts after publication.
 Indexed callers can share a dependency scan when they use the same pinned
-scope and were waiting before the scan began. Each later caller waits for its
-own observation window. On qualifying Linux filesystems, the observer can
+scope and registered before it began. An already-bound indexed call registers
+when it enters routing. After the binding and admission checks, it can join
+an active scan if its lease, published generation, and sequence still agree.
+Calls that arrive during or after the scan need another observation window.
+On qualifying Linux filesystems, the observer can
 retain the inventory and prove it is still current with kernel watches. The
 proof checks the configured root identities and revalidates read opens while
 holding bounded file leases. Changes or loss of coverage require an ordinary
