@@ -854,7 +854,7 @@
         <div class="roadmap">
           <div class="roadmap-time">Decided</div><div class="roadmap-item"><h3>Shared index experiment</h3><p>The saved-file definition and exact-reference slice met the experiment gate. <a href="https://github.com/go-extras/goplsd/issues/49#issuecomment-7266693867">Decision and evidence</a></p></div>
           <div class="roadmap-time">Implemented</div><div class="roadmap-item"><h3>Agent and editor boundaries</h3><p>Indexed MCP shares immutable package artifacts. Native LSP owns editor overlays, diagnostics, and refactoring. The integration checks compare saved-file answers with an independent oracle and verify worktree and overlay isolation. <a href="https://github.com/go-extras/goplsd/issues/50">Integration scope</a></p></div>
-          <div class="roadmap-time">In testing</div><div class="roadmap-item"><h3>Admission with a live editor</h3><p>The candidate reuses a verified external-input witness while admitting a related checkout. The qualification measures ten warm worktrees, an unsaved editor buffer, and admission of an eleventh worktree with an API change. <a href="https://github.com/go-extras/goplsd/commit/d60ba1845f4fe7fe9450a6b33dd61a06647e8549">Admission candidate</a></p></div>
+          <div class="roadmap-time">In testing</div><div class="roadmap-item"><h3>Admission with a live editor</h3><p>The isolated APFS and admission changes have completed the ten-to-eleven mixed case. The combined source adds the Linux watcher and editor review fixes. It passed product checks on Darwin and watcher and editor checks in an offline Linux guest. <a href="https://github.com/go-extras/goplsd/commit/50725e2d044e2732e344e73ffdb47cd551a058bb">Integrated candidate</a></p></div>
           <div class="roadmap-time">Open</div><div class="roadmap-item"><h3>Warm latency and native qualification</h3><p>The gate requires at least 30% less steady physical memory, at least 2× lower added CPU for identical and body-change admissions, and at most 110% of the shared-gopls warm p50, warm p95, and first-correct time. The macOS request still pays for checkout and external-input verification. Native watcher and lifecycle coverage and the full qualification sequence are tracked in the product issues. <a href="https://github.com/go-extras/goplsd/issues/53">Qualification gate</a></p></div>
           <div class="roadmap-time">After gate</div><div class="roadmap-item"><h3>In-memory completion review</h3><p>Finish the in-memory service work and confirm the remaining high-impact bottlenecks before any persistent-cache storage evaluation. <a href="https://github.com/go-extras/goplsd/issues/55">Sequencing and criteria</a></p></div>
         </div>
@@ -882,6 +882,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
+          <a href="../research/performance-evidence/darwin-paced-editor-isolated-apfs.json.gz">Isolated APFS proof at ten worktrees with an editor</a>
           <a href="../research/performance-evidence/darwin-paced-editor-shared-retry.json.gz">Completed shared gopls API retry and diagnostic patch</a>
           <a href="../research/performance-evidence/darwin-paced-editor-admission.json.gz">Paced editor admission and ten-only controls</a>
           <a href="../research/performance-evidence/darwin-paced-editor-admission-pilot.json.gz">Paced editor pilot, including incomplete direct controls</a>
@@ -1359,12 +1360,13 @@
       },
       macPacedEditorAPI: {
         title: "Adding an eleventh worktree with a live editor",
-        context: "All three rows verify the same API append with one live editor. The completed shared retry used the same workload with additional error capture. The archive retains the earlier RPC-error attempt and the independent guard stop.",
-        evidence: "compare-the-api-append-with-shared-gopls",
+        context: "All four rows verify the same API append with one live editor. The completed shared retry used the same workload with additional error capture. The archive retains the earlier RPC-error attempt and the independent guard stop.",
+        evidence: "isolated-apfs-proof-at-ten-worktrees",
         metrics: [["Warm agent p50", "ms", 1], ["Observed warm agent p95", "ms", 1], ["Warm CPU", "s", 2], ["Settled footprint at ten", "MiB", 1], ["Settled footprint at eleven", "MiB", 1], ["First correct pair at eleven", "s", 2], ["Admission boundary CPU", "s", 2]],
         rows: [["Retained shared gopls, retry", "baseline", 193.1, 1369.0, 26.14, 10878.7, 8604.5, 14.5, 43.71],
                ["Admission candidate", "candidate", 831.5, 1504.2, 56.49, 4577.6, 4592.7, 10.8, 19.91],
-               ["Indexed APFS build with other optimizations", "candidate", 570.0, 1329.5, 33.25, 4134.1, 4141.5, 4.53, 10.83]]
+               ["Indexed APFS build with other optimizations", "candidate", 570.0, 1329.5, 33.25, 4134.1, 4141.5, 4.53, 10.83],
+               ["Isolated APFS directory proof", "candidate", 444.2, 1010.3, 49.84, 4223.4, 4229.1, 4.7, 11.81]]
       },
       macPacedEditorControls: {
         title: "Ten warm worktrees with one unsaved editor buffer",

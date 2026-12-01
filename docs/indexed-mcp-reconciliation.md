@@ -5496,3 +5496,48 @@ fixture, Go SDK, and backend. The diagnostic retry completed, and the first
 control B failure remains in the raw samples.
 [Tested candidate source](https://github.com/go-extras/goplsd/commit/54253571dddea88ee0e265f44a25dadfd7d8562c)
 [Raw attempts, exact patches, and checks](../research/performance-evidence/darwin-bound-directory-proof.json.gz)
+
+## Isolated APFS proof at ten worktrees
+
+The exact source from the five-worktree APFS study completed one API append
+cell with ten indexed agents and one native editor. It served the same
+80 verified agent pairs, eight overlay queries, and admission boundary as
+in the preceding comparison.
+
+| Mode | Agent p50 / observed p95 | Whole-tree warm CPU | Broker own warm CPU | Footprint at ten / eleven | First correct pair at eleven | Boundary CPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shared gopls, completed retry | 193.1 / 1,369.0 ms | 26.14 s | — | 10,878.7 / 8,604.5 MiB | 14.50 s | 43.71 s |
+| Admission candidate | 831.5 / 1,504.2 ms | 56.49 s | 42.69 s | 4,577.6 / 4,592.7 MiB | 10.80 s | 19.91 s |
+| Combined APFS build with other optimizations | 570.0 / 1,329.5 ms | 33.25 s | 26.45 s | 4,134.1 / 4,141.5 MiB | 4.53 s | 10.83 s |
+| Isolated APFS directory proof | 444.2 / 1,010.3 ms | 49.84 s | 29.19 s | 4,223.4 / 4,229.1 MiB | 4.70 s | 11.81 s |
+
+The isolated change reduced warm agent p50 by 46.6% and broker own CPU by
+31.6% relative to the admission candidate. Both cells recorded 100 checkout scans by
+the end of the warm phase. The isolated candidate
+performed 85 external observations versus 80. Shared gopls still had the
+lower warm median by a factor of 2.30 in this comparison. Each row represents
+one completed cell, and the shared row comes from the diagnostic retry.
+
+The native backend's attributable warm CPU was 14.55 s in the isolated cell,
+versus 8.22 s for the admission candidate and 4.05 s in the combined build.
+The isolated cell's editor p50 was 25.62 ms across eight queries. The other
+indexed cells observed 5.26 and 1.90 ms. This difference remains open for
+attribution. The isolated source also reused 2,037 package artifacts, ran
+one Go metadata command, hashed zero external input bytes in the build, and
+checked eight packages on the API append.
+[Raw isolated APFS trial](../research/performance-evidence/darwin-paced-editor-isolated-apfs.json.gz)
+
+### Integrated admission candidate checks
+
+The integrated candidate combines the admission optimization and APFS proof
+with the Linux watcher and editor review fixes. The exact source passed
+four Darwin race suites and ten product checks using the pinned native
+backend. The product checks exercise independent disk and overlay results,
+editor survival under eviction and native session pressure, retained graph
+reuse after a body edit, divergent worktrees, and external module changes.
+An offline Linux arm64 guest on the same Mac passed the watcher suite, the
+editor polling and refresh tests, and an unprivileged watcher subset. The
+record lists skipped cases. The Windows amd64 watcher tests cross-compiled.
+The performance rows above use the separate isolated APFS commit.
+[Integrated candidate source](https://github.com/go-extras/goplsd/commit/50725e2d044e2732e344e73ffdb47cd551a058bb)
+[Exact candidate verification record](../research/performance-evidence/integrated-indexed-admission-checks.json)

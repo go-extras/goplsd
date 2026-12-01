@@ -1,0 +1,54 @@
+{
+  "darwinArm64": {
+    "racePackages": [
+      "internal/editor",
+      "internal/manager",
+      "internal/watch",
+      "internal/semanticindex"
+    ],
+    "realBackendTests": [
+      "TestNativeEditorIsolation",
+      "TestNativeEditorAndIndexedMCPIsolation",
+      "TestNativeEditorSurvivesDiskIdleEviction",
+      "TestIndexedMCPRejectsNewAlternateModulePackage",
+      "TestIndexedMCPRejectsIncompleteModuleCache",
+      "TestIndexedMCPReusesRetainedGraphForBodyEdit",
+      "TestIndexedMCPReplacementRetainsPackageFacts",
+      "TestIndexedMCPWorktreeIsolation",
+      "TestIndexedMCPRevalidatesExternalModuleContent",
+      "TestNativeSessionBudgetPreservesPinnedEditor"
+    ],
+    "vet": true
+  },
+  "format": "goplsd.integratedIndexedAdmissionChecks.1",
+  "goVersion": "go1.27.4",
+  "linuxArm64Guest": {
+    "distribution": "Alpine 3.22.8",
+    "editorExit": 0,
+    "kernel": "6.12.115-0-virt",
+    "network": false,
+    "ramMiB": 1024,
+    "resultCounts": {
+      "FAIL": 0,
+      "PASS": 175,
+      "SKIP": 9
+    },
+    "skippedTests": [
+      "TestParallelReuseFailsClosedForAliasesAndFilters",
+      "TestParallelReuseHashesFilesWithoutSafeIdentity",
+      "TestParallelReuseRejectsFilesystemChanges",
+      "TestParallelReuseSupportsExternalInputForest",
+      "TestScanReuseFencesUnchangedSameStatAndReplacementContent"
+    ],
+    "unprivilegedExit": 0,
+    "vcpus": 2,
+    "watchExit": 0
+  },
+  "policy": {
+    "checkRepo": true
+  },
+  "sourceCommit": "50725e2d044e2732e344e73ffdb47cd551a058bb",
+  "windowsAmd64": {
+    "watchCrossCompile": true
+  }
+}
