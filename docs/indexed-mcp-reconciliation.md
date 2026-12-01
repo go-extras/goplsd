@@ -5319,3 +5319,48 @@ and source patch. Apply it to the guarded control used for the previous
 five-worktree comparison and run the same saved-file arguments.
 
 [Live Git listing, samples, and source patch](../research/performance-evidence/darwin-git-listing-join.json.gz)
+
+## Paced admission with a live editor and unsaved buffer
+
+The pilot tests ten warm worktrees while a native editor holds an unsaved
+buffer. The editor adds a leading newline to a file containing an oracle
+reference. This shifts its unsaved positions while every agent answer
+must still match the saved-file oracle. The editor also resolves a marker
+present only in its buffer before the agents connect, during warm queries,
+during admission, and afterward. The eleventh worktree carries the frozen
+exported API change. Admission includes ten fixed queries on the existing
+worktrees plus the editor's overlay query.
+
+| Mode | Agents ready | Warm p50 / observed p95 | Warm CPU | Settled footprint at 10 / 11 | First correct pair at 11 | Boundary CPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Admission candidate | 10 + 1 | 831.5 / 1504.2 ms | 56.49 s | 4,577.6 / 4,592.7 MiB | 10.80 s | 19.91 s |
+| Indexed APFS build with other optimizations | 10 + 1 | 570.0 / 1329.5 ms | 33.25 s | 4,134.1 / 4,141.5 MiB | 4.53 s | 10.83 s |
+| Retained shared gopls | 6 of 10 | — | — | — | — | — |
+| Independent gopls processes | 5 of 10 | — | — | — | — | — |
+
+Both indexed cells kept one native editor session before and after
+admission. Each verified 80 warm saved-file pairs, eight warm overlay
+queries, and all boundary results. Each used one Go metadata command to
+admit the added checkout, hashed zero external input bytes in that build,
+and reused 2,037 package artifacts while type-checking eight packages.
+The optimized build combines several earlier experiments, so its CPU and
+latency differences describe the whole build. Broker own CPU was 42.69 s
+in the admission candidate and 26.45 s in the combined build. Native backend
+own CPU was 8.22 and 4.05 s, respectively.
+
+The first shared-daemon attempt stopped on an RPC error after six verified
+agent attachments. Its sampled peak was 10,441.9 MiB. The independent
+processes reached the 18 GiB process-tree guard while the sixth agent
+was connecting. Five had returned verified answers and the editor was
+still open. Both attempts remain in the archive and lack warm and admission
+metrics. The launch failures describe these attempts on the measured host.
+A diagnostic retry and ten-only controls are separate from this pilot.
+
+Use the same pinned fixture, Go SDK, and gopls backend in all modes.
+Use `--scenarios mixed-editor --contexts 10 --paced-append api --rounds 8
+--extended --smoke --pre-warm-settle-seconds 20 --memory-settle-seconds 20`
+with the archived driver and sampler patches. The 11-second schedule and
+the six warm workers come from the frozen workload. The raw samples keep
+both target and actual initial admission times. The sampler accounts for
+the product tree and preserves all five settled physical-footprint samples.
+[Raw mixed admission pilot, including incomplete direct controls](../research/performance-evidence/darwin-paced-editor-admission-pilot.json.gz)
