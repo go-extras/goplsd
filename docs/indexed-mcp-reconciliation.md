@@ -7346,3 +7346,35 @@ reduction at five worktrees. They do not establish the size of the gain
 at ten worktrees or a shared-gopls parity result. The descriptor cost
 motivates a separate comparison targeting the shared dependency scope.
 [Raw timings, oracle results, and sampler changes](../research/performance-evidence/darwin-retained-apfs-stream-product.json.gz)
+
+
+## Assigning the retained stream pool to shared external dependencies
+
+This prototype allocates stream capacity to the shared external-input
+observation. It uses no retained checkout streams. Each qualifying package
+root already has a verified directory-membership generation. Its retained
+stream runs both selected-file passes with the same bulk reads and
+authorization. The two membership checks and the final pinned-path fence
+still run for all roots. An unqualified group, changed observation, or
+failed stream check uses the ordinary scanner. Each shared observer can
+retain up to 512 streams within the 1,024-stream broker limit.
+
+The scanner fixture had 512 shallow package roots and 6,144 selected Go
+files. Two warm-up observations seeded directory-membership evidence and
+the stream pool. Every timed call checked the pinned revision and newly
+hashed zero bytes. There were three samples per arm in each order. The
+five focused race tests included live pool activation, a hard-link edit
+with preserved mtime, a newly selectable file, revocation of permissions,
+and release after invalidation. An initial test fixture assumed that a
+cold snapshot already carried a membership generation. The corrected
+test uses the actual observation sequence.
+
+| Block | Median elapsed per external proof, ms | Median test-process CPU, ms | Allocations per proof | Held cached descriptors |
+| --- | ---: | ---: | ---: | ---: |
+| A | 19.20 → 15.85 | 52.80 → 37.06 (-29.8%) | 25,870 → 15,490 | 0 → 512 |
+| B | 23.61 → 14.96 | 63.15 → 33.92 (-46.3%) | 25,870 → 15,490 | 0 → 512 |
+
+The prototype reduced both elapsed time and process CPU in this synthetic
+scope. The next comparison measures the actual shared witness in the
+mixed product, with fresh-stream control and both direct gopls modes.
+[Raw timings, tested overlay, and race coverage](../research/performance-evidence/darwin-retained-external-stream-scanner.json.gz)
