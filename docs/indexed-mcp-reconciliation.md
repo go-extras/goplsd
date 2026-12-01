@@ -7470,3 +7470,41 @@ first later mixed window among shared and indexed arms. Both direct modes
 ran once. The result covers this corpus on macOS and leaves large-corpus warm
 latency and native Linux and Windows qualification open.
 [Raw timings, oracle results, and exact overlays](../research/performance-evidence/darwin-retained-external-sdk-product.json.gz)
+
+
+## CPU and request latency after retaining external directory streams
+
+The diagnostic build uses the same indexed source and retained external
+streams as the preceding large product comparison. It labels broker samples
+and joins request spans from one fresh local macOS arm64 process tree. Five
+active worktrees verified 60 saved-file definition/references pairs. The
+native editor verified 12 queries into the unsaved overlay. The measurement
+covers the first warm burst. Use the uninstrumented comparisons for product
+latency and CPU claims.
+
+| Path | Request elapsed p50 (range), ms | Sampled broker CPU, s | Unique observations | Finished last |
+| --- | ---: | ---: | ---: | ---: |
+| Full client cycle | 336.81 (271.78–468.29) | 13.88 | — | — |
+| Routing and binding checks | 123.89 (82.45–340.69) | 0.83 | — | — |
+| Index lookup | 2.36 (0.56–62.59) | — | — | — |
+| Concurrent filesystem verification | 202.51 (111.29–269.89) | 11.90 | — | — |
+| Checkout proof | 150.88 (85.56–235.17) | 9.59 | 60 | 1/60 |
+| External input proof | 192.49 (103.67–269.83) | 2.31 | 12 | 59/60 |
+
+Checkout verification accounted for 69.1%
+of sampled broker CPU. External verification finished last in 59 of 60
+queries. Forty-seven callers joined an external scan that had already
+started after their registration. External scans themselves had a
+232.62 ms median across 12 observations.
+Median coordinator queue time was 0.004 ms
+for checkout and 0.000 ms for external
+inputs. These paths overlap. The per-request timings and sampled CPU answer
+different questions. Reducing checkout work is the larger CPU opportunity
+in this diagnostic. The external proof and route validation are the larger
+opportunities on the latency path.
+
+Four focused observation race tests passed. The first instrumentation setup
+failed because Go vet could not enter an overlay-only package directory.
+The rerun disabled vet for those diagnostic race tests. This was an isolated
+experimental build.
+[Normalized request spans, profile labels, oracle checks, and exact instrumentation](../research/performance-evidence/darwin-retained-external-critical-path.json.gz)
