@@ -7852,3 +7852,32 @@ The one-file proof reduced median save-to-answer time by 19.9% in the first proc
 Each indexed process has one pre-save memory reading for both methods. This comparison measures a single already-active saved-file checkout. The direct controls implement native LSP, and the indexed comparisons exercise the broker's batched saved-file definition/references path. Editor overlays and new worktree admission have separate measurements.
 
 [All 80 write observations, process-tree samples, treatment order, source diffs, and replay method](../research/performance-evidence/darwin-indexed-checkout-crossover.json.gz)
+
+
+### Borrowing external input entries during a private rebuild
+
+The one-file checkout proof can finish before the initial dependency scan. In that case the existing private rebuild decompresses the prior generation's external input map. The watcher already holds immutable entries for its most recent successful observation. This candidate borrows that map when its witness, revision, file count, byte count, and alias checks allow it. It keeps the compressed fallback, drops the borrowed map on a mismatching scan, and runs the same final publication check. The map contains fingerprints. It gives the private build its original inputs and carries no authority to deliver a result.
+
+| Treatment order | Source of external inputs | Timed writes | Save latency, ms (median and range) | Tree CPU, s (median and range) | Pre-save tree footprint, GiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| First | Decode external inputs | 8 | 274.4 (265.7–279.7) | 0.724 (0.707–0.783) | 0.81 |
+| First | Borrow observed entries | 8 | 250.1 (243.4–275.0) | 0.717 (0.653–0.778) | 0.81 |
+| Reversed | Decode external inputs | 8 | 295.2 (271.0–406.5) | 0.785 (0.745–0.854) | 0.81 |
+| Reversed | Borrow observed entries | 8 | 271.1 (252.8–295.0) | 0.782 (0.698–0.865) | 0.81 |
+| Prior direct control | Retained shared gopls | 16 | 51.8 (31.1–63.1) | 0.249 (0.126–0.299) | 2.83 |
+| Prior direct control | Independent gopls | 16 | 38.7 (35.1–50.0) | 0.192 (0.170–0.278) | 3.09 |
+
+The same-process comparison used two live indexed clients in successive processes, with the one-file checkout proof active throughout. The median fell by 24.3 ms (8.9%) and 24.1 ms (8.2%) when treatment order reversed. Independently sampled counters show 16 actual borrows and 16 actual decodes across the measured writes. The four warm-up writes in each process are available in the archive. All 40 writes returned the expected definition and references in a new generation of the original epoch, on the first attempt. Median CPU differed by less than 1.1% within each comparison. The memory reading is shared by both methods within each process. The previous direct controls ran the same edit/restore sequence at 51.8 ms (shared) and 38.7 ms (independent) on the same backend and SDK. The new driver reads counters outside the timed interval after each write.
+
+Four additional fresh launches marked the changed request and timed the following work within metadata discovery. Nested durations are included in the end-to-end column.
+
+| Run | External input source | Source selection/recovery, ms | Decode package order, ms | Workspace declaration digest, ms | Save to correct pair, ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Decoded | 25.2344 | 11.2 | 13.3 | 292.8 |
+| 2 | Borrowed | 0.0015 | 11.4 | 14.1 | 266.8 |
+| 3 | Borrowed | 0.0023 | 16.2 | 19.4 | 335.3 |
+| 4 | Decoded | 35.2769 | 18.4 | 16.5 | 417.4 |
+
+The two marked decodes took 25.2 and 35.3 ms. Borrowing took 1.5 and 2.3 microseconds. Package-order decoding and computing the workspace declaration digest still took 11–19 ms each across the four runs. The semantic index race suite passed. Focused service tests exercised divergent worktrees and external module edits. A regression test checked the original private reader across a revision change, alias rejection and fail-closed fallback on a corrupt compressed inventory. The reported gain applies to private rebuilds that enter speculative metadata reuse with matching immutable entries.
+
+[Raw samples, per-write counters, request traces, experimental diffs, and replay method](../research/performance-evidence/darwin-indexed-borrowed-inputs.json.gz)
