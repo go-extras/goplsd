@@ -7926,3 +7926,27 @@ The original indexed-first process stopped during initialize after 30.7 s (timeo
 The single-file proof reduced median save latency by 15.2% in the first completed indexed sequence and 24.8% with the opposite order. Median tree CPU fell by 17.9% and 19.1%, respectively. The ranges overlap. The original first indexed launch timed out at initialization and its repeat ran last. This is grounds to carry the scope-bound change forward for this edit pattern. Latency after eight ordinary edits per treatment remains far above the direct native controls. The next implementation should start reconciliation from a filesystem change event before another agent asks for a current result, while preserving recovery when events are delayed or lost.
 
 [Raw process-tree samples, source patches, verified answer ordinals, treatment order, and replay method](../research/performance-evidence/darwin-reviewed-importer-and-checkout-proof.json.gz)
+
+
+## Publishing a successor from a native checkout event
+
+The broker on the local macOS arm64 host listened for recursive FSEvents. A confirmed checkout edit can publish a successor through the existing index and final input checks before an agent asks. A separate service regression changed a call site in one of two Git worktrees and waited for the publication using only status. The next MCP references call found both sites in the edited checkout and the original single site in its sibling. [Implementation and integration test](https://github.com/go-extras/goplsd/pull/71)
+
+The large saved-checkout run compared polling at `4101c4b`, the native observer at `67584c8`, and the same directly invoked native backend in two modes. Every process kept one live client and performed eight writes. Four requests followed the write immediately, and four followed a planned one-second pause. Each timing group includes two edits and two reversals. The native LSP clients notified gopls of each change before the pause. The broker received no client save notification. All completed writes returned the independent oracle's changed definition and reference ranges on the first attempt. Each indexed write advanced the generation within its original epoch. The observer counted 4 background publications over eight writes. That aggregate cannot assign a publication to a specific write.
+
+| Mode | Planned pause, s | Request to correct pair, ms (median and range) | Write to correct pair, ms (median) | Save-through-answer tree CPU, s (median) | Pre-save tree footprint, GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Verified importer, polling | 0 | 529.2 (523.7–531.2) | 529.2 | 1.09 | 0.38 |
+| Verified importer, polling | 1 | 1920.4 (529.7–3344.2) | 2925.4 | 6.39 | 0.38 |
+| Verified importer, native observer | 0 | 549.6 (537.8–601.7) | 549.6 | 1.23 | 0.42 |
+| Verified importer, native observer | 1 | 308.5 (268.7–324.0) | 1313.2 | 1.70 | 0.42 |
+| Retained shared gopls | 0 | 55.1 (45.5–68.3) | 55.1 | 0.27 | 2.92 |
+| Retained shared gopls | 1 | 51.6 (35.3–66.1) | 1052.8 | 4.77 | 2.92 |
+| Independent gopls | 0 | 61.4 (54.1–82.0) | 61.5 | 0.34 | 3.09 |
+| Independent gopls | 1 | 46.8 (26.3–71.6) | 1048.0 | 5.79 | 3.09 |
+
+After the planned one-second pause, all four observer requests returned within 269–324 ms. Two polling requests took roughly 530–546 ms and the other two took 3.30–3.34 s. The polling series recorded four metadata jobs across eight saves. The observer series recorded zero metadata jobs and eight speculative metadata reuses. Those aggregate counters do not identify the cause of an individual slow request. Immediate requests showed no speedup in this run. The native controls still answered sooner in both groups. The observer gives a subsequent agent an already published version after an external save and reduces the delayed request's wait in this sample. Its ordinary current-input validation remains on the critical path. The sampled footprint for the indexed observer was 0.42 GiB, compared with 2.92 GiB for retained shared gopls and 3.09 GiB for independent gopls.
+
+Each group has four correlated observations in one process on a shared host. Host contention and the OS cache were uncontrolled. The uninstrumented broker versions and resources, including work during the pause, appear in the raw rows. The benchmark uses saved files, one checkout and the supported indexed build profile. The native editor owns unsaved overlay results through a separate path. Four preliminary driver setup attempts failed before product launch because a fixture manifest had not been staged. The measured cells used the original pinned fixture manifest.
+
+[Redacted observations, exact driver changes and replay parameters](../research/performance-evidence/darwin-native-checkout-event-wakeup.json.gz)
