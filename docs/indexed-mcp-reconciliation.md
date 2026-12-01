@@ -3845,3 +3845,30 @@ budgets independently and trace the filesystem proof on the critical path.
 A production candidate needs lower CPU at five active worktrees without a
 warm or post-save latency regression at either one or five worktrees. The
 test must retain the current oracle and editor-overlay checks. [Raw product pilot](../research/performance-evidence/darwin-apfs-worker-cap-product-pilot.json.gz)
+
+### Separating checkout and dependency worker caps
+
+A follow-up changed the worker cap at one input source at a time. It ran the
+checkout-only variant, the four-worker control, and the dependency-only variant
+in that order. Each arm used five active worktrees, eight warm rounds, the
+same 18 GiB guard, and the same pinned backend and oracle. All 120 warm pairs
+matched and every arm reported zero native sessions. The raw samples include
+the patch for each variant and the corresponding executable checksum.
+
+| Checkout workers | Dependency workers | Warm p50 | Observed p95 | Warm CPU | Five-client burst wall time | Steady / peak footprint | Dependency observations including attach |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 4 | 242.2 ms | 321.5 ms | 12.75 s | 2.029 s | 831 / 935 MiB | 23 |
+| 1 | 4 | 232.4 ms | 242.8 ms | 11.08 s | 1.861 s | 687 / 1,004 MiB | 30 |
+| 4 | 1 | 274.1 ms | 281.2 ms | 12.31 s | 2.213 s | 469 / 950 MiB | 23 |
+
+The checkout-only variant cut warm CPU by 13.1%, warm median latency by
+4.0%, and burst wall time by 8.3%. It completed seven more shared dependency
+observations. The dependency-only variant raised warm median by 13.2% while
+cutting CPU by 3.5%. The observed p95 for the control reflects its slowest
+round. One trial per arm leaves the tail and footprint differences provisional.
+These results favor repeating the checkout-only candidate and holding the
+dependency budget at four. Keep the four-worker default while testing an
+adaptive checkout budget at one and five active worktrees, with an ordinary
+save and an active editor overlay. Reapply the two saved source patches to the
+pinned base and run the same saved-file sampler, reversing order in the next
+block. [Raw scope pilot and patches](../research/performance-evidence/darwin-apfs-worker-cap-scope-pilot.json.gz)
