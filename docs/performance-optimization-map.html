@@ -641,6 +641,7 @@
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
             <option value="macCurrentNativeIndexedAppend">macOS · Current 10 to 11 worktrees</option>
+            <option value="macStandaloneNativeAtomicSaves">macOS · Normal builds after atomic saves</option>
             <option value="macChangedSourceNativeManifest">macOS · Initial proof and first answer after a save</option>
             <option value="macDirectNativeRepeat">macOS · Direct shared and separate gopls controls</option>
             <option value="macObservedNativeWatchPoll">macOS · Repeated native request after a save</option>
@@ -1401,6 +1402,14 @@
         metrics: [["Warm pair p50", "ms", 1], ["Whole-tree warm CPU", "s", 2], ["Added first correct answer", "s", 2], ["Combined boundary CPU", "s", 2], ["Settled before append", "GiB", 2], ["Settled after append", "GiB", 2], ["Sampled peak", "GiB", 2]],
         rows: [["goplsd indexed batch", "candidate", 355.1, 35.93, 5.92, 12.83, 4.48, 4.49, 6.67],
                ["Direct shared gopls", "baseline", 280.1, 27.72, 14.35, 38.84, 10.37, 8.31, 11.14]]
+      },
+      macStandaloneNativeAtomicSaves: {
+        title: "Native atomic saves through standalone broker builds",
+        context: "Six verified replacements per build on one checkout with two agents and an editor. The first correct answer uses the same native keeper.",
+        evidence: "standalone-native-builds-after-atomic-saves",
+        metrics: [["Write to first correct answer", "ms", 1], ["Whole-tree CPU per verified edit", "s", 3], ["Settled physical footprint", "GiB", 2], ["Sampled peak footprint", "GiB", 2]],
+        rows: [["Compact repair build", "candidate", 319.3, 1.292, 8.14, 8.3],
+               ["Ordinary scan build", "baseline", 588.2, 2.459, 7.6, 7.66]]
       },
       macChangedSourceNativeManifest: {
         title: "Repair a changed source in the compact manifest",

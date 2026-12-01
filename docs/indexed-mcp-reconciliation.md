@@ -6905,3 +6905,30 @@ Go cache, and a fresh per-cell gopls disk cache. Late host load observations
 and per-role CPU counters remain in the archive.
 
 [All attempts, digests, process samples, and counters](../research/performance-evidence/darwin-native-indexed-10-to-11-current.json.gz)
+
+
+## Standalone native builds after atomic saves
+
+The regular Go build at `f86e0af` runs the compact proof through the native
+manager's observation path on macOS. It retains newly verified identities
+when a same-content atomic replacement leaves the semantic revision
+unchanged. The comparison build is `37b73dd`. Both ran the exact same SDK,
+qualified backend, fixed checkout, answer oracle, and mixed agent/editor
+workload. The candidate ran first and the control second. Each cell verified
+six atomic replacements, two agent answers per write, and the independent
+editor overlay. Every edit retained the same native keeper.
+
+| Mode | First correct answer, ms (median and range) | Whole-tree CPU before first result, s (median and range) | Settled / peak physical footprint, GiB |
+| --- | ---: | ---: | ---: |
+| Compact repair build | 319.3 (255.8–896.9) | 1.292 (0.697–5.821) | 8.14 / 8.30 |
+| Ordinary scan build | 588.2 (377.7–1,634.8) | 2.459 (0.923–10.212) | 7.60 / 7.66 |
+
+The confirmation uses uninstrumented broker binaries and one checkout
+per arm. The footprint rose in this pair. It has one sample series per
+build and cannot establish a stable memory effect. The separate direct
+controls received the changed path explicitly. The source candidate
+passed the native service and watch race tests for atomic and same-stat
+changes, stale response refusal, concurrent writes, and unsaved editor
+isolation.
+
+[Ordinary-build samples, workloads, and exact identities](../research/performance-evidence/darwin-native-source-manifest-repair.json.gz)
