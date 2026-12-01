@@ -6795,3 +6795,70 @@ The direct gopls save controls above measured the first query after a known
 path notification. They do not measure the second-agent interval here.
 
 [Raw samples, stage traces, and exact candidate diff](../research/performance-evidence/darwin-native-observed-watch-poll.json.gz)
+
+
+## Checking changed source with a compact native manifest
+
+The initial native scan tried the compact retained proof, then rebuilt the
+complete inventory when one file identity changed. The experiment hashes
+one bounded changed Go file through its pinned parent and builds a temporary
+candidate from existing entries. It independently verifies the full compact
+manifest before it can return that candidate. An unproved input, another
+changed member, or a changed namespace uses the ordinary full scan.
+
+| Mode | Verified writes | Initial checkout proof, ms (median and range) | First response, ms (median and range) | Tree CPU through first response, s (median and range) |
+| --- | ---: | ---: | ---: | ---: |
+| Full initial scan A | 6 | 261.5 (140.4–569.2) | 703.3 (521.3–1,767.2) | 3.172 (1.176–10.530) |
+| One-file repair A | 6 | 85.0 (43.9–114.2) | 429.8 (282.3–1,928.4) | 1.431 (0.796–9.482) |
+| One-file repair B | 6 | 106.5 (47.4–174.9) | 683.4 (322.7–2,602.8) | 3.332 (0.901–12.296) |
+| Full initial scan B | 6 | 245.1 (159.6–453.9) | 581.2 (415.9–4,082.3) | 2.404 (0.967–16.773) |
+| One-file variant, atomic save | 6 | 354.6 (321.0–1,557.5) | 1,189.6 (1,041.9–5,099.7) | 3.074 (1.325–11.954) |
+
+The two matched comparisons used opposite treatment order. The first-response
+and CPU changes did not repeat, while the initial scan was faster in both
+comparisons. The one-file candidate's atomic control kept the same native
+keeper and returned the expected answers, using the full scan on every edit.
+The native tool call and the complete broker path varied across launches.
+
+### Same-keeper comparison
+
+A separate instrumented cell kept the same warm editor, keeper, and two
+agents alive across 32 verified saves. Four blocks of eight balanced the
+save mechanism and repair treatment across the edit and its reversal.
+The driver changes an experiment control file outside the observed
+checkout. Both treatments read the same control file. Atomic saves replace
+the file by rename and the harness checks its inode changed. The in-place
+writes preserve the inode. The file-and-directory treatment can refresh the
+parent hint only after checking its bound identity and exact child names.
+A complete compact observation still validates the proposed revision.
+
+| Mode | Verified writes | Initial checkout proof, ms (median and range) | First response, ms (median and range) | Tree CPU through first response, s (median and range) |
+| --- | ---: | ---: | ---: | ---: |
+| In-place, full initial scan | 8 | 283.4 (159.6–541.1) | 581.2 (364.6–3,435.2) | 2.749 (1.066–14.537) |
+| In-place, bounded repair | 8 | 73.2 (46.3–144.5) | 387.3 (310.6–641.1) | 1.498 (1.075–3.658) |
+| Atomic, full initial scan | 8 | 195.8 (150.4–233.1) | 540.4 (384.0–1,186.2) | 1.822 (1.061–5.998) |
+| Atomic, bounded repair | 8 | 78.5 (61.0–115.2) | 318.6 (259.4–884.5) | 1.277 (0.815–4.627) |
+
+The race checks compared repaired inventories with fresh scans and rejected
+an extra file, two changed source files, and a symlink substitution. The
+instrumented single-session timing covers one large checkout on macOS and
+removes cross-launch workspace startup as a source of variance. One
+background proof from the preceding write finished in a control interval.
+Its hashed byte count identified the preceding revision. The timing table
+uses the foreground scan recorded by the request.
+
+### Direct repeat controls
+
+Two saved-file MCP agents and a real editor with an unsaved overlay verified
+the same committed fixture and alternated the same six writes. Direct agents
+receive the changed path explicitly. The second single-process query uses
+the updated shared session, while the independent second process also
+receives its own notification. The last query repeats the same tool on the
+already updated second agent. These are separate launches.
+
+| Direct mode | Native processes / sessions | First response, ms | Second agent, ms | Repeat at same revision, ms | Settled / peak footprint, GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct shared gopls | 1 / 2 | 84.8 (79.1–272.0) | 79.6 (72.6–365.4) | 80.1 (72.8–508.8) | 8.39 / 8.39 |
+| Direct separate processes | 3 / 3 | 71.5 (67.3–342.1) | 75.1 (72.0–228.5) | 64.2 (61.6–139.9) | 9.40 / 9.42 |
+
+[Complete raw samples, test drivers, and experimental source](../research/performance-evidence/darwin-native-source-manifest-repair.json.gz)
