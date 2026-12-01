@@ -6077,3 +6077,72 @@ sampled after the first burst. The measurements cover the two indexed semantic
 operations and the editor overlay in this scenario. They use the pinned backend
 directly for the native comparison.
 [Raw attempts and matched inputs](../research/performance-evidence/darwin-steady-mixed-native-comparison.json.gz)
+
+
+## Directory identity and access checks in late mixed bursts
+
+A diagnostic build of the same initialization candidate recorded the steps of
+retained filesystem verification. It kept five active agents and a native
+editor connected. All previous result and unsaved-overlay verifications passed.
+The two late mixed windows each verified 40 indexed pairs and eight editor
+queries. A standalone diagnostic trace describes the scanner steps. Use the
+preceding uninstrumented comparison for elapsed time and process-tree CPU.
+
+| Proof inside the mixed window | Complete scans | Full proof | File workers | First shallow pass | Second shallow pass | Final bound paths | Provider presence |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| External, mixed 1 | 8 | 207.0 ms | 72.7 ms | 75.2 ms | 13.8 ms | 19.4 ms | 0.33 ms |
+| Checkout-shaped, mixed 1 | 43 | 135.6 ms | 125.9 ms | 0.0 ms | 0.0 ms | 0.0 ms | 0.00 ms |
+| External, mixed 2 | 8 | 212.4 ms | 97.2 ms | 50.3 ms | 13.5 ms | 17.5 ms | 0.33 ms |
+| Checkout-shaped, mixed 2 | 43 | 132.8 ms | 126.5 ms | 0.0 ms | 0.0 ms | 0.0 ms | 0.00 ms |
+
+The external scope had 15,072 entries, 1,213 shallow roots, and 108 possible
+Go providers in each scan. Checkout-shaped scopes had 10,611 entries and
+include the editor's periodic checks along with the agents' checkout checks.
+The table reports an independent median for each stage. The first shallow
+pass consumed 50.3–75.2 ms across the two external windows. Final pathname
+checks took 17.5–19.4 ms. Provider checks took about 0.33 ms. The longest
+external worker took 1.18 times the mean worker duration at the median in
+both mixed windows. Equalizing observed worker durations alone would have
+saved about 11–14 ms in those samples, with no change to the serial steps.
+
+### Replace an open/stat/close path check with directory attributes
+
+The first candidate tries the existing positive no-symlink attribute proof
+before the descriptor-based path check. It requires the returned device,
+inode, birth time, directory type, generation and list/search access to
+qualify. Other results use the ordinary descriptor path. The identity check
+regressions passed on the local Mac, including an ancestor symlink, exact-path
+replacement with restored mtime, and removal of list permission.
+
+| Order | Control | Candidate | Allocations per observation | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Control then candidate | 5.64 ms | 8.54 ms | 1,024 → 512 | +51.4% |
+| Candidate then control | 5.34 ms | 7.01 ms | 1,024 → 512 | +31.2% |
+
+Each observation covers 512 directory identity checks. One syscall replaces
+three for a qualified directory. The kernel still checks the individual
+access flags when asked for `ATTR_CMN_USERACCESS`. The candidate increased
+median elapsed time in both orders despite halving allocations. It did not
+advance to product timing. [Darwin attribute lookup and access checks](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/vfs/vfs_attrlist.c)
+
+### Recheck permission at the existing final boundary
+
+The second candidate changes the intermediate membership passes on already
+qualified directories. It compares all their retained structural attributes
+without requesting `ATTR_CMN_USERACCESS` again. The existing final descriptor
+check still verifies canonical pathname, incarnation and access after both
+membership passes and the selected-file proof. Unqualified or changed
+attributes fall back to the full membership procedure. The local race tests
+cover shallow membership changes with restored mtime, hard-link and mapped
+writes, pathname replacement, aliases and loss of directory access.
+
+| Order | Control | Candidate | Allocations per observation | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Control then candidate | 33.97 ms | 24.66 ms | 25,848 → 25,848 | -27.4% |
+| Candidate then control | 33.67 ms | 24.60 ms | 25,848 → 25,848 | -26.9% |
+
+This scanner fixture has 512 shallow directories and 6,144 selected Go files.
+Each successful observation verifies the complete retained revision and
+rehashes zero content bytes. There are two 32-iteration samples per arm in
+each order. The scanner improvement warrants a separate live MCP/LSP
+comparison to measure latency and whole-tree CPU. [Raw traces, scanner samples and patches](../research/performance-evidence/darwin-steady-proof-steps-and-directory-attributes.json.gz)

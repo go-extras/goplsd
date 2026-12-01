@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macSteadyProofSteps">macOS · Filesystem proof steps in late bursts</option>
             <option value="macSteadyNativeComparison">macOS · Steady worktrees vs native gopls</option>
             <option value="macIndexedEditorCPUWindows">macOS · Warm editor and agent CPU</option>
             <option value="macIntegratedRoutingProofs">macOS · Guarded worktree and SDK routing</option>
@@ -892,6 +893,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
+          <a href="../research/performance-evidence/darwin-steady-proof-steps-and-directory-attributes.json.gz">Late filesystem proof timings and directory checks</a>
           <a href="../research/performance-evidence/darwin-steady-mixed-native-comparison.json.gz">First and later warm bursts against native gopls</a>
           <a href="../research/performance-evidence/darwin-initialization-deadline-and-editor-cpu.json.gz">MCP startup attempts and editor/agent CPU windows</a>
           <a href="../research/performance-evidence/darwin-integrated-routing-proofs.json.gz">Guarded routing, command counts, and raw attempts</a>
@@ -1365,6 +1367,16 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macSteadyProofSteps: {
+        title: "Filesystem proof steps inside late mixed bursts",
+        context: "Five live agents and one editor on macOS. Each metric shows a stage median from one of the late mixed bursts. Checkout-shaped scans include periodic editor observations.",
+        evidence: "directory-identity-and-access-checks-in-late-mixed-bursts",
+        metrics: [["Full proof", "ms", 1], ["File workers", "ms", 1], ["First shallow pass", "ms", 1], ["Second shallow pass", "ms", 1], ["Final bound paths", "ms", 1], ["Provider presence", "ms", 2]],
+        rows: [["External, mixed 1", "candidate", 207.0, 72.7, 75.2, 13.8, 19.4, 0.33],
+               ["Checkout-shaped, mixed 1", "baseline", 135.6, 125.9, 0.0, 0.0, 0.0, 0.0],
+               ["External, mixed 2", "candidate", 212.4, 97.2, 50.3, 13.5, 17.5, 0.33],
+               ["Checkout-shaped, mixed 2", "baseline", 132.8, 126.5, 0.0, 0.0, 0.0, 0.0]]
       },
       macSteadyNativeComparison: {
         title: "First and later mixed bursts against native gopls",
