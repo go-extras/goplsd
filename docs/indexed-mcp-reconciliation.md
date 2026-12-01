@@ -7310,3 +7310,39 @@ variant reduced CPU by 0.4% and 1.4%. A product trial is needed to determine
 whether the read-authorized variant warrants the descriptor reserve. The
 scanner screen supplies no evidence of improved agent latency.
 [Raw attempts, timing samples, and tested patch](../research/performance-evidence/darwin-retained-apfs-bulk-stream-boundary.json.gz)
+
+
+### Retention switched on and off in the mixed product
+
+The two builds differ only in the link-time value enabling stream
+retention. They used the same backend binary, Go SDK and fixed fixture.
+Each cell served five active MCP worktrees and one native editor with an
+unsaved overlay. The first burst and both later mixed bursts each verified
+60 saved-file query pairs and 12 overlay queries. The second execution
+block reversed the variant order. The first A control reached the 120-second deadline on the second MCP initialization. It had verified one worktree and the editor overlay. Block B completed and was retained. A was then repeated from the same binaries and with the original harness, cache setup, and timeout.
+
+Descriptor counts cover the broker
+process immediately after the memory settle. CPU totals cover both late
+mixed windows and include the whole product tree. The p95 is descriptive
+for the 60 correlated pairs in each window.
+
+| Block and arm | First warm p50, ms | Later mixed p50, ms | Later observed p95, ms | Later whole-tree CPU, s | Later broker CPU, s | Later host busy fraction | Settled broker descriptors | Settled product footprint, GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A-fused | 243.3 | 224.4 / 221.7 | 249.5 / 288.4 | 35.93 | 31.81 | 79% / 79% | 18 | 5.04 |
+| A-retained | 211.5 | 213.2 / 220.4 | 264.2 / 240.0 | 33.22 | 29.20 | 78% / 85% | 512 | 5.07 |
+| B-retained | 223.1 | 210.8 / 213.3 | 272.7 / 243.1 | 35.29 | 31.27 | 78% / 77% | 512 | 5.69 |
+| B-fused | 352.6 | 365.8 / 299.2 | 481.9 / 359.7 | 45.74 | 39.91 | 90% / 94% | 18 | 6.09 |
+
+Combined CPU over the two late mixed windows changed by
+-7.5% in block A and -22.9% in block B.
+Host utilization includes the measured processes and concurrent host
+work. Block B's control ran at 90–94% host busy versus 77–78% with retention.
+Block A's closer-load comparison lowered the broker's own CPU from 31.81
+to 29.20 s. Its two medians changed from 224.4 to 213.2 ms and 221.7 to
+220.4 ms. Its first observed p95 rose and its second fell. The broker held
+512 descriptors with retention and 18 without it in every settled sample.
+These observations support a directionally repeatable whole-tree CPU
+reduction at five worktrees. They do not establish the size of the gain
+at ten worktrees or a shared-gopls parity result. The descriptor cost
+motivates a separate comparison targeting the shared dependency scope.
+[Raw timings, oracle results, and sampler changes](../research/performance-evidence/darwin-retained-apfs-stream-product.json.gz)
