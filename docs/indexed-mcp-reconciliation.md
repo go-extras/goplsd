@@ -5116,3 +5116,92 @@ A separate one-worktree control saved a prepared function-body edit, then
 requested the current result. The first independently verified correct
 answer arrived after 432.0 ms. The raw sample retains
 the reconnect and retry fields. This is one save observation.
+
+
+## Starting the dependency check during request routing
+
+The candidate starts a live external-input observation once the request is
+registered on the exact indexed context and published generation. It starts
+while route validation runs. Rejected routes cancel and join their observation.
+The ordinary observer adopts live work at the existing boundary. If the early
+scan has already finished, the observer starts a fresh scan. The delivery
+checks and generation fences remain in place.
+
+Both five-worktree blocks produced 35 external observations for the control
+and 47 for the candidate, including setup. The checkout count stayed at 70.
+The 12 extra external observations match the 12 warm rounds. Starting a scan
+with the leading request can start the scan before peers register. Requests
+registered after it starts need another scan. Observed bytes covered by retained evidence
+increased from 4.99 GB to 6.69 GB. The live observations rehashed zero external bytes across all four cells. This extra metadata work is enough to reject
+this scheduling change. Broker CPU increased from 14.47 to 16.67 s in block A
+and from 14.59 to 18.20 s in block B. The larger wall-time increase in block B
+also reflects variation beyond the measured CPU increase.
+
+The manager and watch race suites passed. Three local private-backend checks
+passed for editor overlay isolation, worktree isolation, and external module
+changes. Each saved-file cell serves 60 verified warm pairs using five
+concurrent clients, and runs with a fresh process tree. The indexed order is
+control, candidate, candidate, control. The direct shared and independent
+gopls runs on five worktrees follow the indexed blocks. A separate pair is
+assigned to five MCP clients in one checkout. All arms wait 20 seconds after
+the first verified results and sample the physical footprint of the process
+tree after a ten-second post-warm settle. The pre-warm pause is measured
+separately from initialization and warm CPU. The observed p95 describes 60
+pairs in one cell. The 12 rounds within each client are sequential, and client
+rounds overlap.
+
+| Fresh saved-file mode | Warm p50 / p95 | Warm CPU | Pre-warm idle CPU | Settled footprint | Attach CPU | Checkout / external scans |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Indexed control, block A | 241.1 / 353.3 ms | 16.37 s | 0.002 s | 913.1 MiB | 46.97 s | 70 / 35 |
+| Early external scan, block A | 282.6 / 313.0 ms | 18.34 s | 0.003 s | 861.7 MiB | 46.92 s | 70 / 47 |
+| Indexed control, block B | 268.5 / 319.1 ms | 16.52 s | 0.002 s | 711.1 MiB | 46.75 s | 70 / 35 |
+| Early external scan, block B | 794.1 / 1263.6 ms | 20.29 s | 0.002 s | 482.1 MiB | 48.38 s | 70 / 47 |
+| Retained shared gopls | 242.4 / 809.9 ms | 18.14 s | 1.280 s | 9,106.1 MiB | 160.91 s | — |
+| Five independent gopls processes | 272.8 / 676.6 ms | 18.51 s | 6.081 s | 13,297.3 MiB | 139.91 s | — |
+
+### Five clients in one checkout
+
+| Fresh saved-file mode | Warm p50 / p95 | Warm CPU | Pre-warm idle CPU | Settled footprint | Attach CPU | Checkout / external scans |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Five MCP clients, indexed control | 158.9 / 184.1 ms | 8.64 s | 0.003 s | 682.2 MiB | 24.64 s | 34 / 23 |
+| Five MCP clients, early external scan | 437.9 / 1128.1 ms | 15.58 s | 0.003 s | 694.8 MiB | 25.47 s | 46 / 35 |
+
+The single-checkout pair showed the same cost direction. Checkout scans
+increased from 34 to 46, and external scans from 23 to 35. Warm CPU rose
+from 8.64 to 15.58 seconds, with a warm median of 158.9 versus 437.9 ms.
+This one-block comparison shows the regression under a shared checkout.
+
+### Five-worktree controls
+
+With the pause, direct shared and independent gopls had warm medians of
+242.4 and 272.8 ms. The two indexed controls were 241.1 and 268.5 ms. The
+observed indexed p95 was 319–353 ms, compared with 809.9 ms for the shared
+and 676.6 ms for the independent trial. The controls retained 711–913 MiB
+of total physical footprint, compared with 9,106 MiB for one shared daemon
+and 13,297 MiB for five independent processes. At the settled sample the
+sampler counted six indexed processes, two shared-mode processes including
+a descendant, and ten independent-mode processes including descendants.
+The measurements cover the saved-file definition/references pair and one
+native trial per mode. Previous trials used a different warm-phase boundary.
+
+During the 20-second pause, the shared tree used 1.28 CPU seconds and the
+independent tree used 6.08. The indexed controls used 0.002 seconds each.
+The direct gopls trees still recorded 18.14 and 18.51 CPU seconds during the
+subsequent burst. The sampler attributed 18.01 and 18.38 seconds of that CPU
+to the backend processes themselves. The pause reduces overlap with startup
+work. The process-level samples do not identify which internal backend
+operations contributed to the latency of individual requests.
+
+Run the saved-file harness on the guarded source of the preceding APFS study.
+Apply the archived driver and sampler patches to each arm and the broker
+patch to the candidate. Use `--contexts 5 --rounds 12 --pre-warm-settle-seconds
+20 --memory-settle-seconds 10 --extended --smoke`. The one-checkout run uses
+`--contexts 1 --clients-per-worktree 5`. All cells use macOS arm64, the same
+pinned Go SDK and backend, and a Linux amd64 Go build profile with cgo and
+workspace mode disabled. Each cell starts with an empty gopls disk cache,
+copies prepared Go build and module caches, and leaves the OS cache
+uncontrolled. The sampler caps the product process-tree footprint at 18 GiB
+and excludes the measurement harness. The raw archive contains the per-cell
+cache state, hashes, process samples, and full result digests.
+
+[Early dependency scheduling, samples, and source patches](../research/performance-evidence/darwin-early-route-settled.json.gz)
