@@ -6932,3 +6932,65 @@ changes, stale response refusal, concurrent writes, and unsaved editor
 isolation.
 
 [Ordinary-build samples, workloads, and exact identities](../research/performance-evidence/darwin-native-source-manifest-repair.json.gz)
+
+
+## Same-process background control for adding worktree eleven
+
+With the ten agents and editor already warm, each mode ran three control
+bursts in its own process tree. Each burst verified the same ten
+definition/reference pairs and an unsaved overlay query. The next burst
+kept that load and added the edited checkout. The marginal estimate subtracts
+the median of the three control CPU samples from the combined boundary
+CPU. Native background work can still differ between intervals. One edited
+addition was observed per mode. The preceding independent-process cohort
+ended at the 18 GiB guard and does not have a matched ten-worktree control.
+
+| Mode | Three background CPU samples, s | Combined boundary CPU, s | Estimated added CPU, s | First correct answer at eleven, s | Pre-boundary warm p50, ms | Pre-boundary warm CPU, s | Settled at ten / eleven, GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct shared gopls | 1.77 / 1.09 / 1.35 | 36.66 | 35.31 | 10.76 | 215.0 | 18.81 | 10.52 / 6.12 |
+| goplsd indexed batch | 2.89 / 2.81 / 3.01 | 9.62 | 6.73 | 4.34 | 497.3 | 30.27 | 4.46 / 4.46 |
+
+The indexed side recorded 2,037 artifact hits, eight package type checks,
+one metadata job, and zero newly hashed external bytes during this
+boundary. All answers matched the same native oracle. The CPU estimate
+supports cheaper admission of the additional worktree. The warm median
+and CPU still exceed direct shared gopls in this repeat. Footprints are
+physical process-tree observations. The shared tree's lower observed
+footprint after admission prevents interpreting the before/after
+difference as memory attributable to the extra worktree.
+
+[Raw controls, complete attempts, and harness delta](../research/performance-evidence/darwin-native-indexed-10-to-11-same-process.json.gz)
+
+### Lower-cost filesystem proof candidates
+
+The preceding warm broker profile attributes 75.4% of sampled CPU to
+retained-snapshot verification workers and 20.9% inclusive to `openat`.
+The index lookup closure accounts for 0.75%. These observations motivate
+changes that remove kernel operations or shorten the critical path of their
+execution. They leave room for a measured compiler optimization pass.
+
+| Candidate | Why it may help | First proof and rejection criterion |
+| --- | --- | --- |
+| Locality-preserving work chunks | Static file-count partitions can have uneven work when the directory shapes and kernel latency differ. Keep bound parent locality while allowing idle workers to finish another chunk. | Trace worker completion skew for checkout and shared dependency proofs in the verified mixed workload. Test a bounded queue only if skew is material. Use the same freshness checks and reject throughput, CPU, or tail regressions against a matched control. |
+| Bound reusable directory descriptors | Preserve a verified directory handle across live observations and avoid reopening it for each pass. The parent-to-name binding still needs fresh verification. | Start with a bounded cache for repeatedly scanned shallow dependency scopes. Compare actual open counts and CPU and measure descriptor retention. Reject changed names, replaced or moved roots, symlinks, unavailable generation attributes, and missed same-stat or mapped writes. |
+| Linux metadata submission batches | `io_uring` supports descriptor-relative `statx` requests. A batch can reduce submission transitions for supported Linux proofs. | Keep every existing filesystem identity and freshness fence. Measure on a local Linux system against the current journal path. The path only applies where a validated scan remains necessary. |
+| Go PGO with a warm-phase profile | Go can recompile the broker and standard library using representative CPU profiles. | Build the same commit with PGO disabled and with the warm profile. Count verified requests and compare whole-tree CPU and latency in both orders. Prioritize syscall reduction first given the current profile. |
+
+On Darwin the XNU attribute interface explicitly marks generation zero as
+unusable and reports invalid generations for mapped files. Filesystem
+events are useful to prioritize work. Apple's flush waits for pending
+delivery and requires rescans after dropped events. Snapshot mounting
+would give a frozen input, with superuser and entitlement requirements on
+the documented API. These interfaces have different guarantees from the
+existing saved-workspace contract. [XNU file attribute ABI](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlist.2)
+[Apple FSEvents guide](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html)
+[XNU snapshot API](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/fs_snapshot_create.2)
+
+The fixed-input pruning in Bazel Skyframe and Buck2 DICE is analogous to
+reusing our verified package artifacts after a small edit. Its strongest
+benefit applies after the changed inputs are established. A filesystem
+mutation signal and an equivalent index artifact are separate facts.
+[Skyframe design](https://be.bazel.build/designs/skyframe.html)
+[Buck2 DICE](https://buck2.build/docs/insights_and_knowledge/modern_dice/)
+[Linux liburing statx submission](https://github.com/axboe/liburing/blob/master/man/io_uring_prep_statx.3)
+[Go PGO guide](https://go.dev/doc/pgo)

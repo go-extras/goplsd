@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macPairedIndexedAppendCPU">macOS · Same-process worktree admission CPU</option>
             <option value="macCurrentNativeIndexedAppend">macOS · Current 10 to 11 worktrees</option>
             <option value="macStandaloneNativeAtomicSaves">macOS · Normal builds after atomic saves</option>
             <option value="macChangedSourceNativeManifest">macOS · Initial proof and first answer after a save</option>
@@ -909,6 +910,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
           <a href="../research/performance-evidence/darwin-sibling-directory-generation.json.gz">APFS sibling directory scanner comparison</a>
+          <a href="../research/performance-evidence/darwin-native-indexed-10-to-11-same-process.json.gz">Same-process worktree CPU comparison</a>
           <a href="../research/performance-evidence/darwin-native-indexed-10-to-11-current.json.gz">Current worktree comparison</a>
           <a href="../research/performance-evidence/darwin-native-source-manifest-repair.json.gz">Changed source proofs and direct repeat controls</a>
           <a href="../research/performance-evidence/darwin-native-observed-watch-poll.json.gz">Repeated native watch proof</a>
@@ -1394,6 +1396,14 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macPairedIndexedAppendCPU: {
+        title: "Worktree admission with a matched in-process CPU control",
+        context: "Three background control bursts in each warm process with ten agents and one editor, followed by one verified edited addition.",
+        evidence: "same-process-background-control-for-adding-worktree-eleven",
+        metrics: [["Estimated added CPU", "s", 2], ["Combined boundary CPU", "s", 2], ["First correct answer from worktree 11", "s", 2], ["Warm query p50", "ms", 1], ["Whole-tree warm CPU", "s", 2]],
+        rows: [["Direct shared gopls", "baseline", 35.31, 36.66, 10.76, 215.0, 18.81],
+               ["goplsd indexed batch", "candidate", 6.73, 9.62, 4.34, 497.3, 30.27]]
       },
       macCurrentNativeIndexedAppend: {
         title: "Current broker at ten worktrees and one edited addition",
