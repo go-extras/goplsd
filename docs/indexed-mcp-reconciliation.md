@@ -6321,3 +6321,66 @@ reporting an estimated ratio. These local runs inform the acceptance gate
 while the full latency, sustained-memory, and platform qualification remain
 open.
 [Raw attempts, answer digests, and harness patch](../research/performance-evidence/darwin-current-eleven-admission.json.gz)
+
+
+## Size of the remaining dependency freshness work
+
+### Descriptor-relative checks for small shallow groups
+
+A scanner prototype used two descriptor-relative generation observations per
+selected file from one open APFS directory when the manifest selected two
+to four files there. One-file groups kept the scalar path and groups with
+five or more kept the bulk path. The before and after directory membership
+checks and the final bound-root access checks stayed in place. Five focused
+race tests passed, including live mapped writes, a hard-link edit with
+restored mtime, and a new package file.
+
+Each measurement covered 256 shallow roots and verified the retained
+revision with zero content bytes hashed. The table shows medians of two
+32-scan samples per block, reversing order in block B.
+
+| Selected files per root | Control to candidate, block A | Control to candidate, block B | Allocations per scan |
+| ---: | ---: | ---: | ---: |
+| 1 | 5.77 → 6.01 ms (+4.1%) | 5.12 → 6.26 ms (+22.3%) | 4,996 → 4,996 |
+| 2 | 7.02 → 8.43 ms (+20.2%) | 5.81 → 7.92 ms (+36.4%) | 7,047 → 6,275 |
+| 3 | 7.73 → 8.26 ms (+6.8%) | 8.70 → 8.24 ms (-5.3%) | 9,099 → 6,791 |
+| 4 | 7.59 → 8.32 ms (+9.6%) | 9.92 → 9.11 ms (-8.1%) | 11,147 → 7,303 |
+| 8 | 12.09 → 11.33 ms (-6.3%) | 12.59 → 14.42 ms (+14.6%) | 10,903 → 10,903 |
+
+The two-file shape was slower in both orders by 20.2% and
+36.4%. The three- and four-file shapes changed direction by order.
+The reduction in allocations did not establish a repeatable scan latency
+gain. The prototype stops at the scanner gate.
+
+A separate instrumented service sample counted 1,213 shallow
+roots in the 15,072-entry external input scope.
+463 (38.2%) roots were eligible for the
+two-to-four-file path, covering 1,228 selected files.
+The instrumented trial is used for coverage counts only. Its initial
+sandboxed attempt could not bind its private Unix socket. A later attempt
+used a diagnostic harness that also expected an editor. The pinned saved-file
+harness completed and matched the oracle.
+
+### Narrowing the external package graph per query
+
+For each of the two frozen definitions and references pairs, traverse the
+pinned Go metadata graph backward from the declaration package to find all
+workspace importers, then include those packages' transitive dependencies.
+This is a fixed-graph size estimate. Include the query origin, declaration,
+and every workspace package that currently transitively imports the
+declaration package. Both queries produced the same counts.
+
+| Candidate input scope | External packages | Selected external files | Directories with selected files |
+| --- | ---: | ---: | ---: |
+| Whole selected external graph | 1,217 | 6,638 | 1,218 |
+| Definition prerequisites | 1,173 | 6,419 | 1,174 |
+| All workspace importers and definition prerequisites | 1,174 | 6,420 | 1,175 |
+
+Closing over the workspace importers would reduce selected files by only
+3.3% for these queries with this graph. The count excludes inputs
+needed to detect a changed graph or build selection and says nothing about
+the size of other projects' closures. It gives little reason to build a
+query-specific dependency verifier for this workload. Prioritize reducing
+the cost of proving the existing input sets and avoiding repeated work
+within a live proof.
+[Raw samples, regression source, group histogram, and closure calculation](../research/performance-evidence/darwin-sparse-shallow-and-query-scope.json.gz)
