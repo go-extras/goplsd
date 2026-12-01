@@ -28,7 +28,7 @@ type reuseRepairHints struct {
 func (c *reuseParentCache) noteFileRepair(ctx context.Context, parent *os.Root, name, path string, info fs.FileInfo, previous Fingerprint) {
 	if c.repairHint == nil || c.repairHint.file.Load() != nil || len(c.options.Roots) != 1 ||
 		!Within(c.options.Roots[0], path) || filepath.Ext(path) != ".go" ||
-		c.options.goHeaderLimit(path) != 0 || !info.Mode().IsRegular() || info.Mode() != previous.Mode ||
+		previous.HeaderBytes != 0 || !info.Mode().IsRegular() || info.Mode() != previous.Mode ||
 		previous.ReuseIdentity == ([reuseIdentitySize]byte{}) {
 		return
 	}
