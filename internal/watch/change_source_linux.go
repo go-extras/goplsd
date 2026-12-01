@@ -3,9 +3,10 @@
 package watch
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
-	"io/fs"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +21,8 @@ const inotifyMask = unix.IN_ATTRIB | unix.IN_CLOSE_WRITE | unix.IN_CREATE |
 
 type inotifyChangeSource struct {
 	changeSourceState
+	ctx      context.Context
+	cancel   context.CancelFunc
 	fd       int
 	wakeRead int
 	wakeSend int
@@ -55,7 +58,7 @@ func (s *changeSourceState) Err() error {
 	return s.err
 }
 
-func newChangeSource(options Options) (ChangeSource, error) {
+func newChangeSource(ctx context.Context, options Options) (ChangeSource, error) {
 	filters, err := parseFilters(options.Filters)
 	if err != nil {
 		return nil, err
@@ -68,8 +71,10 @@ func newChangeSource(options Options) (ChangeSource, error) {
 	if err := unix.Pipe2(wake[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
 		return nil, errors.Join(ErrChangeSourceUnavailable, err, unix.Close(fd))
 	}
-	s := &inotifyChangeSource{fd: fd, wakeRead: wake[0], wakeSend: wake[1], journal: newChangeJournal(options.MaxFiles), done: make(chan struct{}), options: options, filters: filters, watches: make(map[int32]string), paths: make(map[string]int32)}
-	if err := s.arm(); err != nil {
+	watchCtx, cancel := context.WithCancel(context.Background())
+	s := &inotifyChangeSource{ctx: watchCtx, cancel: cancel, fd: fd, wakeRead: wake[0], wakeSend: wake[1], journal: newChangeJournal(options.MaxFiles), done: make(chan struct{}), options: options, filters: filters, watches: make(map[int32]string), paths: make(map[string]int32)}
+	if err := s.arm(ctx); err != nil {
+		cancel()
 		cleanupErr := errors.Join(unix.Close(s.wakeRead), unix.Close(s.wakeSend), unix.Close(s.fd))
 		return nil, errors.Join(ErrChangeSourceUnavailable, err, cleanupErr)
 	}
@@ -83,6 +88,7 @@ func (s *inotifyChangeSource) Drain() ChangeBatch       { return s.journal.drain
 
 func (s *inotifyChangeSource) Close() error {
 	s.close.Do(func() {
+		s.cancel()
 		// Close owns the only write endpoint. Closing it wakes the reader via
 		// POLLHUP even if no notification has arrived.
 		closeErr := unix.Close(s.wakeSend)
@@ -92,7 +98,7 @@ func (s *inotifyChangeSource) Close() error {
 	return s.closeErr
 }
 
-func (s *inotifyChangeSource) arm() error {
+func (s *inotifyChangeSource) arm(ctx context.Context) error {
 	// An exact journal path must use the same spelling as the inventory. The
 	// signal-only fallback could watch an alias target, but mapping an event
 	// back through multiple aliases is ambiguous. Retain polling for aliases.
@@ -101,8 +107,9 @@ func (s *inotifyChangeSource) arm() error {
 			return ErrChangeSourceUnavailable
 		}
 	}
+	remaining := s.options.MaxFiles
 	for _, root := range s.watchRoots() {
-		if err := s.addTree(root, true); err != nil {
+		if err := s.addTree(ctx, root, &remaining); err != nil {
 			return err
 		}
 	}
@@ -138,41 +145,65 @@ func (s *inotifyChangeSource) watchRoots() []string {
 	return roots
 }
 
-func (s *inotifyChangeSource) addTree(root string, recursive bool) error {
-	info, err := os.Lstat(root)
+func (s *inotifyChangeSource) addTree(ctx context.Context, root string, remaining *int) error {
+	pending := []string{root}
+	for len(pending) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		path := pending[len(pending)-1]
+		pending[len(pending)-1] = ""
+		pending = pending[:len(pending)-1]
+		if err := s.add(path); err != nil {
+			return err
+		}
+		var err error
+		pending, err = s.queueDirectories(ctx, path, pending, remaining)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *inotifyChangeSource) queueDirectories(ctx context.Context, path string, pending []string, remaining *int) (_ []string, resultErr error) {
+	// #nosec G304 -- The caller enumerates directories beneath its registered roots.
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !info.IsDir() {
-		return s.add(filepath.Dir(root))
-	}
-	if !recursive {
-		return s.add(root)
-	}
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	// #nosec G115 -- A successfully opened Linux file descriptor is nonnegative.
+	file := os.NewFile(uintptr(fd), path)
+	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if !s.interested(path, entry.IsDir()) {
-			if entry.IsDir() {
-				return filepath.SkipDir
+		entries, readErr := file.ReadDir(min(*remaining, 127) + 1)
+		if len(entries) > *remaining {
+			return nil, errors.New("filesystem change source exceeded traversal limit")
+		}
+		*remaining -= len(entries)
+		for _, entry := range entries {
+			child := filepath.Join(path, entry.Name())
+			if !s.interested(child, entry.IsDir()) {
+				continue
 			}
-			return nil
+			// A linked target can be outside the watched path set.
+			if entry.Type()&os.ModeSymlink != 0 {
+				return nil, ErrChangeSourceUnavailable
+			}
+			if entry.IsDir() && entry.Name() != ".git" {
+				pending = append(pending, child)
+			}
 		}
-		// A write through a link target outside the watched tree need not emit
-		// an event for the link's parent. Retain polling rather than claiming a
-		// complete event path for an inventory containing aliases.
-		if entry.Type()&os.ModeSymlink != 0 {
-			return ErrChangeSourceUnavailable
+		if errors.Is(readErr, io.EOF) {
+			return pending, nil
 		}
-		if !entry.IsDir() {
-			return nil
+		if readErr != nil {
+			return nil, readErr
 		}
-		if path != root && filepath.Base(path) == ".git" {
-			return filepath.SkipDir
-		}
-		return s.add(path)
-	})
+	}
 }
 
 func (s *inotifyChangeSource) interested(path string, directory bool) bool {
@@ -216,6 +247,7 @@ func (s *inotifyChangeSource) add(path string) error {
 func (s *inotifyChangeSource) run() {
 	defer close(s.done)
 	defer close(s.journal.wake)
+	defer s.cancel()
 	defer func() {
 		s.setError(errors.Join(unix.Close(s.fd), unix.Close(s.wakeRead)))
 	}()
@@ -257,6 +289,7 @@ func (s *inotifyChangeSource) run() {
 
 func (s *inotifyChangeSource) consume(buffer []byte) bool {
 	const header = unix.SizeofInotifyEvent
+	remaining := s.options.MaxFiles
 	for offset := 0; offset+header <= len(buffer); {
 		// #nosec G115 -- Preserve the kernel's signed 32-bit inotify descriptor bit pattern, including -1 for overflow.
 		wd := int32(binary.NativeEndian.Uint32(buffer[offset:]))
@@ -317,8 +350,13 @@ func (s *inotifyChangeSource) consume(buffer []byte) bool {
 			change |= ChangeDeleted
 		}
 		if mask&unix.IN_ISDIR != 0 && mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0 && len(name) != 0 {
-			if err := s.addTree(path, true); err != nil && !errors.Is(err, os.ErrNotExist) {
-				s.setError(err)
+			if err := s.addTree(s.ctx, path, &remaining); err != nil {
+				// A partial walk can leave other branches unwatched, even
+				// when the first missing entry is an ordinary rename race.
+				s.journal.record(PathChange{}, true)
+				if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, context.Canceled) {
+					s.setError(err)
+				}
 				return false
 			}
 			// A moved-in directory may already contain files for which inotify

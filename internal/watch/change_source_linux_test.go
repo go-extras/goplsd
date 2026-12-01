@@ -18,7 +18,7 @@ func TestInotifyChangeSourceSignalsExistingAndNewDirectories(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "source.go")
 	c.Assert(os.WriteFile(file, []byte("package source\n"), 0o600), qt.IsNil)
-	source, err := NewChangeSource(Options{Roots: []string{root}, MaxFiles: 100, MaxBytes: 1 << 20, MaxRegistrations: 8})
+	source, err := NewChangeSource(t.Context(), Options{Roots: []string{root}, MaxFiles: 100, MaxBytes: 1 << 20, MaxRegistrations: 8})
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() { c.Check(source.Close(), qt.IsNil) })
 
@@ -45,7 +45,7 @@ func TestInotifyChangeSourceSignalsExistingAndNewDirectories(t *testing.T) {
 func TestInotifyChangeSourceCloseJoinsReader(t *testing.T) {
 	c := qt.New(t)
 	root := t.TempDir()
-	source, err := NewChangeSource(Options{Roots: []string{root}, MaxFiles: 100, MaxBytes: 1 << 20, MaxRegistrations: 8})
+	source, err := NewChangeSource(t.Context(), Options{Roots: []string{root}, MaxFiles: 100, MaxBytes: 1 << 20, MaxRegistrations: 8})
 	c.Assert(err, qt.IsNil)
 	c.Assert(source.Close(), qt.IsNil)
 	_, open := <-source.Changes()
@@ -58,7 +58,7 @@ func TestInotifyChangeSourcePrunesFilteredDirectories(t *testing.T) {
 	root := t.TempDir()
 	ignored := filepath.Join(root, "ignored")
 	c.Assert(os.Mkdir(ignored, 0o700), qt.IsNil)
-	source, err := NewChangeSource(Options{Roots: []string{root}, Filters: []string{"-ignored"}, MaxFiles: 50, MaxBytes: 1024, MaxRegistrations: 1})
+	source, err := NewChangeSource(t.Context(), Options{Roots: []string{root}, Filters: []string{"-ignored"}, MaxFiles: 50, MaxBytes: 1024, MaxRegistrations: 1})
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() { c.Check(source.Close(), qt.IsNil) })
 	c.Assert(os.WriteFile(filepath.Join(ignored, "ignored.go"), []byte("package ignored\n"), 0o600), qt.IsNil)
@@ -92,7 +92,7 @@ func BenchmarkInotifyChangeSourceExistingTreeArm(b *testing.B) {
 	options := Options{Roots: []string{root}, MaxFiles: 100_000, MaxBytes: 2 << 30, MaxRegistrations: 1}
 	b.ReportAllocs()
 	for b.Loop() {
-		source, err := NewChangeSource(options)
+		source, err := NewChangeSource(b.Context(), options)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -131,4 +131,35 @@ func hasPathChange(batch ChangeBatch, path string, mask ChangeMask) bool {
 		}
 	}
 	return false
+}
+
+func TestInotifyChangeSourceBoundsTraversedEntries(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	write(t, filepath.Join(root, "first.go"), "package a\n")
+	write(t, filepath.Join(root, "second.go"), "package a\n")
+	source, err := NewChangeSource(t.Context(), Options{Roots: []string{root}, MaxFiles: 1, MaxBytes: 1024, MaxRegistrations: 1})
+	if source != nil {
+		t.Cleanup(func() { c.Check(source.Close(), qt.IsNil) })
+	}
+	c.Check(source, qt.IsNil)
+	c.Check(err, qt.ErrorIs, ErrChangeSourceUnavailable)
+}
+
+func TestInotifyChangeSourceEndsAfterMissingRearmDirectory(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(unix.Close(fd), qt.IsNil) })
+	source := &inotifyChangeSource{ctx: t.Context(), fd: fd, journal: newChangeJournal(4),
+		options: Options{Roots: []string{root}, MaxFiles: 4}, watches: map[int32]string{1: root}}
+	const name = "missing\x00"
+	var event [unix.SizeofInotifyEvent + len(name)]byte
+	binary.NativeEndian.PutUint32(event[0:4], 1)
+	binary.NativeEndian.PutUint32(event[4:8], unix.IN_MOVED_TO|unix.IN_ISDIR)
+	binary.NativeEndian.PutUint32(event[12:16], uint32(len(name)))
+	copy(event[unix.SizeofInotifyEvent:], name)
+	c.Check(source.consume(event[:]), qt.IsFalse)
+	c.Check(source.Drain().Reconcile, qt.IsTrue)
 }

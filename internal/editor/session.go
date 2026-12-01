@@ -183,7 +183,7 @@ func (s *session) start(ctx context.Context) error {
 	// Arm the advisory source before the baseline scan. Events racing with the
 	// scan may cause one redundant reconciliation, but cannot leave a later
 	// change invisible. Unsupported platforms retain the bounded poll fallback.
-	changeSource, changeErr := watch.NewChangeSource(options)
+	changeSource, changeErr := watch.NewChangeSource(ctx, options)
 	if changeErr == nil {
 		s.changeSource = changeSource
 	}
@@ -324,23 +324,24 @@ func (s *session) pollInterval(ctx context.Context) error {
 func (s *session) pollOnce(ctx context.Context) error {
 	call, cancel := context.WithTimeout(ctx, s.registry.limits.RequestTimeout)
 	defer cancel()
-	observation, err := s.observeRefresh(call)
-	if err != nil {
-		return err
-	}
-	err = s.lock(call)
+	return s.pollRefresh(call, s.observeRefresh)
+}
+
+func (s *session) pollRefresh(ctx context.Context, observe func(context.Context) (refreshObservation, error)) error {
+	observation, err := observe(ctx)
 	if err == nil {
-		err = s.commitRefresh(call, observation)
-		s.unlock()
+		if err = s.lock(ctx); err == nil {
+			err = s.commitRefresh(ctx, observation)
+			s.unlock()
+		}
 	}
 	if err == nil {
 		return nil
 	}
 	var failure *contract.Error
 	if errors.As(err, &failure) && failure.Data().Code == contract.CodeNotReady {
-		// A disk write between the two scans invalidates delivery, but does
-		// not end the editor's unsaved-buffer lifetime. A queued OS signal or
-		// the fallback interval will establish the next stable observation.
+		// An interrupted observation is retried by a queued OS signal or the
+		// polling interval. The session still owns the unsaved buffers.
 		return nil
 	}
 	return err

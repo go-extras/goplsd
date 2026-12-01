@@ -165,10 +165,11 @@ an active scan if its lease, published generation, and sequence still agree.
 Calls that arrive during or after the scan need another observation window.
 On qualifying Linux filesystems, the observer can
 retain the inventory and prove it is still current with kernel watches. The
-proof checks the configured root identities and revalidates read opens while
-holding bounded file leases. Changes or loss of coverage require an ordinary
-inventory observation. Watch quota exhaustion and unsupported filesystems also
-use the ordinary observation path.
+proof checks configured root identities, mount changes, and read opens while
+holding bounded file leases. Coverage includes the ancestors of explicit files.
+Go-provider symlinks, watch quota exhaustion, and unsupported filesystems use
+the ordinary observation path. If the journal detects a change while building
+a covered inventory, the broker starts a fresh ordinary scan before using it.
 When Linux supports unprivileged fanotify file identifiers, the journal uses
 inode marks for files and inotify for directory topology. Otherwise it can use
 inotify for both. The broker does not require elevated privileges.

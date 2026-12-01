@@ -31,14 +31,24 @@ func ScanTracked(ctx context.Context, options Options, previous Snapshot) (Snaps
 	if journal == nil {
 		return snapshot, nil, nil
 	}
-	if snapshot.HasAliases {
+	return finishTrackedScan(ctx, pinned, previous, snapshot, journal)
+}
+
+func finishTrackedScan(ctx context.Context, options Options, previous, snapshot Snapshot, journal *platformSnapshotJournal) (Snapshot, *SnapshotJournal, error) {
+	if snapshot.HasAliases || !journal.hasCoverage() {
 		return snapshot, nil, journal.close()
 	}
-	current, currentErr := journal.current(ctx)
-	if currentErr != nil || !current {
-		return snapshot, nil, errors.Join(currentErr, journal.close())
+	current, err := journal.current(ctx)
+	if current && err == nil {
+		return snapshot, &SnapshotJournal{platform: journal}, nil
 	}
-	return snapshot, &SnapshotJournal{platform: journal}, nil
+	if err := errors.Join(err, journal.close()); err != nil {
+		return Snapshot{}, nil, err
+	}
+	// The observation saw a change during the inventory. Start a new
+	// portable proof from the previously published inputs, not this scan.
+	snapshot, err = scan(ctx, options, previous, nil)
+	return snapshot, nil, err
 }
 
 // Current reports whether the journal has observed no change, overflow,

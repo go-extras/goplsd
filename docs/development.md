@@ -136,6 +136,16 @@ fall back to a complete scan. The
 [parallel-validation result](indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory)
 records the production comparison and raw evidence.
 
+The Linux journal retains coverage only for supported filesystems across the
+observed directory and file paths. It polls the mount namespace before reusing
+an inventory and holds read leases through the last verification of read
+opens. It watches the ancestors of explicit files and falls back when a
+Go-provider entry follows a symlink. A tracked inventory invalidated during
+its initial scan requires a fresh portable scan before publication. Separately,
+the editor's advisory inotify source bounds traversal work during registration
+and rearming. An incomplete rearm requests reconciliation and switches back
+to polling. The editor retries an initial observation that reports `NotReady`.
+
 On APFS, the directory verifier can check qualified regular-file fingerprints
 and child membership together in two descriptor-relative passes. It keeps
 ordinary checks for subdirectories, explicit paths, shallow roots, and
