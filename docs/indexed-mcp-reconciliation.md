@@ -7038,3 +7038,87 @@ than shared gopls. There is one observed process tree and one edited
 addition per mode. The results describe this workload and cannot settle
 run-to-run variance or the large-corpus warm CPU regression.
 [Raw observations, oracle digests, and harness delta](../research/performance-evidence/darwin-x-net-api-admission-three-way.json.gz)
+
+## Narrowing the filesystem proof to the semantic operation
+
+`internal/manager/lease.go` currently certifies the checkout and external
+scopes for an indexed query. The same broad proof runs even when a
+definition depends on one package and its imports. Measure the input set
+of each query in shadow mode before changing delivery. The shadow study
+counts the selected files in the candidate package graph and compares its
+coverage with answers from the native oracle. Counts measure potential
+work reduction. They do not predict request latency.
+
+Two frozen queries per corpus were examined with the fixture build profile
+and tests excluded. The query package and its transitive imports came from
+`go list -deps -json`. The workspace column counts build-selected Go files.
+The full graph also counts listed dependency Go files and embed inputs. These
+are graph counts. They exclude additional path and membership checks that a
+runtime proof would have to perform.
+
+| Corpus | Definition scope, selected workspace Go files | Definition scope, listed Go and embed inputs | Hypothetical reference scope, selected workspace Go files |
+| --- | ---: | ---: | ---: |
+| x/net | 20–52 of 260 | 739–777 of 1,645 | 74 of 260 |
+| Large corpus | 2,580–2,651 of 3,024 | 9,146–9,217 of 9,816 | 2,702 of 3,024 |
+
+Each shadow scope contained the files returned by its corresponding oracle
+answers. This establishes coverage for the four frozen queries. The
+reference calculation assumes direct importers and includes their import
+closures, so its counts cannot establish completeness for general queries.
+On the large fixture, the broad package closure retains 93–94% of the listed
+inputs. Closing the warm gap there will require a more selective semantic
+rule or a separate reduction in filesystem work.
+[Shadow graph counts](../research/performance-evidence/darwin-operation-scope-shadow.json)
+
+For definitions, start with the source file's build-selected package and
+the required import closure. Tie the proof to the pinned workspace
+configuration, toolchain, package selection, and module providers. Keep
+membership and build selection checks so a new file, build tag, embed, or
+module replacement can expand or invalidate the scope. Reject incomplete
+graphs and route overlay queries through the existing native session.
+
+For references, an exported package-level object can have new direct
+importers. The retained reverse dependency graph needs a fresh proof of
+package membership and import headers outside the body scope. Methods,
+interface relationships, test variants, and ambiguous resolution require
+separate expansion rules or the existing proof. Use same-stat edits,
+new importers, generated files, build profile changes, local replacements,
+and requests during atomic saves as oracle comparison cases. Upstream
+gopls uses per-package indexes and has separate method expansion logic.
+Demand-driven dependency tracking in rust-analyzer supplies another
+design reference. [gopls scalability design](https://go.dev/blog/gopls-scalability)
+[gopls references implementation](https://go.googlesource.com/tools/%2B/d4b1eff55d748b5fe64f65925c7002f10e758826/gopls/internal/golang/references.go)
+[rust-analyzer architecture](https://rust-analyzer.github.io/book/contributing/architecture.html)
+
+Apple documents heterogeneous core throughput and recommends dynamic
+work distribution where static partitioning leaves cores idle. Any
+dynamic variant here should retain directory locality and stay within the
+measured imbalance budget. A separate local libc probe compares the
+same two APFS directory passes with one cgo transition to the current
+style of individual Go calls. It keeps the kernel operation counts the
+same to isolate the call-boundary hypothesis. Product acceptance would
+still require descriptor and pathname binding tests and a whole-tree
+comparison. [Apple Silicon performance guidance](https://developer.apple.com/documentation/apple-silicon/tuning-your-code-s-performance-for-apple-silicon)
+[Go Darwin runtime calls](https://github.com/golang/go/blob/master/src/runtime/sys_darwin.go)
+[Darwin bulk attributes interface](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlistbulk.2)
+
+### Worker completion in an instrumented warm window
+
+Five active worktrees and one native editor verified 60 saved-file pairs
+and 12 overlay queries. Four fixed frontier partitions ran within each
+recorded worker phase. The trace reattempt completed after the first run's
+unrelated late-window assertion. The earlier attempt had a different
+warm contention pattern. Its result file was unavailable.
+
+| Scope | Recorded worker phases | Median phase elapsed | Median slowest / mean worker wall time | Median slowest minus mean | Observed range of that gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Checkout-shaped | 65 | 132.8 ms | 1.26× | 28.2 ms | 5.4–101.1 ms |
+| Shared external | 12 | 124.8 ms | 1.20× | 21.2 ms | 3.8–46.3 ms |
+
+Slowest minus mean is an estimate based on keeping the observed sum of
+worker times fixed and distributing it evenly. It excludes serial stages
+and does not account for new locality or scheduling costs. The phases can
+overlap across scopes and requests. Keep the 28 ms checkout estimate as a
+latency hypothesis for bounded dynamic chunks and measure CPU, descriptors,
+and the full query latency separately before adopting them.
+[Relative trace samples and instrumentation patch](../research/performance-evidence/darwin-proof-worker-wall-trace.json.gz)

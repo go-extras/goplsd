@@ -640,6 +640,8 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macOperationScopeShadow">macOS · Definition proof scope · Shadow study</option>
+            <option value="macVerifierWorkerTrace">macOS · Warm proof workers · Trace</option>
             <option value="macXNetExportedAPIAppend">macOS · x/net API edit · Three-way comparison</option>
             <option value="macPairedIndexedAppendCPU">macOS · Same-process worktree admission CPU</option>
             <option value="macCurrentNativeIndexedAppend">macOS · Current 10 to 11 worktrees</option>
@@ -1398,6 +1400,22 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macOperationScopeShadow: {
+        title: "Definition scope in the frozen package graphs",
+        context: "Two queries per corpus. These are shares of files in the package graph.",
+        evidence: "narrowing-the-filesystem-proof-to-the-semantic-operation",
+        metrics: [["Listed Go and embed inputs (smaller query)", "%", 1], ["Listed Go and embed inputs (larger query)", "%", 1], ["Selected workspace Go files (smaller query)", "%", 1], ["Selected workspace Go files (larger query)", "%", 1]],
+        rows: [["x/net", "candidate", 44.92401215805471, 47.234042553191486, 7.6923076923076925, 20.0],
+               ["Large corpus", "candidate", 93.17440912795436, 93.89771801140995, 85.31746031746032, 87.66534391534391]]
+      },
+      macVerifierWorkerTrace: {
+        title: "Duration and worker imbalance in the retained proof phase",
+        context: "Five worktrees and one native editor. Ideal balancing holds the observed sum of worker wall times fixed.",
+        evidence: "worker-completion-in-an-instrumented-warm-window",
+        metrics: [["Median worker phase", "ms", 1], ["Median slowest minus mean", "ms", 1], ["Median slowest over mean", "\u00d7", 2], ["Recorded phases", "phases", 0]],
+        rows: [["Checkout-shaped", "candidate", 132.847, 28.209291750000006, 1.2570343073671468, 65],
+               ["Shared external", "candidate", 124.76400000000001, 21.195984250000002, 1.203966549749127, 12]]
       },
       macXNetExportedAPIAppend: {
         title: "Worktree admission after an exported API edit in x/net",

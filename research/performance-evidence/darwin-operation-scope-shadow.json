@@ -1,0 +1,86 @@
+{
+  "command": "go list -json=ImportPath,Imports,ImportMap,Dir,ForTest,GoFiles,CgoFiles,EmbedFiles,Standard -deps -tags= ./...",
+  "format": 1,
+  "inputs": "Prepared offline Go build profile with tests disabled and frozen native oracle.",
+  "method": "Read-only package graph calculation; no proof mode changes or latency claims.",
+  "observations": {
+    "large": {
+      "listedAllGoAndEmbedFiles": 9816,
+      "packageVariants": 2045,
+      "queries": [
+        {
+          "definitionFiles": 1,
+          "definitionScope": {
+            "listedAllGoAndEmbedFiles": 9146,
+            "packages": 1851,
+            "workspaceSelectedGoFiles": 2580
+          },
+          "definitionsCovered": 1,
+          "hypotheticalDirectImporterScope": {
+            "listedAllGoAndEmbedFiles": 9270,
+            "packages": 1871,
+            "workspaceSelectedGoFiles": 2702
+          },
+          "referenceFiles": 2,
+          "referencesCoveredByHypothesis": 2
+        },
+        {
+          "definitionFiles": 1,
+          "definitionScope": {
+            "listedAllGoAndEmbedFiles": 9217,
+            "packages": 1858,
+            "workspaceSelectedGoFiles": 2651
+          },
+          "definitionsCovered": 1,
+          "hypotheticalDirectImporterScope": {
+            "listedAllGoAndEmbedFiles": 9270,
+            "packages": 1871,
+            "workspaceSelectedGoFiles": 2702
+          },
+          "referenceFiles": 2,
+          "referencesCoveredByHypothesis": 2
+        }
+      ],
+      "workspaceSelectedGoFiles": 3024
+    },
+    "x-net": {
+      "listedAllGoAndEmbedFiles": 1645,
+      "packageVariants": 289,
+      "queries": [
+        {
+          "definitionFiles": 1,
+          "definitionScope": {
+            "listedAllGoAndEmbedFiles": 777,
+            "packages": 78,
+            "workspaceSelectedGoFiles": 52
+          },
+          "definitionsCovered": 1,
+          "hypotheticalDirectImporterScope": {
+            "listedAllGoAndEmbedFiles": 799,
+            "packages": 79,
+            "workspaceSelectedGoFiles": 74
+          },
+          "referenceFiles": 3,
+          "referencesCoveredByHypothesis": 3
+        },
+        {
+          "definitionFiles": 1,
+          "definitionScope": {
+            "listedAllGoAndEmbedFiles": 739,
+            "packages": 73,
+            "workspaceSelectedGoFiles": 20
+          },
+          "definitionsCovered": 1,
+          "hypotheticalDirectImporterScope": {
+            "listedAllGoAndEmbedFiles": 799,
+            "packages": 79,
+            "workspaceSelectedGoFiles": 74
+          },
+          "referenceFiles": 20,
+          "referencesCoveredByHypothesis": 20
+        }
+      ],
+      "workspaceSelectedGoFiles": 260
+    }
+  }
+}
