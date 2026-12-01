@@ -655,6 +655,7 @@
             <option value="macVnodeSignals">macOS · vnode events at first read</option>
             <option value="macEarlyRouteSettled">macOS · Warm dependency scheduling versus gopls</option>
             <option value="macEarlyRouteColocated">macOS · Warm dependency scheduling in one checkout</option>
+            <option value="macShareCheckoutProof">macOS · Five clients sharing one checkout versus gopls</option>
             <option value="macBulkSelectedPrefix">macOS · APFS selected-file prefix versus gopls</option>
             <option value="macSparseRewind">macOS · rewinding the bulk directory stream</option>
             <option value="macRelativeSparseProof">macOS · relative file attributes for small leaves</option>
@@ -870,6 +871,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-proof.json.gz">Small APFS leaf samples and source patches</a>
           <a href="../research/performance-evidence/darwin-vnode-freshness.json.gz">Vnode events and read-lease probe</a>
           <a href="../research/performance-evidence/darwin-early-route-settled.json.gz">Early dependency scheduling, samples, and source patches</a>
+          <a href="../research/performance-evidence/darwin-same-checkout-join.json.gz">Live checkout proof, samples, and source patches</a>
           <a href="../research/performance-evidence/darwin-bulk-selected-early-stop.json.gz">APFS prefix-read study and direct gopls controls</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-repeat.json.gz">APFS repeat, direct controls, and FSEvents samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
@@ -1482,6 +1484,18 @@
         metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1], ["Warm CPU", "s", 2], ["Settled footprint", "MiB", 1], ["Pre-warm idle CPU", "s", 3], ["Checkout scans", "count", 0], ["External scans", "count", 0]],
         rows: [["Five MCP clients, indexed control", "baseline", 158.9, 184.1, 8.64, 682.2, 0.003, 34, 23],
                ["Five MCP clients, early external scan", "candidate", 437.9, 1128.1, 15.58, 694.8, 0.003, 46, 35]]
+      },
+      macShareCheckoutProof: {
+        title: "Shared checkout proof on one worktree",
+        context: "Five clients access one worktree, with 60 pairs per arm after a 20-second pause.",
+        evidence: "sharing-an-active-checkout-proof",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1], ["Warm CPU", "s", 2], ["Settled footprint", "MiB", 1], ["Pre-warm idle CPU", "s", 3], ["Checkout scans", "count", 0], ["External scans", "count", 0]],
+        rows: [["Indexed control, block A", "baseline", 166.8, 210.4, 8.81, 639.9, 0.002, 34, 23],
+               ["Shared checkout proof, block A", "candidate", 159.5, 189.9, 7.02, 955.0, 0.003, 23, 23],
+               ["Indexed control, block B", "baseline", 247.4, 477.5, 10.91, 528.0, 0.002, 34, 23],
+               ["Shared checkout proof, block B", "candidate", 483.1, 780.6, 8.82, 910.3, 0.003, 22, 23],
+               ["Retained shared gopls", "baseline", 118.9, 212.7, 8.59, 3279.3, 3.649, null, null],
+               ["Five independent gopls processes", "baseline", 123.6, 274.4, 8.95, 5837.0, 1.913, null, null]]
       },
       macBulkSelectedPrefix: {
         title: "Shortening APFS attribute reads had mixed product timing",

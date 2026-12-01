@@ -5205,3 +5205,70 @@ and excludes the measurement harness. The raw archive contains the per-cell
 cache state, hashes, process samples, and full result digests.
 
 [Early dependency scheduling, samples, and source patches](../research/performance-evidence/darwin-early-route-settled.json.gz)
+
+
+## Sharing an active checkout proof
+
+Five MCP clients share one checkout, profile, and published index. The
+candidate extends the checkout observer to use the request registration that
+already governs external-input sharing. A request can reuse an active scan
+only when its registration precedes the scan start and refers to the same
+lease and generation. A completed scan cannot serve a new request. The
+observer keeps a scan alive for its remaining callers after cancellation.
+
+The manager regression stages a same-size write with the original mtime
+restored. An already registered peer can finish the original scan after the
+leader cancels. A request registered after the write sees the new bytes. A
+later request starts a new scan after the previous observation completes.
+The real-backend isolation checks cover diverging worktrees, an editor
+overlay, and an external module change.
+
+The control and candidate reverse order across two blocks. The comparison
+also opens five LSP sessions with one retained daemon and five more using
+independent backend processes. Clients connect serially and run their warm
+requests concurrently. Each completed row checks 60 definition/references
+pairs against the same oracle. The warm phase starts after a 20-second
+pause. The reported footprint covers the product process tree at the end
+of a ten-second settle. Each native mode ran once.
+
+| Fresh saved-file mode | Warm p50 / p95 | Warm CPU | Pre-warm idle CPU | Settled footprint | Attach CPU | Checkout / external scans |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Indexed control, block A | 166.8 / 210.4 ms | 8.81 s | 0.002 s | 639.9 MiB | 24.95 s | 34 / 23 |
+| Shared checkout proof, block A | 159.5 / 189.9 ms | 7.02 s | 0.003 s | 955.0 MiB | 28.47 s | 23 / 23 |
+| Indexed control, block B | 247.4 / 477.5 ms | 10.91 s | 0.002 s | 528.0 MiB | 25.56 s | 34 / 23 |
+| Shared checkout proof, block B | 483.1 / 780.6 ms | 8.82 s | 0.003 s | 910.3 MiB | 24.21 s | 22 / 23 |
+| Retained shared gopls | 118.9 / 212.7 ms | 8.59 s | 3.649 s | 3,279.3 MiB | 77.28 s | — |
+| Five independent gopls processes | 123.6 / 274.4 ms | 8.95 s | 1.913 s | 5,837.0 MiB | 73.54 s | — |
+
+The candidate reduced the total checkout scans from 34 to 23 in the first
+block and from 34 to 22 in the second. Both candidate cells retained the
+23 external scans of their control. Whole-tree warm CPU fell from 8.81 to
+7.02 seconds and from 10.91 to 8.82 seconds, a reduction of 20% and 19%.
+Broker own CPU fell from 7.16 to 5.27 seconds and from 8.87 to 6.92 seconds.
+
+Latency moved in opposite directions. Warm p50 fell from 166.8 to 159.5 ms
+in the first block and rose from 247.4 to 483.1 ms in the second. The second
+candidate took 6.28 seconds of wall time for the warm burst and used 8.82 CPU
+seconds. Its control used 10.91 CPU seconds over 3.50 seconds of wall time.
+The counts and CPU support sharing in this topology. The measurements leave
+the wall-time regression unresolved, so this patch remains experimental.
+
+Retained shared and independent gopls had single-trial medians of 118.9 and
+123.6 ms. Their settled process-tree footprints were 3,279 and 5,837 MiB,
+compared with 528–640 MiB for the indexed controls and 910–955 MiB for the
+candidate. The candidate had a larger settled sample in both blocks.
+Sampled peak footprint stayed within 66 MiB of the paired control in all
+four indexed cells. These snapshots capture Go heap and runtime retention at
+one point in each fresh process. The results establish a footprint advantage
+for indexed saved-file requests and a latency advantage for direct gopls
+with all five sessions in one checkout.
+
+Use the SDK, prepared caches, and sampler of the five-worktree series. Apply
+the archived harness patch and use `--contexts 1 --clients-per-worktree 5
+--rounds 12 --pre-warm-settle-seconds 20 --memory-settle-seconds 10 --extended
+--smoke`. The broker patch applies to the same guarded control used in the
+preceding section. The process count and oracle checks verify five active
+MCP clients in one indexed context, five LSP sessions with one gopls daemon,
+and five separate LSP backend processes.
+
+[Live checkout proof, samples, and source patches](../research/performance-evidence/darwin-same-checkout-join.json.gz)
