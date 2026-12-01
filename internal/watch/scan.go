@@ -122,6 +122,9 @@ func scan(ctx context.Context, options Options, previous Snapshot, journal *plat
 	}
 	for index, scope := range s.scopes {
 		forced := index >= len(options.Roots)
+		if forced && s.journal != nil {
+			s.watchDirectoriesThrough(scope.base, filepath.Dir(scope.name))
+		}
 		if err := s.walkPath(scope.base.root, scope.name, scope.logical, scope.physical, nil, forced, 0, forced, false); err != nil {
 			return Snapshot{}, err
 		}

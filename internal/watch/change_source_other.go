@@ -2,6 +2,8 @@
 
 package watch
 
-func newChangeSource(Options) (ChangeSource, error) {
+import "context"
+
+func newChangeSource(context.Context, Options) (ChangeSource, error) {
 	return nil, ErrChangeSourceUnavailable
 }

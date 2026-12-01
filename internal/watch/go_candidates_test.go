@@ -46,7 +46,7 @@ func TestCandidateDirectoryReadHonorsCancellation(t *testing.T) {
 	t.Cleanup(func() { c.Check(root.Close(), qt.IsNil) })
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	found, err := hasGoSource(ctx, root, ".")
+	found, err := hasGoSource(ctx, root, ".", nil)
 	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(found, qt.IsFalse)
 }
