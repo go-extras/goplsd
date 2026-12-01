@@ -640,6 +640,8 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macLargeDirectSaveControls">macOS · Large checkout versus direct gopls</option>
+            <option value="macVersionedNativeSave">macOS · Versioned native disk proof</option>
             <option value="macLargeNativeKeeperSave">macOS · Native saves on a large checkout</option>
             <option value="macNativeKeeperSave">macOS · Native keeper after an ordinary save</option>
             <option value="macFusedShallowMembership">macOS · Combined shallow membership and file proof</option>
@@ -900,6 +902,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
           <a href="../research/performance-evidence/darwin-sibling-directory-generation.json.gz">APFS sibling directory scanner comparison</a>
+          <a href="../research/performance-evidence/darwin-native-versioned-save-proof.json.gz">Versioned native disk proof</a>
           <a href="../research/performance-evidence/darwin-native-acknowledged-save-large.json.gz">Native saves and resource use on a large checkout</a>
           <a href="../research/performance-evidence/darwin-native-acknowledged-save.json.gz">Ordinary save on a retained native keeper</a>
           <a href="../research/performance-evidence/darwin-fused-shallow-membership.json.gz">Combined APFS membership and file proof</a>
@@ -1380,6 +1383,25 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macLargeDirectSaveControls: {
+        title: "Known-path direct gopls versus broker disk discovery",
+        context: "Six verified edits per mode on one large checkout with two agents and one editor. Direct modes receive the changed path explicitly. One completed cell per mode.",
+        evidence: "direct-save-controls-on-a-large-checkout",
+        metrics: [["Write to first verified answer", "ms", 1], ["Whole-tree CPU per edit", "s", 3], ["Settled physical footprint", "GiB", 2], ["Sampled peak footprint", "GiB", 2]],
+        rows: [["Direct shared gopls", "baseline", 159.5, 0.217, 8.07, 8.08],
+               ["Direct separate gopls processes", "baseline", 72.7, 0.154, 9.57, 9.57],
+               ["goplsd with keeper reconstruction", "candidate", 10247.5, 18.519, 7.15, 7.95]]
+      },
+      macVersionedNativeSave: {
+        title: "Native save with a versioned backend receipt",
+        context: "Same private backend in both modes. Eight measured saves per configuration on a small Go module.",
+        evidence: "versioned-native-disk-proof",
+        metrics: [["Write to first verified answer", "ms", 2], ["Write with old mtime", "ms", 2], ["Second agent response", "ms", 2]],
+        rows: [["Rebuild A", "baseline", 167.04, 188.75, 43.05],
+               ["Verified retain A", "candidate", 44.24, 44.46, 43.94],
+               ["Verified retain B", "candidate", 39.97, 39.6, 39.36],
+               ["Rebuild B", "baseline", 162.43, 162.06, 42.64]]
       },
       macLargeNativeKeeperSave: {
         title: "Native save latency and resources on a large checkout",

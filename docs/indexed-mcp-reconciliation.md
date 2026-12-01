@@ -6581,3 +6581,83 @@ periodic samples. These measurements show a latency and CPU gain for the
 body-edit operation along with broadly similar physical footprint. The
 experiment compares two broker paths using the same pinned backend.
 [Raw timings, resource samples, and verifier](../research/performance-evidence/darwin-native-acknowledged-save-large.json.gz)
+
+
+## Versioned native disk proof
+
+A separate private backend build replaces the request-shaped LSP notification
+experiment with an explicit versioned method. Its qualified manifest identifies
+the changed binary and combined patch. The broker supplies the old and new
+digests from its independent observations. The backend checks the predecessor
+against its retained disk snapshot, checks the current regular file against the
+new digest, and compares exact bytes outside top-level function bodies. It
+rejects cgo files, malformed syntax, compiler and line directives in changed
+body regions, and unavailable or ambiguous predecessor data.
+
+The backend invokes its ordinary on-disk transition and checks that the
+successor snapshot carries the requested hashes. The receipt names the same
+native session. The broker verifies the complete observed disk revision again
+before publishing it. Refusal or ambiguity uses reconstruction. Tests reject a
+false previous or current hash and a changed build constraint. The real service
+test additionally verifies topology fallback, continued editor overlays, and
+denial of the private method on the editor connection.
+
+The following small-corpus measurements use the same research backend in the
+rebuild and retained arms. There are eight edits per arm, four preserving size,
+inode and mtime. The second agent queries only after the first response.
+
+| Arm | Write to first verified answer, ms | Equal-mtime median, ms | Second agent median, ms |
+| --- | ---: | ---: | ---: |
+| Rebuild A | 167.04 (150.65–226.65) | 188.75 | 43.05 |
+| Verified retain A | 44.24 (39.18–50.46) | 44.46 | 43.94 |
+| Verified retain B | 39.97 (37.81–60.46) | 39.60 | 39.36 |
+| Rebuild B | 162.43 (151.76–179.62) | 162.06 | 42.64 |
+
+The source-shape, bounded-input and real keeper wire checks passed. The
+first-response broker path also passed a focused race run. These experiments
+qualify the tested scope. Other workspace/profile transitions, additional
+platforms, and full resource comparisons for this exact private wire variant
+need separate evidence.
+[Exact backend and broker patches, tests, and raw timings](../research/performance-evidence/darwin-native-versioned-save-proof.json.gz)
+
+
+## Direct save controls on a large checkout
+
+The fixed Go SDK, backend binary, checkout revision, and build profile match
+across the three completed cells. Each cell verified six writes against the
+same normalized references oracle with two saved-file agents and one active
+editor holding an unsaved overlay. The shared direct cell keeps the two
+agents on one disk session and the editor on a separate session. The
+independent cell runs three backend processes. The broker cell uses its native
+MCP fallback and rebuilds the disk keeper after each edit.
+
+| Mode | Native processes / sessions | Write to first verified answer, ms (median and range) | Owned tree CPU, s (median and range) | Settled / sampled peak footprint, GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Direct shared gopls | 1 / 2 | 159.5 (113.4–537.9) | 0.217 (0.166–2.153) | 8.07 / 8.08 |
+| Direct separate gopls processes | 3 / 3 | 72.7 (69.4–208.3) | 0.154 (0.124–1.350) | 9.57 / 9.57 |
+| goplsd with keeper reconstruction | 1 / 2 | 10,247.5 (5,434.7–15,590.1) | 18.519 (12.466–30.356) | 7.15 / 7.95 |
+
+Direct measurement sends the known changed path by a standard LSP file
+notification, then fences the first session and measures its semantic
+response. The other agent and the editor verify their results outside that
+elapsed interval. The broker must discover and prove the on-disk change.
+Each mode ran one cell on local macOS arm64 in this study. The broker control
+ran before the two direct cells in a separate launch. Process sampling
+excludes the harness. Footprint describes this single-checkout load and cannot
+be extrapolated to ten independently active worktrees.
+
+The large strict-retain attempt produced a correct answer after falling back
+to a new keeper on the first write. The verifier rejected that cell because
+retention failed. In a separate diagnostic build, the first edit kept the
+session and the next edit, its reversal, refused the predecessor proof. This
+narrows the failure to the pinned backend's prior-snapshot check in that
+attempt. The reason for the predecessor mismatch is open. The older
+request-shaped experiment and the stricter contract have different
+qualification evidence.
+
+Two controlled race tests passed five times each. Cancellation after a
+partially applied native update retires the keeper before a second agent can
+use it. A second write before publication rejects the intermediate snapshot
+and triggers reconstruction. Large-checkout retention and a repeated
+comparison against both direct modes remain open.
+[Raw timings, incomplete attempts, and diagnostic driver](../research/performance-evidence/darwin-native-versioned-save-proof.json.gz)
