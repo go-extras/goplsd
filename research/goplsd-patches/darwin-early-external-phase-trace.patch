@@ -1,0 +1,87 @@
+diff --git a/internal/watch/fast_reuse.go b/internal/watch/fast_reuse.go
+--- a/internal/watch/fast_reuse.go
++++ b/internal/watch/fast_reuse.go
+@@ -16,6 +16,7 @@
+ 	"sync"
+ 	"sync/atomic"
+ 
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/safefs"
+ )
+ 
+@@ -207,17 +208,27 @@
+ 		}
+ 	}
+ 
++	scope := "checkout"
++	if len(options.ShallowRoots) != 0 {
++		scope = "external"
++	}
++	trace := func(stage string, check func() bool) bool {
++		defer perftrace.Scope("reuse." + stage + "." + scope)()
++		return check()
++	}
+ 	workerLimit := min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers)
+ 	frontier, prefixes := manifestFrontier(manifest, workerLimit*4)
+ 	reusePath := newContentReuseDomains()
+-	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) {
++	if !trace("prefix.first", func() bool {
++		return validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath)
++	}) {
+ 		return Snapshot{}, false, nil
+ 	}
+ 	shallow := shallowReuse{roots: manifest.shallow}
+-	if !shallow.validate(ctx, options) {
++	if !trace("shallow.first", func() bool { return shallow.validate(ctx, options) }) {
+ 		return Snapshot{}, false, nil
+ 	}
+-	if !validateReuseExplicit(ctx, options, previous.Entries) {
++	if !trace("explicit.first", func() bool { return validateReuseExplicit(ctx, options, previous.Entries) }) {
+ 		if err := ctx.Err(); err != nil {
+ 			return Snapshot{}, false, failure(contextCode(err), err)
+ 		}
+@@ -227,6 +238,7 @@
+ 	partitions := manifestPartitions(manifest, frontier, workers)
+ 	var changed atomic.Bool
+ 	var group sync.WaitGroup
++	work := perftrace.Scope("reuse.workers." + scope)
+ 	group.Add(len(partitions))
+ 	for _, partition := range partitions {
+ 		go func() {
+@@ -246,18 +258,26 @@
+ 		}()
+ 	}
+ 	group.Wait()
++	work()
+ 	if err := ctx.Err(); err != nil {
+ 		return Snapshot{}, false, failure(contextCode(err), err)
+ 	}
+-	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) ||
+-		!shallow.validate(ctx, options) || !validateReuseExplicit(ctx, options, previous.Entries) {
++	if changed.Load() || !trace("prefix.second", func() bool {
++		return validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath)
++	}) ||
++		!trace("shallow.second", func() bool { return shallow.validate(ctx, options) }) || !trace("explicit.second", func() bool { return validateReuseExplicit(ctx, options, previous.Entries) }) {
+ 		return Snapshot{}, false, nil
+ 	}
++	providersCheck := perftrace.Scope("reuse.providers." + scope)
+ 	providers, ok := reuseGoProviders(ctx, options)
++	providersCheck()
++	revisionCheck := perftrace.Scope("reuse.revision." + scope)
+ 	revision := reuseRevision(providers, manifest, previous.Entries)
++	revisionCheck()
+ 	if !ok || revision != previous.Revision {
+ 		return Snapshot{}, false, nil
+ 	}
++	rootsCheck := perftrace.Scope("reuse.roots." + scope)
+ 	for path, pinned := range options.bindings {
+ 		checked, err := checkPinnedPath(path, pinned)
+ 		if err != nil || !checked {
+@@ -265,6 +285,7 @@
+ 		}
+ 	}
+ 
++	rootsCheck()
+ 	roots := make(map[string]RootIdentity, len(options.Roots)+len(options.IdentityRoots)+len(options.ShallowRoots))
+ 	for _, path := range slices.Concat(options.Roots, options.IdentityRoots, options.ShallowRoots) {
+ 		path = filepath.Clean(path)

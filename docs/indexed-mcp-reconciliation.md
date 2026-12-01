@@ -3432,11 +3432,29 @@ lint justification checks passed. [Review commit](https://github.com/go-extras/g
 
 ### Remaining cost inside the scan
 
-Each five-client burst now uses one external scan in the instrumented run.
-The time inside that scan still exceeds the median binding and checkout
-checks. The next comparison will measure the first and second shallow
-membership passes, file workers, provider checks, and final root guards
-separately. If the shallow membership passes account for substantial time,
-check whether groups of sibling directories can share metadata syscalls
-while preserving both membership passes and the pinned path and access
-checks. Compare with the same verified workload at one and five clients.
+A subsequent local tracing trial instrumented each validation phase on the
+same candidate. All 40 warm pairs matched the oracle. The eight external
+scans took 206.50 ms median and the 40 checkout scans took 159.65 ms median.
+
+| Traced operation | Observations | Median | Range |
+| --- | ---: | ---: | ---: |
+| Checkout file workers | 40 | 155.59 ms | 107.78–171.80 ms |
+| External file workers | 8 | 102.70 ms | 67.67–110.77 ms |
+| External first shallow membership pass | 8 | 52.31 ms | 31.21–80.74 ms |
+| External second shallow membership pass | 8 | 13.05 ms | 12.60–16.24 ms |
+| External first explicit path check | 8 | 17.30 ms | 7.44–25.22 ms |
+| External final root checks | 8 | 14.73 ms | 14.55–15.38 ms |
+| External alternate Go-provider presence | 8 | 0.28 ms | 0.26–0.31 ms |
+
+Across the eight external scans, the combined membership passes took
+66.29 ms median (44.65–93.33 ms). The file-worker phase contributes most of
+the checkout scan and is also the largest external phase. Prioritize syscall
+and allocation attribution inside those workers. For the first external
+membership pass, test whether groups of sibling directories can share
+metadata syscalls while retaining both membership passes and the pinned
+path and access checks. The provider-presence check contributes less than
+one millisecond in this trial.
+
+Apply the phase probe on top of the preceding trace stack and run the same
+five-worktree workload. The diagnostic uses an instrumented executable;
+read timing comparisons from the uninstrumented trials above. [Phase probe](../research/goplsd-patches/darwin-early-external-phase-trace.patch) [Raw phase trace](../research/performance-evidence/darwin-early-external-phases.json.gz)

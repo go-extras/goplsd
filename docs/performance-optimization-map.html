@@ -622,6 +622,7 @@
             <option value="macEarlyExternal">macOS · earlier registration for a shared scan</option>
             <option value="macEarlyExternalOne">macOS · earlier registration with one client</option>
             <option value="macEarlyExternalDirect" selected>macOS · earlier registration versus direct gopls</option>
+            <option value="macEarlyExternalPhases">macOS · time inside the filesystem scans</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
         </div>
@@ -1061,6 +1062,18 @@
         rows: [["Independent gopls processes", "baseline", 12543, 12543, 116.7, 266.3, 6.67, 128.74, 5.928],
                ["Indexed goplsd with earlier registration", "candidate", 904, 989, 240.8, 244.8, 14.26, 58.98, 4.810],
                ["Shared gopls daemon", "baseline", 8942, 8942, 177.6, 243.7, 8.92, 124.39, 5.124]]
+      },
+      macEarlyExternalPhases: {
+        title: "File workers dominate both filesystem scans",
+        context: "A separate instrumented trial captured 40 checkout scans and eight external scans. Both scopes can overlap. Values summarize each phase independently.",
+        evidence: "remaining-cost-inside-the-scan",
+        metrics: [["Median phase duration", "ms", 2], ["Shortest observed duration", "ms", 2], ["Longest observed duration", "ms", 2]],
+        rows: [["Checkout file workers", "candidate", 155.59, 107.78, 171.80],
+               ["External file workers", "baseline", 102.70, 67.67, 110.77],
+               ["External first membership pass", "baseline", 52.31, 31.21, 80.74],
+               ["External second membership pass", "baseline", 13.05, 12.60, 16.24],
+               ["External final root checks", "baseline", 14.73, 14.55, 15.38],
+               ["External alternate Go-provider check", "baseline", 0.28, 0.26, 0.31]]
       }
     };
 
