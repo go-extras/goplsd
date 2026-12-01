@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macWarmPGOScreen">macOS · Warm PGO · Two execution orders</option>
             <option value="macOperationScopeShadow">macOS · Definition proof scope · Shadow study</option>
             <option value="macVerifierWorkerTrace">macOS · Warm proof workers · Trace</option>
             <option value="macXNetExportedAPIAppend">macOS · x/net API edit · Three-way comparison</option>
@@ -1400,6 +1401,16 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macWarmPGOScreen: {
+        title: "Profile-guided optimization screening",
+        context: "Five active checkouts and one native editor. Block B ran PGO first. Recovered block A2 ran control first.",
+        evidence: "compiler-native-call-and-scheduler-screening",
+        metrics: [["First warm pair p50", "ms", 1], ["First warm CPU", "s", 2], ["First later mixed p50", "ms", 1], ["Second later mixed p50", "ms", 1], ["Combined later mixed CPU", "s", 2]],
+        rows: [["B-control", "baseline", 507.69197900000006, 36.071813916666656, 255.1510415, 241.1649585, 34.34509408333332],
+               ["B-pgo", "candidate", 404.39108350000004, 29.436051291666644, 268.644292, 264.37081250000006, 34.520205249999975],
+               ["A2-control", "baseline", 358.960604, 30.33145941666666, 227.3564375, 225.80727050000002, 32.99164754166668],
+               ["A2-pgo", "candidate", 351.5825, 31.41256899999999, 312.35035400000004, 310.274854, 44.470800666666634]]
       },
       macOperationScopeShadow: {
         title: "Definition scope in the frozen package graphs",

@@ -7122,3 +7122,58 @@ overlap across scopes and requests. Keep the 28 ms checkout estimate as a
 latency hypothesis for bounded dynamic chunks and measure CPU, descriptors,
 and the full query latency separately before adopting them.
 [Relative trace samples and instrumentation patch](../research/performance-evidence/darwin-proof-worker-wall-trace.json.gz)
+
+
+## Compiler, native call, and scheduler screening
+
+The isolation builds used the same candidate source and SDK. The results
+cover three different hypotheses and should be interpreted at their own
+measurement boundaries.
+
+**Profile-guided optimization.** The broker and standard library were
+built with PGO disabled or with a warm broker profile from an earlier
+integrated candidate. The same pinned gopls executable supplied native
+answers. Each arm kept five worktrees and one native editor. Every mixed
+window verified 60 saved-file pairs and 12 editor queries. The first
+control failed in a later harness diagnostic. The B pair ran PGO then
+control. The recovered A2 pair ran control then PGO. The extra completed
+PGO arm from the original A pair is retained in the archive.
+
+| Build and block | First warm p50, ms | First warm whole-tree CPU, s | Later mixed p50, ms (two windows) | Later mixed CPU, s | Host busy fraction in later mixed windows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| B-control | 507.7 | 36.07 | 255.2 / 241.2 | 17.22 / 17.13 | 85% / 85% |
+| B-pgo | 404.4 | 29.44 | 268.6 / 264.4 | 16.99 / 17.53 | 86% / 89% |
+| A2-control | 359.0 | 30.33 | 227.4 / 225.8 | 16.36 / 16.63 | 83% / 87% |
+| A2-pgo | 351.6 | 31.41 | 312.4 / 310.3 | 22.63 / 21.84 | 90% / 89% |
+
+PGO reduced first-burst CPU by 18% in block B and raised it by 4% in A2.
+Both blocks had higher PGO medians in both later windows. Late-window CPU
+across the two windows increased by 0.5% and 35%, respectively. Host
+utilization and settled memory varied across arms. This screen does not
+support enabling the tested profile for production.
+[Go PGO guide](https://go.dev/doc/pgo)
+
+**One native call for two APFS directory passes.** The microbenchmark
+kept the same opens, filesystem and file metadata calls, bulk directory
+reads and closes in each arm. It verified that both passes returned all
+16 entries. Go took 43.43 µs median (41.3–45.9). One cgo
+call enclosing the same work took 46.24 µs
+(45.9–46.4), 6.5% longer at the median.
+Four samples per arm used Go/native and native/Go blocks. The cgo arm
+removed two Go allocations per operation. This probe isolates the call
+boundary. Complete proof behavior and product effects were outside its
+scope.
+[XNU bulk attributes interface](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlistbulk.2)
+
+**Bounded dynamic chunks.** The overlay retained the four-worker limit
+and each worker's bounded directory cache. It split the same visit
+frontier into up to 12 contiguous chunks. Workers claimed chunks through
+an atomic cursor. The same proof fences ran before and after the joined
+worker phase. The `internal/watch` race suite passed. Across four
+scanner samples per arm on 10,611 entries, fixed partitions took
+26.92 ms median and dynamic chunks took
+27.00 ms. The two order blocks moved in opposite
+directions. This benchmark uses one checkout. Mixed concurrency is the
+remaining test for this scheduler hypothesis.
+
+[Raw comparisons, tested overlay, and native probe](../research/performance-evidence/darwin-warm-compiler-libc-and-chunks.json.gz)
