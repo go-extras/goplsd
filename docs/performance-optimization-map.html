@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macRetainedExternalSDKProduct">macOS · SDK file proof · Mixed x/net comparison</option>
             <option value="macRetainedExternalDirectoryProduct">macOS · Shared external streams · Mixed comparison</option>
             <option value="macRetainedExternalDirectoryScreen">macOS · Shared external streams · Scanner screen</option>
             <option value="macRetainedBulkDirectoryProduct">macOS · Retained directory streams · Mixed comparison</option>
@@ -1408,6 +1409,18 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macRetainedExternalSDKProduct: {
+        title: "Repeated SDK binary validation on x/net",
+        context: "Five active checkouts and one native editor. The paired indexed builds differ only in the SDK executable proof.",
+        evidence: "retained-sdk-file-proof-with-shared-external-streams",
+        metrics: [["First warm pair p50", "ms", 2], ["First later mixed p50", "ms", 2], ["Second later mixed p50", "ms", 2], ["Combined later mixed CPU", "s", 2], ["Settled product footprint", "GiB", 2]],
+        rows: [["A · Fresh SDK hash", "baseline", 80.77222900000001, 73.5895415, 71.192542, 5.916095624999997, 0.8374700397253036],
+               ["A · Retained SDK proof", "candidate", 84.33547949999999, 75.8564165, 64.139625, 5.444674041666666, 0.7661352455615997],
+               ["B · Retained SDK proof", "candidate", 74.0549795, 71.562625, 68.56575050000001, 5.866436666666665, 0.9413520097732544],
+               ["B · Fresh SDK hash", "baseline", 72.619604, 77.0235, 72.44677100000001, 6.067340166666664, 0.6864079833030701],
+               ["Retained shared gopls", "baseline", 94.9365005, 57.120708, 68.9652915, 9.327147958333335, 1.3262049183249474],
+               ["Independent gopls", "baseline", 60.121604, 50.6532705, 49.968937999999994, 8.146323499999998, 2.4279429763555527]]
       },
       macRetainedExternalDirectoryProduct: {
         title: "Shared external directory streams in the mixed product",

@@ -7419,3 +7419,54 @@ medians exceeded both direct controls' medians. The native baselines have
 one process tree per mode and the comparison covers five worktrees. The
 ten-worktree warm and admission budgets remain open.
 [Raw timings, oracle results, and driver delta](../research/performance-evidence/darwin-retained-external-stream-product.json.gz)
+
+
+## Retained SDK file proof with shared external streams
+
+The indexed builds share the retained external stream patch. This delta
+captures the Go executable digest with a pinned, single-file observation and
+uses the retained content identity only where the filesystem can prove it.
+It falls back to the full executable digest if that identity is unavailable.
+The binding still checks configuration, providers, and SDK defaults.
+Darwin race tests verified rejection of an atomically replaced executable
+and of equal-stat changes. A separate race test with the real retained
+streams rejected both a replacement directory with the original hard-linked
+files and restored mtime, and a symlink to the moved directory. Linux arm64
+and Windows amd64 watch tests cross-compiled.
+
+The retained-evidence binding microbenchmark measured fresh → proof medians
+of 78.03 → 60.56 ms in the first block and
+63.85 → 58.43 ms in reverse order. Each cell has
+three 50-iteration samples. Both variants recorded zero Go subprocesses.
+
+The local Darwin arm64 product trial used the frozen x/net corpus, five
+simultaneously active worktrees, and one editor with an unsaved overlay.
+An initial 12-round attempt stopped at the workload assertion in all four
+arms. The corrected run used eight rounds. The two indexed blocks reversed
+order and the direct native controls ran afterward. All completed arms
+verified 40 saved-file definition/references pairs and eight editor queries
+in each mixed window. There are 40 correlated samples per reported p95.
+The CPU sampler includes the product process tree. Every trial reused the
+same pinned backend and prepared Go caches.
+
+| Arm | Outcome | First warm p50, ms | Later mixed p50, ms | Later observed p95, ms | First warm whole-tree CPU, s | Combined later mixed whole-tree CPU, s | Settled / peak product footprint, GiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A · Fresh SDK hash | Complete, 5/5 | 80.77 | 73.59 / 71.19 | 102.95 / 98.06 | 3.28 | 5.92 | 0.84 / 0.87 |
+| A · Retained SDK proof | Complete, 5/5 | 84.34 | 75.86 / 64.14 | 106.47 / 96.38 | 2.94 | 5.44 | 0.77 / 0.79 |
+| B · Retained SDK proof | Complete, 5/5 | 74.05 | 71.56 / 68.57 | 89.93 / 93.26 | 2.89 | 5.87 | 0.94 / 0.97 |
+| B · Fresh SDK hash | Complete, 5/5 | 72.62 | 77.02 / 72.45 | 97.58 / 112.35 | 3.08 | 6.07 | 0.69 / 0.73 |
+| Retained shared gopls | Complete, 5/5 | 94.94 | 57.12 / 68.97 | 106.15 / 136.30 | 5.30 | 9.33 | 1.33 / 1.65 |
+| Independent gopls | Complete, 5/5 | 60.12 | 50.65 / 49.97 | 82.85 / 84.18 | 4.17 | 8.15 | 2.43 / 2.68 |
+
+Combined later mixed CPU changed by -8.0% and -3.3%.
+The first warm median increased slightly in both paired comparisons.
+All four indexed arms still made 40 checkout scans in the first warm burst,
+and their external proof counts varied. On this five-worktree workload the
+retained SDK arms used 5.44–5.87 CPU seconds and held 0.77–0.94 GiB. Direct
+shared gopls used 9.33 CPU seconds and held 1.33 GiB. Independent gopls used
+8.15 CPU seconds and held 2.43 GiB. Independent gopls had the lowest median
+in all three windows. The direct shared arm had the lowest median in the
+first later mixed window among shared and indexed arms. Both direct modes
+ran once. The result covers this corpus on macOS and leaves large-corpus warm
+latency and native Linux and Windows qualification open.
+[Raw timings, oracle results, and exact overlays](../research/performance-evidence/darwin-retained-external-sdk-product.json.gz)
