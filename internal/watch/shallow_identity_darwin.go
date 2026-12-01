@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
 	"syscall"
@@ -23,20 +24,41 @@ func observeShallowDirectory(binding rootBinding) (shallowDirectoryState, bool) 
 	if !ok || pinned.Dev < 0 {
 		return state, false
 	}
-	name, err := unix.BytePtrFromString(binding.physical)
-	if err != nil {
-		return state, false
+	if !shallowDirectoryAttributes(binding.physical, shallowAttributes, state[:]) || !shallowStateMatches(state, pinned) {
+		return shallowDirectoryState{}, false
 	}
-	attributes := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Commonattr: shallowAttributes}
+	return state, true
+}
+
+func shallowDirectoryAttributes(path string, commonAttrs uint32, state []byte) bool {
+	name, err := unix.BytePtrFromString(path)
+	if err != nil {
+		return false
+	}
+	attributes := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Commonattr: commonAttrs}
 	const noFollowAny = 0x800 // FSOPT_NOFOLLOW_ANY from Darwin sys/attr.h.
 	//nolint:staticcheck // Use the documented Darwin ABI without requiring cgo.
 	// #nosec G103 -- The synchronous call does not retain the input or output storage.
 	_, _, errno := unix.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&attributes)),
 		uintptr(unsafe.Pointer(&state[0])), uintptr(len(state)), unix.FSOPT_ATTR_CMN_EXTENDED|noFollowAny, 0)
-	if errno != 0 || !shallowStateMatches(state, pinned) {
-		return shallowDirectoryState{}, false
+	return errno == 0
+}
+
+// Compare a previously authorized directory's structural attributes. The
+// retained scanner still checks list and search access by opening each pinned
+// root after both membership passes and all selected-file checks.
+func sameShallowDirectoryGeneration(binding rootBinding, previous shallowDirectoryState) bool {
+	if previous == (shallowDirectoryState{}) {
+		return false
 	}
-	return state, true
+	const identityAttributes = shallowAttributes &^ unix.ATTR_CMN_USERACCESS
+	var state [96]byte
+	if !shallowDirectoryAttributes(binding.physical, identityAttributes, state[:]) {
+		return false
+	}
+	read := binary.NativeEndian
+	return read.Uint32(state[:4]) == uint32(len(state)) && read.Uint32(state[4:8]) == identityAttributes &&
+		bytes.Equal(state[24:88], previous[24:88]) && bytes.Equal(state[88:96], previous[92:100])
 }
 
 func shallowStateMatches(state shallowDirectoryState, pinned *syscall.Stat_t) bool {

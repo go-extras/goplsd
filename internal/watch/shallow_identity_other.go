@@ -11,3 +11,5 @@ func observeShallowDirectory(rootBinding) (shallowDirectoryState, bool) {
 }
 
 func shallowDirectoryFilesystem(*os.Root) bool { return false }
+
+func sameShallowDirectoryGeneration(rootBinding, shallowDirectoryState) bool { return false }

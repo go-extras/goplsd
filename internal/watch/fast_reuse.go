@@ -476,6 +476,9 @@ func (observed *shallowReuse) validate(ctx context.Context, options Options) boo
 		if !bound || binding.physical != shallow.path {
 			return false
 		}
+		if sameShallowDirectoryGeneration(binding, shallow.membership) {
+			continue
+		}
 		before, qualified := observeShallowDirectory(binding)
 		if qualified && before == shallow.membership {
 			continue
