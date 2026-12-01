@@ -15,3 +15,11 @@ func bulkReuseLeaf(reuseManifestNode) bool { return false }
 func (*bulkDirectoryProof) matches(context.Context, *os.Root, fs.FileInfo, *reuseManifest, map[string]Fingerprint, int) bool {
 	return false
 }
+
+const supportsShallowBulk = false
+
+func bulkShallowFileCount(int) bool { return false }
+
+func (*bulkDirectoryProof) matchesShallow(context.Context, *os.Root, *reuseManifest, map[string]Fingerprint, []int) bool {
+	return false
+}

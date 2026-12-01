@@ -15,7 +15,10 @@ import (
 )
 
 const (
-	bulkMinFiles       = 8
+	bulkMinFiles        = 8
+	bulkMinShallowFiles = 5
+	supportsShallowBulk = true
+
 	bulkMaxChildren    = 2048
 	bulkNameAttributes = unix.ATTR_CMN_RETURNED_ATTRS | unix.ATTR_CMN_NAME
 	bulkFileAttributes = bulkNameAttributes | unix.ATTR_CMN_DEVID | unix.ATTR_CMN_OBJTYPE |
@@ -36,6 +39,7 @@ func bulkReuseLeaf(node reuseManifestNode) bool {
 type bulkDirectoryProof struct {
 	page      []byte
 	remaining map[string]int
+	unmatched int
 }
 
 func (proof *bulkDirectoryProof) matches(ctx context.Context, directory *os.Root, info fs.FileInfo,
@@ -72,13 +76,55 @@ func (proof *bulkDirectoryProof) matches(ctx context.Context, directory *os.Root
 		proof.remaining[filepath.Base(manifest.nodes[child].path)] = int(child)
 	}
 	// #nosec G115 -- negative Darwin device IDs were rejected above.
-	valid := proof.read(ctx, stream, uint32(stat.Dev), manifest, entries)
+	valid := proof.read(ctx, stream, uint32(stat.Dev), manifest, entries, false)
 	clear(proof.remaining)
 	return stream.Close() == nil && valid
 }
 
+func bulkShallowFileCount(count int) bool {
+	return count >= bulkMinShallowFiles && count <= bulkMaxChildren
+}
+
+// The shallow verifier separately proves directory membership. These passes
+// prove the selected regular files and leave other entries to that verifier.
+func (proof *bulkDirectoryProof) matchesShallow(ctx context.Context, directory *os.Root, manifest *reuseManifest,
+	entries map[string]Fingerprint, files []int,
+) bool {
+	if ctx.Err() != nil || !bulkShallowFileCount(len(files)) {
+		return false
+	}
+	info, err := directory.Stat(".")
+	if err != nil {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Dev < 0 {
+		return false
+	}
+	if proof.page == nil {
+		proof.page = make([]byte, 64<<10)
+		proof.remaining = make(map[string]int)
+	}
+	for range 2 {
+		stream, err := directory.Open(".")
+		if err != nil {
+			return false
+		}
+		for _, index := range files {
+			proof.remaining[filepath.Base(manifest.nodes[index].path)] = index
+		}
+		// #nosec G115 -- negative Darwin device IDs were rejected above.
+		valid := proof.read(ctx, stream, uint32(stat.Dev), manifest, entries, true)
+		clear(proof.remaining)
+		if stream.Close() != nil || !valid {
+			return false
+		}
+	}
+	return true
+}
+
 func (proof *bulkDirectoryProof) read(ctx context.Context, stream *os.File, device uint32,
-	manifest *reuseManifest, entries map[string]Fingerprint,
+	manifest *reuseManifest, entries map[string]Fingerprint, selectedOnly bool,
 ) bool {
 	var filesystem unix.Statfs_t
 	if err := unix.Fstatfs(int(stream.Fd()), &filesystem); err != nil || unix.ByteSliceToString(filesystem.Fstypename[:]) != "apfs" {
@@ -89,7 +135,11 @@ func (proof *bulkDirectoryProof) read(ctx context.Context, stream *os.File, devi
 		Commonattr:  bulkFileAttributes | unix.ATTR_CMN_ERROR,
 		Fileattr:    unix.ATTR_FILE_DATALENGTH,
 	}
-	remainingRecords := len(proof.remaining) + 1 // Include the optional .git entry.
+	proof.unmatched = len(proof.remaining)
+	remainingRecords := proof.unmatched + 1 // Include the optional .git entry.
+	if selectedOnly {
+		remainingRecords = bulkMaxChildren
+	}
 	for ctx.Err() == nil {
 		//nolint:staticcheck // Use the documented Darwin ABI without requiring cgo.
 		// #nosec G103 -- The synchronous call does not retain either live buffer pointer.
@@ -100,7 +150,7 @@ func (proof *bulkDirectoryProof) read(ctx context.Context, stream *os.File, devi
 			return false
 		}
 		if count == 0 {
-			return len(proof.remaining) == 0
+			return proof.unmatched == 0
 		}
 		remainingRecords -= int(count)
 		page := proof.page
@@ -112,7 +162,7 @@ func (proof *bulkDirectoryProof) read(ctx context.Context, stream *os.File, devi
 			if length < bulkHeaderBytes || length%8 != 0 || uint64(length) > uint64(len(page)) {
 				return false
 			}
-			if !proof.matchRecord(page[:length], device, manifest, entries) {
+			if !proof.matchRecord(page[:length], device, manifest, entries, selectedOnly) {
 				return false
 			}
 			page = page[length:]
@@ -121,7 +171,7 @@ func (proof *bulkDirectoryProof) read(ctx context.Context, stream *os.File, devi
 	return false
 }
 
-func (proof *bulkDirectoryProof) matchRecord(record []byte, device uint32, manifest *reuseManifest, entries map[string]Fingerprint) bool {
+func (proof *bulkDirectoryProof) matchRecord(record []byte, device uint32, manifest *reuseManifest, entries map[string]Fingerprint, selectedOnly bool) bool {
 	common := binary.NativeEndian.Uint32(record[4:8])
 	field := bulkHeaderBytes
 	if common&unix.ATTR_CMN_ERROR != 0 {
@@ -152,6 +202,9 @@ func (proof *bulkDirectoryProof) matchRecord(record []byte, device uint32, manif
 	}
 	child, expected := proof.remaining[string(name)]
 	if !expected {
+		return selectedOnly
+	}
+	if child < 0 {
 		return false
 	}
 	entry := entries[manifest.nodes[child].path]
@@ -170,7 +223,13 @@ func (proof *bulkDirectoryProof) matchRecord(record []byte, device uint32, manif
 	}
 	// Directory records prove membership only. The caller opens and checks
 	// the real child path using the ordinary identity fences.
-	delete(proof.remaining, string(name))
+	proof.unmatched--
+	if selectedOnly {
+		// Keep the matched name so duplicate selected records are rejected.
+		proof.remaining[string(name)] = ^child
+	} else {
+		delete(proof.remaining, string(name))
+	}
 	return true
 }
 

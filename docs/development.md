@@ -150,6 +150,12 @@ nonzero directory generation. A different or unsupported observation uses
 the ordinary name walk. Known files, Go-provider presence, and the final
 pinned roots continue through their existing checks.
 
+APFS workers can verify groups of selected files under a bound shallow root
+using two bulk reads. The separate membership fence still detects new files
+and changes to the directory. A missing, changed, or ambiguous file record
+uses ordinary per-file validation. `TestBulkShallowProofKeepsFileAndMembershipFences`
+checks file and membership changes independently.
+
 For bound ordinary APFS Git registrations, revalidation can use the live
 worktree listing and a concurrent selected-checkout membership command. It
 compares the registered `.git` incarnation and the linked Git markers across
