@@ -43,7 +43,9 @@ func TestEditorRefreshInvalidatesDeliveryAfterConcurrentDiskWrite(t *testing.T) 
 	c.Assert(err, qt.IsNil)
 	defer release()
 	refreshed := make(chan error, 1)
+	c.Assert(os.WriteFile(path, []byte("package first\n"), 0o600), qt.IsNil)
 	go func() { refreshed <- s.refresh(t.Context()) }()
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
 	fence := receive(t, f.backend, f.backendReader)
 	// The first scan has completed. Change the file while the real native
 	// synchronization request is outstanding, before refresh's second scan.
@@ -81,8 +83,10 @@ func TestEditorPollKeepsOverlayAfterConcurrentDiskWrite(t *testing.T) {
 	defer cancel()
 	polled := make(chan error, 1)
 	stopped := make(chan struct{})
+	c.Assert(os.WriteFile(path, []byte("package first\n"), 0o600), qt.IsNil)
 	go func() { defer close(stopped); polled <- s.poll(ctx) }()
 	t.Cleanup(func() { cancel(); <-stopped })
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
 	fence := receive(t, f.backend, f.backendReader)
 	c.Assert(os.WriteFile(path, []byte("package changed\n"), 0o600), qt.IsNil)
 	answerFence(t, f, fence)
@@ -112,15 +116,19 @@ func TestEditorPollKeepsOverlayAfterConcurrentDiskWrite(t *testing.T) {
 	}
 	c.Assert(changed.Method, qt.Equals, "workspace/didChangeWatchedFiles")
 	answerFence(t, f, receive(t, f.backend, f.backendReader))
-	// A subsequent fence guarantees that the previous stable scan was committed.
-	fence = receive(t, f.backend, f.backendReader)
+	// An unchanged stable poll no longer sends a redundant native fence. Wait
+	// for the successful retry to publish its already-fenced observation.
+	deadline := time.Now().Add(time.Second)
 	after := s.metadata("agent")
+	for !after.Fresh && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+		after = s.metadata("agent")
+	}
 	c.Assert(after.Fresh, qt.IsTrue)
 	c.Assert(after.Sequence, qt.Equals, before.Sequence+1)
 	c.Assert(after.Revision, qt.Not(qt.Equals), before.Revision)
 	c.Assert(after.Documents[uri], qt.Equals, int32(7))
 	c.Assert(string(s.documents[uri].Content), qt.Equals, "package unsaved\n")
-	answerFence(t, f, fence)
 }
 
 func TestEditorRefreshInvalidatesIntermediateNativeStateAfterDiskReverts(t *testing.T) {
@@ -184,8 +192,13 @@ func TestEditorPollKeepsPermanentFailuresTerminal(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			polled := make(chan error, 1)
+			if !test.declaration {
+				path := filepath.Join(s.spec.Root, "source.go")
+				c.Assert(os.WriteFile(path, []byte("package changed\n"), 0o600), qt.IsNil)
+			}
 			go func() { polled <- s.poll(ctx) }()
 			if !test.declaration {
+				c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
 				fence := receive(t, f.backend, f.backendReader)
 				c.Assert(fence.Method, qt.Equals, "gopls/sessions")
 				send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": fence.ID, "error": map[string]any{"code": -32603, "message": "native failure"}})
@@ -195,4 +208,21 @@ func TestEditorPollKeepsPermanentFailuresTerminal(t *testing.T) {
 			c.Assert(failure.Data().Code, qt.Equals, test.code)
 		})
 	}
+}
+
+func TestEditorPollRetriesFirstObservationWithoutLosingOverlay(t *testing.T) {
+	c := qt.New(t)
+	s := refreshingProxy(t).session
+	uri := watch.PathURI(filepath.Join(s.spec.Root, "source.go"))
+	c.Assert(change(t, s, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "version": 7, "text": "package unsaved\n"}}), qt.IsNil)
+	before := s.metadata("agent")
+	observe := func(context.Context) (refreshObservation, error) {
+		return refreshObservation{}, s.failure(contract.CodeNotReady, nil)
+	}
+	c.Assert(s.pollRefresh(t.Context(), observe), qt.IsNil)
+	after := s.metadata("agent")
+	c.Check(after.Sequence, qt.Equals, before.Sequence)
+	c.Check(after.Documents[uri], qt.Equals, int32(7))
+	c.Check(string(s.documents[uri].Content), qt.Equals, "package unsaved\n")
+	c.Check(s.ctx.Err(), qt.IsNil)
 }

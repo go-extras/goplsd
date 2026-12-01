@@ -1,0 +1,23 @@
+//go:build !linux
+
+package watch
+
+import (
+	"context"
+	"io/fs"
+	"os"
+)
+
+type platformSnapshotJournal struct{}
+
+func newPlatformSnapshotJournal(Options) *platformSnapshotJournal { return nil }
+func (*platformSnapshotJournal) watchDirectory(string)            {}
+func (*platformSnapshotJournal) invalidate()                      {}
+func (*platformSnapshotJournal) hasCoverage() bool                { return false }
+func (*platformSnapshotJournal) watchFile(context.Context, *os.Root, string, string, fs.FileInfo, fs.FileInfo, Fingerprint) error {
+	return nil
+}
+func (*platformSnapshotJournal) current(context.Context) (bool, error) {
+	return false, nil
+}
+func (*platformSnapshotJournal) close() error { return nil }

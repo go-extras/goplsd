@@ -1,7 +1,11 @@
 package semanticindex
 
 import (
+	"context"
+	"errors"
 	"testing"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 func TestReleasePrunesObsoleteBaseAndRebasesAfterFullTurnover(t *testing.T) {
@@ -54,5 +58,28 @@ func TestReleaseKeepsRemovalInOlderReaderView(t *testing.T) {
 	got := e.checkouts["remaining"].versions[2]
 	if len(got.delta) != 0 || len(got.base) != 1 || got.base["b"] != b || len(removal.delta) != 1 {
 		t.Fatal("obsolete removal was retained or the reader's view was mutated")
+	}
+}
+
+func TestReleaseClosesOnlyTheLastExternalWitnessReference(t *testing.T) {
+	observer := watch.NewObservation(func(context.Context) (watch.Snapshot, error) {
+		return watch.Snapshot{Revision: "current"}, nil
+	})
+	witness := &externalWitness{revision: "current", observations: observer}
+	e := &Engine{buildSlot: make(chan struct{}, 1), checkouts: map[string]*checkout{
+		"one": {current: 1, versions: map[uint64]*snapshot{1: {number: 1, external: witness}}},
+		"two": {current: 2, versions: map[uint64]*snapshot{2: {number: 2, external: witness}}},
+	}}
+	if err := e.Release(t.Context(), "one", 1); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := witness.current(t.Context()); err != nil || !current {
+		t.Fatalf("shared witness closed after first release: current=%v err=%v", current, err)
+	}
+	if err := e.Release(t.Context(), "two", 2); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := witness.current(t.Context()); current || !errors.Is(err, context.Canceled) {
+		t.Fatalf("unused witness remained open: current=%v err=%v", current, err)
 	}
 }

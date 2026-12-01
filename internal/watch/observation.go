@@ -20,13 +20,19 @@ type observationBatch[T any] struct {
 type Observation[T any] struct {
 	mu      sync.Mutex
 	scan    func(context.Context) (T, error)
+	cleanup func()
 	active  *observationBatch[T]
 	pending *observationBatch[T]
 	closed  bool
+	once    sync.Once
 }
 
 func NewObservation[T any](scan func(context.Context) (T, error)) *Observation[T] {
 	return &Observation[T]{scan: scan}
+}
+
+func newObservationWithCleanup[T any](scan func(context.Context) (T, error), cleanup func()) *Observation[T] {
+	return &Observation[T]{scan: scan, cleanup: cleanup}
 }
 
 func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
@@ -75,6 +81,11 @@ func (b *Observation[T]) Close() {
 	if active != nil {
 		<-active.done
 	}
+	b.once.Do(func() {
+		if b.cleanup != nil {
+			b.cleanup()
+		}
+	})
 }
 
 func (b *Observation[T]) leave(batch *observationBatch[T]) {

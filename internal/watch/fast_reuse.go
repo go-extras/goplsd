@@ -186,6 +186,11 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 	if !parallelReuseLayout(options, previous) || manifest == nil || len(manifest.nodes) != len(previous.Entries) || previous.Revision == "" {
 		return Snapshot{}, false, nil
 	}
+	// Reuse cannot bypass limits that were lowered after publication. Fall back
+	// so the complete scanner returns the ordinary bounded failure.
+	if len(previous.Entries) > options.MaxFiles || previous.Bytes > options.MaxBytes {
+		return Snapshot{}, false, nil
+	}
 	for path, entry := range previous.Entries {
 		if !entry.Mode.IsDir() {
 			if limit := options.compactGoHeaderLimit(path, previous.Entries); limit < 0 || limit != entry.HeaderBytes {
@@ -476,7 +481,7 @@ func reuseGoProviders(ctx context.Context, options Options) ([]string, bool) {
 		if err != nil {
 			return nil, false
 		}
-		found, err := hasGoSource(ctx, root, name)
+		found, err := hasGoSource(ctx, root, name, nil)
 		if err != nil {
 			return nil, false
 		}

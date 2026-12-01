@@ -40,6 +40,7 @@ type scanner struct {
 	result    Snapshot
 	scopes    []scanScope
 	traversed map[string]bool
+	journal   *platformSnapshotJournal
 	buffer    [32 << 10]byte
 }
 
@@ -47,26 +48,32 @@ type scanner struct {
 // Explicit configuration trees bypass filters, while mandatory exclusions and
 // the original physical-root authorities remain in force in every pass.
 func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
-	return scan(ctx, options, Snapshot{}, reuseUnchangedSnapshot)
+	return scan(ctx, options, Snapshot{}, nil, reuseUnchangedSnapshot)
 }
 
 // ScanReuse avoids rereading regular-file content when the preceding complete
 // hash is bound to the same non-restorable platform change identity. A missing
 // or unsupported identity falls back to the ordinary content proof.
 func ScanReuse(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, resultErr error) {
-	return scan(ctx, options, previous, reuseUnchangedSnapshot)
+	return scan(ctx, options, previous, nil, reuseUnchangedSnapshot)
 }
 
 // ScanIndexedCheckout verifies saved checkout inputs. On macOS, one changed
 // Go source can be rehashed and checked against the entire existing manifest.
 func ScanIndexedCheckout(ctx context.Context, options Options, previous Snapshot) (Snapshot, error) {
-	if runtime.GOOS != "darwin" {
-		return ScanReuse(ctx, options, previous)
-	}
-	return scan(ctx, options, previous, reuseOneChangedSource)
+	return scan(ctx, options, previous, nil, reuseCheckoutSnapshot)
 }
 
-func scan(ctx context.Context, options Options, previous Snapshot, reuse func(context.Context, Options, Snapshot) (Snapshot, bool, error)) (_ Snapshot, resultErr error) {
+type snapshotReuse func(context.Context, Options, Snapshot) (Snapshot, bool, error)
+
+func reuseCheckoutSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
+	if runtime.GOOS == "darwin" {
+		return reuseOneChangedSource(ctx, options, previous)
+	}
+	return reuseUnchangedSnapshot(ctx, options, previous)
+}
+
+func scan(ctx context.Context, options Options, previous Snapshot, journal *platformSnapshotJournal, reuse snapshotReuse) (_ Snapshot, resultErr error) {
 	options, err := Pin(options)
 	if err != nil {
 		return Snapshot{}, err
@@ -76,16 +83,18 @@ func scan(ctx context.Context, options Options, previous Snapshot, reuse func(co
 	if previous.reuseTree != nil && !options.SamePinnedScope(previous.reuseTree.scope) {
 		previous = Snapshot{}
 	}
-	if snapshot, reused, err := reuse(ctx, options, previous); err != nil {
-		return Snapshot{}, err
-	} else if reused {
-		return snapshot, nil
+	if journal == nil {
+		if snapshot, reused, err := reuse(ctx, options, previous); err != nil {
+			return Snapshot{}, err
+		} else if reused {
+			return snapshot, nil
+		}
 	}
 	filters, err := parseFilters(options.Filters)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters,
+	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
 	roots := make(map[string]scanRoot, len(options.bindings))
 	defer func() {
@@ -134,6 +143,9 @@ func scan(ctx context.Context, options Options, previous Snapshot, reuse func(co
 	}
 	for index, scope := range s.scopes {
 		forced := index >= len(options.Roots)
+		if forced && s.journal != nil {
+			s.watchDirectoriesThrough(scope.base, filepath.Dir(scope.name))
+		}
 		if err := s.walkPath(scope.base.root, scope.name, scope.logical, scope.physical, nil, forced, 0, forced, false); err != nil {
 			return Snapshot{}, err
 		}
@@ -300,6 +312,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		if !os.SameFile(info, opened) {
 			return failure(contract.CodeNotReady, nil)
 		}
+		if s.journal != nil {
+			s.journal.watchDirectory(physical)
+		}
 		for _, ancestor := range ancestors {
 			if os.SameFile(ancestor, opened) {
 				return failure(contract.CodeInvalidConfiguration, nil)
@@ -348,6 +363,11 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 		if err == nil && supported && identity == previous.ReuseIdentity && os.SameFile(info, after) &&
 			info.Mode() == after.Mode() && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) {
+			if s.journal != nil {
+				if err := s.journal.watchFile(s.ctx, parent, name, physical, info, after, previous); err != nil {
+					return err
+				}
+			}
 			if after.Size() > s.options.MaxBytes-s.result.Bytes {
 				return failure(contract.CodeResourceExhausted, nil)
 			}
@@ -395,9 +415,15 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 		return failure(code, err)
 	}
-	return s.recordHashedFile(logical, physical, after, Fingerprint{
+	if err := s.recordHashedFile(logical, physical, after, Fingerprint{
 		Digest: digest, ReuseIdentity: beforeIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes,
-	})
+	}); err != nil {
+		return err
+	}
+	if s.journal != nil {
+		return s.journal.watchFile(s.ctx, parent, name, physical, info, after, s.result.Entries[logical])
+	}
+	return nil
 }
 
 // Bind the digest to the generation observed before hashing. A same-inode

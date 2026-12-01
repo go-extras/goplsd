@@ -377,7 +377,7 @@ def qualification(args):
 
 
 def steady(args, tree):
-    settle = args.memory_settle_seconds
+    settle = getattr(args, "memory_settle_seconds", None)
     if settle is None:
         settle = 0 if qualification(args) else 3
     if settle:

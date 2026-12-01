@@ -2093,6 +2093,291 @@ Use the same command with the five `final-five` files or five `settled-one`
 files per arm to rebuild the other summaries and figures. The reducer rejects
 mixed harnesses, binaries, workload headers, or incomplete result cells.
 
+## Retained Linux journals and the watch quota
+
+An initial product-scale journal build demonstrated two distinct outcomes.
+It cut steady process-tree PSS by 97.3% with ten worktrees, from 22.74 GiB
+for independent gopls to 626.4 MiB for indexed MCP. At that count the fresh
+MCP p50 was 623.8 ms, 4.7 times the 132.9 ms native control. With one worktree,
+the same MCP path had a p50 of 41.5 ms versus 56.1 ms for independent gopls.
+
+All 60 cells completed. Each arm ran with one client per worktree and five
+rotated blocks. Clients ran concurrently, with eight warm
+definition/reference pairs per client. The harness compared every answer to the frozen oracle and recorded
+zero OOM kills. Linux amd64 used a 12-CPU quota, a 44 GiB memory limit with
+swap disabled, and ext4 for the fixture and runtime cache. Go 1.27.4 and the
+private backend matched the [frozen manifest](../research/shared-index/experiment.json).
+The module and Go build caches were seeded for every cell. Each cell started
+with an empty gopls cache. The OS page cache was uncontrolled. The broker was
+a screening build without VCS metadata. Its SHA-256 is recorded in the raw
+header. The table applies to that binary.
+
+| Worktrees | Mode | Warm pair p50 / p95 | Concurrent burst | Burst CPU | Steady tree PSS |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Independent gopls | 56.1 / 84.5 ms | 463 ms | 0.73 s | 2,954 MiB |
+| 1 | Fresh indexed MCP | 41.5 / 43.6 ms | 339 ms | 0.35 s | 847 MiB |
+| 1 | Fresh indexed batch | 20.7 / 23.4 ms | 174 ms | 0.18 s | 833 MiB |
+| 1 | Published snapshot | 0.94 / 2.98 ms | 11 ms | 0.01 s | 834 MiB |
+| 5 | Independent gopls | 78.1 / 111.5 ms | 673 ms | 4.83 s | 11,646 MiB |
+| 5 | Fresh indexed MCP | 41.6 / 662.8 ms | 5,132 ms | 6.65 s | 516 MiB |
+| 5 | Fresh indexed batch | 21.7 / 318.0 ms | 2,515 ms | 3.29 s | 509 MiB |
+| 5 | Published snapshot | 1.02 / 2.38 ms | 33 ms | 0.04 s | 486 MiB |
+| 10 | Independent gopls | 132.9 / 203.9 ms | 1,202 ms | 12.41 s | 23,289 MiB |
+| 10 | Fresh indexed MCP | 623.8 / 864.5 ms | 6,450 ms | 38.46 s | 626 MiB |
+| 10 | Fresh indexed batch | 314.7 / 457.3 ms | 3,196 ms | 19.13 s | 629 MiB |
+| 10 | Published snapshot | 1.03 / 2.44 ms | 50 ms | 0.06 s | 567 MiB |
+
+Warm pair percentiles pool the observed queries per workload. The table gives
+the median of the five per-run burst, CPU, and steady PSS measurements. PSS
+was sampled after a three-second settle period and covers the product process
+tree. Kernel watch allocations are outside that metric. Published snapshot
+queries explicitly request a previously verified version and omit disk
+freshness checks during the burst.
+
+The inotify quota for this test was 65,536 watches per user. The live broker
+held 58,900 watches for the external inputs and four checkout journals. Each
+additional checkout required 10,611 watches. The next complete journal could
+not fit. Contexts without a retained journal repeated ordinary inventory
+scans. This accounts for the slowest requests at five worktrees and the
+throughput and CPU regression at ten.
+
+[Raw observations](../research/performance-evidence/indexed-observations/retained-journal-scale.json.gz)
+and [validated summary](../research/performance-evidence/retained-journal-scale-summary.json)
+include attach timings, peak PSS, the complete samples, and the executable
+and input digests. The measured harness is at revision `279ccb5`. Use the
+pinned fixture and oracle with this workload configuration.
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah \
+  --prepared "$fixture" --oracle "$oracle" --output "$output" \
+  --go "$go" --backend "$backend" --manifest "$backend_manifest" --broker "$broker" \
+  --arms independent-gopls indexed-mcp indexed-batch indexed-snapshot \
+  --scenarios saved --contexts 1 5 10 --repeats 5 --rounds 8 --extended
+```
+
+Decompress the raw artifact and pass it to `scripts/scale_indexed_report.py`
+with `--summary` to reproduce the aggregates. Qualification of the revised
+Linux journal uses source-stamped builds and includes a shared gopls control.
+
+### Keeping journals active at ten worktrees
+
+The Linux journal can use inotify for directory topology and fanotify inode
+marks for file changes. File marks target the same leased inode that supplied
+the input proof. A rename or an outside hard link cannot silently redirect
+the mark. Both event queues must still establish freshness. The journal keeps
+the same bounded read leases, content proof, and invalidation on uncertain
+events. Systems without fanotify file identifiers can use the existing
+inotify journal. If the journal cannot establish coverage, the observer scans
+the inventory.
+
+The comparison ran eight cells with the same frozen workload in the order
+inotify, fanotify, separate gopls, shared gopls, shared gopls, separate gopls,
+fanotify, inotify. Each cell ran ten active worktrees and eight warm pairs per
+client. All 640 warm pairs matched the oracle. Both product binaries were
+clean Go 1.27.4 builds on Linux amd64 with cgo disabled. The control was
+`0ad1d89` and the measured candidate was `c7e01c8`. The raw headers and summary
+record both executable hashes. The native modes used the same pinned
+backend as the independent oracle. The host permitted fanotify without extra
+capabilities. The workload and caches followed the previous experiment.
+
+| Mode | First attach and correct pair | Warm pair p50 / p95 | Concurrent burst | Burst CPU | Steady tree PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Separate gopls | 6.05 s | 116.1 / 190.9 ms | 1,103 ms | 12.48 s | 22,957 MiB |
+| Shared gopls | 5.86 s | 256.0 / 512.9 ms | 2,306 ms | 21.20 s | 13,017 MiB |
+| goplsd with inotify | 16.82 s | 359.9 / 436.4 ms | 3,055 ms | 20.70 s | 622 MiB |
+| goplsd with fanotify | 16.65 s | 66.8 / 86.4 ms | 600 ms | 3.73 s | 641 MiB |
+
+![Warm latency, CPU, and steady memory for the indexed journal and two native controls](scale-figures/fanotify-scale.svg)
+
+Each inotify run recorded 124 complete checkout scans. Each fanotify run
+recorded 10, one per checkout. Compared with separate gopls, fanotify reduced
+warm p50 by 42%, concurrent burst time by 46%, burst CPU by 70%, and steady
+PSS by 97%. Compared with shared gopls, it reduced warm p50 by 74%, concurrent
+burst time by 74%, burst CPU by 82%, and steady PSS by 95%.
+
+Steady PSS rose by 19 MiB compared with the inotify broker. Median sampled peak
+PSS rose from 905 to 961 MiB. These process-tree measurements exclude kernel
+allocations for the marks. All contexts reached the first verified answer in
+50.6 seconds of serial attaches with fanotify versus 43.2 seconds with
+separate gopls and 43.0 seconds with shared gopls. The first cold context
+remains the largest measured product gap. This trial covers the frozen
+saved-file workload. Mixed editor sessions, edits, and churn require separate
+qualification.
+
+The [machine-readable comparison](../research/performance-evidence/fanotify-scale-summary.json)
+binds each row to the eight raw `fanotify-*.json` files in
+[`indexed-observations`](../research/performance-evidence/indexed-observations).
+Rebuild the figure and summary from those files.
+
+```sh
+inputs=research/performance-evidence/indexed-observations
+python3 scripts/compare_indexed_observations.py \
+  --variant fanotify "$inputs/fanotify-candidate-1.json" "$inputs/fanotify-candidate-2.json" \
+  --variant inotify "$inputs/fanotify-control-1.json" "$inputs/fanotify-control-2.json" \
+  --variant 'Separate gopls' "$inputs/fanotify-independent-1.json" "$inputs/fanotify-independent-2.json" \
+  --variant 'Shared gopls' "$inputs/fanotify-shared-1.json" "$inputs/fanotify-shared-2.json" \
+  --summary research/performance-evidence/fanotify-scale-summary.json \
+  --figure docs/scale-figures/fanotify-scale.svg
+```
+
+## Warm verification on macOS
+
+The Darwin arm64 experiments ran on APFS with Go 1.27.4 and the same pinned
+backend and public corpus as the [qualification workload](shared-index-experiment.md).
+Each trial used one active worktree and one saved-file client. It verified each
+definition/reference pair against the direct gopls oracle. The Go build and
+module caches came from the prepared fixture, each trial started with an empty
+gopls disk cache, and the OS file cache was uncontrolled. The analysis target
+was `linux/amd64` with cgo disabled. The host ran macOS 27.2.1. The Linux
+process-tree sampler provides no aggregate CPU or memory measurements here.
+
+The first matched block compared two ordinary gopls modes with the indexed
+MCP control and a prototype that batches APFS file change identities in leaf
+directories. The shallow-directory pilot also applied the same checks to
+external packages without embedded resources. Neither prototype produced a
+material end-to-end gain for separate indexed tool calls.
+
+| Mode | Trials | Verified warm pairs | Warm median | Observed range |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 2 | 16 | 37.2 ms | 31.8–152.9 ms |
+| Shared gopls | 2 | 16 | 35.5 ms | 32.7–44.4 ms |
+| Indexed MCP control | 2 | 16 | 511.6 ms | 498.3–527.1 ms |
+| APFS bulk leaf proof | 2 | 16 | 507.0 ms | 499.7–596.6 ms |
+| APFS bulk shallow proof | 1 | 8 | 508.6 ms | 488.1–591.3 ms |
+| APFS batch with serial shallow proof | 2 | 16 | 248.9 ms | 243.3–339.6 ms |
+| APFS batch with parallel shallow proof | 2 | 16 | 192.7 ms | 166.5–290.8 ms |
+
+![Warm query and burst medians for the macOS controls and APFS experiments](scale-figures/darwin-indexed-latency.svg)
+
+### Where the 509 ms goes
+
+A separate profiled trial used the shallow proof and verified 16 pairs as 32
+individual tool calls. The median pair took 509.0 ms. Each individual call
+observed 10,611 checkout entries in 46.9 ms and 15,072 external entries in
+173.3 ms, with a median for each stage. The two observations overlapped and
+reused all content digests. The gap between observations motivated a second
+trace using the existing batch API, which shares one routing and input proof
+across the two operations. Its median pair took 256.0 ms.
+
+| Batch stage | Observations | Median | Observed range |
+| --- | ---: | ---: | ---: |
+| Binding revalidation | 16 | 79.4 ms | 77.4–127.1 ms |
+| Git discovery within revalidation | 16 | 71.5 ms | 68.8–107.2 ms |
+| Go executable digest within revalidation | 16 | 7.3 ms | 7.1–19.3 ms |
+| Indexed lookup and response preparation | 16 | 1.0 ms | 0.8–1.2 ms |
+| Checkout proof | 16 | 45.9 ms | 42.5–144.5 ms |
+| External proof | 16 | 171.9 ms | 166.1–287.8 ms |
+
+Binding revalidation executes `Resolver.Revalidate` and checks Git worktree
+membership before the indexed lease runs. The external proof then checks
+packaged source input identities in `watch.reuseUnchangedSnapshot`. These
+figures account for the critical path. Checkout and external proof times
+should be compared as concurrent stages. In the first trace, the whole
+broker CPU profile, including startup, sampled 27.74 CPU seconds. Darwin raw
+syscalls accounted for 11.50 seconds. `validateReuseShallow` accounted for
+4.59 cumulative sampled CPU seconds.
+
+### Parallel package proof
+
+The third prototype splits the shallow external roots across at most four
+workers. Each worker owns a bounded descriptor cache. The first pass collects
+private selections and the second pass verifies the same selections against
+the published identities. A worker failure cancels the group and falls back
+to the full proof. The two matched blocks used the batch API, with the serial
+version first in one block and last in the other. The pooled warm median
+improved by 22.6%, from 248.9 to 192.7 ms. Median full burst time fell from
+2.062 to 1.587 seconds. All 32 warm pairs matched the oracle. An APFS fixture
+with 65 shallow package roots also verified that a new file in another
+partition invalidates the proof. The focused race tests passed three times,
+including coverage for an external hard link and writable mapping.
+
+The package prototype still has a roughly fivefold warm latency gap against
+both native controls. The measurements cover one saved-file client with a
+warm session and a small sample. The next comparison needs equivalent CPU
+and descriptor sampling, additional active worktrees, and edits under active
+editor and agent sessions. These changes remain experimental.
+
+### Reproduce the macOS trials
+
+Use the [recorded samples and relative trace spans](../research/performance-evidence/darwin-indexed-observations.json.gz)
+for the exact binary and fixture fingerprints and trial order. Build the
+control from `962340c`. To reproduce the experimental builds, start from
+`0ad1d89` and apply the [bulk leaves patch](../research/goplsd-patches/darwin-apfs-bulk-leaves.patch),
+then the [bulk shallow patch](../research/goplsd-patches/darwin-apfs-bulk-shallow.patch).
+For the parallel variant, apply the [parallel shallow patch](../research/goplsd-patches/darwin-apfs-parallel-shallow.patch)
+on top. Use `scripts/scale_indexed_mcp.py` with the prepared offline corpus,
+the matching oracle, the exact Go SDK and backend, `--scenarios saved
+--contexts 1 --rounds 8 --repeats 1 --extended --smoke`, and the appropriate
+arm. The smoke flag allows explicit Darwin binary hashes in place of the
+frozen Linux hashes. The `indexed-mcp` arm calls each tool separately. The
+`indexed-batch` arm uses one freshness proof for the same pair.
+
+Reproduce the two trace trials from the bulk shallow build with the
+[stage trace patch](../research/goplsd-patches/darwin-indexed-stage-trace.patch).
+Run with 16 rounds and `--trace-log` to record the warm spans. Add
+`--profiles` on a separate trial when measuring process profiles. Retain the
+format and timing of standalone controls when interpreting a trace.
+
+### Grouping Git membership checks
+
+The resolver normally starts three `rev-parse` processes to verify the
+checkout root, shared administrative directory, and per-checkout Git
+administrative directory. The [Git membership patch](../research/goplsd-patches/darwin-git-membership-batch.patch)
+uses one `rev-parse` invocation when Git returns three unambiguous canonical
+paths. It retains the separate checks for aliases, embedded newlines, and
+unsupported output. The worktree listing and configuration checks remain in
+place. The workspace tests passed on macOS, including a linked worktree
+with a newline in its path and a listed nested checkout that disappeared.
+
+Two more matched local blocks compared the same parallel APFS build with
+and without this change. Each block used one saved-file client and eight
+verified warm pairs per build. The two control runs had medians of 200.1
+and 166.7 ms. The two candidate runs had medians of 144.3 and 145.2 ms.
+The cold interval starts at client attach, after service startup and project
+registration, and ends with the first verified pair.
+
+| Parallel APFS batch mode | Warm pairs | Pooled median | Observed range | Median warm burst | Median first cold answer |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Separate Git membership commands | 16 | 180.5 ms | 164.4–280.4 ms | 1.517 s | 16.30 s |
+| Grouped Git membership command | 16 | 145.0 ms | 141.3–184.1 ms | 1.184 s | 17.78 s |
+
+Grouped membership reduced warm p50 by 19.7% in this small comparison.
+The cold observations showed no improvement. Warm latency remains about
+four times the native reference from the first macOS block. The
+[raw Git membership trials](../research/performance-evidence/darwin-git-membership-observations.json.gz)
+record the four runs in execution order. To repeat the comparison, use the
+parallel APFS patch for both builds, apply the Git membership patch to the
+candidate, and use the `indexed-batch` arm and the unchanged saved workload.
+
+### Reusing the Go object-path encoder during indexing
+
+The process profile attributed 3.48 sampled CPU seconds to `objectpath.For`.
+Indexing called it for every supported occurrence. The
+[encoder reuse patch](../research/goplsd-patches/darwin-index-encoder-reuse.patch)
+uses one `objectpath.Encoder` per completed package and reuses the same
+symbol key for occurrences of the same Go object. The temporary cache
+expires when that package's facts are built. It retains no type objects in
+the published index. The semantic index race suite passed locally.
+
+Two separate matched blocks added this change on top of grouped Git
+membership and the parallel package proof. Each build verified eight warm
+pairs per trial against the same oracle. The cold endpoint includes the
+client attach and first verified `indexed-batch` pair.
+
+| Encoder strategy | First cold answer by trial | Median first cold answer | Warm pairs | Warm median and range |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh encoder per occurrence | 16.02 s, 18.35 s | 17.18 s | 16 | 153.6 ms (140.5–177.6 ms) |
+| Reuse within each package | 12.06 s, 15.41 s | 13.74 s | 16 | 155.8 ms (140.9–216.3 ms) |
+
+Cold latency fell 20% in this small comparison. The warm medians differed
+by 2.3 ms and the prototype had a wider range. The earlier macOS block
+recorded cold medians of 9.70 s for independent gopls and 10.34 s for
+shared gopls. The
+[raw encoder trials](../research/performance-evidence/darwin-index-encoder-observations.json.gz)
+retain the four runs and their order. Repeat the grouped Git build with and
+without the encoder patch on the same saved-file batch workload. CPU and
+peak allocation changes for the new build still need a separate profile.
+
 ## Verifying one observed Go source on macOS
 
 The indexed agent can verify a changed regular Go file through its pinned parent, then check the complete candidate checkout inventory. Over-budget growth, scope changes, and ambiguous or multiple modifications use the ordinary scan. The serial fallback also checks that a reusable generation survives hashing. A concurrent same-inode rewrite with a restored timestamp cannot bind an old digest to a new generation.

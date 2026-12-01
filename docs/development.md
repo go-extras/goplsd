@@ -145,6 +145,16 @@ verify their inputs. The service test
 replacement with restored mtime, waits for publication without sending a
 semantic request, and verifies divergent reference locations across worktrees.
 
+The Linux journal retains coverage only for supported filesystems across the
+observed directory and file paths. It polls the mount namespace before reusing
+an inventory and holds read leases through the last verification of read
+opens. It watches the ancestors of explicit files and falls back when a
+Go-provider entry follows a symlink. A tracked inventory invalidated during
+its initial scan requires a fresh portable scan before publication. Separately,
+the editor's advisory inotify source bounds traversal work during registration
+and rearming. An incomplete rearm requests reconciliation and switches back
+to polling. The editor retries an initial observation that reports `NotReady`.
+
 On macOS, indexed checkout verification can hash one changed Go source of up to
 1 MiB through its pinned parent directory. For an atomic replacement it can
 also verify the existing parent and its complete membership. It checks the

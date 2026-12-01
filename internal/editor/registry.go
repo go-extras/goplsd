@@ -103,6 +103,9 @@ func (r *Registry) Open(parent context.Context, spec manager.Spec, clientName st
 	defer func() {
 		cancel()
 		resultErr = errors.Join(resultErr, s.closeTransports())
+		if s.changeSource != nil {
+			resultErr = errors.Join(resultErr, s.changeSource.Close())
+		}
 		s.workers.Wait()
 		resultErr = errors.Join(resultErr, s.closeBindings())
 		r.mu.Lock()
