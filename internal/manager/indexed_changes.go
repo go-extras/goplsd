@@ -40,6 +40,9 @@ func (m *Manager) startCheckoutHints(e *entry, initial watch.Snapshot) {
 			m.queueCheckoutHintLocked(e)
 			m.mu.Unlock()
 		})
+		if e.ctx.Err() == nil {
+			m.countWatchFailure()
+		}
 	})
 }
 

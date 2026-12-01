@@ -15,7 +15,8 @@ import (
 // Inotify registrations are attached to opened directory objects. A replaced
 // pathname cannot redirect a kernel watch outside the already-open checkout.
 type linuxCheckoutHints struct {
-	file *os.File
+	file      *os.File
+	rootWatch int32
 }
 
 func openCheckoutHints(ctx context.Context, root string, snapshot Snapshot, limit int) (CheckoutHints, error) {
@@ -25,13 +26,14 @@ func openCheckoutHints(ctx context.Context, root string, snapshot Snapshot, limi
 	}
 	// #nosec G115 -- successful InotifyInit1 returns a nonnegative descriptor.
 	file := os.NewFile(uintptr(fd), "checkout-inotify")
-	if err := registerCheckoutDirs(ctx, fd, root, snapshot, limit); err != nil {
+	h := &linuxCheckoutHints{file: file}
+	if err := h.registerCheckoutDirs(ctx, fd, root, snapshot, limit); err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
-	return &linuxCheckoutHints{file: file}, nil
+	return h, nil
 }
 
-func registerCheckoutDirs(ctx context.Context, fd int, root string, snapshot Snapshot, limit int) (resultErr error) {
+func (h *linuxCheckoutHints) registerCheckoutDirs(ctx context.Context, fd int, root string, snapshot Snapshot, limit int) (resultErr error) {
 	caps, err := os.OpenRoot(root)
 	if err != nil {
 		return err
@@ -50,7 +52,11 @@ func registerCheckoutDirs(ctx context.Context, fd int, root string, snapshot Sna
 			return err
 		}
 		mask := uint32(unix.IN_CLOSE_WRITE | unix.IN_CREATE | unix.IN_DELETE | unix.IN_ATTRIB | unix.IN_MOVED_FROM | unix.IN_MOVED_TO | unix.IN_DELETE_SELF | unix.IN_MOVE_SELF | unix.IN_ONLYDIR)
-		_, err = unix.InotifyAddWatch(fd, "/proc/self/fd/"+strconv.FormatUint(uint64(dir.Fd()), 10), mask)
+		wd, err := unix.InotifyAddWatch(fd, "/proc/self/fd/"+strconv.FormatUint(uint64(dir.Fd()), 10), mask)
+		if name == "." && err == nil {
+			// #nosec G115 -- Linux watch descriptors have signed 32-bit ABI width.
+			h.rootWatch = int32(wd)
+		}
 		return errors.Join(err, dir.Close())
 	}
 	if err = add("."); err != nil {
@@ -93,7 +99,15 @@ func (h *linuxCheckoutHints) Run(ctx context.Context, wake func()) {
 			}
 			return
 		}
+		changed := false
 		for off := 0; off+unix.SizeofInotifyEvent <= n; {
+			mask := binary.NativeEndian.Uint32(buf[off+4 : off+8])
+			// #nosec G115 -- inotify encodes its signed descriptor as four bytes.
+			wd := int32(binary.NativeEndian.Uint32(buf[off : off+4]))
+			if mask&unix.IN_Q_OVERFLOW != 0 || wd == h.rootWatch && mask&(unix.IN_DELETE_SELF|unix.IN_MOVE_SELF|unix.IN_UNMOUNT|unix.IN_IGNORED) != 0 {
+				wake()
+				return
+			}
 			nameLen := int(binary.NativeEndian.Uint32(buf[off+12 : off+16]))
 			end := off + unix.SizeofInotifyEvent + nameLen
 			if end > n || end < off {
@@ -105,10 +119,12 @@ func (h *linuxCheckoutHints) Run(ctx context.Context, wake func()) {
 				name = name[:i]
 			}
 			if string(name) != ".git" {
-				wake()
-				break
+				changed = true
 			}
 			off = end
+		}
+		if changed {
+			wake()
 		}
 	}
 }

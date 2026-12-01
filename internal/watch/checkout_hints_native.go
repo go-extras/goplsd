@@ -47,6 +47,9 @@ func (h *nativeCheckoutHints) Run(ctx context.Context, wake func()) {
 			}
 			if checkoutHintPath(h.root, event.Name) {
 				wake()
+				if event.Name == h.root && event.Op.Has(fswatcher.Rename|fswatcher.Remove) {
+					return
+				}
 			}
 		case err, open := <-h.watcher.Errors:
 			if !open {
