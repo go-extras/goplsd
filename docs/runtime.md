@@ -160,7 +160,16 @@ validates the successor. The broker waits for prior result deliveries before
 replacing a generation and prunes unreferenced artifacts after publication.
 Indexed callers can share a dependency scan when they use the same pinned
 scope and were waiting before the scan began. Each later caller waits for its
-own observation window.
+own observation window. On qualifying Linux filesystems, the observer can
+retain the inventory and prove it is still current with kernel watches. The
+proof checks configured root identities, mount changes, and read opens while
+holding bounded file leases. Coverage includes the ancestors of explicit files.
+Go-provider symlinks, watch quota exhaustion, and unsupported filesystems use
+the ordinary observation path. If the journal detects a change while building
+a covered inventory, the broker starts a fresh ordinary scan before using it.
+When Linux supports unprivileged fanotify file identifiers, the journal uses
+inode marks for files and inotify for directory topology. Otherwise it can use
+inotify for both. The broker does not require elevated privileges.
 For a ready generation the indexed tool can perform its read before the
 filesystem scan and validate the result before delivery. If the scan detects a
 compatible source change, the broker can publish a successor and retry the
@@ -289,9 +298,10 @@ requests that registered before that observation started. The broker also
 verifies external content alongside the checkout observation. Both checks
 and the published generation must agree before delivery.
 Ordinary saved-source changes can reconcile the index and trigger one retry
-within the original request deadline. Indexed maintenance checks readiness in
-the background when the request queue is empty. A new query in the same index
-shard cancels the background check and verifies the result on its own path.
+within the original request deadline. Indexed contexts do not duplicate this
+proof with periodic background checkout walks. Their status reflects the last
+verified publication; every new query observes checkout and external inputs on
+its own path before delivery.
 
 Repeated checks of a bound single-module index can reuse Go build facts after
 verifying the checkout, configuration, and supported direct SDK by content.

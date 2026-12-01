@@ -193,18 +193,19 @@ type ContextStatus struct {
 }
 
 type Status struct {
-	Limits            Options         `json:"limits"`
-	Contexts          []ContextStatus `json:"contexts"`
-	Pending           int             `json:"pending"`
-	Active            int             `json:"active"`
-	Queued            int             `json:"queued"`
-	Closing           int             `json:"closing"`
-	Deliveries        int             `json:"deliveries"`
-	QueuedBytes       int64           `json:"queuedBytes"`
-	Initializations   int             `json:"initializations"`
-	LastEviction      string          `json:"lastEviction,omitempty"`
-	LastDrain         string          `json:"lastDrain,omitempty"`
-	Restarts          uint64          `json:"restarts"`
-	FreshnessFailures uint64          `json:"freshnessFailures"`
-	WatcherFailures   uint64          `json:"watcherFailures"`
+	Limits                Options         `json:"limits"`
+	Contexts              []ContextStatus `json:"contexts"`
+	Pending               int             `json:"pending"`
+	Active                int             `json:"active"`
+	Queued                int             `json:"queued"`
+	Closing               int             `json:"closing"`
+	Deliveries            int             `json:"deliveries"`
+	QueuedBytes           int64           `json:"queuedBytes"`
+	Initializations       int             `json:"initializations"`
+	LastEviction          string          `json:"lastEviction,omitempty"`
+	LastDrain             string          `json:"lastDrain,omitempty"`
+	Restarts              uint64          `json:"restarts"`
+	FreshnessFailures     uint64          `json:"freshnessFailures"`
+	WatcherFailures       uint64          `json:"watcherFailures"`
+	IndexedInventoryScans uint64          `json:"indexedInventoryScans"`
 }

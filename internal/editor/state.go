@@ -392,19 +392,54 @@ func offset(content []byte, p point) (int, bool) {
 	}
 	return start, units == p.Character
 }
-func (s *session) refresh(ctx context.Context) error {
+
+type refreshObservation struct {
+	previous watch.Snapshot
+	observed watch.Snapshot
+	snapshot watch.Snapshot
+	sequence uint64
+	unstable bool
+}
+
+func (s *session) observeRefresh(ctx context.Context) (refreshObservation, error) {
 	if s.editorRoot != s.spec.Root && !sameRoot(s.editorRoot, s.spec.Root) {
-		return s.failure(contract.CodeStaleGeneration, nil)
+		return refreshObservation{}, s.failure(contract.CodeStaleGeneration, nil)
 	}
-	snapshot, err := watch.Scan(ctx, s.watchOptions)
+	s.mu.Lock()
+	observation := refreshObservation{previous: s.inventory, observed: s.inventory, sequence: s.info.DiskSequence, unstable: s.diskUnstable}
+	if s.diskUnstable {
+		observation.observed = s.fencedDisk
+	}
+	s.mu.Unlock()
+	snapshot, err := watch.ScanReuse(ctx, s.watchOptions, observation.previous)
+	if err != nil {
+		return refreshObservation{}, err
+	}
+	observation.snapshot = snapshot
+	return observation, nil
+}
+
+func (s *session) refresh(ctx context.Context) error {
+	observation, err := s.observeRefresh(ctx)
 	if err != nil {
 		return err
 	}
+	return s.commitRefresh(ctx, observation)
+}
+
+func (s *session) commitRefresh(ctx context.Context, observation refreshObservation) error {
+	previous := observation.previous
+	observed := observation.observed
+	snapshot := observation.snapshot
 	s.mu.Lock()
-	previous := s.inventory
-	observed := previous
+	currentObserved := s.inventory
 	if s.diskUnstable {
-		observed = s.fencedDisk
+		currentObserved = s.fencedDisk
+	}
+	if s.info.DiskSequence != observation.sequence || s.inventory.Revision != previous.Revision ||
+		s.diskUnstable != observation.unstable || currentObserved.Revision != observed.Revision {
+		s.mu.Unlock()
+		return s.failure(contract.CodeNotReady, nil)
 	}
 	s.mu.Unlock()
 	for _, path := range s.spec.DeclarationFiles {
@@ -413,6 +448,11 @@ func (s *session) refresh(ctx context.Context) error {
 		if a != b || a && before.Digest != after.Digest {
 			return s.failure(contract.CodeStaleGeneration, nil)
 		}
+	}
+	// An unchanged stable observation has nothing to synchronize with native.
+	// Avoid holding the semantic lane for a protocol fence and a second scan.
+	if !observation.unstable && observed.Revision == snapshot.Revision {
+		return nil
 	}
 	if observed.Revision != snapshot.Revision {
 		s.mu.Lock()
@@ -433,7 +473,7 @@ func (s *session) refresh(ctx context.Context) error {
 	if err := s.fence(ctx); err != nil {
 		return err
 	}
-	after, err := watch.Scan(ctx, s.watchOptions)
+	after, err := watch.ScanReuse(ctx, s.watchOptions, snapshot)
 	if err != nil {
 		return err
 	}

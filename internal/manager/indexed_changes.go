@@ -6,6 +6,12 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
+type indexedPoll struct {
+	shard      string
+	cancel     context.CancelFunc
+	superseded bool
+}
+
 // Each indexed entry owns its listener until retirement. A single buffered
 // wake per entry and one manager worker bound background work during bursts.
 func (m *Manager) startCheckoutHints(e *entry, initial watch.Snapshot) {

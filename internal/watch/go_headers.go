@@ -66,8 +66,11 @@ func (o Options) FixGoHeaders(snapshot Snapshot) Options {
 }
 
 func sameGoHeaders(left, right *goHeaderPlan) bool {
+	if left == right {
+		return true
+	}
 	if left == nil || right == nil {
-		return left == right
+		return false
 	}
 	return (left.prefix == nil) == (right.prefix == nil) && maps.Equal(left.full, right.full) && maps.Equal(left.prefix, right.prefix)
 }

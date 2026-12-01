@@ -81,6 +81,7 @@ type session struct {
 	diskUnstable   bool
 	fencedDisk     watch.Snapshot // last fenced inventory while a stable observation is pending
 	watchOptions   watch.Options
+	changeSource   watch.ChangeSource
 	clientURIs     map[string]string // Windows native URI to client spelling, guarded by mu
 	editorRoot     string            // validated original spelling used by this LSP client
 	bindings       map[*Binding]struct{}
@@ -179,6 +180,13 @@ func (s *session) start(ctx context.Context) error {
 		return err
 	}
 	s.watchOptions = options
+	// Arm the advisory source before the baseline scan. Events racing with the
+	// scan may cause one redundant reconciliation, but cannot leave a later
+	// change invisible. Unsupported platforms retain the bounded poll fallback.
+	changeSource, changeErr := watch.NewChangeSource(ctx, options)
+	if changeErr == nil {
+		s.changeSource = changeSource
+	}
 	inventory, err := watch.Scan(ctx, options)
 	if err != nil {
 		return err
@@ -268,6 +276,37 @@ func (s *session) run(ctx, startup context.Context, initialized func()) error {
 }
 
 func (s *session) poll(ctx context.Context) error {
+	if s.changeSource != nil {
+		// Kernel queues are the immediate path. The ordinary bounded interval
+		// remains as defense against platform omissions such as mmap writes.
+		// Its expensive observation runs outside the semantic dispatch lane.
+		reconcile := time.NewTicker(s.registry.limits.PollInterval)
+		defer reconcile.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case _, ok := <-s.changeSource.Changes():
+				if !ok {
+					return s.pollInterval(ctx)
+				}
+				if batch := s.changeSource.Drain(); batch.First == 0 {
+					continue
+				}
+				if err := s.pollOnce(ctx); err != nil {
+					return err
+				}
+			case <-reconcile.C:
+				if err := s.pollOnce(ctx); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return s.pollInterval(ctx)
+}
+
+func (s *session) pollInterval(ctx context.Context) error {
 	ticker := time.NewTicker(s.registry.limits.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -275,24 +314,37 @@ func (s *session) poll(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			call, cancel := context.WithTimeout(ctx, s.registry.limits.RequestTimeout)
-			err := s.lock(call)
-			if err == nil {
-				err = s.refresh(call)
-				s.unlock()
-			}
-			cancel()
-			if err != nil {
-				var failure *contract.Error
-				if errors.As(err, &failure) && failure.Data().Code == contract.CodeNotReady {
-					// A disk write between the two scans invalidates delivery,
-					// but does not end the editor's unsaved-buffer lifetime.
-					continue
-				}
+			if err := s.pollOnce(ctx); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+func (s *session) pollOnce(ctx context.Context) error {
+	call, cancel := context.WithTimeout(ctx, s.registry.limits.RequestTimeout)
+	defer cancel()
+	return s.pollRefresh(call, s.observeRefresh)
+}
+
+func (s *session) pollRefresh(ctx context.Context, observe func(context.Context) (refreshObservation, error)) error {
+	observation, err := observe(ctx)
+	if err == nil {
+		if err = s.lock(ctx); err == nil {
+			err = s.commitRefresh(ctx, observation)
+			s.unlock()
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	var failure *contract.Error
+	if errors.As(err, &failure) && failure.Data().Code == contract.CodeNotReady {
+		// An interrupted observation is retried by a queued OS signal or the
+		// polling interval. The session still owns the unsaved buffers.
+		return nil
+	}
+	return err
 }
 func normalize(err error) error {
 	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, context.Canceled) {

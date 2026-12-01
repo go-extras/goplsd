@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ type scanner struct {
 	result    Snapshot
 	scopes    []scanScope
 	traversed map[string]bool
+	journal   *platformSnapshotJournal
 	buffer    [32 << 10]byte
 }
 
@@ -46,31 +48,53 @@ type scanner struct {
 // Explicit configuration trees bypass filters, while mandatory exclusions and
 // the original physical-root authorities remain in force in every pass.
 func Scan(ctx context.Context, options Options) (_ Snapshot, resultErr error) {
-	return scan(ctx, options, Snapshot{})
+	return scan(ctx, options, Snapshot{}, nil, reuseUnchangedSnapshot)
 }
 
 // ScanReuse avoids rereading regular-file content when the preceding complete
 // hash is bound to the same non-restorable platform change identity. A missing
 // or unsupported identity falls back to the ordinary content proof.
 func ScanReuse(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, resultErr error) {
-	return scan(ctx, options, previous)
+	return scan(ctx, options, previous, nil, reuseUnchangedSnapshot)
 }
 
-func scan(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, resultErr error) {
+// ScanIndexedCheckout verifies saved checkout inputs. On macOS, one changed
+// Go source can be rehashed and checked against the entire existing manifest.
+func ScanIndexedCheckout(ctx context.Context, options Options, previous Snapshot) (Snapshot, error) {
+	return scan(ctx, options, previous, nil, reuseCheckoutSnapshot)
+}
+
+type snapshotReuse func(context.Context, Options, Snapshot) (Snapshot, bool, error)
+
+func reuseCheckoutSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
+	if runtime.GOOS == "darwin" {
+		return reuseOneChangedSource(ctx, options, previous)
+	}
+	return reuseUnchangedSnapshot(ctx, options, previous)
+}
+
+func scan(ctx context.Context, options Options, previous Snapshot, journal *platformSnapshotJournal, reuse snapshotReuse) (_ Snapshot, resultErr error) {
 	options, err := Pin(options)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if snapshot, reused, err := reuseUnchangedSnapshot(ctx, options, previous); err != nil {
-		return Snapshot{}, err
-	} else if reused {
-		return snapshot, nil
+	// A retained plan only enumerates the inputs of its original scope. A
+	// changed plan may also require full content where the old one used a header.
+	if previous.reuseTree != nil && !options.SamePinnedScope(previous.reuseTree.scope) {
+		previous = Snapshot{}
+	}
+	if journal == nil {
+		if snapshot, reused, err := reuse(ctx, options, previous); err != nil {
+			return Snapshot{}, err
+		} else if reused {
+			return snapshot, nil
+		}
 	}
 	filters, err := parseFilters(options.Filters)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters,
+	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
 	roots := make(map[string]scanRoot, len(options.bindings))
 	defer func() {
@@ -119,6 +143,9 @@ func scan(ctx context.Context, options Options, previous Snapshot) (_ Snapshot, 
 	}
 	for index, scope := range s.scopes {
 		forced := index >= len(options.Roots)
+		if forced && s.journal != nil {
+			s.watchDirectoriesThrough(scope.base, filepath.Dir(scope.name))
+		}
 		if err := s.walkPath(scope.base.root, scope.name, scope.logical, scope.physical, nil, forced, 0, forced, false); err != nil {
 			return Snapshot{}, err
 		}
@@ -285,6 +312,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		if !os.SameFile(info, opened) {
 			return failure(contract.CodeNotReady, nil)
 		}
+		if s.journal != nil {
+			s.journal.watchDirectory(physical)
+		}
 		for _, ancestor := range ancestors {
 			if os.SameFile(ancestor, opened) {
 				return failure(contract.CodeInvalidConfiguration, nil)
@@ -325,7 +355,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if len(s.result.Entries) >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
-	if previous, ok := s.reuse(logical, physical, info); ok {
+	if previous, ok := s.reuse(logical, physical, info, shallow); ok {
 		after, err := parent.Lstat(name)
 		identity, supported := [reuseIdentitySize]byte{}, false
 		if err == nil {
@@ -333,6 +363,11 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 		if err == nil && supported && identity == previous.ReuseIdentity && os.SameFile(info, after) &&
 			info.Mode() == after.Mode() && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) {
+			if s.journal != nil {
+				if err := s.journal.watchFile(s.ctx, parent, name, physical, info, after, previous); err != nil {
+					return err
+				}
+			}
 			if after.Size() > s.options.MaxBytes-s.result.Bytes {
 				return failure(contract.CodeResourceExhausted, nil)
 			}
@@ -349,6 +384,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 	}
 	budget := s.options.MaxBytes - s.result.Bytes
+	beforeIdentity, _ := s.contentReuseIdentity(physical, info)
 	var digest [sha256.Size]byte
 	var after fs.FileInfo
 	var headerBytes int
@@ -379,20 +415,42 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 		return failure(code, err)
 	}
-	reuseIdentity, _ := s.contentReuseIdentity(physical, after)
-	if err := s.add(logical, Fingerprint{Digest: digest, ReuseIdentity: reuseIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}); err != nil {
+	if err := s.recordHashedFile(logical, physical, after, Fingerprint{
+		Digest: digest, ReuseIdentity: beforeIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes,
+	}); err != nil {
 		return err
 	}
-	s.result.Bytes += after.Size()
-	hashed := after.Size()
-	if headerBytes > 0 {
-		hashed = int64(headerBytes)
+	if s.journal != nil {
+		return s.journal.watchFile(s.ctx, parent, name, physical, info, after, s.result.Entries[logical])
+	}
+	return nil
+}
+
+// Bind the digest to the generation observed before hashing. A same-inode
+// writer can preserve size and mtime while the descriptor is being verified.
+func (s *scanner) recordHashedFile(logical, physical string, after fs.FileInfo, file Fingerprint) error {
+	if file.ReuseIdentity != ([reuseIdentitySize]byte{}) {
+		identity, supported := s.contentReuseIdentity(physical, after)
+		if supported && identity != file.ReuseIdentity {
+			return failure(contract.CodeNotReady, safefs.ErrChanged)
+		}
+		if !supported {
+			file.ReuseIdentity = [reuseIdentitySize]byte{}
+		}
+	}
+	if err := s.add(logical, file); err != nil {
+		return err
+	}
+	s.result.Bytes += file.Size
+	hashed := file.Size
+	if file.HeaderBytes > 0 {
+		hashed = int64(file.HeaderBytes)
 	}
 	s.result.HashedBytes += hashed
 	return nil
 }
 
-func (s *scanner) reuse(path, physical string, current fs.FileInfo) (Fingerprint, bool) {
+func (s *scanner) reuse(path, physical string, current fs.FileInfo, shallow bool) (Fingerprint, bool) {
 	previous, ok := s.previous[path]
 	if !ok || previous.Size != current.Size() || previous.Mode != current.Mode() ||
 		!previous.Modified.Equal(current.ModTime()) {
@@ -402,8 +460,13 @@ func (s *scanner) reuse(path, physical string, current fs.FileInfo) (Fingerprint
 	if !supported || identity != previous.ReuseIdentity {
 		return Fingerprint{}, false
 	}
-	limit := s.options.goHeaderLimit(path)
-	if limit == 0 && previous.HeaderBytes != 0 || limit > 0 && previous.HeaderBytes != limit {
+	limit := 0
+	if shallow {
+		limit = s.options.goHeaderLimit(path)
+	}
+	// Discovery must establish the boundary for the current plan. A cached
+	// full digest or a previously fixed prefix does not establish that boundary.
+	if limit < 0 || previous.HeaderBytes != limit {
 		return Fingerprint{}, false
 	}
 	return previous, true

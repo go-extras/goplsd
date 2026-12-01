@@ -1,0 +1,86 @@
+--- a/internal/workspace/discovery.go
++++ b/internal/workspace/discovery.go
+@@ -224,8 +224,20 @@
+ 	if err != nil {
+ 		return "", err
+ 	}
+-	// Query each path separately: Git's rev-parse output is newline terminated,
+-	// and newline characters inside legal checkout paths must stay intact.
++	// Git does not escape newlines in these paths. A complete three-line
++	// response proves its boundaries. Aliases and paths with embedded newlines
++	// use the separate canonical comparisons below.
++	paths, err := r.command(ctx, git, root, environment, []string{"rev-parse", "--path-format=absolute",
++		"--show-toplevel", "--git-common-dir", "--absolute-git-dir"})
++	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
++		return "", err
++	}
++	if err == nil {
++		parts := strings.SplitN(string(paths), "\n", 5)
++		if len(parts) == 4 && parts[0] == root && parts[1] == common && filepath.IsAbs(parts[2]) && parts[3] == "" {
++			return project.CanonicalPath(parts[2])
++		}
++	}
+ 	for _, query := range []struct{ flag, expected string }{{"--show-toplevel", root}, {"--git-common-dir", common}} {
+ 		data, err := r.command(ctx, git, root, environment, []string{"rev-parse", "--path-format=absolute", query.flag})
+ 		if err != nil {
+--- a/internal/workspace/resolve_test.go
++++ b/internal/workspace/resolve_test.go
+@@ -242,12 +242,12 @@
+ 	listed, err := r.Discover(t.Context(), p)
+ 	c.Assert(err, qt.IsNil)
+ 	c.Assert(listed, qt.HasLen, 6)
+-	c.Assert(gitCalls, qt.Equals, 2+3*len(listed))
++	c.Assert(gitCalls, qt.Equals, 2+len(listed))
+ 	gitCalls = 0
+ 	containing, err := r.DiscoverContaining(t.Context(), p, child)
+ 	c.Assert(err, qt.IsNil)
+ 	c.Check(containing, qt.ContentEquals, []Checkout{checkoutAt(t, listed, root), checkoutAt(t, listed, child)})
+-	c.Check(gitCalls, qt.Equals, 2+3*len(containing))
++	c.Check(gitCalls, qt.Equals, 2+len(containing))
+ 	for _, target := range []struct {
+ 		root     string
+ 		excluded []string
+@@ -262,7 +262,7 @@
+ 		c.Assert(err, qt.IsNil)
+ 		c.Check(resolved.Checkout, qt.DeepEquals, checkoutAt(t, listed, target.root))
+ 		c.Check(resolved.ExcludedRoots, qt.ContentEquals, target.excluded)
+-		c.Check(gitCalls, qt.Equals, 2+3*target.members)
++		c.Check(gitCalls, qt.Equals, 2+target.members)
+ 	}
+ 	// An unavailable record still bounds the parent while Git lists it.
+ 	c.Assert(os.Rename(child, filepath.Join(t.TempDir(), "moved")), qt.IsNil)
+--- a/internal/workspace/discovery_test.go
++++ b/internal/workspace/discovery_test.go
+@@ -9,6 +9,7 @@
+ 	"runtime"
+ 	"slices"
+ 	"strconv"
++	"strings"
+ 	"testing"
+ 	"time"
+ 
+@@ -301,3 +302,24 @@
+ 	c.Assert(profile.BuildFlags[0], qt.Equals, "private-input")
+ 	c.Assert(inspection.Profile.Environment, qt.IsNil)
+ }
++
++func TestCheckoutMembershipPreservesNewlinePath(t *testing.T) {
++	if runtime.GOOS == "windows" {
++		t.Skip("Windows disallows newlines in filenames")
++	}
++	root := repository(t)
++	child := filepath.Join(canonical(t, t.TempDir()), "linked\ncheckout")
++	gitCommand(t, root, "worktree", "add", "--detach", child, "HEAD")
++	r := testResolver(t)
++	environment := r.baseEnvironment()
++	git, err := executablePath("git", environment)
++	if err != nil {
++		t.Fatal(err)
++	}
++	common := filepath.Join(root, ".git")
++	want := strings.TrimSuffix(gitCommand(t, child, "rev-parse", "--absolute-git-dir"), "\n")
++	observed, err := r.checkoutMembership(t.Context(), git, child, common, environmentList(environment))
++	if err != nil || observed != want {
++		t.Fatalf("checkout membership = %q, %v, want %q", observed, err, want)
++	}
++}

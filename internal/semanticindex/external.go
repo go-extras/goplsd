@@ -175,6 +175,12 @@ type externalWitness struct {
 	observationReusedBytes atomic.Int64
 }
 
+func (w *externalWitness) close() {
+	if w != nil && w.observations != nil {
+		w.observations.Close()
+	}
+}
+
 func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
 	modules moduleInputScope, retain bool,
 ) (*externalWitness, watch.Snapshot, error) {
@@ -240,25 +246,16 @@ func newExternalWitness(options watch.Options, inputs watch.Snapshot, retain boo
 			witness.inputAliases = inputs.HasAliases
 		}
 	}
-	witness.observations = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
-		var observed watch.Snapshot
-		var err error
-		if len(witness.inputs) != 0 {
-			previous, restoreErr := restoreExternalInputs(witness.inputs, witness)
-			if restoreErr == nil {
-				observed, err = watch.ScanReuse(ctx, witness.options, previous)
-			} else {
-				observed, err = watch.Scan(ctx, witness.options)
-			}
-		} else {
-			observed, err = watch.Scan(ctx, witness.options)
+	previous := inputs
+	if len(witness.inputs) != 0 {
+		if restored, err := restoreExternalInputs(witness.inputs, witness); err == nil {
+			previous = restored
 		}
-		if err == nil {
-			witness.observationScans.Add(1)
-			witness.observationHashedBytes.Add(observed.HashedBytes)
-			witness.observationReusedBytes.Add(observed.ReusedBytes)
-		}
-		return observed, err
+	}
+	witness.observations = watch.NewSnapshotObservation(witness.options, previous, func(observed watch.Snapshot) {
+		witness.observationScans.Add(1)
+		witness.observationHashedBytes.Add(observed.HashedBytes)
+		witness.observationReusedBytes.Add(observed.ReusedBytes)
 	})
 	return witness
 }
@@ -310,11 +307,44 @@ func (e *Engine) shareWitness(candidate *externalWitness) *externalWitness {
 			current := snapshot.external
 			if current != nil && current.revision == candidate.revision && current.options.SamePinnedScope(candidate.options) &&
 				slices.Equal(current.moduleFiles, candidate.moduleFiles) {
+				if current != candidate {
+					e.closeExternalIfUnusedLocked(candidate)
+				}
 				return current
 			}
 		}
 	}
 	return candidate
+}
+
+// externalReferencedLocked reports whether a published snapshot or an owned
+// replacement handoff can still call the witness. The engine mutex is held.
+func (e *Engine) externalReferencedLocked(candidate *externalWitness) bool {
+	if candidate == nil {
+		return false
+	}
+	if e.publishingExternal == candidate {
+		return true
+	}
+	for _, live := range e.checkouts {
+		for _, snapshot := range live.versions {
+			if snapshot.external == candidate {
+				return true
+			}
+		}
+	}
+	for snapshot := range e.handoffs {
+		if snapshot.external == candidate {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) closeExternalIfUnusedLocked(candidate *externalWitness) {
+	if candidate != nil && !e.externalReferencedLocked(candidate) {
+		candidate.close()
+	}
 }
 
 // Current validates the external inputs of a published generation. The caller

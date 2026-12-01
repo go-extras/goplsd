@@ -7,25 +7,26 @@ import json
 from pathlib import Path
 
 import scale
-from scale_indexed_mcp import INDEXED_ARMS
+from scale_indexed_mcp import INDEXED_ARMS, SHARED
 from scale_indexed_report import plot, summarize
 from scale_report import save_chart
 
 
 WORKLOAD_KEYS = ("format", "platform", "fixture", "variant", "cache", "cgroup", "limits", "samples", "repeats",
-                 "harnessSHA256", "oracleSHA256", "backendManifestSHA256", "tools", "arms", "scenarios")
+                 "harnessSHA256", "oracleSHA256", "backendManifestSHA256", "tools", "arms", "scenarios",
+                 "requestedContexts")
 PALETTE = (("#526695", "o"), ("#b65f16", "s"), ("#0b796e", "D"), ("#8d4d8b", "^"), ("#424c58", "x"))
 
 
-def build_identity(data, independent):
-    if independent:
+def build_identity(data, native):
+    if native:
         vcs = data.get("backendVCS", {})
         # Older samples retain the exact backend digest but not its VCS fields.
         # Leave that revision unknown instead of attributing the unused broker.
         identity = {"revision": vcs.get("vcs.revision"),
                     "executableSHA256": data["tools"]["backendExecutableSHA256"]}
         if vcs and vcs.get("vcs.modified") != "false":
-            raise ValueError("independent gopls does not use a clean backend build")
+            raise ValueError("native gopls does not use a clean backend build")
         return identity
     vcs = data["brokerVCS"]
     if vcs["vcs.modified"] != "false":
@@ -51,10 +52,10 @@ def compare(variants):
             del current["arms"]
             if workload is None:
                 workload = current
-            allowed = tuple([arm] for arm in INDEXED_ARMS) + (["independent-gopls"],)
-            if current != workload or arms not in allowed or data["smoke"]:
+            native = arms in (["independent-gopls"], [SHARED])
+            if current != workload or not (native or len(arms) == 1 and arms[0] in INDEXED_ARMS) or data["smoke"]:
                 raise ValueError(f"{path.name} has a different workload")
-            identity = build_identity(data, arms == ["independent-gopls"])
+            identity = build_identity(data, native)
             if builds.setdefault(name, identity) != identity:
                 raise ValueError(f"{path.name} does not use the clean build for {name}")
             inputs.append({"variant": name, "file": path.name, "sha256": scale.digest(path)})

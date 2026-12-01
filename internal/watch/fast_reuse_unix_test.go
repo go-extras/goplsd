@@ -211,10 +211,20 @@ func TestParallelReuseFailsClosedForAliasesAndFilters(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	baseline, err := Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
+	limitedFiles := options
+	limitedFiles.MaxFiles = len(baseline.Entries) - 1
+	_, reused, err := reuseUnchangedSnapshot(t.Context(), limitedFiles, baseline)
+	c.Assert(err, qt.IsNil)
+	c.Check(reused, qt.IsFalse)
+	limitedBytes := options
+	limitedBytes.MaxBytes = baseline.Bytes - 1
+	_, reused, err = reuseUnchangedSnapshot(t.Context(), limitedBytes, baseline)
+	c.Assert(err, qt.IsNil)
+	c.Check(reused, qt.IsFalse)
 
 	filtered := options
 	filtered.Filters = []string{"-file-000.go"}
-	_, reused, err := reuseUnchangedSnapshot(t.Context(), filtered, baseline)
+	_, reused, err = reuseUnchangedSnapshot(t.Context(), filtered, baseline)
 	c.Assert(err, qt.IsNil)
 	c.Check(reused, qt.IsFalse)
 
