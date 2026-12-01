@@ -35,17 +35,21 @@ func contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byt
 	if !ok {
 		return [reuseIdentitySize]byte{}, false
 	}
-	var data [5 * 8]byte
 	// #nosec G115 -- the negative dev_t values were rejected above.
-	binary.LittleEndian.PutUint64(data[0:8], uint64(stat.Dev))
-	binary.LittleEndian.PutUint64(data[8:16], stat.Ino)
+	return darwinReuseKey(uint32(stat.Dev), stat.Ino, stat.Birthtimespec.Sec, stat.Birthtimespec.Nsec, generation), true
+}
+
+func darwinReuseKey(device uint32, inode uint64, bornSeconds, bornNanos int64, generation uint32) [reuseIdentitySize]byte {
+	var data [5 * 8]byte
+	binary.LittleEndian.PutUint64(data[0:8], uint64(device))
+	binary.LittleEndian.PutUint64(data[8:16], inode)
 	// #nosec G115 -- two's-complement bit encoding intentionally preserves pre-epoch birth times.
-	binary.LittleEndian.PutUint64(data[16:24], uint64(stat.Birthtimespec.Sec))
-	// #nosec G115 -- two's-complement bit encoding intentionally preserves the signed ABI field.
-	binary.LittleEndian.PutUint64(data[24:32], uint64(stat.Birthtimespec.Nsec))
+	binary.LittleEndian.PutUint64(data[16:24], uint64(bornSeconds))
+	// #nosec G115 -- the signed ABI field retains its bit pattern.
+	binary.LittleEndian.PutUint64(data[24:32], uint64(bornNanos))
 	binary.LittleEndian.PutUint64(data[32:40], uint64(generation))
 	digest := sha256.Sum256(data[:])
-	return [reuseIdentitySize]byte(digest[:reuseIdentitySize]), true
+	return [reuseIdentitySize]byte(digest[:reuseIdentitySize])
 }
 
 func fileGeneration(path string) (uint32, bool) {

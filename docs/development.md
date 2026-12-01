@@ -144,7 +144,12 @@ validates path-contiguous subtrees with at most four workers, hashes inputs that
 do not have a safe content identity, and shares the previous fingerprint map
 instead of cloning it. Directory membership, shallow roots, explicit files,
 Go-provider presence, root identity, and the final revision remain part of the
-proof. Unsupported platforms and layouts, any mismatch, or any I/O failure
+proof. On APFS, the verifier can open a directory stream relative to its
+pinned parent and check multiple selected files in two bulk attribute reads.
+A small leaf can use two descriptor-relative attribute checks per selected
+file. Shallow directory membership can reuse a qualified generation and
+access observation. Missing attributes, unsupported filesystems, and changed
+identities use the ordinary checks. Unsupported platforms and layouts, any mismatch, or any I/O failure
 fall back to a complete scan. The
 [parallel-validation result](indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory)
 records the production comparison and raw evidence.

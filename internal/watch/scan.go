@@ -473,6 +473,10 @@ func readDirectory(root *os.Root, visit func(string) error) (err error) {
 		return failure(contract.CodeUnavailableRoot, err)
 	}
 	defer func() { err = errors.Join(err, directory.Close()) }()
+	return readDirectoryStream(directory, visit)
+}
+
+func readDirectoryStream(directory *os.File, visit func(string) error) error {
 	for {
 		names, readErr := directory.Readdirnames(128)
 		for _, name := range names {
