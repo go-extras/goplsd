@@ -629,8 +629,12 @@
             <option value="macLeafLong">macOS · direct leaf streams over 40 rounds</option>
             <option value="macLeafDirect">macOS · direct leaf streams versus gopls</option>
             <option value="macLeafSave">macOS · first correct answer after saving</option>
-            <option value="macFreshnessDirect" selected>macOS · reviewed goplsd versus direct gopls</option>
+            <option value="macFreshnessDirect">macOS · reviewed goplsd versus direct gopls</option>
             <option value="macWorkerSplit">macOS · separate checkout and dependency caps</option>
+            <option value="macCheckoutMixed" selected>macOS · five worktrees and one editor versus gopls</option>
+            <option value="macAdaptiveCheckout">macOS · adaptive worker budget with an editor</option>
+            <option value="macCheckoutRepeat">macOS · reversed checkout-worker comparison</option>
+            <option value="macCheckoutSave">macOS · checkout workers after a save</option>
             <option value="macWorkerPilot">macOS · fixed worker cap in MCP</option>
             <option value="macWorkers">macOS · workers per filesystem observation</option>
             <option value="linuxFreshness">Linux · journal coverage and proof cost</option>
@@ -812,7 +816,7 @@
           <p>Each step has an automatic stop criterion. A microbenchmark win must survive the full indexed workload before it changes production.</p>
         </div>
         <div class="roadmap">
-          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Validate the checkout-only worker cap</h3><p>The scope pilot reduced warm CPU 13.1% with four dependency workers. Repeat at one and five active worktrees and include saves and editor overlays before changing the default.</p></div>
+          <div class="roadmap-time">Now</div><div class="roadmap-item"><h3>Attribute mixed-client CPU and native memory</h3><p>The fixed checkout cap regressed in a reverse-order run. The adaptive cap saved CPU and raised observed p95 in both mixed blocks. Separate broker and native costs before changing scheduling or retention.</p></div>
           <div class="roadmap-time">P0</div><div class="roadmap-item"><h3>Replace periodic polling with a change journal</h3><p>FSEvents on macOS and directory inotify on Linux feed manifest-index dirty sets. Overflow, gaps, replacement, and unsupported filesystems use the existing complete proof. Preserve both response fences.</p></div>
           <div class="roadmap-time">Fallback</div><div class="roadmap-item"><h3>Build two bulk metadata backends</h3><p>Use Linux <code>getdents64/statx</code> and macOS <code>getattrlistbulk</code> to make overflow reconciliation cheap. Stop if scanner CPU/allocations improve less than 20%.</p></div>
           <div class="roadmap-time">Parallel research</div><div class="roadmap-item"><h3>Prototype shared semantic base + delta</h3><p>Freeze one repository/build profile, fork 1/5/10 worktrees, modify bounded package sets, and compare total PSS and semantic answers against independent gopls.</p></div>
@@ -1159,13 +1163,52 @@
       },
       macWorkerSplit: {
         title: "A lower checkout cap reduces CPU in the scope pilot",
-        context: "One trial per scope variant, 40 correct pairs per trial. Lowering only the checkout cap saved 13.1% warm CPU. A lower dependency cap raised warm median latency.",
+        context: "One trial per scope variant, 40 correct pairs per trial. Lowering only the checkout cap saved 13.1% warm CPU in this pilot. The separately charted reverse-order repeat shows the latency regression.",
         evidence: "separating-checkout-and-dependency-worker-caps",
         metrics: [["Warm burst CPU", "s", 2], ["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1],
                   ["Five-client burst wall time", "s", 3], ["Dependency observations", "", 0]],
         rows: [["4 checkout, 4 dependency", "baseline", 12.75, 242.2, 321.5, 2.029, 23],
                ["1 checkout, 4 dependency", "candidate", 11.08, 232.4, 242.8, 1.861, 30],
                ["4 checkout, 1 dependency", "candidate", 12.31, 274.1, 281.2, 2.213, 23]]
+      },
+      macCheckoutMixed: {
+        title: "The indexed service retains a mixed-workload memory advantage",
+        context: "Five live saved-file clients and one editor with an unsaved overlay. Each arm verified 40 saved-file pairs and eight overlay queries. The warm CPU includes the editor and all five clients.",
+        evidence: "five-active-worktrees-with-an-editor-overlay",
+        metrics: [["Steady footprint", "MiB", 0], ["Sampled peak", "MiB", 0], ["Saved-file p50", "ms", 1],
+                  ["Observed saved-file p95", "ms", 1], ["Overlay p50", "ms", 2], ["Warm CPU", "s", 2]],
+        rows: [["Independent gopls processes", "baseline", 15704, 15929, 204.8, 592.5, 6.72, 11.18],
+               ["Shared gopls daemon", "baseline", 11587, 11587, 413.4, 723.1, 2.53, 11.01],
+               ["goplsd, four checkout workers", "candidate", 5932, 6908, 353.0, 643.8, 0.86, 18.77],
+               ["goplsd, one checkout worker", "candidate", 6447, 6892, 266.6, 421.7, 0.72, 14.40]]
+      },
+      macAdaptiveCheckout: {
+        title: "Adaptive checkout workers trade CPU for tail latency and footprint",
+        context: "Two mixed-workload blocks in opposite order. The CPU savings were 30.7% and 6.5%. Both blocks showed higher observed p95 and settled memory under the shared worker budget.",
+        evidence: "borrowing-extra-workers-across-checkout-observations",
+        metrics: [["Warm CPU", "s", 2], ["Saved-file p50", "ms", 1], ["Observed p95", "ms", 1],
+                  ["Steady footprint", "MiB", 0], ["Dependency observations", "", 0]],
+        rows: [["Block 1, four workers", "baseline", 18.77, 353.0, 643.8, 5932, 23],
+               ["Block 1, adaptive", "candidate", 13.00, 350.5, 681.2, 6790, 29],
+               ["Block 2, four workers", "baseline", 13.49, 237.0, 253.5, 6330, 23],
+               ["Block 2, adaptive", "candidate", 12.61, 247.7, 283.1, 6653, 30]]
+      },
+      macCheckoutRepeat: {
+        title: "The fixed checkout cap regresses in the reverse-order run",
+        context: "Five live worktrees per arm and 40 correct pairs per trial. CPU fell 3.9%, while warm median latency rose 83.8%.",
+        evidence: "reverse-order-repeat-with-saved-files",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed p95", "ms", 1], ["Warm burst CPU", "s", 2],
+                  ["Five-client burst wall time", "s", 3]],
+        rows: [["Four checkout workers", "baseline", 237.6, 244.5, 12.53, 1.899],
+               ["One checkout worker", "candidate", 436.8, 551.5, 12.04, 3.893]]
+      },
+      macCheckoutSave: {
+        title: "One checkout worker takes longer after an ordinary save",
+        context: "One save per arm. Each returned the edited oracle answer on the first attempt, preserving the index epoch and starting zero extra Go metadata jobs.",
+        evidence: "saving-a-function-body-edit-with-one-checkout",
+        metrics: [["Save to correct answer", "ms", 1], ["Warm pair p50", "ms", 1], ["CPU from write to correct answer", "s", 2]],
+        rows: [["Four checkout workers", "baseline", 379.7, 109.9, 0.89],
+               ["One checkout worker", "candidate", 413.0, 125.0, 0.73]]
       },
       macWorkerPilot: {
         title: "The lower cap saves CPU and raises warm latency",

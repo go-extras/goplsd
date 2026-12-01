@@ -3872,3 +3872,144 @@ adaptive checkout budget at one and five active worktrees, with an ordinary
 save and an active editor overlay. Reapply the two saved source patches to the
 pinned base and run the same saved-file sampler, reversing order in the next
 block. [Raw scope pilot and patches](../research/performance-evidence/darwin-apfs-worker-cap-scope-pilot.json.gz)
+
+## Repeating the checkout worker experiment
+
+### Reverse-order repeat with saved files
+
+The scope pilot ran the one-checkout-worker variant first. The repeat ran the
+four-worker control first and used the same two executable checksums, pinned
+backend, fixture, and oracle. Each arm ran eight warm rounds across five active
+worktrees. All 80 pairs matched. The warm p95 describes 40 correlated samples
+per arm. The lookup sent one batch containing a definition and an exact
+reference query. Neither MCP arm started a native session.
+
+| Checkout workers | Dependency workers | Warm p50 | Warm p95 | Warm CPU | Five-client burst wall time | Steady / peak footprint | Dependency observations including attach |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 4 | 237.6 ms | 244.5 ms | 12.53 s | 1.899 s | 474 / 1,009 MiB | 23 |
+| 1 | 4 | 436.8 ms | 551.5 ms | 12.04 s | 3.893 s | 519 / 998 MiB | 30 |
+
+The fixed checkout cap reversed its small warm median gain from the first
+pilot. In the repeat it lowered total CPU 3.9% and raised warm median by
+83.8%. Client medians ranged from 425 to 451 ms under the cap, compared with
+237–238 ms for the control. The cap raised latency across clients. Both
+variants performed 50 checkout observations. The same 23-to-30 dependency
+observation difference appeared in the earlier pilot, so the count alone
+cannot explain the changed timing. Reject the fixed cap for the default.
+
+### Saving a function-body edit with one checkout
+
+Both variants ran eight warm pairs and then saved the prepared edit. The
+first result matched the independently computed edited answer in each case.
+Both advanced their generation while retaining the same index epoch, and both
+recorded zero additional metadata jobs. The cap ran first. Each row represents
+one edit, with no transient failed attempts.
+
+| Checkout workers | Dependency workers | Warm median | Save to first correct answer | CPU from before write to correct answer |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 4 | 109.9 ms | 379.7 ms | 0.89 s |
+| 1 | 4 | 125.0 ms | 413.0 ms | 0.73 s |
+
+The single-worker cap lowered measured save CPU in the pair and increased
+save-to-answer latency by 8.8%. At one worktree, preserving single-observation
+parallelism matters for this workload.
+
+### Five active worktrees with an editor overlay
+
+Five clients issued the saved-file queries while a sixth client left an
+unsaved buffer open and queried a declaration present only in that buffer.
+The indexed arms held five indexed contexts and one native editor session.
+The ordinary gopls arms answered equivalent saved-file queries through LSP and
+used the same pinned backend and oracle. The cases ran in the order control,
+one checkout worker, shared gopls, and independent gopls. Each complete arm
+contributed 40 verified saved-file pairs and eight verified overlay queries.
+The table reports sampled Darwin process-tree physical footprint after a
+20-second settle interval. The 18 GiB guard applied to each trial.
+
+| Mode | Saved-file p50 | Saved-file p95 | Overlay p50 | Warm CPU | Five-client burst wall time | Steady / peak footprint |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Six independent gopls processes | 204.8 ms | 592.5 ms | 6.72 ms | 11.18 s | 2.297 s | 15,704 / 15,929 MiB |
+| One shared gopls daemon | 413.4 ms | 723.1 ms | 2.53 ms | 11.01 s | 3.829 s | 11,587 / 11,587 MiB |
+| goplsd with four checkout workers | 353.0 ms | 643.8 ms | 0.86 ms | 18.77 s | 3.358 s | 5,932 / 6,908 MiB |
+| goplsd with one checkout worker | 266.6 ms | 421.7 ms | 0.72 ms | 14.40 s | 2.429 s | 6,447 / 6,892 MiB |
+
+The four-worker goplsd used 62.2% less settled physical footprint than the
+independent processes and 48.8% less than the shared daemon. It answered
+saved-file queries 14.6% faster at the median than the shared daemon and
+1.72× slower than the independent processes. Its warm CPU exceeded both.
+The goplsd descendants accounted for 5,361 of the 5,932 settled MiB with one
+live native backend. The sampler groups the backend and other broker
+children in that role. These results describe the mixed workload with one
+native editor. The saved-file-only result remains a separate comparison.
+
+One checkout worker in the mixed pair reduced median saved-file latency by
+24.5% and warm CPU by 23.2%. The same cap regressed in the reversed
+saved-file run and the one-checkout edit. The opposite results justify
+retaining multiple workloads in any checkout scheduling gate. Each mixed
+variant contributed one trial and eight synchronized rounds. The settled
+memory figures come from one sample per trial after the 20-second interval.
+
+### Borrowing extra workers across checkout observations
+
+The experimental Darwin build gives every active indexed checkout observation
+one worker and lets it borrow from three additional slots shared by the
+manager. An isolated observation can still use four workers. Concurrent
+observations never wait for an extra slot. The budget stays reserved through
+validation and is released on return, including cancellation and fallback.
+The indexed dependency path and the native editor path use their own existing
+settings. The patch changes scheduling and partition sizes. It keeps both
+file-proof passes and the same publication and delivery checks.
+
+The `watch` and `manager` race suites passed on the experimental source. Three
+real-backend checks covered divergent worktrees, external module edits, and
+native editor versus indexed MCP isolation. The saved-file trial and the
+function-body edit trial used the same fixture as the preceding control.
+Both edit trials answered correctly on their first request, retained the
+index epoch, and started zero additional metadata jobs.
+
+| Workload and metric | Four checkout workers | Shared additional slots |
+| --- | ---: | ---: |
+| Five saved-file worktrees, warm p50 | 237.6 ms | 243.9 ms |
+| Five saved-file worktrees, warm CPU | 12.53 s | 11.90 s |
+| Five saved-file worktrees, dependency observations including attach | 23 | 30 |
+| One worktree, warm p50 | 109.9 ms | 105.2 ms |
+| One worktree, save to first correct answer | 379.7 ms | 360.9 ms |
+
+For saved-file-only traffic the budget limited the latency regression of the
+fixed cap and lowered CPU by about 5%. Median and p95 were still higher than
+the four-worker control at five worktrees. The small difference after one
+edit does not establish a save-path improvement.
+
+The mixed workload used two independent trials per build and reversed order
+in the second block. All 160 saved-file pairs and 32 warm overlay queries in
+these four trials passed. The first control is the same trial reported in the
+ordinary gopls comparison. The first adaptive trial ran after that comparison.
+The reverse block ran the adaptive trial immediately before its control.
+
+| Block | Mode | Saved-file p50 | Saved-file p95 | Warm CPU | Steady / peak footprint | Dependency observations including attach |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| First | Four checkout workers | 353.0 ms | 643.8 ms | 18.77 s | 5,932 / 6,908 MiB | 23 |
+| First | Shared additional slots | 350.5 ms | 681.2 ms | 13.00 s | 6,790 / 6,956 MiB | 29 |
+| Reverse | Four checkout workers | 237.0 ms | 253.5 ms | 13.49 s | 6,330 / 6,795 MiB | 23 |
+| Reverse | Shared additional slots | 247.7 ms | 283.1 ms | 12.61 s | 6,653 / 6,805 MiB | 30 |
+
+Mixed-workload CPU savings persisted at 30.7% in the first block and 6.5% in
+the reverse block. The effect size varied with the control trial. Median
+changed by −0.7% and +4.5%. Both blocks recorded a higher observed p95 and
+settled footprint for the adaptive build. The current policy does not earn
+promotion. The full tree's aggregate CPU alone leaves the contribution from
+native editor work unresolved. Separate the broker's own CPU from the
+continuously observed native process tree in the next measurement before
+attributing the first block's savings to scheduling. The mixed footprint
+also warrants profiling the retained native backend heap independently of the
+indexed service.
+
+All 13 cells completed within the 18 GiB guard on the local macOS arm64 host.
+The complete series verified 424 warm definition/reference pairs, 56 warm
+editor queries, and three first answers following saves. The raw attachment
+contains the adaptive patch, the binary digests, the individual outcomes, and
+the executable, backend, and workload provenance. To repeat, apply the
+patch to `83b3ac7`, use the same local resource sampler, set `--contexts 5` and
+`--rounds 8`, and select `mixed-editor` for the two paired blocks. For the
+single-worktree edit use `--scenarios saved --contexts 1 --save-body`. Keep
+`--memory-settle-seconds 20` and a new process tree per trial. [Raw samples and adaptive patch](../research/performance-evidence/darwin-checkout-worker-replication.json.gz) [Previous fixed-cap patch and scope pilot](../research/performance-evidence/darwin-apfs-worker-cap-scope-pilot.json.gz)
