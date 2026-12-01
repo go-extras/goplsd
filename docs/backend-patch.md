@@ -13,8 +13,8 @@ comparison path.
 | Upstream module | `golang.org/x/tools/gopls@v0.24.0` |
 | Upstream commit | `1f9922d1dcc5836d5c5bcb552c8fed230f885372` |
 | Upstream module sum | `h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=` |
-| Private variant | `v0.24.0-goplsd.2` |
-| Patch SHA-256 | `7f86185e6b9c0be3acd0bc1fdbf538ed90309689985b0f6d667fd2cb8eef9a6f` |
+| Private variant | `v0.24.0-goplsd.2-disk-update-research` |
+| Patch SHA-256 | `d69b9f28f05458dce14a209a8c259c876dd64efcd403df7d6dd96823c978496d` |
 | Build | Go 1.27 or newer; preferred compiler from `go.mod` |
 | Authentication | `bearer-file-v1` |
 | Discovery record | `GOPLSD_PRIVATE_MCP_V1` |
@@ -57,12 +57,23 @@ matrix omits it.
 | Authenticated discovery record and owner lifetime pipe | Private patch contract | Exact source/binary provenance and protocol readiness checks |
 | Initial-load progress title | Pinned observation of attempt completion | Never used alone as proof of successful package loading |
 | New-session filesystem cache invalidation | Private freshness patch | Fail-before/pass-after content regression and blocked-read epoch regression |
+| `goplsd/diskUpdateV1` | Private keeper request | Exact predecessor and successor source digests, pinned disk session and an independent broker freshness proof |
 
 Native attached MCP currently advertises an empty initialize `instructions`
 field. Upstream embeds instruction text but does not assign it in the attached
 server's `ServerOptions`; the bridge preserves what the backend actually returns.
 No semantic tool implementation is copied into goplsd. Readiness, workspace load,
 and freshness are separate facts.
+
+The broker may keep the saved-file MCP session open for a bounded ordinary
+source change. The backend checks the exact previous snapshot, the current
+regular-file content, and the unchanged source outside top-level function
+bodies before applying the ordinary disk transition. The broker verifies the
+complete input revision before publishing it. Refusal, cancellation before
+verification, changed package structure, and ambiguous results use the normal
+keeper reconstruction path. The maintenance watcher detects changes and can
+invalidate keeper readiness. The request path owns their application. Editor
+connections reject this method and maintain their own overlay state.
 
 ## Endpoint and lifetime ownership
 

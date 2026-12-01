@@ -855,3 +855,25 @@ func closeFile(file *os.File) error {
 	}
 	return err
 }
+
+type DiskSourceChange struct {
+	URI    string `json:"uri"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+// Only the pinned research variant advertises this acknowledged transition.
+// The receipt must name the same native handle as the original keeper.
+func (s *Session) AcknowledgeSourceChanges(ctx context.Context, events []DiskSourceChange) (bool, error) {
+	var reply struct {
+		Applied bool   `json:"applied"`
+		Session string `json:"session"`
+	}
+	if err := s.keeper.Call(ctx, "goplsd/diskUpdateV1", map[string]any{"changes": events}, &reply); err != nil {
+		return false, err
+	}
+	if reply.Session != s.keeper.Handle().SessionID {
+		return false, failure(contract.CodeStaleGeneration, s.Identity(), nil)
+	}
+	return reply.Applied, nil
+}

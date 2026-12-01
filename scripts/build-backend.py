@@ -13,8 +13,8 @@ import tempfile
 VERSION = "v0.24.0"
 REVISION = "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
 MODULE_SUM = "h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g="
-VARIANT = "v0.24.0-goplsd.2"
-PATCH_SUM = "7f86185e6b9c0be3acd0bc1fdbf538ed90309689985b0f6d667fd2cb8eef9a6f"
+VARIANT = "v0.24.0-goplsd.2-disk-update-research"
+PATCH_SUM = "d69b9f28f05458dce14a209a8c259c876dd64efcd403df7d6dd96823c978496d"
 
 
 def main():
@@ -69,7 +69,7 @@ def main():
         subprocess.run(["git", "apply", "--check", str(patch)], cwd=source, check=True)
         subprocess.run(["git", "apply", str(patch)], cwd=source, check=True)
         if not args.skip_tests:
-            for package, name in (("mcp", "private_mcp"), ("mcp", "private_bounds"), ("cache", "worksum_bounds"), ("cache", "worksum_fifo")):
+            for package, name in (("mcp", "private_mcp"), ("mcp", "private_bounds"), ("cache", "worksum_bounds"), ("cache", "worksum_fifo"), ("server", "disk_update")):
                 shutil.copyfile(root / ("patches/testdata/" + name + "_test.go"), source / ("internal/" + package + "/goplsd_" + name + "_test.go"))
             subprocess.run([go, "test", "-tags=goplsd_backend_qualification", "-count=1", "-timeout=60s", "-v",
                             "./internal/mcp", "./internal/server", "./internal/cache", "-run", "^TestGoplsd"],

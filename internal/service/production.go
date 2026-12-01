@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -109,4 +110,19 @@ func (s *poolSession) NotifyChanges(ctx context.Context, events []watch.Event) e
 		converted[i] = keeper.FileEvent{URI: event.URI, Type: event.Type}
 	}
 	return s.Session.NotifyChanges(ctx, converted)
+}
+
+func (s *poolSession) AcknowledgeSourceChanges(ctx context.Context, events []watch.Event,
+	previous, next watch.Snapshot,
+) (bool, error) {
+	converted := make([]supervisor.DiskSourceChange, len(events))
+	for i, event := range events {
+		path, err := watch.URIPath(event.URI)
+		if err != nil {
+			return false, err
+		}
+		old, new := previous.Entries[path], next.Entries[path]
+		converted[i] = supervisor.DiskSourceChange{URI: event.URI, Before: hex.EncodeToString(old.Digest[:]), After: hex.EncodeToString(new.Digest[:])}
+	}
+	return s.Session.AcknowledgeSourceChanges(ctx, converted)
 }

@@ -480,3 +480,315 @@
 +package cache
 +
 +const privateNonblockingRead = 0
+--- a/internal/lsprpc/lsprpc.go
++++ b/internal/lsprpc/lsprpc.go
+@@ -125,8 +125,8 @@
+ 	conn.Go(ctx,
+ 		protocol.Handlers(
+ 			handshaker(session, executable, s.daemon,
+-				protocol.ServerHandler(svr,
+-					jsonrpc2.MethodNotFound))))
++				privateDiskUpdates(svr, protocol.ServerHandler(svr,
++					jsonrpc2.MethodNotFound)))))
+ 
+ 	if s.daemon {
+ 		log.Printf("Session %s: connected", session.ID())
+--- /dev/null
++++ b/internal/server/goplsd_disk_update.go
+@@ -0,0 +1,254 @@
++package server
++
++import (
++	"bytes"
++	"context"
++	"crypto/sha256"
++	"encoding/hex"
++	"errors"
++	"go/ast"
++	"go/parser"
++	"go/token"
++	"io"
++	"os"
++	"path/filepath"
++	"strconv"
++	"strings"
++
++	"golang.org/x/tools/gopls/internal/cache"
++	"golang.org/x/tools/gopls/internal/protocol"
++)
++
++const maxDiskUpdateFile = 1 << 20
++const maxDiskUpdateBatch = 8 << 20
++
++// GoplsdDiskUpdate is an experiment on the exact qualified private variant.
++// The broker supplies digests from its independent old and new observations.
++type GoplsdDiskUpdate struct {
++	Changes []GoplsdDiskChange `json:"changes"`
++}
++
++type GoplsdDiskChange struct {
++	URI    protocol.DocumentURI `json:"uri"`
++	Before string               `json:"before"`
++	After  string               `json:"after"`
++}
++
++type GoplsdDiskReply struct {
++	Applied bool   `json:"applied"`
++	Session string `json:"session"`
++}
++
++type checkedDiskChange struct {
++	uri    protocol.DocumentURI
++	before [sha256.Size]byte
++	after  [sha256.Size]byte
++}
++
++// PrivateDiskUpdate verifies an existing disk snapshot and the changed bytes
++// before invoking gopls's ordinary on-disk transition.
++func (s *server) PrivateDiskUpdate(ctx context.Context, req GoplsdDiskUpdate) (GoplsdDiskReply, error) {
++	no := GoplsdDiskReply{Session: s.session.ID()}
++	if len(req.Changes) == 0 || len(req.Changes) > 64 {
++		return no, nil
++	}
++	views := s.session.Views()
++	if len(views) != 1 {
++		return no, nil
++	}
++	view := views[0]
++	rootName := view.Root().Path()
++	root, err := os.OpenRoot(rootName)
++	if err != nil {
++		return no, nil
++	}
++	defer root.Close()
++	published, release, err := view.Snapshot()
++	if err != nil {
++		return no, err
++	}
++	defer release()
++	if len(published.Overlays()) != 0 {
++		return no, nil
++	}
++	seen := map[protocol.DocumentURI]bool{}
++	batch := make([]checkedDiskChange, 0, len(req.Changes))
++	var notifications []protocol.FileEvent
++	budget := maxDiskUpdateBatch
++	for _, event := range req.Changes {
++		change, ok := diskChange(event)
++		if !ok || seen[change.uri] || ctx.Err() != nil {
++			return no, ctx.Err()
++		}
++		seen[change.uri] = true
++		rel, err := filepath.Rel(rootName, change.uri.Path())
++		if err != nil || !filepath.IsLocal(rel) {
++			return no, nil
++		}
++		old, err := checkedSnapshotBytes(ctx, published, change.uri, change.before, budget)
++		if err != nil {
++			return no, ctx.Err()
++		}
++		budget -= len(old)
++		fresh, err := checkedDiskBytes(root, rel, change.after, budget)
++		if err != nil || !sameGoSourceOutline(old, fresh) {
++			return no, ctx.Err()
++		}
++		budget -= len(fresh)
++		batch = append(batch, change)
++		notifications = append(notifications, protocol.FileEvent{URI: change.uri, Type: protocol.Changed})
++	}
++	if err := s.DidChangeWatchedFiles(ctx, &protocol.DidChangeWatchedFilesParams{Changes: notifications}); err != nil {
++		return no, err
++	}
++	current, done, err := view.Snapshot()
++	if err != nil {
++		return no, err
++	}
++	defer done()
++	if current == published {
++		return no, errors.New("native disk transition did not publish a successor")
++	}
++	for _, event := range batch {
++		if _, err := checkedSnapshotBytes(ctx, current, event.uri, event.after, maxDiskUpdateFile); err != nil {
++			return no, err
++		}
++	}
++	return GoplsdDiskReply{Applied: true, Session: s.session.ID()}, nil
++}
++
++func diskChange(event GoplsdDiskChange) (checkedDiskChange, bool) {
++	var change checkedDiskChange
++	uri, err := protocol.ParseDocumentURI(string(event.URI))
++	if err != nil || uri == "" || uri != event.URI {
++		return change, false
++	}
++	path := uri.Path()
++	if !filepath.IsAbs(path) || protocol.URIFromPath(path) != event.URI ||
++		filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
++		return change, false
++	}
++	if !decodeDiskDigest(event.Before, &change.before) || !decodeDiskDigest(event.After, &change.after) ||
++		change.before == change.after {
++		return change, false
++	}
++	change.uri = event.URI
++	return change, true
++}
++
++func decodeDiskDigest(text string, result *[sha256.Size]byte) bool {
++	if len(text) != len(result)*2 {
++		return false
++	}
++	_, err := hex.Decode(result[:], []byte(text))
++	return err == nil
++}
++
++func checkedSnapshotBytes(ctx context.Context, snapshot *cache.Snapshot, uri protocol.DocumentURI,
++	expected [sha256.Size]byte, budget int,
++) ([]byte, error) {
++	handle, err := snapshot.ReadFile(ctx, uri)
++	if err != nil {
++		return nil, err
++	}
++	content, err := handle.Content()
++	if err != nil {
++		return nil, err
++	}
++	if !handle.SameContentsOnDisk() || len(content) > min(maxDiskUpdateFile, budget) || sha256.Sum256(content) != expected {
++		return nil, errors.New("native disk snapshot did not match the observed digest")
++	}
++	return content, nil
++}
++
++func checkedDiskBytes(root *os.Root, path string, expected [sha256.Size]byte, budget int) ([]byte, error) {
++	info, err := root.Lstat(path)
++	if err != nil {
++		return nil, err
++	}
++	limit := min(maxDiskUpdateFile, budget)
++	if limit <= 0 || !info.Mode().IsRegular() || info.Size() > int64(limit) {
++		return nil, errors.New("native disk input was not a bounded regular file")
++	}
++	f, err := root.Open(path)
++	if err != nil {
++		return nil, err
++	}
++	defer f.Close()
++	opened, err := f.Stat()
++	if err != nil {
++		return nil, err
++	}
++	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
++		return nil, errors.New("native disk input changed on open")
++	}
++	content, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
++	if err != nil {
++		return nil, err
++	}
++	if len(content) > limit || sha256.Sum256(content) != expected {
++		return nil, errors.New("current disk input did not match the observed digest")
++	}
++	return content, nil
++}
++
++func sameGoSourceOutline(before, after []byte) bool {
++	old, ok := goSourceOutline(before)
++	if !ok {
++		return false
++	}
++	new, ok := goSourceOutline(after)
++	if !ok || len(old) != len(new) {
++		return false
++	}
++	for i := range old {
++		if !bytes.Equal(old[i], new[i]) {
++			return false
++		}
++	}
++	return true
++}
++
++// Preserve exact bytes outside top-level function bodies. Parser positions
++// use physical offsets. Special compiler and line directives in skipped
++// ranges require the ordinary loader, even if they appear unchanged.
++func goSourceOutline(source []byte) ([][]byte, bool) {
++	fset := token.NewFileSet()
++	parsed, err := parser.ParseFile(fset, "change.go", source, parser.ParseComments|parser.SkipObjectResolution)
++	if err != nil {
++		return nil, false
++	}
++	for _, spec := range parsed.Imports {
++		path, err := strconv.Unquote(spec.Path.Value)
++		if err != nil || path == "C" {
++			return nil, false
++		}
++	}
++	physical := fset.File(parsed.Pos())
++	var segments [][]byte
++	offset, commentIndex := 0, 0
++	for _, decl := range parsed.Decls {
++		fn, ok := decl.(*ast.FuncDecl)
++		if !ok || fn.Body == nil {
++			continue
++		}
++		left, right := fn.Body.Lbrace, fn.Body.Rbrace
++		for commentIndex < len(parsed.Comments) && parsed.Comments[commentIndex].End() <= left {
++			commentIndex++
++		}
++		for commentIndex < len(parsed.Comments) && parsed.Comments[commentIndex].Pos() < right {
++			comment := parsed.Comments[commentIndex]
++			commentIndex++
++			for _, line := range comment.List {
++				text := strings.TrimSpace(line.Text)
++				if strings.HasPrefix(text, "//go:") || strings.HasPrefix(text, "//line ") ||
++					strings.HasPrefix(text, "/*line ") || strings.HasPrefix(text, "// +build") {
++					return nil, false
++				}
++			}
++		}
++		segments = append(segments, source[offset:physical.Offset(left)+1])
++		offset = physical.Offset(right)
++	}
++	return append(segments, source[offset:]), true
++}
+--- /dev/null
++++ b/internal/lsprpc/goplsd_disk_update_wire.go
+@@ -0,0 +1,39 @@
++package lsprpc
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"os"
++
++	"golang.org/x/tools/gopls/internal/protocol"
++	"golang.org/x/tools/gopls/internal/server"
++	"golang.org/x/tools/internal/jsonrpc2"
++)
++
++const privateDiskUpdateV1 = "goplsd/diskUpdateV1"
++
++type privateDiskUpdater interface {
++	PrivateDiskUpdate(context.Context, server.GoplsdDiskUpdate) (server.GoplsdDiskReply, error)
++}
++
++func privateDiskUpdates(srv protocol.Server, next jsonrpc2.Handler) jsonrpc2.Handler {
++	return func(ctx context.Context, reply jsonrpc2.Replier, request jsonrpc2.Request) error {
++		if request.Method() != privateDiskUpdateV1 || os.Getenv("GOPLSD_MCP_TOKEN_FILE") == "" {
++			return next(ctx, reply, request)
++		}
++		if _, ok := request.(*jsonrpc2.Call); !ok {
++			return reply(ctx, nil, nil)
++		}
++		updater, ok := srv.(privateDiskUpdater)
++		if !ok {
++			return reply(ctx, nil, jsonrpc2.ErrMethodNotFound)
++		}
++		var payload server.GoplsdDiskUpdate
++		if err := json.Unmarshal(request.Params(), &payload); err != nil {
++			return reply(ctx, nil, fmt.Errorf("decode managed disk update: %w", jsonrpc2.ErrParse))
++		}
++		result, err := updater.PrivateDiskUpdate(ctx, payload)
++		return reply(ctx, result, err)
++	}
++}

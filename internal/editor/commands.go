@@ -54,6 +54,8 @@ func safeInvocation(command commandInvocation) bool {
 
 func commandAllowed(message envelope) bool {
 	switch message.Method {
+	case "goplsd/diskUpdateV1":
+		return false
 	case "workspace/executeCommand", "command/resolve":
 		var command commandInvocation
 		return json.Unmarshal(message.Params, &command) == nil && safeInvocation(command)

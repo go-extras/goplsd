@@ -666,10 +666,16 @@ func (m *Manager) sweep() {
 		m.mu.Unlock()
 		if session != nil && subscriptions != nil && state != "closing" && state != "closed" {
 			ctx, cancel := context.WithTimeout(e.ctx, m.options.RequestTimeout)
-			err := subscriptions.Poll(ctx, session.NotifyChanges)
-			if err != nil {
-				m.countWatchFailure()
+			var err error
+			if _, acknowledgesDiskChanges := session.(nativeSourceAcknowledger); !acknowledgesDiskChanges {
+				err = subscriptions.Poll(ctx, session.NotifyChanges)
+				if err != nil {
+					m.countWatchFailure()
+				}
 			}
+			// A receipt-capable keeper applies disk changes through refresh.
+			// Background observation still invalidates readiness, leaving the
+			// prior native snapshot intact for the next exact transition.
 			var snapshot watch.Snapshot
 			if err == nil {
 				snapshot, err = m.scan(ctx, e)

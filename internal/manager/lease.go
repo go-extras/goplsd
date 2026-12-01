@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -202,7 +204,8 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	m.mu.Lock()
 	session, subscriptions := e.session, e.subscriptions
 	healthy := session != nil && subscriptions != nil && session.Identity() == e.identity
-	previous := e.inventory.Revision
+	previousInventory := e.inventory
+	previous := previousInventory.Revision
 	m.mu.Unlock()
 	if healthy {
 		_, _, degraded := subscriptions.Status()
@@ -252,6 +255,18 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 		leases = append(leases, lease)
 	}
 	m.mu.Unlock()
+	if healthy && !e.spec.Indexed && observed == nil && inspect == nil && previous != snapshot.Revision {
+		if acknowledger, supported := session.(nativeSourceAcknowledger); supported {
+			if events := nativeSourceOnly(previousInventory, snapshot); len(events) != 0 {
+				if m.acknowledgeNativeSourceChange(ctx, e, session, acknowledger, subscriptions, events, previousInventory, snapshot) {
+					return nil
+				}
+				// The keeper may now own an unpublished disk snapshot. It
+				// cannot handle another caller until ordinary reconstruction.
+				healthy = false
+			}
+		}
+	}
 	if session != nil && subscriptions != nil {
 		// Deliver negotiated watch events even though the conservative freshness
 		// policy reconstructs the keeper rather than inventing a flush RPC.
@@ -782,4 +797,64 @@ func (l *Lease) Refresh(parent context.Context) (Metadata, error) {
 		return metadata, err
 	}
 	return metadata, nil
+}
+
+type nativeSourceAcknowledger interface {
+	AcknowledgeSourceChanges(context.Context, []watch.Event, watch.Snapshot, watch.Snapshot) (bool, error)
+}
+
+// Native in-place updates start with same-path edits to ordinary Go source.
+// The qualified backend checks the exact before and after source bytes.
+// Metadata, test files, topology changes, and ambiguous edits use reconstruction.
+func nativeSourceOnly(previous, next watch.Snapshot) []watch.Event {
+	if len(previous.Entries) != len(next.Entries) {
+		return nil
+	}
+	events := watch.Diff(previous, next)
+	if len(events) == 0 || len(events) > 64 {
+		return nil
+	}
+	for _, event := range events {
+		path, err := watch.URIPath(event.URI)
+		if err != nil || event.Type != watch.Changed || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		old, new := previous.Entries[path], next.Entries[path]
+		if !old.Mode.IsRegular() || !new.Mode.IsRegular() || old.Mode != new.Mode || old.Digest == new.Digest {
+			return nil
+		}
+	}
+	return events
+}
+
+func (m *Manager) acknowledgeNativeSourceChange(ctx context.Context, e *entry, session Session, acknowledger nativeSourceAcknowledger,
+	subscriptions *watch.Set, events []watch.Event, previous, snapshot watch.Snapshot,
+) bool {
+	if applied, err := acknowledger.AcknowledgeSourceChanges(ctx, events, previous, snapshot); err != nil || !applied {
+		return false
+	}
+	after, err := watch.ScanReuse(ctx, e.watchOptions, snapshot)
+	if err != nil || after.Revision != snapshot.Revision || !declarationsMatch(e, after) || ctx.Err() != nil {
+		return false
+	}
+	select {
+	case <-session.Done():
+		return false
+	default:
+	}
+	// The native receipt covered this exact transition. Preserve any
+	// registration whose baseline still contains other undelivered changes.
+	subscriptions.AdvanceAcknowledgedBaseline(previous, after)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entries[e.spec.Key] != e || m.closed || e.ctx.Err() != nil || e.session != session || e.identity != session.Identity() {
+		return false
+	}
+	e.inventory = after
+	e.snapshotToken = rand.Text()
+	e.fresh = true
+	e.failure = nil
+	e.state = "ready"
+	e.lastUsed = m.now()
+	return true
 }

@@ -219,6 +219,14 @@ wall-clock time of compilation. Release packaging sets its `version`, `commit`, 
 from immutable Git inputs. Native candidate qualification is separate from
 ordinary PR smoke and never publishes a release automatically.
 
+The qualified native keeper can apply supported ordinary saved Go source edits
+in place and verify the resulting revision before publishing it to MCP agents.
+Topology or configuration changes and edits outside the validated source shape
+reconstruct the disk keeper. Editor overlays remain isolated. The focused
+service regression is `TestNativeKeeperRetainsVerifiedDiskEdits` and the private
+wire regression is `TestVersionedNativeDiskProof`. Both use the native backend
+built and qualified from this checkout.
+
 ## Toolchain and first run
 
 [go.mod](../go.mod) is the source of truth for the minimum supported Go version

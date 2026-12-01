@@ -189,6 +189,25 @@ func (s *Set) Unregister(id string) error {
 	return nil
 }
 
+// AdvanceAcknowledgedBaseline advances only observations of the exact prior
+// revision after their owner has verified delivery of every change in that
+// revision transition. Both snapshots must come from this Set's pinned scope.
+func (s *Set) AdvanceAcknowledgedBaseline(previous, next Snapshot) int {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	advanced := 0
+	for id, registration := range s.registrations {
+		if registration.ready && registration.baseline.Revision == previous.Revision {
+			registration.baseline = next
+			s.registrations[id] = registration
+			advanced++
+		}
+	}
+	return advanced
+}
+
 // Poll advances observations only after the owner successfully delivers all
 // notifications. Failure preserves the old baseline for reconciliation.
 func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) error) error {
