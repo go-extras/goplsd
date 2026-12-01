@@ -16,12 +16,16 @@ type SnapshotJournal struct {
 // directories and files. Unsupported roots still receive a complete scan and
 // return a nil journal so callers retain their ordinary verification path.
 func ScanTracked(ctx context.Context, options Options, previous Snapshot) (Snapshot, *SnapshotJournal, error) {
+	return scanTracked(ctx, options, previous, reuseUnchangedSnapshot)
+}
+
+func scanTracked(ctx context.Context, options Options, previous Snapshot, reuse snapshotReuse) (Snapshot, *SnapshotJournal, error) {
 	pinned, err := Pin(options)
 	if err != nil {
 		return Snapshot{}, nil, err
 	}
 	journal := newPlatformSnapshotJournal(pinned)
-	snapshot, err := scan(ctx, pinned, previous, journal)
+	snapshot, err := scan(ctx, pinned, previous, journal, reuse)
 	if err != nil {
 		if journal != nil {
 			err = errors.Join(err, journal.close())
@@ -47,7 +51,7 @@ func finishTrackedScan(ctx context.Context, options Options, previous, snapshot 
 	}
 	// The observation saw a change during the inventory. Start a new
 	// portable proof from the previously published inputs, not this scan.
-	snapshot, err = scan(ctx, options, previous, nil)
+	snapshot, err = ScanReuse(ctx, options, previous)
 	return snapshot, nil, err
 }
 
@@ -69,6 +73,7 @@ func (j *SnapshotJournal) Close() error {
 }
 
 type snapshotObservationState struct {
+	reuse    snapshotReuse
 	options  Options
 	previous Snapshot
 	journal  *SnapshotJournal
@@ -81,7 +86,17 @@ type snapshotObservationState struct {
 // proof for later callers. Unsupported or invalidated journals fail closed to
 // a new complete tracked scan.
 func NewSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot)) *Observation[Snapshot] {
-	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan}
+	return newSnapshotObservation(options, initial, onScan, reuseUnchangedSnapshot)
+}
+
+// NewCheckoutSnapshotObservation uses the indexed checkout verifier when
+// the platform has no authoritative event journal for this observation.
+func NewCheckoutSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot)) *Observation[Snapshot] {
+	return newSnapshotObservation(options, initial, onScan, reuseCheckoutSnapshot)
+}
+
+func newSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot), reuse snapshotReuse) *Observation[Snapshot] {
+	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan, reuse: reuse}
 	return newObservationWithCleanup(state.scan, state.close)
 }
 
@@ -104,7 +119,7 @@ func (s *snapshotObservationState) scan(ctx context.Context) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 	}
-	snapshot, journal, err := ScanTracked(ctx, s.options, s.previous)
+	snapshot, journal, err := scanTracked(ctx, s.options, s.previous, s.reuse)
 	if err != nil {
 		return Snapshot{}, err
 	}

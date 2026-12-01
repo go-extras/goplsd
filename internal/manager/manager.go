@@ -277,8 +277,11 @@ func (m *Manager) watchOptions(spec Spec) watch.Options {
 
 func (m *Manager) scan(ctx context.Context, e *entry) (watch.Snapshot, error) {
 	m.mu.Lock()
-	options, previous := e.watchOptions, e.inventory
+	options, previous, indexed := e.watchOptions, e.inventory, e.spec.Indexed
 	m.mu.Unlock()
+	if indexed {
+		return watch.ScanIndexedCheckout(ctx, options, previous)
+	}
 	return watch.ScanReuse(ctx, options, previous)
 }
 
@@ -308,7 +311,7 @@ func (m *Manager) initialize(e *entry) {
 			m.mu.Lock()
 			inventory := e.inventory
 			m.mu.Unlock()
-			e.indexedInventory = watch.NewSnapshotObservation(e.watchOptions, inventory, func(watch.Snapshot) {
+			e.indexedInventory = watch.NewCheckoutSnapshotObservation(e.watchOptions, inventory, func(watch.Snapshot) {
 				m.mu.Lock()
 				m.indexedInventoryScans++
 				m.mu.Unlock()

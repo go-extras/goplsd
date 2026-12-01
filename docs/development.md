@@ -155,6 +155,13 @@ the editor's advisory inotify source bounds traversal work during registration
 and rearming. An incomplete rearm requests reconciliation and switches back
 to polling. The editor retries an initial observation that reports `NotReady`.
 
+On macOS, indexed checkout verification can hash one changed Go source of up to
+1 MiB through its pinned parent directory. For an atomic replacement it can
+also verify the existing parent and its complete membership. It checks the
+entire proposed manifest before returning the new inventory. Multiple edits,
+unrecognized change identities, unsupported layouts, and budget violations
+continue through the complete scan.
+
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
 from the [request-trace patch](../research/goplsd-patches/request-trace.patch),

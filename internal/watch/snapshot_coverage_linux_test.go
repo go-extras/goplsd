@@ -39,7 +39,7 @@ func TestTrackedScanDiscardsInventoryAfterObservedChange(t *testing.T) {
 	}
 	c.Assert(journal, qt.IsNotNil)
 	t.Cleanup(func() { c.Check(journal.close(), qt.IsNil) })
-	tentative, err := scan(t.Context(), options, Snapshot{}, journal)
+	tentative, err := scan(t.Context(), options, Snapshot{}, journal, reuseUnchangedSnapshot)
 	c.Assert(err, qt.IsNil)
 	c.Assert(journal.hasCoverage(), qt.IsTrue)
 	added := filepath.Join(root, "added.go")

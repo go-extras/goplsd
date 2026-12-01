@@ -8,6 +8,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func fileGeneration(path string) (uint32, bool) {
+	attrs, ok := fileChangeAttributes(path)
+	return attrs.Generation, ok
+}
+
 func TestFileGenerationTracksDataChanges(t *testing.T) {
 	name := filepath.Join(t.TempDir(), "source.go")
 	write(t, name, "package a\n")

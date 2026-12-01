@@ -31,8 +31,8 @@ func contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byt
 	if !ok || stat.Dev < 0 {
 		return [reuseIdentitySize]byte{}, false
 	}
-	generation, ok := fileGeneration(path)
-	if !ok {
+	attrs, ok := fileChangeAttributes(path)
+	if !ok || !attrs.matchesFile(stat) {
 		return [reuseIdentitySize]byte{}, false
 	}
 	var data [5 * 8]byte
@@ -43,32 +43,48 @@ func contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byt
 	binary.LittleEndian.PutUint64(data[16:24], uint64(stat.Birthtimespec.Sec))
 	// #nosec G115 -- two's-complement bit encoding intentionally preserves the signed ABI field.
 	binary.LittleEndian.PutUint64(data[24:32], uint64(stat.Birthtimespec.Nsec))
-	binary.LittleEndian.PutUint64(data[32:40], uint64(generation))
+	binary.LittleEndian.PutUint64(data[32:40], uint64(attrs.Generation))
 	digest := sha256.Sum256(data[:])
 	return [reuseIdentitySize]byte(digest[:reuseIdentitySize]), true
 }
 
-func fileGeneration(path string) (uint32, bool) {
+// Darwin packs getattrlist fields on four-byte boundaries, including 64-bit
+// values. Keep their ABI order and decode those values without Go padding.
+type darwinFileChange struct {
+	Length       uint32
+	Returned     attributeSet
+	Device       int32
+	BirthSeconds [8]byte
+	BirthNanos   [8]byte
+	Generation   uint32
+	FileID       [8]byte
+}
+
+func (a darwinFileChange) matchesFile(stat *syscall.Stat_t) bool {
+	// #nosec G115 -- compare the signed ABI timestamp by its two's-complement bits.
+	return a.Device == stat.Dev && binary.NativeEndian.Uint64(a.FileID[:]) == stat.Ino &&
+		binary.NativeEndian.Uint64(a.BirthSeconds[:]) == uint64(stat.Birthtimespec.Sec) &&
+		binary.NativeEndian.Uint64(a.BirthNanos[:]) == uint64(stat.Birthtimespec.Nsec)
+}
+
+func fileChangeAttributes(path string) (darwinFileChange, bool) {
+	var result darwinFileChange
 	name, err := unix.BytePtrFromString(path)
 	if err != nil {
-		return 0, false
+		return darwinFileChange{}, false
 	}
+	const required = unix.ATTR_CMN_DEVID | unix.ATTR_CMN_CRTIME | unix.ATTR_CMN_GEN_COUNT | unix.ATTR_CMN_FILEID
 	attributes := unix.Attrlist{
 		Bitmapcount: unix.ATTR_BIT_MAP_COUNT,
-		Commonattr:  unix.ATTR_CMN_RETURNED_ATTRS | unix.ATTR_CMN_GEN_COUNT,
+		Commonattr:  unix.ATTR_CMN_RETURNED_ATTRS | required,
 	}
-	result := struct {
-		Length     uint32
-		Returned   attributeSet
-		Generation uint32
-	}{}
 	//nolint:staticcheck // A libSystem wrapper would require cgo; the pure-Go release uses this stable Darwin ABI and fails closed on errno.
 	// #nosec G103 -- the synchronous documented syscall receives exact live request/result buffers and retains neither pointer.
 	_, _, errno := unix.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&attributes)), uintptr(unsafe.Pointer(&result)), unsafe.Sizeof(result), unix.FSOPT_ATTR_CMN_EXTENDED|unix.FSOPT_NOFOLLOW, 0)
-	if errno != 0 || result.Returned.Commonattr&unix.ATTR_CMN_GEN_COUNT == 0 || result.Generation == 0 {
-		return 0, false
+	if errno != 0 || result.Length != uint32(unsafe.Sizeof(result)) || result.Returned.Commonattr&required != required || result.Generation == 0 {
+		return darwinFileChange{}, false
 	}
-	return result.Generation, true
+	return result, true
 }
 
 // ATTR_CMN_RETURNED_ATTRS yields attribute_set_t, not the request-side
