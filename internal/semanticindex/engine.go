@@ -410,10 +410,14 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 			if err != nil {
 				return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
 			}
+			payload.importerKey, err = version.importerKey(payload.exports, stats)
+			if err != nil {
+				return nil, err
+			}
 		} else {
 			stats.Hits++
 		}
-		keys[input.ImportPath] = key
+		keys[input.ImportPath] = payload.importerKey
 		batch.artifacts[input.ImportPath] = payload
 		set[input.ImportPath] = binding{payload, !input.DepOnly}
 	}

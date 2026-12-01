@@ -46,11 +46,27 @@ type source struct {
 	path string // Nonempty when the data still needs to be read for analysis.
 }
 
+type inputKey struct {
+	Name, Digest string
+	GoSource     bool
+}
+
+type packageKeyInputs struct {
+	Toolchain, Namespace, Name, ImportPath, Directory string
+	DependencyOnly                                    bool
+	Module                                            *moduleKey
+	Tags                                              []string
+	Files                                             []inputKey
+	ImportMap                                         map[string]string
+}
+
 type packageVersion struct {
-	input   packageInput
-	key     string
-	local   string
-	sources []source
+	identity     packageKeyInputs
+	dependencies json.RawMessage
+	input        packageInput
+	key          string
+	local        string
+	sources      []source
 }
 
 // Work records the verified inputs and analysis performed for one publication.
@@ -417,10 +433,6 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 	if err != nil {
 		return packageVersion{}, err
 	}
-	type inputKey struct {
-		Name, Digest string
-		GoSource     bool
-	}
 	var files []inputKey
 	var sources []source
 	for fileSet, names := range [][]string{pkg.GoFiles, pkg.EmbedFiles, pkg.SFiles, pkg.SysoFiles} {
@@ -456,14 +468,7 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 	// The artifact depends on the selected Go graph and bytes, including
 	// language version and source positions. Declaration text is verified
 	// separately and may differ between equivalent builds.
-	value := struct {
-		Toolchain, Namespace, Name, ImportPath, Directory string
-		DependencyOnly                                    bool
-		Module                                            *moduleKey
-		Tags                                              []string
-		Files                                             []inputKey
-		ImportMap                                         map[string]string
-	}{b.toolchain, b.namespace, pkg.Name, pkg.ImportPath, logical(b.root, pkg.Dir), pkg.DepOnly,
+	value := packageKeyInputs{b.toolchain, b.namespace, pkg.Name, pkg.ImportPath, logical(b.root, pkg.Dir), pkg.DepOnly,
 		config, b.tags, files, pkg.ImportMap}
 	encoded, err := json.Marshal(value)
 	if err != nil {
@@ -475,7 +480,38 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 		return packageVersion{}, err
 	}
 	return packageVersion{input: pkg, key: b.stats.digest(append([]byte(local), deps...)),
-		local: local, sources: sources}, nil
+		local: local, sources: sources, identity: value, dependencies: deps}, nil
+}
+
+// importerKey identifies the exact input available to a downstream checker.
+// The owning artifact still uses all source bytes. Limit the cutoff to local
+// packages and preserve configuration, logical file names, non-Go input
+// digests, import aliases, and all transitive dependency identities.
+func (v packageVersion) importerKey(exports []byte, stats *Work) (string, error) {
+	if strings.HasPrefix(v.identity.Directory, "external:") || len(exports) == 0 {
+		return v.key, nil
+	}
+	// The package key has already been encoded. This file list belongs only
+	// to this construction and is discarded when the build step returns.
+	for i := range v.identity.Files {
+		if v.identity.Files[i].GoSource {
+			v.identity.Files[i].Digest = ""
+		}
+	}
+	start := time.Now()
+	exportDigest := sha256.Sum256(exports)
+	stats.BytesHashed += int64(len(exports))
+	stats.elapsed("sha256-and-encoding", start)
+	proof := struct {
+		Inputs       packageKeyInputs
+		Dependencies json.RawMessage
+		Exports      [sha256.Size]byte
+	}{v.identity, v.dependencies, exportDigest}
+	encoded, err := json.Marshal(proof)
+	if err != nil {
+		return "", err
+	}
+	return stats.digest(encoded), nil
 }
 
 func normalizedTags(tags []string) []string {

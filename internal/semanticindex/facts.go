@@ -33,11 +33,12 @@ type occurrence struct {
 }
 
 type artifact struct {
-	key     string
-	local   string
-	exports []byte
-	facts   factIndex
-	headers map[string]watch.GoHeader
+	importerKey string
+	key         string
+	local       string
+	exports     []byte
+	facts       factIndex
+	headers     map[string]watch.GoHeader
 }
 
 type factIndex interface {
