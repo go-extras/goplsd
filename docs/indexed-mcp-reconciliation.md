@@ -5434,3 +5434,65 @@ separate processes and applies to this pair of trials. Only the admission
 candidate has a matching indexed ten-only control. The combined APFS row
 therefore reports whole-boundary CPU.
 [Raw retry and diagnostic driver patch](../research/performance-evidence/darwin-paced-editor-shared-retry.json.gz)
+
+
+## Isolate the APFS directory proof with a live editor
+
+The candidate applies bulk directory attributes, qualified shallow membership,
+and relative small-leaf verification to the exact admission candidate. The
+experiment uses five concurrent saved-file agents and one native editor. It
+shifts an oracle reference in the unsaved overlay, verifies 60 agent pairs
+and 12 editor queries per completed cell, and confirms one native editor
+session in each indexed arm. The planned second block reversed the arm order.
+Control B stopped on an RPC error before its first verified agent answer.
+The report preserves the failed attempt and a retry after the direct arms.
+
+| Mode | Outcome | Agent p50 / observed p95 | Warm CPU | Broker own CPU | Settled footprint | Editor p50 | Checkout / external scans |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Admission control A | Complete | 618.2 / 1,756.3 ms | 41.94 s | 32.12 s | 6,424.4 MiB | 1.50 ms | 60 / 24 |
+| APFS directory proof A | Complete | 370.2 / 1,064.8 ms | 29.21 s | 21.91 s | 5,793.9 MiB | 3.16 ms | 60 / 27 |
+| Admission control B | 0 ready, RPC error | — | — | — | — | — | — |
+| APFS directory proof B | Complete | 345.8 / 1,059.5 ms | 27.48 s | 20.06 s | 5,131.9 MiB | 2.92 ms | 60 / 24 |
+| Admission control B, retry | Complete | 617.9 / 1,204.3 ms | 37.52 s | 31.37 s | 6,782.0 MiB | 4.94 ms | 60 / 24 |
+| Retained shared gopls | Complete | 603.5 / 1,093.1 ms | 27.44 s | — s | 12,189.6 MiB | 3.31 ms | — |
+| Independent gopls processes | Complete | 346.1 / 1,014.8 ms | 25.58 s | — s | 14,925.2 MiB | 11.29 ms | — |
+
+Block A measured 618.2 to 370.2 ms p50 and 41.94 to 29.21 s whole-tree warm
+CPU. Broker own CPU moved from 32.12 to 21.91 s. Checkout proof counts were
+60 and 60. External counts were 24 and 27.
+
+The B comparison with the later control retry measured 617.9 to 345.8 ms p50
+and 37.52 to 27.48 s whole-tree warm CPU. Broker own CPU moved from 31.37 to
+20.06 s. Checkout proof counts were 60 and 60. External counts were 24 and
+24.
+
+Proof counts include the query burst and both settle windows after admission.
+The status calls run outside measured warm CPU. The direct controls use the
+same pinned backend and oracle. Each direct mode runs once. Each settled
+footprint is one sample taken after ten seconds. Before the warm burst,
+all arms wait 20 seconds after their first verified answers.
+
+The candidate cut p50 by 40.1% against control A and by 44.0% against the
+later control B retry. Whole-tree CPU fell by 30.4% and 26.8%. Both candidate
+cells recorded 60 checkout scans and zero external bytes rehashed. External
+scan counts stayed the same in the B comparison and rose in A. The savings
+therefore survive the same number of checkout scans, with no decrease in
+external checks.
+
+The candidate's 345.8–370.2 ms p50 was close to independent gopls at
+346.1 ms. The two candidate samples used 61.2%–65.6% less settled physical
+footprint. Independent gopls used 25.58 CPU seconds in the warm phase and
+the indexed candidate used 27.48–29.21 s. Shared gopls measured 603.5 ms
+p50 in its one cell. These direct controls describe the measured host and
+five concurrent saved-file agents with a live editor.
+
+The exact candidate passed the Darwin race suites, the directory proof
+regressions, and the three real-backend isolation and external-change checks.
+The watch tests cross-compiled for Linux arm64 and Windows amd64. Apply the
+archived source patch to the admission candidate and run `--contexts 5
+--scenarios mixed-editor --rounds 12 --extended --smoke
+--pre-warm-settle-seconds 20 --memory-settle-seconds 10` with the same prepared
+fixture, Go SDK, and backend. The diagnostic retry completed, and the first
+control B failure remains in the raw samples.
+[Tested candidate source](https://github.com/go-extras/goplsd/commit/54253571dddea88ee0e265f44a25dadfd7d8562c)
+[Raw attempts, exact patches, and checks](../research/performance-evidence/darwin-bound-directory-proof.json.gz)
