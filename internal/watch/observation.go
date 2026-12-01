@@ -3,10 +3,12 @@ package watch
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 type observationBatch[T any] struct {
 	done    chan struct{}
+	started time.Time
 	waiters int
 	cancel  context.CancelFunc
 	value   T
@@ -14,9 +16,9 @@ type observationBatch[T any] struct {
 }
 
 // Observation takes one observation for the callers registered before
-// it starts. Arrivals during a scan wait for the next scan, even if the active
-// scan hasn't reached their files. A queued or completed scan is never cached
-// as evidence for a later call.
+// it starts. Arrivals registered during a scan wait for the next scan, even
+// if the active scan has not reached their files. A completed scan cannot
+// serve a new observer.
 type Observation[T any] struct {
 	mu      sync.Mutex
 	scan    func(context.Context) (T, error)
@@ -36,6 +38,13 @@ func newObservationWithCleanup[T any](scan func(context.Context) (T, error), cle
 }
 
 func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
+	return b.ObserveRegistered(ctx, time.Time{})
+}
+
+// ObserveRegistered can join a live scan if the request registered before it
+// started. A zero registration joins only a future scan. The caller must bind
+// a nonzero registration to the same authority it validated at admission.
+func (b *Observation[T]) ObserveRegistered(ctx context.Context, registeredAt time.Time) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
 		return zero, err
@@ -45,10 +54,13 @@ func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
 		b.mu.Unlock()
 		return zero, context.Canceled
 	}
-	if b.pending == nil {
-		b.pending = &observationBatch[T]{done: make(chan struct{})}
+	batch := b.active
+	if registeredAt.IsZero() || batch == nil || batch.waiters == 0 || !registeredAt.Before(batch.started) {
+		if b.pending == nil {
+			b.pending = &observationBatch[T]{done: make(chan struct{})}
+		}
+		batch = b.pending
 	}
-	batch := b.pending
 	batch.waiters++
 	b.start()
 	b.mu.Unlock()
@@ -114,6 +126,7 @@ func (b *Observation[T]) start() {
 	b.active = batch
 	ctx, cancel := context.WithCancel(context.Background())
 	batch.cancel = cancel
+	batch.started = time.Now()
 	go func() {
 		value, err := b.scan(ctx)
 		if err == nil {

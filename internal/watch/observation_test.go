@@ -180,3 +180,71 @@ func TestObservationCloseJoinsActiveIOAndRejectsQueuedObservers(t *testing.T) {
 		t.Fatalf("new observer received %v", err)
 	}
 }
+
+func TestObservationRegistrationJoinsOnlyALiveNewerScan(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var scans atomic.Int32
+	var changed atomic.Bool
+	started, release := make(chan struct{}), make(chan struct{})
+	batcher := NewObservation(func(scanCtx context.Context) (bool, error) {
+		current := !changed.Load()
+		if scans.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-scanCtx.Done():
+				return false, scanCtx.Err()
+			}
+		}
+		return current, nil
+	})
+	t.Cleanup(batcher.Close)
+	primary, cancelPrimary := context.WithCancel(ctx)
+	defer cancelPrimary()
+	earlyRegistration := time.Now().Add(-time.Nanosecond)
+	first := runObservation(batcher, primary)
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	changed.Store(true)
+	join := func(registeredAt time.Time) <-chan observationResult {
+		result := make(chan observationResult, 1)
+		go func() {
+			current, err := batcher.ObserveRegistered(ctx, registeredAt)
+			result <- observationResult{current, err}
+		}()
+		return result
+	}
+	early := join(earlyRegistration)
+	late := join(time.Now())
+	waitForPending(t, ctx, batcher, 1)
+	for {
+		batcher.mu.Lock()
+		joined := batcher.active != nil && batcher.active.waiters == 2
+		batcher.mu.Unlock()
+		if joined {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("the early registration did not join the active scan")
+		}
+		runtime.Gosched()
+	}
+	cancelPrimary()
+	if outcome := <-first; !errors.Is(outcome.err, context.Canceled) {
+		t.Fatalf("canceling the original observer returned %+v", outcome)
+	}
+	close(release)
+	if outcome := <-early; !outcome.current || outcome.err != nil {
+		t.Fatalf("early observer did not retain the active scan: %+v", outcome)
+	}
+	if outcome := <-late; outcome.current || outcome.err != nil {
+		t.Fatalf("observer registered after the dependency change received %+v", outcome)
+	}
+	if current, err := batcher.ObserveRegistered(ctx, earlyRegistration); current || err != nil || scans.Load() != 3 {
+		t.Fatalf("a new call reused completed evidence: current=%t, err=%v, scans=%d", current, err, scans.Load())
+	}
+}

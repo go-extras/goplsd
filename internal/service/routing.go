@@ -495,10 +495,14 @@ func (b *checkedBinding) CallTool(ctx context.Context, params *mcp.CallToolParam
 			return b.lease.CallSnapshotTool(ctx, params, sequence, token)
 		}
 	}
+	var registration manager.IndexedReadRegistration
+	if b.indexed {
+		registration = b.lease.RegisterIndexedRead(sequence)
+	}
 	if err := b.check(ctx); err != nil {
 		return nil, manager.Metadata{}, err
 	}
-	return b.lease.CallTool(ctx, params, sequence)
+	return b.lease.CallRegisteredTool(ctx, params, sequence, registration)
 }
 func (b *checkedBinding) Release() error { return b.lease.Release() }
 func (b *checkedBinding) PinDelivery(ctx context.Context, metadata manager.Metadata) (context.Context, func(), error) {

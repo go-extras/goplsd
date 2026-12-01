@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -383,7 +384,7 @@ func snapshotCurrent(ctx context.Context, session Session) (bool, error) {
 }
 
 func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error {
-	return l.acceptObserved(ctx, metadata, result, nil)
+	return l.acceptObserved(ctx, metadata, result, nil, time.Time{})
 }
 
 type indexedRetry struct {
@@ -394,7 +395,7 @@ type indexedRetry struct {
 
 // acceptObserved attaches each result to its checkout and external observations.
 // An incompatible or failed inventory cannot drive a rebuild.
-func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result any, retry *indexedRetry) error {
+func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result any, retry *indexedRetry, registeredAt time.Time) error {
 	m, e := l.manager, l.entry
 	oversized, err := l.resultTooLarge(ctx, metadata, result)
 	if err != nil {
@@ -414,7 +415,7 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 	var reconcile SnapshotReconcile
 	current := false
 	if retry != nil {
-		snapshot, current, reconcile, err = observeIndexedInputs(ctx, e.indexedInventory, session, metadata.Revision)
+		snapshot, current, reconcile, err = observeIndexedInputs(ctx, e.indexedInventory, session, metadata, registeredAt)
 	} else {
 		snapshot, err = m.scan(ctx, e)
 		if err == nil {
@@ -468,7 +469,7 @@ func (l *Lease) resultTooLarge(ctx context.Context, metadata Metadata, result an
 // Unchanged search results need both observations before delivery. A checkout
 // change may cancel an unfinished external observation only when the session
 // can build privately and require a new complete proof before publication.
-func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session, expectedRevision string) (watch.Snapshot, bool, SnapshotReconcile, error) {
+func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session, metadata Metadata, registeredAt time.Time) (watch.Snapshot, bool, SnapshotReconcile, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var current bool
@@ -477,7 +478,7 @@ func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch
 	var external sync.WaitGroup
 	external.Go(func() {
 		if observer, ok := session.(SnapshotObserver); ok {
-			current, reconcile, externalErr = observer.ObserveSnapshot(ctx)
+			current, reconcile, externalErr = observer.ObserveSnapshot(ctx, metadata.Identity, registeredAt)
 		} else {
 			current, externalErr = snapshotCurrent(ctx, session)
 		}
@@ -489,7 +490,7 @@ func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch
 	if err != nil {
 		cancel(err)
 	}
-	if err == nil && snapshot.Revision != expectedRevision {
+	if err == nil && snapshot.Revision != metadata.Revision {
 		if direct, ok := session.(SnapshotSpeculativeReconciler); ok {
 			checkoutChanged := errors.New("checkout changed before external observation completed")
 			cancel(checkoutChanged)
@@ -601,6 +602,12 @@ func (l *Lease) ListTools(parent context.Context, params *mcp.ListToolsParams, m
 }
 
 func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, minSequence uint64) (*mcp.CallToolResult, Metadata, error) {
+	return l.CallRegisteredTool(parent, params, minSequence, IndexedReadRegistration{})
+}
+
+// CallRegisteredTool permits a live external scan that began after this
+// request registered for the exact published indexed generation.
+func (l *Lease) CallRegisteredTool(parent context.Context, params *mcp.CallToolParams, minSequence uint64, registration IndexedReadRegistration) (*mcp.CallToolResult, Metadata, error) {
 	if params == nil {
 		return nil, Metadata{}, requestError(parent, contract.Identity{}, contract.CodeInvalidConfiguration, nil)
 	}
@@ -615,7 +622,7 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 	}
 	defer finish()
 	if e.spec.Indexed {
-		return l.callIndexed(ctx, client, metadata, params)
+		return l.callIndexed(ctx, client, metadata, params, registration.forRequest(l, metadata))
 	}
 	m.mu.Lock()
 	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
@@ -666,12 +673,12 @@ func (l *Lease) CallSnapshotTool(parent context.Context, params *mcp.CallToolPar
 	return result, metadata, nil
 }
 
-func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadata, params *mcp.CallToolParams) (*mcp.CallToolResult, Metadata, error) {
+func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadata, params *mcp.CallToolParams, registeredAt time.Time) (*mcp.CallToolResult, Metadata, error) {
 	// Index tools only read an immutable generation. Fence both successful and
 	// failed lookups against disk before making the result visible to the peer.
 	result, err := client.CallTool(ctx, params)
 	var retry indexedRetry
-	if checkErr := l.acceptObserved(ctx, metadata, result, &retry); checkErr != nil {
+	if checkErr := l.acceptObserved(ctx, metadata, result, &retry, registeredAt); checkErr != nil {
 		if !retry.possible || ctx.Err() != nil {
 			return nil, metadata, checkErr
 		}
@@ -689,7 +696,7 @@ func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadat
 			return replay.result, metadata, replay.err
 		}
 		result, err = client.CallTool(ctx, params)
-		if checkErr := l.acceptObserved(ctx, metadata, result, &indexedRetry{}); checkErr != nil {
+		if checkErr := l.acceptObserved(ctx, metadata, result, &indexedRetry{}, time.Time{}); checkErr != nil {
 			return nil, metadata, checkErr
 		}
 	}
