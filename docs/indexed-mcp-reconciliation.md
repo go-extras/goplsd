@@ -2884,3 +2884,116 @@ to interrupt the isolated run if an owned process-tree snapshot reaches
 Local service regressions also verified distinct worktree answers, edits in
 an external module, and a native editor with an unsaved overlay while the
 indexed MCP client read saved files.
+
+## Remaining request costs after the APFS bulk proof
+
+A separate instrumented run of the bulk-proof source at `f8d0d6a` verified
+40 warm definition/reference pairs across five active worktrees. It performed
+16 external observations. Eight observations served one request each and
+eight served four each.
+
+| Traced warm operation | Observations | Median | Range |
+| --- | ---: | ---: | ---: |
+| External observation queue before scan | 40 | 212.17 ms | 0.06–273.26 ms |
+| External scan | 16 | 227.50 ms | 148.93–285.08 ms |
+| Full external proof including queue | 40 | 393.67 ms | 273.82–450.37 ms |
+| First shallow membership pass | 16 | 95.39 ms | 45.16–168.98 ms |
+| Second shallow membership pass | 16 | 44.64 ms | 43.58–45.79 ms |
+| External worker phase | 16 | 49.69 ms | 31.57–67.62 ms |
+| External final root checks | 16 | 14.56 ms | 14.40–15.38 ms |
+| External revision hash | 16 | 2.51 ms | 2.46–2.70 ms |
+| Checkout scan | 40 | 123.83 ms | 48.35–159.53 ms |
+| Worktree binding | 40 | 55.62 ms | 48.45–79.68 ms |
+| Indexed lookup | 40 | 0.84 ms | 0.39–11.04 ms |
+
+The separately collected CPU profile includes startup and the warm run.
+It sampled 32.93 CPU seconds, including 7.81 seconds labeled external
+verification and 9.90 seconds labeled checkout verification. Shallow
+membership accumulated 3.22 seconds within the external scope. The stage
+durations overlap across concurrent scopes. The instrumentation runs
+separately from the A/B timing trials.
+
+To reproduce the attribution, apply the
+[external observation probes](../research/goplsd-patches/darwin-external-coalescing-trace.patch)
+and the [additional stage probes](../research/goplsd-patches/darwin-post-bulk-stage-trace.patch)
+to `f8d0d6a`. Use one five-worktree saved-file trial with `--trace-log` and
+`--profiles`.
+
+## APFS shallow directory generations
+
+The [shallow-generation prototype](../research/goplsd-patches/darwin-shallow-directory-generation.patch)
+learns an in-memory membership observation from the ordinary complete name
+walk. Before and after the walk, the anchored scope must return identical
+directory attributes, including a nonzero generation, an unchanged
+incarnation, and permission to list and search. Qualification checks the
+filesystem on the open directory descriptor. Later attempts compare the
+new result against this observation and otherwise enumerate the directory
+again. Both shallow fences still run. The ordinary checks of known files,
+Go-provider presence, and the final pinned roots still run. [Darwin attribute semantics](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlist.2)
+
+The local APFS regression exercises immutable evidence across attempts,
+an atomic exchange that replaces a child directory with a same-named file
+while restoring the parent's mtime, a loss of list permission, and rejection
+of a replaced or symlinked root. The full `watch` package passed with the
+race detector.
+
+| 512 seeded shallow roots | Median scan | Range | Median allocated bytes per scan |
+| --- | ---: | ---: | ---: |
+| Existing proof | 41.14 ms | 40.69–41.68 ms | 4,782,361 |
+| Directory generation proof | 25.84 ms | 25.75–26.01 ms | 1,484,430 |
+
+Each arm used four eight-iteration samples. Apply only the benchmark file
+from the prototype patch to the control, and the full patch to the candidate.
+Run `BenchmarkScanReuseSeededShallowRoots` with `-benchtime=8x -count=2
+-benchmem` in alternating order.
+
+Two alternating product blocks compared the prototype against `f8d0d6a`
+with five active saved-file MCP clients. Each arm verified 80 pairs and
+reported 31 external observations per trial, including startup. Both arms
+used the same SDK, backend, corpus, and oracle, and settled for 20 seconds
+before the physical-footprint sample.
+
+| Metric | Bulk proof control | Shallow generation proof |
+| --- | ---: | ---: |
+| Warm pair p50 | 486.1 ms | 315.0 ms |
+| Observed warm pair p95 | 539.9 ms | 375.9 ms |
+| Warm pair range | 352.6–560.8 ms | 278.7–405.4 ms |
+| Median warm burst wall time | 3.968 s | 2.617 s |
+| Median warm burst CPU | 18.59 s | 15.76 s |
+| Steady process-tree footprint, range of trial snapshots | 464–535 MiB | 718–873 MiB |
+| Peak process-tree footprint, range of trial peaks | 852–1,003 MiB | 927–958 MiB |
+
+The candidate reduced warm p50 by 35.2%, observed p95 by 30.4%, and median
+warm CPU by 15.2%. Steady footprint rose in both blocks. Peak ranges
+overlap. The cause of the steady-footprint increase remains unverified.
+
+The [raw study](../research/performance-evidence/darwin-shallow-generation-study.json.gz)
+contains the normalized post-bulk trace, eight microbenchmark samples, and
+four oracle-verified timing trials. Reproduce the product comparison with
+the previous five-worktree sampler and arguments, building the control at
+`f8d0d6a` and applying the shallow-generation patch for the candidate.
+
+### Direct gopls controls with shallow generations
+
+A separate local pilot ran independent gopls, the generation candidate, and
+shared gopls in that order. Five clients and worktrees remained active
+in every mode. All 120 warm pairs matched the independent oracle. The
+candidate had zero native sessions, and both direct modes used the same
+pinned gopls binary. All measurements fit the 18 GiB process-tree guard.
+
+| Mode | Warm p50 | Observed p95 | Attach CPU | Warm burst CPU | Steady footprint | Sampled peak | Steady processes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Five independent gopls processes | 222.0 ms | 540.0 ms | 119.62 s | 9.77 s | 12,514 MiB | 12,514 MiB | 10 |
+| Indexed goplsd with shallow generations | 286.4 ms | 359.0 ms | 60.01 s | 15.39 s | 466 MiB | 857 MiB | 6 |
+| One shared gopls daemon | 101.4 ms | 216.1 ms | 132.88 s | 6.00 s | 8,803 MiB | 8,803 MiB | 2 |
+
+The indexed steady footprint was 96.3% below independent gopls and 94.7%
+below shared gopls. Its observed p95 was 33.5% below the independent mode.
+Its warm median was 1.29× the independent mode and 2.82× the shared mode.
+The pilot used one trial per mode and measured the full process tree.
+
+The [direct pilot samples](../research/performance-evidence/darwin-shallow-generation-direct-pilot.json.gz)
+record the three cells. Use the same command and guarded Darwin sampler as
+the previous direct pilot, selecting the generation candidate binary and
+the same three arms in order. Separate local service tests exercised
+worktree isolation, external module edits, and native unsaved-editor isolation.

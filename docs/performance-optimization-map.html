@@ -612,6 +612,8 @@
             <option value="macAttributesScale">macOS · APFS file proof at five worktrees</option>
             <option value="macBulkProof">macOS · APFS directory proof at five worktrees</option>
             <option value="macBulkDirect">macOS · five worktrees versus direct gopls</option>
+            <option value="macShallowGen">macOS · shallow directory generations</option>
+            <option value="macShallowDirect">macOS · generation proof versus direct gopls</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
         </div>
@@ -952,6 +954,25 @@
         rows: [["Independent gopls", "baseline", 12642, 12642, 169.9, 477.3, 9.05, 122.18],
                ["Indexed goplsd with bulk proof", "candidate", 461, 915, 483.1, 533.0, 16.89, 60.45],
                ["Shared gopls daemon", "baseline", 7658, 7658, 106.6, 217.0, 5.06, 148.72]]
+      },
+      macShallowGen: {
+        title: "Directory generations improve latency and increase steady memory in this comparison",
+        context: "Five live saved-file clients and two alternating blocks per build. Every result matched the oracle. The steady footprint rose in both blocks, and the sampled peak ranges overlap.",
+        evidence: "apfs-shallow-directory-generations",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1],
+                  ["Warm burst CPU", "s", 2], ["Median steady footprint", "MiB", 0]],
+        rows: [["Bulk proof control", "baseline", 486.1, 539.9, 18.59, 499.2],
+               ["Shallow generation proof", "candidate", 315.0, 375.9, 15.76, 795.4]]
+      },
+      macShallowDirect: {
+        title: "Indexed MCP reduces memory and beats independent gopls p95 in this pilot",
+        context: "Five live saved-file clients and one trial per mode. All 120 pairs matched the oracle. Shared gopls returned the quickest median and p95.",
+        evidence: "direct-gopls-controls-with-shallow-generations",
+        metrics: [["Steady footprint", "MiB", 0], ["Sampled peak", "MiB", 0], ["Warm pair p50", "ms", 1],
+                  ["Observed warm pair p95", "ms", 1], ["Warm burst CPU", "s", 2], ["Attach CPU", "s", 2]],
+        rows: [["Independent gopls", "baseline", 12514, 12514, 222.0, 540.0, 9.77, 119.62],
+               ["Indexed goplsd with shallow generations", "candidate", 466, 857, 286.4, 359.0, 15.39, 60.01],
+               ["Shared gopls daemon", "baseline", 8803, 8803, 101.4, 216.1, 6.00, 132.88]]
       }
     };
 

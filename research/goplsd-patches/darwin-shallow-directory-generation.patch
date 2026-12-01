@@ -1,0 +1,333 @@
+--- a/internal/watch/fast_reuse.go
++++ b/internal/watch/fast_reuse.go
+@@ -43,8 +43,16 @@
+ }
+ 
+ type reuseShallowRoot struct {
+-	path     string
+-	children []string
++	path       string
++	children   []string
++	membership shallowDirectoryState
++}
++
++// A reuse attempt owns changes to its shallow evidence. A failed attempt
++// leaves the published manifest and its evidence untouched.
++type shallowReuse struct {
++	roots   []reuseShallowRoot
++	changed bool
+ }
+ 
+ // PrepareReuse attaches an in-memory validation plan to a restored immutable
+@@ -182,7 +190,8 @@
+ 	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) {
+ 		return Snapshot{}, false, nil
+ 	}
+-	if !validateReuseShallow(ctx, options, manifest) {
++	shallow := shallowReuse{roots: manifest.shallow}
++	if !shallow.validate(ctx, options) {
+ 		return Snapshot{}, false, nil
+ 	}
+ 	if !validateReuseExplicit(ctx, options, previous.Entries) {
+@@ -218,7 +227,7 @@
+ 		return Snapshot{}, false, failure(contextCode(err), err)
+ 	}
+ 	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath) ||
+-		!validateReuseShallow(ctx, options, manifest) || !validateReuseExplicit(ctx, options, previous.Entries) {
++		!shallow.validate(ctx, options) || !validateReuseExplicit(ctx, options, previous.Entries) {
+ 		return Snapshot{}, false, nil
+ 	}
+ 	providers, ok := reuseGoProviders(ctx, options)
+@@ -241,6 +250,11 @@
+ 			return Snapshot{}, false, nil
+ 		}
+ 		roots[path] = RootIdentity{Physical: pinned.physical, Info: pinned.info}
++	}
++	if shallow.changed {
++		updated := *manifest
++		updated.shallow = shallow.roots
++		manifest = &updated
+ 	}
+ 	return Snapshot{
+ 		// Fingerprint maps are immutable after publication, so an unchanged
+@@ -419,12 +433,20 @@
+ 	return child < 0
+ }
+ 
+-func validateReuseShallow(ctx context.Context, options Options, manifest *reuseManifest) bool {
+-	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root)}
++func (observed *shallowReuse) validate(ctx context.Context, options Options) bool {
++	cache := reuseParentCache{options: options, opened: make(map[string]*os.Root)}
+ 	defer cache.close()
+-	for _, shallow := range manifest.shallow {
++	for index, shallow := range observed.roots {
+ 		if ctx.Err() != nil {
+ 			return false
++		}
++		binding, bound := options.bindings[shallow.path]
++		if !bound || binding.physical != shallow.path {
++			return false
++		}
++		before, qualified := observeShallowDirectory(binding)
++		if qualified && before == shallow.membership {
++			continue
+ 		}
+ 		root, ok := cache.base(shallow.path)
+ 		if !ok {
+@@ -442,6 +464,19 @@
+ 			return nil
+ 		}); err != nil {
+ 			return false
++		}
++		var verified shallowDirectoryState
++		if qualified && shallowDirectoryFilesystem(root) {
++			if after, current := observeShallowDirectory(binding); current && before == after {
++				verified = after
++			}
++		}
++		if shallow.membership != verified {
++			if !observed.changed {
++				observed.roots = slices.Clone(observed.roots)
++				observed.changed = true
++			}
++			observed.roots[index].membership = verified
+ 		}
+ 	}
+ 	return true
+--- /dev/null
++++ b/internal/watch/shallow_identity_darwin.go
+@@ -0,0 +1,65 @@
++package watch
++
++import (
++	"encoding/binary"
++	"os"
++	"syscall"
++	"unsafe"
++
++	"golang.org/x/sys/unix"
++)
++
++const shallowAttributes = unix.ATTR_CMN_RETURNED_ATTRS | unix.ATTR_CMN_DEVID | unix.ATTR_CMN_OBJTYPE |
++	unix.ATTR_CMN_CRTIME | unix.ATTR_CMN_MODTIME | unix.ATTR_CMN_CHGTIME | unix.ATTR_CMN_FLAGS |
++	unix.ATTR_CMN_GEN_COUNT | unix.ATTR_CMN_USERACCESS | unix.ATTR_CMN_FILEID
++
++// Keep the full fixed-width observation so a root, access, or generation
++// change falls back to directory enumeration. No evidence is persisted.
++type shallowDirectoryState [100]byte
++
++func observeShallowDirectory(binding rootBinding) (shallowDirectoryState, bool) {
++	var state shallowDirectoryState
++	pinned, ok := binding.info.Sys().(*syscall.Stat_t)
++	if !ok || pinned.Dev < 0 {
++		return state, false
++	}
++	name, err := unix.BytePtrFromString(binding.physical)
++	if err != nil {
++		return state, false
++	}
++	attributes := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT, Commonattr: shallowAttributes}
++	const noFollowAny = 0x800 // FSOPT_NOFOLLOW_ANY from Darwin sys/attr.h.
++	//nolint:staticcheck // Use the documented Darwin ABI without requiring cgo.
++	// #nosec G103 -- The synchronous call does not retain the input or output storage.
++	_, _, errno := unix.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&attributes)),
++		uintptr(unsafe.Pointer(&state[0])), uintptr(len(state)), unix.FSOPT_ATTR_CMN_EXTENDED|noFollowAny, 0)
++	if errno != 0 || !shallowStateMatches(state, pinned) {
++		return shallowDirectoryState{}, false
++	}
++	return state, true
++}
++
++func shallowStateMatches(state shallowDirectoryState, pinned *syscall.Stat_t) bool {
++	const directory = 2 // Darwin VDIR.
++	const listAndSearch = unix.R_OK | unix.X_OK
++	read := binary.NativeEndian
++	// #nosec G115 -- Device numbers below zero are rejected before this call.
++	device := uint32(pinned.Dev)
++	// #nosec G115 -- The signed Darwin timespec fields retain their bit patterns.
++	birthSeconds, birthNanos := uint64(pinned.Birthtimespec.Sec), uint64(pinned.Birthtimespec.Nsec)
++	return read.Uint32(state[:4]) == uint32(len(state)) && read.Uint32(state[4:8]) == shallowAttributes &&
++		read.Uint32(state[24:28]) == device && read.Uint32(state[28:32]) == directory &&
++		read.Uint64(state[32:40]) == birthSeconds && read.Uint64(state[40:48]) == birthNanos &&
++		read.Uint32(state[80:84])&unix.SF_FIRMLINK == 0 && read.Uint32(state[84:88]) != 0 &&
++		read.Uint32(state[88:92])&listAndSearch == listAndSearch && read.Uint64(state[92:100]) == pinned.Ino
++}
++
++func shallowDirectoryFilesystem(root *os.Root) bool {
++	stream, err := root.Open(".")
++	if err != nil {
++		return false
++	}
++	var filesystem unix.Statfs_t
++	statErr := unix.Fstatfs(int(stream.Fd()), &filesystem)
++	return stream.Close() == nil && statErr == nil && unix.ByteSliceToString(filesystem.Fstypename[:]) == "apfs"
++}
+--- /dev/null
++++ b/internal/watch/shallow_identity_darwin_test.go
+@@ -0,0 +1,99 @@
++package watch
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"testing"
++
++	qt "github.com/frankban/quicktest"
++	"golang.org/x/sys/unix"
++)
++
++func TestShallowDirectoryGenerationProof(t *testing.T) {
++	c := qt.New(t)
++	parent := parallelReuseTempDir(t)
++	path := filepath.Join(parent, "package")
++	c.Assert(os.Mkdir(path, 0o700), qt.IsNil)
++	root, err := os.OpenRoot(path)
++	c.Assert(err, qt.IsNil)
++	t.Cleanup(func() { c.Check(root.Close(), qt.IsNil) })
++	if !shallowDirectoryFilesystem(root) {
++		t.Skip("filesystem is not APFS")
++	}
++	for n := range minimumParallelReuseEntries {
++		write(t, filepath.Join(path, fmt.Sprintf("input-%03d.go", n)), "package p\n")
++	}
++	ignored := filepath.Join(path, "untracked")
++	c.Assert(os.Mkdir(ignored, 0o700), qt.IsNil)
++	options, err := Pin(Options{
++		ShallowRoots: []string{path}, MaxFiles: minimumParallelReuseEntries + 8, MaxBytes: 1 << 20, MaxRegistrations: 1,
++	})
++	c.Assert(err, qt.IsNil)
++	binding := options.bindings[path]
++	before, qualified := observeShallowDirectory(binding)
++	c.Assert(qualified, qt.IsTrue)
++	baseline, err := Scan(t.Context(), options)
++	c.Assert(err, qt.IsNil)
++	c.Assert(baseline.reuseTree, qt.IsNotNil)
++	c.Assert(baseline.reuseTree.shallow[0].membership, qt.Equals, shallowDirectoryState{})
++
++	seeded, reused, err := reuseUnchangedSnapshot(t.Context(), options, baseline)
++	c.Assert(err, qt.IsNil)
++	c.Assert(reused, qt.IsTrue)
++	c.Check(seeded.reuseTree.shallow[0].membership, qt.Equals, before)
++	c.Check(baseline.reuseTree.shallow[0].membership, qt.Equals, shallowDirectoryState{})
++	repeated, reused, err := reuseUnchangedSnapshot(t.Context(), options, seeded)
++	c.Assert(err, qt.IsNil)
++	c.Assert(reused, qt.IsTrue)
++	c.Check(repeated.reuseTree, qt.Equals, seeded.reuseTree)
++
++	// Benign directory membership changes must refresh the evidence without
++	// changing the indexed inputs or mutating the prior manifest.
++	c.Assert(os.Mkdir(filepath.Join(path, "another-directory"), 0o700), qt.IsNil)
++	refreshed, reused, err := reuseUnchangedSnapshot(t.Context(), options, seeded)
++	c.Assert(err, qt.IsNil)
++	c.Assert(reused, qt.IsTrue)
++	c.Check(refreshed.Revision, qt.Equals, seeded.Revision)
++	c.Check(seeded.reuseTree.shallow[0].membership, qt.Equals, before)
++	c.Check(refreshed.reuseTree.shallow[0].membership, qt.Not(qt.Equals), before)
++	seeded = refreshed
++	before = seeded.reuseTree.shallow[0].membership
++
++	// A regular child replacement under the exact former directory name must
++	// invalidate the proof even if the directory's mtime is restored.
++	info, err := os.Stat(path)
++	c.Assert(err, qt.IsNil)
++	replacement := filepath.Join(parent, "replacement")
++	write(t, replacement, "new immediate input")
++	c.Assert(unix.RenameatxNp(unix.AT_FDCWD, ignored, unix.AT_FDCWD, replacement, unix.RENAME_SWAP), qt.IsNil)
++	c.Assert(os.Chtimes(path, info.ModTime(), info.ModTime()), qt.IsNil)
++	after, qualified := observeShallowDirectory(binding)
++	c.Assert(qualified, qt.IsTrue)
++	c.Check(after, qt.Not(qt.Equals), before)
++	c.Check(after[84:88], qt.Not(qt.DeepEquals), before[84:88])
++	_, reused, err = reuseUnchangedSnapshot(t.Context(), options, seeded)
++	c.Assert(err, qt.IsNil)
++	c.Check(reused, qt.IsFalse)
++	fresh, err := ScanReuse(t.Context(), options, seeded)
++	c.Assert(err, qt.IsNil)
++	c.Check(fresh.Entries[ignored].Mode.IsRegular(), qt.IsTrue)
++	c.Check(fresh.Revision, qt.Not(qt.Equals), seeded.Revision)
++
++	if os.Geteuid() != 0 {
++		c.Assert(os.Chmod(path, 0o300), qt.IsNil)
++		_, qualified = observeShallowDirectory(binding)
++		c.Check(qualified, qt.IsFalse)
++		c.Assert(os.Chmod(path, 0o700), qt.IsNil)
++	}
++
++	moved := filepath.Join(parent, "moved")
++	c.Assert(os.Rename(path, moved), qt.IsNil)
++	c.Assert(os.Mkdir(path, 0o700), qt.IsNil)
++	_, qualified = observeShallowDirectory(binding)
++	c.Check(qualified, qt.IsFalse)
++	c.Assert(os.Remove(path), qt.IsNil)
++	c.Assert(os.Symlink(moved, path), qt.IsNil)
++	_, qualified = observeShallowDirectory(binding)
++	c.Check(qualified, qt.IsFalse)
++}
+--- /dev/null
++++ b/internal/watch/shallow_identity_other.go
+@@ -0,0 +1,13 @@
++//go:build !darwin
++
++package watch
++
++import "os"
++
++type shallowDirectoryState struct{}
++
++func observeShallowDirectory(rootBinding) (shallowDirectoryState, bool) {
++	return shallowDirectoryState{}, false
++}
++
++func shallowDirectoryFilesystem(*os.Root) bool { return false }
+--- /dev/null
++++ b/internal/watch/shallow_generation_bench_test.go
+@@ -0,0 +1,48 @@
++package watch
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func BenchmarkScanReuseSeededShallowRoots(b *testing.B) {
++	base, err := filepath.EvalSymlinks(b.TempDir())
++	if err != nil {
++		b.Fatal(err)
++	}
++	const roots = 512
++	base = filepath.Join(base, "cache", "module", "example.com", "library@v1.0.0", "internal")
++	options := Options{MaxFiles: roots, MaxBytes: roots * 1024, MaxRegistrations: 1}
++	for i := range roots {
++		path := filepath.Join(base, fmt.Sprintf("pkg-%03d", i))
++		if err := os.MkdirAll(path, 0o700); err != nil {
++			b.Fatal(err)
++		}
++		// #nosec G703 -- The benchmark owns the generated fixture directory.
++		if err := os.WriteFile(filepath.Join(path, "file.go"), []byte("package example\n"), 0o600); err != nil {
++			b.Fatal(err)
++		}
++		options.ShallowRoots = append(options.ShallowRoots, path)
++	}
++	options, err = Pin(options)
++	if err != nil {
++		b.Fatal(err)
++	}
++	previous, err := Scan(b.Context(), options)
++	if err != nil || previous.reuseTree == nil {
++		b.Fatalf("could not create fixture reuse plan: %v", err)
++	}
++	previous, err = ScanReuse(b.Context(), options, previous)
++	if err != nil || len(previous.Entries) != roots || previous.reuseTree == nil {
++		b.Fatalf("could not warm fixture with %d roots: %v", roots, err)
++	}
++	b.ReportAllocs()
++	for b.Loop() {
++		snapshot, err := ScanReuse(b.Context(), options, previous)
++		if err != nil || len(snapshot.Entries) != roots || snapshot.reuseTree != previous.reuseTree {
++			b.Fatalf("scan returned %d files and %v", len(snapshot.Entries), err)
++		}
++	}
++}
