@@ -4756,5 +4756,53 @@ Apply the implementation patch over the relative APFS variant. Apply the
 additional preflight patch for the before-and-after candidate. The same
 driver and resource sampler collect `--paced-append identical` and
 `--paced-append body` with `--arms indexed-batch` or `--arms shared-gopls`.
-The API-change scenario, a second corpus, and native runtime checks outside
-Darwin remain open. [Raw samples, source patches, and runtime checks](../research/performance-evidence/darwin-cross-checkout-external.json.gz)
+A second corpus and native runtime checks outside Darwin remain open. [Raw samples, source patches, and runtime checks](../research/performance-evidence/darwin-cross-checkout-external.json.gz)
+
+## Admitting a worktree with an exported API change
+
+The eleventh worktree carried the frozen exported API change before
+admission. The first ten worktrees kept the original source. Three local
+Darwin arm64 cells ran in this order: retained shared gopls directly through
+LSP, indexed goplsd with before-and-after checks through MCP, and the
+indexed control that rebuilds the external inventory. The cells used the
+same Go SDK, backend binary, and independent oracle. The two indexed cells kept all
+eleven contexts live and used no native fallback sessions.
+
+| API change at checkout eleven | Retained shared gopls | Indexed goplsd control | Indexed goplsd candidate |
+| --- | ---: | ---: | ---: |
+| First correct pair on worktree eleven | 11.41 s | 7.07 s | 4.00 s |
+| Whole admission boundary CPU | 36.33 s | 14.10 s | 9.36 s |
+| Warm pair p50 | 174.1 ms | 270.1 ms | 240.3 ms |
+| Observed warm pair p95 | 418.3 ms | 701.6 ms | 341.9 ms |
+| Warm burst CPU | 14.45 s | 22.19 s | 20.93 s |
+| Settled footprint at ten | 10,342.7 MiB | 696.9 MiB | 800.8 MiB |
+| Settled footprint at eleven | 10,069.7 MiB | 724.0 MiB | 787.5 MiB |
+| Maximum initial admission start lag | 26.93 s | 8.11 s | 3.64 s |
+| Go metadata jobs at append | — | 2 | 1 |
+| External input hashed at append | — | 142,435,781 bytes | 0 bytes |
+| New package type checks at append | — | 8 | 8 |
+| Package artifact hits at append | — | 2,037 | 2,037 |
+
+The index candidate reduced settled footprint at ten by 92.3%
+and whole-boundary CPU by 74.2% against retained shared gopls.
+Its first correct pair arrived 65.0% sooner in this run. It
+had a 38.0% higher warm median. Both modes used 11-second
+scheduled admission spacing. The largest initial start lag was
+26.93 seconds for shared gopls and 3.64 seconds for the
+candidate. One trial per mode and the different actual start histories
+limit the latency comparison.
+
+Against the indexed control, the candidate cut boundary CPU from 14.10
+to 9.36 seconds, eliminated 142,435,781 bytes of repeat external hashing,
+and reduced append discovery jobs from two to one. Both indexed arms ran
+eight new package type checks and recorded 2,037 package artifact hits.
+The three cells matched 240 warm pairs, 30 fixed background pairs, and
+six queries on the added checkout. The appended answer digests differed
+from the identical oracle and matched across modes. Each of the six steady
+windows had five valid footprint samples.
+
+Use the same [paced protocol](#paced-admission-from-ten-indexed-worktrees-to-eleven),
+backend, and patches from the [previous archive](../research/performance-evidence/darwin-cross-checkout-external.json.gz).
+Select `--paced-append api` and either `--arms shared-gopls` or
+`--arms indexed-batch`. The archive binds the exact binary and harness
+identities to that parent run. [Raw API-change trials](../research/performance-evidence/darwin-cross-checkout-api.json.gz)
