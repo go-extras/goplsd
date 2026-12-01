@@ -6661,3 +6661,84 @@ use it. A second write before publication rejects the intermediate snapshot
 and triggers reconstruction. Large-checkout retention and a repeated
 comparison against both direct modes remain open.
 [Raw timings, incomplete attempts, and diagnostic driver](../research/performance-evidence/darwin-native-versioned-save-proof.json.gz)
+
+
+## One disk update path for the native keeper
+
+The traced large-checkout control delivered one ordinary watch notification
+from the unchanged-request path after the private update had already been
+acknowledged. The next write reversed the first edit and the backend refused
+the predecessor proof. Advancing registrations that matched the acknowledged
+predecessor removed the duplicate on that path. The next diagnostic trial
+retained the keeper through three edits and fell back on the fourth.
+
+The keeper uses client-owned watch registrations and explicitly disables the
+backend's autonomous file watcher. The manager's background sweep was still
+allowed to send a standard file notification outside the private transition.
+To reproduce that ordering, the fixture waited for an observed change from
+maintenance before submitting the first saved-file query. With ordinary
+delivery enabled, both control writes sent an event and both failed the
+predecessor proof. The first correct answers came from rebuilt keepers.
+
+One experimental broker binary then ran with maintenance limited to observing
+disk and invalidating readiness. The next request verifies the exact old and
+new inputs through the retained keeper's acknowledgement. A successful
+transition also advances matching registration baselines. Both agents and
+the editor's independent unsaved overlay were verified after every completed
+edit. The fixed backend, checkout, profile, SDK, and oracle match within the
+following three diagnostic cells.
+
+| Maintenance path | Same keeper and verified | First request to correct answer, ms (median and range) | Owned-tree CPU from write through first answer, s (median) |
+| --- | ---: | ---: | ---: |
+| Notify through maintenance | 0/2 | 6,622.1 (4,658.8–8,585.4) | 22.634 |
+| Observe only in maintenance | 4/4 | 1,847.7 (684.2–4,124.6) | 9.269 |
+| Observe only, immediate query | 6/6 | 664.2 (424.9–2,560.8) | 2.831 |
+
+The first two cells exclude the forced pre-request waiting from the response
+column and include it in the CPU sampling interval. The immediate-query cell
+has no deliberate pre-request wait. Small samples and instrumentation limit
+performance inference. The same-binary forced ordering isolates a source of
+predecessor divergence. Ordinary update and fallback coverage now need the
+unmodified versioned wire build with interleaved timing trials and fresh
+large-checkout runs.
+
+[Trace events, complete and incomplete samples, and patches](../research/performance-evidence/darwin-native-disk-notification-authority.json.gz)
+
+
+## Interleaved versioned native keeper timings
+
+The qualified versioned backend ran with uninstrumented broker builds in
+retained, rebuild, rebuild, retained order. Each cell verified six writes
+on the same large checkout under a fixed SDK and build profile, using two
+saved-file MCP clients and a separate editor holding an unsaved overlay.
+Every answer from the first and second agents matched the expected
+references. The editor overlay remained available after every write. Both
+retained cells held the same keeper throughout. Both rebuild cells verified
+the expected new keeper on each write.
+
+| Mode | Verified writes | Write to first correct answer, ms (median and range) | Owned-tree CPU per edit, s (median) | Settled / sampled peak footprint, GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Verified retain A | 6 | 566.5 (373.0–1,762.0) | 2.861 | 7.73 / 8.20 |
+| Rebuild A | 6 | 5,120.2 (4,303.8–7,404.5) | 13.420 | 7.82 / 8.06 |
+| Rebuild B | 6 | 5,274.3 (4,419.9–8,076.0) | 11.911 | 7.36 / 7.78 |
+| Verified retain B | 6 | 538.6 (384.9–2,531.2) | 2.040 | 7.54 / 7.56 |
+| Direct shared gopls | 6 | 159.5 (113.4–537.9) | 0.217 | 8.07 / 8.08 |
+| Direct separate gopls | 6 | 72.7 (69.4–208.3) | 0.154 | 9.57 / 9.57 |
+
+The direct rows are the previously collected same-backend controls. They
+receive the changed pathname explicitly. The four broker cells provide the
+interleaved comparison and run the complete saved-file observation path.
+The backend, SDK, fixture, build profile, and answer oracle match across
+the six cells. The direct and broker launches have their own host conditions.
+
+The focused race suite exercised cancellation after a native acknowledgement
+could have changed the keeper, another write before publication, and
+maintenance between a write and first query. It also checked that a
+registration with unrelated undelivered changes keeps its own baseline.
+The real product race test covered two MCP connections, editor isolation,
+same-size and same-mtime writes, and reconstruction for changed topology and
+build constraints. These runs cover one large checkout on macOS arm64.
+Large multi-worktree retention, long churn, and cross-platform native
+qualification remain separate.
+
+[Complete samples, private transition patch, and race tests](../research/performance-evidence/darwin-native-disk-notification-authority.json.gz)

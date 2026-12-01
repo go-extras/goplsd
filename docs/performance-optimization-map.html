@@ -640,6 +640,8 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macInterleavedNativeDiskUpdate">macOS · Verified native saves versus both direct modes</option>
+            <option value="macNativeDiskNotificationAuthority">macOS · Native keeper after background observation</option>
             <option value="macLargeDirectSaveControls">macOS · Large checkout versus direct gopls</option>
             <option value="macVersionedNativeSave">macOS · Versioned native disk proof</option>
             <option value="macLargeNativeKeeperSave">macOS · Native saves on a large checkout</option>
@@ -902,6 +904,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
           <a href="../research/performance-evidence/darwin-sibling-directory-generation.json.gz">APFS sibling directory scanner comparison</a>
+          <a href="../research/performance-evidence/darwin-native-disk-notification-authority.json.gz">Native disk notification authority</a>
           <a href="../research/performance-evidence/darwin-native-versioned-save-proof.json.gz">Versioned native disk proof</a>
           <a href="../research/performance-evidence/darwin-native-acknowledged-save-large.json.gz">Native saves and resource use on a large checkout</a>
           <a href="../research/performance-evidence/darwin-native-acknowledged-save.json.gz">Ordinary save on a retained native keeper</a>
@@ -1383,6 +1386,27 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macInterleavedNativeDiskUpdate: {
+        title: "Verified native saves versus keeper reconstruction and direct gopls",
+        context: "Six writes per cell on one large checkout. Four uninstrumented broker cells ran in alternating order. Direct controls are same-backend runs from a separate series and receive the changed path explicitly.",
+        evidence: "interleaved-versioned-native-keeper-timings",
+        metrics: [["Write to first correct answer", "ms", 1], ["Whole-tree CPU per edit", "s", 3], ["Settled physical footprint", "GiB", 2], ["Sampled peak footprint", "GiB", 2]],
+        rows: [["Verified retain A", "candidate", 566.5, 2.861, 7.73, 8.2],
+               ["Rebuild A", "baseline", 5120.2, 13.42, 7.82, 8.06],
+               ["Rebuild B", "baseline", 5274.3, 11.911, 7.36, 7.78],
+               ["Verified retain B", "candidate", 538.6, 2.04, 7.54, 7.56],
+               ["Direct shared gopls", "baseline", 159.5, 0.217, 8.07, 8.08],
+               ["Direct separate gopls", "baseline", 72.7, 0.154, 9.57, 9.57]]
+      },
+      macNativeDiskNotificationAuthority: {
+        title: "Native keeper after a source save and background observation",
+        context: "Instrumented cells with 2, 4, and 6 writes. In the first two cells the request waits for the background observation. CPU includes that interval. Retention uses each cell's own edit count.",
+        evidence: "one-disk-update-path-for-the-native-keeper",
+        metrics: [["First request to correct answer", "ms", 1], ["Whole-tree CPU per verified edit", "s", 3], ["Verified edits retaining the same keeper", "%", 0]],
+        rows: [["Notify through maintenance", "baseline", 6622.1, 22.634, 0],
+               ["Observe only in maintenance", "candidate", 1847.7, 9.269, 100],
+               ["Observe only, immediate query", "candidate", 664.2, 2.831, 100]]
       },
       macLargeDirectSaveControls: {
         title: "Known-path direct gopls versus broker disk discovery",
