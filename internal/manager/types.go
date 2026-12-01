@@ -172,6 +172,8 @@ type Metadata struct {
 }
 
 type ContextStatus struct {
+	WatchingCheckout bool              `json:"watchingCheckout,omitempty"`
+	ObservedUpdates  uint64            `json:"observedUpdates,omitempty"`
 	Indexed          bool              `json:"indexed,omitempty"`
 	ContextID        string            `json:"contextId"`
 	ProjectID        string            `json:"projectId"`

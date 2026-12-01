@@ -165,6 +165,17 @@ For a ready generation the indexed tool can perform its read before the
 filesystem scan and validate the result before delivery. If the scan detects a
 compatible source change, the broker can publish a successor and retry the
 read once using the same request deadline.
+For an active indexed checkout, native filesystem notifications can start a
+verified rebuild while the client is idle. On macOS the broker registers one
+recursive FSEvents stream. On Windows it uses a recursive directory watch.
+Linux registers the checkout root and up to the configured registration budget
+of directories from its verified inventory. Paths outside that set, new
+directories, external dependencies, and missed events still participate in
+the ordinary foreground validation. During a save burst the broker coalesces
+pending wakeups. A foreground request can preempt an uncommitted background
+scan. Status reports `watchingCheckout` for an armed listener and
+`observedUpdates` for successor generations published in response to a wake.
+
 All reads in a batch share this generation check and the checkout and
 dependency observations. A retry after a save reruns the whole batch against
 one successor.
