@@ -6144,5 +6144,64 @@ writes, pathname replacement, aliases and loss of directory access.
 This scanner fixture has 512 shallow directories and 6,144 selected Go files.
 Each successful observation verifies the complete retained revision and
 rehashes zero content bytes. There are two 32-iteration samples per arm in
-each order. The scanner improvement warrants a separate live MCP/LSP
-comparison to measure latency and whole-tree CPU. [Raw traces, scanner samples and patches](../research/performance-evidence/darwin-steady-proof-steps-and-directory-attributes.json.gz)
+each order. The following live MCP/LSP comparison measures how much of that gain reaches
+the full process tree. [Raw traces, scanner samples and patches](../research/performance-evidence/darwin-steady-proof-steps-and-directory-attributes.json.gz)
+
+
+## Shallow generation proof in the live mixed workload
+
+Both builds use the same pinned Go SDK, backend, fixture, oracle, and offline
+caches. Each build ran twice as a fresh process tree. Block A ran the control
+first. Block B reversed the order. The metadata-only candidate changes just
+the two shallow membership passes for already qualified roots. The original
+filesystem and delivery fences remain active.
+
+Each completed cell initialized five **indexed** agents and one **native**
+LSP editor. The first warm burst follows admission and a ten-second settle.
+Each of the two late mixed windows verified an additional 40 agent pairs
+and eight unsaved editor definitions. Agent-only and idle phases also ran.
+The table reports each late window separately. The p95 is descriptive for
+40 correlated pairs. The separately sampled settled footprint follows the
+first burst. Host busy ticks include both the product and other host work.
+
+| Mode | Outcome | Late p50 / observed p95, windows 1 and 2 | Broker CPU | Whole-tree CPU | Mac CPU busy | Settled footprint | Broker / native gopls footprint |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Existing, A | Complete | 267.3 / 304.0 · 250.1 / 335.2 ms | 10.04 s / 9.99 s | 11.62 s / 11.41 s | 84.8% / 83.2% | 3.87 GiB | 0.78 GiB / 3.03 GiB |
+| Metadata-only, A | Complete | 214.7 / 272.9 · 231.6 / 355.9 ms | 9.90 s / 9.83 s | 11.21 s / 11.33 s | 81.3% / 83.3% | 5.68 GiB | 0.91 GiB / 4.72 GiB |
+| Metadata-only, B | Complete | 237.5 / 285.2 · 354.0 / 831.7 ms | 10.00 s / 10.39 s | 11.45 s / 12.43 s | 85.0% / 100.0% | 5.67 GiB | 0.74 GiB / 4.87 GiB |
+| Existing, B | Complete | 439.2 / 1,148.0 · 447.6 / 829.8 ms | 12.15 s / 11.87 s | 14.15 s / 13.69 s | 99.1% / 97.9% | 6.71 GiB | 0.83 GiB / 5.72 GiB |
+
+| Block | p50 change | Observed p95 change | Broker CPU change | Whole-tree CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| A | -19.6% / -7.4% | -10.2% / +6.2% | -1.3% / -1.7% | -3.6% / -0.8% |
+| B | -45.9% / -20.9% | -75.2% / +0.2% | -17.6% / -12.4% | -19.1% / -9.3% |
+
+All four cells completed and preserved the five-agent, one-editor topology.
+All late agent and overlay answers verified. Both builds recorded 40 checkout
+scans and eight shared external observations since admission at the first
+settled sample. The candidate improved late p50 and broker CPU in both
+windows of both blocks. The two build orders show different magnitudes.
+Host load also differed, most notably in the first late window of block B.
+Observed p95 moved in both directions. The first-burst median dropped from
+606.9 to 297.3 ms in block A and rose from 504.7 to 593.6 ms in block B.
+
+The settled tree footprint rose from 3.87 to 5.68 GiB in block A and fell
+from 6.71 to 5.67 GiB in block B. Most of each difference came from the
+unchanged native gopls executable serving the editor. Its sampled footprint
+rose by 1.69 GiB in A and fell by 0.86 GiB in B. Broker footprint moved by
++0.13 and −0.09 GiB. One settled sample per cell establishes the process-role
+breakdown at that instant. It leaves sustained memory and the cause of the
+native footprint variation unresolved.
+
+This supports keeping the change available for source review. It leaves
+larger-cohort latency, sustained memory, and the p95 effect open. The
+preceding direct native comparison provides a reference from a separate
+series. Its shared gopls late medians were 141.3 and 157.9 ms, while this
+candidate's late windows ranged from 214.7 to 354.0 ms.
+
+The local candidate passed four pinned-backend service checks for worktree and
+editor isolation, external content changes, and retained graph reuse after a
+function body edit. It cross-built for Linux arm64 and Windows amd64. These live
+latency and footprint observations were collected on macOS arm64.
+[Exact candidate source](https://github.com/go-extras/goplsd/commit/46413686e04c0ab04f4ce7573c1ec06db4824a42)
+[Raw attempts, answer digests, and matching inputs](../research/performance-evidence/darwin-shallow-generation-metadata-live.json.gz)

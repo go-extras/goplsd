@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macShallowMetadataLive">macOS · Shallow directory checks with a live editor</option>
             <option value="macSteadyProofSteps">macOS · Filesystem proof steps in late bursts</option>
             <option value="macSteadyNativeComparison">macOS · Steady worktrees vs native gopls</option>
             <option value="macIndexedEditorCPUWindows">macOS · Warm editor and agent CPU</option>
@@ -893,6 +894,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
+          <a href="../research/performance-evidence/darwin-shallow-generation-metadata-live.json.gz">Shallow generation and native editor live comparison</a>
           <a href="../research/performance-evidence/darwin-steady-proof-steps-and-directory-attributes.json.gz">Late filesystem proof timings and directory checks</a>
           <a href="../research/performance-evidence/darwin-steady-mixed-native-comparison.json.gz">First and later warm bursts against native gopls</a>
           <a href="../research/performance-evidence/darwin-initialization-deadline-and-editor-cpu.json.gz">MCP startup attempts and editor/agent CPU windows</a>
@@ -1367,6 +1369,16 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macShallowMetadataLive: {
+        title: "Metadata-only directory checks with a live editor",
+        context: "Two build orders on the same Mac. Each cell has two late mixed windows, each with 40 indexed pairs and eight unsaved editor queries. CPU bars average the two windows per cell.",
+        evidence: "shallow-generation-proof-in-the-live-mixed-workload",
+        metrics: [["Late mixed #1 p50", "ms", 1], ["Late mixed #2 p50", "ms", 1], ["Mean late broker CPU", "s", 2], ["Mean late tree CPU", "s", 2], ["Settled physical footprint", "GiB", 2], ["Settled native gopls footprint", "GiB", 2]],
+        rows: [["Existing, A", "baseline", 267.3, 250.1, 10.01, 11.52, 3.87, 3.03],
+               ["Metadata-only, A", "candidate", 214.7, 231.6, 9.86, 11.27, 5.68, 4.72],
+               ["Metadata-only, B", "candidate", 237.5, 354.0, 10.2, 11.94, 5.67, 4.87],
+               ["Existing, B", "baseline", 439.2, 447.6, 12.01, 13.92, 6.71, 5.72]]
       },
       macSteadyProofSteps: {
         title: "Filesystem proof steps inside late mixed bursts",
