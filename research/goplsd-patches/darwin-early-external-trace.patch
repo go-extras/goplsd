@@ -1,0 +1,77 @@
+diff --git a/internal/manager/lease.go b/internal/manager/lease.go
+--- a/internal/manager/lease.go
++++ b/internal/manager/lease.go
+@@ -12,6 +12,7 @@
+ 
+ 	"github.com/go-extras/goplsd/internal/contract"
+ 	"github.com/go-extras/goplsd/internal/editguard"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/watch"
+ )
+ 
+@@ -477,6 +478,7 @@
+ 	var externalErr error
+ 	var external sync.WaitGroup
+ 	external.Go(func() {
++		defer perftrace.Scope("proof.external")()
+ 		if observer, ok := session.(SnapshotObserver); ok {
+ 			current, reconcile, externalErr = observer.ObserveSnapshot(ctx, metadata.Identity, registeredAt)
+ 		} else {
+@@ -486,7 +488,9 @@
+ 			cancel(externalErr)
+ 		}
+ 	})
++	checkoutProof := perftrace.Start("proof.checkout")
+ 	snapshot, err := checkout.Observe(ctx)
++	checkoutProof(snapshot.HashedBytes, len(snapshot.Entries))
+ 	if err != nil {
+ 		cancel(err)
+ 	}
+@@ -676,7 +680,9 @@
+ func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadata, params *mcp.CallToolParams, registeredAt time.Time) (*mcp.CallToolResult, Metadata, error) {
+ 	// Index tools only read an immutable generation. Fence both successful and
+ 	// failed lookups against disk before making the result visible to the peer.
++	lookup := perftrace.Scope("indexed.lookup")
+ 	result, err := client.CallTool(ctx, params)
++	lookup()
+ 	var retry indexedRetry
+ 	if checkErr := l.acceptObserved(ctx, metadata, result, &retry, registeredAt); checkErr != nil {
+ 		if !retry.possible || ctx.Err() != nil {
+diff --git a/internal/watch/observation.go b/internal/watch/observation.go
+--- a/internal/watch/observation.go
++++ b/internal/watch/observation.go
+@@ -4,6 +4,8 @@
+ 	"context"
+ 	"sync"
+ 	"time"
++
++	"github.com/go-extras/goplsd/internal/perftrace"
+ )
+ 
+ type observationBatch[T any] struct {
+@@ -55,7 +57,8 @@
+ 		return zero, context.Canceled
+ 	}
+ 	batch := b.active
+-	if registeredAt.IsZero() || batch == nil || batch.waiters == 0 || !registeredAt.Before(batch.started) {
++	joined := !registeredAt.IsZero() && batch != nil && batch.waiters != 0 && registeredAt.Before(batch.started)
++	if !joined {
+ 		if b.pending == nil {
+ 			b.pending = &observationBatch[T]{done: make(chan struct{})}
+ 		}
+@@ -64,6 +67,15 @@
+ 	batch.waiters++
+ 	b.start()
+ 	b.mu.Unlock()
++	if !registeredAt.IsZero() {
++		stage := "observation.registration.queued"
++		entries := 0
++		if joined {
++			stage = "observation.registration.joined"
++			entries = 1
++		}
++		perftrace.Start(stage)(time.Since(registeredAt).Nanoseconds(), entries)
++	}
+ 	defer b.leave(batch)
+ 	select {
+ 	case <-ctx.Done():

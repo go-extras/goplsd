@@ -3291,3 +3291,152 @@ and fall back after any binding change or cancellation. Compare external
 observations per burst, queue time, CPU, and end-to-end p50 for both one and
 five active clients. Include a dependency write between request arrivals
 and compare with independent gopls.
+
+## Sharing a live dependency scan after routing
+
+The guarded Git trace in the preceding study found that a first caller used
+one scan and four peers used a second scan in every five-client burst. The
+peers entered dependency verification after doing their individual routing
+work. A caller can register earlier, before Git and SDK checks, while its
+published generation and dependency scope are known.
+
+The prototype records time, lease, identity, and sequence before routing.
+Once binding and request admission succeed, the indexed tool reads the
+published generation. Its external proof can join an active scan that began
+after the registration if the lease, generation, and sequence still match.
+The checkout still gets its own fresh observation, and the manager checks
+the published generation before delivery. A retry or a changed binding uses
+ordinary observation. Registration stores a request-local value. The scan
+worker owns the batch and shares it only while it is active. [Source patch](../research/goplsd-patches/darwin-early-external.patch)
+
+The scheduling regression records one caller before a scan and another
+after a dependency changes during the scan. The early caller shares the
+live scan even when its original caller cancels. The later caller sees the
+new evidence. A subsequent call using an old registration still requests
+fresh evidence. A separate manager regression binds the registration to one
+lease, generation, and sequence.
+
+### Five active worktrees
+
+Two alternating local macOS arm64 blocks compared the routing prototype with
+the two-stream APFS build at `9445a05`. Each verified 80 warm definition and
+reference pairs from five active saved-file MCP clients. Both used the same
+pinned Go 1.27.4 SDK, backend, fixture, and oracle. The sampler took steady
+physical-footprint readings after 20 seconds of settle time.
+
+| Metric | Two-stream APFS control | Earlier registration |
+| --- | ---: | ---: |
+| Warm pair p50 | 315.4 ms | 253.5 ms |
+| Observed warm pair p95 | 367.7 ms | 306.8 ms |
+| Warm pair range | 265.5–377.8 ms | 235.8–307.4 ms |
+| Median warm burst wall time | 2.560 s | 2.052 s |
+| Median warm burst CPU | 17.05 s | 13.79 s |
+| External observations per trial, including attach | 31 | 23 |
+| Median attach CPU | 59.58 s | 61.04 s |
+| Steady process-tree footprint, range of trial snapshots | 450–538 MiB | 506–511 MiB |
+| Peak process-tree footprint, range of trial peaks | 885–972 MiB | 911–996 MiB |
+
+Warm p50 fell 19.6%, observed p95 fell 16.6%, and median warm CPU fell
+19.2%. Both blocks improved on all three measures. The candidate removed
+eight external observations per trial. Steady and peak footprint ranges
+overlap. The median startup CPU rose 2.4% across these two trials per arm.
+
+Build `9445a05` as the control, apply the prototype patch for the candidate,
+and use `go build -trimpath -buildvcs=false ./cmd/goplsd` for both. Rerun the
+Darwin sampler over the saved `indexed-batch` workload with `--contexts 5
+--repeats 1 --rounds 8 --extended --smoke --memory-settle-seconds 20` in each
+cell. Reverse execution order in the second block.
+
+### What the live scan covered
+
+A separate instrumented candidate trial verified 40 warm pairs. It ran eight
+external scans. Eight requests started work and 32 joined the active scan
+after routing. Registration-to-join time for the 32 peers was 48.49 ms median
+(34.01–94.65 ms).
+
+| Traced warm operation | Observations | Median | Range |
+| --- | ---: | ---: | ---: |
+| External scan | 8 | 206.45 ms | 199.96–212.60 ms |
+| Time spent in external proof per request | 40 | 196.44 ms | 141.31–213.03 ms |
+| Checkout proof | 40 | 157.28 ms | 110.94–177.70 ms |
+| Binding check | 40 | 38.65 ms | 27.68–87.45 ms |
+| Index lookup | 40 | 1.10 ms | 0.45–4.69 ms |
+
+A joining request enters the proof while its shared scan is already running.
+The stage distributions have different sample counts and can overlap. This
+trace has its own trial and binary, separate from the timing comparisons.
+
+To reproduce, start with the prototype, apply the external observation
+probes excluding `internal/workspace/revalidate.go` and
+`internal/manager/lease.go`, then apply the Git command and guarded binding
+probes. Apply the registration trace probe last and run one five-worktree
+trial with `--trace-log`. [External observation probes](../research/goplsd-patches/darwin-external-coalescing-trace.patch) [Git command probes](../research/goplsd-patches/darwin-git-command-trace.patch) [Guarded binding probes](../research/goplsd-patches/darwin-guarded-git-routing-trace.patch) [Registration probe](../research/goplsd-patches/darwin-early-external-trace.patch)
+
+### One active worktree
+
+With one client issuing serial queries, each build made 23 external
+observations across attach and 20 warm pairs. All answers matched the same
+oracle. A single trial per build gives the scale of ordinary request cost
+when there are no peers to join.
+
+| Metric | Two-stream APFS control | Earlier registration |
+| --- | ---: | ---: |
+| Warm pair p50 | 117.1 ms | 111.3 ms |
+| Observed warm pair p95 | 123.5 ms | 118.9 ms |
+| Warm pair range | 113.2–123.9 ms | 107.9–171.7 ms |
+| Warm burst CPU | 7.12 s | 6.68 s |
+| External observations per trial, including attach | 23 | 23 |
+
+The single-client pair keeps the scan count constant and has one candidate
+sample above the control's range. Repeat the previous uninstrumented
+comparison with `--contexts 1 --rounds 20`. [Raw timing and trace samples](../research/performance-evidence/darwin-early-external-study.json.gz)
+
+### Direct gopls controls with earlier registration
+
+A separate local macOS arm64 pilot ran the five independent processes, the
+indexed candidate, and the shared daemon in that order. Five clients and
+worktrees remained active in each mode. All 120 saved-file definition and
+reference pairs matched the same oracle. The direct modes used the same
+pinned backend binary as the candidate's configured backend. The indexed
+test opened zero native sessions. All three modes completed within the
+18 GiB process-tree guard.
+
+| Mode | Warm p50 | Observed p95 | Attach p50 | Attach CPU | Warm burst CPU | Steady footprint | Sampled peak | Steady processes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Five independent gopls processes | 116.7 ms | 266.3 ms | 5.928 s | 128.74 s | 6.67 s | 12,543 MiB | 12,543 MiB | 10 |
+| Indexed goplsd with earlier registration | 240.8 ms | 244.8 ms | 4.810 s | 58.98 s | 14.26 s | 904 MiB | 989 MiB | 6 |
+| One shared gopls daemon | 177.6 ms | 243.7 ms | 5.124 s | 124.39 s | 8.92 s | 8,942 MiB | 8,942 MiB | 2 |
+
+Indexed goplsd used 92.8% less steady footprint than the separate processes
+and 89.9% less than shared gopls. Attach CPU fell 54.2% and 52.6%,
+respectively. Its warm median was 2.06× and 1.36× higher and its warm CPU
+was higher in both comparisons. Observed p95 was 8.1% lower than independent
+gopls and within 1.1 ms of shared gopls. Each mode contributed one trial
+of 40 warm pairs. Attach includes the first verified pairs. Darwin physical
+footprint covers the process tree for the saved-file MCP workload.
+
+Use the same five-worktree sampler and arguments, selecting `independent-gopls`,
+`indexed-batch`, and `shared-gopls` in that order under the 18 GiB guard.
+The raw samples retain executable, harness, backend, and oracle provenance.
+[Direct pilot samples](../research/performance-evidence/darwin-early-external-direct-pilot.json.gz) [Sampler guard](../research/goplsd-patches/darwin-local-footprint-guard.patch)
+
+### Candidate verification
+
+The review commit reproduced the measured Darwin executable byte for byte.
+The `watch`, manager, and semantic-index race suites passed on macOS, along
+with service checks for divergent worktrees, external module edits, and
+native editor overlays. The command built for Linux arm64 and Windows
+amd64. The pinned full lint pass reported the same six pre-existing findings
+against the control and candidate. Formatting, policy, quicktest lint, and
+lint justification checks passed. [Review commit](https://github.com/go-extras/goplsd/commit/535fc23362193454de1e720114ab5d92e6f1026b)
+
+### Remaining cost inside the scan
+
+Each five-client burst now uses one external scan in the instrumented run.
+The time inside that scan still exceeds the median binding and checkout
+checks. The next comparison will measure the first and second shallow
+membership passes, file workers, provider checks, and final root guards
+separately. If the shallow membership passes account for substantial time,
+check whether groups of sibling directories can share metadata syscalls
+while preserving both membership passes and the pinned path and access
+checks. Compare with the same verified workload at one and five clients.

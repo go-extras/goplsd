@@ -618,7 +618,10 @@
             <option value="macGitDirect">macOS · guarded Git reads versus direct gopls</option>
             <option value="macShallowBulk">macOS · bulk verification of shallow files</option>
             <option value="macBulkRewind">macOS · rewind versus two directory opens</option>
-            <option value="macShallowBulkDirect" selected>macOS · shallow file groups versus direct gopls</option>
+            <option value="macShallowBulkDirect">macOS · shallow file groups versus direct gopls</option>
+            <option value="macEarlyExternal">macOS · earlier registration for a shared scan</option>
+            <option value="macEarlyExternalOne">macOS · earlier registration with one client</option>
+            <option value="macEarlyExternalDirect" selected>macOS · earlier registration versus direct gopls</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
         </div>
@@ -1029,6 +1032,35 @@
         rows: [["Independent gopls processes", "baseline", 13055, 13209, 191.9, 410.6, 9.01, 122.11, 5.512],
                ["Indexed goplsd with shallow file groups", "candidate", 824, 973, 301.5, 349.4, 14.86, 58.85, 4.891],
                ["Shared gopls daemon", "baseline", 9261, 9262, 142.0, 231.4, 7.55, 129.75, 6.145]]
+      },
+      macEarlyExternal: {
+        title: "Earlier registration groups five clients into fewer scans",
+        context: "Two alternating blocks per build verified 80 saved-file pairs per arm. Each trial included five active worktrees. Steady and peak footprint ranges overlap.",
+        evidence: "sharing-a-live-dependency-scan-after-routing",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1], ["Warm burst CPU", "s", 2],
+                  ["Median five-client burst", "s", 3], ["External observations per trial", "", 0], ["Median steady footprint", "MiB", 0]],
+        rows: [["Two-stream APFS control", "baseline", 315.4, 367.7, 17.05, 2.560, 31, 494],
+               ["Earlier dependency registration", "candidate", 253.5, 306.8, 13.79, 2.052, 23, 508]]
+      },
+      macEarlyExternalOne: {
+        title: "One serial client uses the same number of scans",
+        context: "Each build verified 20 saved-file pairs, one trial per build. The candidate maximum was 171.7 ms and the control maximum was 123.9 ms.",
+        evidence: "one-active-worktree",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1], ["Warm burst CPU", "s", 2],
+                  ["External observations per trial", "", 0]],
+        rows: [["Two-stream APFS control", "baseline", 117.1, 123.5, 7.12, 23],
+               ["Earlier dependency registration", "candidate", 111.3, 118.9, 6.68, 23]]
+      },
+      macEarlyExternalDirect: {
+        title: "Indexed MCP uses 90–93% less memory in this pilot",
+        context: "Five live saved-file clients and one trial per mode. All 120 pairs matched the oracle. Both direct modes have lower warm median latency and use less warm CPU.",
+        evidence: "direct-gopls-controls-with-earlier-registration",
+        metrics: [["Steady footprint", "MiB", 0], ["Sampled peak", "MiB", 0], ["Warm pair p50", "ms", 1],
+                  ["Observed warm pair p95", "ms", 1], ["Warm burst CPU", "s", 2], ["Attach CPU", "s", 2],
+                  ["Attach p50", "s", 3]],
+        rows: [["Independent gopls processes", "baseline", 12543, 12543, 116.7, 266.3, 6.67, 128.74, 5.928],
+               ["Indexed goplsd with earlier registration", "candidate", 904, 989, 240.8, 244.8, 14.26, 58.98, 4.810],
+               ["Shared gopls daemon", "baseline", 8942, 8942, 177.6, 243.7, 8.92, 124.39, 5.124]]
       }
     };
 

@@ -1,0 +1,433 @@
+diff --git a/internal/manager/indexed_read_test.go b/internal/manager/indexed_read_test.go
+--- a/internal/manager/indexed_read_test.go
++++ b/internal/manager/indexed_read_test.go
+@@ -415,3 +415,23 @@
+ 	c.Assert(f.snapshot().closes, qt.Equals, 1)
+ 	c.Assert(m.Status().Closing, qt.Equals, 0)
+ }
++
++func TestIndexedReadRegistrationIsBoundToLeaseAndGeneration(t *testing.T) {
++	c := qt.New(t)
++	m := newTestManager(t, &fakeFactory{}, nil)
++	spec := fixture(t, "indexed-registration")
++	spec.Indexed = true
++	first := acquire(t, m, spec, "first")
++	second := acquire(t, m, spec, "second")
++	metadata := first.Metadata()
++	registration := first.RegisterIndexedRead(metadata.Sequence)
++	c.Assert(registration.forRequest(first, metadata).IsZero(), qt.IsFalse)
++	c.Check(registration.forRequest(second, metadata).IsZero(), qt.IsTrue)
++	c.Check(first.RegisterIndexedRead(metadata.Sequence+1).at.IsZero(), qt.IsTrue)
++	changed := metadata
++	changed.Sequence++
++	c.Check(registration.forRequest(first, changed).IsZero(), qt.IsTrue)
++	changed = metadata
++	changed.Identity.Generation++
++	c.Check(registration.forRequest(first, changed).IsZero(), qt.IsTrue)
++}
+diff --git a/internal/manager/indexed_registration.go b/internal/manager/indexed_registration.go
+new file mode 100644
+--- /dev/null
++++ b/internal/manager/indexed_registration.go
+@@ -0,0 +1,38 @@
++package manager
++
++import (
++	"time"
++
++	"github.com/go-extras/goplsd/internal/contract"
++)
++
++// IndexedReadRegistration records when a request for one published generation
++// entered routing. It does not start I/O or reserve a worker or scan result.
++type IndexedReadRegistration struct {
++	lease    *Lease
++	identity contract.Identity
++	sequence uint64
++	at       time.Time
++}
++
++// RegisterIndexedRead observes the current binding before route validation.
++// The result is usable only after routing and admission succeed and both the
++// generation and revision sequence still match.
++func (l *Lease) RegisterIndexedRead(minSequence uint64) IndexedReadRegistration {
++	m, e := l.manager, l.entry
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	if !e.spec.Indexed || !e.fresh || e.sequence < minSequence || e.session == nil ||
++		m.entries[e.spec.Key] != e || m.closed || m.draining[e.spec.ShardKey] || l.ctx.Err() != nil ||
++		e.session.Identity() != e.identity {
++		return IndexedReadRegistration{}
++	}
++	return IndexedReadRegistration{lease: l, identity: e.identity, sequence: e.sequence, at: time.Now()}
++}
++
++func (r IndexedReadRegistration) forRequest(lease *Lease, metadata Metadata) time.Time {
++	if r.lease != lease || r.identity != metadata.Identity || r.sequence != metadata.Sequence {
++		return time.Time{}
++	}
++	return r.at
++}
+diff --git a/internal/manager/lease.go b/internal/manager/lease.go
+--- a/internal/manager/lease.go
++++ b/internal/manager/lease.go
+@@ -6,6 +6,7 @@
+ 	"encoding/json"
+ 	"errors"
+ 	"sync"
++	"time"
+ 
+ 	"github.com/modelcontextprotocol/go-sdk/mcp"
+ 
+@@ -383,7 +384,7 @@
+ }
+ 
+ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error {
+-	return l.acceptObserved(ctx, metadata, result, nil)
++	return l.acceptObserved(ctx, metadata, result, nil, time.Time{})
+ }
+ 
+ type indexedRetry struct {
+@@ -394,7 +395,7 @@
+ 
+ // acceptObserved attaches each result to its checkout and external observations.
+ // An incompatible or failed inventory cannot drive a rebuild.
+-func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result any, retry *indexedRetry) error {
++func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result any, retry *indexedRetry, registeredAt time.Time) error {
+ 	m, e := l.manager, l.entry
+ 	oversized, err := l.resultTooLarge(ctx, metadata, result)
+ 	if err != nil {
+@@ -414,7 +415,7 @@
+ 	var reconcile SnapshotReconcile
+ 	current := false
+ 	if retry != nil {
+-		snapshot, current, reconcile, err = observeIndexedInputs(ctx, e.indexedInventory, session, metadata.Revision)
++		snapshot, current, reconcile, err = observeIndexedInputs(ctx, e.indexedInventory, session, metadata, registeredAt)
+ 	} else {
+ 		snapshot, err = m.scan(ctx, e)
+ 		if err == nil {
+@@ -468,7 +469,7 @@
+ // Unchanged search results need both observations before delivery. A checkout
+ // change may cancel an unfinished external observation only when the session
+ // can build privately and require a new complete proof before publication.
+-func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session, expectedRevision string) (watch.Snapshot, bool, SnapshotReconcile, error) {
++func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session, metadata Metadata, registeredAt time.Time) (watch.Snapshot, bool, SnapshotReconcile, error) {
+ 	ctx, cancel := context.WithCancelCause(ctx)
+ 	defer cancel(nil)
+ 	var current bool
+@@ -477,7 +478,7 @@
+ 	var external sync.WaitGroup
+ 	external.Go(func() {
+ 		if observer, ok := session.(SnapshotObserver); ok {
+-			current, reconcile, externalErr = observer.ObserveSnapshot(ctx)
++			current, reconcile, externalErr = observer.ObserveSnapshot(ctx, metadata.Identity, registeredAt)
+ 		} else {
+ 			current, externalErr = snapshotCurrent(ctx, session)
+ 		}
+@@ -489,7 +490,7 @@
+ 	if err != nil {
+ 		cancel(err)
+ 	}
+-	if err == nil && snapshot.Revision != expectedRevision {
++	if err == nil && snapshot.Revision != metadata.Revision {
+ 		if direct, ok := session.(SnapshotSpeculativeReconciler); ok {
+ 			checkoutChanged := errors.New("checkout changed before external observation completed")
+ 			cancel(checkoutChanged)
+@@ -601,6 +602,12 @@
+ }
+ 
+ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, minSequence uint64) (*mcp.CallToolResult, Metadata, error) {
++	return l.CallRegisteredTool(parent, params, minSequence, IndexedReadRegistration{})
++}
++
++// CallRegisteredTool permits a live external scan that began after this
++// request registered for the exact published indexed generation.
++func (l *Lease) CallRegisteredTool(parent context.Context, params *mcp.CallToolParams, minSequence uint64, registration IndexedReadRegistration) (*mcp.CallToolResult, Metadata, error) {
+ 	if params == nil {
+ 		return nil, Metadata{}, requestError(parent, contract.Identity{}, contract.CodeInvalidConfiguration, nil)
+ 	}
+@@ -615,7 +622,7 @@
+ 	}
+ 	defer finish()
+ 	if e.spec.Indexed {
+-		return l.callIndexed(ctx, client, metadata, params)
++		return l.callIndexed(ctx, client, metadata, params, registration.forRequest(l, metadata))
+ 	}
+ 	m.mu.Lock()
+ 	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
+@@ -666,12 +673,12 @@
+ 	return result, metadata, nil
+ }
+ 
+-func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadata, params *mcp.CallToolParams) (*mcp.CallToolResult, Metadata, error) {
++func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadata, params *mcp.CallToolParams, registeredAt time.Time) (*mcp.CallToolResult, Metadata, error) {
+ 	// Index tools only read an immutable generation. Fence both successful and
+ 	// failed lookups against disk before making the result visible to the peer.
+ 	result, err := client.CallTool(ctx, params)
+ 	var retry indexedRetry
+-	if checkErr := l.acceptObserved(ctx, metadata, result, &retry); checkErr != nil {
++	if checkErr := l.acceptObserved(ctx, metadata, result, &retry, registeredAt); checkErr != nil {
+ 		if !retry.possible || ctx.Err() != nil {
+ 			return nil, metadata, checkErr
+ 		}
+@@ -689,7 +696,7 @@
+ 			return replay.result, metadata, replay.err
+ 		}
+ 		result, err = client.CallTool(ctx, params)
+-		if checkErr := l.acceptObserved(ctx, metadata, result, &indexedRetry{}); checkErr != nil {
++		if checkErr := l.acceptObserved(ctx, metadata, result, &indexedRetry{}, time.Time{}); checkErr != nil {
+ 			return nil, metadata, checkErr
+ 		}
+ 	}
+diff --git a/internal/manager/types.go b/internal/manager/types.go
+--- a/internal/manager/types.go
++++ b/internal/manager/types.go
+@@ -88,7 +88,7 @@
+ // SnapshotObserver may return a reconciler bound to the completed observation.
+ // It is usable only by the request that observed the same published generation.
+ type SnapshotObserver interface {
+-	ObserveSnapshot(context.Context) (bool, SnapshotReconcile, error)
++	ObserveSnapshot(context.Context, contract.Identity, time.Time) (bool, SnapshotReconcile, error)
+ }
+ 
+ type SnapshotReconcile func(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
+diff --git a/internal/semanticindex/external.go b/internal/semanticindex/external.go
+--- a/internal/semanticindex/external.go
++++ b/internal/semanticindex/external.go
+@@ -382,7 +382,7 @@
+ 
+ // ObserveExternal checks the published scope and returns its reusable input
+ // inventory only when it matches the named generation.
+-func (e *Engine) ObserveExternal(ctx context.Context, checkout string, generation uint64) (bool, ExternalObservation, error) {
++func (e *Engine) ObserveExternal(ctx context.Context, checkout string, generation uint64, registeredAt time.Time) (bool, ExternalObservation, error) {
+ 	snapshot, err := e.find(Query{Checkout: checkout, Generation: generation})
+ 	if err != nil {
+ 		return false, ExternalObservation{}, err
+@@ -391,7 +391,7 @@
+ 	if witness == nil {
+ 		return true, ExternalObservation{}, ctx.Err()
+ 	}
+-	inputs, err := witness.observations.Observe(ctx)
++	inputs, err := witness.observations.ObserveRegistered(ctx, registeredAt)
+ 	if err != nil || inputs.Revision != witness.revision {
+ 		return false, ExternalObservation{}, err
+ 	}
+diff --git a/internal/semanticindex/external_test.go b/internal/semanticindex/external_test.go
+--- a/internal/semanticindex/external_test.go
++++ b/internal/semanticindex/external_test.go
+@@ -266,7 +266,7 @@
+ 	}
+ 	observe := func(publication Publication) ExternalObservation {
+ 		t.Helper()
+-		current, external, err := engine.ObserveExternal(ctx, publication.Checkout, publication.Generation)
++		current, external, err := engine.ObserveExternal(ctx, publication.Checkout, publication.Generation, time.Time{})
+ 		if err != nil || !current {
+ 			t.Fatalf("external observation: current=%t error=%v", current, err)
+ 		}
+diff --git a/internal/service/indexed.go b/internal/service/indexed.go
+--- a/internal/service/indexed.go
++++ b/internal/service/indexed.go
+@@ -9,6 +9,7 @@
+ 	"strings"
+ 	"sync"
+ 	"sync/atomic"
++	"time"
+ 	"unicode"
+ 
+ 	"github.com/modelcontextprotocol/go-sdk/mcp"
+@@ -264,12 +265,12 @@
+ }
+ 
+ func (s *indexedSession) SnapshotCurrent(ctx context.Context) (bool, error) {
+-	_, current, _, err := s.observeSnapshot(ctx)
++	_, current, _, err := s.observeSnapshot(ctx, contract.Identity{}, time.Time{})
+ 	return current, err
+ }
+ 
+-func (s *indexedSession) ObserveSnapshot(ctx context.Context) (bool, manager.SnapshotReconcile, error) {
+-	prior, current, observed, err := s.observeSnapshot(ctx)
++func (s *indexedSession) ObserveSnapshot(ctx context.Context, expected contract.Identity, registeredAt time.Time) (bool, manager.SnapshotReconcile, error) {
++	prior, current, observed, err := s.observeSnapshot(ctx, expected, registeredAt)
+ 	if err != nil || !current {
+ 		return current, nil, err
+ 	}
+@@ -278,12 +279,15 @@
+ 	}, nil
+ }
+ 
+-func (s *indexedSession) observeSnapshot(ctx context.Context) (*indexedSnapshot, bool, semanticindex.ExternalObservation, error) {
++func (s *indexedSession) observeSnapshot(ctx context.Context, expected contract.Identity, registeredAt time.Time) (*indexedSnapshot, bool, semanticindex.ExternalObservation, error) {
+ 	if err := s.available(ctx); err != nil {
+ 		return nil, false, semanticindex.ExternalObservation{}, err
+ 	}
+ 	prior := s.snapshot.Load()
+-	current, observed, err := s.group.engine.ObserveExternal(ctx, s.checkout, prior.generation)
++	if prior.identity != expected {
++		registeredAt = time.Time{}
++	}
++	current, observed, err := s.group.engine.ObserveExternal(ctx, s.checkout, prior.generation, registeredAt)
+ 	if typed, ok := errors.AsType[*contract.Error](err); ok && typed.Data().Code == contract.CodeUnavailableRoot {
+ 		return nil, false, semanticindex.ExternalObservation{}, nil // The manager may rebuild against the new graph.
+ 	}
+diff --git a/internal/service/routing.go b/internal/service/routing.go
+--- a/internal/service/routing.go
++++ b/internal/service/routing.go
+@@ -495,10 +495,14 @@
+ 			return b.lease.CallSnapshotTool(ctx, params, sequence, token)
+ 		}
+ 	}
++	var registration manager.IndexedReadRegistration
++	if b.indexed {
++		registration = b.lease.RegisterIndexedRead(sequence)
++	}
+ 	if err := b.check(ctx); err != nil {
+ 		return nil, manager.Metadata{}, err
+ 	}
+-	return b.lease.CallTool(ctx, params, sequence)
++	return b.lease.CallRegisteredTool(ctx, params, sequence, registration)
+ }
+ func (b *checkedBinding) Release() error { return b.lease.Release() }
+ func (b *checkedBinding) PinDelivery(ctx context.Context, metadata manager.Metadata) (context.Context, func(), error) {
+diff --git a/internal/watch/observation.go b/internal/watch/observation.go
+--- a/internal/watch/observation.go
++++ b/internal/watch/observation.go
+@@ -3,10 +3,12 @@
+ import (
+ 	"context"
+ 	"sync"
++	"time"
+ )
+ 
+ type observationBatch[T any] struct {
+ 	done    chan struct{}
++	started time.Time
+ 	waiters int
+ 	cancel  context.CancelFunc
+ 	value   T
+@@ -14,9 +16,9 @@
+ }
+ 
+ // Observation takes one observation for the callers registered before
+-// it starts. Arrivals during a scan wait for the next scan, even if the active
+-// scan hasn't reached their files. A queued or completed scan is never cached
+-// as evidence for a later call.
++// it starts. Arrivals registered during a scan wait for the next scan, even
++// if the active scan has not reached their files. A completed scan cannot
++// serve a new observer.
+ type Observation[T any] struct {
+ 	mu      sync.Mutex
+ 	scan    func(context.Context) (T, error)
+@@ -36,6 +38,13 @@
+ }
+ 
+ func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
++	return b.ObserveRegistered(ctx, time.Time{})
++}
++
++// ObserveRegistered can join a live scan if the request registered before it
++// started. A zero registration joins only a future scan. The caller must bind
++// a nonzero registration to the same authority it validated at admission.
++func (b *Observation[T]) ObserveRegistered(ctx context.Context, registeredAt time.Time) (T, error) {
+ 	var zero T
+ 	if err := ctx.Err(); err != nil {
+ 		return zero, err
+@@ -45,10 +54,13 @@
+ 		b.mu.Unlock()
+ 		return zero, context.Canceled
+ 	}
+-	if b.pending == nil {
+-		b.pending = &observationBatch[T]{done: make(chan struct{})}
++	batch := b.active
++	if registeredAt.IsZero() || batch == nil || batch.waiters == 0 || !registeredAt.Before(batch.started) {
++		if b.pending == nil {
++			b.pending = &observationBatch[T]{done: make(chan struct{})}
++		}
++		batch = b.pending
+ 	}
+-	batch := b.pending
+ 	batch.waiters++
+ 	b.start()
+ 	b.mu.Unlock()
+@@ -114,6 +126,7 @@
+ 	b.active = batch
+ 	ctx, cancel := context.WithCancel(context.Background())
+ 	batch.cancel = cancel
++	batch.started = time.Now()
+ 	go func() {
+ 		value, err := b.scan(ctx)
+ 		if err == nil {
+diff --git a/internal/watch/observation_test.go b/internal/watch/observation_test.go
+--- a/internal/watch/observation_test.go
++++ b/internal/watch/observation_test.go
+@@ -180,3 +180,71 @@
+ 		t.Fatalf("new observer received %v", err)
+ 	}
+ }
++
++func TestObservationRegistrationJoinsOnlyALiveNewerScan(t *testing.T) {
++	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
++	defer cancel()
++	var scans atomic.Int32
++	var changed atomic.Bool
++	started, release := make(chan struct{}), make(chan struct{})
++	batcher := NewObservation(func(scanCtx context.Context) (bool, error) {
++		current := !changed.Load()
++		if scans.Add(1) == 1 {
++			close(started)
++			select {
++			case <-release:
++			case <-scanCtx.Done():
++				return false, scanCtx.Err()
++			}
++		}
++		return current, nil
++	})
++	t.Cleanup(batcher.Close)
++	primary, cancelPrimary := context.WithCancel(ctx)
++	defer cancelPrimary()
++	earlyRegistration := time.Now().Add(-time.Nanosecond)
++	first := runObservation(batcher, primary)
++	select {
++	case <-started:
++	case <-ctx.Done():
++		t.Fatal(ctx.Err())
++	}
++	changed.Store(true)
++	join := func(registeredAt time.Time) <-chan observationResult {
++		result := make(chan observationResult, 1)
++		go func() {
++			current, err := batcher.ObserveRegistered(ctx, registeredAt)
++			result <- observationResult{current, err}
++		}()
++		return result
++	}
++	early := join(earlyRegistration)
++	late := join(time.Now())
++	waitForPending(t, ctx, batcher, 1)
++	for {
++		batcher.mu.Lock()
++		joined := batcher.active != nil && batcher.active.waiters == 2
++		batcher.mu.Unlock()
++		if joined {
++			break
++		}
++		if ctx.Err() != nil {
++			t.Fatal("the early registration did not join the active scan")
++		}
++		runtime.Gosched()
++	}
++	cancelPrimary()
++	if outcome := <-first; !errors.Is(outcome.err, context.Canceled) {
++		t.Fatalf("canceling the original observer returned %+v", outcome)
++	}
++	close(release)
++	if outcome := <-early; !outcome.current || outcome.err != nil {
++		t.Fatalf("early observer did not retain the active scan: %+v", outcome)
++	}
++	if outcome := <-late; outcome.current || outcome.err != nil {
++		t.Fatalf("observer registered after the dependency change received %+v", outcome)
++	}
++	if current, err := batcher.ObserveRegistered(ctx, earlyRegistration); current || err != nil || scans.Load() != 3 {
++		t.Fatalf("a new call reused completed evidence: current=%t, err=%v, scans=%d", current, err, scans.Load())
++	}
++}
