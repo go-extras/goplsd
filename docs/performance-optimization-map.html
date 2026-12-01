@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macParallelRetainedShallowMembership">macOS · Parallel external membership · Mixed comparison</option>
             <option value="macRetainedExternalCriticalPath">macOS · Filesystem proof · CPU and wait time</option>
             <option value="macRetainedExternalSDKProduct">macOS · SDK file proof · Mixed x/net comparison</option>
             <option value="macRetainedExternalDirectoryProduct">macOS · Shared external streams · Mixed comparison</option>
@@ -1410,6 +1411,17 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macParallelRetainedShallowMembership: {
+        title: "Parallel membership checks on a retained external witness",
+        context: "Five active checkouts and one native editor. The last serial arm failed before saving. Direct gopls rows come from an earlier matched workload.",
+        evidence: "parallel-membership-phases-on-the-retained-external-witness",
+        metrics: [["First later mixed pair p50", "ms", 1], ["Second later mixed pair p50", "ms", 1], ["Combined later mixed CPU", "s", 2], ["Settled product footprint", "GiB", 2]],
+        rows: [["A · Serial membership", "baseline", 207.8070625, 205.8265, 34.43338887499996, 5.559154085814953],
+               ["A · Four membership workers", "candidate", 228.201167, 244.87910449999998, 34.543532708333316, 6.402827546000481],
+               ["B · Four membership workers", "candidate", 446.9396875, 368.5507295, 36.353025333333335, 3.7083387970924377],
+               ["Retained shared · earlier reference", "baseline", 127.3155835, 122.353729, 15.603946249999979, 12.118006341159344],
+               ["Independent · earlier reference", "baseline", 105.918375, 94.22470849999999, 18.69738083333334, 15.970631778240204]]
       },
       macRetainedExternalCriticalPath: {
         title: "Where warm requests spend CPU and wait",

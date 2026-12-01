@@ -1,0 +1,245 @@
+{
+  "counts": {
+    "large": {
+      "listedAllGoAndEmbedFiles": 9816,
+      "packageVariants": 2045,
+      "queries": [
+        {
+          "definitionFiles": 1,
+          "definitionScope": {
+            "listedAllGoAndEmbedFiles": 9146,
+            "packages": 1851,
+            "workspaceSelectedGoFiles": 2580
+          },
+          "definitionsCovered": 1,
+          "directWorkspaceBodyScope": {
+            "listedAllGoAndEmbedFiles": 9,
+            "packages": 7,
+            "workspaceSelectedGoFiles": 9
+          },
+          "knownPackageLevelExportedNonGenericFunction": true,
+          "outsideBodyAllListedInputs": 9807,
+          "referenceFiles": 2,
+          "referenceFilesInDirectScope": 2,
+          "transitiveImporterClosure": {
+            "listedAllGoAndEmbedFiles": 9270,
+            "packages": 1871,
+            "workspaceSelectedGoFiles": 2702
+          },
+          "workspaceSelectedFilesOutsideBodyScope": 3015
+        },
+        {
+          "definitionFiles": 1,
+          "definitionScope": {
+            "listedAllGoAndEmbedFiles": 9217,
+            "packages": 1858,
+            "workspaceSelectedGoFiles": 2651
+          },
+          "definitionsCovered": 1,
+          "directWorkspaceBodyScope": {
+            "listedAllGoAndEmbedFiles": 9,
+            "packages": 7,
+            "workspaceSelectedGoFiles": 9
+          },
+          "knownPackageLevelExportedNonGenericFunction": true,
+          "outsideBodyAllListedInputs": 9807,
+          "referenceFiles": 2,
+          "referenceFilesInDirectScope": 2,
+          "transitiveImporterClosure": {
+            "listedAllGoAndEmbedFiles": 9270,
+            "packages": 1871,
+            "workspaceSelectedGoFiles": 2702
+          },
+          "workspaceSelectedFilesOutsideBodyScope": 3015
+        }
+      ],
+      "workspaceSelectedGoFiles": 3024
+    },
+    "x-net": {
+      "listedAllGoAndEmbedFiles": 1645,
+      "packageVariants": 289,
+      "queries": [
+        {
+          "definitionFiles": 1,
+          "definitionScope": {
+            "listedAllGoAndEmbedFiles": 777,
+            "packages": 78,
+            "workspaceSelectedGoFiles": 52
+          },
+          "definitionsCovered": 1,
+          "directWorkspaceBodyScope": {
+            "listedAllGoAndEmbedFiles": 66,
+            "packages": 3,
+            "workspaceSelectedGoFiles": 66
+          },
+          "knownPackageLevelExportedNonGenericFunction": true,
+          "outsideBodyAllListedInputs": 1579,
+          "referenceFiles": 3,
+          "referenceFilesInDirectScope": 3,
+          "transitiveImporterClosure": {
+            "listedAllGoAndEmbedFiles": 799,
+            "packages": 79,
+            "workspaceSelectedGoFiles": 74
+          },
+          "workspaceSelectedFilesOutsideBodyScope": 194
+        },
+        {
+          "definitionFiles": 1,
+          "definitionScope": {
+            "listedAllGoAndEmbedFiles": 739,
+            "packages": 73,
+            "workspaceSelectedGoFiles": 20
+          },
+          "definitionsCovered": 1,
+          "directWorkspaceBodyScope": {
+            "listedAllGoAndEmbedFiles": 66,
+            "packages": 3,
+            "workspaceSelectedGoFiles": 66
+          },
+          "knownPackageLevelExportedNonGenericFunction": false,
+          "outsideBodyAllListedInputs": 1579,
+          "referenceFiles": 20,
+          "referenceFilesInDirectScope": 20,
+          "transitiveImporterClosure": {
+            "listedAllGoAndEmbedFiles": 799,
+            "packages": 79,
+            "workspaceSelectedGoFiles": 74
+          },
+          "workspaceSelectedFilesOutsideBodyScope": 194
+        }
+      ],
+      "workspaceSelectedGoFiles": 260
+    }
+  },
+  "method": "Count unique build-selected Go and embedded files for the exact query package, definition owners and direct workspace importers. Independently compare file identities with frozen native locations. No product optimization applied.",
+  "scopeReplayPython": "from collections import defaultdict\nfrom pathlib import Path\nimport json\nimport sys\nimport tempfile\n\nimport shared_index_oracle as oracle\n\n# Place this script next to scripts/shared_index_oracle.py (or set PYTHONPATH).\n# Arguments: offline prepared fixture directory, matching oracle.json, Go binary, matching experiment.json.\nprepared, oracle_file, sdk, manifest_file = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])\noracle.MANIFEST = manifest_file\nstage = Path(tempfile.gettempdir())\ndef events(output):\n    decoder = json.JSONDecoder()\n    offset = 0\n    while offset < len(output):\n        while offset < len(output) and output[offset].isspace():\n            offset += 1\n        if offset < len(output):\n            value, offset = decoder.raw_decode(output, offset)\n            yield value\n\ndef closure(graph, sources):\n    seen = set()\n    todo = list(sources)\n    while todo:\n        key = todo.pop()\n        if key in seen:\n            continue\n        seen.add(key)\n        todo.extend(graph[key])\n    return seen\n\ndef gather(corpus, prepared, oracle_path, fixture, oracle):\n    variant = json.loads(oracle_path.read_bytes())[\"variants\"][\"identical\"]\n    checkout = (prepared / \"w01\").resolve()\n    selected = {checkout / p for p in variant[\"selected\"]}\n    with tempfile.TemporaryDirectory(dir=stage) as scratch:\n        env = oracle.environment(Path(scratch), sdk, prepared)\n        options = oracle.manifest()[\"profile\"]\n        tests = [\"-test\"] if options[\"tests\"] else []\n        output = oracle.scale.run(\n            str(sdk), \"list\", \"-json=ImportPath,Imports,ImportMap,Dir,ForTest,GoFiles,CgoFiles,EmbedFiles,Standard\",\n            *tests, \"-deps\", \"-tags=\" + \",\".join(options[\"tags\"]), *options[\"workspacePatterns\"],\n            cwd=checkout, env=env, timeout=120,\n        )\n    packages = {p[\"ImportPath\"]: p for p in events(output)}\n    relation = {}\n    owners = defaultdict(set)\n    files = {}\n    for key, package in packages.items():\n        directory = Path(package[\"Dir\"])\n        source = [directory / name for name in package.get(\"GoFiles\", []) + package.get(\"CgoFiles\", [])]\n        inputs = set(source) | {directory / name for name in package.get(\"EmbedFiles\", [])}\n        files[key] = inputs\n        for path in source:\n            owners[path].add(key)\n        mapped = [package.get(\"ImportMap\", {}).get(name, name) for name in package.get(\"Imports\", [])]\n        relation[key] = [name for name in mapped if name in packages]\n    all_files = set().union(*files.values())\n    def observe(scope):\n        covered = set().union(*(files[p] for p in scope))\n        return covered, {\n            \"packages\": len(scope),\n            \"workspaceSelectedGoFiles\": len(covered & selected),\n            \"listedAllGoAndEmbedFiles\": len(covered),\n        }\n    rows = []\n    for query, answer in zip(fixture[\"queries\"], variant[\"answers\"], strict=True):\n        source = checkout / query[\"file\"]\n        assert owners[source] and answer[\"definition\"]\n        target = {checkout / location[0] for location in answer[\"definition\"]}\n        refs = {checkout / location[0] for location in answer[\"references\"]}\n        assert all(owners[path] for path in target | refs)\n        reach = closure(relation, owners[source])\n        covered, definition = observe(reach)\n        declaration_owners = set().union(*(owners[path] for path in target))\n        direct = {key for key, edges in relation.items() if not declaration_owners.isdisjoint(edges)}\n        covered_ref, references = observe(closure(relation, owners[source] | declaration_owners | direct))\n        workspace_direct = {key for key in direct if files[key] & selected}\n        direct_owners = owners[source] | declaration_owners | workspace_direct\n        checked, body_scope = observe(direct_owners)\n        symbol_classes = []\n        for relative, line, utf16_column, end_line, end_column in answer[\"definition\"]:\n            assert line == end_line\n            text = (checkout / relative).read_text().splitlines()[line].encode(\"utf-16-le\")\n            indent, first, last = (text[:utf16_column * 2].decode(\"utf-16-le\"),\n                                   text[utf16_column * 2:end_column * 2].decode(\"utf-16-le\"),\n                                   text[end_column * 2:].decode(\"utf-16-le\"))\n            symbol_classes.append(indent == \"func \" and first[:1].isupper() and last.lstrip().startswith(\"(\"))\n        narrow_applicable = len(symbol_classes) == 1 and symbol_classes[0]\n        if narrow_applicable:\n            assert refs <= checked, (corpus, len(refs - checked))\n        rows.append({\"definitionScope\": definition, \"definitionsCovered\": len(target & covered),\n                     \"definitionFiles\": len(target), \"transitiveImporterClosure\": references,\n                     \"knownPackageLevelExportedNonGenericFunction\": narrow_applicable,\n                     \"directWorkspaceBodyScope\": body_scope,\n                     \"workspaceSelectedFilesOutsideBodyScope\": len(selected - checked),\n                     \"outsideBodyAllListedInputs\": len(all_files - checked),\n                     \"referenceFilesInDirectScope\": len(refs & checked), \"referenceFiles\": len(refs)})\n    return {\"packageVariants\": len(packages), \"workspaceSelectedGoFiles\": len(selected),\n            \"listedAllGoAndEmbedFiles\": len(all_files), \"queries\": rows}\n\n\ncorpus = json.loads(oracle_file.read_bytes())[\"corpus\"]\nprint(json.dumps(gather(corpus, prepared, oracle_file, oracle.manifest()[\"corpora\"][corpus], oracle), indent=2))\n",
+  "syntheticNativeSnapshots": [
+    {
+      "nativeAnswer": {
+        "definition": [
+          [
+            "api/api.go",
+            1,
+            5,
+            1,
+            10
+          ]
+        ],
+        "references": [
+          [
+            "api/api.go",
+            1,
+            5,
+            1,
+            10
+          ],
+          [
+            "app/app.go",
+            2,
+            17,
+            2,
+            22
+          ]
+        ]
+      },
+      "state": "initial"
+    },
+    {
+      "nativeAnswer": {
+        "definition": [
+          [
+            "api/api.go",
+            1,
+            5,
+            1,
+            10
+          ]
+        ],
+        "references": [
+          [
+            "api/api.go",
+            1,
+            5,
+            1,
+            10
+          ],
+          [
+            "app/app.go",
+            2,
+            17,
+            2,
+            22
+          ],
+          [
+            "newpkg/new.go",
+            2,
+            13,
+            2,
+            18
+          ]
+        ]
+      },
+      "state": "new-dot-importer"
+    },
+    {
+      "nativeAnswer": {
+        "definition": [
+          [
+            "api/api.go",
+            3,
+            14,
+            3,
+            19
+          ]
+        ],
+        "references": [
+          [
+            "api/api.go",
+            3,
+            14,
+            3,
+            19
+          ],
+          [
+            "app/app.go",
+            2,
+            38,
+            2,
+            43
+          ]
+        ]
+      },
+      "state": "qualifier-shadowed"
+    },
+    {
+      "nativeAnswer": {
+        "definition": [
+          [
+            "api/api.go",
+            1,
+            5,
+            1,
+            10
+          ]
+        ],
+        "references": [
+          [
+            "api/api.go",
+            1,
+            5,
+            1,
+            10
+          ],
+          [
+            "app/app.go",
+            2,
+            17,
+            2,
+            22
+          ]
+        ]
+      },
+      "state": "build-excludes-importer"
+    }
+  ]
+}

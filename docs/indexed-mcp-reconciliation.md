@@ -7508,3 +7508,93 @@ failed because Go vet could not enter an overlay-only package directory.
 The rerun disabled vet for those diagnostic race tests. This was an isolated
 experimental build.
 [Normalized request spans, profile labels, oracle checks, and exact instrumentation](../research/performance-evidence/darwin-retained-external-critical-path.json.gz)
+
+
+## Parallel membership phases on the retained external witness
+
+The isolated delta applies only to retained external witnesses with at least
+128 shallow directories. It partitions each membership pass into at most four
+contiguous groups. Workers retain the existing checks and own their descriptor
+caches and any replacement generation evidence. The first set joins before
+selected-file verification. The final set joins before publication. A failing
+group cancels the rest and discards private updates. The path and access fences
+still run. Four real-backend service race tests and the focused watch suite
+passed, including out-of-partition scope changes with restored directory mtime,
+a harmless membership reseed, external hard-link changes and editor isolation.
+
+The scanner fixture had 512 shallow directories and 6,144 selected files. It
+verified the same revision with zero bytes rehashed and held 512 descriptors
+in every arm. Each cell has three 32-observation samples. Block A went serial,
+two and four workers. Block B reversed the order.
+
+| Order block | Serial elapsed / CPU, ms | Two workers elapsed / CPU, ms | Four workers elapsed / CPU, ms |
+| --- | ---: | ---: | ---: |
+| A | 15.12 / 33.43 | 14.29 / 33.59 | 13.36 / 32.77 |
+| B | 14.22 / 31.61 | 13.59 / 32.28 | 12.85 / 31.69 |
+
+The product ran on the local Mac with five active worktrees and one native
+editor with an unsaved overlay. Each completed burst verified 60 saved-file
+definition/references pairs and 12 editor queries. The two indexed builds had
+the same retained descriptor setting, backend, SDK, and harness. The second
+block reversed their order. The direct shared and independent gopls references
+come from the earlier [matched workload](#shared-dependency-streams-in-the-live-comparison).
+Their host load can differ from this experiment. Observed p95 describes 60
+correlated pairs per window. CPU includes the owned product process tree.
+
+| Arm | Outcome | First warm p50, ms | Later mixed p50, ms | Later observed p95, ms | Combined later CPU, s | Later host busy | Settled / peak footprint, GiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A · Serial membership | Complete, 5/5 | 251.6 | 207.8 / 205.8 | 249.3 / 368.6 | 34.43 | 83% / 84% | 5.56 / 6.81 |
+| A · Four membership workers | Complete, 5/5 | 215.5 | 228.2 / 244.9 | 269.3 / 261.7 | 34.54 | 83% / 85% | 6.40 / 6.62 |
+| B · Four membership workers | Complete, 5/5 | 477.0 | 446.9 / 368.6 | 614.0 / 488.4 | 36.35 | 100% / 100% | 3.71 / 6.26 |
+| B · Serial membership | System file limit during cleanup | — | — | — | — | — | — |
+| Retained shared · earlier reference | Complete, 5/5 | 337.2 | 127.3 / 122.4 | 202.9 / 404.6 | 15.60 | 100% / 100% | 12.12 / 12.13 |
+| Independent · earlier reference | Complete, 5/5 | 182.0 | 105.9 / 94.2 | 158.5 / 184.9 | 18.70 | 77% / 95% | 15.97 / 16.66 |
+
+The final serial arm reached the late windows. Fixture cleanup then hit the
+host-wide open-file limit (ENFILE) before the harness saved its measurements.
+Only block A provides a paired product comparison.
+
+Block A changed per-window medians by +9.8% and +19.0%, observed p95 by +8.0% and -29.0%, and summed CPU by +0.3%.
+The product screen gives insufficient grounds to select the parallel variant as the default. The experiment leaves the ten-worktree and cross-platform gates open.
+[Raw timings, verified results, and exact patch](../research/performance-evidence/darwin-parallel-retained-shallow-membership.json.gz)
+
+## Can reference queries inspect fewer file bodies?
+
+Once gopls resolves a package-level object, it searches the workspace packages
+that directly import its declaring package. Fields and methods can require
+transitive reverse dependencies. This distinction applies to finding
+references after resolving the object at the cursor. [Pinned gopls source](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/golang/references.go#L329)
+
+We counted build-selected Go and embedded files on the frozen dependency graph.
+The direct scope includes the query package, the declaration package and its
+direct workspace importers. Each qualifying query targeted a known exported
+package-level function. The native oracle supplied its definition and reference
+locations. The counts measure possible search scope. They do not measure bytes
+read, CPU saved, or response time.
+
+| Corpus | Qualifying queries | All listed files | Transitive closure | Direct scope | Native reference files covered per query |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Large | 2 of 2 | 9,816 | 9,270 | 9 | 2/2, 2/2 |
+| x/net | 1 of 2 | 1,645 | 799 | 66 | 3/3 |
+
+On the large fixture, 3,015 selected workspace files lie outside those nine.
+Any fast path still needs fresh evidence about package membership, build
+selection, imports, and provider identity there. It also must establish that
+the token under the cursor still denotes the same object. The indexed service
+currently requires a fresh snapshot generation. The counts alone cannot
+authorize returning a cached response against an old generation.
+
+A separate small native-gopls experiment checked definition and reference
+ranges in four independent sessions on successive snapshots. Adding a dot
+import of the original function in a new file increased its reference count
+from two to three (including the declaration). Binding the same qualifier
+to a local value changed the definition to a method and produced two references.
+Excluding the new importer with a build tag and restoring the original
+qualified call returned the initial answer. This checks native semantics for
+these mutations. A live broker still has to discover them and return the same
+locations, including when a client has unsaved edits.
+
+Reproduce the four snapshots with
+`python3 scripts/reference_scope_oracle.py --go /path/to/go --backend /path/to/gopls`.
+The accompanying data includes the scope-counting script for prepared workloads
+and all four native answers. [Counts and raw locations](../research/performance-evidence/darwin-direct-function-reference-scope.json)
