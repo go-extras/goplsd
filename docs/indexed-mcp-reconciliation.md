@@ -7746,3 +7746,21 @@ high-fanout edit. The service comparison tests the independently observable
 effect for an edit in that package. The share of ordinary edits with identical
 export bytes, the cost across longer churn, and parity with direct gopls for
 unchanged requests remain open. [Exact patch, raw observations, and selection rule](../research/performance-evidence/darwin-export-closure.json.gz)
+
+
+## Admitting a divergent eleventh worktree with an active editor
+
+One local macOS arm64 host admitted ten clients at scheduled 11-second intervals and kept an editor attached to the first worktree. The editor used an unsaved overlay. With all ten clients connected, six workers issued 80 saved-file definition/references pairs and the editor checked its unsaved definition eight times. The next worktree changed a private function in a widely imported package. A fresh native session on that checkout established that both its definition and reference ranges differed.
+
+While each existing client issued a background pair and the editor queried its overlay, the eleventh client connected and queried the changed symbol first. Its second pair exercised an unchanged symbol. Three preceding ten-client bursts on the same live sessions measured background CPU without adding a worktree. Both direct controls used the same pinned backend executable as the goplsd editor session. Each arm ran once with a fresh process tree. macOS physical footprint covers the product process tree. Each steady value is the median of five samples after a 20-second settle. Each warm median covers correlated requests in one run.
+
+| Mode | Outcome | First changed pair at 11, s | Warm pair at 10, ms | Background pair during admission, ms | Steady footprint at 10 / 11, GiB | Admission burst CPU, s | Ten-only burst CPU median, s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| goplsd with export-based keys | Complete | 4.01 | 299.7 | 301.0 | 4.63 / 4.64 | 10.42 | 2.99 |
+| Retained shared gopls | Complete | 8.54 | 63.2 | 1200.2 | 10.27 / 8.30 | 37.82 | 1.71 |
+| goplsd with full dependency keys | Complete | 11.13 | 262.4 | 298.4 | 5.55 / 4.35 | 18.55 | 3.10 |
+| Independent gopls | local process-tree footprint guard reached, 5/10 initial clients verified | — | — | — | — | — | — |
+
+goplsd with export-based keys checked one package and reused 2,044 package artifacts during admission. goplsd with full dependency keys checked 611 packages and reused 1,434 package artifacts during admission. Independent gopls reached 18.06 GiB in the recorded peak sample. The first changed pair took 4.01 seconds with export-based keys, 11.13 seconds with full keys, and 8.54 seconds with shared gopls. The median warm pair at ten worktrees was 299.7 ms with export-based keys and 63.2 ms with shared gopls. These are separate workloads. Steady footprint readings can fall when the Go runtime or the OS reclaims memory. A single before/after footprint difference cannot establish the owned size of a worktree.
+
+[Redacted samples, exact runner changes, and replay parameters](../research/performance-evidence/darwin-export-worktree-admission.json.gz)
