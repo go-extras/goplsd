@@ -5402,3 +5402,35 @@ LSP editor. The agent result oracle and the shifted unsaved overlay checks
 passed in every completed cell. The failed API attempts remain part of the
 matrix. Read the pilot above for the API append and guard details.
 [Raw attempts and reproducibility patches](../research/performance-evidence/darwin-paced-editor-admission.json.gz)
+
+## Compare the API append with shared gopls
+
+The shared-daemon retry completed the mixed API append. It kept the pinned
+backend, identical oracle, cache preparation, initialization options,
+11-second pacing, and memory guard. Additional diagnostic capture records
+LSP error details locally. The retry produced no RPC error. The cause of the
+original error remains unresolved and the original attempt stays in the
+comparison archive.
+
+| Mode | Warm p50 / observed p95 | Warm CPU | Settled footprint at ten / eleven | First correct pair at eleven | Boundary CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Retained shared gopls, retry | 193.1 / 1,369.0 ms | 26.14 s | 10,878.7 / 8,604.5 MiB | 14.50 s | 43.71 s |
+| Admission candidate | 831.5 / 1,504.2 ms | 56.49 s | 4,577.6 / 4,592.7 MiB | 10.80 s | 19.91 s |
+| Indexed APFS build with other optimizations | 570.0 / 1,329.5 ms | 33.25 s | 4,134.1 / 4,141.5 MiB | 4.53 s | 10.83 s |
+
+Each completed arm verified 80 warm agent pairs, eight warm overlay queries,
+and the full admission boundary. The combined APFS build used 62.0% less
+settled physical footprint at ten and 51.9% less at eleven. Its first correct
+pair arrived 68.7% sooner. Its warm median remained 2.95× the shared median.
+Shared gopls p95 was 1,369.0 ms here and 460.8 ms in the separate ten-only
+control. These individual tails vary substantially between runs. The indexed
+and shared cells also had maximum initial admission lags of 9.51 and 21.55 s,
+respectively, so their runtime histories differed despite the same schedule.
+
+Subtracting the shared ten-only boundary gives an estimated 41.63 s of
+added shared CPU, compared with 14.36 s for the indexed admission candidate.
+This produces a 2.90× difference for the selected API change. It combines
+separate processes and applies to this pair of trials. Only the admission
+candidate has a matching indexed ten-only control. The combined APFS row
+therefore reports whole-boundary CPU.
+[Raw retry and diagnostic driver patch](../research/performance-evidence/darwin-paced-editor-shared-retry.json.gz)

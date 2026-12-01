@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macPacedEditorAPI">macOS · 10 to 11 with one editor versus shared gopls</option>
             <option value="macPacedEditorControls">macOS · Ten worktrees and one editor versus gopls</option>
             <option value="macPacedEditorPilot">macOS · 10 to 11 worktrees with a live editor</option>
             <option value="macPacedAppend">macOS · paced ten-to-eleven worktree admission</option>
@@ -879,6 +880,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-repeat.json.gz">APFS repeat, direct controls, and FSEvents samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
+          <a href="../research/performance-evidence/darwin-paced-editor-shared-retry.json.gz">Completed shared gopls API retry and diagnostic patch</a>
           <a href="../research/performance-evidence/darwin-paced-editor-admission.json.gz">Paced editor admission and ten-only controls</a>
           <a href="../research/performance-evidence/darwin-paced-editor-admission-pilot.json.gz">Paced editor pilot, including incomplete direct controls</a>
           <a href="../research/performance-evidence/darwin-paced-indexed-admission.json.gz">Paced ten-to-eleven product trials</a>
@@ -1340,6 +1342,15 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macPacedEditorAPI: {
+        title: "Adding an eleventh worktree with a live editor",
+        context: "All three rows verify the same API append with one live editor. The completed shared retry used the same workload with additional error capture. The archive retains the earlier RPC-error attempt and the independent guard stop.",
+        evidence: "compare-the-api-append-with-shared-gopls",
+        metrics: [["Warm agent p50", "ms", 1], ["Observed warm agent p95", "ms", 1], ["Warm CPU", "s", 2], ["Settled footprint at ten", "MiB", 1], ["Settled footprint at eleven", "MiB", 1], ["First correct pair at eleven", "s", 2], ["Admission boundary CPU", "s", 2]],
+        rows: [["Retained shared gopls, retry", "baseline", 193.1, 1369.0, 26.14, 10878.7, 8604.5, 14.5, 43.71],
+               ["Admission candidate", "candidate", 831.5, 1504.2, 56.49, 4577.6, 4592.7, 10.8, 19.91],
+               ["Indexed APFS build with other optimizations", "candidate", 570.0, 1329.5, 33.25, 4134.1, 4141.5, 4.53, 10.83]]
       },
       macPacedEditorControls: {
         title: "Ten warm worktrees with one unsaved editor buffer",
