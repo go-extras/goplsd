@@ -2734,9 +2734,9 @@ arm verified 16 warm definition/reference pairs across two eight-pair bursts.
 
 Warm pair p50 fell 13.0% and warm CPU fell 20.7%. Both alternating blocks
 improved on both metrics. Footprint changed direction between blocks. The
-observed ranges leave steady memory and request tails open for qualification
-under longer, multi-worktree loads. The direct shared and independent gopls
-controls in the earlier sections are separate trials.
+observed ranges leave steady memory open for qualification. The direct
+shared and independent gopls controls in the earlier sections are separate
+trials.
 
 The [raw comparison](../research/performance-evidence/darwin-descriptor-relative-file-proof-study.json.gz)
 contains the scan measurements and all four oracle-verified MCP trials.
@@ -2753,3 +2753,40 @@ binary with `-test.run='^$'`,
 order. The targeted regression is `TestDirectFileProofUsesAnchoredAPFSAttributes`.
 Compile the independent ABI fixture with `xcrun clang -Wall -Wextra -Werror`
 and run it against an owned empty APFS directory.
+
+### Five active worktrees
+
+The same binaries then ran two alternating blocks at five active saved-file
+worktrees. All 80 warm pairs per arm verified. The memory reading followed
+20 seconds of settle time. Both arms recorded 31 external observations per
+trial including startup.
+
+| Metric | Existing proof | Composite proof |
+| --- | ---: | ---: |
+| Warm pair p50 | 516.0 ms | 511.8 ms |
+| Observed warm pair p95 | 556.8 ms | 798.1 ms |
+| Warm pair range | 361.4–562.8 ms | 372.5–801.4 ms |
+| Median warm burst wall time | 4.119 s | 4.474 s |
+| Median warm burst CPU | 20.12 s | 19.23 s |
+| Steady process-tree footprint, range of trial medians | 564–793 MiB | 461–645 MiB |
+| Peak process-tree footprint, range of trial peaks | 873–896 MiB | 939–956 MiB |
+
+The 13.0% one-worktree median gain fell to 0.8% at five worktrees. Observed
+p95 was 43.3% higher, with the largest delays concentrated in one candidate
+trial. Warm burst CPU fell 4.4% by the median. Peak footprint rose in both
+trial comparisons. The composite proof remains experimental.
+
+The [five-worktree samples](../research/performance-evidence/darwin-descriptor-relative-file-proof-five-worktrees.json.gz)
+retain the four trials in execution order. Use the same command with
+`--contexts 5 --memory-settle-seconds 20` to reproduce them.
+
+### Bulk directory attribute feasibility
+
+A local [bulk ABI fixture](../research/performance-evidence/darwin-process-tree/attribute-bulk-probe.c)
+obtained the required file attributes and generation from `getattrlistbulk`
+in one directory stream. It detected a hard-link write with size and mtime
+restored, returned an unusable generation for a live writable mapping, and
+reported a replacement inode. This verifies the API behavior on the tested
+APFS volume. The next comparison needs two complete directory passes,
+strict handling of missing attributes and mount boundaries, and a
+five-worktree latency and CPU measurement. [Apple XNU bulk attribute interface](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlistbulk.2)

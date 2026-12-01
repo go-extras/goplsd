@@ -609,6 +609,7 @@
             <option value="macBatch">macOS · sharing external proofs</option>
             <option value="macRoles">macOS · editor memory by process role</option>
             <option value="macAttributes">macOS · descriptor-relative APFS proof</option>
+            <option value="macAttributesScale">macOS · APFS file proof at five worktrees</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
         </div>
@@ -921,6 +922,15 @@
                   ["Warm burst CPU", "s", 3], ["Bytes allocated per scan", "B", 0]],
         rows: [["Existing proof", "baseline", 224.1, 1.943, 4.025, 11958892],
                ["Composite APFS proof", "candidate", 194.9, 1.600, 3.194, 6141687]]
+      },
+      macAttributesScale: {
+        title: "The composite proof raises tail latency at five worktrees",
+        context: "Two alternating blocks per build with five active saved-file clients and 80 verified pairs per arm. The CPU saving narrowed at scale. Peak footprint rose in both blocks.",
+        evidence: "five-active-worktrees",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1],
+                  ["Warm burst CPU", "s", 2], ["Median sampled peak", "MiB", 0]],
+        rows: [["Existing proof", "baseline", 516.0, 556.8, 20.12, 884.4],
+               ["Composite APFS proof", "candidate", 511.8, 798.1, 19.23, 947.4]]
       }
     };
 
