@@ -68,10 +68,15 @@ func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, build
 		return discoveredInputs{}, false
 	}
 	inputs := p.observed.inputs
+	var borrowed bool
 	if speculative {
-		inputs, err = restoreExternalInputs(prior.external.inputs, prior.external)
-		if err != nil {
-			return discoveredInputs{}, false
+		if observed := prior.external.observedInputs.Load(); observed != nil {
+			inputs, borrowed = *observed, true
+		} else {
+			inputs, err = restoreExternalInputs(prior.external.inputs, prior.external)
+			if err != nil {
+				return discoveredInputs{}, false
+			}
 		}
 	}
 	discovery := discoveredInputs{
@@ -81,6 +86,9 @@ func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, build
 	discovery.workspace, err = builder.workspaceMetadataDigest()
 	if err == nil && speculative {
 		builder.stats.SpeculativeReuses++
+		if borrowed {
+			builder.stats.ExternalInputBorrows++
+		}
 	}
 	return discovery, err == nil
 }

@@ -169,6 +169,7 @@ type externalWitness struct {
 	inputAliases           bool
 	maxFiles               int
 	observations           *watch.Observation[watch.Snapshot]
+	observedInputs         atomic.Pointer[watch.Snapshot]
 	moduleFiles            []string
 	observationScans       atomic.Int64
 	observationHashedBytes atomic.Int64
@@ -178,6 +179,7 @@ type externalWitness struct {
 func (w *externalWitness) close() {
 	if w != nil && w.observations != nil {
 		w.observations.Close()
+		w.observedInputs.Store(nil)
 	}
 }
 
@@ -252,12 +254,26 @@ func newExternalWitness(options watch.Options, inputs watch.Snapshot, retain boo
 			previous = restored
 		}
 	}
+	witness.rememberInputs(previous)
 	witness.observations = watch.NewSnapshotObservation(witness.options, previous, func(observed watch.Snapshot) {
+		witness.rememberInputs(observed)
 		witness.observationScans.Add(1)
 		witness.observationHashedBytes.Add(observed.HashedBytes)
 		witness.observationReusedBytes.Add(observed.ReusedBytes)
 	})
 	return witness
+}
+
+// The observer owns the immutable map. Private builds may borrow its entries
+// for the original witness, and must verify the live inputs before publication.
+func (w *externalWitness) rememberInputs(s watch.Snapshot) {
+	if len(w.inputs) == 0 || w.inputAliases || s.HasAliases || s.Revision != w.revision ||
+		s.Bytes != w.inputBytes || len(s.Entries) != w.inputFiles {
+		w.observedInputs.Store(nil)
+		return
+	}
+	w.observedInputs.Store(&watch.Snapshot{Revision: w.revision, Entries: s.Entries,
+		Bytes: w.inputBytes, HashedBytes: w.inputHashedBytes})
 }
 
 func (w *externalWitness) current(ctx context.Context) (bool, error) {

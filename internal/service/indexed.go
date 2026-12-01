@@ -109,6 +109,7 @@ func (p *indexPool) status() IndexStatus {
 		status.MetadataMatches += owned.MetadataMatches
 		status.MetadataReuses += owned.MetadataReuses
 		status.SpeculativeReuses += owned.SpeculativeReuses
+		status.ExternalInputBorrows += owned.ExternalInputBorrows
 		status.RetainedGraphBytes += owned.RetainedGraphBytes
 		status.RetainedExternalSets += owned.RetainedExternalSets
 		status.RetainedExternalFiles += owned.RetainedExternalFiles

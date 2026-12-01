@@ -71,24 +71,25 @@ type packageVersion struct {
 
 // Work records the verified inputs and analysis performed for one publication.
 type Work struct {
-	MetadataJobs        int              `json:"metadataJobs"`
-	MetadataMatches     int              `json:"metadataMatches"`
-	MetadataReuses      int              `json:"metadataReuses"`
-	SpeculativeReuses   int              `json:"speculativeMetadataReuses"`
-	ExternalReuses      int              `json:"externalObservationReuses"`
-	LogicalBytesRead    int64            `json:"logicalBytesRead"`
-	ObservedKeyBytes    int64            `json:"observedKeyBytes"`
-	ExternalBytes       int64            `json:"externalBytes"`
-	ExternalHashedBytes int64            `json:"externalHashedBytes"`
-	BytesHashed         int64            `json:"bytesHashed"`
-	Parses              int              `json:"parseActions"`
-	TypeChecks          int              `json:"typeCheckActions"`
-	Hits                int              `json:"cacheHits"`
-	Misses              int              `json:"cacheMisses"`
-	FactBytes           int64            `json:"encodedFactBytes"`
-	SerialBytes         int64            `json:"serializedBytes"`
-	StageNanos          map[string]int64 `json:"stageNanos"`
-	MissReasons         map[string]int   `json:"missReasons"`
+	MetadataJobs         int              `json:"metadataJobs"`
+	MetadataMatches      int              `json:"metadataMatches"`
+	MetadataReuses       int              `json:"metadataReuses"`
+	SpeculativeReuses    int              `json:"speculativeMetadataReuses"`
+	ExternalInputBorrows int              `json:"externalInputBorrows"`
+	ExternalReuses       int              `json:"externalObservationReuses"`
+	LogicalBytesRead     int64            `json:"logicalBytesRead"`
+	ObservedKeyBytes     int64            `json:"observedKeyBytes"`
+	ExternalBytes        int64            `json:"externalBytes"`
+	ExternalHashedBytes  int64            `json:"externalHashedBytes"`
+	BytesHashed          int64            `json:"bytesHashed"`
+	Parses               int              `json:"parseActions"`
+	TypeChecks           int              `json:"typeCheckActions"`
+	Hits                 int              `json:"cacheHits"`
+	Misses               int              `json:"cacheMisses"`
+	FactBytes            int64            `json:"encodedFactBytes"`
+	SerialBytes          int64            `json:"serializedBytes"`
+	StageNanos           map[string]int64 `json:"stageNanos"`
+	MissReasons          map[string]int   `json:"missReasons"`
 }
 
 // graphDigest identifies the ordered metadata from the qualified Go command.
