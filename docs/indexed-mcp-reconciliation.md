@@ -7205,3 +7205,36 @@ scheduler. The trace's ideal balancing estimate holds total worker time
 fixed. Dynamic chunks can change parent-cache locality and the number of
 times a parent directory is opened.
 [Raw timings and driver delta](../research/performance-evidence/darwin-dynamic-worker-mixed-comparison.json.gz)
+
+
+## Fusing identity and generation for opened APFS leaves
+
+The candidate replaces the descriptor `Stat` and separate pathname
+generation call with `fgetattrlist` for directories with a retained
+nonzero generation. It compares device, inode, birth time, type, mode,
+flags, and generation from the open directory descriptor. The existing
+relative pathname fences and two selected-file proofs remain. The
+ordinary descriptor path handles unavailable attributes or zero retained
+generation. This candidate keeps the existing decision to open each
+stream; it does not retain descriptors across requests.
+
+Five focused race tests passed, including explicit confirmation that the
+new path qualified on this Mac, exact-directory replacement, a mode change,
+a hard-link edit with restored mtime, and live mapped writes. One scan
+covered 10,611 entries. The concurrent benchmark used five owned roots and
+53,055 entries. Each sample verified the pinned revision without hashing
+any source bytes. The table shows two samples per arm in each order.
+
+| Order | Workload | Median wall time, ms | Median allocations / operation |
+| --- | --- | ---: | ---: |
+| Control then fused | One checkout | 52.22 → 43.62 | 52,708 → 49,955 |
+| Control then fused | Five concurrent checkouts | 184.86 → 115.45 | 263,463 → 249,702 |
+| Fused then control | One checkout | 30.27 → 33.41 | 52,706 → 49,953 |
+| Fused then control | Five concurrent checkouts | 126.04 → 137.74 | 263,450 → 249,703 |
+
+Allocation counts fell by about 5% in both orders. The wall-time deltas
+changed direction with the execution order. The scanner evidence supplies
+no general latency conclusion. Use the mixed product comparison to
+establish the effect on verified queries.
+[XNU descriptor attribute ABI](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlist.2)
+[Raw samples, tests, and source overlay](../research/performance-evidence/darwin-fused-apfs-leaf-attributes-scanner.json.gz)
