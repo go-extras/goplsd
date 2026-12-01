@@ -142,6 +142,11 @@ ordinary checks for subdirectories, explicit paths, shallow roots, and
 Go-provider presence. Missing or unsupported attributes use the ordinary
 scanner. `TestBulkDirectoryProofReadsSnapshotInputs` exercises the bulk path
 and verifies content and pathname changes against a retained inventory.
+An eligible flat child directory can use two independent directory-only
+streams opened inside its anchored parent. Both reads check the observed
+directory identity and selected file attributes. The local five-worktree
+screen selected a minimum of five files per deep directory. The ordinary
+recursive path handles the remaining layout.
 
 APFS shallow roots can also retain an in-memory membership observation from
 an ordinary complete directory walk bracketed by matching attributes. The

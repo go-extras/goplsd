@@ -304,6 +304,9 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 		return false
 	}
 	if entry.Mode.IsDir() {
+		if handled, valid := c.validateBulkLeaf(ctx, parent, name, info, entries, index); handled {
+			return valid
+		}
 		directory, opened, err := safefs.OpenDirectory(parent, name)
 		if err != nil {
 			return false

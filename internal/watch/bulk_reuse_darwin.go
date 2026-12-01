@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	bulkMinFiles        = 8
+	bulkMinFiles        = 5
 	bulkMinShallowFiles = 5
 	supportsShallowBulk = true
 
@@ -45,9 +45,22 @@ type bulkDirectoryProof struct {
 func (proof *bulkDirectoryProof) matches(ctx context.Context, directory *os.Root, info fs.FileInfo,
 	manifest *reuseManifest, entries map[string]Fingerprint, index int,
 ) bool {
-	node := manifest.nodes[index]
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Dev < 0 || node.childCount < bulkMinFiles || node.childCount > bulkMaxChildren || ctx.Err() != nil {
+	if !ok || stat.Dev < 0 || !bulkDirectoryQualified(ctx, manifest, entries, index) {
+		return false
+	}
+	stream, err := directory.Open(".")
+	if err != nil {
+		return false
+	}
+	// #nosec G115 -- negative Darwin device IDs were rejected above.
+	valid := proof.readDirectory(ctx, stream, uint32(stat.Dev), manifest, entries, index)
+	return stream.Close() == nil && valid
+}
+
+func bulkDirectoryQualified(ctx context.Context, manifest *reuseManifest, entries map[string]Fingerprint, index int) bool {
+	node := manifest.nodes[index]
+	if node.childCount < bulkMinFiles || node.childCount > bulkMaxChildren || ctx.Err() != nil {
 		return false
 	}
 	files := 0
@@ -61,24 +74,58 @@ func (proof *bulkDirectoryProof) matches(ctx context.Context, directory *os.Root
 		}
 		files++
 	}
-	if files < bulkMinFiles {
-		return false
-	}
-	stream, err := directory.Open(".")
-	if err != nil {
-		return false
-	}
+	return files >= bulkMinFiles
+}
+
+func (proof *bulkDirectoryProof) readDirectory(ctx context.Context, stream *os.File, device uint32,
+	manifest *reuseManifest, entries map[string]Fingerprint, index int,
+) bool {
 	if proof.page == nil {
 		proof.page = make([]byte, 64<<10)
 		proof.remaining = make(map[string]int)
 	}
-	for child := node.firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
+	for child := manifest.nodes[index].firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
 		proof.remaining[filepath.Base(manifest.nodes[child].path)] = int(child)
 	}
-	// #nosec G115 -- negative Darwin device IDs were rejected above.
-	valid := proof.read(ctx, stream, uint32(stat.Dev), manifest, entries, false)
+	valid := proof.read(ctx, stream, device, manifest, entries, false)
 	clear(proof.remaining)
-	return stream.Close() == nil && valid
+	return valid
+}
+
+// A flat leaf needs two independent streams and no recursive directory
+// authority. Open each stream within the already anchored parent.
+func (c *reuseParentCache) validateBulkLeaf(ctx context.Context, parent *os.Root, name string, before fs.FileInfo,
+	entries map[string]Fingerprint, index int,
+) (handled, valid bool) {
+	if !bulkReuseLeaf(c.manifest.nodes[index]) || !bulkDirectoryQualified(ctx, c.manifest, entries, index) {
+		return false, false
+	}
+	stat, ok := before.Sys().(*syscall.Stat_t)
+	if !ok || stat.Dev < 0 {
+		return false, false
+	}
+	// #nosec G115 -- negative Darwin device IDs were rejected above.
+	device := uint32(stat.Dev)
+	pass := func() bool {
+		stream, err := parent.OpenFile(name, unix.O_DIRECTORY, 0)
+		if err != nil {
+			return false
+		}
+		opened, err := stream.Stat()
+		valid := err == nil && opened.Mode() == before.Mode() && os.SameFile(before, opened) &&
+			c.validateBulkDirectoryIdentity(ctx, nil, opened, entries, index) &&
+			c.bulk.readDirectory(ctx, stream, device, c.manifest, entries, index)
+		return stream.Close() == nil && valid
+	}
+	if !pass() {
+		return false, false
+	}
+	after, err := parent.Lstat(name)
+	if err != nil || after.Mode() != before.Mode() || !os.SameFile(before, after) || !pass() {
+		return true, false
+	}
+	final, err := parent.Lstat(name)
+	return true, err == nil && final.Mode() == before.Mode() && os.SameFile(before, final)
 }
 
 func bulkShallowFileCount(count int) bool {

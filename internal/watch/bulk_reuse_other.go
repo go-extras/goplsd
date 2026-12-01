@@ -23,3 +23,7 @@ func bulkShallowFileCount(int) bool { return false }
 func (*bulkDirectoryProof) matchesShallow(context.Context, *os.Root, *reuseManifest, map[string]Fingerprint, []int) bool {
 	return false
 }
+
+func (*reuseParentCache) validateBulkLeaf(context.Context, *os.Root, string, fs.FileInfo, map[string]Fingerprint, int) (bool, bool) {
+	return false, false
+}
