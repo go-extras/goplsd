@@ -359,6 +359,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 			return nil
 		}
 	}
+	beforeRead, _ := s.contentReuseIdentity(physical, info)
 	budget := s.options.MaxBytes - s.result.Bytes
 	var digest [sha256.Size]byte
 	var after fs.FileInfo
@@ -390,7 +391,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 		return failure(code, err)
 	}
-	reuseIdentity, _ := s.contentReuseIdentity(physical, after)
+	reuseIdentity := s.contentReadIdentity(physical, beforeRead, after)
 	fingerprint := Fingerprint{Digest: digest, ReuseIdentity: reuseIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}
 	if s.journal != nil {
 		if err := s.journal.watchFile(s.ctx, parent, name, physical, info, after, fingerprint); err != nil {
@@ -407,6 +408,17 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	}
 	s.result.HashedBytes += hashed
 	return nil
+}
+
+// A read is reusable only when the platform identity surrounded the content
+// read. A write after the read must not label its old digest with a new identity.
+func (s *scanner) contentReadIdentity(path string, before [reuseIdentitySize]byte, after fs.FileInfo) [reuseIdentitySize]byte {
+	if before != ([reuseIdentitySize]byte{}) {
+		if current, ok := s.contentReuseIdentity(path, after); ok && current == before {
+			return before
+		}
+	}
+	return [reuseIdentitySize]byte{}
 }
 
 func (s *scanner) reuse(path, physical string, current fs.FileInfo) (Fingerprint, bool) {
