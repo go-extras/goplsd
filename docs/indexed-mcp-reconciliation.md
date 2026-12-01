@@ -2997,3 +2997,126 @@ record the three cells. Use the same command and guarded Darwin sampler as
 the previous direct pilot, selecting the generation candidate binary and
 the same three arms in order. Separate local service tests exercised
 worktree isolation, external module edits, and native unsaved-editor isolation.
+
+## Git revalidation for a bound worktree
+
+An instrumented run of `ced11fe` verified 40 warm definition/reference
+pairs across five active indexed MCP clients. Discovery ran three Git
+commands per pair. Its three subprocesses have separate spans in the trace.
+
+| Traced operation | Observations | Median | Range |
+| --- | ---: | ---: | ---: |
+| Full worktree binding | 40 | 70.30 ms | 50.99–101.92 ms |
+| Worktree discovery | 40 | 60.72 ms | 43.42–86.31 ms |
+| Resolve the registered common directory | 40 | 15.61 ms | 11.63–22.64 ms |
+| List worktrees | 40 | 21.99 ms | 14.46–31.84 ms |
+| Verify selected checkout membership | 40 | 20.23 ms | 11.58–47.70 ms |
+| External proof including queue | 40 | 216.08 ms | 177.55–308.10 ms |
+| Checkout scan | 40 | 114.97 ms | 34.73–166.81 ms |
+
+The separate trace run uses the ordinary instrumentation patches and the
+[Git command probes](../research/goplsd-patches/darwin-git-command-trace.patch).
+The trace measures stages and includes instrumentation overhead. The
+timing trials use uninstrumented builds.
+
+### Qualification and an in-flight metadata change
+
+For a bound ordinary APFS registration, the candidate checks the registered
+main `.git` incarnation and the absence of a common-directory override. It
+then runs the live NUL-delimited listing and grouped selected-checkout
+membership command concurrently. A successful result still requires the
+ordinary scope selection and physical checkout identity. Nested results,
+moved paths, overrides, and unsupported layouts use ordinary discovery.
+Both child operations inherit the request context, and the request joins
+them before checking the result. [Git worktree layout and listing](https://git-scm.com/docs/git-worktree)
+
+The [first prototype](../research/goplsd-patches/darwin-git-overlap-pilot.patch)
+reduced five-worktree warm p50 from 327.6 to 297.9 ms, p95 from 395.6 to
+345.0 ms, and median warm CPU from 17.14 to 15.43 s. Each arm verified 80
+pairs. The [pilot data](../research/performance-evidence/darwin-git-overlap-pilot.json.gz)
+retain those runs and their trace.
+
+A deterministic regression rewrites and restores the linked `.git` marker
+after the membership command, then performs the listing. Restoring mtime
+leaves the marker's change time altered. The initial prototype accepted
+the overlapping observations without a fresh ordinary discovery. The
+[strengthened candidate](../research/goplsd-patches/darwin-git-anchor-proof.patch)
+compares the linked `.git`, `gitdir`, and `commondir` metadata across both
+commands. The regression verifies the fallback on a changed marker. The
+candidate restricts this path to qualified APFS metadata on one device.
+The workspace race suite also exercises linked and nested checkouts, moves,
+and cancellation that joins both Git reads.
+
+Four five-iteration samples per arm used the existing retained-binding
+benchmark on a single main checkout. The guarded version took 20.12 ms
+median (20.05–20.74 ms), compared with 43.93 ms (42.49–46.90 ms) for the
+control. Both arms ran zero Go commands during revalidation. The synthetic
+workload exercises main-checkout routing. The five-worktree product trial
+also exercises linked metadata fences.
+
+Two alternating product blocks compared the guarded version against
+`ced11fe` with five active indexed MCP clients on the same corpus and oracle.
+Each arm verified 80 pairs and reported 31 external observations per trial,
+including startup. The physical-footprint sample followed 20 seconds of
+settle time.
+
+| Metric | Existing binding | Guarded overlapping Git reads |
+| --- | ---: | ---: |
+| Warm pair p50 | 326.4 ms | 302.7 ms |
+| Observed warm pair p95 | 394.5 ms | 355.0 ms |
+| Warm pair range | 293.6–398.5 ms | 249.8–363.4 ms |
+| Median warm burst wall time | 2.718 s | 2.463 s |
+| Median warm burst CPU | 17.42 s | 15.45 s |
+| Steady process-tree footprint, range of trial snapshots | 659–726 MiB | 511–755 MiB |
+| Peak process-tree footprint, range of trial peaks | 874–916 MiB | 855–963 MiB |
+
+Warm p50 fell 7.3%, observed p95 fell 10.0%, and median warm CPU fell 11.3%.
+Both blocks improved on all three measures. The footprint ranges overlap.
+
+A separate instrumented run of the guarded candidate verified 40 pairs.
+It recorded 40 worktree listings, 40 selected-checkout membership commands,
+and zero separate common-directory commands. The baseline trace recorded
+120 commands across the same three categories. Full binding p50 moved
+from 70.30 to 40.22 ms, and discovery p50 moved from 60.72 to 30.24 ms.
+The guarded trace recorded 252.00 ms median for the full external proof
+and 126.40 ms for the checkout scan. These are isolated stage observations
+from one trace per build.
+
+The [raw study](../research/performance-evidence/darwin-git-anchor-study.json.gz)
+retains the guarded trials and the main-checkout benchmark samples. Build
+`ced11fe` with and without the candidate patch using `go build -trimpath
+-buildvcs=false ./cmd/goplsd`. Repeat the saved-file `indexed-batch` workload
+with `--contexts 5 --repeats 1 --rounds 8 --extended --smoke
+--memory-settle-seconds 20`, reversing order in the second block. The
+microbenchmark uses `BenchmarkRevalidateIndexedResolution/retained-evidence`
+with `-benchtime=5x -count=2 -benchmem` in alternating order.
+
+For the guarded trace, apply the ordinary instrumentation excluding
+`internal/workspace/revalidate.go`, then apply the Git command probes and
+the [guarded binding probes](../research/goplsd-patches/darwin-guarded-git-routing-trace.patch).
+Use the same five clients and saved-file arm with `--trace-log`.
+
+### Direct gopls controls with guarded Git reads
+
+A local pilot ran independent gopls, the guarded candidate, and shared
+gopls in that order. Five clients and worktrees remained active in each
+mode, and all 120 warm pairs matched the independent oracle. The indexed
+arm opened zero native sessions. The direct modes used its pinned backend
+binary and ran inside the same 18 GiB process-tree guard.
+
+| Mode | Warm p50 | Observed p95 | Attach CPU | Warm burst CPU | Steady footprint | Sampled peak | Steady processes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Five independent gopls processes | 144.3 ms | 244.7 ms | 121.02 s | 7.03 s | 12,037 MiB | 12,172 MiB | 10 |
+| Indexed goplsd with guarded Git reads | 299.2 ms | 352.0 ms | 60.30 s | 15.44 s | 762 MiB | 898 MiB | 6 |
+| One shared gopls daemon | 144.2 ms | 588.6 ms | 122.80 s | 10.56 s | 8,777 MiB | 8,786 MiB | 2 |
+
+The indexed steady footprint was 93.7% below independent gopls and 91.3%
+below shared gopls. Both direct modes returned faster medians. The indexed
+p95 was between the two native p95 samples. The previous direct pilot on
+the same fixture recorded 540.0 ms for independent gopls and 216.1 ms for
+shared gopls. The one-trial native tail measurements vary across pilots.
+
+The [direct pilot samples](../research/performance-evidence/darwin-git-anchor-direct-pilot.json.gz)
+record the three cells. Rerun the previous direct pilot with the guarded
+candidate binary. Separate local service tests exercised linked-worktree
+isolation, changes in external modules, and native unsaved-editor isolation.

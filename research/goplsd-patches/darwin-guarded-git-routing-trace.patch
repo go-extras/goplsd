@@ -1,0 +1,41 @@
+--- a/internal/workspace/revalidate.go
++++ b/internal/workspace/revalidate.go
+@@ -11,6 +11,7 @@
+ 	"time"
+ 
+ 	"github.com/go-extras/goplsd/internal/contract"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/project"
+ 	"github.com/go-extras/goplsd/internal/safefs"
+ )
+@@ -136,6 +137,7 @@
+ }
+ 
+ func (e *resolutionEvidence) matches(ctx context.Context, p project.Project, previous Context) bool {
++	defer perftrace.Scope("routing.binding.evidence")()
+ 	if e.config == "" || configDigest(p.Config) != e.config || p.ResolvedRoot != e.projectRoot {
+ 		return false
+ 	}
+@@ -143,15 +145,20 @@
+ 	if err != nil || root != previous.Root {
+ 		return false
+ 	}
+-	if !e.gitAnchor.checkoutCurrent(ctx, e.owner, p, previous.Checkout, root) &&
+-		!e.checkoutCurrent(ctx, p, previous.Checkout, root) {
++	discovery := perftrace.Scope("routing.binding.discovery")
++	current := e.gitAnchor.checkoutCurrent(ctx, e.owner, p, previous.Checkout, root) ||
++		e.checkoutCurrent(ctx, p, previous.Checkout, root)
++	discovery()
++	if !current {
+ 		return false
+ 	}
+ 	program, err := executablePath(e.sdk.name, map[string]string{"PATH": e.sdk.path})
+ 	if err != nil || program != e.sdk.program || !hasSDKTools(e.sdk.root) || !e.sdk.sameDefaults(ctx) {
+ 		return false
+ 	}
++	sdk := perftrace.Scope("routing.binding.sdk-digest")
+ 	digest, err := fileDigest(ctx, program, 256<<20)
++	sdk()
+ 	if err != nil || digest != e.sdk.executable {
+ 		return false
+ 	}

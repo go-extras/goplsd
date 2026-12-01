@@ -1,0 +1,428 @@
+--- a/internal/workspace/revalidate.go
++++ b/internal/workspace/revalidate.go
+@@ -102,6 +102,7 @@
+ 	backend, projectRoot, config string
+ 	moduleDigest, vendorGo       string
+ 	automaticVendor              bool
++	gitAnchor                    gitAnchorEvidence
+ }
+ 
+ func configDigest(config project.Config) string {
+@@ -142,18 +143,9 @@
+ 	if err != nil || root != previous.Root {
+ 		return false
+ 	}
+-	checkouts, err := e.owner.discover(ctx, p, checkoutScope{target: root, includeNested: true})
+-	if err != nil {
++	if !e.gitAnchor.checkoutCurrent(ctx, e.owner, p, previous.Checkout, root) &&
++		!e.checkoutCurrent(ctx, p, previous.Checkout, root) {
+ 		return false
+-	}
+-	selected := deepestCheckout(checkouts, root)
+-	if selected == nil || !selected.Available || selected.ID != previous.Checkout.ID || selected.Generation != previous.Checkout.Generation {
+-		return false
+-	}
+-	for _, checkout := range checkouts {
+-		if checkout.ID != selected.ID && checkout.Root != selected.Root && Contains(selected.Root, checkout.Root) {
+-			return false
+-		}
+ 	}
+ 	program, err := executablePath(e.sdk.name, map[string]string{"PATH": e.sdk.path})
+ 	if err != nil || program != e.sdk.program || !hasSDKTools(e.sdk.root) || !e.sdk.sameDefaults(ctx) {
+@@ -175,3 +167,20 @@
+ 	}
+ 	return ctx.Err() == nil
+ }
++
++func (e *resolutionEvidence) checkoutCurrent(ctx context.Context, p project.Project, previous Checkout, root string) bool {
++	checkouts, err := e.owner.discover(ctx, p, checkoutScope{target: root, includeNested: true})
++	if err != nil {
++		return false
++	}
++	selected := deepestCheckout(checkouts, root)
++	if selected == nil || !selected.Available || selected.ID != previous.ID || selected.Generation != previous.Generation {
++		return false
++	}
++	for _, checkout := range checkouts {
++		if checkout.ID != selected.ID && checkout.Root != selected.Root && Contains(selected.Root, checkout.Root) {
++			return false
++		}
++	}
++	return true
++}
+--- a/internal/workspace/resolve.go
++++ b/internal/workspace/resolve.go
+@@ -349,7 +349,7 @@
+ 		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && len(resolved.Profile.Settings) == 0 {
+ 		resolved.evidence = &resolutionEvidence{owner: r, sdk: *sdk, backend: backendIdentity,
+ 			projectRoot: p.ResolvedRoot, config: configDigest(config), moduleDigest: declarations[effective["GOMOD"]],
+-			automaticVendor: automaticVendor, vendorGo: vendorGo}
++			automaticVendor: automaticVendor, vendorGo: vendorGo, gitAnchor: captureGitAnchor(p, *selected)}
+ 	}
+ 	resolved.ConfigurationFiles = uniquePaths(append(resolved.ConfigurationFiles, auxiliaryPaths...))
+ 	return resolved, nil
+--- /dev/null
++++ b/internal/workspace/revalidate_git.go
+@@ -0,0 +1,134 @@
++package workspace
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++
++	"github.com/go-extras/goplsd/internal/project"
++)
++
++type gitAnchorIdentity struct {
++	device       int32
++	inode        uint64
++	birthSeconds int64
++	birthNanos   int64
++}
++
++type gitAnchorObservation struct {
++	identity gitAnchorIdentity
++	modified [2]int64
++	changed  [2]int64
++}
++
++// A normal main checkout can prove its common directory at the bound path.
++// Publication still requires a current Git listing and selected membership.
++type gitAnchorEvidence struct {
++	path     string
++	identity gitAnchorIdentity
++}
++
++func captureGitAnchor(p project.Project, selected Checkout) gitAnchorEvidence {
++	root := p.ResolvedRoot
++	if p.Discovery != "git" || !filepath.IsAbs(root) || strings.ContainsRune(root, '\n') {
++		return gitAnchorEvidence{}
++	}
++	anchor := filepath.Join(root, ".git")
++	if selected.RepositoryID != "r-"+hashStrings(p.ID, anchor)[:32] {
++		return gitAnchorEvidence{}
++	}
++	observed, ok := readGitAnchor(anchor)
++	if !ok || !supportsGitAnchor(anchor) {
++		return gitAnchorEvidence{}
++	}
++	return gitAnchorEvidence{path: anchor, identity: observed.identity}
++}
++
++func readGitAnchor(path string) (gitAnchorObservation, bool) {
++	canonical, err := project.CanonicalPath(path)
++	if err != nil || canonical != path {
++		return gitAnchorObservation{}, false
++	}
++	first, ok := platformGitAnchor(path)
++	if !ok {
++		return gitAnchorObservation{}, false
++	}
++	// A commondir file overrides Git's ordinary main-directory layout.
++	if _, err := os.Lstat(filepath.Join(path, "commondir")); !os.IsNotExist(err) {
++		return gitAnchorObservation{}, false
++	}
++	last, ok := platformGitAnchor(path)
++	return last, ok && first == last
++}
++
++func (e gitAnchorEvidence) checkoutCurrent(ctx context.Context, resolver *Resolver, p project.Project, previous Checkout, root string) bool {
++	if e.path == "" || root != previous.Root || strings.ContainsRune(root, '\n') || ctx.Err() != nil {
++		return false
++	}
++	first, ok := readGitAnchor(e.path)
++	if !ok || first.identity != e.identity {
++		return false
++	}
++	markers, ok := readLinkedGitMarkers(p.ResolvedRoot, previous, e.identity.device)
++	if !ok {
++		return false
++	}
++	environment := resolver.baseEnvironment()
++	git, err := executablePath("git", environment)
++	if err != nil {
++		return false
++	}
++	gitEnv := environmentList(environment)
++	var data []byte
++	var listErr error
++	var listing sync.WaitGroup
++	listing.Go(func() {
++		data, listErr = resolver.command(ctx, git, p.ResolvedRoot, gitEnv, []string{"worktree", "list", "--porcelain", "-z"})
++	})
++	gitDirectory, memberErr := resolver.checkoutMembership(ctx, git, root, e.path, gitEnv)
++	listing.Wait()
++	if listErr != nil || memberErr != nil || gitDirectory != previous.GitDirectory || ctx.Err() != nil {
++		return false
++	}
++	checkouts, err := ParseWorktrees(data)
++	if err != nil || checkouts[0].Bare || checkouts[0].Root != p.ResolvedRoot {
++		return false
++	}
++	checkouts, err = scopeCheckouts(checkouts, checkoutScope{target: root, includeNested: true})
++	if err != nil || len(checkouts) != 1 || checkouts[0].Root != root || checkouts[0].Bare {
++		return false
++	}
++	listed := checkouts[0]
++	listed.Root, listed.GitDirectory = listed.OriginalRoot, gitDirectory
++	current, err := physicalCheckout(p.ID, listed, e.path)
++	if err != nil || !current.Available || current.Root != root || current.ID != previous.ID || current.Generation != previous.Generation {
++		return false
++	}
++	last, ok := readGitAnchor(e.path)
++	if !ok || first != last {
++		return false
++	}
++	currentMarkers, ok := readLinkedGitMarkers(p.ResolvedRoot, previous, e.identity.device)
++	return ok && currentMarkers == markers && ctx.Err() == nil
++}
++
++// The two Git reads can start in either order. Fence the per-worktree
++// pointers across both reads so output from a moved binding cannot be
++// combined with a listing made after its metadata changed.
++func readLinkedGitMarkers(main string, selected Checkout, device int32) ([3]gitAnchorObservation, bool) {
++	var markers [3]gitAnchorObservation
++	if selected.Root == main {
++		return markers, true // The registered common-directory fence covers .git.
++	}
++	paths := [...]string{filepath.Join(selected.Root, ".git"), filepath.Join(selected.GitDirectory, "gitdir"), filepath.Join(selected.GitDirectory, "commondir")}
++	for index, path := range paths {
++		observed, ok := platformGitMarker(path)
++		if !ok || observed.identity.device != device {
++			return markers, false
++		}
++		markers[index] = observed
++	}
++	return markers, true
++}
+--- /dev/null
++++ b/internal/workspace/revalidate_git_darwin.go
+@@ -0,0 +1,36 @@
++package workspace
++
++import (
++	"syscall"
++
++	"golang.org/x/sys/unix"
++)
++
++func platformGitAnchor(path string) (gitAnchorObservation, bool) {
++	return platformGitObservation(path, syscall.S_IFDIR)
++}
++
++func platformGitMarker(path string) (gitAnchorObservation, bool) {
++	return platformGitObservation(path, syscall.S_IFREG)
++}
++
++func platformGitObservation(path string, fileType uint16) (gitAnchorObservation, bool) {
++	var stat syscall.Stat_t
++	if err := syscall.Lstat(path, &stat); err != nil || stat.Mode&syscall.S_IFMT != fileType ||
++		stat.Ino == 0 || stat.Birthtimespec == (syscall.Timespec{}) {
++		return gitAnchorObservation{}, false
++	}
++	return gitAnchorObservation{
++		identity: gitAnchorIdentity{device: stat.Dev, inode: stat.Ino,
++			birthSeconds: stat.Birthtimespec.Sec, birthNanos: stat.Birthtimespec.Nsec},
++		modified: [2]int64{stat.Mtimespec.Sec, stat.Mtimespec.Nsec},
++		changed:  [2]int64{stat.Ctimespec.Sec, stat.Ctimespec.Nsec},
++	}, true
++}
++
++// APFS provides the timestamp precision and incarnation data used by the
++// before-and-after fences. Other volumes use ordinary Git discovery.
++func supportsGitAnchor(path string) bool {
++	var filesystem unix.Statfs_t
++	return unix.Statfs(path, &filesystem) == nil && unix.ByteSliceToString(filesystem.Fstypename[:]) == "apfs"
++}
+--- /dev/null
++++ b/internal/workspace/revalidate_git_other.go
+@@ -0,0 +1,9 @@
++//go:build !darwin
++
++package workspace
++
++func platformGitAnchor(string) (gitAnchorObservation, bool) { return gitAnchorObservation{}, false }
++
++func platformGitMarker(string) (gitAnchorObservation, bool) { return gitAnchorObservation{}, false }
++
++func supportsGitAnchor(string) bool { return false }
+--- /dev/null
++++ b/internal/workspace/revalidate_git_darwin_test.go
+@@ -0,0 +1,174 @@
++package workspace
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	qt "github.com/frankban/quicktest"
++
++	"github.com/go-extras/goplsd/internal/contract"
++	"github.com/go-extras/goplsd/internal/project"
++)
++
++func TestBoundGitAnchorUsesTwoConcurrentObservations(t *testing.T) {
++	c := qt.New(t)
++	r := testResolver(t)
++	_, program := testDirectSDK(t, r)
++	main := repository(t)
++	linked := filepath.Join(t.TempDir(), "linked")
++	gitCommand(t, main, "worktree", "add", "--detach", linked, "HEAD")
++	p := registration(t, main)
++	p.Profiles["default"] = project.Profile{Go: program, GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}
++	bound, err := r.ResolveIndexed(t.Context(), p, linked, "", "backend")
++	c.Assert(err, qt.IsNil)
++	c.Assert(bound.evidence, qt.IsNotNil)
++	c.Assert(bound.evidence.gitAnchor.path, qt.Equals, filepath.Join(p.ResolvedRoot, ".git"))
++
++	run := r.Run
++	entered := make(chan string, 2)
++	release := make(chan struct{})
++	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
++	defer cancel()
++	var commonCalls atomic.Int32
++	r.Run = func(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
++		if arguments[0] == "rev-parse" && len(arguments) == 3 && arguments[2] == "--git-common-dir" {
++			commonCalls.Add(1)
++		}
++		if arguments[0] == "worktree" || arguments[0] == "rev-parse" && len(arguments) == 5 {
++			select {
++			case entered <- arguments[0]:
++			case <-ctx.Done():
++				return nil, ctx.Err()
++			}
++			select {
++			case <-release:
++			case <-ctx.Done():
++				return nil, ctx.Err()
++			}
++		}
++		return run(ctx, executable, directory, environment, arguments)
++	}
++	done := make(chan error, 1)
++	go func() { done <- r.Revalidate(ctx, p, bound, "backend") }()
++	observed := make([]string, 0, 2)
++	for range 2 {
++		select {
++		case name := <-entered:
++			observed = append(observed, name)
++		case <-ctx.Done():
++		}
++	}
++	close(release)
++	c.Assert(<-done, qt.IsNil)
++	c.Check(observed, qt.ContentEquals, []string{"worktree", "rev-parse"})
++	c.Check(commonCalls.Load(), qt.Equals, int32(0))
++	r.Run = run
++
++	t.Run("nested checkout invalidates the outer binding", func(t *testing.T) {
++		c := qt.New(t)
++		nested := filepath.Join(linked, "nested")
++		gitCommand(t, main, "worktree", "add", "--detach", nested, "HEAD")
++		defer gitCommand(t, main, "worktree", "remove", nested)
++		c.Check(code(t, r.Revalidate(t.Context(), p, bound, "backend")), qt.Equals, contract.CodeStaleGeneration)
++	})
++	t.Run("a moved worktree cannot reuse the old path", func(t *testing.T) {
++		c := qt.New(t)
++		moved := filepath.Join(t.TempDir(), "moved")
++		gitCommand(t, main, "worktree", "move", linked, moved)
++		defer gitCommand(t, main, "worktree", "move", moved, linked)
++		c.Check(r.Revalidate(t.Context(), p, bound, "backend"), qt.IsNotNil)
++		c.Check(bound.evidence.gitAnchor.checkoutCurrent(t.Context(), r, p, bound.Checkout, bound.Root), qt.IsFalse)
++	})
++
++	t.Run("cancel joins both Git reads", func(t *testing.T) {
++		c := qt.New(t)
++		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
++		defer cancel()
++		entered := make(chan struct{}, 2)
++		var stopped atomic.Int32
++		r.Run = func(ctx context.Context, _ string, _ string, _ []string, _ []string) ([]byte, error) {
++			entered <- struct{}{}
++			<-ctx.Done()
++			stopped.Add(1)
++			return nil, ctx.Err()
++		}
++		defer func() { r.Run = run }()
++		done := make(chan error, 1)
++		go func() { done <- r.Revalidate(ctx, p, bound, "backend") }()
++		for range 2 {
++			select {
++			case <-entered:
++			case <-ctx.Done():
++			}
++		}
++		cancel()
++		c.Check(code(t, <-done), qt.Equals, contract.CodeCancelled)
++		c.Check(stopped.Load(), qt.Equals, int32(2))
++	})
++
++	t.Run("git marker changes between the two observations", func(t *testing.T) {
++		c := qt.New(t)
++		path := filepath.Join(bound.Root, ".git")
++		info, err := os.Stat(path)
++		c.Assert(err, qt.IsNil)
++		// #nosec G304 -- This test owns the linked checkout and its Git marker.
++		original, err := os.ReadFile(path)
++		c.Assert(err, qt.IsNil)
++		changed := append([]byte(nil), original...)
++		changed[0] = 'x'
++		membershipDone := make(chan struct{})
++		var firstMembership, firstListing atomic.Bool
++		var fallback atomic.Int32
++		r.Run = func(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
++			if arguments[0] == "rev-parse" && len(arguments) == 3 && arguments[2] == "--git-common-dir" {
++				fallback.Add(1)
++			}
++			if arguments[0] == "rev-parse" && len(arguments) == 5 && !firstMembership.Swap(true) {
++				data, err := run(ctx, executable, directory, environment, arguments)
++				close(membershipDone)
++				return data, err
++			}
++			if arguments[0] == "worktree" && !firstListing.Swap(true) {
++				select {
++				case <-membershipDone:
++				case <-ctx.Done():
++					return nil, ctx.Err()
++				}
++				// #nosec G703 -- Only the fixture-owned linked Git marker is written.
++				if err := os.WriteFile(path, changed, 0o600); err != nil {
++					return nil, err
++				}
++				// #nosec G703 -- Restore the fixture bytes before listing.
++				if err := os.WriteFile(path, original, 0o600); err != nil {
++					return nil, err
++				}
++				if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
++					return nil, err
++				}
++			}
++			return run(ctx, executable, directory, environment, arguments)
++		}
++		defer func() { r.Run = run }()
++		c.Assert(r.Revalidate(t.Context(), p, bound, "backend"), qt.IsNil)
++		if calls := fallback.Load(); calls != 1 {
++			t.Errorf("marker rewrite selected %d ordinary common-dir calls, want 1", calls)
++		}
++	})
++
++	// An override that points to the same common directory still uses ordinary
++	// discovery. The old evidence cannot prove this layout.
++	c.Assert(os.WriteFile(filepath.Join(p.ResolvedRoot, ".git", "commondir"), []byte(".\n"), 0o600), qt.IsNil)
++	t.Cleanup(func() { c.Check(os.Remove(filepath.Join(p.ResolvedRoot, ".git", "commondir")), qt.IsNil) })
++	r.Run = func(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
++		if arguments[0] == "rev-parse" && len(arguments) == 3 && arguments[2] == "--git-common-dir" {
++			commonCalls.Add(1)
++		}
++		return run(ctx, executable, directory, environment, arguments)
++	}
++	c.Assert(r.Revalidate(t.Context(), p, bound, "backend"), qt.IsNil)
++	c.Check(commonCalls.Load(), qt.Equals, int32(1))
++}

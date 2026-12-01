@@ -1,0 +1,32 @@
+--- a/internal/workspace/commands.go
++++ b/internal/workspace/commands.go
+@@ -16,6 +16,7 @@
+ 	"time"
+ 
+ 	"github.com/go-extras/goplsd/internal/contract"
++	"github.com/go-extras/goplsd/internal/perftrace"
+ 	"github.com/go-extras/goplsd/internal/project"
+ 	"github.com/go-extras/goplsd/internal/safefs"
+ )
+@@ -73,6 +74,21 @@
+ 	if err := ctx.Err(); err != nil {
+ 		return nil, err
+ 	}
++	var stage string
++	if len(arguments) != 0 {
++		switch arguments[0] {
++		case "worktree":
++			stage = "routing.git.list"
++		case "rev-parse":
++			stage = "routing.git.membership"
++			if len(arguments) == 3 && arguments[2] == "--git-common-dir" {
++				stage = "routing.git.common"
++			}
++		}
++	}
++	if stage != "" {
++		defer perftrace.Scope(stage)()
++	}
+ 	data, err := r.Run(ctx, executable, directory, append([]string{}, environment...), arguments)
+ 	if ctx.Err() != nil {
+ 		return nil, ctx.Err()

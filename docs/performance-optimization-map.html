@@ -614,6 +614,8 @@
             <option value="macBulkDirect">macOS · five worktrees versus direct gopls</option>
             <option value="macShallowGen">macOS · shallow directory generations</option>
             <option value="macShallowDirect">macOS · generation proof versus direct gopls</option>
+            <option value="macGitBinding">macOS · overlapping Git discovery at five worktrees</option>
+            <option value="macGitDirect">macOS · guarded Git reads versus direct gopls</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
         </div>
@@ -973,6 +975,26 @@
         rows: [["Independent gopls", "baseline", 12514, 12514, 222.0, 540.0, 9.77, 119.62],
                ["Indexed goplsd with shallow generations", "candidate", 466, 857, 286.4, 359.0, 15.39, 60.01],
                ["Shared gopls daemon", "baseline", 8803, 8803, 101.4, 216.1, 6.00, 132.88]]
+      },
+      macGitBinding: {
+        title: "Two overlapping Git reads reduce binding overhead",
+        context: "Five live saved-file clients and two alternating timing blocks per build. Separate instrumented trials each captured 40 verified pairs for binding attribution and Git command counts.",
+        evidence: "git-revalidation-for-a-bound-worktree",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1],
+                  ["Warm burst CPU", "s", 2], ["Median five-client burst", "s", 3],
+                  ["Binding p50 in trace", "ms", 2], ["Git commands per traced burst", "", 0]],
+        rows: [["Existing binding", "baseline", 326.4, 394.5, 17.42, 2.718, 70.30, 120],
+               ["Guarded overlapping Git reads", "candidate", 302.7, 355.0, 15.45, 2.463, 40.22, 80]]
+      },
+      macGitDirect: {
+        title: "Indexed MCP reduces memory while direct gopls has faster medians",
+        context: "Five live saved-file clients and one trial per mode. All 120 pairs matched the oracle. Native p95 varies across the direct pilots.",
+        evidence: "direct-gopls-controls-with-guarded-git-reads",
+        metrics: [["Steady footprint", "MiB", 0], ["Sampled peak", "MiB", 0], ["Warm pair p50", "ms", 1],
+                  ["Observed warm pair p95", "ms", 1], ["Warm burst CPU", "s", 2], ["Attach CPU", "s", 2]],
+        rows: [["Independent gopls", "baseline", 12037, 12172, 144.3, 244.7, 7.03, 121.02],
+               ["Indexed goplsd with guarded Git reads", "candidate", 762, 898, 299.2, 352.0, 15.44, 60.30],
+               ["Shared gopls daemon", "baseline", 8777, 8786, 144.2, 588.6, 10.56, 122.80]]
       }
     };
 
