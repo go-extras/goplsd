@@ -1,0 +1,101 @@
+--- a/internal/watch/scan.go
++++ b/internal/watch/scan.go
+@@ -359,6 +359,7 @@
+ 			return nil
+ 		}
+ 	}
++	beforeRead, _ := s.contentReuseIdentity(physical, info)
+ 	budget := s.options.MaxBytes - s.result.Bytes
+ 	var digest [sha256.Size]byte
+ 	var after fs.FileInfo
+@@ -390,7 +391,7 @@
+ 		}
+ 		return failure(code, err)
+ 	}
+-	reuseIdentity, _ := s.contentReuseIdentity(physical, after)
++	reuseIdentity := s.contentReadIdentity(physical, beforeRead, after)
+ 	fingerprint := Fingerprint{Digest: digest, ReuseIdentity: reuseIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes}
+ 	if s.journal != nil {
+ 		if err := s.journal.watchFile(s.ctx, parent, name, physical, info, after, fingerprint); err != nil {
+@@ -407,6 +408,17 @@
+ 	}
+ 	s.result.HashedBytes += hashed
+ 	return nil
++}
++
++// A read is reusable only when the platform identity surrounded the content
++// read. A write after the read must not label its old digest with a new identity.
++func (s *scanner) contentReadIdentity(path string, before [reuseIdentitySize]byte, after fs.FileInfo) [reuseIdentitySize]byte {
++	if before != ([reuseIdentitySize]byte{}) {
++		if current, ok := s.contentReuseIdentity(path, after); ok && current == before {
++			return before
++		}
++	}
++	return [reuseIdentitySize]byte{}
+ }
+ 
+ func (s *scanner) reuse(path, physical string, current fs.FileInfo) (Fingerprint, bool) {
+--- /dev/null
++++ b/internal/watch/content_read_identity_darwin_test.go
+@@ -0,0 +1,61 @@
++//go:build darwin
++
++package watch
++
++import (
++	"crypto/sha256"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestContentReadDoesNotAdoptGenerationFromLaterWrite(t *testing.T) {
++	root, err := filepath.EvalSymlinks(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	path := filepath.Join(root, "go")
++	if err := os.WriteFile(path, []byte("old-sdk"), 0o700); err != nil {
++		t.Fatal(err)
++	}
++	opts := Options{Files: []string{path}, MaxFiles: 1, MaxBytes: 1024, MaxRegistrations: 1}
++	inputs, err := Scan(t.Context(), opts)
++	if err != nil {
++		t.Fatal(err)
++	}
++	entry := inputs.Entries[path]
++	if entry.Digest != sha256.Sum256([]byte("old-sdk")) {
++		t.Fatalf("unexpected old hash %x", entry.Digest)
++	}
++	before, err := os.Lstat(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	s := scanner{reusePath: newContentReuseDomains()}
++	readIdentity, ok := s.contentReuseIdentity(path, before)
++	if !ok {
++		t.Skip("the local filesystem does not supply a content generation")
++	}
++	if err := os.WriteFile(path, []byte("new-sdk"), 0o700); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
++		t.Fatal(err)
++	}
++	after, err := os.Lstat(path)
++	if err != nil || !os.SameFile(before, after) || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
++		t.Fatalf("mutation did not preserve the checked stat values: %v", err)
++	}
++	if generation, ok := s.contentReuseIdentity(path, after); !ok || generation == readIdentity {
++		t.Fatalf("expected a different qualifying identity after the mutation")
++	}
++	entry.ReuseIdentity = s.contentReadIdentity(path, readIdentity, before)
++	inputs.Entries[path] = entry
++	if entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
++		t.Fatal("a completed read acquired evidence from the later write")
++	}
++	fresh, err := ScanReuse(t.Context(), opts, inputs)
++	if err != nil || fresh.HashedBytes != int64(len("new-sdk")) || fresh.Entries[path].Digest != sha256.Sum256([]byte("new-sdk")) {
++		t.Fatalf("the next inventory did not read the new content: %v", err)
++	}
++}

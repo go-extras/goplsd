@@ -4905,3 +4905,101 @@ comparison should measure coalescing for requests sharing one SDK on
 x/net, and the per-file and directory verification on the large corpus.
 The instrumentation and sanitized stage samples can be replayed independently
 of the timing trials. [Warm proof trace and profile summaries](../research/performance-evidence/darwin-current-warm-proof-attribution.json.gz)
+
+## Sharing live Go executable digest reads
+
+The candidate shares an active full read of the same resolved Go SDK path
+across callers in one resolver. A caller can use the result only when its
+revalidation started before the read started. Later callers wait for a new
+read. Each caller still checks its own path, expected digest, SDK defaults,
+worktree, and module file. Cancellation leaves a peer's read live, and the
+last caller releases the group. A subsequent call starts a fresh read.
+
+Two counterbalanced blocks on each corpus used five worktrees on the
+larger module and ten on x/net. The blocks reversed the order of the
+unchanged indexed control and the candidate. Each x/net cell checked 240
+warm pairs. Each large-corpus cell checked 60. All eight real MCP cells
+matched independent native answers and kept every context in the index.
+
+| Workload | Mode | Warm p50 / p95 | Warm CPU | Warm burst wall time | Settled footprint |
+| --- | --- | ---: | ---: | ---: | ---: |
+| x/net, block A | Control | 83.4 / 110.4 ms | 17.06 s | 2.575 s | 150.6 MiB |
+| x/net, block A | Candidate | 80.7 / 126.9 ms | 15.95 s | 2.710 s | 182.3 MiB |
+| x/net, block B | Control | 79.8 / 112.6 ms | 16.86 s | 2.670 s | 168.9 MiB |
+| x/net, block B | Candidate | 80.3 / 120.6 ms | 15.78 s | 2.645 s | 187.7 MiB |
+| Large corpus, block A | Control | 236.8 / 335.3 ms | 16.11 s | 2.981 s | 653.4 MiB |
+| Large corpus, block A | Candidate | 251.7 / 295.2 ms | 15.63 s | 3.102 s | 493.9 MiB |
+| Large corpus, block B | Control | 245.6 / 277.1 ms | 16.27 s | 2.990 s | 647.8 MiB |
+| Large corpus, block B | Candidate | 239.8 / 337.9 ms | 15.29 s | 3.024 s | 762.8 MiB |
+
+On x/net, warm CPU fell by 6.6% and 6.4%. Median latency moved in
+opposite directions in the two blocks, while p95 rose from 110.4 to
+126.9 ms and from 112.6 to 120.6 ms. On the large corpus both p50 and
+p95 moved in opposite directions between blocks. Sharing full reads
+serializes some requests that arrive after a read starts. The tail
+regression outweighs the CPU reduction for the runtime hot path.
+
+The `workspace` and `watch` race suites passed. A deterministic test
+covered caller cancellation, a same-size/same-mtime write between
+registrations, independent paths, and an atomic replacement after a
+completed flight. It passed 30 additional race runs. Three local
+real-backend checks verified worktree isolation, editor overlays, and
+external module changes. The archive includes the exact patch and all
+raw observations. Reuse the same pinned fixture, backend, and indexed
+control as in the earlier trials. Use the saved `indexed-batch` arm,
+one repeat per cell, a ten-second settle, and 24 rounds on x/net or
+12 rounds on the large corpus. [Raw SDK digest study and patch](../research/performance-evidence/darwin-sdk-digest-flight.json.gz)
+
+## Verifying the Go executable with a bounded file proof
+
+The candidate captures a complete hash of the resolved Go executable in
+its pinned directory. On subsequent requests it uses the existing file
+proof to reuse the digest only if both observations still identify the same
+content generation. A missing or ambiguous generation uses the full
+content hash. Worktree identity, SDK defaults, and module files still
+receive their existing checks. The qualified APFS fixture avoided reading
+any SDK bytes across an unchanged check and rejected a replacement with
+the same size, mode, and mtime.
+
+The work exposed a race in the original file capture. A write after the
+content read could pair the old digest with the new generation. A
+controlled Darwin reproduction performed that write with the original
+mtime restored, then showed that the next scan still returned the old
+digest. The small fix samples the generation before and after the content
+read and retains it only if both observations match. The exact PR source
+at `03de349` reproduced the failure. With just the fix applied, the
+regression, watch race suite, and three local real-backend isolation checks
+passed. Linux arm64 and Windows amd64 watch tests cross-compiled. [Standalone file-generation fix](../research/goplsd-patches/guard-content-generation-capture.patch)
+
+| Workload | Mode | Warm p50 / p95 | Warm CPU | Attach CPU | Settled footprint |
+| --- | --- | ---: | ---: | ---: | ---: |
+| x/net, block A | Control | 112.4 / 182.4 ms | 18.19 s | 16.53 s | 186.6 MiB |
+| x/net, block A | Candidate | 138.3 / 273.0 ms | 16.06 s | 16.33 s | 161.6 MiB |
+| x/net, block B | Control | 122.1 / 191.5 ms | 18.42 s | 17.09 s | 166.3 MiB |
+| x/net, block B | Candidate | 93.5 / 158.4 ms | 14.72 s | 15.81 s | 162.9 MiB |
+| Large corpus, block A | Control | 254.5 / 710.3 ms | 15.31 s | 56.06 s | 901.7 MiB |
+| Large corpus, block A | Candidate | 229.7 / 309.4 ms | 15.09 s | 46.91 s | 480.4 MiB |
+| Large corpus, block B | Control | 287.7 / 427.0 ms | 13.98 s | 48.48 s | 593.9 MiB |
+| Large corpus, block B | Candidate | 216.4 / 244.7 ms | 14.53 s | 43.81 s | 686.1 MiB |
+
+The saved-file MCP comparison used the same two independent corpora and
+counterbalanced order as the digest-flight experiment. It verified 1,200
+warm pairs across eight completed cells. One initial large-corpus control
+returned an RPC error before its first answer. The same block ran again
+with the original bounds, and the archive keeps the failed sample. On
+x/net the candidate used 11.7% and 20.1% less warm CPU. Warm p95 moved from 182.4 to 273.0 ms in the first
+block and from 191.5 to 158.4 ms in the second. The split in latency
+prevents a sustained end-to-end speed claim. The combined patch also
+includes the generation safety fix, so any attach difference includes
+that change. On the large corpus the two samples have lower observed p50
+and p95, with warm CPU changing by −1.4% and +3.9%. The failed control
+and its variable tail motivate a repeated latency comparison.
+
+A separate local benchmark called the production binding revalidation
+with a retained single-worktree binding on the same direct SDK. Six
+50-iteration samples per variant gave a median of 21.25 ms
+for the control and 14.02 ms for the candidate. The raw samples
+include per-block medians and the exact code. Use the same input paths
+and SDK to rerun the previous MCP command with the combined patch or run
+`BenchmarkRevalidateIndexedResolution/retained-evidence` separately.
+[Raw SDK file-proof trials and source patch](../research/performance-evidence/darwin-sdk-file-proof.json.gz)

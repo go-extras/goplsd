@@ -646,6 +646,8 @@
             <option value="macCrossCheckoutAPIDirect">macOS · API-change admission versus direct gopls</option>
             <option value="macXNetAPIDirect">macOS · x/net versus independent and shared gopls</option>
             <option value="macCurrentWarmProof">macOS · where warm indexed requests spend time</option>
+            <option value="macSDKDigestFlight">macOS · shared SDK digest reads</option>
+            <option value="macSDKFileProof">macOS · SDK file proof with generation checks</option>
             <option value="macScannerAlloc">macOS · scanner allocation profile</option>
             <option value="macCombinedBulk">macOS · combined first APFS bulk read</option>
             <option value="macCombinedProduct">macOS · combined bulk read in live MCP</option>
@@ -870,6 +872,8 @@
           <a href="../research/performance-evidence/darwin-cross-checkout-api.json.gz">API-change admission and direct gopls trial</a>
           <a href="../research/performance-evidence/darwin-cross-checkout-x-net.json.gz">x/net direct comparison and fixture sources</a>
           <a href="../research/performance-evidence/darwin-current-warm-proof-attribution.json.gz">Warm proof trace and profile summaries</a>
+          <a href="../research/performance-evidence/darwin-sdk-digest-flight.json.gz">SDK digest sharing trials and patch</a>
+          <a href="../research/performance-evidence/darwin-sdk-file-proof.json.gz">SDK file-proof trials and source</a>
           <a href="../research/performance-evidence/darwin-combined-directory-proof.json.gz">Combined bulk proof and live product samples</a>
           <a href="indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory">Full reconciliation narrative</a>
           <a href="../research/performance-evidence/parallel-manifest-dirid-final-one-summary.json">One-context summary</a>
@@ -1393,6 +1397,34 @@
         metrics: [["Binding through semantic result", "ms", 1], ["Binding revalidation", "ms", 1], ["Combined freshness proof", "ms", 1], ["Checkout proof", "ms", 1], ["External dependency proof", "ms", 1], ["Index lookup per operation", "ms", 3], ["Fingerprint revision hashing per scan", "ms", 3]],
         rows: [["x/net", "baseline", 62.2, 39.1, 23.5, 6.2, 23.3, 0.037, 0.193],
                ["Large corpus", "candidate", 241.5, 48.8, 192.0, 128.9, 190.8, 0.715, 2.929]]
+      },
+      macSDKDigestFlight: {
+        title: "Shared SDK reads lowered x/net CPU and increased its observed p95",
+        context: "Two counterbalanced blocks. Ten x/net worktrees and five large-corpus worktrees. Each caller still verifies a fresh executable digest.",
+        evidence: "sharing-live-go-executable-digest-reads",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1], ["Warm CPU", "s", 2], ["Warm burst wall time", "s", 3]],
+        rows: [["x/net, block A, control", "baseline", 83.4, 110.4, 17.06, 2.575],
+               ["x/net, block A, candidate", "candidate", 80.7, 126.9, 15.95, 2.71],
+               ["x/net, block B, control", "baseline", 79.8, 112.6, 16.86, 2.67],
+               ["x/net, block B, candidate", "candidate", 80.3, 120.6, 15.78, 2.645],
+               ["Large corpus, block A, control", "baseline", 236.8, 335.3, 16.11, 2.981],
+               ["Large corpus, block A, candidate", "candidate", 251.7, 295.2, 15.63, 3.102],
+               ["Large corpus, block B, control", "baseline", 245.6, 277.1, 16.27, 2.99],
+               ["Large corpus, block B, candidate", "candidate", 239.8, 337.9, 15.29, 3.024]]
+      },
+      macSDKFileProof: {
+        title: "The SDK file proof reduced x/net CPU with variable latency",
+        context: "Two counterbalanced blocks on each corpus. The candidate also contains the fix that checks the generation before and after a content read.",
+        evidence: "verifying-the-go-executable-with-a-bounded-file-proof",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1], ["Warm CPU", "s", 2], ["Attach CPU", "s", 2]],
+        rows: [["x/net, block A, control", "baseline", 112.4, 182.4, 18.19, 16.53],
+               ["x/net, block A, candidate", "candidate", 138.3, 273.0, 16.06, 16.33],
+               ["x/net, block B, control", "baseline", 122.1, 191.5, 18.42, 17.09],
+               ["x/net, block B, candidate", "candidate", 93.5, 158.4, 14.72, 15.81],
+               ["Large corpus, block A, control", "baseline", 254.5, 710.3, 15.31, 56.06],
+               ["Large corpus, block A, candidate", "candidate", 229.7, 309.4, 15.09, 46.91],
+               ["Large corpus, block B, control", "baseline", 287.7, 427.0, 13.98, 48.48],
+               ["Large corpus, block B, candidate", "candidate", 216.4, 244.7, 14.53, 43.81]]
       },
       macCombinedProduct: {
         title: "The combined check reduced broker CPU and had mixed timing results",
