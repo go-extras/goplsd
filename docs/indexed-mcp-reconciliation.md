@@ -5884,3 +5884,99 @@ The native overlay, worktree isolation, external dependency change, and
 incremental body edit service checks passed. The candidate builds for Linux
 arm64 and Windows amd64. The runtime samples were collected on macOS.
 [Raw attempts and reproducibility inputs](../research/performance-evidence/darwin-apfs-shallow-final-product.json.gz)
+
+
+## Grouped Git membership with five worktrees and an editor
+
+Five saved-file agents and one native editor run in each cell. Each successful
+cell checks 40 agent pairs and eight queries into the unsaved overlay. The
+pair runs in both orders. The status scan count covers the warm burst and
+both settle windows. The measurements use the uninstrumented broker. The
+integration uses a single rev-parse in the canonical membership case and retains separate
+queries for ambiguous output. The workspace race suite verified both the
+ordinary command count and a linked worktree with a newline in its path.
+
+| Git membership proof | Outcome | Agent p50 / observed p95 | Broker warm CPU | Whole-tree warm CPU | Settled footprint | External scans |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Separate Git checks, A | Complete | 463.5 / 1,012.6 ms | 11.27 s | 26.22 s | 6,242.8 MiB | 8 |
+| Grouped Git checks, A | Complete | 526.1 / 1,014.5 ms | 10.43 s | 25.05 s | 6,072.6 MiB | 8 |
+| Separate Git checks, B | Complete | 775.2 / 1,392.0 ms | 12.21 s | 29.85 s | 5,868.3 MiB | 8 |
+| Grouped Git checks, B | Complete | 413.6 / 977.7 ms | 10.37 s | 15.75 s | 6,086.1 MiB | 8 |
+| Retained shared gopls, earlier matched cell | Complete | 818.3 / 1,325.3 ms | — | 22.46 s | 10,656.5 MiB | — |
+| Independent gopls, earlier matched cell | Complete | 719.6 / 1,118.0 ms | — | 21.58 s | 16,372.5 MiB | — |
+
+All four cells completed with 40 checkout scans and eight dependency scans
+since admission. Broker warm CPU fell by 7.5% and 15.1% in the opposite
+orders. Agent p50 moved from 463.5 to 526.1 ms in the first block and from
+775.2 to 413.6 ms in the reverse block. Whole-tree warm CPU fell in both
+blocks. In the reverse block the native editor backend used 13.80 s in
+the control and 3.30 s with grouped Git checks. The measured broker CPU
+reduction held across that variation, while the latency result differed by
+order. The public source commit matches the tested files.
+[Tested integrated source](https://github.com/go-extras/goplsd/commit/137d336d576b44b1d3021a6aec7953d7e075c170)
+
+The native cells are earlier observations of the same workload, fixture,
+pinned backend, SDK, and prepared caches. Their position in the table
+provides a reference for scale. They were run in a separate series.
+
+The native overlay, worktree isolation, external dependency change, and
+incremental body edit service checks passed. The candidate builds for Linux
+arm64 and Windows amd64. The runtime samples were collected on macOS.
+[Raw attempts and reproducibility inputs](../research/performance-evidence/darwin-integrated-grouped-membership.json.gz)
+
+
+## Guarded routing with five worktrees and an editor
+
+Five saved-file agents and one native editor run in each cell. Each successful
+cell checks 40 agent pairs and eight queries into the unsaved overlay. The
+pair runs in both orders. The status scan count covers the warm burst and
+both settle windows. The measurements use the uninstrumented broker. The
+candidate builds on grouped Git membership. It runs the listing and the selected checkout
+membership check concurrently when APFS binds the same Git administrative
+paths across both observations. It uses a fresh generation proof to reuse
+the previously verified Go executable bytes. Ambiguous Git and SDK inputs
+retain the ordinary validation paths.
+
+| Routing proof | Outcome | Agent p50 / observed p95 | Broker warm CPU | Whole-tree warm CPU | Settled footprint | External scans |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Grouped Git checks, A | Complete | 709.8 / 1,274.4 ms | 11.31 s | 24.04 s | 5,652.9 MiB | 8 |
+| Guarded routing, A | Complete | 634.7 / 1,312.8 ms | 11.22 s | 26.90 s | 6,123.7 MiB | 8 |
+| Grouped Git checks, B | Complete | 936.4 / 1,586.6 ms | 12.52 s | 27.81 s | 5,562.7 MiB | 8 |
+| Guarded routing, B | Complete | 826.5 / 1,208.9 ms | 12.82 s | 28.16 s | 5,886.2 MiB | 12 |
+| Retained shared gopls, earlier matched cell | Complete | 818.3 / 1,325.3 ms | — | 22.46 s | 10,656.5 MiB | — |
+| Independent gopls, earlier matched cell | Complete | 719.6 / 1,118.0 ms | — | 21.58 s | 16,372.5 MiB | — |
+
+The focused benchmark exercises five concurrent retained resolver bindings in
+five real linked worktrees in an owned fixture. Each order has two samples of
+five passes. All four cells performed zero Go subprocesses during retained
+revalidation.
+
+| Order | Grouped routing median | Guarded routing median | Git commands per five checkouts |
+| --- | ---: | ---: | ---: |
+| Grouped then guarded | 142.59 ms | 50.78 ms | 15 → 10 |
+| Guarded then grouped | 155.70 ms | 54.80 ms | 15 → 10 |
+
+In the mixed product runs agent p50 fell by 10.6% and 11.7%. Observed p95
+moved in opposite directions. Whole-tree CPU rose by 11.9% and 1.3%.
+Broker own CPU moved from 11.31 to 11.22 s and from 12.52 to 12.82 s.
+The reverse candidate issued 12 dependency observations since admission,
+compared with eight in the other cells. The first candidate also spent
+3.38 more native-backend CPU seconds. These timings establish a routing
+improvement in the focused check and a median gain in the mixed cells.
+They leave the total CPU tradeoff open. Concurrent host activity was not
+sampled in these four cells, so the timing variation remains unattributed.
+
+The local race tests exercise cancellation while both Git commands are
+active, a changed Git marker with restored mtime, nested and moved
+worktrees, and an exact-size SDK replacement with restored mtime. The
+observed file digest still has to match the generation on both sides of
+the original content read.
+
+The native cells are earlier observations of the same workload, fixture,
+pinned backend, SDK, and prepared caches. Their position in the table
+provides a reference for scale. They were run in a separate series.
+
+The native overlay, worktree isolation, external dependency change, and
+incremental body edit service checks passed. The candidate builds for Linux
+arm64 and Windows amd64. The runtime samples were collected on macOS.
+[Raw attempts and reproducibility inputs](../research/performance-evidence/darwin-integrated-routing-proofs.json.gz)

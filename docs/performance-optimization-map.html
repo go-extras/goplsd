@@ -640,6 +640,8 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macIntegratedRoutingProofs">macOS · Guarded worktree and SDK routing</option>
+            <option value="macGroupedGitMembershipMixed">macOS · Grouped Git membership at five worktrees</option>
             <option value="macShallowFinalRootProof">macOS · Combined final dependency directory proof</option>
             <option value="macRecursiveCursorCriticalPath">macOS · Which proof delays the agent response</option>
             <option value="macRecursiveCursorProduct">macOS · Recursive APFS descent at five worktrees</option>
@@ -888,6 +890,8 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
+          <a href="../research/performance-evidence/darwin-integrated-routing-proofs.json.gz">Guarded routing, command counts, and raw attempts</a>
+          <a href="../research/performance-evidence/darwin-integrated-grouped-membership.json.gz">Grouped Git membership, native references, and raw attempts</a>
           <a href="../research/performance-evidence/darwin-apfs-shallow-final-product.json.gz">Combined final dependency directory proof and live attempts</a>
           <a href="../research/performance-evidence/darwin-apfs-critical-path.json.gz">Per-request critical path and warm CPU labels</a>
           <a href="../research/performance-evidence/darwin-apfs-recursive-cursor-product.json.gz">Recursive APFS descent with direct gopls controls</a>
@@ -1357,6 +1361,26 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macIntegratedRoutingProofs: {
+        title: "Guarded routing with five worktrees and one editor",
+        context: "Five indexed agents with one live editor. Block B reverses the order. The chart shows the indexed A/B comparison. The report also contains the isolated routing comparison and matched native reference.",
+        evidence: "guarded-routing-with-five-worktrees-and-an-editor",
+        metrics: [["Agent pair p50", "ms", 1], ["Observed agent pair p95", "ms", 1], ["Broker warm CPU", "s", 2], ["Whole-tree warm CPU", "s", 2], ["Settled physical footprint", "MiB", 1]],
+        rows: [["Grouped Git checks, A", "baseline", 709.8, 1274.4, 11.31, 24.04, 5652.9],
+               ["Guarded routing, A", "candidate", 634.7, 1312.8, 11.22, 26.9, 6123.7],
+               ["Grouped Git checks, B", "baseline", 936.4, 1586.6, 12.52, 27.81, 5562.7],
+               ["Guarded routing, B", "candidate", 826.5, 1208.9, 12.82, 28.16, 5886.2]]
+      },
+      macGroupedGitMembershipMixed: {
+        title: "Grouping Git membership checks with an active editor",
+        context: "Five indexed agents with one live editor. Block B reverses the order. The chart shows the indexed A/B comparison. Previously measured native controls are in the report.",
+        evidence: "grouped-git-membership-with-five-worktrees-and-an-editor",
+        metrics: [["Agent pair p50", "ms", 1], ["Observed agent pair p95", "ms", 1], ["Broker warm CPU", "s", 2], ["Whole-tree warm CPU", "s", 2], ["Settled physical footprint", "MiB", 1]],
+        rows: [["Separate Git checks, A", "baseline", 463.5, 1012.6, 11.27, 26.22, 6242.8],
+               ["Grouped Git checks, A", "candidate", 526.1, 1014.5, 10.43, 25.05, 6072.6],
+               ["Separate Git checks, B", "baseline", 775.2, 1392.0, 12.21, 29.85, 5868.3],
+               ["Grouped Git checks, B", "candidate", 413.6, 977.7, 10.37, 15.75, 6086.1]]
       },
       macShallowFinalRootProof: {
         title: "Combining the final dependency directory checks",
