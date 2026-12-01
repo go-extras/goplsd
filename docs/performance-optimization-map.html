@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macSteadyNativeComparison">macOS · Steady worktrees vs native gopls</option>
             <option value="macIndexedEditorCPUWindows">macOS · Warm editor and agent CPU</option>
             <option value="macIntegratedRoutingProofs">macOS · Guarded worktree and SDK routing</option>
             <option value="macGroupedGitMembershipMixed">macOS · Grouped Git membership at five worktrees</option>
@@ -891,6 +892,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
+          <a href="../research/performance-evidence/darwin-steady-mixed-native-comparison.json.gz">First and later warm bursts against native gopls</a>
           <a href="../research/performance-evidence/darwin-initialization-deadline-and-editor-cpu.json.gz">MCP startup attempts and editor/agent CPU windows</a>
           <a href="../research/performance-evidence/darwin-integrated-routing-proofs.json.gz">Guarded routing, command counts, and raw attempts</a>
           <a href="../research/performance-evidence/darwin-integrated-grouped-membership.json.gz">Grouped Git membership, native references, and raw attempts</a>
@@ -1363,6 +1365,15 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macSteadyNativeComparison: {
+        title: "First and later mixed bursts against native gopls",
+        context: "Five clients on five worktrees plus one editor. Each mode answers equivalent saved-file queries and an unsaved overlay. The later bursts follow the same live-session sequence.",
+        evidence: "matched-steady-worktree-requests-versus-direct-gopls",
+        metrics: [["First mixed p50", "ms", 1], ["Later mixed #1 p50", "ms", 1], ["Later mixed #2 p50", "ms", 1], ["Later mixed #1 CPU", "s", 2], ["Later mixed #2 CPU", "s", 2], ["Settled physical footprint", "GiB", 2]],
+        rows: [["Retained shared gopls", "baseline", 1204.0, 157.9, 141.3, 7.91, 7.67, 10.6],
+               ["goplsd indexed + native editor", "candidate", 528.1, 486.5, 310.6, 13.16, 11.86, 5.37],
+               ["Independent gopls processes", "baseline", 828.9, 306.2, 163.5, 10.04, 6.4, 14.22]]
       },
       macIndexedEditorCPUWindows: {
         title: "Warm editor and indexed agents on the same Mac",

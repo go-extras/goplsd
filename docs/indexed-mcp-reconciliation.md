@@ -6039,3 +6039,41 @@ during the sustained agent windows. Host utilization over the approximately
 The race tests and the pinned-backend service checks passed locally. The
 candidate cross-built for Linux arm64 and Windows amd64. The runtime evidence
 here is macOS arm64. [Raw attempts, phase samples, and patches](../research/performance-evidence/darwin-initialization-deadline-and-editor-cpu.json.gz)
+
+
+## Matched steady worktree requests versus direct gopls
+
+One local arm per mode ran in the order shared gopls, goplsd, independent
+processes. Each used the same pinned backend and SDK, fixture revisions,
+prepared offline Go caches, equivalent build profile, and native semantic
+oracle. The native arms used direct LSP for five retained saved-file clients
+and a sixth connection with its own unsaved buffer. The indexed arm ran five
+MCP clients and one native LSP editor. Independent mode starts one gopls per
+connection. Shared mode connects six sessions to one daemon. The indexed arm
+uses the context initialization patch over grouped Git routing.
+
+Each completed arm checked 40 saved-file definition/references pairs and
+8 overlay definitions per mixed burst. It first ran a ten-second settle and
+one warm burst. It then kept all sessions live and ran idle, editor, agents,
+mixed, mixed, agents, editor, idle, with a five-second pause after each window.
+The two later mixed windows serve the same number of operations as the first.
+Each ordinal has 40 paired observations across five clients. The ranges
+across ordinals show repeat variation within one process tree per mode.
+
+| Mode | Outcome | First warm p50 | First warm CPU | Later mixed p50 | Later mixed CPU | Mac CPU busy, later mixed | Settled footprint | Sampled peak |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Retained shared gopls | Complete | 1,204.0 ms | 35.84 s | 157.9 ms / 141.3 ms | 7.91 s / 7.67 s | 97.8% / 96.2% | 10.60 GiB | 10.61 GiB |
+| goplsd indexed + native editor | Complete | 528.1 ms | 26.17 s | 486.5 ms / 310.6 ms | 13.16 s / 11.86 s | 94.1% / 85.1% | 5.37 GiB | 5.63 GiB |
+| Independent gopls processes | Complete | 828.9 ms | 22.18 s | 306.2 ms / 163.5 ms | 10.04 s / 6.40 s | 97.8% / 97.0% | 14.22 GiB | 15.59 GiB |
+
+Compared with retained shared gopls, the indexed arm used 49.3% less settled physical footprint. Its later query p50 ratios were 3.08× and 2.20×. The corresponding whole-tree CPU ratios were 1.66× and 1.55×. Compared with independent gopls processes, the indexed arm used 62.2% less settled physical footprint. Its later query p50 ratios were 1.59× and 1.90×. The corresponding whole-tree CPU ratios were 1.31× and 1.85×.
+
+The first warm burst follows admission and a fixed quiet window. The later
+bursts expose the cost after the native sessions have served more requests.
+The host varied in workload across arms. Host CPU busy ticks include the
+measurement target and other host work. Whole-tree CPU sums the owned broker,
+launchers, gopls and Go descendants. Settled memory is macOS physical footprint
+sampled after the first burst. The measurements cover the two indexed semantic
+operations and the editor overlay in this scenario. They use the pinned backend
+directly for the native comparison.
+[Raw attempts and matched inputs](../research/performance-evidence/darwin-steady-mixed-native-comparison.json.gz)
