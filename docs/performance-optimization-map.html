@@ -621,8 +621,15 @@
             <option value="macShallowBulkDirect">macOS · shallow file groups versus direct gopls</option>
             <option value="macEarlyExternal">macOS · earlier registration for a shared scan</option>
             <option value="macEarlyExternalOne">macOS · earlier registration with one client</option>
-            <option value="macEarlyExternalDirect" selected>macOS · earlier registration versus direct gopls</option>
+            <option value="macEarlyExternalDirect">macOS · earlier registration versus direct gopls</option>
             <option value="macEarlyExternalPhases">macOS · time inside the filesystem scans</option>
+            <option value="macLeafThreshold">macOS · minimum files for bulk verification</option>
+            <option value="macLeafStreams">macOS · direct streams for flat directories</option>
+            <option value="macLeafFive">macOS · direct leaf streams at five worktrees</option>
+            <option value="macLeafLong">macOS · direct leaf streams over 40 rounds</option>
+            <option value="macLeafDirect" selected>macOS · direct leaf streams versus gopls</option>
+            <option value="macLeafSave">macOS · first correct answer after saving</option>
+            <option value="macLeafMemory">macOS · broker footprint and Go heap</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
         </div>
@@ -1074,6 +1081,74 @@
                ["External second membership pass", "baseline", 13.05, 12.60, 16.24],
                ["External final root checks", "baseline", 14.73, 14.55, 15.38],
                ["External alternate Go-provider check", "baseline", 0.28, 0.26, 0.31]]
+      },
+      macLeafThreshold: {
+        title: "A five-file threshold balances latency and heap traffic in this screen",
+        context: "Four five-iteration samples per arm from the prepared checkout. The concurrent benchmark verifies five trees per operation.",
+        evidence: "threshold-and-stream-diagnostics",
+        metrics: [["Concurrent scan median", "ms", 2], ["Single-checkout scan median", "ms", 2],
+                  ["Bytes allocated per concurrent operation", "B", 0], ["Eligible checkout files", "", 0]],
+        rows: [["Threshold 8", "baseline", 169.23, 39.81, 32982156, 6910],
+               ["Threshold 5", "candidate", 163.52, 37.20, 29008225, 7657],
+               ["Threshold 3", "baseline", 169.05, 40.00, 23494675, 8521],
+               ["Threshold 2", "baseline", 171.57, 36.87, 18251543, 9169]]
+      },
+      macLeafStreams: {
+        title: "Direct leaf streams reduce concurrent scan time",
+        context: "Four five-iteration samples per arm per benchmark. The combined variant verifies five worktrees in 144.56 ms median.",
+        evidence: "threshold-and-stream-diagnostics",
+        metrics: [["Concurrent scan median", "ms", 2], ["Single-checkout scan median", "ms", 2],
+                  ["Allocations per concurrent operation", "", 0]],
+        rows: [["Original streams, threshold 8", "baseline", 160.75, 37.79, 359221],
+               ["Direct leaf streams, threshold 8", "candidate", 151.57, 36.74, 349494],
+               ["Original streams, threshold 5", "baseline", 160.30, 36.99, 328631],
+               ["Direct leaf streams, threshold 5", "candidate", 144.56, 35.07, 313692]]
+      },
+      macLeafFive: {
+        title: "The short series lowers median latency and raises the observed p95",
+        context: "Two alternating blocks per arm with five active saved-file clients. All 160 pairs matched. Five clients in one candidate round took 366–367 ms. Candidate steady footprint was higher in both blocks.",
+        evidence: "five-active-mcp-worktrees",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1], ["Warm burst CPU", "s", 2],
+                  ["Median five-client burst", "s", 3], ["Median steady footprint", "MiB", 0], ["Median sampled peak", "MiB", 0]],
+        rows: [["Earlier registration control", "baseline", 276.1, 282.5, 16.37, 2.222, 465, 983],
+               ["Direct leaf streams", "candidate", 226.7, 366.1, 13.15, 1.929, 737, 904]]
+      },
+      macLeafLong: {
+        title: "The 40-round repeat lowers both latency quantiles",
+        context: "One trial per build, 200 verified pairs each. The short-series outlier stays in the other chart. The candidate uses more settled memory and has a lower sampled peak in this pair.",
+        evidence: "forty-warm-rounds-per-build",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1],
+                  ["Warm CPU for 40 rounds", "s", 2], ["Steady footprint", "MiB", 0], ["Sampled peak", "MiB", 0]],
+        rows: [["Earlier registration control", "baseline", 281.4, 313.7, 78.57, 609, 977],
+               ["Direct leaf streams", "candidate", 227.4, 255.7, 65.22, 825, 895]]
+      },
+      macLeafDirect: {
+        title: "Indexed MCP uses 95–96% less memory in this pilot",
+        context: "Five live saved-file clients and one trial per mode. All 120 pairs matched. Both direct modes use less warm CPU and have lower warm median latency.",
+        evidence: "direct-gopls-controls-with-leaf-streams",
+        metrics: [["Steady footprint", "MiB", 0], ["Sampled peak", "MiB", 0], ["Warm pair p50", "ms", 1],
+                  ["Observed warm pair p95", "ms", 1], ["Warm burst CPU", "s", 2], ["Attach CPU", "s", 2],
+                  ["Attach p50", "s", 3]],
+        rows: [["Independent gopls processes", "baseline", 12501, 12755, 205.3, 423.7, 9.87, 125.54, 6.668],
+               ["Indexed goplsd with direct leaf streams", "candidate", 471, 907, 229.6, 239.5, 12.80, 59.38, 5.123],
+               ["Shared gopls daemon", "baseline", 9157, 9158, 111.0, 204.4, 4.52, 131.32, 5.559]]
+      },
+      macLeafSave: {
+        title: "Both builds retain the index epoch after saving",
+        context: "One edit per build on a single active worktree. Both builds match the oracle on their first request after saving.",
+        evidence: "first-correct-answer-after-saving",
+        metrics: [["Write to first correct answer", "ms", 1], ["External observations after the edit", "", 0]],
+        rows: [["Earlier registration control", "baseline", 377.7, 2],
+               ["Direct leaf streams", "candidate", 406.3, 2]]
+      },
+      macLeafMemory: {
+        title: "The diagnostic pair has nearly equal live Go heap",
+        context: "One instrumented trial per build with five clients. These are broker-only snapshots, taken after the timed warm rounds. The short uninstrumented trials showed the opposite footprint ordering.",
+        evidence: "go-heap-and-physical-footprint",
+        metrics: [["Physical footprint after 20 s", "MiB", 1], ["Physical footprint after 40 s", "MiB", 1],
+                  ["Live Go heap at last GC", "MiB", 1], ["Go runtime Sys minus HeapReleased after 20 s", "MiB", 1]],
+        rows: [["Earlier registration control", "baseline", 768.0, 774.4, 151.9, 449.5],
+               ["Direct leaf streams", "candidate", 719.2, 738.5, 151.3, 441.6]]
       }
     };
 

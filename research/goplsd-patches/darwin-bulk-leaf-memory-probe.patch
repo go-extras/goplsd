@@ -1,0 +1,93 @@
+diff --git a/internal/service/control.go b/internal/service/control.go
+--- a/internal/service/control.go
++++ b/internal/service/control.go
+@@ -3,6 +3,8 @@
+ import (
+ 	"context"
+ 	"errors"
++	"runtime"
++	"runtime/metrics"
+ 	"slices"
+ 
+ 	"github.com/go-extras/goplsd/internal/bridge"
+@@ -23,17 +25,18 @@
+ 	Profiles  []string `json:"profiles,omitempty"`
+ }
+ type Status struct {
+-	InstanceID       string           `json:"instanceId,omitempty"`
+-	SchemaVersion    int              `json:"schemaVersion"`
+-	Backend          string           `json:"backend"`
+-	BackendProcesses any              `json:"backendProcesses,omitempty"`
+-	Projects         []ProjectStatus  `json:"projects"`
+-	NextOffset       int              `json:"nextOffset,omitempty"`
+-	Manager          manager.Status   `json:"manager"`
+-	Index            IndexStatus      `json:"index"`
+-	Removed          []RemovedContext `json:"removed"`
+-	Metrics          Metrics          `json:"metrics"`
+-	Editors          []editor.Info    `json:"editors,omitempty"`
++	RuntimeMemory    map[string]uint64 `json:"runtimeMemory,omitempty"`
++	InstanceID       string            `json:"instanceId,omitempty"`
++	SchemaVersion    int               `json:"schemaVersion"`
++	Backend          string            `json:"backend"`
++	BackendProcesses any               `json:"backendProcesses,omitempty"`
++	Projects         []ProjectStatus   `json:"projects"`
++	NextOffset       int               `json:"nextOffset,omitempty"`
++	Manager          manager.Status    `json:"manager"`
++	Index            IndexStatus       `json:"index"`
++	Removed          []RemovedContext  `json:"removed"`
++	Metrics          Metrics           `json:"metrics"`
++	Editors          []editor.Info     `json:"editors,omitempty"`
+ }
+ type Doctor struct {
+ 	SchemaVersion int                `json:"schemaVersion"`
+@@ -221,6 +224,15 @@
+ 		SchemaVersion: ProtocolVersion, InstanceID: s.config.InstanceID, Backend: s.identity(),
+ 		Manager: s.manager.Status(), Index: s.index.status(), Metrics: s.observer.Snapshot(),
+ 		Projects: []ProjectStatus{}, Removed: []RemovedContext{},
++	}
++	var mem runtime.MemStats
++	runtime.ReadMemStats(&mem)
++	sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
++	metrics.Read(sample)
++	result.RuntimeMemory = map[string]uint64{
++		"heapAllocBytes": mem.HeapAlloc, "heapInuseBytes": mem.HeapInuse, "heapIdleBytes": mem.HeapIdle,
++		"heapReleasedBytes": mem.HeapReleased, "heapSysBytes": mem.HeapSys, "sysBytes": mem.Sys,
++		"lastLiveHeapBytes": sample[0].Value.Uint64(), "gcCycles": uint64(mem.NumGC), "nextGCBytes": mem.NextGC,
+ 	}
+ 	if s.editors != nil && !redacted {
+ 		result.Editors = s.editors.List()
+diff --git a/scripts/scale_indexed_mcp.py b/scripts/scale_indexed_mcp.py
+--- a/scripts/scale_indexed_mcp.py
++++ b/scripts/scale_indexed_mcp.py
+@@ -191,6 +191,7 @@
+                 "retainedExternalInventories", "retainedExternalFiles", "retainedExternalBytes"):
+         if key in index:
+             state[key] = index[key]
++    state["runtimeMemory"] = status["runtimeMemory"]
+     return state
+ 
+ 
+@@ -314,6 +315,11 @@
+                             row["warmTraceEndUnixNs"] = time.time_ns()
+                         row["warmWallMs"] = scale_worktrees.ms(started)
+                         row["warmCPUSeconds"] = cpu_change(warm, tree.cpu_seconds())
++                        if arm in INDEXED_ARMS:
++                            row["memoryDiagnostic"] = {
++                                "afterWarm": {"processTree": tree.sample(memory=True),
++                                              "runtimeMemory": service_state(args, runtime, env)["runtimeMemory"]},
++                            }
+                         row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)
+                         if arm in INDEXED_ARMS:
+                             state = service_state(args, runtime, env)
+@@ -329,6 +335,11 @@
+                             expected_ids = [identity for identity in by_worktree for _ in range(args.clients_per_worktree)]
+                             if len(set(by_worktree)) != requested or context_ids != expected_ids:
+                                 raise ValueError("indexed client identities do not match the requested worktrees")
++                            time.sleep(20)
++                            row["memoryDiagnostic"]["afterTwentyMoreSeconds"] = {
++                                "processTree": tree.sample(memory=True),
++                                "runtimeMemory": service_state(args, runtime, env)["runtimeMemory"],
++                            }
+                         if args.save_body:
+                             source_save(row, registration_root, fixture, expected, clients[0], tree)
+                             if arm in INDEXED_ARMS:

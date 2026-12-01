@@ -3458,3 +3458,214 @@ one millisecond in this trial.
 Apply the phase probe on top of the preceding trace stack and run the same
 five-worktree workload. The diagnostic uses an instrumented executable;
 read timing comparisons from the uninstrumented trials above. [Phase probe](../research/goplsd-patches/darwin-early-external-phase-trace.patch) [Raw phase trace](../research/performance-evidence/darwin-early-external-phases.json.gz)
+
+## Opening APFS leaf streams directly
+
+### Checkout worker profile
+
+An instrumented build of `535fc23` verified 40 pairs over five active
+worktrees. Across 40 checkout scans, workers proved a mean of 6,882 files
+through bulk reads in 249 directories per scan. Another 2,488 files per scan
+used the individual generation proof. Those worker counters reported zero
+hash-only files. Actual bulk acceptance was slightly below eligible coverage.
+The external scope also used the separately retained shallow-file groups.
+
+The CPU profile includes startup and the warm burst. It sampled 30.39 CPU
+seconds in total. The checkout label accounted for 10.65 s, including 10.44 s
+at syscall entry points. `OpenDirectory` accounted for 3.67 cumulative CPU
+seconds in the checkout scope. The existing bulk matcher accounted for
+2.28 s and `validateDirectory` for 2.61 s. Cumulative categories can overlap.
+The worker probe records counts once per worker. Apply it after the earlier
+registration and phase probes. Use both `--trace-log` and `--profiles`,
+then inspect `go tool pprof -top -tagfocus='proof_scope=checkout'` for
+attribution. [Worker probe](../research/goplsd-patches/darwin-bulk-leaf-worker-trace.patch)
+
+### Threshold and stream diagnostics
+
+The first screen varied the minimum number of files per directory for bulk
+verification. It ran the existing single-checkout benchmark and a new
+benchmark that observes five prepared worktrees concurrently on the same
+Mac. Each benchmark had four five-iteration samples per arm. The fixture
+with a single checkout selected 10,611 entries. The five-worktree benchmark
+checked the retained revision for each tree and required zero hashed bytes.
+
+| Minimum files for bulk verification | Eligible checkout files | Single checkout median | Five-worktree median | Five-worktree median bytes allocated per operation |
+| --- | ---: | ---: | ---: | ---: |
+| 8 | 6,910 | 39.81 ms | 169.23 ms | 32,982,156 |
+| 5 | 7,657 | 37.20 ms | 163.52 ms | 29,008,225 |
+| 3 | 8,521 | 40.00 ms | 169.05 ms | 23,494,675 |
+| 2 | 9,169 | 36.87 ms | 171.57 ms | 18,251,543 |
+
+Bulk reads for two and three files lowered heap traffic. The five-worktree
+latency data favored setting the threshold to five for the next screen.
+The following screen also tested using two directory-only streams opened
+within the already anchored parent for an eligible directory with a flat
+set of files. Each stream must refer to the observed directory and supply
+qualified APFS records. Pathname checks bracket the two reads. The existing
+recursive and scalar paths handle unsupported scopes. A filesystem mismatch
+after the first proof rejects the attempt.
+
+| Variant | Single checkout median | Five-worktree median | Five-worktree range | Median allocations per five-worktree operation |
+| --- | ---: | ---: | ---: | ---: |
+| Original streams, threshold 8 | 37.79 ms | 160.75 ms | 160.47–161.67 ms | 359,221 |
+| Direct leaf streams, threshold 8 | 36.74 ms | 151.57 ms | 150.98–152.01 ms | 349,494 |
+| Original streams, threshold 5 | 36.99 ms | 160.30 ms | 159.73–162.01 ms | 328,631 |
+| Direct leaf streams, threshold 5 | 35.07 ms | 144.56 ms | 141.80–146.07 ms | 313,692 |
+
+The combined variant lowered the concurrent median 10.1%. The direct
+stream change contributed most of the difference when measured at the
+original threshold. The threshold alone had a smaller effect in this
+second screen. The native regression verifies the direct path at the new
+cutoff and rejects a same-size hard-link write with restored mtime,
+replacement with a FIFO, and a symlink outside the authority. The `watch`
+race suite and focused native MCP and editor tests passed. [Candidate patch](../research/goplsd-patches/darwin-bulk-leaf-streams.patch)
+
+To repeat the screen, apply the benchmark file from the patch to each
+build and set `GOPLSD_WATCH_BENCH_ROOT` to one prepared worktree and
+`GOPLSD_WATCH_BENCH_WORKTREES` to the path list of five prepared worktrees.
+Vary `bulkMinFiles` for each stated arm. Run
+`BenchmarkScanExistingTreeReuse` and `BenchmarkScanExistingWorktreesReuse`
+with `-benchtime=5x -count=2 -benchmem`, reversing the order in the second
+block. The existing-tree benchmark and the concurrent benchmark used the
+same hardware and filesystem conditions throughout both screens.
+
+### Five active MCP worktrees
+
+Two alternating uninstrumented blocks compared the combined direct-stream
+candidate with `535fc23`. Each build verified 80 warm saved-file pairs
+against the same oracle and pinned Go SDK and backend. Both retained five
+active clients, each on a separate worktree. The sampler took steady
+physical-footprint readings after 20 seconds of settle time.
+
+| Metric | Baseline | Direct leaf streams and threshold 5 |
+| --- | ---: | ---: |
+| Warm pair p50 | 276.1 ms | 226.7 ms |
+| Observed warm pair p95 | 282.5 ms | 366.1 ms |
+| Warm pair range | 265.2–282.9 ms | 219.6–367.0 ms |
+| Median warm burst wall time | 2.222 s | 1.929 s |
+| Median warm burst CPU | 16.37 s | 13.15 s |
+| External observations per trial, including attach | 23 | 23 |
+| Steady process-tree footprint, range of trial snapshots | 449–481 MiB | 626–849 MiB |
+| Peak process-tree footprint, range of trial peaks | 940–1,026 MiB | 871–938 MiB |
+
+Warm p50 fell 17.9% and median warm CPU fell 19.7%. Both blocks improved on
+those two metrics. The short-series pooled p95 increased 29.6%. All five
+clients in the third round of the first candidate trial took 366–367 ms.
+The reverse block reported an observed p95 of 240.7 ms for the candidate and
+282.6 ms for the control. Retain the slow round in the summary and raw
+samples. The cause of the delay is unverified. The candidate's broker had
+higher steady footprint in both short blocks, while the peak was smaller.
+Each arm reported the same external counts, reused external bytes, and
+checkout inventory scan counts. This trace-free timing run gives no causal
+attribution for the steady footprint difference.
+
+Build both binaries with `go build -trimpath -buildvcs=false ./cmd/goplsd`.
+Use the saved `indexed-batch` workload with `--contexts 5 --rounds 8
+--repeats 1 --extended --smoke --memory-settle-seconds 20`. Reverse the
+order in the second block.
+
+### Forty warm rounds per build
+
+A separate longer pair used one trial per build with 40 warm rounds and
+five clients. Each build verified 200 pairs. The candidate ran first. The
+observed p95 summarizes 200 query pairs, with five correlated observations
+per round. The p95 across 40 round maxima rounded to the same values.
+
+| Metric | Baseline | Direct leaf streams and threshold 5 |
+| --- | ---: | ---: |
+| Warm pair p50 | 281.4 ms | 227.4 ms |
+| Observed warm pair p95 | 313.7 ms | 255.7 ms |
+| Warm pair range | 263.6–400.8 ms | 218.5–282.2 ms |
+| Warm burst wall time | 11.602 s | 9.275 s |
+| Warm burst CPU | 78.57 s | 65.22 s |
+| External observations including attach | 55 | 55 |
+| Steady process-tree footprint | 609 MiB | 825 MiB |
+| Sampled peak | 977 MiB | 895 MiB |
+
+The 40-round repeat gave 19.2% lower p50, 18.5% lower observed p95, and
+17.0% lower warm CPU. Its slowest candidate round stayed below the 367 ms
+observed in the short series. Each build contributed one independent run
+to the longer comparison. The steady sample again favored the baseline
+while the sampled peak favored the candidate. Keep both memory phases in
+the assessment. Repeat with `--rounds 40` and the same sampler, fixture,
+and tools. [Raw timing, profile counts, and benchmark samples](../research/performance-evidence/darwin-bulk-leaf-streams-study.json.gz)
+
+### Direct gopls controls with leaf streams
+
+One local arm64 macOS pilot ran five independent gopls processes, the
+indexed candidate, and one shared daemon in that order. Five clients and
+worktrees remained active in each arm. All 120 saved-file definition and
+reference pairs matched the same oracle. The direct modes used its pinned
+backend binary. The indexed workload opened zero native sessions. All
+three arms completed within the 18 GiB process-tree guard.
+
+| Mode | Warm p50 | Observed p95 | Attach p50 | Attach CPU | Warm burst CPU | Steady footprint | Sampled peak | Steady processes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Five independent gopls processes | 205.3 ms | 423.7 ms | 6.668 s | 125.54 s | 9.87 s | 12,501 MiB | 12,755 MiB | 10 |
+| Indexed goplsd with direct leaf streams | 229.6 ms | 239.5 ms | 5.123 s | 59.38 s | 12.80 s | 471 MiB | 907 MiB | 6 |
+| One shared gopls daemon | 111.0 ms | 204.4 ms | 5.559 s | 131.32 s | 4.52 s | 9,157 MiB | 9,158 MiB | 2 |
+
+Indexed goplsd used 96.2% less steady footprint than the separate processes
+and 94.9% less than shared gopls in this pilot. Its median was 1.12× and
+2.07× higher. Observed p95 was 43.5% lower than independent gopls and 17.2%
+higher than shared gopls. Warm CPU exceeded both native modes. The indexed
+footprint sampled 471 MiB in this run and varied across the separate A/B
+runs. Each mode contributed one trial of 40 warm pairs. The process count
+and footprint include launchers and other descendants. Attach includes
+the first verified pairs. The memory result covers saved-file indexed MCP.
+
+Run the same five-worktree sampler and arguments under the 18 GiB guard,
+selecting `independent-gopls`, `indexed-batch`, and `shared-gopls` in that
+order. The raw samples retain executable, harness, backend, and oracle
+provenance. [Direct pilot samples](../research/performance-evidence/darwin-bulk-leaf-streams-direct-pilot.json.gz) [Sampler guard](../research/goplsd-patches/darwin-local-footprint-guard.patch)
+
+### First correct answer after saving
+
+One separate single-worktree trial per build saved the prepared function-body
+edit after eight warm pairs. The baseline returned the first oracle-matching
+answer in 377.7 ms and the candidate took 406.3 ms. Both answered on the first
+attempt, retained their index epoch, ran two external observations, and
+reported zero metadata jobs for the edit. The pair measures a 28.6 ms
+increase for this candidate sample. A repeated edit series is needed to
+attribute that difference. Reproduce with `--contexts 1 --rounds 8
+--save-body`, keeping the remaining sampler arguments the same.
+
+### Candidate verification
+
+The review commit reproduced the measured Darwin executable byte for byte.
+The `watch`, manager, and semantic-index race suites passed on macOS, along
+with service checks for divergent worktrees, external module edits, and
+native editor overlays. The command built for Linux arm64 and Windows
+amd64. The pinned full lint pass reported the same six pre-existing findings
+against the control and candidate. Formatting, policy, quicktest lint, and
+lint justification checks passed. [Review commit](https://github.com/go-extras/goplsd/commit/173bc199d51bd3dc429df4c9ed675e02615b35f6)
+
+Qualification of the stacked runtime also needs the Linux journal reviews,
+including descendant mounts and the first scan invalidated by a concurrent
+event. The Darwin evidence tests a separate path. [Descendant mount review](https://github.com/go-extras/goplsd/pull/69#discussion_r4747364721) [Invalidated first-scan review](https://github.com/go-extras/goplsd/pull/69#discussion_r4747364758)
+
+### Go heap and physical footprint
+
+A separate instrumented pair collected broker runtime counters after eight
+warm rounds and after 20 and 40 seconds of idle time. Both trials verified
+40 pairs. The probe reads counters from the ordinary status request outside
+the timed workload. It takes no forced collection or release action.
+
+| Broker measurement | Baseline after 20 s | Candidate after 20 s | Baseline after 40 s | Candidate after 40 s |
+| --- | ---: | ---: | ---: | ---: |
+| Darwin physical footprint | 768.0 MiB | 719.2 MiB | 774.4 MiB | 738.5 MiB |
+| Go heap allocated | 199.4 MiB | 168.5 MiB | 200.4 MiB | 169.5 MiB |
+| Go live heap at last GC | 151.9 MiB | 151.3 MiB | 151.9 MiB | 151.3 MiB |
+| Idle Go heap pages minus released pages | 135.7 MiB | 153.2 MiB | 135.7 MiB | 153.2 MiB |
+| Go runtime `Sys` minus `HeapReleased` | 449.5 MiB | 441.6 MiB | 450.5 MiB | 442.6 MiB |
+
+The candidate had lower physical footprint than the control in this
+pair. The control broker itself sampled 414–446 MiB in the short timing
+blocks. The two builds retained about 152 MiB of live Go heap at their last
+collection in the diagnostic pair. There were 66 GC cycles in each process
+and no new cycle during the idle samples. Go runtime counters and Darwin's
+physical footprint use different accounting. The pair leaves the cause of
+the physical-footprint variation open and supports no consistent increase
+in retained live Go heap from this change. Apply the memory probe to each
+build and use its harness changes with the standard five-worktree sampler.
+[Memory probe](../research/goplsd-patches/darwin-bulk-leaf-memory-probe.patch) [Diagnostic samples](../research/performance-evidence/darwin-bulk-leaf-memory-diagnostics.json.gz)

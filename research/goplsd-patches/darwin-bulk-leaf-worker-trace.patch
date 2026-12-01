@@ -1,0 +1,123 @@
+diff --git a/internal/watch/fast_reuse.go b/internal/watch/fast_reuse.go
+--- a/internal/watch/fast_reuse.go
++++ b/internal/watch/fast_reuse.go
+@@ -162,7 +162,40 @@
+ 			}
+ 		}
+ 	}
++	profileDirectoryCoverage(options, manifest, snapshot.Entries)
+ 	return manifest
++}
++
++func profileDirectoryCoverage(options Options, manifest *reuseManifest, entries map[string]Fingerprint) {
++	scope := "checkout"
++	if len(options.ShallowRoots) != 0 {
++		scope = "external"
++	}
++	for _, minimum := range []int{1, 2, 3, 4, 5, 6, 8, 12} {
++		directories, files := 0, 0
++		for _, node := range manifest.nodes {
++			if node.childCount < int32(minimum) || node.childCount > bulkMaxChildren {
++				continue
++			}
++			count := 0
++			for child := node.firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
++				entry := entries[manifest.nodes[child].path]
++				if entry.Mode.IsDir() {
++					continue
++				}
++				if !entry.Mode.IsRegular() || entry.ReuseIdentity == ([reuseIdentitySize]byte{}) {
++					count = 0
++					break
++				}
++				count++
++			}
++			if count >= minimum {
++				directories++
++				files += count
++			}
++		}
++		perftrace.Start("workers.coverage."+scope+"."+strconv.Itoa(minimum))(int64(files), directories)
++	}
+ }
+ 
+ func parallelReuseLayout(options Options, snapshot Snapshot) bool {
+@@ -246,6 +279,11 @@
+ 			parents := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
+ 				reusePath: reusePath, reuseFS: make(map[uint64]bool)}
+ 			defer parents.close()
++			defer func() {
++				perftrace.Start("workers.scalar."+scope)(int64(parents.profileIdentityFiles), parents.profileHashFiles)
++				perftrace.Start("workers.bulk.deep."+scope)(int64(parents.profileBulkFiles), parents.profileBulkDirs)
++				perftrace.Start("workers.bulk.shallow."+scope)(int64(parents.profileShallowFiles), parents.profileShallowDirs)
++			}()
+ 			for _, index := range partition {
+ 				if changed.Load() {
+ 					return
+@@ -341,6 +379,11 @@
+ }
+ 
+ func (c *reuseParentCache) validateFile(ctx context.Context, parent *os.Root, name, path string, info fs.FileInfo, entry Fingerprint) bool {
++	if entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
++		c.profileIdentityFiles++
++	} else {
++		c.profileHashFiles++
++	}
+ 	if info.Size() != entry.Size || !info.ModTime().Equal(entry.Modified) {
+ 		return false
+ 	}
+@@ -397,6 +440,12 @@
+ 	node := c.manifest.nodes[index]
+ 	bulk := c.bulk.matches(ctx, directory, opened, c.manifest, entries, index)
+ 	if bulk {
++		c.profileBulkDirs++
++		for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
++			if entries[c.manifest.nodes[child].path].Mode.IsRegular() {
++				c.profileBulkFiles++
++			}
++		}
+ 		if !c.validateBulkDirectoryIdentity(ctx, directory, opened, entries, index) {
+ 			return false
+ 		}
+@@ -673,15 +722,21 @@
+ }
+ 
+ type reuseParentCache struct {
+-	bulk        bulkDirectoryProof
+-	shallowPath string
+-	shallowOK   bool
+-	options     Options
+-	manifest    *reuseManifest
+-	opened      map[string]*os.Root
+-	reusePath   contentReuseDomains
+-	reuseFS     map[uint64]bool
+-	buffer      [32 << 10]byte
++	profileIdentityFiles int
++	profileHashFiles     int
++	profileBulkDirs      int
++	profileBulkFiles     int
++	profileShallowDirs   int
++	profileShallowFiles  int
++	bulk                 bulkDirectoryProof
++	shallowPath          string
++	shallowOK            bool
++	options              Options
++	manifest             *reuseManifest
++	opened               map[string]*os.Root
++	reusePath            contentReuseDomains
++	reuseFS              map[uint64]bool
++	buffer               [32 << 10]byte
+ }
+ 
+ func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fingerprint, index int) bool {
+@@ -700,6 +755,10 @@
+ 			if c.shallowPath != root.path {
+ 				c.shallowPath = root.path
+ 				c.shallowOK = c.bulk.matchesShallow(ctx, parent, c.manifest, entries, root.bulkFiles)
++				if c.shallowOK {
++					c.profileShallowDirs++
++					c.profileShallowFiles += len(root.bulkFiles)
++				}
+ 			}
+ 			if c.shallowOK {
+ 				return ctx.Err() == nil
