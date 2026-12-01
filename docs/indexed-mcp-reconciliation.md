@@ -5454,8 +5454,8 @@ The report preserves the failed attempt and a retry after the direct arms.
 | Admission control B | 0 ready, RPC error | — | — | — | — | — | — |
 | APFS directory proof B | Complete | 345.8 / 1,059.5 ms | 27.48 s | 20.06 s | 5,131.9 MiB | 2.92 ms | 60 / 24 |
 | Admission control B, retry | Complete | 617.9 / 1,204.3 ms | 37.52 s | 31.37 s | 6,782.0 MiB | 4.94 ms | 60 / 24 |
-| Retained shared gopls | Complete | 603.5 / 1,093.1 ms | 27.44 s | — s | 12,189.6 MiB | 3.31 ms | — |
-| Independent gopls processes | Complete | 346.1 / 1,014.8 ms | 25.58 s | — s | 14,925.2 MiB | 11.29 ms | — |
+| Retained shared gopls | Complete | 603.5 / 1,093.1 ms | 27.44 s | — | 12,189.6 MiB | 3.31 ms | — |
+| Independent gopls processes | Complete | 346.1 / 1,014.8 ms | 25.58 s | — | 14,925.2 MiB | 11.29 ms | — |
 
 Block A measured 618.2 to 370.2 ms p50 and 41.94 to 29.21 s whole-tree warm
 CPU. Broker own CPU moved from 32.12 to 21.91 s. Checkout proof counts were
@@ -5569,3 +5569,103 @@ comparison measures whether requests registered before routing can share
 more of the same live dependency verification. It keeps both the binding
 checks and generation fence for each request.
 [Decoded samples, exact instrumentation, and verified workload](../research/performance-evidence/darwin-integrated-warm-broker-profile.json.gz)
+
+
+## Share more live dependency checks through routing registration
+
+The candidate records each request's registration time before routing. Once
+the binding and admission checks succeed, the request can join a live scan
+for the same pinned dependency scope if its lease, published generation,
+and request sequence still match. Only requests registered before that
+scan began can join. Cancellation, later requests, and generation changes
+use the observation coordinator's separate freshness windows.
+
+Each completed cell serves ten saved-file agents alongside one native editor,
+with 80 verified agent pairs and eight queries into the unsaved overlay. The
+indexed pair runs in each order. The earlier direct shared gopls control
+uses the same ten-only workload, SDK, backend, and prepared caches.
+
+| Mode | Outcome | Agent p50 / observed p95 | Warm CPU | Broker own CPU | Settled footprint | Editor p50 | Checkout / external scans |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Integrated control, A | Complete | 413.2 / 727.9 ms | 38.00 s | 28.07 s | 5,090.6 MiB | 30.22 ms | 80 / 35 |
+| Early registration, A | Complete | 343.2 / 523.0 ms | 37.07 s | 21.72 s | 4,465.1 MiB | 10.33 ms | 80 / 16 |
+| Integrated control, B | Complete | 662.5 / 1,106.5 ms | 44.47 s | 28.05 s | 4,840.5 MiB | 30.52 ms | 80 / 34 |
+| Early registration, B | Complete | 334.4 / 614.6 ms | 37.06 s | 21.76 s | 4,231.2 MiB | 9.73 ms | 80 / 16 |
+| Shared gopls, earlier matched control | Complete | 176.3 / 460.8 ms | 20.21 s | — | 11,144.1 MiB | 0.65 ms | — |
+
+Block A recorded 35 and 16 external observations, and 413.2 and 343.2 ms
+p50. Both variants performed 80 checkout scans. Broker
+own CPU moved from 28.07 to 21.72 s. Whole-tree CPU moved from 38.00 to
+37.07 s.
+
+Block B recorded 34 and 16 external observations, and 662.5 and 334.4 ms
+p50. Both variants performed 80 checkout scans. Broker
+own CPU moved from 28.05 to 21.76 s. Whole-tree CPU moved from 44.47 to
+37.06 s.
+
+The counts cover the burst and the two settle windows after initial
+admission. Status sampling stays outside measured warm CPU.
+The archive includes the exact control, profile reference, native comparison,
+and all attempts. Each p95 describes 80 paired calls in one trial.
+
+The candidate reduced the shared dependency observation count to 16 in
+both orders and kept all 80 checkout observations per cell. Broker own CPU
+fell by 22.6% and 22.4%. Whole-tree warm CPU fell by 2.4% and 16.7%. The
+native editor backend had variable CPU across the four cells, so the
+broker-only and whole-tree changes answer different questions. The earlier
+matched native warm p50 of 176.3 ms leaves a gap to the candidate's
+334.4–343.2 ms.
+
+The lease and generation regression tests and the local pinned-backend
+checks passed. The Linux arm64 watcher and editor tests passed in an offline
+guest on the same Mac, including the registration regression and an
+unprivileged watcher subset. The Windows amd64 command cross-built.
+[Tested candidate source](https://github.com/go-extras/goplsd/commit/003d06c375a887b36269d7a6667b16e7a736c615)
+[Raw attempts and reproducibility patches](../research/performance-evidence/darwin-integrated-registration.json.gz)
+
+### Ending flat-directory bulk reads after the last expected record
+
+A separate APFS probe changed directory membership by creating, renaming,
+and unlinking a file. It restored the original directory mtime after each
+mutation. The generation and change time differed from the original in all
+72 observations. These samples cover the tested filesystem and operations.
+
+The prototype fenced the retained directory observation before and after the
+original scan. It stopped each of two later bulk reads once all expected
+records matched and required the same path and directory generation again.
+The restored-mtime mutation regression and the watch race suite passed.
+
+| Flat directory scanner | Median | Sample range | Samples |
+| --- | ---: | ---: | ---: |
+| Complete bulk reads | 2.57 ms | 2.53–2.61 ms | 4 |
+| Directory-fenced prefix | 3.95 ms | 3.72–4.36 ms | 4 |
+
+Each sample ran 100 retained observations across 96 directories of 16 Go
+files. Every successful observation matched the same revision and hashed
+zero content bytes. Ending the reads early with the additional generation
+fences cost 54.0% more at the median. The experiment remains a scanner-only
+negative result.
+[Raw directory mutations, samples, and experiment source](../research/performance-evidence/darwin-apfs-flat-prefix.json.gz)
+
+
+### Two complete reads on one checked directory descriptor
+
+The second APFS scanner prototype opens a flat leaf directory relative to
+its pinned parent, checks its filesystem once, and rewinds that descriptor
+for a second complete read. Both reads still cover every directory record.
+The pathname, membership, and generation checks remain active. The race
+suite passed, including a same-descriptor regression that detects a newly
+created file after restoring the directory mtime.
+
+| Order | Control median | One descriptor median | Observations per arm |
+| --- | ---: | ---: | ---: |
+| Control then candidate | 7.52 ms | 2.45 ms | 2 × 100 |
+| Candidate then control | 2.89 ms | 2.25 ms | 2 × 100 |
+
+The first control block varied from 4.50 to 10.54 ms. The reverse-order
+block measured 2.85–2.94 ms for the control and 2.24–2.27 ms for the
+candidate. Across all four samples per arm, allocations fell from about
+3,762 to 3,089 per observation. This is a scanner-level result on 96 flat
+leaf directories of 16 Go files. Measuring impact on the mixed agent and
+editor workload requires an end-to-end comparison.
+[Raw samples, regression, and prototype source](../research/performance-evidence/darwin-apfs-flat-stream.json.gz)
