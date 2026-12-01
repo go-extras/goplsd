@@ -652,6 +652,8 @@
             <option value="macCombinedBulk">macOS · combined first APFS bulk read</option>
             <option value="macCombinedProduct">macOS · combined bulk read in live MCP</option>
             <option value="macFSEventFlush">macOS · FSEvents synchronous flush experiment</option>
+            <option value="macVnodeSignals">macOS · vnode events at first read</option>
+            <option value="macBulkSelectedPrefix">macOS · APFS selected-file prefix versus gopls</option>
             <option value="macSparseRewind">macOS · rewinding the bulk directory stream</option>
             <option value="macRelativeSparseProof">macOS · relative file attributes for small leaves</option>
             <option value="macSparseProofMixed">macOS · small bulk leaves with a live editor</option>
@@ -864,6 +866,8 @@
           <a href="../research/m3-evidence/ptah-scale.csv">Direct worktree comparison CSV</a>
           <a href="m3-measurements.md#session-comparison">Four-route M3 session control</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-proof.json.gz">Small APFS leaf samples and source patches</a>
+          <a href="../research/performance-evidence/darwin-vnode-freshness.json.gz">Vnode events and read-lease probe</a>
+          <a href="../research/performance-evidence/darwin-bulk-selected-early-stop.json.gz">APFS prefix-read study and direct gopls controls</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-repeat.json.gz">APFS repeat, direct controls, and FSEvents samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
@@ -1445,6 +1449,28 @@
         rows: [["Same-stat write, closed", "baseline", 0, 40, 62.1], ["Same-stat write, held open", "baseline", 0, 40, 62.4],
                ["External hard link", "baseline", 0, 40, 56.7], ["Atomic replacement", "baseline", 0, 40, 63.1],
                ["Second mapped write", "baseline", 0, 40, 29.4]]
+      },
+      macVnodeSignals: {
+        title: "Vnode polling missed all second writes to a dirty mapped page",
+        context: "Forty-eight owned fixture trials per mutation. The first poll happened only after a read saw the new bytes. The mapping was kept open through both polls.",
+        evidence: "can-vnode-events-or-read-leases-certify-freshness",
+        metrics: [["File event at first poll", "of 48", 0], ["Parent event at first poll", "of 48", 0], ["Event in the follow-up poll", "of 48", 0], ["Median nonblocking poll", "µs", 2]],
+        rows: [["Ordinary write", "baseline", 48, 0, 48, 2.83],
+               ["Write through a hard link", "baseline", 48, 0, 48, 2.42],
+               ["Atomic replacement", "baseline", 48, 48, 0, 3.21],
+               ["Second store to an mmap page", "candidate", 0, 0, 0, 15.77]]
+      },
+      macBulkSelectedPrefix: {
+        title: "Shortening APFS attribute reads had mixed product timing",
+        context: "Five active worktrees, sixty warm pairs per cell. The direct gopls trials ran once each. The two indexed arms reverse their order across blocks.",
+        evidence: "ending-selected-file-apfs-reads-after-the-last-match",
+        metrics: [["Warm pair p50", "ms", 1], ["Observed warm pair p95", "ms", 1], ["Warm CPU", "s", 2], ["Settled footprint", "MiB", 1]],
+        rows: [["Indexed control, block A", "baseline", 256.0, 335.7, 16.29, 528.3],
+               ["Selected-only prefix, block A", "candidate", 307.9, 328.1, 16.49, 468.8],
+               ["Indexed control, block B", "baseline", 324.5, 374.3, 17.42, 639.8],
+               ["Selected-only prefix, block B", "candidate", 262.3, 383.5, 16.7, 747.0],
+               ["Retained shared gopls", "baseline", 369.4, 1293.3, 16.25, 9416.3],
+               ["Five independent gopls processes", "baseline", 470.5, 1572.8, 23.6, 13743.6]]
       },
       macSparseRewind: {
         title: "Rewinding the bulk descriptor gave mixed scanner timing",

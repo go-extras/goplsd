@@ -4423,6 +4423,41 @@ An advisory stream remains useful for scheduling checks. Any stronger design
 must prove the ordering of filesystem writes against observable events and
 handle writable mappings, stream gaps, and root replacement.
 
+
+### Can vnode events or read leases certify freshness?
+
+The local Darwin arm64 probe registered `EVFILT_VNODE` on an owned file
+and its parent directory. It polled both descriptors only after an
+independent read saw the replacement bytes. Each mutation ran 48 times on
+the same local macOS release. The follow-up poll waited up to 25 ms.
+[Darwin vnode event ABI](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/man/man2/kqueue.2)
+
+| Mutation | File event at first poll | Parent event at first poll | Event in follow-up poll |
+| --- | ---: | ---: | ---: |
+| Ordinary write | 48 / 48 | 0 / 48 | 48 / 48 |
+| Write through a hard link | 48 / 48 | 0 / 48 | 48 / 48 |
+| Atomic replacement | 48 / 48 | 48 / 48 | 0 / 48 |
+| Second store to an mmap page | 0 / 48 | 0 / 48 | 0 / 48 |
+
+The ordinary and hard-link writes restored mtime after the first poll.
+Their subsequent event was `NOTE_ATTRIB`. Atomic replacement delivered a file
+delete and a parent write at the first poll. In the mapping case the first
+store dirtied the page, the probe drained preceding events, and the second
+store changed bytes with the same size and mtime. The mapping stayed
+writable throughout both observations. The file and parent queues stayed
+empty in every such run. A vnode queue can prioritize rescans. An empty
+queue cannot certify unchanged content here.
+
+Darwin publishes a file-lease command, and XNU checks a private entitlement
+before granting it. An ordinary local process received `EPERM` when
+requesting a read lease on its own temporary file and directory. This
+rules out the tested lease path for ordinary macOS deployment.
+[Darwin fcntl ABI](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/sys/fcntl.h)
+[XNU lease authorization](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/vfs/vfs_subr.c)
+
+The archive includes both probe sources and every sample.
+[Raw vnode and read-lease observations](../research/performance-evidence/darwin-vnode-freshness.json.gz)
+
 ### Repeat evidence and limits
 
 The [attachment](../research/performance-evidence/darwin-sparse-directory-repeat.json.gz)
@@ -4969,7 +5004,7 @@ digest. The small fix samples the generation before and after the content
 read and retains it only if both observations match. The exact PR source
 at `03de349` reproduced the failure. With just the fix applied, the
 regression, watch race suite, and three local real-backend isolation checks
-passed. Linux arm64 and Windows amd64 watch tests cross-compiled. [Standalone file-generation fix](../research/goplsd-patches/guard-content-generation-capture.patch)
+passed. Linux arm64 and Windows amd64 watch tests cross-compiled. [Tested standalone commit](https://github.com/go-extras/goplsd/commit/c717caf274d4f34f284582015c92c080e35dbb1c) [Standalone patch](../research/goplsd-patches/guard-content-generation-capture.patch)
 
 | Workload | Mode | Warm p50 / p95 | Warm CPU | Attach CPU | Settled footprint |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -5003,3 +5038,81 @@ include per-block medians and the exact code. Use the same input paths
 and SDK to rerun the previous MCP command with the combined patch or run
 `BenchmarkRevalidateIndexedResolution/retained-evidence` separately.
 [Raw SDK file-proof trials and source patch](../research/performance-evidence/darwin-sdk-file-proof.json.gz)
+
+## Ending selected-file APFS reads after the last match
+
+Shallow directory membership already has its own check against the
+published generation. The candidate can finish a bulk attribute pass
+after the last expected selected file matches. It still performs two
+independent bulk passes. The later membership fence must agree with the
+exact earlier generation before the observation is published. Unsupported
+membership observations still read to the end of each directory stream.
+A changed qualifying generation requires the complete inventory fallback.
+
+In a separately instrumented 256-file fixture, both strategies matched every
+selected file. Each pair made 4 bulk calls with complete
+reads and 2 with the qualifying prefix. The race suite used
+an actual directory rename and restoration with the original mtime to
+show that the final fence rejects the changed generation. It also
+exercised same-stat hard-link writes and a writable mapping. Three local
+real-backend checks verified worktree isolation, editor overlays, and
+external module changes. Linux arm64 and Windows amd64 watch tests
+cross-compiled locally.
+
+The separate scanner benchmark covered 128 shallow roots, each with
+16 regular files. Four 12-iteration samples per arm validated the original
+revision with zero content bytes rehashed.
+
+| Scanner | Median | Sample range |
+| --- | ---: | ---: |
+| Complete bulk reads | 12.92 ms | 11.86–13.56 ms |
+| Qualified prefix reads | 15.41 ms | 14.76–28.78 ms |
+
+| Fresh saved-file mode | Warm p50 / p95 | Warm CPU | Settled footprint | Attach CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed control, block A | 256.0 / 335.7 ms | 16.29 s | 528.3 MiB | 50.15 s |
+| Selected-only prefix, block A | 307.9 / 328.1 ms | 16.49 s | 468.8 MiB | 49.12 s |
+| Indexed control, block B | 324.5 / 374.3 ms | 17.42 s | 639.8 MiB | 50.15 s |
+| Selected-only prefix, block B | 262.3 / 383.5 ms | 16.70 s | 747.0 MiB | 49.59 s |
+| Retained shared gopls | 369.4 / 1293.3 ms | 16.25 s | 9,416.3 MiB | 178.80 s |
+| Five independent gopls processes | 470.5 / 1572.8 ms | 23.60 s | 13,743.6 MiB | 151.85 s |
+
+The SDK, backend, and workload stayed fixed across all completed cells.
+Each cell compared 60 independently verified pairs from five active
+worktrees. The two indexed variants ran in opposite order in their second
+block. The direct shared and independent gopls cells ran afterward. The
+raw archive preserves all 6 attempts, with 6 completed.
+Each direct arm is one trial. Prior direct-gopls samples show substantial
+tail variation at the same cohort size. In this series, per-client request
+ordinals 1–4, 5–8, and 9–12 produced pooled medians of 121, 566, and
+400 ms for shared gopls, and 806, 454, and 394 ms for independent gopls.
+The ordinal groups overlap in wall time. The process sampler attributed
+16.12 of 16.25 warm CPU seconds to the shared daemon and 23.49 of 23.60
+to the independent backend processes. The samples establish where CPU
+was charged. They leave the backend's internal cause unresolved.
+
+The prefix candidate's fresh warm median increased in block A and fell in
+block B. Warm CPU varied by about one second across the four indexed
+samples, and both variants recorded 35 total external observations per
+trial. Removing two terminal calls in the small fixture left no repeatable
+product latency gain.
+
+Reproduce from the previous paced source with the standalone generation
+guard applied to both builds. Apply the prefix patch to the candidate.
+Run the archived shallow benchmark with `-benchtime=12x -count=2`, and
+repeat the saved-file comparison with five worktrees, twelve rounds, a
+ten-second settle, and fresh product processes. [Raw prefix-read study and source](../research/performance-evidence/darwin-bulk-selected-early-stop.json.gz)
+
+### Explicit snapshot diagnostic on the same Mac
+
+The guarded control also served 60 pairs against an explicitly selected
+published version. Warm p50/p95 were 0.645/12.181 ms.
+Obtaining the token used the ordinary current-input validation. The sample
+answers for the selected version agree with the fresh oracle for the stable
+workload. An explicit-version request has different freshness semantics
+from a normal latest-input request.
+
+A separate one-worktree control saved a prepared function-body edit, then
+requested the current result. The first independently verified correct
+answer arrived after 432.0 ms. The raw sample retains
+the reconnect and retry fields. This is one save observation.
