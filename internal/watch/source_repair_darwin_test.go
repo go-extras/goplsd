@@ -283,7 +283,7 @@ func TestIndexedFallbackCannotRetainDigestAcrossGenerationChange(t *testing.T) {
 	scan := scanner{ctx: t.Context(), options: opts, reusePath: newContentReuseDomains(), result: Snapshot{Entries: make(map[string]Fingerprint)}}
 	err = scan.recordHashedFile(path, path, afterRead, old)
 	assertCode(t, err, contract.CodeNotReady)
-	c.Assert(len(scan.result.Entries), qt.Equals, 0)
+	c.Assert(scan.result.Entries, qt.HasLen, 0)
 	got, err := ScanIndexedCheckout(t.Context(), opts, before)
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Entries[path].Digest, qt.Equals, sha256.Sum256([]byte("package q\n")))
