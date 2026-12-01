@@ -84,7 +84,12 @@ func (h *linuxCheckoutHints) Run(ctx context.Context, wake func()) {
 	// os.File uses the runtime poller for this nonblocking descriptor. Closing
 	// it wakes a pending Read; join that callback before returning ownership.
 	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { _ = h.file.Close(); close(done) })
+	stop := context.AfterFunc(ctx, func() {
+		if err := h.Close(); err != nil {
+			wake()
+		}
+		close(done)
+	})
 	defer func() {
 		if !stop() {
 			<-done

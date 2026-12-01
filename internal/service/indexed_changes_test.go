@@ -38,7 +38,8 @@ func TestIndexedCheckoutEventPublishesBeforeQuery(t *testing.T) {
 	gitRun(t, ctx, mainRoot, "init", "-q")
 	gitRun(t, ctx, mainRoot, "add", ".")
 	gitRun(t, ctx, mainRoot, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", "base")
-	gitRun(t, ctx, mainRoot, "worktree", "add", "-q", "--detach", child)
+	// This cache-sharing fixture requires byte-identical source and offsets.
+	gitRun(t, ctx, mainRoot, "-c", "core.autocrlf=false", "worktree", "add", "-q", "--detach", child)
 	service, _, endpoint := serveIndexedFixture(t, ctx)
 	add := service.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: mainRoot, Discovery: "git",
 		Profiles: map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}}}})
