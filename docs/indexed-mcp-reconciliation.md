@@ -5980,3 +5980,62 @@ The native overlay, worktree isolation, external dependency change, and
 incremental body edit service checks passed. The candidate builds for Linux
 arm64 and Windows amd64. The runtime samples were collected on macOS.
 [Raw attempts and reproducibility inputs](../research/performance-evidence/darwin-integrated-routing-proofs.json.gz)
+
+
+## MCP initialization and native editor CPU windows
+
+The first diagnostic attempt on grouped Git routing admitted the editor and
+verified its unsaved definition. Its first indexed agent then received RPC
+`-32803` with `timeout` from `initialize`. The manager had applied the ordinary
+30-second request budget to acquisition while the MCP bridge and the keeper
+initializer allowed 120 seconds. That attempt did not capture the elapsed
+initialization time. Earlier generic `-32803` recordings lack the underlying
+error code.
+
+The candidate applies the initialization budget when acquiring a context. An
+earlier caller deadline still takes precedence. Ordinary tool dispatch keeps its
+request budget. A simulated startup taking two seconds failed before the patch
+with a one-second ordinary request budget. It passed after the patch, and a
+500 ms caller deadline continued to cancel acquisition and release its pending
+slot. Both manager and bridge packages passed with the race detector.
+
+One local A/B set the ordinary deadline to two seconds. With the same pinned
+SDK, backend, fixture, and oracle, the original CLI received `timeout` from MCP
+`initialize` after 2.61 s. The patched CLI completed initialization
+after 21.36 s and verified both subsequent warm request pairs.
+Elapsed time covers the full MCP initialization RPC, including routing before
+manager acquisition. Both arms captured service traces; this cell checks the
+wire behavior under the forced limit. A separate mixed run with default
+budgets completed all five initializations (28.47, 3.99, 4.28, 4.08, 4.26 s), 40 baseline warm
+agent pairs, and eight unsaved editor definitions.
+
+The mixed run then kept the same agents and editor connected. The window order was idle, editor only, agents only, agents + editor, agents + editor, agents only, editor only, idle. The harness ran an equal number of
+operations on each repeated mode. It left five seconds after each active
+window and collected the separate tail in the raw data. The diagnostic uses
+the race-tested initialization patch on grouped Git routing.
+
+| Active window | Agent pairs | Verified editor queries | Broker CPU | Native gopls CPU | Whole-tree CPU | Elapsed | Mac CPU busy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle, 1 | 0 | 0 | 0.73 s | 0.0 ms | 0.73 s | 4,001 ms | 49.7 % |
+| Editor only, 1 | 0 | 8 | 0.00 s | 7.6 ms | 0.01 s | 11 ms | 78.6 % |
+| Agents only, 1 | 40 | 0 | 10.37 s | 0.3 ms | 12.08 s | 2,589 ms | 84.2 % |
+| Agents + editor, 1 | 40 | 8 | 10.63 s | 6.6 ms | 12.45 s | 2,714 ms | 87.6 % |
+| Agents + editor, 2 | 40 | 8 | 10.53 s | 5.7 ms | 12.29 s | 2,765 ms | 87.6 % |
+| Agents only, 2 | 40 | 0 | 10.36 s | 0.0 ms | 12.06 s | 2,550 ms | 84.6 % |
+| Editor only, 2 | 0 | 8 | 0.00 s | 6.7 ms | 0.01 s | 11 ms | 38.5 % |
+| Idle, 2 | 0 | 0 | 0.62 s | 0.0 ms | 0.62 s | 4,002 ms | 44.1 % |
+
+The first warm burst occupied 6.44 s and charged
+12.95
+CPU seconds to the native gopls process. In later editor-only and mixed windows,
+the same live native gopls used under 8 ms per eight editor definitions. In the
+later agent windows, the broker accounted for at least 85% of whole-tree CPU.
+These observations separate the transient native spike from recurring broker
+cost. They leave the source of the native spike open. The Mac was shared with
+other work. Host-wide busy time was 84.2–87.6%
+during the sustained agent windows. Host utilization over the approximately
+11 ms editor windows reflects very few ticks.
+
+The race tests and the pinned-backend service checks passed locally. The
+candidate cross-built for Linux arm64 and Windows amd64. The runtime evidence
+here is macOS arm64. [Raw attempts, phase samples, and patches](../research/performance-evidence/darwin-initialization-deadline-and-editor-cpu.json.gz)

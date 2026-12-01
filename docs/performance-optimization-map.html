@@ -640,6 +640,7 @@
             <option value="macRelativeSparseMixed">macOS · relative file attributes with a live editor</option>
             <option value="macRelativeHeap">macOS · broker live heap and footprint during idle</option>
             <option value="macForcedGC">macOS · footprint after controlled GC and page release</option>
+            <option value="macIndexedEditorCPUWindows">macOS · Warm editor and agent CPU</option>
             <option value="macIntegratedRoutingProofs">macOS · Guarded worktree and SDK routing</option>
             <option value="macGroupedGitMembershipMixed">macOS · Grouped Git membership at five worktrees</option>
             <option value="macShallowFinalRootProof">macOS · Combined final dependency directory proof</option>
@@ -890,6 +891,7 @@
           <a href="../research/performance-evidence/darwin-sparse-directory-heap.json.gz">APFS broker heap and footprint samples</a>
           <a href="../research/performance-evidence/darwin-sparse-directory-forced-gc.json.gz">Controlled GC trials and scanner allocation profiles</a>
           <a href="../research/performance-evidence/darwin-bound-directory-proof.json.gz">Isolated APFS proof and matched native controls</a>
+          <a href="../research/performance-evidence/darwin-initialization-deadline-and-editor-cpu.json.gz">MCP startup attempts and editor/agent CPU windows</a>
           <a href="../research/performance-evidence/darwin-integrated-routing-proofs.json.gz">Guarded routing, command counts, and raw attempts</a>
           <a href="../research/performance-evidence/darwin-integrated-grouped-membership.json.gz">Grouped Git membership, native references, and raw attempts</a>
           <a href="../research/performance-evidence/darwin-apfs-shallow-final-product.json.gz">Combined final dependency directory proof and live attempts</a>
@@ -1361,6 +1363,20 @@
                   ["Sampled allocation in File.readdir over 80 iterations", "MB", 2]],
         rows: [["Two-file bulk threshold", "baseline", 19159398, 246023, 352.58],
                ["Relative file attributes", "candidate", 23705020, 263405, 849.95]]
+      },
+      macIndexedEditorCPUWindows: {
+        title: "Warm editor and indexed agents on the same Mac",
+        context: "Two windows per mode in one live run. Idle lasts four seconds. Editor-only sends eight definitions. Agent windows send 40 definition and reference pairs. CPU values cover each full window.",
+        evidence: "mcp-initialization-and-native-editor-cpu-windows",
+        metrics: [["Broker CPU", "s", 2], ["Native gopls CPU", "ms", 1], ["Whole-tree CPU", "s", 2], ["Elapsed", "ms", 0], ["Mac CPU busy", "%", 1]],
+        rows: [["Idle, 1", "baseline", 0.73, 0.0, 0.73, 4001.0, 49.7],
+               ["Editor only, 1", "baseline", 0.0, 7.6, 0.01, 11.0, 78.6],
+               ["Agents only, 1", "candidate", 10.37, 0.3, 12.08, 2589.0, 84.2],
+               ["Agents + editor, 1", "candidate", 10.63, 6.6, 12.45, 2714.0, 87.6],
+               ["Agents + editor, 2", "candidate", 10.53, 5.7, 12.29, 2765.0, 87.6],
+               ["Agents only, 2", "candidate", 10.36, 0.0, 12.06, 2550.0, 84.6],
+               ["Editor only, 2", "baseline", 0.0, 6.7, 0.01, 11.0, 38.5],
+               ["Idle, 2", "baseline", 0.62, 0.0, 0.62, 4002.0, 44.1]]
       },
       macIntegratedRoutingProofs: {
         title: "Guarded routing with five worktrees and one editor",
