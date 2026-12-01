@@ -6361,6 +6361,24 @@ sandboxed attempt could not bind its private Unix socket. A later attempt
 used a diagnostic harness that also expected an editor. The pinned saved-file
 harness completed and matched the oracle.
 
+### Defer the retained directory generation check
+
+A second scanner variant deferred the first membership check only when the
+published snapshot already recorded a qualified root generation. It required
+an exact match after checking the files. A mismatch sent the scope to the
+ordinary full scanner, including a benign membership change. Unseeded
+roots kept both checks. The final bound-root access and file-generation
+checks stayed in place. Six focused race tests passed.
+
+The fixture used 512 shallow roots with 12 files each. Each number is the
+median of two 32-scan samples, keeping the raw samples in both orders.
+Control and candidate elapsed time were 26.40 and 27.74 ms
+in block A and 21.91 and 22.01 ms in block B.
+Median allocations fell from 25,848 to 25,336 per scan.
+The variant missed the latency gate in both orders and adds a full-scanner
+fallback on a formerly cheap membership refresh. It remains a scanner
+experiment.
+
 ### Narrowing the external package graph per query
 
 For each of the two frozen definitions and references pairs, traverse the
@@ -6384,3 +6402,12 @@ query-specific dependency verifier for this workload. Prioritize reducing
 the cost of proving the existing input sets and avoiding repeated work
 within a live proof.
 [Raw samples, regression source, group histogram, and closure calculation](../research/performance-evidence/darwin-sparse-shallow-and-query-scope.json.gz)
+
+The earlier broker CPU profile also gives little evidence for optimizing the
+Go syscall transition in isolation. Classifying leaf frames in the decoded
+profile attributes 0.02 of 26.61 sampled CPU seconds to named runtime
+syscall-state functions. The syscall frames contain much more time, which
+this profile cannot split between their wrapper and the kernel. A meaningful
+low-level candidate would need to reduce the number or cost of kernel
+operations, with separate measurements for the wrapper and filesystem work.
+[Decoded CPU samples](../research/performance-evidence/darwin-integrated-warm-broker-profile.json.gz)
