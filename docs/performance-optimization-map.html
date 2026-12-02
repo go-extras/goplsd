@@ -601,6 +601,7 @@
           <label>Workload<select id="index-study">
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
+            <option value="macSDKProof">macOS · SDK executable on a warm route</option>
             <option value="macLexicalCoverage">macOS · scope of local-variable proofs</option>
             <option value="macQueryScope">macOS · local variable vs exported function</option>
             <option value="macExternalRoots">macOS · SDK and module-cache verification</option>
@@ -865,6 +866,40 @@
                ["Batch with serial APFS proof", "baseline", 248.9, 2.062],
                ["Batch with parallel APFS proof", "candidate", 192.7, 1.587],
                ["Batch with grouped Git checks", "candidate", 145.0, 1.184]]
+      },
+      macSDKProof: {
+        "title": "Reusing the SDK digest in a verified warm request",
+        "context": "One active worktree. Five completed fresh-process pairs and one candidate initialization timeout. Sixty verified requests per matched broker arm. The two direct controls used the same points in the earlier eight-sample trial.",
+        "evidence": "checking-the-go-executable-on-a-warm-route",
+        "metrics": [
+          [
+            "Complete definition and references request",
+            "ms",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls",
+            "baseline",
+            20.2715835
+          ],
+          [
+            "Retained shared gopls",
+            "baseline",
+            19.815645500000002
+          ],
+          [
+            "Ordinary #74",
+            "baseline",
+            166.11450000000002
+          ],
+          [
+            "With SDK proof",
+            "candidate",
+            153.6311665
+          ]
+        ]
       },
       macLexicalCoverage: {
         "title": "Which local-variable references can one file determine?",

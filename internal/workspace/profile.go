@@ -93,7 +93,7 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 		// chooses a new context if an ancestor workspace later appears.
 		environment["GOWORK"] = "off"
 	}
-	digest, err := fileDigest(ctx, goPath, 256<<20)
+	digest, err := fileDigest(ctx, goPath, sdkExecutableLimit)
 	if err != nil {
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}

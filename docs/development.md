@@ -159,6 +159,14 @@ semantic request, and verifies divergent reference locations across worktrees.
 
 Use the [recorded warm request trace](indexed-mcp-reconciliation.md#where-a-warm-macos-query-waits) to compare Git discovery with the two concurrent input checks. A checkout with unambiguous canonical Git output uses one process to verify its top-level, common, and worktree directories. Other output retains the per-path queries.
 
+On macOS a direct, qualified Go SDK can retain a content proof for its executable.
+Two equal nonzero Darwin data generations bracket the initial hash of the same
+inode. Each warm binding opens the file for reading and checks the current
+device, inode, birth time, and generation. A different or unavailable proof
+uses the full digest, including when a writable mapping suppresses generation
+information. The resolver still checks the SDK path, defaults, module, and
+checkout membership. See the [SDK routing trial](indexed-mcp-reconciliation.md#checking-the-go-executable-on-a-warm-route).
+
 The Linux journal retains coverage only for supported filesystems across the
 observed directory and file paths. It polls the mount namespace before reusing
 an inventory and holds read leases through the last verification of read

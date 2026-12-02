@@ -2780,6 +2780,75 @@ A second control queried a local short declaration used only in ordinary assignm
 
 There are two distinct product decisions. Enforcing the current graph-health contract requires preserving its error when a dependency becomes invalid. Serving an independently verified local fact in that situation could improve availability and would change that policy. Reusing an old file-only answer for the map/struct example would return incorrect positions even when both builds succeed. The archive includes the native replay program and the isolated service test. Install the latter as `internal/service/query_scope_study_test.go` at `39cac53` and run `go test -race -count=1 -run TestStudySavedQueryWithUnchangedSource ./internal/service`.
 
+#### Checking the Go executable on a warm route
+
+The ordinary Darwin indexed route can reuse a previously verified SDK executable digest. The initial hash reads the observed inode between two matching nonzero data-generation observations. A warm check reopens the regular file read-only, verifies its current identity and generation, and falls back to hashing on uncertainty. Executable path, Git membership, module and SDK defaults retain their ordinary checks.
+
+A separate traced process verified twelve warm pairs and used the generation proof for all twelve. The qualified Go executable measured **16,172,482 bytes**. This removed **194,069,784 bytes of repeated user-space hashing** across the twelve requests. The operating system could serve those bytes from its page cache. In three isolated 16-iteration benchmarks the median per check was **6.97 ms and 34,146 allocated bytes** for full hashing and **0.027 ms and 1,034 allocated bytes** for reopening and verifying the generation.
+
+| Paired run | Ordinary #74, ms | SDK proof, ms | Ordinary CPU, s per 12 | SDK proof CPU, s per 12 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 170.3 | 156.1 | 6.51 | 6.31 |
+| 2 | 160.7 | 154.5 | 6.12 | 6.22 |
+| 3 | 155.1 | Initialization timeout | 5.77 | — |
+| 4 | 168.5 | 142.2 | 6.22 | 5.46 |
+| 5 | 168.3 | 154.6 | 6.76 | 6.08 |
+| 6 | 152.2 | 136.1 | 5.52 | 5.35 |
+
+Five of six matched attempts produced a warm window on both sides. All five completed pairs favored the SDK proof. Across those pairs the pooled medians were **166.1 → 153.6 ms** (7.5% lower, 60 verified answers per arm). Median whole-tree CPU per twelve requests was **6.22 → 6.08 s**. Retained shared and independent gopls previously answered the same alternating points in **19.8 and 20.3 ms**, respectively. The failed candidate initialization took 30.8 seconds and did not produce warm samples. The sixth pair used fresh processes in the reverse order. The traced and isolated benchmark processes are excluded from these timings.
+
+The post-warm settled physical footprint medians were **0.631 and 0.883 GiB**. Both arms sampled 29 descriptors. Individual paired memory differences ranged from −0.223 to +0.421 GiB, with a median difference close to zero. This trial establishes no reduction in memory. The process-footprint distributions and all startup outcomes are retained in the archive.
+
+| Integrated workload | Completed | Correct warm pairs | Warm median, ms | Tree CPU, s | Settled footprint, GiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| SDK proof · five worktrees + editor | True | 40 | 340.3 | 22.03 | 5.503 |
+| Ordinary #74 · five worktrees + editor | True | 40 | 369.1 | 23.65 | 5.115 |
+| SDK proof · ten worktrees + editor | True | 80 | 424.5 | 46.91 | 6.264 |
+| Ordinary #74 · ten worktrees + editor | True | 80 | 416.1 | 46.37 | 5.272 |
+| SDK proof · one worktree before edits | True | 8 | 148.0 | 3.91 | 0.586 |
+| Ordinary #74 · one worktree before edits | True | 8 | 148.0 | 3.52 | 0.616 |
+| Ordinary #74 (reverse order) · one worktree before edits | True | 8 | 143.9 | 3.25 | 0.773 |
+| SDK proof (reverse order) · one worktree before edits | True | 8 | 133.3 | 3.27 | 0.549 |
+
+The two five-worktree samples attribute **0.401 → 0.402 GiB** to the broker and **4.657 → 5.044 GiB** to the separate native editor backend. The backend accounts for almost all of the observed 0.388 GiB tree difference in this pair. One pair cannot establish why its footprint moved.
+
+With ten worktrees, early warm latency was **416.1 → 424.5 ms** and CPU was **46.37 → 46.91 s**. The late mixed phases instead measured **430.4 → 394.6 ms**. At the early settled sample the broker used **0.492 → 0.423 GiB**, while the native editor backend used **4.686 → 5.746 GiB**. Each build served the eleventh checkout and all ten resident probes. These scale comparisons use one fresh process per arm.
+
+| Active worktrees | Independent gopls | Retained shared gopls | Ordinary #74 | With SDK proof |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 20.3 ms / 2.927 GiB | 19.8 ms / 2.856 GiB | 166.1 ms / 0.631 GiB | 153.6 ms / 0.883 GiB |
+| 5 | 51.1 ms / 15.256 GiB | 49.0 ms / 10.760 GiB | 369.1 ms / 5.115 GiB | 340.3 ms / 5.503 GiB |
+| 10 | Footprint guard at 6/10 | 43.2 ms / 10.277 GiB | 416.1 ms / 5.272 GiB | 424.5 ms / 6.264 GiB |
+
+Each cell gives the warm client median and settled physical footprint of the process tree. The one-checkout broker cells use the five completed matched process pairs. Both direct controls come from the earlier identical workload with the same backend. The five- and ten-checkout arms include an active native editor. [Direct control timings, footprints and guard](../research/performance-evidence/darwin-integrated-direct-comparisons.json.gz)
+
+Late mixed windows use two intervals per process with simultaneous editor and agent calls.
+
+| Workload | Agent median, ms | Editor median, ms | Tree CPU, s per interval |
+| --- | ---: | ---: | ---: |
+| SDK proof · five | 347.4 | 0.5 | 22.60 |
+| Ordinary #74 · five | 363.1 | 1.0 | 23.51 |
+| SDK proof · ten | 394.6 | 0.2 | 45.99 |
+| Ordinary #74 · ten | 430.4 | 0.2 | 47.52 |
+
+| Eight alternating writes and reversions, one checkout | Immediate write to first correct response, ms | Response after dispatch following a one-second pause, ms | Correct on first attempt |
+| --- | ---: | ---: | ---: |
+| SDK proof (candidate first) | 573.2 | 249.9 | 8/8 |
+| Ordinary #74 (candidate first) | 309.5 | 237.1 | 8/8 |
+| Ordinary #74 (control first) | 304.3 | 205.0 | 8/8 |
+| SDK proof (control first) | 290.6 | 203.7 | 8/8 |
+
+The second save block reversed process order. Immediate write-to-answer medians were 309.5 → 573.2 ms in the candidate-first pair and 304.3 → 290.6 ms in the control-first pair. The two slowest immediate responses in the first candidate process were 807.2 and 849.6 ms. All 32 first answers matched both direct controls across writes and reversions. The independent and shared direct controls previously measured 53.6 and 52.5 ms on immediate saves. The first pair recorded 13 full external observations in each arm, the second recorded 12 in each arm, and all four processes published four background updates. No external source bytes were rehashed. These counters do not explain the slow saves. Two process pairs are insufficient to attribute save latency changes to the SDK check.
+
+| Addition of an eleventh worktree | First correct answer for the new checkout, s | Resident agent median, ms | Editor check, ms |
+| --- | ---: | ---: | ---: |
+| SDK proof | 6.27 | 679.3 | 1.7 |
+| Ordinary #74 | 6.25 | 808.1 | 3.3 |
+
+The regular Darwin indexed route uses the SDK proof because it removes verified duplicate hashing, retained its fallback, and reduced the full client median in all five completed one-context pairs. A universal improvement in latency, init, or memory is unproven.
+
+The focused native race tests exercised equal-size/equal-mtime executable changes, writable mappings, exact digest fallback, read permission, cancellation, size limits, replacement and a symlink to the previously verified inode. The ordinary route also exercised module edits, SDK defaults, vendor and nested checkout changes. The six warm attempts used a clean candidate derived from `7c3b97c`. Subsequent hardening also rejects the unsupported `math.MaxInt64` file budget. The product always supplies a 256 MiB budget. The five- and ten-context and edit workloads used the locally built hardened production sources before commit. The archive contains both source deltas, all timings, and the isolated benchmark. Use the one-context saved driver with twelve rounds and the same prepared offline inputs described below. [Raw observations and replay patches](../research/performance-evidence/darwin-sdk-routing-proof.json.gz)
+
 #### How often can one file determine the reference set?
 
 The research executable reads current Go source and recognizes unambiguous uses of a variable introduced by a short declaration in a block. It rejects ambiguous literal keys, shadowing, repeated short declarations and mapped source positions. It returns a definition and UTF-16 references for eligible positions. The census independently type-checks each selected package and compares the declaration object, identity of every use, and total use count with the syntax result. This comparison assumes a well-typed, selected file.
