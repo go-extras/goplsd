@@ -1,0 +1,59 @@
+diff --git a/internal/workspace/git_native_study.go b/internal/workspace/git_native_study.go
+--- a/internal/workspace/git_native_study.go
++++ b/internal/workspace/git_native_study.go
+@@ -141,7 +141,10 @@
+ 	if environment["HOME"] != os.Getenv("HOME") {
+ 		return nil, false
+ 	}
+-	if _, err := executablePath("git", environment); err != nil {
++	// Only the platform Git launcher is qualified for this research path.
++	// Alternate Git installations and wrappers retain their CLI semantics.
++	git, err := executablePath("git", environment)
++	if err != nil || git != "/usr/bin/git" {
+ 		return nil, false
+ 	}
+ 	for _, v := range os.Environ() {
+diff --git a/internal/workspace/configured_git_study_test.go b/internal/workspace/configured_git_study_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/workspace/configured_git_study_test.go
+@@ -0,0 +1,39 @@
++//go:build darwin && cgo && goplsd_libgit2_study
++
++package workspace
++
++import (
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestStudyConfiguredGitCommand(t *testing.T) {
++	for _, kv := range os.Environ() {
++		name, _, _ := strings.Cut(kv, "=")
++		if strings.HasPrefix(name, "GIT_") {
++			t.Setenv(name, os.Getenv(name))
++			if err := os.Unsetenv(name); err != nil {
++				t.Fatal(err)
++			}
++		}
++	}
++	root := repository(t)
++	bin := canonical(t, t.TempDir())
++	// A site can supply a launcher that disables worktree discovery.
++	// It is executable and intentionally returns an error on this repository.
++	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
++		t.Fatal(err)
++	}
++	r := NewResolver("", []string{"PATH=" + bin, "HOME=" + os.Getenv("HOME")})
++	p := registration(t, root)
++	if _, err := r.discover(t.Context(), p, checkoutScope{target: root, includeNested: true}); err == nil {
++		t.Fatal("configured launcher should report an error")
++	}
++	_, accepted := r.nativeRoutingCheckouts(t.Context(), p, root)
++	t.Logf("configured Git reports an error, native accepted=%t", accepted)
++	if accepted {
++		t.Fatal("a custom Git launcher requires the CLI path")
++	}
++}

@@ -604,6 +604,7 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macSystemGit">macOS · five agents, system Git compatibility guard</option>
             <option value="macFiveAgentsGit">macOS · five agents on one checkout, direct controls</option>
             <option value="macConcurrentProof">macOS · concurrent verification on public SDK sources</option>
             <option value="macConcurrentReplay">macOS · concurrent verification, second series</option>
@@ -958,6 +959,67 @@
             "Guarded batch",
             "candidate",
             450.669229
+          ]
+        ]
+      },
+      macSystemGit: {
+        "title": "Five clients with the configured Git guard",
+        "context": "The native fast path requires the system Git executable. Five alternating broker pairs, one small checkout, eight five-client rounds per process. Direct controls come from the preceding series on the same fixture.",
+        "evidence": "five-agents-on-one-checkout-through-the-real-cli",
+        "metrics": [
+          [
+            "One active caller",
+            "ms",
+            1
+          ],
+          [
+            "Five overlapping callers",
+            "ms",
+            1
+          ],
+          [
+            "Product CPU for 40 queries",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Current goplsd",
+            "baseline",
+            156.83606,
+            177.90554,
+            2.87052,
+            74.67625
+          ],
+          [
+            "System Git native path",
+            "candidate",
+            23.42198,
+            34.57146,
+            0.5141,
+            61.61375
+          ],
+          [
+            "Independent gopls",
+            "direct",
+            6.86422,
+            9.30827,
+            0.31706,
+            481.65578
+          ],
+          [
+            "Shared gopls",
+            "direct",
+            6.93423,
+            9.86876,
+            0.27231,
+            125.42336
           ]
         ]
       },
