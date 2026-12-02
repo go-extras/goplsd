@@ -3284,6 +3284,34 @@ Run `timing.py` for the simultaneous workload, `shapes.py` for the solo and stag
 
 For a code checkout already at `cfd96f8`, use the preceding static build recipe to prepare libgit2 and its pkg-config files in a separate build directory. Set `PKG_CONFIG_LIBDIR` to that directory’s `install/lib/pkgconfig`, `PKG_CONFIG_PATH=`, `MACOSX_DEPLOYMENT_TARGET=15.0`, `CC=/usr/bin/clang`, `CGO_ENABLED=1` and `CGO_LDFLAGS='-O2 -g -lz -liconv'`. Apply `darwin-libgit2-warm-routing.patch` and `darwin-libgit2-system-git.patch` from the report checkout. The timed native build command is `go build -p 2 -trimpath -buildvcs=false -tags goplsd_libgit2_study -ldflags '-s -w -buildid=' -o "$BROKER" ./cmd/goplsd`.
 
+#### How much does the macOS Git launcher cost?
+
+Five pairs of fresh processes used the ordinary CGO-disabled broker from `cfd96f8` and the same backend. During setup both arms used the system Git. For the product process tree, each arm received its own directory on `PATH` containing a single `git` symlink. One pointed to `/usr/bin/git` and the other to the executable returned by `/usr/bin/xcrun --find git`. Both reported git version 2.54.0 (Apple Git-157). The standard broker resolves symlinks before running the Git commands. The comparison measures this choice end to end, including child processes. It does not isolate a specific launcher syscall.
+
+Each process served five divergent saved-file clients and one editor with an unsaved overlay. Timing covered eight rounds of five concurrent saved references plus an editor query per round. Each saved result had to be fresh and complete. All 400 timed saved calls matched their checkout-specific reference spans. Each process also checked the first result in all five checkouts after an external dependency edit preserving size and modification time. In two separate runs the five post-edit results in each arm agreed with five fresh independent gopls sessions. The editor overlay stayed off disk in all ten timed runs. On eight disposable Git layouts the two executables also returned identical stdout and exit codes for all 40 discovery probes, including a repaired worktree, a redirected linked worktree, a bare repository and a name containing a newline.
+
+| Metric | System launcher, median [range] | Selected Git, median [range] | Median paired change | Pairs lower |
+|---|---:|---:|---:|---:|
+| Warm saved references, ms | 170.2 [165.9–201.2] | 136.0 [116.7–176.9] | -18.0% | 4/5 |
+| Slowest agent per round, ms | 190.8 [167.2–214.1] | 142.6 [134.5–188.8] | -20.9% | 4/5 |
+| Whole-tree CPU for 48 calls, s | 3.225 [3.107–3.306] | 2.209 [2.059–2.310] | -31.5% | 5/5 |
+| Settled physical footprint, MiB | 335.3 [311.1–553.3] | 331.3 [309.6–416.2] | +1.3% | 2/5 |
+| Settled open descriptors, FDs | 116 [116–116] | 116 [116–116] | +0.0% | 0/5 |
+
+Timing cells summarize five process medians per arm. The CPU window includes all 48 calls and reaped child CPU. The arm that ran first alternated between pairs. Memory and descriptors were sampled in the settled product tree. The filesystem cache and background host load were uncontrolled. In the preceding series on the same fixture and backend, warm references took 4.3 ms with independent gopls and 3.5 ms with a retained shared gopls. Those controls ran separately.
+
+Both arms still query Git for worktree membership. An explicitly selected toolchain executable can reduce CPU on this Mac while keeping full Git semantics for that toolchain. Pinning its absolute path is an operational choice. It can outlive a developer-directory switch or become invalid after an Xcode update. The comparison covers one installed Git version. It supplies no basis for silently rewriting the user's Git selection. Guarded in-process routing remains the candidate for eliminating the launches themselves.
+
+The [raw samples, binary identities and runnable drivers](../research/performance-evidence/darwin-apple-git-launcher.json.gz) include both the timed and independent-oracle runs. Extract the `sources` dictionary into one directory. At the revision above, build the ordinary Darwin arm64 broker with `CGO_ENABLED=0` and `go build -p 2 -trimpath -buildvcs=false -ldflags '-s -w' -o "$BROKER" ./cmd/goplsd`. The rebuild matched the measured broker byte for byte. Supply the pinned backend with its sibling manifest and a module cache containing `golang.org/x/mod@v0.41.0`. Set `GOCACHE`, `GOMODCACHE` and `TMPDIR` to the study storage. Run both series and the layout checks from the extracted directory.
+
+```sh
+python3 pair.py --driver timing.py --out "$OUT/timed" --repo "$REPO" --go "$GO" \
+  --broker "$BROKER" --backend "$BACKEND" --sampler .
+python3 pair.py --driver checked.py --out "$OUT/checked" --repo "$REPO" --go "$GO" \
+  --broker "$BROKER" --backend "$BACKEND" --sampler . --pairs 1
+python3 binding.py
+```
+
 #### Git configuration and warm worktree membership
 
 The previous static native Git candidate accepted an existing indexed binding after a linked worktree's `core.worktree` was redirected to another directory. Fresh resolution through the system Git CLI rejected the binding. The native library had enumerated the linked directory without reproducing Git's per-worktree configuration semantics. Git documents how `extensions.worktreeConfig` changes the interpretation of both common and worktree-specific configuration. [Git worktree configuration](https://git-scm.com/docs/git-worktree#_configuration_file)

@@ -604,6 +604,7 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macGitLauncher">macOS · system Git launcher vs selected Git</option>
             <option value="macWorktreeConfig">macOS · worktree configuration guard</option>
             <option value="macReaderTimeline">macOS · external wait and execution</option>
             <option value="macReaderPeers">macOS · scheduling known readers</option>
@@ -965,6 +966,76 @@
             "Guarded batch",
             "candidate",
             450.669229
+          ]
+        ]
+      },
+      macGitLauncher: {
+        "title": "What does the macOS Git launcher cost?",
+        "context": "Five concurrent saved-file agents and one editor. The paired goplsd runs use one ordinary binary. Both direct gopls controls are from the preceding series on the same fixture and backend.",
+        "evidence": "how-much-does-the-macos-git-launcher-cost",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled open descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls (earlier)",
+            "direct",
+            4.295375,
+            5.4365205,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Shared gopls (earlier)",
+            "direct",
+            3.5438955,
+            4.5104165,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd with system Git launcher",
+            "baseline",
+            170.2362915,
+            190.787417,
+            3.2246544999999998,
+            335.30360412597656,
+            116
+          ],
+          [
+            "goplsd with selected Git binary",
+            "candidate",
+            136.0059585,
+            142.56129149999998,
+            2.2088743750000006,
+            331.2878646850586,
+            116
           ]
         ]
       },
