@@ -224,8 +224,20 @@ func (r *Resolver) checkoutMembership(ctx context.Context, git, root, common str
 	if err != nil {
 		return "", err
 	}
-	// Query each path separately: Git's rev-parse output is newline terminated,
-	// and newline characters inside legal checkout paths must stay intact.
+	// Git does not escape newlines in these paths. A complete three-line
+	// response proves its boundaries. Aliases and paths with embedded newlines
+	// use the separate canonical comparisons below.
+	paths, err := r.command(ctx, git, root, environment, []string{"rev-parse", "--path-format=absolute",
+		"--show-toplevel", "--git-common-dir", "--absolute-git-dir"})
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "", err
+	}
+	if err == nil {
+		parts := strings.SplitN(string(paths), "\n", 5)
+		if len(parts) == 4 && parts[0] == root && parts[1] == common && filepath.IsAbs(parts[2]) && parts[3] == "" {
+			return project.CanonicalPath(parts[2])
+		}
+	}
 	for _, query := range []struct{ flag, expected string }{{"--show-toplevel", root}, {"--git-common-dir", common}} {
 		data, err := r.command(ctx, git, root, environment, []string{"rev-parse", "--path-format=absolute", query.flag})
 		if err != nil {
