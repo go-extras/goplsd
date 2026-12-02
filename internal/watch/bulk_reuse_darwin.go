@@ -141,7 +141,7 @@ func (proof *bulkDirectoryProof) matchRecord(record []byte, device uint32, manif
 	}
 	nameOffset := binary.NativeEndian.Uint32(record[field : field+4])
 	nameLength := binary.NativeEndian.Uint32(record[field+4 : field+8])
-	if nameOffset < 8 || nameLength < 2 || uint64(nameOffset)+uint64(nameLength) > uint64(len(record)-field) {
+	if nameOffset < 8 || nameLength < 2 || int64(nameOffset)+int64(nameLength) > int64(len(record)-field) {
 		return false
 	}
 	nameStart := field + int(nameOffset)
@@ -185,8 +185,10 @@ func bulkFileMatches(fields []byte, device uint32, entry Fingerprint) bool {
 	generation := binary.NativeEndian.Uint32(fields[48:52])
 	// #nosec G115 -- The signed Darwin timespec fields retain their bit patterns.
 	modifiedSeconds := int64(binary.NativeEndian.Uint64(fields[24:32]))
+	// #nosec G115 -- time.Time.Nanosecond returns a value in [0, 999999999].
+	expectedNanos := uint64(entry.Modified.Nanosecond())
 	if generation == 0 || modifiedSeconds != entry.Modified.Unix() ||
-		binary.NativeEndian.Uint64(fields[32:40]) != uint64(entry.Modified.Nanosecond()) ||
+		binary.NativeEndian.Uint64(fields[32:40]) != expectedNanos ||
 		binary.NativeEndian.Uint32(fields[40:44])&0o7777 != bulkFileMode(entry.Mode) ||
 		entry.Size < 0 || binary.NativeEndian.Uint64(fields[60:68]) != uint64(entry.Size) {
 		return false

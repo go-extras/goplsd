@@ -81,9 +81,11 @@ func TestShallowDirectoryGenerationProof(t *testing.T) {
 	c.Check(fresh.Revision, qt.Not(qt.Equals), seeded.Revision)
 
 	if os.Geteuid() != 0 {
+		// #nosec G302 -- Owner-only directory access intentionally omits list permission.
 		c.Assert(os.Chmod(path, 0o300), qt.IsNil)
 		_, qualified = observeShallowDirectory(binding)
 		c.Check(qualified, qt.IsFalse)
+		// #nosec G302 -- Restore owner-only list and search access on the temporary directory.
 		c.Assert(os.Chmod(path, 0o700), qt.IsNil)
 	}
 

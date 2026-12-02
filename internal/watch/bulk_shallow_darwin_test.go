@@ -105,8 +105,12 @@ func TestShallowObservationRechecksDirectoryAccess(t *testing.T) {
 	}
 	info, err := os.Lstat(path)
 	c.Assert(err, qt.IsNil)
+	// #nosec G204 -- The fixed system tool changes only the directory created by this test.
 	c.Assert(exec.Command("/bin/chmod", "+a", "everyone deny list", path).Run(), qt.IsNil)
-	t.Cleanup(func() { c.Check(exec.Command("/bin/chmod", "-N", path).Run(), qt.IsNil) })
+	t.Cleanup(func() {
+		// #nosec G204 -- Remove the test ACL from the same owned temporary directory.
+		c.Check(exec.Command("/bin/chmod", "-N", path).Run(), qt.IsNil)
+	})
 	after, err := os.Lstat(path)
 	c.Assert(err, qt.IsNil)
 	c.Check(after.Mode(), qt.Equals, info.Mode())
