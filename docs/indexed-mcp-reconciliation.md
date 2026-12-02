@@ -3090,7 +3090,7 @@ The first two columns are medians across independent processes. Paired percentag
 | Sum of eight round durations | 1.924 s | 1.658 s | −15.0% | 4/5 |
 | Physical half-scans per process | 32 | 30 | −9.4% | 5/5 |
 
-**Production decision.** Retain the package encoder already merged in #78. Reject early registration for the normal fresh-read path. Advance the alternating-set approach to an integrated experiment. The prototype only proves the two disjoint shallow scopes. Integration needs the original common filesystem and provider checks around each reader's leaf work, exact checkout/generation ownership, bounded cancellation when all readers leave, and the complete verifier on uncertainty. A benefit to full MCP latency, whole-tree CPU or product memory remains unmeasured. Use the existing [direct gopls comparison](#large-mixed-workload-against-native-sessions) for the product baseline. No gopls comparison is defined for individual half-scans.
+**Production decision.** Retain the package encoder already merged in #78. Reject early registration for the normal fresh-read path. Advance the alternating-set approach to an integrated experiment. The [subsequent full CLI comparison](#five-agents-on-one-checkout-through-the-real-cli) completed this step and rejected the integration. The prototype only proves the two disjoint shallow scopes. Integration needs the original common filesystem and provider checks around each reader's leaf work, exact checkout/generation ownership, bounded cancellation when all readers leave, and the complete verifier on uncertainty. A benefit to full MCP latency, whole-tree CPU or product memory remains unmeasured. Use the existing [direct gopls comparison](#large-mixed-workload-against-native-sessions) for the product baseline. No gopls comparison is defined for individual half-scans.
 
 **Replay on macOS.** The [evidence archive](../research/performance-evidence/darwin-segmented-observation.json.gz) contains both series of 400 timed reader samples each, CPU observations, the scheduling code, synchronized service tests, direct oracle, rebased earlier patch and source hooks. Run in a local checkout containing `630c2d5` with Go 1.27.4, the repository Go modules available offline, and the pinned backend. The build and module caches and test scratch space can live on a separate mounted volume. Set `GOCACHE`, `GOMODCACHE`, and `TMPDIR` to directories there. The replay creates only its private service socket directory beneath the system temporary directory to meet the broker's socket ownership checks. Each output directory must be new.
 
@@ -3101,6 +3101,43 @@ python3 -c 'import gzip,json,sys; open(sys.argv[2],"w").write(json.load(gzip.ope
 python3 "$replay" boundary --archive "$archive" --repo "$PWD" --go "$(command -v go)" --backend "$backend" --out "$TMPDIR/proof-boundary"
 python3 "$replay" sdk --archive "$archive" --repo "$PWD" --go "$(command -v go)" --out "$TMPDIR/proof-sdk"
 ```
+
+#### Five agents on one checkout through the real CLI
+
+The follow-up integrated the preceding segmented verifier and exercised actual broker and gopls processes. One small Git checkout imports a downloaded module and the Go standard library. Five MCP launchers share its saved-file index. The direct controls have five independent gopls processes or five retained LSP sessions in one daemon. All five clients stay connected during both windows. The single-caller column uses one of those clients. This workload does not measure five separate worktrees, editor overlays or startup.
+
+Each process ran eight single requests followed by eight five-client rounds with 2 ms between scheduled submissions. Each request asks for the references of the same declaration, including that declaration. All accepted responses matched both full UTF-16 ranges and the source URI. The gate caps each product process at 224 descriptors and monitors system headroom. Sampled Darwin physical footprint and CPU cover the product process tree, including launchers and child Go processes. The Python controller is outside the sampler. Memory is one post-warmup sample per run. Each process used an isolated home, module and gopls caches. The Go build cache was warm and shared across runs. Local machine load and OS file caching were uncontrolled.
+
+| Implementation | Fresh process cohorts | One caller, ms | Five callers, median and range of cohort medians, ms | Tree CPU, 40 queries, s | Settled tree footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Current goplsd with Git CLI | 5 | 135.9 | 171.1 (71.1–188.6) | 2.919 | 67.3 |
+| Guarded libgit2 build | 5 | 21.0 | 33.8 (30.5–42.7) | 0.526 | 71.1 |
+| Five independent gopls processes | 2 | 6.9 | 9.3 (8.6–10.0) | 0.317 | 481.7 |
+| Five retained sessions in one shared gopls daemon | 2 | 6.9 | 9.9 (9.1–10.6) | 0.272 | 125.4 |
+
+**Git routing dominated this checkout.** In a separate instrumented control, 40 calls issued 80 `git rev-parse` and 40 `git worktree` commands. Per-call medians were 132.6 ms for Git discovery, 0.08 ms for indexed lookup, 0.45 ms for checkout verification, 22.1 ms for external verification and 164.5 ms at the client. Checkout and external checks overlap. The larger five-worktree trace above had a different dominant cost.
+
+Two routing options were tested at the current revision. Batching identical future Git commands reduced total CPU in all five pairs (3.008 → 2.285 s across cohort medians, −21.5% paired). Callers arriving during an execution waited for the next execution. Latency increased in four pairs (171.6 → 230.5 ms, +16.2% paired). A separate diagnostic counted **59 physical Git children (40 rev-parse, 19 worktree)** in a separate 40-call window. Reject this queue for the ordinary warm path.
+
+The existing [guarded libgit2 patch](../research/goplsd-patches/darwin-libgit2-warm-routing.patch) was applied to `630c2d5` with libgit2 1.9.7. Both arms of this series used their own empty Git home without global Git environment overrides. The diagnostic build completed all 40 warm routing checks natively with zero Git children in that window. In the five uninstrumented pairs, full five-client latency fell in 5/5 (median within-pair change −78.4%), and tree CPU fell in 5/5 (−82.1%). The first verified answer after the imported source edit improved in 4/5 pairs (764.1 → 575.9 ms across cohort medians). The native build is still slower than either direct control for warm reads. Keep it as the leading integration candidate for supported layouts. User Git configuration, custom executables and library packaging remain production qualification requirements. The shipped path continues to use the Git CLI.
+
+**The segmented verifier lost after integration.** The first version rebuilt shallow directory membership on every fence. The instrumented service counted 688 enumerations over eight single requests, versus zero on the current service. Retaining membership after successful final checks brought this count back to zero in two independent diagnostics. The full CLI still measured 143.6–181.3 ms across two five-client cohorts. A unified scheduler grouped opening and closing structural fences at physical dispatch and retained both post-enrollment leaf checks for every reader. It measured 130.9–213.5 ms across three cohorts, versus 108.5–131.8 ms on the corresponding control series. A focused race test detected a same-size, same-mtime edit after enrollment, rejected replacement of the pinned root, and verified cancellation when the last reader left, eight times each. These integrated results supersede the component-only promotion decision above. Keep both prototypes out of the product.
+
+**What the extra checks bought in this fixture.** A write changed a downloaded dependency from a map to a struct, retained size and mtime, and changed the valid references from two to one in an untouched checkout file. No editor opened the modified dependency. In both short trials per mode, the ordinary indexed broker returned one on its first post-write request. Both live direct modes still returned two on all three probes through one second without a notification. A fresh independent gopls process returned one in every trial. With an explicit LSP file-change notification the independent sessions returned one in both short trials. Shared sessions still returned two in both short trials, but returned one in the subsequent one- and five-session probes after notification and through eight seconds. Notification delivery timing and shared session state were not instrumented. This establishes automatic detection on this controlled external edit. It does not characterize routine editor saves or all dependency changes.
+
+[Raw times, footprints, traces, source patches and standalone replay](../research/performance-evidence/darwin-five-agents-one-checkout.json.gz). For a local macOS replay, set the three cache directories below, point `backend` and `manifest` to the pinned backend, and start from a checkout containing `630c2d5`. The tagged native comparison also requires libgit2 1.9.7 discoverable through pkg-config. The archive stores every attempted arm in its original cohort, including unfavorable results.
+
+```sh
+export GOCACHE GOMODCACHE TMPDIR
+archive="$PWD/research/performance-evidence/darwin-five-agents-one-checkout.json.gz"
+replay="$TMPDIR/replay-five-agents.py"
+python3 -c 'import gzip,json,sys; open(sys.argv[2],"w").write(json.load(gzip.open(sys.argv[1]))["sources"]["replay.py"])' "$archive" "$replay"
+# Repeat with native, shared, and independent using distinct output files.
+python3 "$replay" base --native-environment --archive "$archive" --repo "$PWD" \
+  --go "$(command -v go)" --backend "$backend" --manifest "$manifest" --out "$TMPDIR/base-agents.json"
+```
+
+The `routing`, `fixed` and `unified` variants replay the rejected candidates. `trace`, `route-count` and `native --count-native` collect diagnostics separately. `--freshness short` or `--freshness extended` on a direct mode replays the saved-dependency checks. The `service-first`, `service-fixed`, `service-base` and `race` modes exercise the instrumented service and the coordinated edit cases. The archive records the SDK and backend hashes.
 
 #### How often can one file determine the reference set?
 

@@ -291,6 +291,7 @@
     .bar-fill { height: 100%; width: 0; transition: width .42s ease; }
     .bar-fill.baseline { background: var(--baseline); }
     .bar-fill.candidate { background: var(--candidate); }
+    .bar-fill.direct { background: var(--focus); }
     .bar-value { text-align: right; font-family: var(--mono); font-size: .73rem; }
     .delta { font-family: var(--mono); text-align: right; font-size: .85rem; }
     .delta.good { color: var(--verified); }
@@ -603,6 +604,7 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macFiveAgentsGit">macOS · five agents on one checkout, direct controls</option>
             <option value="macConcurrentProof">macOS · concurrent verification on public SDK sources</option>
             <option value="macConcurrentReplay">macOS · concurrent verification, second series</option>
             <option value="macSharingCounts">macOS · what worktrees actually share</option>
@@ -956,6 +958,67 @@
             "Guarded batch",
             "candidate",
             450.669229
+          ]
+        ]
+      },
+      macFiveAgentsGit: {
+        "title": "Five clients sharing one saved checkout",
+        "context": "One small Go project, five attached clients. A warm round reads references for the same declaration. Five alternating broker pairs and two processes per direct strategy. Physical footprint covers the whole product tree.",
+        "evidence": "five-agents-on-one-checkout-through-the-real-cli",
+        "metrics": [
+          [
+            "One active caller",
+            "ms",
+            1
+          ],
+          [
+            "Five overlapping callers",
+            "ms",
+            1
+          ],
+          [
+            "Product CPU for 40 queries",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Current goplsd",
+            "baseline",
+            135.866,
+            171.146,
+            2.91864,
+            67.301
+          ],
+          [
+            "goplsd with libgit2",
+            "candidate",
+            21.009,
+            33.844,
+            0.5264,
+            71.129
+          ],
+          [
+            "Independent gopls",
+            "direct",
+            6.864,
+            9.308,
+            0.31706,
+            481.656
+          ],
+          [
+            "Shared gopls",
+            "direct",
+            6.934,
+            9.869,
+            0.27231,
+            125.423
           ]
         ]
       },
