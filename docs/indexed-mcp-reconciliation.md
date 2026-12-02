@@ -3589,6 +3589,29 @@ The additional attachments improved **43.3%** and **41.2%** in opposite process 
 
 The experiment supports replacing a blind checksum sweep with compact outcomes emitted by the loader. The current hooks do not establish completeness for all Go filesystem decisions or provide a proof retained by subsequent warm barriers. Production evaluation needs an explicit loader input contract, including directory and provider decisions, initialization, and a publication fence for those inputs. [Trace generator, verifier, product runs, and regression replay](../research/performance-evidence/darwin-go-loader-input-trace.json.gz)
 
+##### Keeping loader input validation through publication and reconciliation
+
+The loader-observation prototype verified the captured inputs during discovery. It discarded that proof before package analysis and publication. A race-enabled engine fixture removed the metadata-only cached declaration in the private inspector after package analysis. The old prototype published the candidate and reported it current. The first correction pins the observed files and retains their verification state per snapshot. This state can refer to checkout-local paths, so the existing sharing of external inventories stays independent. The engine rechecks the loader inputs after analysis and any private inspection, before making the generation visible. The same witness participates in live freshness and in reusable external observations. The fixture confirms rejection before publication, one metadata load for a stable peer attachment, and invalidation after publication.
+
+Independent review found a separate transition where the first correction lost its witness. A new local package forced an ordinary two-load reconciliation. The original implementation discarded the prior witness along this path. Removing the declaration during the successor's private inspection again let a stale generation publish. The revised path renews the witness from an audited load for the previously witnessed checkout, including ordinary discovery after a topology change. A stable witnessed generation can still reuse retained metadata when the normal proof allows it. Failed renewal aborts the private proposal.
+
+The second race test rejects late deletion during a graph change and verifies the stable two-load successor. Changing only the declaration's modification time preserves freshness. Rewriting the declaration with the same size and restoring its modification time invalidates it. A negative-path scan checks cancellation between paths. These observations cover the recorded loader inputs. The compatibility boundary for unobserved Go decisions and external local replacements still needs coverage.
+
+The first publication correction was measured separately in two reversed three-arm blocks. A fresh five-session oracle matched all post-edit answers. The candidate kept six metadata loads, while warm p50 moved by +13.3% and -4.0% relative to the preceding trace candidate. The same source had a +60.7% and -1.3% paired change in additional attach time. First-attach time also varied despite keeping both ordinary loads, so this series does not isolate a latency cost for the fence. All samples are retained.
+
+The full candidate was then measured in two reversed pairs against the ordinary broker. The public five-worktree fixture retains the same 205-package graph, 512 unused historical checksums, and an editor with an independent unsaved overlay. Each direct gopls control ran once. All arms used the pinned backend and matching Go profile.
+
+| Mode | First attach, s | Additional four, s | Go metadata loads | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 1.18 | 1.92 | 10 | 39.1 | 0.72 | 712.7 |
+| Peer confirmation with retained loader validation | 1.12 | 1.08 | 6 | 40.0 | 0.78 | 706.3 |
+| Retained shared gopls | 0.24 | 0.88 | — | 35.9 | 1.30 | 583.4 |
+| Separate gopls processes | 0.25 | 0.91 | — | 21.9 | 0.97 | 1,172.2 |
+
+The four additional attachments improve by **43.7%** and **43.6%**. Warm p50 changes by +5.0% and -0.5%, while warm whole-tree CPU increases by 4.1% and 12.1%. Settled footprint moves in both directions. The full candidate peaked at 179 sampled descriptors and all arms retained at least 266,635 free slots. The first connection still runs both metadata loads without a peer. The high-variance footprint and warm results need more exact replication to support a product claim.
+
+The implementation remains experimental. It preserves the proven attach saving through the tested publication and reconciliation boundaries. The production blockers include the complete input contract and the remaining gap to either native control on the initial connection. [Raw product results, test fixtures, and patches](../research/performance-evidence/darwin-go-loader-publication.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
