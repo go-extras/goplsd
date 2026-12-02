@@ -129,13 +129,13 @@ enabled only for qualified macOS generation counters and qualified Linux
 mounts with multigrain change timestamps, and otherwise reads and hashes the
 file. The [reconciliation report](indexed-mcp-reconciliation.md#reusing-qualified-content-identities)
 documents the safety boundary, measured result, and raw evidence.
-A full scan opens each directly verified shallow-only root for the duration of
-its own read when the filesystem supplies a stable directory incarnation.
+A full scan opens each directly verified shallow-only APFS root for the duration
+of its own read when the filesystem supplies a stable directory incarnation.
 The scoped open and final check both compare that incarnation to the original
 binding. It retains roots that also anchor explicit files, deep traversal,
 identity checks or Go-provider discovery until the end of the scan. Use
 `go test ./internal/watch -run '^TestShallowScanFitsDescriptorBudget$'` on Darwin
-or qualifying Linux to verify bounded admission under a low descriptor limit.
+with APFS to verify bounded admission under a low descriptor limit.
 
 On APFS, the verifier can check selected regular files in a shallow package
 directory using two bounded `getattrlistbulk` passes. It compares each file's

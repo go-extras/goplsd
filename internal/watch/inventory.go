@@ -89,7 +89,7 @@ func Pin(options Options) (Options, error) {
 		if err != nil {
 			return failure(contract.CodeUnavailableRoot, err)
 		}
-		checkIncarnation := (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && shallow && filepath.Clean(root) == physical
+		checkIncarnation := runtime.GOOS == "darwin" && shallow && filepath.Clean(root) == physical
 		info, incarnation, err := rootBindingInfo(physical, checkIncarnation)
 		if err != nil || !info.IsDir() || !os.SameFile(info, info) {
 			return failure(contract.CodeUnavailableRoot, err)
@@ -192,7 +192,10 @@ func rootBindingInfo(path string, checkIncarnation bool) (fs.FileInfo, string, e
 	}
 	info, statErr := directory.Stat(".")
 	var incarnation string
-	if statErr == nil && checkIncarnation {
+	// APFS allocates filesystem object identifiers from a per-volume
+	// counter. Other filesystems can reuse an inode and report the same
+	// creation timestamp, so they keep the pinned descriptor during a scan.
+	if statErr == nil && checkIncarnation && shallowDirectoryFilesystem(directory) {
 		identity, err := directoryIdentity(directory, info)
 		if err == nil && !strings.HasSuffix(identity, ":0:0") {
 			incarnation = identity

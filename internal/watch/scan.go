@@ -235,7 +235,7 @@ func openScanRoot(path string, binding rootBinding) (scanRoot, error) {
 	}
 	if binding.incarnation != "" {
 		observed, err := directoryIdentity(root, info)
-		if err != nil || observed != binding.incarnation {
+		if err != nil || observed != binding.incarnation || !shallowDirectoryFilesystem(root) {
 			return scanRoot{}, failure(contract.CodeUnavailableRoot, errors.Join(err, root.Close()))
 		}
 	}
