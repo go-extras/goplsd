@@ -3439,7 +3439,26 @@ A separate bounded product run compared clean builds of the ordinary scanner at 
 
 Indexed columns summarize medians across the four complete paired blocks. The median within-pair changes were **−0.5% for p50**, **+2.5% for p95**, and **−3.1% for CPU**, with lower values in 2/4, 2/4, and 3/4 pairs respectively. The **−5.9%** paired median footprint change varied with the live editor and its descendants. Each measured process served 60 exact saved-file reference calls and 30 editor calls. A separate candidate process also checked both first replies after a same-size, same-mtime external dependency edit against fresh independent gopls sessions. One baseline process was interrupted during the fifth block. Its paired candidate and two planned direct repeats did not start.
 
-This two-worktree series leaves the change experimental. It reproduces correct mixed behavior but establishes no repeatable whole-request improvement. The five-worktree comparison remains pending. [Raw product results, cold-probe samples and replay sources](../research/performance-evidence/darwin-shallow-proof-product-replay.json.gz) · [Preceding descriptor study](#closing-unused-shallow-roots-during-a-full-scan) · [Large-project comparison](#selected-build-against-direct-gopls)
+This two-worktree series reproduced correct mixed behavior and gave mixed whole-request timings. [Raw product results, cold-probe samples and replay sources](../research/performance-evidence/darwin-shallow-proof-product-replay.json.gz) · [Preceding descriptor study](#closing-unused-shallow-roots-during-a-full-scan) · [Large-project comparison](#selected-build-against-direct-gopls)
+
+##### Five worktrees and exact proof counts
+
+A separate five-worktree replay used source-stamped ordinary and candidate builds at `78aad5a` and `abd0ac7`, the same pinned Go and backend, and 69, 195, 195, 205, and 205 Go packages per closure. Each cohort included a live editor with an unsaved overlay. The indexed arms used explicit checkout roots, one semantic engine, and three external inventories. The native controls used the same reference probes. Each process served 40 exact saved-file calls and eight editor calls in the warm burst. The two indexed pairs reversed order. Each direct control ran once. Each process used a 224-descriptor limit, and the harness sampled global headroom and the owned process tree every 250 ms.
+
+| Mode and block | Warm p50, ms | Warm p95, ms | Whole-tree CPU, s | Settled footprint, MiB | Sampled peak tree FDs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd, block 1 | 75.6 | 213.0 | 2.560 | 673.5 | 150 |
+| Shared APFS checks, block 1 | 117.0 | 309.4 | 1.774 | 602.3 | 185 |
+| Ordinary goplsd, block 2 | 69.2 | 125.2 | 1.795 | 695.5 | 161 |
+| Shared APFS checks, block 2 | 117.3 | 250.8 | 2.002 | 658.4 | 168 |
+| Retained shared gopls | 63.4 | 136.3 | 1.416 | 584.7 | 30 |
+| Separate gopls processes | 39.1 | 56.0 | 1.451 | 978.2 | 110 |
+
+There were 40 complete external observations and 40 checkout observations in every indexed timing process. External observations rehashed zero bytes. A separate candidate process matched fresh independent gopls responses in all five checkouts after an equal-size, equal-mtime dependency edit. The protected series retained at least 265,158 sampled free system descriptors, including the diagnostic and oracle replays. The largest sampled owned-tree descriptor count was 233.
+
+The instrumented candidate recorded **3,872** qualified native check attempts across the 40 observations. **911** used an eligible completed proof from another observation. **362** missed the completed table while an eligible same-key proof was running. **436** had a completed proof older than the reader's admission; miss classifications can overlap. Six observations used zero shared proofs. The instrumented timing does not enter the paired comparison. Background activity varied across the samples.
+
+Keep the coalescer experimental. It removed nearly a quarter of qualified bulk checks while leaving the number of per-scope observations unchanged. Product latency increased in both paired blocks, and product CPU changed in opposite directions. Waiting for in-progress checks could cover at most the 362 recorded additional opportunities on the diagnostic schedule, and may add wait time. The larger opportunity is to eliminate repeated scope observations while preserving each request's file and workspace freshness. [Raw observations, descriptor samples, and diagnostic replay](../research/performance-evidence/darwin-shallow-proof-five-worktrees.json.gz)
 
 #### Closing unused shallow roots during a full scan
 
