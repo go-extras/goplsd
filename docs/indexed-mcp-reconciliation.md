@@ -3813,6 +3813,67 @@ this screen and exceeded shared gopls. The varied startup and warm timings
 need paired replication and the scale fixture does not exercise the 10-to-11
 transition. [Native race replay and raw ten-worktree screen](../research/performance-evidence/darwin-compiler-provenance-and-ten-worktrees.json.gz)
 
+##### Agent-only fanout from one commit
+
+Ten agents use one main checkout and nine linked Git worktrees. Each linked
+checkout changes a small source file from the common commit. All ten agents
+remain active during eight concurrent rounds of reference queries. The driver
+then creates an eleventh linked worktree from the common commit and waits for
+its first correct answer while each existing agent issues one additional
+reference query. No editor or editor backend is present. The indexed broker
+reports zero native sessions, ten live snapshots before the append, and eleven
+after it. Direct controls use the same backend over LSP with the corresponding
+reference scopes. The independent control ran once. Five broker/shared pairs
+reverse order. The Go build cache is warm, broker limits are extended, and
+the host is macOS arm64 APFS.
+
+| Mode | First correct answer, ms | Warm p50, ms | Tree footprint at ten, MiB | 10-to-11 plus existing calls, ms | 10-to-11 tree CPU, s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shared goplsd index | 1,231 | 108.6 | 108.1 | 754.0 | 1.85 |
+| Retained shared gopls | 677 | 55.3 | 256.9 | 304.5 | 0.92 |
+| Separate gopls processes | 428 | 31.7 | 1,204.6 | 268.5 | 0.73 |
+
+At ten worktrees, the indexed process tree used **58.3% less physical
+footprint** than shared gopls by paired median. All five pairs improved,
+with changes between −54.8% and −61.5%. All five indexed appends reused
+**205 package artifacts** and performed **zero additional type checks**.
+The indexed arm still performed **two extra Go metadata loads** per append.
+The combined append window took longer and used more CPU in all five pairs.
+Warm latency improved in one pair. Whole-tree CPU for the 80 warm requests
+was 4.17 s for the indexed broker, 2.29 s for retained shared gopls, and 2.56 s
+for separate gopls.
+
+The append wall time includes checkout creation, the original clients' fixed
+burst and the new agent. Process-tree CPU excludes the harness and its Git
+checkout creation process. The steady footprint is one Apple physical-footprint
+sample at a fixed half-second settle point before the warm burst. These are
+reference-query measurements. They leave the cost of diagnostics, unsupported
+indexed operations, and a native keeper fallback open.
+
+Two separate single-pair screens add a local package that imports the
+edited package. A body-only edit changed reference membership and reused
+205 of 206 package artifacts. An exported type change reused 204 artifacts
+and rechecked the edited package and its importer. Both controls returned
+the expected references for the edited symbol.
+
+| Eleventh worktree change | Indexed type checks | Indexed package hits | Indexed append, ms | Shared append, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Function body | 1 | 205 | 712.2 | 273.6 |
+| Exported return type | 2 | 204 | 1,260.5 | 281.2 |
+
+The four changed-worktree processes are single observations without a
+latency qualification claim. A setup attempt with an invalid import alias was
+discarded before timing and corrected. Across timed processes, at least
+265,505 system descriptors stayed free. The peak of 366 is a whole-tree
+sample across multiple processes subject to individual limits.
+
+The cached package payloads already avoid rebuilding an identical sibling.
+The remaining work for an identical admission is Go discovery, inventory and
+verification. Reusing the base graph must account for the selected build
+profile, dependency declarations and possible competing package providers.
+A commit ID identifies the starting tree, while working-tree edits and build
+inputs determine whether reuse remains valid. [Raw runs, both drivers, and replay](../research/performance-evidence/darwin-agent-only-worktree-fanout.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
