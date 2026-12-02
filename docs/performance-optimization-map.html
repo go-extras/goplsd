@@ -604,6 +604,12 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macGitRosterBatch">macOS · sharing fresh Git roster probes</option>
+            <option value="macRouteOverlap">macOS · Git overlap failed the freshness check</option>
+            <option value="macExplicitRegistration">macOS · explicitly registered checkout roots</option>
+            <option value="macPureGoRouting">macOS · fixture-only Go routing vs. direct gopls</option>
+            <option value="macTwoGitTrace">macOS · where two Git commands delay the request</option>
+            <option value="macGitRoster">macOS · one fewer Git process per warm request</option>
             <option value="macGitLauncher">macOS · system Git launcher vs selected Git</option>
             <option value="macWorktreeConfig">macOS · worktree configuration guard</option>
             <option value="macReaderTimeline">macOS · external wait and execution</option>
@@ -969,6 +975,422 @@
           ]
         ]
       },
+      macGitRosterBatch: {
+        "title": "Sharing fresh Git roster probes among simultaneous readers",
+        "context": "Five worktrees, five saved-file agents and one editor. Five paired broker runs. The direct controls used the same fixture and backend in a separate series. The candidate kept the per-checkout Git command.",
+        "evidence": "sharing-one-git-roster-probe-among-simultaneous-readers",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls (earlier)",
+            "direct",
+            4.295375,
+            5.4365205,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Shared gopls (earlier)",
+            "direct",
+            3.5438955,
+            4.5104165,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd #81",
+            "baseline",
+            157.082312,
+            167.136771,
+            2.351301125000001,
+            321.36608123779297,
+            116
+          ],
+          [
+            "Shared roster experiment",
+            "candidate",
+            161.344417,
+            167.8967915,
+            2.1412573749999986,
+            419.3035583496094,
+            116
+          ]
+        ]
+      },
+      macRouteOverlap: {
+        "title": "Overlapping Git routing with index verification",
+        "context": "5 paired processes per broker. Five worktrees, five saved-file agents and one editor. The direct controls used the same fixture and backend in a separate series. The candidate kept both Git commands. The later synchronized test found an obsolete result marked fresh. The speedup is shown for the rejected build.",
+        "evidence": "overlapping-git-routing-with-index-verification",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls (earlier)",
+            "direct",
+            4.295375,
+            5.4365205,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Shared gopls (earlier)",
+            "direct",
+            3.5438955,
+            4.5104165,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd #81",
+            "baseline",
+            241.62797949999998,
+            243.62687449999999,
+            2.561361708333333,
+            407.35047912597656,
+            116
+          ],
+          [
+            "Overlapping verification",
+            "candidate",
+            133.8858755,
+            151.8309165,
+            2.329334208333334,
+            314.85047912597656,
+            116
+          ]
+        ]
+      },
+      macExplicitRegistration: {
+        "title": "Explicit checkout registration with the ordinary broker",
+        "context": "5 paired processes per broker. Five worktrees, five saved-file agents and one editor. The same binary used both registration policies. Explicit roots have no Git-managed discovery or membership. Direct controls ran separately.",
+        "evidence": "registering-five-fixed-checkout-directories",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls",
+            "direct",
+            4.7710937499999995,
+            5.8482915,
+            0.1345606874999996,
+            585.4463348388672,
+            66.0
+          ],
+          [
+            "Shared gopls",
+            "direct",
+            5.65605175,
+            7.22954175,
+            0.1569472708333337,
+            401.90792083740234,
+            18.0
+          ],
+          [
+            "Git discovery",
+            "baseline",
+            141.532812,
+            154.978125,
+            2.294690291666667,
+            323.80358123779297,
+            116
+          ],
+          [
+            "Explicit checkout roots",
+            "candidate",
+            46.341291999999996,
+            50.934354,
+            0.6346234583333334,
+            412.61614990234375,
+            116
+          ]
+        ]
+      },
+      macPureGoRouting: {
+        "title": "Replacing two Git commands on a qualified test checkout",
+        "context": "Five worktrees, five saved-file agents and one editor. Five paired broker runs. Direct gopls controls on the same fixture and backend ran separately. The Go reader recognizes only the generated fixture.",
+        "evidence": "where-warm-requests-spend-time-with-two-git-commands",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls (earlier)",
+            "direct",
+            4.295375,
+            5.4365205,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Shared gopls (earlier)",
+            "direct",
+            3.5438955,
+            4.5104165,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd #81",
+            "baseline",
+            168.9632085,
+            172.560167,
+            2.383880541666665,
+            363.88170623779297,
+            116
+          ],
+          [
+            "Fixture-only Go reader",
+            "candidate",
+            50.9893125,
+            54.676729,
+            0.6078501666666654,
+            414.63175201416016,
+            116
+          ]
+        ]
+      },
+      macTwoGitTrace: {
+        "title": "Where the broker spends time on a warm request",
+        "context": "Two instrumented processes, 40 saved-file calls each. Each column gives a per-request median. Checkout and external verification overlap. The external scan can serve several clients.",
+        "evidence": "where-warm-requests-spend-time-with-two-git-commands",
+        "metrics": [
+          [
+            "Two Git commands",
+            "ms",
+            2
+          ],
+          [
+            "Other routing work",
+            "ms",
+            2
+          ],
+          [
+            "Index lookup",
+            "ms",
+            2
+          ],
+          [
+            "Checkout verification after lookup",
+            "ms",
+            2
+          ],
+          [
+            "Wait for a shared external scan",
+            "ms",
+            2
+          ],
+          [
+            "External scan",
+            "ms",
+            2
+          ],
+          [
+            "Entire checked binding",
+            "ms",
+            2
+          ]
+        ],
+        "rows": [
+          [
+            "Trace 1",
+            "baseline",
+            142.3498955,
+            4.712313,
+            0.11002100000000001,
+            0.6928125,
+            13.530146,
+            30.751770999999998,
+            189.65531249999998
+          ],
+          [
+            "Trace 2",
+            "candidate",
+            113.23210399999999,
+            4.2261465000000005,
+            0.1095005,
+            0.497354,
+            13.7227705,
+            24.988312999999998,
+            164.3450005
+          ]
+        ]
+      },
+      macGitRoster: {
+        "title": "One fewer Git process per warm request",
+        "context": "Five worktrees, five saved-file agents and one editor. The paired goplsd builds use the system Git. The direct controls used the same fixture and backend in a separate series.",
+        "evidence": "combining-apple-git-setup-and-the-worktree-roster",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls (earlier)",
+            "direct",
+            4.295375,
+            5.4365205,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Shared gopls (earlier)",
+            "direct",
+            3.5438955,
+            4.5104165,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd master",
+            "baseline",
+            245.3648955,
+            257.8818125,
+            3.1105907916666666,
+            332.28804779052734,
+            116
+          ],
+          [
+            "goplsd with combined Git probe",
+            "candidate",
+            146.05825,
+            159.12650000000002,
+            2.3440353333333324,
+            320.10052490234375,
+            116
+          ]
+        ]
+      },
       macGitLauncher: {
         "title": "What does the macOS Git launcher cost?",
         "context": "Five concurrent saved-file agents and one editor. The paired goplsd runs use one ordinary binary. Both direct gopls controls are from the preceding series on the same fixture and backend.",
@@ -1041,7 +1463,7 @@
       },
       macWorktreeConfig: {
         "title": "Native routing with worktree configuration fallback",
-        "context": "Both arms use native Git on the ordinary five-worktree layout. Five matched process pairs. Both worktree redirection cases were exercised in separate correctness trials.",
+        "context": "Both arms use native Git on the ordinary five-worktree layout. Five matched process pairs. Both worktree redirection cases were exercised in separate correctness trials. Four further cases disagreed with fresh Git CLI resolution. This package remains experimental.",
         "evidence": "git-configuration-and-warm-worktree-membership",
         "metrics": [
           [

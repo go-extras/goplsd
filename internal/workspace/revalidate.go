@@ -145,7 +145,7 @@ func (e *resolutionEvidence) matches(ctx context.Context, p project.Project, pre
 	if err != nil || root != previous.Root {
 		return false
 	}
-	checkouts, err := e.owner.discover(ctx, p, checkoutScope{target: root, includeNested: true})
+	checkouts, err := e.owner.discover(ctx, p, checkoutScope{target: root, includeNested: true, warmBinding: true})
 	if err != nil {
 		return false
 	}

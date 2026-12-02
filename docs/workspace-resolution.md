@@ -65,8 +65,11 @@ unavailable rather than falling back to an inode that the filesystem may reuse.
 
 Discovery is bounded by a 30-second operation deadline and 10 seconds per command.
 The resolver reports unavailable roots separately and never erases registration
-intent on a failed scan. `discovery: none` selects a Git-less directory directly.
-No shell interprets path arguments.
+intent on a failed scan. With `discovery: none`, the configured directory is
+the fixed checkout root even when it contains Git metadata. The broker checks
+physical directory identity and source freshness. Register each root separately
+with this policy. For automatic worktree enumeration and Git membership checks,
+choose `discovery: git`. No shell interprets path arguments.
 
 ## Go workspace and dependency scope
 

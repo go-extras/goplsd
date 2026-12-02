@@ -161,6 +161,8 @@ semantic request, and verifies divergent reference locations across worktrees.
 
 Use the [recorded warm request trace](indexed-mcp-reconciliation.md#where-a-warm-macos-query-waits) to compare Git discovery with the two concurrent input checks. A checkout with unambiguous canonical Git output uses one process to verify its top-level, common, and worktree directories. Other output retains the per-path queries.
 
+For a retained binding on macOS, the system Git can report the primary checkout's common directory during the porcelain worktree listing. The resolver accepts the exact setup for a physical primary `.git` directory and checks its identity before and after the command. Git still verifies each selected worktree's membership after enumeration. Linked registrations, alternate executables and unfamiliar layouts use ordinary discovery. When the platform omits the requested setup output, the resolver remembers that capability for its lifetime. [Git setup tracing](https://git-scm.com/docs/git#Documentation/git.txt-GITTRACESETUP)
+
 On macOS a direct, qualified Go SDK can retain a content proof for its executable.
 Two equal nonzero Darwin data generations bracket the initial hash of the same
 inode. Each warm binding opens the file for reading and checks the current
