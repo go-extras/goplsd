@@ -617,6 +617,9 @@
             <option value="macSave">macOS · save in a large checkout</option>
             <option value="macCold">macOS · cold client attach</option>
             <option value="macEncoder76">macOS · cost of indexing public Go packages</option>
+            <option value="macColdIndex78">macOS · first correct answers on a large checkout</option>
+            <option value="macMixedTen78">macOS · 10 active worktrees and one editor</option>
+            <option value="macMixedFive78">macOS · 5 active worktrees and one editor</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
         </div>
@@ -1563,6 +1566,27 @@
                ["Shared gopls", "baseline", 49.4, 45.2, 1050.3, 2.94, 0.25, 4.56],
                ["goplsd observer", "baseline", 634.2, 356.7, 1361.6, 0.326, 1.43, 1.81],
                ["goplsd observer + repair", "candidate", 550.6, 298.4, 1300.8, 0.335, 1.31, 1.78]]
+      },
+      macColdIndex78: {
+        title: "First correct answers on a large checkout",
+        context: "Five fresh master/PR pairs; one fresh process per direct gopls mode. All arms used identical offline inputs and the same two initial probes. Warm latency and settled physical footprint are separate metrics.",
+        evidence: "current-large-workload-comparison",
+        metrics: [["Attach through two correct pairs", "s", 2], ["Attach CPU, product tree", "s", 2], ["Warm query pair", "ms", 1], ["Settled tree footprint", "GiB", 3]],
+        rows: [["Master", "baseline", 50.2914, 44.0937, 405.3702, 0.7606], ["PR #78", "candidate", 30.6549, 31.9961, 388.5178, 0.6391], ["Independent gopls", "baseline", 16.3946, 53.0576, 55.9396, 3.2357], ["Retained shared gopls", "baseline", 14.6783, 52.2246, 26.8579, 3.1386]]
+      },
+      macMixedFive78: {
+        title: "5 active worktrees and one editor",
+        context: "One cohort per mode. Each of 5 saved-file agents verified eight warm pairs while the native editor queried its own overlay. The direct controls used the same inputs in an earlier run.",
+        evidence: "large-mixed-workload-against-native-sessions",
+        metrics: [["Warm query pair", "ms", 1], ["Concurrent burst CPU", "s", 2], ["Settled tree footprint", "GiB", 3], ["Peak tree footprint", "GiB", 3]],
+        rows: [["Master", "baseline", 986.5075, 39.6562, 3.870403, 5.549248], ["PR #78", "candidate", 1077.3046, 40.7495, 3.531948, 6.023996], ["Independent gopls · earlier", "baseline", 51.0891, 4.6615, 15.255727, 15.698201], ["Retained shared gopls · earlier", "baseline", 49.0214, 3.7719, 10.759882, 11.397928]]
+      },
+      macMixedTen78: {
+        title: "10 active worktrees and one editor",
+        context: "One cohort per mode. Each of 10 saved-file agents verified eight warm pairs while the native editor queried its own overlay. The direct controls used the same inputs in an earlier run. Independent gopls admitted 6/10 before the 18 GiB guard stopped the run. It produced no warm or settled sample.",
+        evidence: "large-mixed-workload-against-native-sessions",
+        metrics: [["Warm query pair", "ms", 1], ["Concurrent burst CPU", "s", 2], ["Settled tree footprint", "GiB", 3], ["Peak tree footprint", "GiB", 3]],
+        rows: [["Master", "baseline", 764.0015, 63.6566, 3.77539, 6.05752], ["PR #78", "candidate", 758.135, 62.8804, 3.783126, 5.414543], ["Retained shared gopls · earlier", "baseline", 43.1899, 4.2156, 10.276804, 11.229258]]
       },
       macEncoder76: {
         title: "Building the symbol index",
