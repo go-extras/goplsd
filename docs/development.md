@@ -129,6 +129,14 @@ enabled only for qualified macOS generation counters and qualified Linux
 mounts with multigrain change timestamps, and otherwise reads and hashes the
 file. The [reconciliation report](indexed-mcp-reconciliation.md#reusing-qualified-content-identities)
 documents the safety boundary, measured result, and raw evidence.
+On APFS, the verifier can check selected regular files in a shallow package
+directory using two bounded `getattrlistbulk` passes. It compares each file's
+identity, nonzero generation, size, mode, and modification time. It checks
+directory membership separately using the pinned directory's identity,
+generation, timestamps, and current list and search access. A changed or
+unsupported directory is enumerated again. Individual file checks handle
+incomplete bulk results. Every directory stream closes in the same pass.
+
 On qualified Linux and macOS hosts, the scanner also retains a compact directory
 validation manifest for an immutable snapshot. An unchanged observation
 validates path-contiguous subtrees with at most four workers, hashes inputs that
@@ -148,6 +156,16 @@ verify their inputs. The service test
 `TestIndexedCheckoutEventPublishesBeforeQuery` makes an equal-size atomic
 replacement with restored mtime, waits for publication without sending a
 semantic request, and verifies divergent reference locations across worktrees.
+
+Use the [recorded warm request trace](indexed-mcp-reconciliation.md#where-a-warm-macos-query-waits) to compare Git discovery with the two concurrent input checks. A checkout with unambiguous canonical Git output uses one process to verify its top-level, common, and worktree directories. Other output retains the per-path queries.
+
+On macOS a direct, qualified Go SDK can retain a content proof for its executable.
+Two equal nonzero Darwin data generations bracket the initial hash of the same
+inode. Each warm binding opens the file for reading and checks the current
+device, inode, birth time, and generation. A different or unavailable proof
+uses the full digest, including when a writable mapping suppresses generation
+information. The resolver still checks the SDK path, defaults, module, and
+checkout membership. See the [SDK routing trial](indexed-mcp-reconciliation.md#checking-the-go-executable-on-a-warm-route).
 
 The Linux journal retains coverage only for supported filesystems across the
 observed directory and file paths. It polls the mount namespace before reusing

@@ -29,6 +29,7 @@ type reuseManifest struct {
 	scope       Options // Pin owns the maps and slices for this immutable observation.
 	nodes       []reuseManifestNode
 	roots       []int
+	bulkShallow map[string]int
 	shallow     []reuseShallowRoot
 	hashedBytes int64
 	reusedBytes int64
@@ -44,8 +45,17 @@ type reuseManifestNode struct {
 }
 
 type reuseShallowRoot struct {
-	path     string
-	children []string
+	path       string
+	children   []string
+	membership shallowDirectoryState
+	bulkFiles  []int
+}
+
+// A reuse attempt owns changes to its shallow evidence. A failed attempt
+// leaves the published manifest and its evidence untouched.
+type shallowReuse struct {
+	roots   []reuseShallowRoot
+	changed bool
 }
 
 // PrepareReuse attaches an in-memory validation plan to a restored immutable
@@ -131,6 +141,27 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 	for index := range manifest.shallow {
 		slices.Sort(manifest.shallow[index].children)
 	}
+	if supportsShallowBulk && len(shallowByPath) != 0 {
+		for _, index := range manifest.roots {
+			node := manifest.nodes[index]
+			group, ok := shallowByPath[node.base]
+			entry := snapshot.Entries[node.path]
+			if ok && filepath.Dir(node.path) == node.base && entry.Mode.IsRegular() && entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
+				manifest.shallow[group].bulkFiles = append(manifest.shallow[group].bulkFiles, index)
+			}
+		}
+		for index := range manifest.shallow {
+			root := &manifest.shallow[index]
+			if bulkShallowFileCount(len(root.bulkFiles)) {
+				if manifest.bulkShallow == nil {
+					manifest.bulkShallow = make(map[string]int)
+				}
+				manifest.bulkShallow[root.path] = index
+			} else {
+				root.bulkFiles = nil
+			}
+		}
+	}
 	return manifest
 }
 
@@ -208,7 +239,8 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath, hint) {
 		return Snapshot{}, false, nil
 	}
-	if !validateReuseShallow(ctx, options, manifest) {
+	shallow := shallowReuse{roots: manifest.shallow}
+	if !shallow.validate(ctx, options) {
 		return Snapshot{}, false, nil
 	}
 	if !validateReuseExplicit(ctx, options, previous.Entries) {
@@ -244,7 +276,7 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
 	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath, hint) ||
-		!validateReuseShallow(ctx, options, manifest) || !validateReuseExplicit(ctx, options, previous.Entries) {
+		!shallow.validate(ctx, options) || !validateReuseExplicit(ctx, options, previous.Entries) {
 		return Snapshot{}, false, nil
 	}
 	providers, ok := reuseGoProviders(ctx, options)
@@ -267,6 +299,11 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 			return Snapshot{}, false, nil
 		}
 		roots[path] = RootIdentity{Physical: pinned.physical, Info: pinned.info}
+	}
+	if shallow.changed {
+		updated := *manifest
+		updated.shallow = shallow.roots
+		manifest = &updated
 	}
 	return Snapshot{
 		// Fingerprint maps are immutable after publication, so an unchanged
@@ -408,12 +445,20 @@ func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.F
 	return child < 0
 }
 
-func validateReuseShallow(ctx context.Context, options Options, manifest *reuseManifest) bool {
-	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root)}
+func (observed *shallowReuse) validate(ctx context.Context, options Options) bool {
+	cache := reuseParentCache{options: options, opened: make(map[string]*os.Root)}
 	defer cache.close()
-	for _, shallow := range manifest.shallow {
+	for index, shallow := range observed.roots {
 		if ctx.Err() != nil {
 			return false
+		}
+		binding, bound := options.bindings[shallow.path]
+		if !bound || binding.physical != shallow.path {
+			return false
+		}
+		before, qualified := observeShallowDirectory(binding)
+		if qualified && before == shallow.membership {
+			continue
 		}
 		root, ok := cache.base(shallow.path)
 		if !ok {
@@ -431,6 +476,19 @@ func validateReuseShallow(ctx context.Context, options Options, manifest *reuseM
 			return nil
 		}); err != nil {
 			return false
+		}
+		var verified shallowDirectoryState
+		if qualified && shallowDirectoryFilesystem(root) {
+			if after, current := observeShallowDirectory(binding); current && before == after {
+				verified = after
+			}
+		}
+		if shallow.membership != verified {
+			if !observed.changed {
+				observed.roots = slices.Clone(observed.roots)
+				observed.changed = true
+			}
+			observed.roots[index].membership = verified
 		}
 	}
 	return true
@@ -583,13 +641,16 @@ func validateReusePrefixes(ctx context.Context, options Options, manifest *reuse
 }
 
 type reuseParentCache struct {
-	repairHint *reuseRepairHints
-	options    Options
-	manifest   *reuseManifest
-	opened     map[string]*os.Root
-	reusePath  contentReuseDomains
-	reuseFS    map[uint64]bool
-	buffer     [32 << 10]byte
+	bulk        bulkDirectoryProof
+	shallowPath string
+	shallowOK   bool
+	repairHint  *reuseRepairHints
+	options     Options
+	manifest    *reuseManifest
+	opened      map[string]*os.Root
+	reusePath   contentReuseDomains
+	reuseFS     map[uint64]bool
+	buffer      [32 << 10]byte
 }
 
 func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fingerprint, index int) bool {
@@ -597,6 +658,24 @@ func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fing
 	if node.path == node.base {
 		root, ok := c.base(node.base)
 		return ok && c.validateRootNode(ctx, root, entries, index)
+	}
+	if supportsShallowBulk {
+		if group, ok := c.manifest.bulkShallow[node.base]; ok {
+			root := c.manifest.shallow[group]
+			if _, selected := slices.BinarySearch(root.bulkFiles, index); selected {
+				if c.shallowPath != root.path {
+					parent, ok := c.parent(index)
+					if !ok {
+						return false
+					}
+					c.shallowPath = root.path
+					c.shallowOK = c.bulk.matchesShallow(ctx, parent, c.manifest, entries, root.bulkFiles)
+				}
+				if c.shallowOK {
+					return ctx.Err() == nil
+				}
+			}
+		}
 	}
 	parent, ok := c.parent(index)
 	return ok && c.validateNode(ctx, parent, entries, index)

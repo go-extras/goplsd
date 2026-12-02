@@ -224,15 +224,29 @@ func (r *Resolver) checkoutMembership(ctx context.Context, git, root, common str
 	if err != nil {
 		return "", err
 	}
-	// Query each path separately: Git's rev-parse output is newline terminated,
-	// and newline characters inside legal checkout paths must stay intact.
+	// Git does not escape newlines in these paths. A complete three-line
+	// response proves its boundaries. Paths with embedded newlines use the
+	// individual queries below. Both paths check the same physical identities.
+	paths, err := r.command(ctx, git, root, environment, []string{"rev-parse", "--path-format=absolute",
+		"--show-toplevel", "--git-common-dir", "--absolute-git-dir"})
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "", err
+	}
+	if err == nil {
+		parts := strings.SplitN(string(paths), "\n", 5)
+		if len(parts) == 4 && parts[3] == "" && filepath.IsAbs(parts[0]) && filepath.IsAbs(parts[1]) && filepath.IsAbs(parts[2]) {
+			if !sameCheckoutPath(parts[0], root) || !sameCheckoutPath(parts[1], common) {
+				return "", errors.New("listed checkout no longer belongs to the registered repository")
+			}
+			return project.CanonicalPath(parts[2])
+		}
+	}
 	for _, query := range []struct{ flag, expected string }{{"--show-toplevel", root}, {"--git-common-dir", common}} {
 		data, err := r.command(ctx, git, root, environment, []string{"rev-parse", "--path-format=absolute", query.flag})
 		if err != nil {
 			return "", err
 		}
-		path, err := project.CanonicalPath(strings.TrimSuffix(string(data), "\n"))
-		if err != nil || !Contains(path, query.expected) || !Contains(query.expected, path) {
+		if !sameCheckoutPath(strings.TrimSuffix(string(data), "\n"), query.expected) {
 			return "", errors.New("listed checkout no longer belongs to the registered repository")
 		}
 	}
@@ -241,6 +255,11 @@ func (r *Resolver) checkoutMembership(ctx context.Context, git, root, common str
 		return "", err
 	}
 	return project.CanonicalPath(strings.TrimSuffix(string(data), "\n"))
+}
+
+func sameCheckoutPath(raw, expected string) bool {
+	path, err := project.CanonicalPath(raw)
+	return err == nil && Contains(path, expected) && Contains(expected, path)
 }
 
 func physicalCheckout(projectID string, checkout Checkout, common string) (Checkout, error) {

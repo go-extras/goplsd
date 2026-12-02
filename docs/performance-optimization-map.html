@@ -601,6 +601,18 @@
           <label>Workload<select id="index-study">
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
+            <option value="macSharingCounts">macOS · what worktrees actually share</option>
+            <option value="macSDKProof">macOS · SDK executable on a warm route</option>
+            <option value="macLexicalCoverage">macOS · scope of local-variable proofs</option>
+            <option value="macQueryScope">macOS · local variable vs exported function</option>
+            <option value="macExternalRoots">macOS · SDK and module-cache verification</option>
+            <option value="macExternalProof">macOS · external directory verification</option>
+            <option value="macDirectSave">macOS · save and warm requests</option>
+            <option value="macDirectFive" selected>macOS · 5 worktrees + editor</option>
+            <option value="macDirectTen">macOS · 10 to 11 worktrees + editor</option>
+            <option value="macIntegratedBlocks">macOS · five paired verifier trials</option>
+            <option value="macNative">macOS · Git routing and direct gopls</option>
+            <option value="macCritical">macOS · warm request critical path</option>
             <option value="macMap">macOS · dependency reuse after a save</option>
             <option value="macSave">macOS · save in a large checkout</option>
             <option value="macCold">macOS · cold client attach</option>
@@ -855,6 +867,677 @@
                ["Batch with serial APFS proof", "baseline", 248.9, 2.062],
                ["Batch with parallel APFS proof", "candidate", 192.7, 1.587],
                ["Batch with grouped Git checks", "candidate", 145.0, 1.184]]
+      },
+      macSharingCounts: {
+        "title": "What does a new worktree reuse?",
+        "context": "Saved-file MCP on the SDK-proof build. The one-, five- and ten-checkout bursts had 12, 40 and 80 verified request pairs. Five and ten also had a native editor. Engine counters exclude work performed inside the separate editor backend.",
+        "evidence": "what-identical-worktrees-actually-shared",
+        "metrics": [
+          [
+            "Type checks through the warm burst",
+            "checks",
+            0
+          ],
+          [
+            "Semantic artifact hits through the warm burst",
+            "hits",
+            0
+          ],
+          [
+            "External inventories retained",
+            "inventories",
+            0
+          ],
+          [
+            "Checkout scans during the warm window",
+            "scans",
+            0
+          ],
+          [
+            "External scans during the warm window",
+            "scans",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "1 worktree",
+            "candidate",
+            2044,
+            0,
+            1,
+            12,
+            12
+          ],
+          [
+            "5 worktrees",
+            "candidate",
+            2044,
+            8180,
+            1,
+            40,
+            17
+          ],
+          [
+            "10 worktrees",
+            "candidate",
+            2044,
+            18405,
+            1,
+            80,
+            32
+          ]
+        ]
+      },
+      macSDKProof: {
+        "title": "Reusing the SDK digest in a verified warm request",
+        "context": "One active worktree. Five completed fresh-process pairs and one candidate initialization timeout. Sixty verified requests per matched broker arm. The two direct controls used the same points in the earlier eight-sample trial.",
+        "evidence": "checking-the-go-executable-on-a-warm-route",
+        "metrics": [
+          [
+            "Complete definition and references request",
+            "ms",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls",
+            "baseline",
+            20.2715835
+          ],
+          [
+            "Retained shared gopls",
+            "baseline",
+            19.815645500000002
+          ],
+          [
+            "Ordinary #74",
+            "baseline",
+            166.11450000000002
+          ],
+          [
+            "With SDK proof",
+            "candidate",
+            153.6311665
+          ]
+        ]
+      },
+      macLexicalCoverage: {
+        "title": "Which local-variable references can one file determine?",
+        "context": "Share of explicit short-declared variables and their source positions, including declarations. The syntax result matched the type checker for every accepted group. Client request frequency and full MCP latency require separate measurements.",
+        "evidence": "how-often-can-one-file-determine-the-reference-set",
+        "metrics": [
+          [
+            "Eligible variables",
+            "%",
+            1
+          ],
+          [
+            "Eligible positions",
+            "%",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Large checkout",
+            "candidate",
+            48.37409172591609,
+            49.009981211322255
+          ],
+          [
+            "Public goplsd checkout",
+            "baseline",
+            45.22913438122648,
+            47.22222222222222
+          ]
+        ]
+      },
+      macQueryScope: {
+        "title": "Local and exported queries on the same checkout",
+        "context": "The same eight warm pairs in each matched cohort, split by their alternating target. Four verified observations per cell. The local variable has three references in one function. The exported function spans two directories.",
+        "evidence": "can-a-local-variable-request-use-a-smaller-proof",
+        "metrics": [
+          [
+            "Exported function",
+            "ms",
+            1
+          ],
+          [
+            "Local variable",
+            "ms",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls",
+            "baseline",
+            33.325375,
+            7.752708
+          ],
+          [
+            "Retained shared gopls",
+            "baseline",
+            32.978417,
+            7.365562
+          ],
+          [
+            "Ordinary goplsd",
+            "candidate",
+            157.2060415,
+            158.503625
+          ]
+        ]
+      },
+      macExternalRoots: {
+        "title": "Warm external verification by input root",
+        "context": "One saved-file client, twelve fresh requests. The wall time merges concurrent intervals. SDK and module-cache times sum all worker intervals and can exceed wall time. Other external roots had zero visits in this fixture.",
+        "evidence": "which-external-roots-account-for-warm-verification",
+        "metrics": [
+          [
+            "Elapsed wall time",
+            "ms",
+            2
+          ],
+          [
+            "Go SDK worker / serial time",
+            "ms",
+            2
+          ],
+          [
+            "Module-cache worker / serial time",
+            "ms",
+            2
+          ]
+        ],
+        "rows": [
+          [
+            "Check header coverage",
+            "baseline",
+            3.323875,
+            1.0255435,
+            2.2896894999999997
+          ],
+          [
+            "Verify directory membership twice",
+            "baseline",
+            34.6151665,
+            10.4525,
+            24.022604
+          ],
+          [
+            "Check explicit inputs twice",
+            "baseline",
+            7.001000499999996,
+            0.0,
+            6.994521000000001
+          ],
+          [
+            "Verify files in parallel",
+            "baseline",
+            45.973208500000005,
+            44.570479000000006,
+            126.1496035
+          ],
+          [
+            "Check potential package providers",
+            "baseline",
+            0.2841875000000016,
+            0.0,
+            0.28402099999999997
+          ],
+          [
+            "Recheck physical root bindings",
+            "baseline",
+            15.740541499999992,
+            3.0655015,
+            12.682399499999999
+          ]
+        ]
+      },
+      macExternalProof: {
+        "title": "External dependency checks with native Git routing",
+        "context": "One saved-file client, one large checkout, twelve alternating definition/references requests per process. Two opposite orderings compare three filesystem modes. The independent and shared gopls controls are from an earlier matched workload. See the evidence table for the descriptor cost of keeping directories open.",
+        "evidence": "checking-external-package-directories-on-the-integrated-revision",
+        "metrics": [
+          [
+            "Warm pair median",
+            "ms",
+            1
+          ],
+          [
+            "CPU per 12 pairs",
+            "s",
+            2
+          ],
+          [
+            "Settled physical footprint",
+            "GiB",
+            3
+          ]
+        ],
+        "rows": [
+          [
+            "Direct independent gopls (prior)",
+            "baseline",
+            22.01,
+            0.478,
+            2.934
+          ],
+          [
+            "Direct shared gopls (prior)",
+            "baseline",
+            23.52,
+            0.504,
+            2.838
+          ],
+          [
+            "Native routing + scalar proof",
+            "baseline",
+            182.47564549999998,
+            5.812459124999998,
+            0.3434927240014076
+          ],
+          [
+            "Native routing + bulk proof",
+            "candidate",
+            117.17937549999999,
+            5.654731437499999,
+            0.6058217696845531
+          ],
+          [
+            "Native routing + retained streams",
+            "candidate",
+            125.12170850000001,
+            5.84580166666667,
+            0.6056615523993969
+          ]
+        ]
+      },
+      macDirectSave: {
+        "title": "Save and warm requests",
+        "context": "One fresh cohort per arm. Same pinned backend and oracle. Product-tree physical footprint, extended limits and a 4,096 descriptor ceiling per process. Each displayed arm completed. A separate trace of the ordinary build measured 50.3 ms in routing and 0.85 ms in lookup. Checkout and external checks ran concurrently (68.4 and 114.4 ms).",
+        "evidence": "selected-build-against-direct-gopls",
+        "metrics": [
+          [
+            "Warm pair median",
+            "ms",
+            1
+          ],
+          [
+            "CPU per warm burst",
+            "s",
+            2
+          ],
+          [
+            "Settled physical footprint",
+            "GiB",
+            3
+          ],
+          [
+            "Settled process-tree FDs",
+            "FDs",
+            0
+          ],
+          [
+            "Immediate write to correct",
+            "ms",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls",
+            "baseline",
+            20.2715835,
+            0.3483060000000009,
+            2.927432708442211,
+            11,
+            53.6295625
+          ],
+          [
+            "Retained shared gopls",
+            "baseline",
+            19.815645500000002,
+            0.3418723750000012,
+            2.855579026043415,
+            13,
+            52.52820800000001
+          ],
+          [
+            "goplsd · grouped Git + APFS",
+            "candidate",
+            158.22775000000001,
+            3.6788305416666667,
+            0.6348896622657776,
+            25,
+            306.275854
+          ],
+          [
+            "goplsd · libgit2 + APFS",
+            "candidate",
+            98.796479,
+            2.9392547916666665,
+            0.7869283258914948,
+            25,
+            251.75929150000002
+          ]
+        ]
+      },
+      macDirectFive: {
+        "title": "5 worktrees + editor",
+        "context": "One fresh cohort per arm. Same pinned backend and oracle. Product-tree physical footprint, extended limits and a 4,096 descriptor ceiling per process. Each displayed arm completed.",
+        "evidence": "selected-build-against-direct-gopls",
+        "metrics": [
+          [
+            "Warm pair median",
+            "ms",
+            1
+          ],
+          [
+            "CPU per warm burst",
+            "s",
+            2
+          ],
+          [
+            "Settled physical footprint",
+            "GiB",
+            3
+          ],
+          [
+            "Settled process-tree FDs",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls",
+            "baseline",
+            51.089146,
+            4.661464875000007,
+            15.255726613104343,
+            66
+          ],
+          [
+            "Retained shared gopls",
+            "baseline",
+            49.021354,
+            3.7718617916666517,
+            10.759881623089314,
+            18
+          ],
+          [
+            "goplsd · grouped Git + APFS",
+            "candidate",
+            346.23075,
+            23.33870433333334,
+            5.564128831028938,
+            131
+          ],
+          [
+            "goplsd · libgit2 + APFS",
+            "candidate",
+            330.5852085,
+            21.461432625000015,
+            6.199352130293846,
+            131
+          ]
+        ]
+      },
+      macDirectTen: {
+        "title": "10 to 11 worktrees + editor",
+        "context": "One fresh cohort per arm. Same pinned backend and oracle. Product-tree physical footprint, extended limits and a 4,096 descriptor ceiling per process. Independent gopls verified 6 initial clients out of 10. local process-tree footprint guard reached.",
+        "evidence": "selected-build-against-direct-gopls",
+        "metrics": [
+          [
+            "Warm pair median",
+            "ms",
+            1
+          ],
+          [
+            "CPU per warm burst",
+            "s",
+            2
+          ],
+          [
+            "Settled physical footprint",
+            "GiB",
+            3
+          ],
+          [
+            "Settled process-tree FDs",
+            "FDs",
+            0
+          ],
+          [
+            "11th client to correct",
+            "ms",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Retained shared gopls",
+            "baseline",
+            43.1899375,
+            4.215568125000004,
+            10.276803709566593,
+            23,
+            7881.931667
+          ],
+          [
+            "goplsd · grouped Git + APFS",
+            "candidate",
+            427.858167,
+            48.200641916666626,
+            6.1741025894880295,
+            226,
+            6237.781042
+          ],
+          [
+            "goplsd · libgit2 + APFS",
+            "candidate",
+            398.4732295,
+            42.342915791666684,
+            5.339324735105038,
+            226,
+            5993.444416
+          ]
+        ]
+      },
+      macIntegratedBlocks: {
+        "title": "Five paired trials of the APFS verifier",
+        "context": "One saved-file agent in a large checkout. Each block started the three builds in a different or reversed order. All 15 fresh processes served 12 verified definition/references pairs. The chart pools latency across 60 pairs per build and shows the median process burst CPU and settled product-tree footprint.",
+        "evidence": "five-paired-comparisons-of-the-combined-candidate",
+        "metrics": [
+          [
+            "Warm pair median",
+            "ms",
+            1
+          ],
+          [
+            "CPU per 12 pairs",
+            "s",
+            2
+          ],
+          [
+            "Settled physical footprint",
+            "GiB",
+            3
+          ]
+        ],
+        "rows": [
+          [
+            "Grouped Git + individual checks",
+            "baseline",
+            217.496354,
+            5.954526375,
+            0.5881673395633698
+          ],
+          [
+            "Grouped Git + APFS bulk (PR)",
+            "candidate",
+            143.394979,
+            5.383758708333332,
+            0.6788045018911362
+          ],
+          [
+            "libgit2 + APFS bulk (research)",
+            "candidate",
+            119.771646,
+            5.923247916666664,
+            0.8662435114383698
+          ]
+        ]
+      },
+      macNative: {
+        "title": "Replacing Git processes on the warm path",
+        "context": "One large worktree. Each integrated mode has 5 complete paired trials and 12 verified definition/references requests per process. Direct independent and retained shared gopls come from earlier matched controls on the same host and workload. Physical footprint covers the whole product tree. Background Mac load varied.",
+        "evidence": "macos-routing-without-git-children",
+        "metrics": [
+          [
+            "Warm pair median",
+            "ms",
+            1
+          ],
+          [
+            "CPU per 12 pairs",
+            "s",
+            2
+          ],
+          [
+            "Settled physical footprint",
+            "GiB",
+            3
+          ]
+        ],
+        "rows": [
+          [
+            "Direct independent gopls",
+            "baseline",
+            22.01,
+            0.478,
+            2.934
+          ],
+          [
+            "Direct shared gopls",
+            "baseline",
+            23.52,
+            0.504,
+            2.838
+          ],
+          [
+            "Original Git CLI, initial trials",
+            "baseline",
+            278.089,
+            6.852,
+            0.393
+          ],
+          [
+            "libgit2, initial trials",
+            "candidate",
+            201.184,
+            5.93,
+            0.339
+          ],
+          [
+            "Grouped Git CLI, integrated",
+            "baseline",
+            203.657125,
+            5.542995458333333,
+            0.5381795689463615
+          ],
+          [
+            "libgit2, integrated",
+            "candidate",
+            162.252521,
+            5.069006333333334,
+            0.34103603661060333
+          ]
+        ]
+      },
+      macCritical: {
+        "title": "Freshness checks dominate warm answers",
+        "context": "One saved-file client. Direct controls come from an earlier matched workload. Each indexed candidate and its adjacent controls use two fresh processes. Median values cover twelve pairs per process. The diagnostic trace shows external verification finished last for all twelve pairs.",
+        "evidence": "where-a-warm-macos-query-waits",
+        "metrics": [
+          [
+            "Warm pair median",
+            "ms",
+            1
+          ],
+          [
+            "CPU per 12 warm pairs",
+            "s",
+            2
+          ],
+          [
+            "Settled tree footprint",
+            "GiB",
+            3
+          ]
+        ],
+        "rows": [
+          [
+            "Direct independent gopls",
+            "baseline",
+            22.0,
+            0.48,
+            2.934
+          ],
+          [
+            "Direct shared gopls",
+            "baseline",
+            23.5,
+            0.5,
+            2.838
+          ],
+          [
+            "Original, Git comparison",
+            "baseline",
+            299.9,
+            8.26,
+            0.506
+          ],
+          [
+            "Grouped Git membership",
+            "candidate",
+            281.9,
+            7.87,
+            0.468
+          ],
+          [
+            "Original, directory comparison",
+            "baseline",
+            282.3,
+            7.55,
+            0.391
+          ],
+          [
+            "Parallel directory membership",
+            "candidate",
+            240.1,
+            10.35,
+            0.495
+          ],
+          [
+            "Original, final Git comparison",
+            "baseline",
+            274.3,
+            6.81,
+            0.483
+          ],
+          [
+            "Grouped Git with canonical checks",
+            "candidate",
+            231.2,
+            6.56,
+            0.645
+          ]
+        ]
       },
       macMap: {
         title: "Using observed dependency fingerprints",

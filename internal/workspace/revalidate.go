@@ -15,7 +15,10 @@ import (
 	"github.com/go-extras/goplsd/internal/safefs"
 )
 
+const sdkExecutableLimit = 256 << 20
+
 type sdkEvidence struct {
+	proof                              sdkProof
 	program, name, path, root, version string
 	executable, defaults               string
 }
@@ -45,11 +48,11 @@ func captureSDK(ctx context.Context, program, name, path string) (evidence *sdkE
 	if errors.Join(err, file.Close()) != nil || !directGoCommand(info) {
 		return nil
 	}
-	executable, err := fileDigest(ctx, program, 256<<20)
+	executable, proof, err := captureSDKDigest(ctx, program)
 	if err != nil {
 		return nil
 	}
-	sdk := &sdkEvidence{program: program, name: name, path: path, root: sdkRoot, version: info.GoVersion, executable: executable}
+	sdk := &sdkEvidence{proof: proof, program: program, name: name, path: path, root: sdkRoot, version: info.GoVersion, executable: executable}
 	sdk.defaults, err = sdkDefaults(ctx, sdk.root)
 	if err != nil {
 		return nil
@@ -159,11 +162,13 @@ func (e *resolutionEvidence) matches(ctx context.Context, p project.Project, pre
 	if err != nil || program != e.sdk.program || !hasSDKTools(e.sdk.root) || !e.sdk.sameDefaults(ctx) {
 		return false
 	}
-	digest, err := fileDigest(ctx, program, 256<<20)
-	if err != nil || digest != e.sdk.executable {
-		return false
+	if !e.sdk.proof.Matches(ctx, program, sdkExecutableLimit) {
+		digest, err := fileDigest(ctx, program, sdkExecutableLimit)
+		if err != nil || digest != e.sdk.executable {
+			return false
+		}
 	}
-	digest, err = fileDigest(ctx, filepath.Join(root, "go.mod"), commandLimit)
+	digest, err := fileDigest(ctx, filepath.Join(root, "go.mod"), commandLimit)
 	if err != nil || digest != e.moduleDigest {
 		return false
 	}

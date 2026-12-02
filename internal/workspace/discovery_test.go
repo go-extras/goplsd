@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,4 +301,26 @@ func TestProfileInspectionDoesNotExposeEnvironmentOrSettings(t *testing.T) {
 	c.Assert(string(data), qt.Not(qt.Contains), "private-input")
 	c.Assert(profile.BuildFlags[0], qt.Equals, "private-input")
 	c.Assert(inspection.Profile.Environment, qt.IsNil)
+}
+
+func TestCheckoutMembershipPreservesNewlinePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows disallows newlines in filenames")
+	}
+	root := repository(t)
+	childName := "linked\ncheckout"
+	child := filepath.Join(canonical(t, t.TempDir()), childName)
+	gitCommand(t, root, "worktree", "add", "--detach", child, "HEAD")
+	r := testResolver(t)
+	environment := r.baseEnvironment()
+	git, err := executablePath("git", environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	common := filepath.Join(root, ".git")
+	want := strings.TrimSuffix(gitCommand(t, child, "rev-parse", "--absolute-git-dir"), "\n")
+	observed, err := r.checkoutMembership(t.Context(), git, child, common, environmentList(environment))
+	if err != nil || observed != want {
+		t.Fatalf("checkout membership = %q, %v, want %q", observed, err, want)
+	}
 }
