@@ -84,6 +84,9 @@ func TestBulkShallowProofKeepsFileAndMembershipFences(t *testing.T) {
 }
 
 func TestShallowObservationRechecksDirectoryAccess(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires unprivileged directory access checks")
+	}
 	c := qt.New(t)
 	path := parallelReuseTempDir(t)
 	for i := range minimumParallelReuseEntries {
