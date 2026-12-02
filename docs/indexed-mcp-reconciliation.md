@@ -3505,7 +3505,35 @@ Additional attach time fell by a paired median of **35.6%** for the identical gr
 
 The focused race tests confirmed the new checkout's definition location, ordinary confirmation for an added local package, and invalidation on a same-stat edit to selected external source. Independent review identified a distinct module-graph case. The real Go 1.27.4 loader read a dependency's transitive `go.mod` in a `go 1.16` workspace even though no packages from that module appeared in the package graph. The fixture removed only that file from an owned offline cache immediately after the first successful load. The candidate then attached with one load and its external barrier reported current. The ordinary second package load rejected the missing metadata. Both `go list -m all` and `go mod graph` also detected the missing input in this fixture.
 
-Keep the one-load implementation experimental. The covered package graph does not establish a complete module-loading witness. A successor needs either an exact observation of the additional inputs Go reads or a narrower Go command that verifies those inputs with equivalent coverage. The module-only commands above establish a candidate for another experiment. Their timing and graph coverage have not been compared across the service workload. This PR records evidence and supplies the patch in the replay archive. [Individual samples, the experimental patch, and the module-only input reproducer](../research/performance-evidence/darwin-peer-worktree-metadata.json.gz)
+The original shortcut failed this correctness gate. Its implementation and evidence are archived for replay. [Original samples, patch, and module-only input reproducer](../research/performance-evidence/darwin-peer-worktree-metadata.json.gz)
+
+##### Observing offline module declarations during attachment
+
+Two cheaper Go commands were tested as alternatives to the second package load. Twelve blocks per fixture rotated all command orders on the pinned Go 1.27.4 SDK. The fixture uses an already populated offline module cache. These are elapsed times for the Go command alone.
+
+| Fixture | `go list -deps -json=… ./...` | `go list -m -json all` | `go mod graph` |
+| --- | ---: | ---: | ---: |
+| Go 1.16 main and dependency | 203.7 ms | 17.1 ms | 17.5 ms |
+| Pruned modern main and dependency | 219.4 ms | 20.0 ms | 18.8 ms |
+
+Both module commands reject the missing transitive declaration in the original fixture and when the main module selects a newer version of that transitive dependency. In a separate fixture with a modern main module and a Go 1.16 dependency, both module commands reject the missing declaration even though the ordinary package load succeeds. In the modern pruned fixture and the tested workspace case, all three commands succeed after removal. The tested module commands have different failure behavior from the package loader.
+
+A second experiment supplemented peer pre-observation with the offline cached `.mod` and `.info` paths derived from `go.sum`, plus `go.mod` for local replacements. The prototype observes these declarations before and after the first real package load. It confines the shortcut to a single module in the explicitly offline readonly profile. If an observation cannot be made or its fingerprint changes, it runs the ordinary package confirmation. The observations are limited to attachment and are not retained for warm lookup.
+
+A focused race-enabled engine test removed the same `.mod` between loads in both fixtures with a Go 1.16 dependency. The unpruned graph returned the ordinary Go error. The modern graph still published a current index after two package loads. Both fixtures took one load on a subsequent attachment with a stable full cache. The existing peer regression also passed for a changed package graph and a same-size, same-mtime edit to selected external source.
+
+Two new process pairs use the same five distinct worktrees, identical 205-package graph, and live unsaved editor described above. All warm saved-file references and editor results were checked within each process. The two direct gopls rows each represent one control run with the same five agent clients and one editor. The private backend binary and build profile match across modes.
+
+| Mode | Process runs | First attach, s | Additional four, s | Go metadata loads | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 2 | 2.84 | 4.27 | 10 | 82.7 | 1.02 | 671.8 |
+| Peer confirmation with declarations | 2 | 2.82 | 2.50 | 6 | 93.4 | 1.10 | 758.4 |
+| Retained shared gopls | 1 | 0.52 | 2.41 | — | 69.0 | 2.09 | 696.0 |
+| Separate gopls processes | 1 | 0.48 | 2.01 | — | 45.6 | 1.47 | 1,255.1 |
+
+The additional attachments improved by **35.1%** and **46.7%** in opposite process orders. Candidate warm p50 increased by **24.0%** and **4.2%**. The first indexed attachment still takes both package loads. Two pairs with uncontrolled host load and file cache are insufficient to attribute footprint or warm latency changes to the declaration observer. The product tree peaked at 166 sampled descriptors and the host retained at least 264,871 free slots.
+
+Keep the supplemental candidate experimental. Production adoption requires a complete account of other first-load inputs that can invalidate Go's second package load, along with a representative large module graph and repeated full product results. The archived replay preserves the exact supplement, both adversarial engine cases, the command matrix, and the six product runs. [Raw observations, binary identities, and replay source](../research/performance-evidence/darwin-peer-worktree-metadata.json.gz)
 
 #### Closing unused shallow roots during a full scan
 
