@@ -57,3 +57,20 @@ new file mode 100644
 +		t.Fatal("a custom Git launcher requires the CLI path")
 +	}
 +}
+diff --git a/internal/workspace/git_native_study_test.go b/internal/workspace/git_native_study_test.go
+--- a/internal/workspace/git_native_study_test.go
++++ b/internal/workspace/git_native_study_test.go
+@@ -22,9 +22,12 @@
+ 			}
+ 		}
+ 	}
++	// The native differential covers the platform Git. The custom launcher
++	// has a separate test that requires falling back to the selected CLI.
++	t.Setenv("PATH", "/usr/bin:/bin")
+ 	ctx := t.Context()
+ 	root := repository(t)
+-	r := testResolver(t)
++	r := NewResolver("", os.Environ())
+ 	parent := canonical(t, t.TempDir())
+ 	child := filepath.Join(root, "nested")
+ 	linked := filepath.Join(parent, "link with\nnewline")
