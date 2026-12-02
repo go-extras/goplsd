@@ -44,8 +44,9 @@ type Options struct {
 }
 
 type rootBinding struct {
-	physical string
-	info     fs.FileInfo
+	physical    string
+	info        fs.FileInfo
+	incarnation string // Required when a full scan releases this root between observations.
 }
 
 // SamePinnedScope reports whether two observations can use the same filesystem
@@ -62,7 +63,8 @@ func (o Options) SamePinnedScope(other Options) bool {
 	}
 	for path, binding := range o.bindings {
 		candidate, ok := other.bindings[path]
-		if !ok || candidate.physical != binding.physical || !os.SameFile(candidate.info, binding.info) {
+		if !ok || candidate.physical != binding.physical || candidate.incarnation != binding.incarnation ||
+			!os.SameFile(candidate.info, binding.info) {
 			return false
 		}
 	}
@@ -82,30 +84,31 @@ func Pin(options Options) (Options, error) {
 	}
 	options.bindings = make(map[string]rootBinding, len(options.Roots))
 	options.configurationBases = make(map[string]string, len(options.Files)+len(options.GoCandidates))
-	bind := func(root string) error {
+	bind := func(root string, shallow bool) error {
 		physical, err := filepath.EvalSymlinks(root)
 		if err != nil {
 			return failure(contract.CodeUnavailableRoot, err)
 		}
-		info, err := rootInfo(physical)
+		checkIncarnation := (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && shallow && filepath.Clean(root) == physical
+		info, incarnation, err := rootBindingInfo(physical, checkIncarnation)
 		if err != nil || !info.IsDir() || !os.SameFile(info, info) {
 			return failure(contract.CodeUnavailableRoot, err)
 		}
-		options.bindings[filepath.Clean(root)] = rootBinding{physical: physical, info: info}
+		options.bindings[filepath.Clean(root)] = rootBinding{physical: physical, info: info, incarnation: incarnation}
 		return nil
 	}
 	for _, root := range options.Roots {
-		if err := bind(root); err != nil {
+		if err := bind(root, false); err != nil {
 			return Options{}, err
 		}
 	}
 	for _, root := range options.ShallowRoots {
-		if err := bind(root); err != nil {
+		if err := bind(root, true); err != nil {
 			return Options{}, err
 		}
 	}
 	for _, root := range options.IdentityRoots {
-		if err := bind(root); err != nil {
+		if err := bind(root, false); err != nil {
 			return Options{}, err
 		}
 	}
@@ -133,7 +136,7 @@ func Pin(options Options) (Options, error) {
 				base = parent
 			}
 			if _, bound := options.bindings[base]; !bound {
-				if err := bind(base); err != nil {
+				if err := bind(base, false); err != nil {
 					return Options{}, err
 				}
 			}
@@ -178,12 +181,24 @@ func physicalExclusion(path string) (string, error) {
 // os.Stat defers identity lookup to SameFile, which opens a share-denying handle
 // and may fail simply because another process is using this directory as cwd.
 func rootInfo(path string) (fs.FileInfo, error) {
+	info, _, err := rootBindingInfo(path, false)
+	return info, err
+}
+
+func rootBindingInfo(path string, checkIncarnation bool) (fs.FileInfo, string, error) {
 	directory, err := safefs.OpenRoot(path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	info, statErr := directory.Stat(".")
-	return info, errors.Join(statErr, directory.Close())
+	var incarnation string
+	if statErr == nil && checkIncarnation {
+		identity, err := directoryIdentity(directory, info)
+		if err == nil && !strings.HasSuffix(identity, ":0:0") {
+			incarnation = identity
+		}
+	}
+	return info, incarnation, errors.Join(statErr, directory.Close())
 }
 
 type Fingerprint struct {

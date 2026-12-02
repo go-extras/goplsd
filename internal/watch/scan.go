@@ -120,10 +120,10 @@ func scan(ctx context.Context, options Options, previous Snapshot, journal *plat
 		if err != nil {
 			return Snapshot{}, err
 		}
-		// A shallow-only root is not an anchor for another scope. If we
-		// verified its physical identity, open it only while reading it.
-		// Aliases and portable path checks retain the pinned handle.
-		if checked && shallowOnly[path] {
+		// A shallow-only root is not an anchor for another scope. Its
+		// captured incarnation lets us recognize it after closing the
+		// handle, even if a replacement directory reuses the inode.
+		if checked && shallowOnly[path] && binding.incarnation != "" {
 			continue
 		}
 		base, err := openScanRoot(path, binding)
@@ -180,6 +180,16 @@ func scan(ctx context.Context, options Options, previous Snapshot, journal *plat
 		if err != nil {
 			return Snapshot{}, err
 		}
+		if roots[path].root == nil {
+			base, err := openScanRoot(path, binding)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			if err := base.root.Close(); err != nil {
+				return Snapshot{}, err
+			}
+			continue
+		}
 		if !checked {
 			info, err := rootInfo(binding.physical)
 			if err != nil || !os.SameFile(binding.info, info) {
@@ -222,6 +232,12 @@ func openScanRoot(path string, binding rootBinding) (scanRoot, error) {
 	info, err := root.Stat(".")
 	if err != nil || !os.SameFile(binding.info, info) {
 		return scanRoot{}, failure(contract.CodeUnavailableRoot, errors.Join(err, root.Close()))
+	}
+	if binding.incarnation != "" {
+		observed, err := directoryIdentity(root, info)
+		if err != nil || observed != binding.incarnation {
+			return scanRoot{}, failure(contract.CodeUnavailableRoot, errors.Join(err, root.Close()))
+		}
 	}
 	return scanRoot{root: root, physical: binding.physical, logical: path}, nil
 }
