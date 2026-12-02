@@ -3460,6 +3460,32 @@ The instrumented candidate recorded **3,872** qualified native check attempts ac
 
 Keep the coalescer experimental. It removed nearly a quarter of qualified bulk checks while leaving the number of per-scope observations unchanged. Product latency increased in both paired blocks, and product CPU changed in opposite directions. Waiting for in-progress checks could cover at most the 362 recorded additional opportunities on the diagnostic schedule, and may add wait time. The larger opportunity is to eliminate repeated scope observations while preserving each request's file and workspace freshness. [Raw observations, descriptor samples, and diagnostic replay](../research/performance-evidence/darwin-shallow-proof-five-worktrees.json.gz)
 
+##### One covering observation for eligible scopes
+
+A separate scanner experiment checked whether sharing the complete native observation could remove more work than sharing individual directory checks. The qualified covering plan required matching pinned roots and roles, matching expected fingerprints and selected Go-header boundaries, and exact file membership within each smaller scope. A larger inventory with a newer additional file in the smaller scope was refused. The experimental qualification declined aliases, filters, and alternate Go-provider directories. A covering observation had to start after all covered readers were eligible. An invalidated covering scope could still leave a smaller scope current after its own independent proof.
+
+The public SDK closures contained 60, 188, and 198 package directories. The largest closure covered the middle one. The smallest included an additional package, so the complete union held 199 package directories and 3,646 entries. One local Darwin arm64 process ran five alternating blocks of 16 simultaneous reads per scope after two warmup rounds. Both arms used the ordinary verifier. The covering arm started after all three scopes were eligible by construction. The original observation errors, exact revisions, and zero rehashed bytes were checked. The correctness test used owned files and confirmed both a same-size, same-mtime edit inside the shared scope and an extra-scope edit followed by a successful narrow proof.
+
+| Scanner metric | Three parallel observations | One prebuilt covering observation | Median paired change |
+| --- | ---: | ---: | ---: |
+| Warm CPU per 16 rounds, s | 2.08 | 0.86 | -57.7% |
+| Last result per round, ms | 85.07 | 47.66 | -43.2% |
+| Median of all three reader latencies, ms | 71.41 | 47.65 | -34.1% |
+| Smallest scope, ms | 38.27 | 47.65 | +24.5% |
+
+CPU and time to the last result improved in all five pairs. The smallest scope was faster in two pairs. The experiment excludes live request admission, selection of the covering plan, and any extra time a real reader would wait for a peer to become eligible.
+
+A separate five-worktree trace on the ordinary broker recorded 40 post-lookup reader arrivals and 40 complete external observations. The live inventories contained 2,296, 3,589, and 3,670 entries. At the start of the warm burst the larger inventories qualified to cover each smaller member of that chain. The replay matched each original reader to its actual observation. It counted an observation as removable only when another retained observation covered its scope, started after the reader enrolled, and completed within the specified extra time relative to the original reply.
+
+| Maximum added wait per reader | Original observations removable with hindsight | Removable when a covering reader was already eligible |
+| --- | ---: | ---: |
+| 0 ms | 11 of 40 | 3 of 40 |
+| 15 ms | 14 of 40 | 3 of 40 |
+| 30 ms | 17 of 40 | 3 of 40 |
+| 60 ms | 21 of 40 | 4 of 40 |
+
+Hindsight rows describe one observed execution and know future eligible readers. The right column also requires an already eligible covering reader when the narrower request arrives. The replay preserves the recorded observation starts. It neither predicts a new scheduler nor measures service gains. The next candidate needs to find overlap without certifying a read from before its lookup, adding handoff overhead to isolated requests, or forcing a small scope to wait for unrelated changed files. [Raw scope and reader timelines, scanner experiment, and replay tools](../research/performance-evidence/darwin-covering-external-observation.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
