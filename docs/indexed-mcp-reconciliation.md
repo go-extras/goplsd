@@ -2460,3 +2460,24 @@ Immediate request latency fell in both orders, by 29.9 ms and 93.1 ms respective
 The observer performed 12–13 external scans per eight saves on master and 13 on the candidate. Their respective hashed-byte counts were 0 and 0. A borrowed map removes work from private reconstruction. Live input verification still runs, including when a foreground request arrives after background publication. Pre-save footprint was recorded before the private reconstruction being optimized. After the clients disconnected, the median resident product footprint was 0.347 GiB on master, 0.336 GiB on the candidate, 3.345 GiB for shared gopls, and 0.000 GiB for independent gopls (its process exited).
 
 Reproduce the product comparison with the delayed eight-write driver, the two clean revisions above, the order shown, and one fresh gopls disk cache per process. The host file cache and background load were uncontrolled. Source and SDK setup took place outside the measured phase. The anonymized observations suffice to recompute the table. Exact end-to-end reruns require access to the frozen private corpus. [Raw observations](../research/performance-evidence/darwin-observed-dependency-map.json.gz) · [Driver and sampler](https://github.com/go-extras/goplsd/blob/54baadc728a934d6a09f4ee3b113af13ef2d7558/research/performance-evidence/darwin-native-checkout-event-wakeup.json.gz)
+
+### Bounded APFS leaf listings on warm indexed queries
+
+The prototype verifies 8–512 regular children of a flat APFS directory with two complete directory attribute reads. It checks access to search the directory, binds generations to the observed files, and checks the directory pathname after the last read. A failed proof uses the existing verifier. No descriptor is kept between calls. This experiment builds on PR 73 and covers warm saved-file queries in one active worktree.
+
+| Mode | Warm pair median (min–max), ms | Wall time for 12 pairs, s | CPU for 12 pairs, s | Settled product footprint, GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Independent gopls | 22.0 (7.6–40.9) | 0.28 | 0.48 | 2.934 |
+| Shared gopls | 23.5 (8.4–41.8) | 0.30 | 0.50 | 2.838 |
+| goplsd at PR 73 | 301.4 (255.1–423.7) | 3.72 | 7.90 | 0.579 |
+| goplsd with APFS leaf proof | 297.5 (266.5–361.4) | 3.62 | 7.50 | 0.365 |
+
+Six fresh processes ran in the order candidate, control, shared gopls, independent gopls, control, candidate. All **72/72** warm pairs matched the independent semantic oracle. Both indexed arms used the same saved checkout and toolchain. The comparison used clean product revisions `5b8ddba` and `5611380`. The control used the production code from PR 73. Initialization and filesystem caches followed the preceding experiment. The main table pools warm pairs by mode. The CPU and footprint columns aggregate process-level readings.
+
+With the candidate first, the control and candidate process medians were 260.3 and 315.1 ms. In the reverse order they were 349.1 and 290.0 ms.
+
+A separate component benchmark ran five scans per process over 10612 entries. The baseline and candidate block medians were 81.56 and 73.77 ms per scan. Allocated bytes per scan were 13,790,828 and 9,850,543. Two blocks per build are too few to characterize tail behavior. APFS tests also exercised an external hard link with a writable shared mapping, a rewrite with restored mtime, and ordinary saved-file repair.
+
+Keep the leaf parser experimental. The scanner improved in both orders, but the end-to-end warm pair became 54.8 ms slower in the first order and 59.1 ms faster in the reverse order. The pooled difference was 3.9 ms. Both direct gopls controls finished a warm pair in under 24 ms at the median. This workload does not justify adding a Darwin record parser to the production request path.
+
+[Raw process and scanner samples](../research/performance-evidence/darwin-current-apfs-leaves.json.gz). The archive contains replay instructions and references the original Darwin sampler. Exact end-to-end reruns require the private fixture. All reported statistics can be recomputed from the normalized records.

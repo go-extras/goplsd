@@ -601,6 +601,7 @@
           <label>Workload<select id="index-study">
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
+            <option value="macLeaf">macOS · APFS leaf experiment</option>
             <option value="macMap">macOS · dependency reuse after a save</option>
             <option value="macSave">macOS · save in a large checkout</option>
             <option value="macCold">macOS · cold client attach</option>
@@ -855,6 +856,16 @@
                ["Batch with serial APFS proof", "baseline", 248.9, 2.062],
                ["Batch with parallel APFS proof", "candidate", 192.7, 1.587],
                ["Batch with grouped Git checks", "candidate", 145.0, 1.184]]
+      },
+      macLeaf: {
+        title: "Testing APFS directory attribute reads",
+        context: "Six fresh processes, one worktree and 72 warm pairs verified against the independent oracle. The CPU column covers the whole twelve-pair burst.",
+        evidence: "bounded-apfs-leaf-listings-on-warm-indexed-queries",
+        metrics: [["Warm pair median", "ms", 1], ["Twelve-pair burst", "s", 2], ["Process-tree burst CPU", "s", 2], ["Settled footprint", "GiB", 3]],
+        rows: [["Independent gopls", "baseline", 22.0, 0.28, 0.48, 2.934],
+               ["Shared gopls", "baseline", 23.5, 0.3, 0.5, 2.838],
+               ["goplsd at PR 73", "baseline", 301.4, 3.72, 7.9, 0.579],
+               ["goplsd with APFS leaf proof", "candidate", 297.5, 3.62, 7.5, 0.365]]
       },
       macMap: {
         title: "Using observed dependency fingerprints",
