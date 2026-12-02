@@ -604,6 +604,7 @@
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
             <option value="macConcurrentProof">macOS · concurrent verification on public SDK sources</option>
+            <option value="macConcurrentReplay">macOS · concurrent verification, second series</option>
             <option value="macSharingCounts">macOS · what worktrees actually share</option>
             <option value="macSDKProof">macOS · SDK executable on a warm route</option>
             <option value="macLexicalCoverage">macOS · scope of local-variable proofs</option>
@@ -965,6 +966,14 @@
         metrics: [["Median reader latency", "ms", 1], ["CPU for 40 reads", "s", 3], ["Physical half-scans", "scans", 0], ["Eight rounds combined", "s", 3]],
         rows: [["Whole pass", "baseline", 252.04, 2.53972, 46, 3.81633],
                ["Alternating sets", "candidate", 167.28, 2.22768, 37, 2.90401]]
+      },
+      macConcurrentReplay: {
+        title: "Concurrent SDK checks, separate replay",
+        context: "Five matched process pairs, 400 reads. Build and module caches moved to a second volume. The SDK sources stayed in place. A fresh calibration set the arrival spacing for both arms. Latency and CPU improved in four of five pairs.",
+        evidence: "sharing-external-checks-across-simultaneous-readers",
+        metrics: [["Median reader latency", "ms", 1], ["CPU for 40 reads", "s", 3], ["Physical half-scans", "scans", 0], ["Eight rounds combined", "s", 3]],
+        rows: [["Whole pass", "baseline", 159.96, 1.68847, 32, 1.92380],
+               ["Alternating sets", "candidate", 130.68, 1.55568, 30, 1.65805]]
       },
       macSharingCounts: {
         "title": "What does a new worktree reuse?",

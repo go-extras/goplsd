@@ -3081,9 +3081,18 @@ The first two columns are medians across independent processes. Paired percentag
 | 4 | Alternating | 82.1 → 166.7 | 2,301 → 2,229 | 48 → 36 |
 | 5 | Whole | 252.0 → 167.3 | 2,929 → 2,228 | 46 → 39 |
 
+**Separate replay with caches on a second APFS volume.** The archive replay ran another five alternating pairs and 400 timed reads on the same Mac. SDK source files stayed on the original volume. Calibration for this series was 92.48 ms. Arrival spacing and host load differed between series, so compare paired arms within each series. The replay repeated the equal-stat correctness case 12/12 times.
+
+| Metric across five replay pairs | Whole pass | Alternating sets | Median within-pair change | Pairs improved |
+| --- | ---: | ---: | ---: | ---: |
+| Median reader latency | 160.0 ms | 130.7 ms | −16.1% | 4/5 |
+| Process CPU for all 40 reads | 1.688 s | 1.556 s | −10.0% | 4/5 |
+| Sum of eight round durations | 1.924 s | 1.658 s | −15.0% | 4/5 |
+| Physical half-scans per process | 32 | 30 | −9.4% | 5/5 |
+
 **Production decision.** Retain the package encoder already merged in #78. Reject early registration for the normal fresh-read path. Advance the alternating-set approach to an integrated experiment. The prototype only proves the two disjoint shallow scopes. Integration needs the original common filesystem and provider checks around each reader's leaf work, exact checkout/generation ownership, bounded cancellation when all readers leave, and the complete verifier on uncertainty. A benefit to full MCP latency, whole-tree CPU or product memory remains unmeasured. Use the existing [direct gopls comparison](#large-mixed-workload-against-native-sessions) for the product baseline. No gopls comparison is defined for individual half-scans.
 
-**Replay on macOS.** The [evidence archive](../research/performance-evidence/darwin-segmented-observation.json.gz) contains all 400 timed reader samples, CPU observations, the scheduling code, synchronized service tests, direct oracle, rebased earlier patch and source hooks. Run in a local checkout containing `630c2d5` with Go 1.27.4, the repository Go modules available offline, and the pinned backend. The build and module caches and test scratch space can live on a separate mounted volume. Set `GOCACHE`, `GOMODCACHE`, and `TMPDIR` to directories there. The replay creates only its private service socket directory beneath the system temporary directory to meet the broker's socket ownership checks. Each output directory must be new.
+**Replay on macOS.** The [evidence archive](../research/performance-evidence/darwin-segmented-observation.json.gz) contains both series of 400 timed reader samples each, CPU observations, the scheduling code, synchronized service tests, direct oracle, rebased earlier patch and source hooks. Run in a local checkout containing `630c2d5` with Go 1.27.4, the repository Go modules available offline, and the pinned backend. The build and module caches and test scratch space can live on a separate mounted volume. Set `GOCACHE`, `GOMODCACHE`, and `TMPDIR` to directories there. The replay creates only its private service socket directory beneath the system temporary directory to meet the broker's socket ownership checks. Each output directory must be new.
 
 ```sh
 archive="$PWD/research/performance-evidence/darwin-segmented-observation.json.gz"
