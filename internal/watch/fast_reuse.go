@@ -297,14 +297,21 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 		if err != nil {
 			return false
 		}
-		valid := os.SameFile(info, opened) && c.validateDirectory(ctx, directory, opened, entries, index)
-		if valid {
+		valid := os.SameFile(info, opened)
+		bulk := valid && c.validateBulkLeaf(ctx, directory, opened, entries, index)
+		if !bulk {
+			valid = valid && c.validateDirectory(ctx, directory, opened, entries, index)
+		}
+		if valid && !bulk {
 			for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
 				if !c.validateNode(ctx, directory, entries, int(child)) {
 					valid = false
 					break
 				}
 			}
+		}
+		if valid && bulk {
+			valid = c.validateBulkLeaf(ctx, directory, opened, entries, index)
 		}
 		if valid {
 			after, err := parent.Lstat(name)
@@ -357,13 +364,22 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, 
 	node := c.manifest.nodes[index]
 	entry := entries[node.path]
 	info, err := root.Stat(".")
-	if err != nil || !entry.Mode.IsDir() || info.Mode() != entry.Mode || !c.validateDirectory(ctx, root, info, entries, index) {
+	if err != nil || !entry.Mode.IsDir() || info.Mode() != entry.Mode {
 		return false
 	}
-	for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
-		if !c.validateNode(ctx, root, entries, int(child)) {
+	bulk := c.validateBulkLeaf(ctx, root, info, entries, index)
+	if !bulk {
+		if !c.validateDirectory(ctx, root, info, entries, index) {
 			return false
 		}
+		for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
+			if !c.validateNode(ctx, root, entries, int(child)) {
+				return false
+			}
+		}
+	}
+	if bulk && !c.validateBulkLeaf(ctx, root, info, entries, index) {
+		return false
 	}
 	after, err := root.Stat(".")
 	return err == nil && os.SameFile(info, after) && c.validateDirectoryFence(ctx, root, after, entries, index)
@@ -524,7 +540,7 @@ func manifestFrontier(manifest *reuseManifest, limit int) ([]int, []int) {
 		var largest int32
 		for position, index := range frontier {
 			node := manifest.nodes[index]
-			if node.childCount != 0 && node.subtreeSize > largest {
+			if node.childCount != 0 && node.subtreeSize > largest && !bulkLeafNode(node) {
 				largestAt, largest = position, node.subtreeSize
 			}
 		}
