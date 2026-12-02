@@ -3874,6 +3874,74 @@ profile, dependency declarations and possible competing package providers.
 A commit ID identifies the starting tree, while working-tree edits and build
 inputs determine whether reuse remains valid. [Raw runs, both drivers, and replay](../research/performance-evidence/darwin-agent-only-worktree-fanout.json.gz)
 
+##### Reusing loader evidence during agent-only worktree admission
+
+This comparison ports the retained loader-witness prototype to the exact
+broker base used by the agent-only fanout experiment. The candidate runs an
+audited Go load when a live peer has a matching projected graph and external
+scope. It checks the loader's observed metadata inputs before publication
+and on later freshness checks. The first worktree still runs two loads. Both
+broker arms use true Git discovery and keep zero native backend sessions.
+
+Five order-balanced pairs use ten live agents on a 205-package graph and
+append an eleventh linked worktree from the common commit. All processes
+verify 80 warm reference answers, one additional query from each existing
+agent during admission, and the new agent's first answer. The same pinned
+SDK, backend, warm compiler cache, and extended broker limits apply across
+arms. The direct shared and independent controls each ran once.
+
+| Mode | First correct answer, ms | Additional nine, s | Warm p50, ms | Ten-client tree, MiB | 10-to-11 plus existing calls, ms | 10-to-11 CPU, s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 1,218 | 5.975 | 95.3 | 107.8 | 707.0 | 1.82 |
+| Retained loader witness | 1,201 | 4.140 | 92.6 | 105.8 | 506.5 | 1.31 |
+| Retained shared gopls | 475 | 1.765 | 62.4 | 257.4 | 302.7 | 0.96 |
+| Separate gopls processes | 501 | 2.360 | 38.8 | 1,299.9 | 269.2 | 0.74 |
+
+In every pair the ten initial worktrees used **20 versus 11 Go metadata
+loads**, and the eleventh used **two versus one**. Both builds reused all
+205 package artifacts for the identical append and performed no new type
+checks. The nine later attachments improved **30.6%** by paired median.
+The complete append improved **28.2%** and its process-tree CPU improved
+**28.0%**. Each of these results held in all five pairs. Warm latency and
+warm CPU moved in both directions. The full append includes the fixed burst
+of existing queries. The CPU column covers the product process tree and
+does not include the separate harness Git process.
+
+Both race-enabled regressions passed on the same candidate. A late missing
+module declaration prevents publication, and a topology-changing successor
+renews the witness even when ordinary two-load discovery is needed. A
+timestamp-only change stays current, while an equal-size change with restored
+mtime invalidates the successor.
+
+Two single-run-per-mode screens also append a checkout containing either a
+function body change or a public return-type change. The references for the
+edited symbol match in all arms. The candidate uses one Go load for each
+append and rechecks one package for the body edit or two for the API change.
+
+| Appended edit | Ordinary goplsd, ms | Candidate, ms | Shared gopls, ms | CPU above one ten-only burst, ordinary / candidate / shared, s |
+| --- | ---: | ---: | ---: | ---: |
+| Function body | 703.9 | 493.2 | 254.5 | 1.335 / 0.809 / 0.580 |
+| Public return type | 703.8 | 505.5 | 246.1 | 1.342 / 0.850 / 0.561 |
+
+The CPU values subtract an immediately preceding ten-only burst of the same
+ten calls in each process. They are an attribution screen, with one control
+burst per process. They leave the matched independent ten-only qualification
+open. Across all timed runs, the system retained at least 265,714 free
+descriptors and the peak sampled product tree used 338 descriptors across
+its individually capped processes.
+
+In the five identical-branch pairs, the counters from the end of ten-agent
+startup through the append record 91 checkout inventory scans in every
+broker process. External observations number 38 for the ordinary broker and
+39 for the candidate, with zero rehashed external bytes in either arm. This
+places a separate cost outside package graph construction.
+
+The candidate remains experimental. It uses a locally audited Go command,
+and the audit has incomplete coverage of loader inputs across arbitrary Go
+SDKs and workspace layouts. The current trace establishes improved
+admission with the tested profile. The direct shared control still has lower
+latency and CPU. [Raw pairs, source delta, drivers, and race replay](../research/performance-evidence/darwin-agent-only-peer-loader-witness.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
