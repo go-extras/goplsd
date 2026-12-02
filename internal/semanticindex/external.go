@@ -16,19 +16,25 @@ import (
 )
 
 type discoveredInputs struct {
-	order     []packageInput
-	inputs    watch.Snapshot
-	external  *externalWitness
-	graph     [sha256.Size]byte
-	workspace [sha256.Size]byte
-	metadata  []byte
+	order          []packageInput
+	inputs         watch.Snapshot
+	external       *externalWitness
+	graph          [sha256.Size]byte
+	projectedGraph [sha256.Size]byte
+	workspace      [sha256.Size]byte
+	metadata       []byte
 }
 
-func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, error) {
+func (e *Engine) discover(ctx context.Context, p publishRequest, prior, peer *snapshot, builder *keyBuilder) (discoveredInputs, error) {
 	stats := builder.stats
 	if retained, ok := reuseMetadata(ctx, p, prior, builder); ok {
 		stats.MetadataReuses++
+		retained.projectedGraph = prior.projectedGraph
 		return retained, nil
+	}
+	before, err := observeMetadataPeer(ctx, peer, stats)
+	if err != nil {
+		return discoveredInputs{}, err
 	}
 	environment := e.environment
 	if p.inputs != nil {
@@ -74,6 +80,12 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			return discoveredInputs{}, err
 		}
 		if p.goHeaders && !p.inputAliases {
+			start = time.Now()
+			discovery.projectedGraph, err = projectedGraphDigest(p.Root, order)
+			stats.elapsed("peer-graph-proof", start)
+			if err != nil {
+				return discoveredInputs{}, err
+			}
 			if prior != nil && discovery.graph == prior.graph && len(prior.metadata) != 0 {
 				discovery.metadata = prior.metadata
 			} else {
@@ -91,6 +103,12 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		return discoveredInputs{}, err
 	}
 	start = time.Now()
+	peerMatched := before.matches(discovery.projectedGraph, modules)
+	if peerMatched {
+		discovery.external = before.peer.external
+		discovery.inputs = before.inputs
+		stats.ExternalReuses++
+	}
 	if canReadPrior && discovery.graph == prior.graph &&
 		slices.Equal(modules.directories, prior.external.options.GoCandidates) && slices.Equal(modules.files, prior.external.moduleFiles) {
 		// The complete metadata, including every selected path, agrees with
@@ -143,7 +161,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 	// observations and the final publication proofs. Without that ordering,
 	// reuse the first load only when the checkout also matches the prior build.
 	checkedBeforeDiscovery := p.goHeaders && reuseObservation
-	if prior != nil && discovery.external == prior.external && (checkedBeforeDiscovery || discovery.workspace == prior.workspace) {
+	if peerMatched || prior != nil && discovery.external == prior.external && (checkedBeforeDiscovery || discovery.workspace == prior.workspace) {
 		stats.MetadataMatches++
 		return discovery, nil
 	}

@@ -91,6 +91,13 @@ both final input proofs to run after the private lookup. A request that follows
 a successor published by someone else still verifies the inputs after its own
 lookup.
 
+When a new indexed checkout has a compatible sibling, admission can observe
+that sibling's external scope before running the new checkout's Go loader. A
+matching graph after checkout-path projection and an exact match of the
+alternate-provider scope and configuration files let admission use that
+observation. A different graph or invalidated scope uses ordinary discovery and
+confirmation. Both checkout and external proofs still run before serving.
+
 The same request can carry its successful external observation into
 reconciliation. It is eligible only for the same predecessor, Go package
 graph, and alternate-provider scope. With a qualified direct Go SDK, that

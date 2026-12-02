@@ -91,16 +91,18 @@ func deltaFrom(base, current packageSet) packageSet {
 
 type snapshot struct {
 	packageSnapshot
-	checkout      string
-	root          string
-	tags          []string
-	number        uint64
-	external      *externalWitness
-	graph         [sha256.Size]byte
-	workspace     [sha256.Size]byte
-	goHeaders     bool
-	metadata      []byte
-	inputRevision string
+	checkout        string
+	root            string
+	tags            []string
+	number          uint64
+	external        *externalWitness
+	graph           [sha256.Size]byte
+	projectedGraph  [sha256.Size]byte
+	moduleChecksums moduleChecksums
+	workspace       [sha256.Size]byte
+	goHeaders       bool
+	metadata        []byte
+	inputRevision   string
 }
 
 type checkout struct {
@@ -308,12 +310,19 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 			}
 		}
 	}
-	if prior != nil && prior.external != nil {
-		e.publishingExternal = prior.external
+	declarations := checkoutModuleChecksums(p.Root, p.inputs)
+	retained := prior
+	var peer *snapshot
+	if retained == nil && !update {
+		peer = e.pickMetadataPeer(p, declarations)
+		retained = peer
+	}
+	if retained != nil && retained.external != nil {
+		e.publishingExternal = retained.external
 		defer func() {
 			e.mu.Lock()
 			e.publishingExternal = nil
-			e.closeExternalIfUnusedLocked(prior.external)
+			e.closeExternalIfUnusedLocked(retained.external)
 			e.mu.Unlock()
 		}()
 	}
@@ -334,7 +343,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if !e.reuse {
 		builder.namespace = p.Checkout
 	}
-	discovery, err := e.discover(ctx, p, prior, &builder)
+	discovery, err := e.discover(ctx, p, prior, peer, &builder)
 	if err != nil {
 		return Publication{}, err
 	}
@@ -358,7 +367,8 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	next := &snapshot{packageSnapshot: packageSnapshot{base: base, delta: deltaFrom(base, built)}, checkout: p.Checkout,
 		root: p.Root, tags: p.Tags, number: generation, external: discovery.external, graph: discovery.graph,
-		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision}
+		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision,
+		projectedGraph: discovery.projectedGraph, moduleChecksums: declarations}
 	if p.inspect != nil {
 		p.inspect(ctx, next.lookup)
 	}

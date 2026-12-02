@@ -3486,6 +3486,25 @@ A separate five-worktree trace on the ordinary broker recorded 40 post-lookup re
 
 Hindsight rows describe one observed execution and know future eligible readers. The right column also requires an already eligible covering reader when the narrower request arrives. The replay preserves the recorded observation starts. It neither predicts a new scheduler nor measures service gains. The next candidate needs to find overlap without certifying a read from before its lookup, adding handoff overhead to isolated requests, or forcing a small scope to wait for unrelated changed files. [Raw scope and reader timelines, scanner experiment, and replay tools](../research/performance-evidence/darwin-covering-external-observation.json.gz)
 
+##### Confirming peer worktree metadata during attachment
+
+A new checked-out worktree normally runs the qualified Go loader twice. The second call confirms the graph after the first call identifies the external inventory. This candidate keeps the first Go call. It can eliminate confirmation by observing an existing sibling's external scope before the loader, comparing the entire loaded graph after projecting only checkout-local location fields, and matching the exact alternate-provider paths and module configuration inputs. Matching module-file checksums and tags select a candidate sibling. They do not prove graph equivalence. A dirty external scope, changed graph, or absent sibling continues through ordinary discovery and confirmation. Manager admission checks the external witness and checkout again before serving.
+
+The paired product replay starts from `fd9b044`, including the merged #83 code. It selects five real worktrees created from a public fixture, using an identical 205-package graph in one workload and 69, 195, 195, 205, and 205 packages in the other. Source spans differ by checkout. Every cohort concurrently retains an editor with an independent unsaved overlay. Agent attachment starts with the launch and ends after the first exact saved-file reference reply. The attachment metric below sums the second through fifth agents. The first indexed checkout has no peer. It continues to run both loads.
+
+| Workload and mode | Processes | First attach, s | Additional four, s | Go metadata loads | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Identical graph, ordinary goplsd | 5 | 2.56 | 4.49 | 10 | 80.1 | 0.84 | 619.8 |
+| Identical graph, peer confirmation | 5 | 2.71 | 2.67 | 6 | 93.9 | 0.95 | 594.5 |
+| Identical graph, retained shared gopls | 1 | 0.47 | 2.61 | — | 44.0 | 1.43 | 549.6 |
+| Identical graph, separate gopls processes | 1 | 0.86 | 2.80 | — | 61.9 | 1.35 | 965.9 |
+| Diverse graphs, ordinary goplsd | 2 | 2.15 | 6.47 | 10 | 84.3 | 1.98 | 579.6 |
+| Diverse graphs, peer confirmation | 2 | 1.90 | 4.83 | 8 | 72.4 | 2.14 | 581.1 |
+
+Additional attach time fell by a paired median of **35.6%** for the identical graph and **25.4%** for the diverse graphs. It improved in all seven indexed pairs. The identical-graph warm p50 moved in both directions and its paired median rose **17.2%**. The diverse-graph warm p50 also moved in both directions. The series establishes a repeated attach improvement and leaves warm latency open for qualification. First attach, steady footprint, and native controls use the observed product tree. Host activity and OS file caches were uncontrolled. The saved-file burst checked 40 exact results and eight editor results per process. The candidate matched five fresh independent gopls sessions on the first reply from each checkout after an equal-size, equal-mtime edit to an external module.
+
+The focused race tests check that a sibling's matching graph still returns the new checkout's own definition location, an added local package forces confirmation, and an external same-stat change invalidates the borrowed scope. [Individual process samples, commands, and replay tools](../research/performance-evidence/darwin-peer-worktree-metadata.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
