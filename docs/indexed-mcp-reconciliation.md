@@ -3777,6 +3777,42 @@ product latency, and the gap to the direct controls open. The product series
 left at least 265,713 free system descriptors and peaked at 181 sampled
 product-tree descriptors. [Paired product results, source diff, and four race replays](../research/performance-evidence/darwin-isolated-compiler-exports.json.gz)
 
+##### Compiler input changes during cache production
+
+Independent review identified a difference between the bytes that Go hashes
+for the build action and the bytes that its compiler later opens. A controlled
+race test reproduces it with an unmodified compiler and an owned build cache.
+The tool wrapper forwards the ordinary compiler version and schedules a source
+edit after action hashing. The compiler reads the changed file, and the fixture
+restores the original source before goplsd starts. The content hash and
+embedded build ID both validate on the resulting archive.
+
+Two consumers expose both effects. The ordinary source path accepts the
+program that matches the restored source, and the experimental path rejects it.
+For a separate consumer that matches only the temporary source, ordinary
+checking returns an error, and the experimental path publishes an index. An
+error-triggered source retry could address the first case. Publication in the
+second case would still require evidence tying the archive to the bytes the
+compiler actually consumed. Leave this compiler-cache path out of production.
+
+Before that finding, one screening process per arm extended the same mixed
+workload to ten active saved-file worktrees and one native editor. Every process
+served 80 verified warm queries. Both indexed arms returned the expected first
+answers after the selected external edit. These controls are single
+observations under extended limits with a 224-descriptor cap per process.
+
+| Mode | First saved answer, ms | Warm reference p50, ms | Attach tree CPU, s | Settled tree, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary goplsd from #86 | 1,297 | 39.6 | 13.55 | 741.8 |
+| Compiler archive experiment | 1,878 | 85.0 | 15.83 | 663.5 |
+| Retained shared gopls | 239 | 143.4 | 7.68 | 568.7 |
+| Separate gopls processes | 306 | 32.2 | 8.22 | 1,560.7 |
+
+Ordinary goplsd used about half the physical footprint of separate gopls in
+this screen and exceeded shared gopls. The varied startup and warm timings
+need paired replication and the scale fixture does not exercise the 10-to-11
+transition. [Native race replay and raw ten-worktree screen](../research/performance-evidence/darwin-compiler-provenance-and-ten-worktrees.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
