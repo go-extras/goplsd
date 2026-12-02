@@ -601,6 +601,7 @@
           <label>Workload<select id="index-study">
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
+            <option value="macMap">macOS · dependency reuse after a save</option>
             <option value="macSave">macOS · save in a large checkout</option>
             <option value="macCold">macOS · cold client attach</option>
           </select></label>
@@ -854,6 +855,18 @@
                ["Batch with serial APFS proof", "baseline", 248.9, 2.062],
                ["Batch with parallel APFS proof", "candidate", 192.7, 1.587],
                ["Batch with grouped Git checks", "candidate", 145.0, 1.184]]
+      },
+      macMap: {
+        title: "Using observed dependency fingerprints",
+        context: "16 borrows across 16 speculative metadata reuses. Six fresh processes verified all 48 saves in one large worktree. Immediate requests improved in both orders. Delayed requests showed mixed results. Both direct gopls modes still answered faster.",
+        evidence: "borrowing-dependency-fingerprints-after-a-saved-edit",
+        metrics: [["Immediate request", "ms", 1], ["Request after a one-second pause", "ms", 1],
+                  ["Write to correct answer including the pause", "ms", 1], ["Pre-save tree footprint", "GiB", 3],
+                  ["CPU from write, immediate request", "s", 2], ["CPU from write, delayed request", "s", 2]],
+        rows: [["Independent gopls", "baseline", 50.4, 54.5, 1057.8, 3.385, 0.22, 6.03],
+               ["Shared gopls", "baseline", 60.5, 98.8, 1101.9, 3.187, 0.24, 5.16],
+               ["goplsd master", "baseline", 496.2, 312.1, 1316.6, 0.779, 1.44, 1.52],
+               ["goplsd with borrowed inputs", "candidate", 440.8, 315.3, 1319.9, 0.567, 1.25, 1.4]]
       },
       macSave: {
         title: "Less memory, longer waits after a save",

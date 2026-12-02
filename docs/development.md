@@ -113,10 +113,14 @@ separate from ordinary reconciliation and always requires a new complete
 external observation plus checkout validation after analysis and before
 publication. The retained external inventory is shared with an equivalent
 external witness and exists only when graph retention succeeded. Its package-key
-fingerprints are stored in a sorted compressed representation capped at 4 MiB;
-they are decoded only for a speculative successor. Encoding or decoding failure
-disables speculative reuse and falls back to ordinary discovery. Index status
-reports both the logical file count and retained compressed bytes.
+fingerprints use a sorted compressed representation capped at 4 MiB. A private
+rebuild borrows the immutable entry map already held by the observer when the
+pinned witness, revision, alias status, file count, and byte count agree.
+An observation of a changed scope drops the reference. The rebuild can then
+decode the original compressed entries. Encoding or decoding failures fall back
+to ordinary discovery. Index status reports the logical file count, retained
+compressed bytes, and speculative metadata reuses that borrowed entries
+(`externalInputBorrows`). Publication still verifies both live input scopes.
 
 The scanner can also reuse a prior SHA-256 digest when a platform-qualified
 file identity proves that the pathname still names the same unchanged file.
