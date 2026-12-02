@@ -308,7 +308,8 @@ func TestCheckoutMembershipPreservesNewlinePath(t *testing.T) {
 		t.Skip("Windows disallows newlines in filenames")
 	}
 	root := repository(t)
-	child := filepath.Join(canonical(t, t.TempDir()), "linked\ncheckout")
+	childName := "linked\ncheckout"
+	child := filepath.Join(canonical(t, t.TempDir()), childName)
 	gitCommand(t, root, "worktree", "add", "--detach", child, "HEAD")
 	r := testResolver(t)
 	environment := r.baseEnvironment()
