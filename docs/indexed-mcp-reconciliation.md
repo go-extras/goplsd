@@ -2378,6 +2378,53 @@ retain the four runs and their order. Repeat the grouped Git build with and
 without the encoder patch on the same saved-file batch workload. CPU and
 peak allocation changes for the new build still need a separate profile.
 
+### Which part of cold initialization used the request budget?
+
+Two instrumented processes built the same previously unindexed 2,045-package graph on macOS ARM64 at `ba67f62`. Both started from private APFS copies of the same prepared Go caches. The normal 30-second broker deadline expired inside package construction. The extended process completed on the same host. Timing starts at client initialization. The trace and the matched performance runs use separate binaries.
+
+| Measurement | 30 s request budget | 90 s request budget |
+| --- | ---: | ---: |
+| Observed client initialize | Timeout at 31.21 s | Ready at 37.05 s |
+| Elapsed before metadata stage | 4.55 s | 4.63 s |
+| Metadata stage | 12.82 s | 10.36 s |
+| Package construction | 13.91 s through cancellation | 21.64 s |
+| Packages completed | 1,099 / 2,045 | 2,045 / 2,045 |
+| Time inside fact indexing | 4.87 s | 9.80 s |
+
+The canceled builder recorded its last counter 57 ms after the client received the timeout. The completed builder parsed 9,223 files and ran 2,044 type checks. Fact indexing, type checking and input verification contribute to package construction. Some internal counters overlap. These two observations identify where one initialization ran out of time. They do not establish the frequency of timeouts or the cause of earlier save latency. A second default-budget process was deferred before admission because of local disk headroom.
+
+### Building symbol keys once per package
+
+The original [encoder study](#reusing-the-go-object-path-encoder-during-indexing) measured 17.18 → 13.74 s to the first verified result on an earlier revision. The candidate ports the archived change onto the current semantic index. A package-local `objectpath.Encoder` and a temporary map reuse the same symbol key across occurrences of one `types.Object`. Each call to `plainFacts.index` owns its encoder and map. The published facts keep the resulting strings. The source, toolchain, profile and dependency keys controlling reuse across worktrees are unchanged.
+
+Five fresh paired processes indexed public Go 1.27.4 SDK source in alternating order. Each process measured 100 calls per package with two Go workers. Type checking happened before the timer. Correctness used a digest of every occurrence, definition, reference and mapped-position flag, including the symbol key and exact range, normalized for iteration order. Both builds agreed on all 2,153 records in `unicode/utf8` and all 3,239 in `go/token` across the ten processes. The semantic index race suite also passed.
+
+| Public package | Fact indexing, master → candidate (ms, median and range) | Bytes per indexing call | Allocations per call |
+| --- | ---: | ---: | ---: |
+| `unicode/utf8` | 6.62 (5.72–9.91) → 1.68 (0.93–1.99) | 824,328 → 377,053 | 6,364 → 1,291 |
+| `go/token` | 39.90 (30.68–50.67) → 4.10 (2.06–4.43) | 2,087,470 → 633,508 | 12,854 → 3,228 |
+
+The small public module exercised real saved-file MCP and direct LSP on the local Mac. The fixed profile was Linux/amd64, cgo disabled. Initial latency covers attach and both verified probes. Warm latency covers one definition/references pair. The two indexed process orders reversed. Independent and retained shared gopls each ran once. Each process made four warm requests. Memory is settled physical footprint across the product tree.
+
+| Process | Initial two probes, s | Warm median, ms | CPU from attach through initial probes, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Master, first order | 2.293 | 263.83 | 1.34 | 22.4 |
+| Candidate, first order | 1.844 | 233.24 | 1.19 | 24.1 |
+| Candidate, reverse order | 2.083 | 251.81 | 1.32 | 23.6 |
+| Master, reverse order | 1.761 | 243.08 | 1.17 | 19.2 |
+| Independent gopls | 0.161 | 2.27 | 0.18 | 35.9 |
+| Retained shared gopls | 0.330 | 2.05 | 0.30 | 35.3 |
+
+All 36 initial and warm query pairs matched the independent answers. The candidate reduced small-module initial latency in one order and increased it in the reverse order. Both direct modes were faster. The public-package allocation and indexing reductions are reproducible. The current large-workload end-to-end benefit remains open. Its uninstrumented control stopped at the 4.5 GiB free-disk reserve during initialization, before a correct result. No numbers from that interrupted attempt are included in a speedup. Six small-fixture preflights had previously stopped before starting any product process under the large-fixture disk check. The small comparison used the repository’s normal private cache copy for its 356 KiB seed.
+
+**Replay.** Use Go 1.27.4, compare `ba67f62` and the archived `productPatch`, and build both products using `go build -trimpath -pgo=off ./cmd/goplsd`. For the public component, extract `.component.testSource` into `internal/semanticindex/encoder76_study_test.go` on both revisions. Run the following in a fresh process for each arm, five pairs in alternating order.
+
+```sh
+GOMAXPROCS=2 go test -count=1 -v -run TestStudyFactDigest -bench BenchmarkStudyFactIndex -benchtime=100x -benchmem ./internal/semanticindex
+```
+
+For the product rows, use `scripts/shared_index_oracle.py` to prepare the public small fixture and generate its oracle. Run `scripts/scale_indexed_mcp.py` for one saved context, the matching broker/backend/manifest, and four rounds per fresh process; select the indexed batch, independent, and retained shared arms shown above. The macOS process-tree sampler and timed driver are from the [integrated comparisons](#selected-build-against-direct-gopls). The diagnostic archive contains the full verified trace patch and the additional progress patch. Apply them in that order. The public package benchmark needs no private fixture. [Raw observations, public benchmark and diagnostic patches](../research/performance-evidence/darwin-package-symbol-encoder.json.gz)
+
 ## Verifying one observed Go source on macOS
 
 The indexed agent can verify a changed regular Go file through its pinned parent, then check the complete candidate checkout inventory. Over-budget growth, scope changes, and ambiguous or multiple modifications use the ordinary scan. The serial fallback also checks that a reusable generation survives hashing. A concurrent same-inode rewrite with a restored timestamp cannot bind an old digest to a new generation.

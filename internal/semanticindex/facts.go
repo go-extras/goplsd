@@ -208,14 +208,14 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 	return pkg, info, nil
 }
 
-func symbol(fset *token.FileSet, obj types.Object) string {
+func symbol(fset *token.FileSet, encoder *objectpath.Encoder, obj types.Object) string {
 	if obj == nil || obj.Pkg() == nil || !obj.Pos().IsValid() {
 		return ""
 	}
 	if obj.Parent() == obj.Pkg().Scope() {
 		return obj.Pkg().Path() + "\x00package\x00" + obj.Name()
 	}
-	if name, err := objectpath.For(obj); err == nil {
+	if name, err := encoder.For(obj); err == nil {
 		return obj.Pkg().Path() + "\x00object\x00" + string(name)
 	}
 	pos := fset.PositionFor(obj.Pos(), false)
@@ -279,6 +279,9 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 	a.byFile = make(map[string][]occurrence)
 	a.defs = make(map[string]Span)
 	a.refs = make(map[string][]Span)
+	// Release the type objects and encoder once this package has been indexed.
+	var encoder objectpath.Encoder
+	keys := make(map[types.Object]string)
 	for _, declared := range []bool{true, false} {
 		identifiers := info.Uses
 		if declared {
@@ -291,7 +294,12 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 			}
 			var key string
 			if supported(obj) {
-				key = symbol(fset, obj)
+				var cached bool
+				key, cached = keys[obj]
+				if !cached {
+					key = symbol(fset, &encoder, obj)
+					keys[obj] = key
+				}
 			}
 			start := fset.PositionFor(ident.Pos(), false)
 			end := fset.PositionFor(ident.End(), false)

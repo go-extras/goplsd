@@ -616,6 +616,7 @@
             <option value="macMap">macOS · dependency reuse after a save</option>
             <option value="macSave">macOS · save in a large checkout</option>
             <option value="macCold">macOS · cold client attach</option>
+            <option value="macEncoder76">macOS · cost of indexing public Go packages</option>
           </select></label>
           <label>Metric<select id="index-metric"></select></label>
         </div>
@@ -1562,6 +1563,13 @@
                ["Shared gopls", "baseline", 49.4, 45.2, 1050.3, 2.94, 0.25, 4.56],
                ["goplsd observer", "baseline", 634.2, 356.7, 1361.6, 0.326, 1.43, 1.81],
                ["goplsd observer + repair", "candidate", 550.6, 298.4, 1300.8, 0.335, 1.31, 1.78]]
+      },
+      macEncoder76: {
+        title: "Building the symbol index",
+        context: "Five fresh process pairs. Each measured 100 indexing calls per public package after type checking. Both builds produced the same 5,392 records. The full public-module client results are in the report.",
+        evidence: "building-symbol-keys-once-per-package",
+        metrics: [["Fact indexing", "ms", 2], ["Allocated per indexing call", "KiB", 1], ["Allocations per indexing call", "allocs", 0]],
+        rows: [["unicode/utf8 · master", "baseline", 6.619, 805.008, 6364], ["unicode/utf8 · candidate", "candidate", 1.679, 368.216, 1291], ["go/token · master", "baseline", 39.899, 2038.545, 12854], ["go/token · candidate", "candidate", 4.1, 618.66, 3228]]
       },
       macCold: {
         title: "Reuse starts inside the index build",
