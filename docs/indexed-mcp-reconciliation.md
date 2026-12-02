@@ -3045,6 +3045,54 @@ At ten worktrees the engine still retained one external inventory of 15,072 file
 
 The remaining scaling cost is visible in the same windows. At ten contexts there were 80 checkout scans for 80 warm pairs and 32 actual external observations. The shared observer already groups eligible calls; a later arrival can require a new observation to establish freshness. The one-checkout row uses the first matched twelve-pair block. Five and ten each have one process per arm. [Before/after counter samples](../research/performance-evidence/darwin-sdk-routing-proof.json.gz)
 
+#### Sharing external checks across simultaneous readers
+
+In the [five-agent diagnostic](https://github.com/go-extras/goplsd/pull/78#issuecomment-7346443292), 40 real warm MCP calls shared 16 sequential external scans. Eight scans served one caller each and eight served four each. Median lookup was 3.9 ms. A reader waited a median 506.2 ms between enrolling after lookup and the start of its external scan. Physical scans occupied 10.45 s of the 10.93 s burst. The measurements below test two ways of sharing that work. Production code at the measured PR head `7193ab6` matches master `630c2d5`.
+
+**Registering during routing changes the observable answer.** The [earlier experimental patch](https://github.com/go-extras/goplsd/pull/69#issuecomment-7300326253) lets an indexed client join a still-running observation if it registered before the observation started. We ported that patch and tested two real MCP clients in the same checkout. One client paused during routing. Its peer finished reading the external files and paused before delivering its observation. An equal-size edit in an external Go module changed a map into a struct and restored the file's modification time. The delayed client then performed its lookup and enrolled. Both clients finished before a third, ordinary lookup checked the new state.
+
+The unchanged checkout contains `const Key = 1` and `dependency.T{Key: 3}`. The map literal uses the package constant. The struct literal names a field. Both versions compile. Two independent fresh gopls processes returned exactly the declaration and use at zero-based positions (2, 6) and (3, 21) for the map, and only the declaration for the struct. The comparison below uses the same positions and URI.
+
+| Implementation | Before save | Overlapping peer | Lookup after save | Following request | Trials |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Current goplsd | 2 | 2 | 1 | 1 | 3/3 |
+| Earlier registration | 2 | 2 | **2** | 1 | 3/3 stale on the delayed lookup |
+
+Synchronization hooks fixed the interleaving without replacing the filesystem, semantic index, transport or tool response. The peer's lookup preceded the save. The disagreement is specific to the client whose lookup followed it. Keep the existing observation boundary for ordinary current-state MCP reads.
+
+**Each reader can share work that starts after it enrolls.** A separate component experiment partitions public SDK directories into two independent sets. The first strategy batches readers before starting both physical checks. The second runs one physical check at a time, alternates sets, and records which sets each reader still needs. A caller arriving halfway through the first check can share the next check, then receives a new check of the first set. The same production filesystem verifier reads each set in both arms. Every successful read requires both stored revisions to match. A real equal-stat edit to the first set during an in-flight check was detected for the later reader in 12/12 controlled trials.
+
+On the local Apple M3 Pro, Go 1.27.4, four Go scheduler threads, each process checked 404 shallow SDK directories containing 5,070 Go files (59,213,096 bytes). Five readers made eight requests each. Within each round, the five offsets came from the preceding real MCP trace, scaled to one fixed 283.34 ms solo calibration. Each round waited for all five readers before the next round. Setup and five solo calls precede the timed burst. OS cache state and concurrent host load were uncontrolled.
+
+| Metric across five process pairs | Whole pass | Alternating sets | Median within-pair change | Pairs improved |
+| --- | ---: | ---: | ---: | ---: |
+| Median reader latency | 252.0 ms | 167.3 ms | −14.0% | 4/5 |
+| Process CPU for all 40 reads | 2.540 s | 2.228 s | −14.9% | 5/5 |
+| Sum of eight round durations | 3.816 s | 2.904 s | −11.8% | 4/5 |
+| Physical half-scans per process | 46 | 37 | −14.3% | 5/5 |
+
+The first two columns are medians across independent processes. Paired percentages are calculated separately within each alternating block. One block had slower reader latency, 82.1 → 166.7 ms. The two strategies use the same one-at-a-time I/O limit.
+
+| Block | First arm | Median reader, whole → alternating (ms) | All-read CPU, whole → alternating (ms) | Physical half-scans, whole → alternating |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Whole | 258.3 → 185.4 | 2,540 → 2,162 | 42 → 37 |
+| 2 | Alternating | 283.1 → 243.5 | 2,701 → 2,148 | 42 → 36 |
+| 3 | Whole | 155.5 → 153.3 | 2,424 → 2,322 | 46 → 40 |
+| 4 | Alternating | 82.1 → 166.7 | 2,301 → 2,229 | 48 → 36 |
+| 5 | Whole | 252.0 → 167.3 | 2,929 → 2,228 | 46 → 39 |
+
+**Production decision.** Retain the package encoder already merged in #78. Reject early registration for the normal fresh-read path. Advance the alternating-set approach to an integrated experiment. The prototype only proves the two disjoint shallow scopes. Integration needs the original common filesystem and provider checks around each reader's leaf work, exact checkout/generation ownership, bounded cancellation when all readers leave, and the complete verifier on uncertainty. A benefit to full MCP latency, whole-tree CPU or product memory remains unmeasured. Use the existing [direct gopls comparison](#large-mixed-workload-against-native-sessions) for the product baseline. No gopls comparison is defined for individual half-scans.
+
+**Replay on macOS.** The [evidence archive](../research/performance-evidence/darwin-segmented-observation.json.gz) contains all 400 timed reader samples, CPU observations, the scheduling code, synchronized service tests, direct oracle, rebased earlier patch and source hooks. Run in a local checkout containing `630c2d5` with Go 1.27.4, the repository Go modules available offline, and the pinned backend. The build and module caches and test scratch space can live on a separate mounted volume. Set `GOCACHE`, `GOMODCACHE`, and `TMPDIR` to directories there. The replay creates only its private service socket directory beneath the system temporary directory to meet the broker's socket ownership checks. Each output directory must be new.
+
+```sh
+archive="$PWD/research/performance-evidence/darwin-segmented-observation.json.gz"
+replay="$TMPDIR/replay-observations.py"
+python3 -c 'import gzip,json,sys; open(sys.argv[2],"w").write(json.load(gzip.open(sys.argv[1]))["sources"]["replay.py"])' "$archive" "$replay"
+python3 "$replay" boundary --archive "$archive" --repo "$PWD" --go "$(command -v go)" --backend "$backend" --out "$TMPDIR/proof-boundary"
+python3 "$replay" sdk --archive "$archive" --repo "$PWD" --go "$(command -v go)" --out "$TMPDIR/proof-sdk"
+```
+
 #### How often can one file determine the reference set?
 
 The research executable reads current Go source and recognizes unambiguous uses of a variable introduced by a short declaration in a block. It rejects ambiguous literal keys, shadowing, repeated short declarations and mapped source positions. It returns a definition and UTF-16 references for eligible positions. The census independently type-checks each selected package and compares the declaration object, identity of every use, and total use count with the syntax result. This comparison assumes a well-typed, selected file.

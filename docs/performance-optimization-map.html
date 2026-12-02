@@ -603,6 +603,7 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macConcurrentProof">macOS · concurrent verification on public SDK sources</option>
             <option value="macSharingCounts">macOS · what worktrees actually share</option>
             <option value="macSDKProof">macOS · SDK executable on a warm route</option>
             <option value="macLexicalCoverage">macOS · scope of local-variable proofs</option>
@@ -956,6 +957,14 @@
             450.669229
           ]
         ]
+      },
+      macConcurrentProof: {
+        title: "Five readers on public Go SDK sources",
+        context: "Five matched process pairs. Each arm checked the same 5,070 files with one physical check in flight. CPU fell in all five pairs. Reader latency improved in four. These are filesystem component measurements.",
+        evidence: "sharing-external-checks-across-simultaneous-readers",
+        metrics: [["Median reader latency", "ms", 1], ["CPU for 40 reads", "s", 3], ["Physical half-scans", "scans", 0], ["Eight rounds combined", "s", 3]],
+        rows: [["Whole pass", "baseline", 252.04, 2.53972, 46, 3.81633],
+               ["Alternating sets", "candidate", 167.28, 2.22768, 37, 2.90401]]
       },
       macSharingCounts: {
         "title": "What does a new worktree reuse?",
