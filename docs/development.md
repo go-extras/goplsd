@@ -135,7 +135,9 @@ identity, nonzero generation, size, mode, and modification time. It checks
 directory membership separately using the pinned directory's identity,
 generation, timestamps, and current list and search access. A changed or
 unsupported directory is enumerated again. Individual file checks handle
-incomplete bulk results. Every directory stream closes in the same pass.
+incomplete bulk results. Workers whose partitions intersect the same shallow
+directory share its bulk result within one observation. Each worker retains
+its own scalar fallback. Every directory stream closes in the same pass.
 
 On qualified Linux and macOS hosts, the scanner also retains a compact directory
 validation manifest for an immutable snapshot. An unchanged observation
