@@ -8,8 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/go-extras/goplsd/internal/contract"
 	"golang.org/x/sys/unix"
+
+	"github.com/go-extras/goplsd/internal/contract"
 )
 
 const descriptorTestRoot = "GOPLSD_TEST_SHALLOW_DESCRIPTOR_ROOT"
