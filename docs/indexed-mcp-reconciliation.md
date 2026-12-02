@@ -3550,6 +3550,45 @@ A narrow guard variant also observes extracted declarations and retains the seco
 
 Keep this approach experimental. Standard-library vendored imports in a modified SDK remain a separate provider case, and the supplemental proof only covers the two observations within attachment. It does not become an ongoing barrier witness. The scale test shows why a general replacement should identify the inputs actually needed by the loader instead of scanning the entire checksum inventory. The archive includes the exact supplemental patch, both added regressions and guards, the command and cardinality screens, and the product runs. [Raw observations, binary identities, and replay source](../research/performance-evidence/darwin-peer-worktree-metadata.json.gz)
 
+##### Verifying the module files the Go loader actually reads
+
+A local instrumented copy of Go 1.27.4 recorded open and directory-query outcomes through the standard library and captured digests of module declarations, checksums, and version files as the Go command read them. A compact mode retained those digests, directory open outcomes, and extraction marker probes. The build used an overlay and the originally installed SDK remained intact. All ten fixtures matched the ordinary Go process for exit status, stdout, and stderr. This tracer starts in the Go command's main function and covers the instrumented operations.
+
+The large-checksum synthetic workload has 512 historical versions with populated cache metadata and no imported packages. Including those entries leaves the 200-package graph unchanged. The unpruned loader records five distinct module-cache file reads with either 2 or 514 versions in `go.sum`. The modern, lazily loaded graph records four reads out of the same inventory. It never consults the unused dependency's cached declaration. On the public goplsd checkout the loader reads 11 downloaded declarations out of 23 checksummed versions and records 44 distinct module-cache metadata observations, including other kinds of files.
+
+| Loader workload | Order-balanced blocks | Ordinary Go, ms | Full trace, ms | Compact trace, ms | Median paired compact minus ordinary, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 200 packages, unpruned, 514 versions | 6 | 87.15 | 91.21 | 86.13 | -2.06 |
+| 200 packages, lazy, 514 versions | 6 | 87.45 | 91.17 | 90.46 | 2.61 |
+| Public goplsd checkout, 321 packages | 6 | 142.18 | 146.49 | 142.78 | 0.42 |
+
+The compact trace keeps 1,418 of 8,038 events in the unpruned case. Host activity and OS file caches were uncontrolled in these elapsed-time samples. A separate verifier reads the observed files through the ordinary pinned inventory scanner and compares the digests with those emitted by Go. It also checks the observed missing paths. Ten samples per fixture put the unpruned 514-version case at **0.51 ms** for 8 paths, and the public checkout at **2.67 ms** for 57 paths. It rejects the removed cache declaration, the changed extracted declaration, and the newly created SDK provider directory. The lazy test remains valid with the unused declaration removed. Editing an unrelated historical file leaves the unpruned case valid.
+
+One research-only broker combines the captured module input observations with the ordinary checkout validation and a pre-observed sibling external inventory. The first worktree still uses the two normal loads. Further matching worktrees use one audited Go load and verify its recorded inputs before sharing confirmation. Another arm uses the earlier full declaration sweep. The same pinned backend and matching Go profile were used for all five-worktree arms. Each process runs five saved-file clients and one editor with an unsaved overlay. All 40 timed saved-file references and editor results are checked. The selected graphs have 205 packages and all worktrees inherit 512 unused historical checksums.
+
+| Mode | Process runs | First attach, s | Additional four, s | Go metadata loads | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 2 | 1.93 | 3.14 | 10 | 57.9 | 0.83 | 621.1 |
+| Peer confirmation with full declaration sweep | 2 | 2.23 | 1.94 | 6 | 50.2 | 0.79 | 600.4 |
+| Peer confirmation with loader observations | 2 | 2.05 | 1.51 | 6 | 49.3 | 0.76 | 635.3 |
+| Retained shared gopls | 1 | 0.25 | 0.95 | — | 33.8 | 1.33 | 580.5 |
+| Separate gopls processes | 1 | 0.26 | 0.98 | — | 20.7 | 1.03 | 1,359.4 |
+
+Compared with the ordinary broker, the median paired change for the four additional attachments is **-47.1%** (-69.2% and -24.9%). The median paired change was **-23.2%** versus the full sweep (-29.8% and -16.6%). Warm p50 moved in opposite directions between paired blocks. The separate oracle run matched five fresh independent native sessions on their first answers after an equal-size, equal-mtime edit to the selected external module. The largest observed product tree used 182 descriptors and the host retained at least 266,456 free slots.
+
+Independent review found a missing observation in this comparison. With a readable SDK directory already in place, the absence of a Go package depends on the directory entries. A race test adds the first `.go` file after the audited load in an owned SDK copy. The initial candidate attaches after one load and reports the result current. Ordinary Go rejects the resulting ambiguous import. The follow-up tracer records the SDK package lookup outcome itself. Its focused verifier checks for the same presence predicate and preserves the ordinary ambiguity error while the unchanged checkout still uses one load. The table above uses the initial trace. Two further reversed pairs measure the corrected audit and the same ordinary broker. Each direct gopls control below ran once in this series.
+
+| Mode | First attach, s | Additional four, s | Go metadata loads | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 1.14 | 1.87 | 10 | 38.1 | 0.78 | 744.9 |
+| Peer confirmation with SDK lookup outcomes | 1.12 | 1.08 | 6 | 39.7 | 0.76 | 718.9 |
+| Retained shared gopls | 0.23 | 0.88 | — | 37.9 | 1.54 | 675.3 |
+| Separate gopls processes | 0.24 | 0.88 | — | 24.3 | 1.32 | 1,177.9 |
+
+The additional attachments improved **43.3%** and **41.2%** in opposite process orders, with a paired median of **42.3%**. The first attachment still uses two loads and remained slower than either direct control. Warm latency and footprint changed in opposite directions between pairs. The corrected process tree peaked at 158 sampled descriptors and all arms retained at least 266,637 free system slots.
+
+The experiment supports replacing a blind checksum sweep with compact outcomes emitted by the loader. The current hooks do not establish completeness for all Go filesystem decisions or provide a proof retained by subsequent warm barriers. Production evaluation needs an explicit loader input contract, including directory and provider decisions, initialization, and a publication fence for those inputs. [Trace generator, verifier, product runs, and regression replay](../research/performance-evidence/darwin-go-loader-input-trace.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
