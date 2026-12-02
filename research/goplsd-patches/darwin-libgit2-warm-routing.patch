@@ -1,0 +1,397 @@
+diff --git a/internal/workspace/commands.go b/internal/workspace/commands.go
+index 7739cbb..f19d027 100644
+--- a/internal/workspace/commands.go
++++ b/internal/workspace/commands.go
+@@ -68,6 +68,9 @@ func runCommand(parent context.Context, executable, directory string, environmen
+ }
+ 
+ func (r *Resolver) command(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
++	if len(arguments) > 0 && (arguments[0] == "rev-parse" || arguments[0] == "worktree") {
++		gitStudyRecord("child")
++	}
+ 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+ 	defer cancel()
+ 	if err := ctx.Err(); err != nil {
+diff --git a/internal/workspace/git_native_stub.go b/internal/workspace/git_native_stub.go
+new file mode 100644
+index 0000000..8ccb980
+--- /dev/null
++++ b/internal/workspace/git_native_stub.go
+@@ -0,0 +1,15 @@
++//go:build !darwin || !cgo || !goplsd_libgit2_study
++
++package workspace
++
++import (
++	"context"
++
++	"github.com/go-extras/goplsd/internal/project"
++)
++
++func (r *Resolver) nativeRoutingCheckouts(context.Context, project.Project, string) ([]Checkout, bool) {
++	return nil, false
++}
++
++func gitStudyRecord(string) {}
+diff --git a/internal/workspace/git_native_study.go b/internal/workspace/git_native_study.go
+new file mode 100644
+index 0000000..5ee053e
+--- /dev/null
++++ b/internal/workspace/git_native_study.go
+@@ -0,0 +1,232 @@
++//go:build darwin && cgo && goplsd_libgit2_study
++
++package workspace
++
++/*
++#cgo pkg-config: libgit2
++#include <git2.h>
++#include <stdlib.h>
++static const char *name_at(git_strarray *list, size_t i) { return list->strings[i]; }
++*/
++import "C"
++
++import (
++	"context"
++	"errors"
++	"io"
++	"os"
++	"path/filepath"
++	"slices"
++	"strings"
++	"sync"
++	"syscall"
++	"time"
++	"unsafe"
++
++	"github.com/go-extras/goplsd/internal/project"
++)
++
++var initializeGit = sync.OnceValue(func() bool { return C.git_libgit2_init() > 0 })
++
++type nativeCheckout struct {
++	root   string
++	admin  string
++	common string
++}
++
++func openNativeRepository(path string) (*C.git_repository, bool) {
++	cpath := C.CString(path)
++	defer C.free(unsafe.Pointer(cpath))
++	var repo *C.git_repository
++	ok := C.git_repository_open_ext(&repo, cpath, C.GIT_REPOSITORY_OPEN_NO_SEARCH, nil) == 0
++	return repo, ok
++}
++
++func nativePaths(repo *C.git_repository) (nativeCheckout, bool) {
++	if C.git_repository_is_bare(repo) != 0 {
++		return nativeCheckout{}, false
++	}
++	result := nativeCheckout{}
++	for _, part := range []struct {
++		value *C.char
++		to    *string
++	}{
++		{C.git_repository_workdir(repo), &result.root},
++		{C.git_repository_path(repo), &result.admin},
++		{C.git_repository_commondir(repo), &result.common},
++	} {
++		if part.value == nil {
++			return nativeCheckout{}, false
++		}
++		text := filepath.Clean(C.GoString(part.value))
++		resolved, err := filepath.EvalSymlinks(text)
++		if err != nil || !filepath.IsAbs(text) || resolved != text {
++			return nativeCheckout{}, false
++		}
++		info, err := os.Stat(text)
++		if err != nil || !info.IsDir() {
++			return nativeCheckout{}, false
++		}
++		st, ok := info.Sys().(*syscall.Stat_t)
++		if !ok || int(st.Uid) != os.Geteuid() {
++			return nativeCheckout{}, false
++		}
++		*part.to = text
++	}
++	return result, true
++}
++
++func nativeRegistry(common string) ([]string, bool) {
++	path := filepath.Join(common, "worktrees")
++	info, err := os.Lstat(path)
++	if os.IsNotExist(err) {
++		return nil, true
++	}
++	if err != nil || !info.IsDir() {
++		return nil, false
++	}
++	dir, err := os.Open(path)
++	if err != nil {
++		return nil, false
++	}
++	opened, statErr := dir.Stat()
++	entries, err := dir.ReadDir(4096)
++	closeErr := dir.Close()
++	if statErr != nil || !os.SameFile(info, opened) || (err != nil && !errors.Is(err, io.EOF)) || closeErr != nil || len(entries) >= 4096 {
++		return nil, false
++	}
++	names := make([]string, 0, len(entries))
++	for _, e := range entries {
++		if !e.IsDir() {
++			return nil, false
++		}
++		names = append(names, e.Name())
++	}
++	slices.Sort(names)
++	return names, true
++}
++
++func linkedNative(main *C.git_repository, name string) (nativeCheckout, bool) {
++	label := C.CString(name)
++	defer C.free(unsafe.Pointer(label))
++	var worktree *C.git_worktree
++	if C.git_worktree_lookup(&worktree, main, label) < 0 {
++		return nativeCheckout{}, false
++	}
++	defer C.git_worktree_free(worktree)
++	if C.git_worktree_validate(worktree) != 0 {
++		return nativeCheckout{}, false
++	}
++	path := C.git_worktree_path(worktree)
++	if path == nil {
++		return nativeCheckout{}, false
++	}
++	repo, ok := openNativeRepository(C.GoString(path))
++	if !ok {
++		return nativeCheckout{}, false
++	}
++	defer C.git_repository_free(repo)
++	paths, ok := nativePaths(repo)
++	return paths, ok && paths.root == filepath.Clean(C.GoString(path))
++}
++
++// nativeRoutingCheckouts is confined to warm binding revalidation. That caller
++// consumes root, generation, and nested boundaries. All public discovery,
++// registration, and unsupported layouts still run ordinary Git.
++func (r *Resolver) nativeRoutingCheckouts(ctx context.Context, p project.Project, target string) ([]Checkout, bool) {
++	if ctx.Err() != nil || p.Discovery == "none" || !initializeGit() {
++		return nil, false
++	}
++	environment := r.baseEnvironment()
++	if environment["HOME"] != os.Getenv("HOME") {
++		return nil, false
++	}
++	if _, err := executablePath("git", environment); err != nil {
++		return nil, false
++	}
++	for _, v := range os.Environ() {
++		name, _, _ := strings.Cut(v, "=")
++		if strings.HasPrefix(name, "GIT_") && name != "GIT_OPTIONAL_LOCKS" && name != "GIT_TERMINAL_PROMPT" {
++			return nil, false
++		}
++	}
++	reg, ok := openNativeRepository(p.ResolvedRoot)
++	if !ok {
++		return nil, false
++	}
++	defer C.git_repository_free(reg)
++	registered, ok := nativePaths(reg)
++	if !ok || registered.root != p.ResolvedRoot || filepath.Base(registered.common) != ".git" {
++		return nil, false
++	}
++	main, ok := openNativeRepository(filepath.Dir(registered.common))
++	if !ok {
++		return nil, false
++	}
++	defer C.git_repository_free(main)
++	first, ok := nativePaths(main)
++	if !ok || first.admin != registered.common || first.common != registered.common || filepath.Join(first.root, ".git") != first.admin {
++		return nil, false
++	}
++	before, ok := nativeRegistry(first.common)
++	if !ok {
++		return nil, false
++	}
++	var names C.git_strarray
++	if C.git_worktree_list(&names, main) < 0 {
++		return nil, false
++	}
++	defer C.git_strarray_dispose(&names)
++	if int(names.count) != len(before) {
++		return nil, false
++	}
++	ids := make([]string, 0, len(before))
++	for i := range int(names.count) {
++		ids = append(ids, C.GoString(C.name_at(&names, C.size_t(i))))
++	}
++	slices.Sort(ids)
++	if !slices.Equal(ids, before) {
++		return nil, false
++	}
++	all := []nativeCheckout{first}
++	found := first == registered
++	for _, id := range ids {
++		if ctx.Err() != nil {
++			return nil, false
++		}
++		entry, ok := linkedNative(main, id)
++		if !ok || entry.common != first.common || entry.admin != filepath.Join(first.common, "worktrees", id) {
++			return nil, false
++		}
++		found = found || entry == registered
++		all = append(all, entry)
++	}
++	after, ok := nativeRegistry(first.common)
++	if !found || !ok || !slices.Equal(before, after) || ctx.Err() != nil {
++		return nil, false
++	}
++	checkouts := make([]Checkout, 0, len(all))
++	for _, e := range all {
++		checkouts = append(checkouts, Checkout{Root: e.root, OriginalRoot: e.root, GitDirectory: e.admin})
++	}
++	scoped, err := scopeCheckouts(checkouts, checkoutScope{target: target, includeNested: true})
++	if err != nil {
++		return nil, false
++	}
++	for i, e := range scoped {
++		physical, err := physicalCheckout(p.ID, e, first.common)
++		if err != nil || physical.Root != e.Root || !physical.Available {
++			return nil, false
++		}
++		scoped[i] = physical
++	}
++	return scoped, ctx.Err() == nil
++}
++
++var recordRouting = os.Getenv("GOPLSD_EXPERIMENT_TRACE") == "1"
++
++func gitStudyRecord(event string) {
++	if recordRouting {
++		println("goplsd_git_study", time.Now().UnixNano(), event)
++	}
++}
+diff --git a/internal/workspace/git_native_study_test.go b/internal/workspace/git_native_study_test.go
+new file mode 100644
+index 0000000..2ba4f79
+--- /dev/null
++++ b/internal/workspace/git_native_study_test.go
+@@ -0,0 +1,100 @@
++//go:build darwin && cgo && goplsd_libgit2_study
++
++package workspace
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"reflect"
++	"slices"
++	"strings"
++	"testing"
++)
++
++func TestNativeWarmGitAgainstCLI(t *testing.T) {
++	for _, kv := range os.Environ() {
++		key, value, _ := strings.Cut(kv, "=")
++		if strings.HasPrefix(key, "GIT_") {
++			t.Setenv(key, value)
++			if err := os.Unsetenv(key); err != nil {
++				t.Fatal(err)
++			}
++		}
++	}
++	ctx := t.Context()
++	root := repository(t)
++	r := testResolver(t)
++	parent := canonical(t, t.TempDir())
++	child := filepath.Join(root, "nested")
++	linked := filepath.Join(parent, "link with\nnewline")
++	gitCommand(t, root, "worktree", "add", "--detach", child, "HEAD")
++	gitCommand(t, root, "worktree", "add", "--detach", linked, "HEAD")
++	projected := func(list []Checkout) []Checkout {
++		for i := range list {
++			list[i].HEAD = ""
++			list[i].Branch = ""
++			list[i].Detached = false
++			list[i].Locked = false
++			list[i].LockReason = ""
++		}
++		slices.SortFunc(list, func(a, b Checkout) int { return strings.Compare(a.Root, b.Root) })
++		return list
++	}
++	check := func(reg, target string) {
++		t.Helper()
++		p := registration(t, reg)
++		want, err := r.discover(ctx, p, checkoutScope{target: target, includeNested: true})
++		if err != nil {
++			t.Fatal(err)
++		}
++		got, ok := r.nativeRoutingCheckouts(ctx, p, target)
++		if !ok || !reflect.DeepEqual(projected(want), projected(got)) {
++			t.Fatalf("native warm projection diverged (available %t, %d versus %d records)", ok, len(got), len(want))
++		}
++	}
++	check(root, root)
++	check(root, linked)
++	check(linked, linked)
++	check(root, child)
++	gitCommand(t, root, "worktree", "lock", "--reason", "test lock", linked)
++	check(root, linked)
++	gitCommand(t, root, "worktree", "unlock", linked)
++	moved := filepath.Join(parent, "relocated")
++	gitCommand(t, root, "worktree", "move", linked, moved)
++	check(root, moved)
++	p := registration(t, root)
++	if err := os.Rename(child, filepath.Join(parent, "unlisted-move")); err != nil {
++		t.Fatal(err)
++	}
++	if _, ok := r.nativeRoutingCheckouts(ctx, p, root); ok {
++		t.Fatal("missing nested exclusion accepted")
++	}
++	cli, err := r.discover(ctx, p, checkoutScope{target: root, includeNested: true})
++	if err != nil || len(cli) < 2 {
++		t.Fatal("CLI fallback lost the unavailable nested record")
++	}
++	gitCommand(t, root, "worktree", "prune")
++	bare := filepath.Join(parent, "bare.git")
++	gitCommand(t, root, "clone", "--bare", root, bare)
++	if _, ok := r.nativeRoutingCheckouts(ctx, registration(t, bare), bare); ok {
++		t.Fatal("bare repository should fall back")
++	}
++	stop, cancel := context.WithCancel(ctx)
++	cancel()
++	if _, ok := r.nativeRoutingCheckouts(stop, p, root); ok {
++		t.Fatal("canceled observation accepted")
++	}
++	noGit := NewResolver("", []string{"PATH=" + t.TempDir(), "HOME=" + os.Getenv("HOME")})
++	if _, ok := noGit.nativeRoutingCheckouts(ctx, p, root); ok {
++		t.Fatal("missing configured Git should fall back")
++	}
++	differentHome := NewResolver("", []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()})
++	if _, ok := differentHome.nativeRoutingCheckouts(ctx, p, root); ok {
++		t.Fatal("resolver with a different Git home should fall back")
++	}
++	t.Setenv("GIT_DIR", bare)
++	if _, ok := r.nativeRoutingCheckouts(ctx, p, root); ok {
++		t.Fatal("Git override should fall back")
++	}
++}
+diff --git a/internal/workspace/revalidate.go b/internal/workspace/revalidate.go
+index 507c928..572ca76 100644
+--- a/internal/workspace/revalidate.go
++++ b/internal/workspace/revalidate.go
+@@ -142,7 +142,12 @@ func (e *resolutionEvidence) matches(ctx context.Context, p project.Project, pre
+ 	if err != nil || root != previous.Root {
+ 		return false
+ 	}
+-	checkouts, err := e.owner.discover(ctx, p, checkoutScope{target: root, includeNested: true})
++	checkouts, proved := e.owner.nativeRoutingCheckouts(ctx, p, root)
++	if proved {
++		gitStudyRecord("native")
++	} else {
++		checkouts, err = e.owner.discover(ctx, p, checkoutScope{target: root, includeNested: true})
++	}
+ 	if err != nil {
+ 		return false
+ 	}
