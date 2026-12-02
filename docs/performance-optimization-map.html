@@ -605,7 +605,8 @@
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
             <option value="macGitRosterBatch">macOS · sharing fresh Git roster probes</option>
-            <option value="macRouteOverlap">macOS · overlapping Git and index verification</option>
+            <option value="macRouteOverlap">macOS · Git overlap failed the freshness check</option>
+            <option value="macExplicitRegistration">macOS · explicitly registered checkout roots</option>
             <option value="macPureGoRouting">macOS · fixture-only Go routing vs. direct gopls</option>
             <option value="macTwoGitTrace">macOS · where two Git commands delay the request</option>
             <option value="macGitRoster">macOS · one fewer Git process per warm request</option>
@@ -1046,7 +1047,7 @@
       },
       macRouteOverlap: {
         "title": "Overlapping Git routing with index verification",
-        "context": "5 paired processes per broker. Five worktrees, five saved-file agents and one editor. The direct controls used the same fixture and backend in a separate series. The candidate kept both Git commands.",
+        "context": "5 paired processes per broker. Five worktrees, five saved-file agents and one editor. The direct controls used the same fixture and backend in a separate series. The candidate kept both Git commands. The later synchronized test found an obsolete result marked fresh. The speedup is shown for the rejected build.",
         "evidence": "overlapping-git-routing-with-index-verification",
         "metrics": [
           [
@@ -1110,6 +1111,76 @@
             151.8309165,
             2.329334208333334,
             314.85047912597656,
+            116
+          ]
+        ]
+      },
+      macExplicitRegistration: {
+        "title": "Explicit checkout registration with the ordinary broker",
+        "context": "5 paired processes per broker. Five worktrees, five saved-file agents and one editor. The same binary used both registration policies. Explicit roots have no Git-managed discovery or membership. Direct controls ran separately.",
+        "evidence": "registering-five-fixed-checkout-directories",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls",
+            "direct",
+            4.7710937499999995,
+            5.8482915,
+            0.1345606874999996,
+            585.4463348388672,
+            66.0
+          ],
+          [
+            "Shared gopls",
+            "direct",
+            5.65605175,
+            7.22954175,
+            0.1569472708333337,
+            401.90792083740234,
+            18.0
+          ],
+          [
+            "Git discovery",
+            "baseline",
+            141.532812,
+            154.978125,
+            2.294690291666667,
+            323.80358123779297,
+            116
+          ],
+          [
+            "Explicit checkout roots",
+            "candidate",
+            46.341291999999996,
+            50.934354,
+            0.6346234583333334,
+            412.61614990234375,
             116
           ]
         ]

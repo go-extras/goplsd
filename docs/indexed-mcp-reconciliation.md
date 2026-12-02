@@ -3364,9 +3364,46 @@ The race tests controlled the order of private lookup, source observation and ro
 
 Each of the 5 alternating pairs used a fresh process for each variant and the same small macOS fixture as the preceding study. Every process checked all 40 saved-file references, eight concurrent editor calls with an unsaved overlay, and the first result for each of five checkouts after an external dependency edit. Each process percentile uses nearest rank over 40 saved-file calls. Its range describes five process samples. The warm CPU window covers 48 calls. Post-edit durations are individual calls issued sequentially outside that window. The overlapped requests also enrolled for external verification earlier in each round. Completed external observations fell from 17–27 to 16 per process. That counter shows less work on this workload. The timing does not isolate its contribution from the overlap itself. Earlier same-backend direct controls measured 4.3 ms for independent gopls and 3.5 ms for retained shared gopls.
 
-**Decision.** Keep this build experimental while verifying the change in ordering. The fixture establishes latency potential. Qualification still needs a larger workload and controlled mutations in the interval between a source observation and a late binding decision.
+**Decision.** Reject this ordering for ordinary saved-file reads. A later synchronized test produced a reply marked fresh using a combination of Git membership and dependency state that never held during the request. The timing table measures the rejected implementation. [Controlled saved-file interleaving](#when-the-binding-and-source-proofs-describe-different-states)
 
 **Replay.** The [raw observations, focused tests and build patches](../research/performance-evidence/darwin-index-routing-overlap.json.gz) include both timed and independent-oracle runs. Use `a84ccdfa6ef41b452e8236ae08b3f759e1bc06f2` with the build and fixture commands from the previous studies. Apply `overlap.patch` for the experiment. Run `timing.py` in the listed order and `oracle.py` once for the candidate. If present, run `topology.py` for both builds to replay the Git metadata changes and recovery. Apply `overlap-with-tests.patch` separately to the same base to run `go test -race -count=2 -run '^(TestSpeculativeIndexedReadWaitsForRoute|TestConcurrentIndexedReadersRecheckGenerationAfterSave|TestIndexedDeliveryRequiresOverlappingCheckoutAndExternalProofs)$' ./internal/manager`.
+
+#### When the binding and source proofs describe different states
+
+The diagnostic brokers wait at the selected checkout's actual `git rev-parse` command. The experiment then places an equal-size, equal-mtime edit after the early source proof and before Git resumes. The ordinary and ordered arms have no completed source proof at that point. All three execute the same Git command when the driver releases the gate. The ordered arm can run the private index lookup early, but waits for routing before observing either checkout or external inputs. The save changes an imported map into a struct, which removes one location from the local constant's reference set.
+
+The second case removes the linked checkout's `HEAD` before invocation. Independent system Git rejects the selected checkout in this state. The driver writes the new dependency contents while `HEAD` is absent, then restores `HEAD`, checks that system Git accepts it, and resumes the blocked command. Both writes occur inside the pending request. The overlapped reply describes the pre-save source and the restored Git binding, even though no moment during that request had both. Every blocked reply succeeded and reported `fresh: true`.
+
+| Interleaving | Ordinary #81 | Overlapped | Source proof ordered after Git | Fresh independent gopls |
+|---|---:|---:|---:|---:|
+| Valid checkout throughout the request | 2 | **3** | 2 | 2 |
+| Linked HEAD absent until after the save | 3 | **4** | 3 | 3 |
+
+Cells give the number of exact reference spans from two separate processes per variant and case. The overlaps contain one obsolete location. A subsequent call returned the new locations in all 12 processes. The editor kept its 10 unsaved reference locations in all runs. The diagnostic gates control order and intentionally change scheduling. These runs supply correctness evidence only.
+
+**Replay.** The [raw observations, three patches, two drivers and process-tree sampler](../research/performance-evidence/darwin-overlap-freshness-interleaving.json.gz) use source revision `b2ddfa4c889864724bec4d1071834fee0492df9b`. Apply each patch to a separate checkout and build the corresponding broker with the Go version and flags above. Run `drive.py` for the first case and `invalid.py` for the second using the previous replay's arguments plus `--experiment base`, `--experiment overlap`, or `--experiment ordered`. Select the matching binary and a fresh output file for each label in the archive's order.
+
+#### Registering five fixed checkout directories
+
+The ordinary #81 binary supports explicit root registration with [`discovery: none`](workspace-resolution.md#physical-checkout-identity). This measurement registers the five existing worktree directories as separately listed project roots. Their Go build profiles, source, dependencies, and live editor workload match the Git-discovery arm. The resolver uses physical root identity and the ordinary source freshness checks for explicit roots. It does not derive membership or additional checkouts from Git metadata.
+
+In both arms one semantic group held five checkout snapshots, 72 total type checks, 272 artifact hits, and one retained external inventory before the timed burst. The type-check and artifact counts were unchanged after the burst. Separately registered directories still share the same semantic engine for equivalent profiles. The result does not depend on the experimental Git reader or the rejected change in verification order.
+
+| Metric | Automatic Git discovery, median [range] | Fixed roots, median [range] | Median paired change | Pairs lower |
+|---|---:|---:|---:|---:|
+| Warm saved references, ms | 141.5 [126.0–143.9] | 46.3 [37.2–49.5] | -66.3% | 5/5 |
+| Warm saved references p95, ms | 172.6 [168.0–251.9] | 58.8 [53.0–405.9] | -65.6% | 4/5 |
+| Slowest agent per round, ms | 155.0 [145.7–168.4] | 50.9 [46.4–72.2] | -65.9% | 5/5 |
+| Whole-tree CPU for 48 calls, s | 2.295 [2.284–2.471] | 0.635 [0.541–0.654] | -73.1% | 5/5 |
+| Settled physical footprint, MiB | 323.8 [319.1–425.3] | 412.6 [316.8–567.4] | -2.0% | 3/5 |
+| Settled descriptors, FDs | 116 [116–116] | 116 [116–116] | +0.0% | 0/5 |
+| First query in each checkout after dependency edit, ms | 952.5 [830.9–1,047.8] | 819.6 [712.4–1,029.3] | -14.0% | 3/5 |
+
+Each of the 5 alternating pairs used a fresh broker process for each configuration. Each timed burst checked 40 saved-file calls and eight editor calls with an unsaved overlay. Each process p95 is the nearest-rank observation among its 40 requests. The CPU window includes all 48 calls and child processes. Both configurations checked five sequential first calls after the equal-size, equal-mtime dependency edit. An additional explicit-root process agreed with five fresh independent gopls sessions after the edit. Two fresh processes per direct strategy used the same fixture, backend and overlay after the paired trials. Their warm medians were 4.8 ms per warm query for independent gopls and 5.7 ms for retained shared gopls. Physical footprint included the editor and every live process in the product tree. Memory varied across pairs. Host load and filesystem cache were uncontrolled.
+
+The modes have different registration contracts. Fixed roots must be registered individually, including after a move or when adding a worktree. They use physical directory identity and file freshness rather than Git membership. The result measures current behavior for explicitly managed directories. It does not qualify an optimization of automatic worktree discovery.
+
+**Replay.** The [raw observations and drivers](../research/performance-evidence/darwin-explicit-checkout-registration.json.gz) use the ordinary binary at `b2ddfa4c889864724bec4d1071834fee0492df9b` with the Go version and flags above. Run `timing.py` with the previous replay's arguments and `--registration git` for the `b` labels or `--registration explicit` for `p`. Run `oracle.py --registration explicit` once for the independent post-edit comparisons. Replay the direct controls with `direct.py` using each row's `--mode` in the archive's `directOrder`.
 
 #### Combining Apple Git setup and the worktree roster
 
