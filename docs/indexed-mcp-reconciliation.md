@@ -3533,7 +3533,22 @@ Two new process pairs use the same five distinct worktrees, identical 205-packag
 
 The additional attachments improved by **35.1%** and **46.7%** in opposite process orders. Candidate warm p50 increased by **24.0%** and **4.2%**. The first indexed attachment still takes both package loads. Two pairs with uncontrolled host load and file cache are insufficient to attribute footprint or warm latency changes to the declaration observer. The product tree peaked at 166 sampled descriptors and the host retained at least 264,871 free slots.
 
-Keep the supplemental candidate experimental. Production adoption requires a complete account of other first-load inputs that can invalidate Go's second package load, along with a representative large module graph and repeated full product results. The archived replay preserves the exact supplement, both adversarial engine cases, the command matrix, and the six product runs. [Raw observations, binary identities, and replay source](../research/performance-evidence/darwin-peer-worktree-metadata.json.gz)
+The declaration verification cost grows with checksummed versions even when their packages are unused. A separate APFS component test filled the cache with two paths per version, ran both observations, and discarded one warm-up per inventory size. It recorded seven consecutive samples per size in one process. It did not run Go package loading or exercise the broker.
+
+| Cached versions in the checksum inventory | Paths | Median time for both observations, ms | Range, ms |
+| --- | ---: | ---: | ---: |
+| 2 | 4 | 0.43 | 0.43–0.57 |
+| 32 | 64 | 12.74 | 10.10–13.44 |
+| 128 | 256 | 46.80 | 38.08–66.66 |
+| 512 | 1,024 | 242.12 | 186.15–294.67 |
+
+At 512 versions, the proof by itself costs about as much as the package load measured above on the smaller fixture. These separate measurements give the scan's scale and do not estimate the net effect on a large project.
+
+Two further engine replays found inputs outside the supplemental declaration proof. When a checkout imports only a downloaded module's subpackage, the Go loader separately reads the module's extracted root `go.mod`. Changing only its Go version after the first load made ordinary Go report a newer-toolchain requirement. With a dotless import path already provided by the checkout, adding the same package under a disposable SDK's `src` made ordinary Go report an ambiguous import. The candidate attached after one load and reported current in both cases.
+
+A narrow guard variant also observes extracted declarations and retains the second load for module-provided packages whose first import-path component has no dot. Both targeted replay cases then return the ordinary Go errors. Stable dotted imports still use one load, and the earlier lazy-versus-unpruned regressions still pass. The measurements in the tables above precede these guard changes.
+
+Keep this approach experimental. Standard-library vendored imports in a modified SDK remain a separate provider case, and the supplemental proof only covers the two observations within attachment. It does not become an ongoing barrier witness. The scale test shows why a general replacement should identify the inputs actually needed by the loader instead of scanning the entire checksum inventory. The archive includes the exact supplemental patch, both added regressions and guards, the command and cardinality screens, and the product runs. [Raw observations, binary identities, and replay source](../research/performance-evidence/darwin-peer-worktree-metadata.json.gz)
 
 #### Closing unused shallow roots during a full scan
 
