@@ -3637,6 +3637,64 @@ The first attach improved **27.2%** and **19.9%**. Warm p50 increased **13.4%** 
 
 The tested improvement applies to an existing compiler cache. The component test confirms the empty-cache fallback and does not measure a full empty-cache product comparison. The compiler action check uses the diagnostic format of the pinned SDK, and archive selection still relies on the Go tool's build-cache mapping. Production needs broader action and format qualification. The discovery and first-answer gap to either native control is still visible. [Attribution, matched process samples, and regression replay](../research/performance-evidence/darwin-compiler-export-startup.json.gz)
 
+##### Overlapping package graph confirmation and index construction
+
+The second Go metadata load confirms the graph after the external inventory has
+identified and observed dependency inputs. This prototype starts confirmation
+and private index construction from the same inventory. It joins them before
+publishing package artifacts or the snapshot. The manager still verifies the
+checkout and external witness before serving. Only an observed attachment that
+would run both metadata loads uses the new scheduling. Reconciliation follows
+its existing order.
+
+Five macOS arm64 APFS process pairs alternated launch order, using the attach
+routing change from [PR #86](https://github.com/go-extras/goplsd/pull/86) as the
+control. Each process used five real worktrees with the same 205-package closure,
+five saved-file agents, one native editor with an independent unsaved overlay,
+and a warm Go build cache. Each direct control ran once. Attachment time ends
+at the first exact reference answer. The CPU column covers all five saved-file
+attachments and excludes native editor startup. Settled footprint is the sum
+of Apple physical footprints in the process tree at the settled observation.
+
+| Mode | First attach, s | Additional four, s | Attach tree CPU, s | Warm reference p50, ms | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sequential confirmation and construction | 1.100 | 1.697 | 8.22 | 36.7 | 628.9 |
+| Overlapping confirmation and construction | 1.019 | 1.632 | 8.23 | 37.6 | 699.8 |
+| Retained shared gopls | 0.224 | 0.986 | 4.23 | 30.4 | 645.2 |
+| Separate gopls processes | 0.395 | 1.028 | 4.87 | 22.8 | 1,073.8 |
+
+First attachment improved in all five pairs. The median paired change was
+**−9.2%**, with individual changes from −15.8% to −1.2%. The four subsequent
+attachments had a median paired change of −2.2% and improved in three pairs.
+Both arms performed ten Go metadata loads and 208 type checks. Median paired
+changes were +1.6% for attachment CPU, +4.5% for warm latency, +0.5% for settled
+footprint, and −1.3% for peak sampled footprint. The two footprint measures
+varied in both directions. The editor's first-answer latency, which is outside
+the changed path, also varied between pairs. The series left at least 265,834
+descriptors free and recorded a peak of 169 sampled product-tree descriptors.
+
+A controlled race test held the confirming command, added a source file to
+an external package, and then released the command. The new graph was rejected.
+Cancellation during the same wait returned without publishing a snapshot or
+retaining an artifact or build slot. Native editor and worktree isolation race
+tests passed. A separate oracle confirmed all five first responses after an
+equal-size, equal-mtime external edit against fresh independent gopls sessions.
+
+The overlap remains experimental. It saves startup wall time on this workload
+while performing the same work, and the first attachment is still 4.6 times as
+long as in the direct shared control.
+
+A separate component probe tested Go's built-in package metadata index on the
+existing external-module fixture. Across 16 order-balanced pairs, the
+uncached-metadata and cache-enabled commands produced identical bytes. Median
+wall time was **81.9 vs. 31.5 ms**, and median child CPU was **192 vs. 53 ms**.
+The Go build cache was warm in both arms. A separate controlled edit changed a
+build tag while preserving file size and modification time. The cached load
+still selected the file, and the fresh load correctly excluded it. This supports
+testing the cache as provisional discovery with independent fresh confirmation.
+Package selection that fails or disagrees would require fresh discovery.
+The component result includes no broker or editor time. [Raw runs, probe, patch, and replay](../research/performance-evidence/darwin-overlapped-metadata-confirmation.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
