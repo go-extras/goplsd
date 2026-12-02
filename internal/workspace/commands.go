@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -25,9 +26,10 @@ const commandLimit = 4 << 20
 // Resolver captures launcher inputs once. Run can be replaced for command-fault
 // tests before use; callers must not mutate it while operations are in flight.
 type Resolver struct {
-	goPath      string
-	environment []string
-	Run         Runner
+	goPath              string
+	environment         []string
+	Run                 Runner
+	gitSetupUnavailable atomic.Bool // The platform Git omitted a requested setup record.
 }
 
 func NewResolver(goPath string, environment []string) *Resolver {

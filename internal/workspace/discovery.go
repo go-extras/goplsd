@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -89,6 +90,7 @@ func (r *Resolver) DiscoverContaining(ctx context.Context, p project.Project, ta
 type checkoutScope struct {
 	target        string
 	includeNested bool // Resolution also needs the selected checkout's exclusion boundaries.
+	warmBinding   bool // Only retained bindings can use the combined Git setup and roster probe.
 }
 
 func (r *Resolver) discover(ctx context.Context, p project.Project, scope checkoutScope) ([]Checkout, error) {
@@ -116,6 +118,15 @@ func (r *Resolver) discover(ctx context.Context, p project.Project, scope checko
 		return nil, failure(contract.CodeInvalidConfiguration, err)
 	}
 	gitEnv := environmentList(environment)
+	if scope.warmBinding && runtime.GOOS == "darwin" && git == "/usr/bin/git" && !r.gitSetupUnavailable.Load() {
+		roster, common, err := r.mainCheckoutRoster(ctx, git, root, gitEnv)
+		if err != nil {
+			return nil, failure(contract.CodeBackendFailure, err)
+		}
+		if roster != nil {
+			return r.checkoutsFromRoster(ctx, p, scope, git, gitEnv, common, roster)
+		}
+	}
 	common, err := r.command(ctx, git, root, gitEnv, []string{"rev-parse", "--path-format=absolute", "--git-common-dir"})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -147,6 +158,56 @@ func (r *Resolver) discover(ctx context.Context, p project.Project, scope checko
 	if err != nil {
 		return nil, failure(contract.CodeBackendFailure, err)
 	}
+	return r.checkoutsFromRoster(ctx, p, scope, git, gitEnv, commonPath, data)
+}
+
+// mainCheckoutRoster asks Git to identify the repository it actually used to
+// produce its roster. Only an ordinary primary checkout has this exact setup.
+// Pin the physical common directory before enumeration, as in discover, and
+// recheck its identity afterward. Membership is still checked after the list.
+func (r *Resolver) mainCheckoutRoster(ctx context.Context, git, root string, gitEnv []string) ([]byte, string, error) {
+	if strings.ContainsAny(root, "\\\r\n") {
+		return nil, "", nil
+	}
+	common := filepath.Join(root, ".git")
+	before, err := os.Lstat(common)
+	if err != nil || !before.IsDir() {
+		return nil, "", nil
+	}
+	canonical, err := project.CanonicalPath(common)
+	if err != nil || canonical != common {
+		return nil, "", nil
+	}
+
+	// Git writes only its setup fields to the existing stdout descriptor.
+	// Diagnostics keep their normal stderr channel and bound in runCommand.
+	probeEnv := append(slices.Clone(gitEnv), "GIT_TRACE_BARE=1", "GIT_TRACE_SETUP=/dev/fd/1")
+	output, err := r.command(ctx, git, root, probeEnv, []string{"worktree", "list", "--porcelain", "-z"})
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return nil, "", err
+	}
+	if err != nil {
+		return nil, "", nil
+	}
+	if !bytes.HasPrefix(output, []byte("setup: git_dir: ")) && bytes.Contains(output, []byte("worktree ")) {
+		// Sandboxes can deny opening the trace destination, and older Git can
+		// omit setup output. Avoid another speculative child on later calls.
+		r.gitSetupUnavailable.Store(true)
+		return nil, "", nil
+	}
+	prefix := "setup: git_dir: .git\nsetup: git_common_dir: .git\nsetup: worktree: " + root + "\nsetup: cwd: " + root + "\nsetup: prefix: (null)\n"
+	roster, ok := bytes.CutPrefix(output, []byte(prefix))
+	if !ok || !bytes.HasPrefix(roster, []byte("worktree ")) {
+		return nil, "", nil
+	}
+	after, err := os.Lstat(common)
+	if err != nil || !after.IsDir() || !os.SameFile(before, after) {
+		return nil, "", nil
+	}
+	return roster, common, nil
+}
+
+func (r *Resolver) checkoutsFromRoster(ctx context.Context, p project.Project, scope checkoutScope, git string, gitEnv []string, commonPath string, data []byte) ([]Checkout, error) {
 	checkouts, err := ParseWorktrees(data)
 	if err != nil {
 		return nil, err
