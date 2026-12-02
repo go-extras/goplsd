@@ -3695,6 +3695,36 @@ testing the cache as provisional discovery with independent fresh confirmation.
 Package selection that fails or disagrees would require fresh discovery.
 The component result includes no broker or editor time. [Raw runs, probe, patch, and replay](../research/performance-evidence/darwin-overlapped-metadata-confirmation.json.gz)
 
+##### Using cached Go metadata as a provisional graph
+
+A follow-up changes the first observed-attachment load to allow Go's package
+index. It still obtains the authoritative graph with the module index disabled
+after inventory. The candidate must match every field in the fresh graph.
+A failed or divergent candidate starts ordinary fresh discovery and drops its
+private inventory. A focused race test first warms a stale build-tag entry, then
+reproduces matching size and mtime and checks that the published answers exclude
+the stale file. Native mixed-editor and worktree isolation tests also pass.
+
+Three reversed macOS pairs on the same saved-file and editor workload measured
+a lower attachment CPU in every pair. The first correct answer was slower in
+two pairs. Both builds still ran ten metadata loads. The direct shared and
+separate controls above belong to the separate overlap series.
+
+| Mode | First attach, s | Additional four, s | Attach tree CPU, s | Warm reference p50, ms | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two fresh metadata loads | 1.289 | 2.920 | 9.73 | 59.5 | 715.3 |
+| Cached discovery with fresh confirmation | 1.583 | 2.687 | 8.59 | 61.7 | 649.5 |
+
+The individual first-attachment changes were −18.6%, +35.4%, and +20.9%.
+Attachment CPU changed by −13.8%, −11.7%, and −14.0%. The four subsequent
+attachments improved in two of three pairs. Footprint changed in both
+directions. The six runs left at least 265,795 descriptors free, with a peak
+of 182 sampled descriptors across the product tree.
+
+The CPU saving merits retaining the replay. The mixed latency and first-answer
+regressions keep this variant experimental. The isolated timing probe does
+not predict the combined attachment latency. [Raw product samples and stale-cache replay](../research/performance-evidence/darwin-provisional-go-index.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
