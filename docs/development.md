@@ -149,6 +149,8 @@ verify their inputs. The service test
 replacement with restored mtime, waits for publication without sending a
 semantic request, and verifies divergent reference locations across worktrees.
 
+Use the [recorded warm request trace](indexed-mcp-reconciliation.md#where-a-warm-macos-query-waits) to compare Git discovery with the two concurrent input checks. A checkout with unambiguous canonical Git output uses one process to verify its top-level, common, and worktree directories. Other output retains the per-path queries.
+
 The Linux journal retains coverage only for supported filesystems across the
 observed directory and file paths. It polls the mount namespace before reusing
 an inventory and holds read leases through the last verification of read

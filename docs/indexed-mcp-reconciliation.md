@@ -2460,3 +2460,47 @@ Immediate request latency fell in both orders, by 29.9 ms and 93.1 ms respective
 The observer performed 12–13 external scans per eight saves on master and 13 on the candidate. Their respective hashed-byte counts were 0 and 0. A borrowed map removes work from private reconstruction. Live input verification still runs, including when a foreground request arrives after background publication. Pre-save footprint was recorded before the private reconstruction being optimized. After the clients disconnected, the median resident product footprint was 0.347 GiB on master, 0.336 GiB on the candidate, 3.345 GiB for shared gopls, and 0.000 GiB for independent gopls (its process exited).
 
 Reproduce the product comparison with the delayed eight-write driver, the two clean revisions above, the order shown, and one fresh gopls disk cache per process. The host file cache and background load were uncontrolled. Source and SDK setup took place outside the measured phase. The anonymized observations suffice to recompute the table. Exact end-to-end reruns require access to the frozen private corpus. [Raw observations](../research/performance-evidence/darwin-observed-dependency-map.json.gz) · [Driver and sampler](https://github.com/go-extras/goplsd/blob/54baadc728a934d6a09f4ee3b113af13ef2d7558/research/performance-evidence/darwin-native-checkout-event-wakeup.json.gz)
+
+## Where a warm macOS query waits
+
+One saved-file MCP client queried one large checkout on macOS arm64. Each batch requested definition and references for one of two alternating probes. Both native controls used the same backend binary directly via LSP. All displayed times cover verified answers.
+
+On the traced #73 revision (`02d8030`), the client median was **257.5 ms** across twelve pairs. The broker spent 81.8 ms validating the binding, including 74.2 ms in Git discovery. Each discovery started four `rev-parse` processes and one `worktree` process. The indexed lookup took 0.96 ms. The two filesystem checks then ran concurrently. The external check finished last on all twelve requests.
+
+| Diagnostic path | Median | Observed range |
+| --- | ---: | ---: |
+| Validate binding | 81.80 ms | 79.85–100.71 ms |
+| Find answers in the index | 0.96 ms | 0.82–1.08 ms |
+| Check worktree inputs | 56.24 ms | 49.81–65.88 ms |
+| Check external inputs | 175.37 ms | 169.63–194.66 ms |
+| Both directory membership passes within the external check | 108.95 ms | 104.39–122.36 ms |
+| File partitions within the external check | 35.65 ms | 33.49–44.18 ms |
+
+The directory row sums the two passes for each request before taking the median. Nested rows and overlapping filesystem checks cannot be added to recover client latency. This trace used instrumentation; the comparisons below used ordinary builds.
+
+| Ordinary build | Fresh processes | Warm pairs | Client median (range), ms | Median CPU per 12 pairs, s | Settled tree footprint, GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct independent gopls | 1 | 12 | 22.0 (7.6–40.9) | 0.48 | 2.934 |
+| Direct shared gopls | 1 | 12 | 23.5 (8.4–41.8) | 0.50 | 2.838 |
+| Original, Git comparison | 2 | 24 | 299.9 (271.0–392.2) | 8.26 | 0.506 |
+| Grouped Git membership | 2 | 24 | 281.9 (237.6–339.8) | 7.87 | 0.468 |
+| Original, directory comparison | 2 | 24 | 282.3 (271.0–324.0) | 7.55 | 0.391 |
+| Parallel directory membership | 2 | 24 | 240.1 (226.3–411.2) | 10.35 | 0.495 |
+| Original, final Git comparison | 2 | 24 | 274.3 (226.2–324.0) | 6.81 | 0.483 |
+| Grouped Git with canonical checks | 2 | 24 | 231.2 (213.5–302.0) | 6.56 | 0.645 |
+
+The native rows reuse two previously completed processes with matching SDK, backend, fixture, oracle, probe order, caches and client settings. Host load and OS file cache were uncontrolled and the native rows came from an earlier time window. The uninstrumented broker control (`5b8ddba`) has the same product code as `02d8030`. Adjacent comparisons share their boundary control process. Each relevant control row includes that process.
+
+| Candidate | Control first → candidate, ms | Candidate first → control, ms |
+| --- | ---: | ---: |
+| Git membership | 334.5 → 299.0 | 248.4 → 278.6 |
+| Directory membership | 278.6 → 244.9 | 238.8 → 287.0 |
+| Final grouped Git | 287.0 → 239.3 | 222.9 → 231.5 |
+
+Git membership (`41bfe12`) combines three canonical path checks in one Git invocation when paths have unambiguous boundaries. The directory candidate (`d07c183`) splits large macOS shallow-root sets among up to four workers. Each worker releases its directory root after enumeration. Both passes, the file identity checks between them, the external-input fallback, and the final publication check still run. The final Git build (`77cabd7`) uses the same canonical path comparisons for individual and grouped output, including Windows path separators and aliases. The two mechanisms were evaluated separately.
+
+The final grouped Git build reduced warm latency in both orders. Its pooled median fell from 274.3 to 231.2 ms (15.7%). CPU per 12 pairs was 6.81 and 6.56 seconds, with opposite directions in the two ordered blocks. The parallel directory candidate reduced its pooled median from 282.3 to 240.1 ms, but raised CPU from 7.55 to 10.35 seconds (37%). Keep that candidate experimental. Replacing redundant work in the external verification is the higher-priority CPU opportunity.
+
+Each fresh process answered twelve pairs in a warmed session with two distinct oracle answers. Two processes per indexed candidate establish the direction for these ordered blocks. Other worktrees, editor overlays, machines and workloads require separate comparisons. The archive includes every timing and relative diagnostic span, the instrumentation patch, the binary identities, and replay arguments. Exact end-to-end reruns require the private frozen fixture.
+
+[Raw timings and diagnostic spans](../research/performance-evidence/darwin-pr73-warm-critical-path.json.gz) · [Native control source](https://github.com/go-extras/goplsd/blob/839e83cac0028130c43cf0ae7482f16e4c1102eb/research/performance-evidence/darwin-current-apfs-leaves.json.gz) · [Driver and sampler](https://github.com/go-extras/goplsd/blob/54baadc728a934d6a09f4ee3b113af13ef2d7558/research/performance-evidence/darwin-native-checkout-event-wakeup.json.gz)
