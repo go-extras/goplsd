@@ -251,6 +251,7 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 	}
 	workers := min(workerLimit, len(frontier))
 	partitions := manifestPartitions(manifest, frontier, workers)
+	splitProofs := splitBulkProofs(manifest, partitions)
 	var changed atomic.Bool
 	var group sync.WaitGroup
 	group.Add(len(partitions))
@@ -258,7 +259,7 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 		go func() {
 			defer group.Done()
 			parents := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
-				reusePath: reusePath, reuseFS: make(map[uint64]bool), repairHint: hint}
+				reusePath: reusePath, reuseFS: make(map[uint64]bool), repairHint: hint, splitBulk: splitProofs}
 			defer parents.close()
 			for _, index := range partition {
 				if changed.Load() {
@@ -640,7 +641,49 @@ func validateReusePrefixes(ctx context.Context, options Options, manifest *reuse
 	return true
 }
 
+// A directory can straddle contiguous worker partitions. Its two bulk passes
+// cover every selected sibling, including those assigned to another worker.
+// Share only that proof within this observation. A failed bulk attempt leaves
+// each worker responsible for the ordinary scalar checks on its own files.
+type sharedBulkProof struct {
+	once    sync.Once
+	current bool
+}
+
+func (p *sharedBulkProof) check(verify func() bool) bool {
+	if p == nil {
+		return verify()
+	}
+	p.once.Do(func() { p.current = verify() })
+	return p.current
+}
+
+func splitBulkProofs(manifest *reuseManifest, partitions [][]int) map[string]*sharedBulkProof {
+	if len(manifest.bulkShallow) == 0 {
+		return nil
+	}
+	var shared map[string]*sharedBulkProof
+	// manifestFrontier sorts by base before manifestPartitions slices its
+	// ordered sequence. Only a group spanning a boundary can have two owners.
+	for i := 1; i < len(partitions); i++ {
+		previous, next := partitions[i-1], partitions[i]
+		base := manifest.nodes[next[0]].base
+		if base != manifest.nodes[previous[len(previous)-1]].base {
+			continue
+		}
+		if _, bulk := manifest.bulkShallow[base]; !bulk || shared[base] != nil {
+			continue
+		}
+		if shared == nil {
+			shared = make(map[string]*sharedBulkProof)
+		}
+		shared[base] = new(sharedBulkProof)
+	}
+	return shared
+}
+
 type reuseParentCache struct {
+	splitBulk   map[string]*sharedBulkProof
 	bulk        bulkDirectoryProof
 	shallowPath string
 	shallowOK   bool
@@ -669,7 +712,9 @@ func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fing
 						return false
 					}
 					c.shallowPath = root.path
-					c.shallowOK = c.bulk.matchesShallow(ctx, parent, c.manifest, entries, root.bulkFiles)
+					c.shallowOK = c.splitBulk[root.path].check(func() bool {
+						return c.bulk.matchesShallow(ctx, parent, c.manifest, entries, root.bulkFiles)
+					})
 				}
 				if c.shallowOK {
 					return ctx.Err() == nil
