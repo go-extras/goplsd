@@ -1,0 +1,82 @@
+//go:build darwin || linux
+
+package watch
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+const descriptorTestRoot = "GOPLSD_TEST_SHALLOW_DESCRIPTOR_ROOT"
+
+func TestShallowScanFitsDescriptorBudget(t *testing.T) {
+	const count = 288
+	root := os.Getenv(descriptorTestRoot)
+	child := root != ""
+	if !child {
+		root = parallelReuseTempDir(t)
+		for i := range count {
+			dir := filepath.Join(root, fmt.Sprintf("package-%03d", i))
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(dir, "source.go"), "package fixture\n")
+		}
+		write(t, filepath.Join(root, "package-000", ".config"), "explicit input\n")
+	}
+	options := Options{
+		// This root is also an anchor for an explicit input. Hidden inputs
+		// still need their own scan even when they lie in a shallow root.
+		Files:    []string{filepath.Join(root, "package-000", ".config")},
+		MaxFiles: count + 1, MaxBytes: 1 << 20, MaxRegistrations: 1,
+	}
+	for i := range count {
+		options.ShallowRoots = append(options.ShallowRoots, filepath.Join(root, fmt.Sprintf("package-%03d", i)))
+	}
+	options, err := Pin(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := options.ShallowRoots[0]
+	if same, checked := sameDirectRoot(first, options.bindings[first].info); !checked || !same {
+		t.Skip("direct root validation unavailable")
+	}
+	if child {
+		var limit unix.Rlimit
+		if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &limit); err != nil {
+			t.Fatal(err)
+		}
+		limit.Cur = min(limit.Cur, 128)
+		if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &limit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := Scan(t.Context(), options)
+	if err != nil {
+		t.Fatalf("scan %d shallow roots: %v", count, err)
+	}
+	if len(snapshot.Roots) != count || len(snapshot.Entries) != count+1 {
+		t.Fatalf("incomplete inventory: %d roots, %d entries", len(snapshot.Roots), len(snapshot.Entries))
+	}
+	if child {
+		fmt.Println("revision", snapshot.Revision)
+		return
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The lowered descriptor limit applies only to our test process.
+	command := exec.CommandContext(t.Context(), executable, "-test.run=^TestShallowScanFitsDescriptorBudget$")
+	command.Env = append(os.Environ(), descriptorTestRoot+"="+root)
+	output, err := command.CombinedOutput()
+	if err != nil || !bytes.Contains(output, []byte("revision "+snapshot.Revision)) {
+		t.Fatalf("limited scan must return the same revision: %v\n%s", err, output)
+	}
+}
