@@ -3284,6 +3284,42 @@ Run `timing.py` for the simultaneous workload, `shapes.py` for the solo and stag
 
 For a code checkout already at `cfd96f8`, use the preceding static build recipe to prepare libgit2 and its pkg-config files in a separate build directory. Set `PKG_CONFIG_LIBDIR` to that directory’s `install/lib/pkgconfig`, `PKG_CONFIG_PATH=`, `MACOSX_DEPLOYMENT_TARGET=15.0`, `CC=/usr/bin/clang`, `CGO_ENABLED=1` and `CGO_LDFLAGS='-O2 -g -lz -liconv'`. Apply `darwin-libgit2-warm-routing.patch` and `darwin-libgit2-system-git.patch` from the report checkout. The timed native build command is `go build -p 2 -trimpath -buildvcs=false -tags goplsd_libgit2_study -ldflags '-s -w -buildid=' -o "$BROKER" ./cmd/goplsd`.
 
+#### Git configuration and warm worktree membership
+
+The previous static native Git candidate accepted an existing indexed binding after a linked worktree's `core.worktree` was redirected to another directory. Fresh resolution through the system Git CLI rejected the binding. The native library had enumerated the linked directory without reproducing Git's per-worktree configuration semantics. Git documents how `extensions.worktreeConfig` changes the interpretation of both common and worktree-specific configuration. [Git worktree configuration](https://git-scm.com/docs/git-worktree#_configuration_file)
+
+The [additional native routing patch](../research/goplsd-patches/darwin-libgit2-worktree-config.patch) requires the extension key to be absent in each opened repository. An intermediate guard accepted an effective false value. It still returned the wrong binding when a direct true in the common config was followed by an included false. The final guard also delegates an explicit false, an invalid value or an indeterminate read to the configured Git CLI. Each repository object is fresh. Failure to open or qualify any member sends the whole routing decision through the configured CLI. Ordinary builds already use that CLI path. Both the direct and late-include redirections returned the same error code as fresh resolution in two race-detector executions each. Fifteen CLI/native comparisons used independent disposable homes and repositories on git version 2.54.0 (Apple Git-157).
+
+| Configuration or topology | Previous routing | Effective Boolean guard | Final guard |
+|---|---|---|---|
+| User name and ordinary alias | match | match | match |
+| Global include sets core.bare | match | match | match |
+| Conditional include by Git directory | match | match | match |
+| Conditional include by branch | fallback | fallback | fallback |
+| Malformed global config | fallback | fallback | fallback |
+| Different XDG and CLI config environment | match | match | match |
+| Common core.worktree redirects the checkout | fallback | fallback | fallback |
+| Linked worktree overrides core.worktree | disagreed | fallback | fallback |
+| Relative worktree registry paths | match | match | match |
+| Replacement directory with restored .git pointer | match | match | match |
+| Moved worktree after git worktree repair | match | match | match |
+| Registration through a symlink | match | match | match |
+| Registration from a linked worktree | match | match | match |
+| Direct extension true, later included false | disagreed | disagreed | fallback |
+| Extension explicitly disabled | match | match | fallback |
+
+A match means the projected roots, administration directories, availability, IDs and generations agree in that fixture. Fallback means the native path declined the observation. Configuration files from the developer's account were excluded. The comparison covers the configurations shown above.
+
+| Metric on the ordinary five-worktree layout | Previous native candidate | Guarded native candidate | Median paired change | Pairs lower |
+|---|---:|---:|---:|---:|
+| Warm saved-file call, ms | 53.4 | 56.4 | +4.4% | 2/5 |
+| Whole-tree CPU for 48 calls, s | 0.666 | 0.622 | -3.0% | 4/5 |
+| Settled physical footprint, MiB | 402.0 | 305.9 | -23.8% | 4/5 |
+
+All five processes per arm had a live editor and five divergent saved clients. The ordinary layout had no worktree configuration extension key. A clean standalone build reproduced the timed guarded broker byte for byte. Release tooling verified and extracted a local arm64 research ZIP. The extracted binaries also passed the five-worktree editor, external edit and independent gopls checks. The unsigned research ZIP records the underlying master checkout `630c2d5`; it includes the split-directory patch equivalent to `cfd96f8` and the three routing patches. There is no release tag. The separate guarded trace served 40 native routing calls with zero Git children in the warm window. Its five post-edit results also matched five independent fresh backend sessions. The synthetic dependency, backend, Go build profile and concurrent load match the four-arm comparison above. The guard is needed for correctness. Latency moved in both directions across pairs, and the sampled footprint varied between fresh processes. This series does not establish a performance or memory benefit from the guard itself.
+
+The [raw observations and additional Git tests](../research/performance-evidence/darwin-native-worktree-config.json.gz) supply request samples, exact hashes, order and configuration verdicts. For replay, follow the static build instructions above at `cfd96f8` with the two earlier Git patches and the additional worktree configuration patch. Run the new `TestStudyLinkedWorktreeConfigRevalidation` test with `-race -tags goplsd_libgit2_study`. To package the qualified binary from the replay checkout, extract `study-release.patch` from the preceding packaging archive and apply it in `NEW_OUTPUT_DIR/static/broker`. Run the repository release build with `--version v0.0.0-routing.2 --allow-dirty --native-git-study NEW_OUTPUT_DIR/static --backend BACKEND --output NEW_OUTPUT_DIR/package`. Supply the pinned backend build directory with its adjacent manifest and upstream license. Verify and extract the ZIP with the release commands above. The archive also contains a standalone `replay.sh`. With the pinned libgit2 source tarball and a fresh output directory, run `sh replay.sh REPORT_DIR LIBGIT2_TARBALL NEW_OUTPUT_DIR` to build both brokers and run the live binding tests. The supplementary Go test is stored as `configCorpusTest` in the archive. Place it in `internal/workspace/config_corpus_study_test.go`, compile the opt-in workspace tests and start one test process per `configCorpus` key, setting `STUDY_ROUTING_CASE` to that key. The original native candidate disagreed with the CLI in two cases. The final candidate matched nine cases directly and delegated six to the CLI. The archive preserves the intermediate Boolean-guard timing pairs under `gitB/gitQ`, and the final reported pairs under `strictB/strictQ`. The regular five-worktree trials use `timing.py` from the reader-timeline archive.
+
 #### How often can one file determine the reference set?
 
 The research executable reads current Go source and recognizes unambiguous uses of a variable introduced by a short declaration in a block. It rejects ambiguous literal keys, shadowing, repeated short declarations and mapped source positions. It returns a definition and UTF-16 references for eligible positions. The census independently type-checks each selected package and compares the declaration object, identity of every use, and total use count with the syntax result. This comparison assumes a well-typed, selected file.

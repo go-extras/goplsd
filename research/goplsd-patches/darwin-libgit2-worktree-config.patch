@@ -1,0 +1,114 @@
+--- a/internal/workspace/git_native_study.go
++++ b/internal/workspace/git_native_study.go
+@@ -7,6 +7,19 @@
+ #include <git2.h>
+ #include <stdlib.h>
+ static const char *name_at(git_strarray *list, size_t i) { return list->strings[i]; }
++// Per-worktree configuration can give Git a different workdir for this
++// administrative entry. Defer those repositories to the configured Git CLI.
++static int shared_config_only(git_repository *repo) {
++    git_config *config = NULL;
++    int enabled = 0;
++    if (git_repository_config(&config, repo) < 0)
++        return 0;
++    int rc = git_config_get_bool(&enabled, config, "extensions.worktreeconfig");
++    git_config_free(config);
++    // Git reads the repository extension before expanding include.path.
++    // An included false can mask a direct true in the libgit2 stack.
++    return rc == GIT_ENOTFOUND;
++}
+ */
+ import "C"
+ 
+@@ -39,6 +52,10 @@
+ 	defer C.free(unsafe.Pointer(cpath))
+ 	var repo *C.git_repository
+ 	ok := C.git_repository_open_ext(&repo, cpath, C.GIT_REPOSITORY_OPEN_NO_SEARCH, nil) == 0
++	if ok && C.shared_config_only(repo) == 0 {
++		C.git_repository_free(repo)
++		return nil, false
++	}
+ 	return repo, ok
+ }
+ 
+--- /dev/null
++++ b/internal/workspace/binding_config_study_test.go
+@@ -0,0 +1,78 @@
++//go:build darwin && cgo && goplsd_libgit2_study
++
++package workspace
++
++import (
++	"os"
++	"path/filepath"
++	"runtime"
++	"strings"
++	"testing"
++
++	"github.com/go-extras/goplsd/internal/project"
++)
++
++func TestStudyLinkedWorktreeConfigRevalidation(t *testing.T) {
++	for _, shadow := range []bool{false, true} {
++		name := "direct"
++		if shadow {
++			name = "included-false"
++		}
++		t.Run(name, func(t *testing.T) { checkLinkedConfig(t, shadow) })
++	}
++}
++
++func checkLinkedConfig(t *testing.T, shadow bool) {
++	t.Helper()
++	t.Setenv("HOME", t.TempDir())
++	t.Setenv("PATH", "/usr/bin:/bin")
++	for _, variable := range os.Environ() {
++		key, _, _ := strings.Cut(variable, "=")
++		if strings.HasPrefix(key, "GIT_") {
++			t.Setenv(key, "")
++			if err := os.Unsetenv(key); err != nil {
++				t.Fatal(err)
++			}
++		}
++	}
++
++	root := repository(t)
++	parent := canonical(t, t.TempDir())
++	linked := filepath.Join(parent, "linked")
++	gitCommand(t, root, "worktree", "add", "--detach", linked, "HEAD")
++	goexe := filepath.Join(runtime.GOROOT(), "bin", "go")
++	resolver := NewResolver(goexe, os.Environ())
++	registered := registration(t, root)
++	registered.Profiles["default"] = project.Profile{
++		Go: goexe, GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off",
++	}
++	ctx := t.Context()
++	bound, err := resolver.ResolveIndexed(ctx, registered, linked, "", "backend")
++	if err != nil || bound.evidence == nil {
++		t.Fatalf("missing initial direct binding: %v", err)
++	}
++	if err := resolver.Revalidate(ctx, registered, bound, "backend"); err != nil {
++		t.Fatal(err)
++	}
++
++	gitCommand(t, root, "config", "extensions.worktreeConfig", "true")
++	gitCommand(t, linked, "config", "--worktree", "core.worktree", parent)
++	if shadow {
++		late := filepath.Join(parent, "extension.inc")
++		writeFixture(t, late, "[extensions]\n worktreeConfig = false\n")
++		gitCommand(t, root, "config", "--add", "include.path", late)
++	}
++	ordinary := bound
++	ordinary.evidence = nil
++	want := resolver.Revalidate(ctx, registered, ordinary, "backend")
++	if want == nil {
++		t.Fatal("the CLI resolver still accepted the redirected binding")
++	}
++	got := resolver.Revalidate(ctx, registered, bound, "backend")
++	if got == nil {
++		t.Fatal("native routing accepted the redirected worktree")
++	}
++	if code(t, got) != code(t, want) {
++		t.Fatal("warm and fresh error codes differ")
++	}
++}

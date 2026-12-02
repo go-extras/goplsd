@@ -604,6 +604,7 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macWorktreeConfig">macOS · worktree configuration guard</option>
             <option value="macReaderTimeline">macOS · external wait and execution</option>
             <option value="macReaderPeers">macOS · scheduling known readers</option>
             <option value="macImportedMixed">macOS · 5 worktrees, external dependencies + editor</option>
@@ -964,6 +965,44 @@
             "Guarded batch",
             "candidate",
             450.669229
+          ]
+        ]
+      },
+      macWorktreeConfig: {
+        "title": "Native routing with worktree configuration fallback",
+        "context": "Both arms use native Git on the ordinary five-worktree layout. Five matched process pairs. Both worktree redirection cases were exercised in separate correctness trials.",
+        "evidence": "git-configuration-and-warm-worktree-membership",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Previous native routing",
+            "baseline",
+            53.4320625,
+            0.665878750000001,
+            402.00679779052734
+          ],
+          [
+            "Qualified native routing",
+            "candidate",
+            56.40810449999999,
+            0.6224770833333331,
+            305.8972396850586
           ]
         ]
       },
