@@ -321,8 +321,17 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	c.Assert(result.IsError, qt.IsTrue)
 	c.Assert(result.StructuredContent, qt.IsNil)
 	status = s.manager.Status()
-	c.Assert(status.Contexts[0].Identity, qt.Equals, lastValid)
-	c.Assert(status.Contexts[0].Fresh, qt.IsFalse)
+	failedStatus := status.Contexts[0]
+	c.Assert(failedStatus.Identity.ContextID, qt.Equals, lastValid.ContextID)
+	c.Assert(failedStatus.Identity.BackendEpoch, qt.Equals, lastValid.BackendEpoch)
+	switch failedStatus.Identity.Generation {
+	case lastValid.Generation, lastValid.Generation + 1:
+		// The checkout observer may publish the valid local body edit before
+		// the incompatible dependency write. The request must still reject it.
+	default:
+		t.Fatalf("failed request advanced generation from %d to %d", lastValid.Generation, failedStatus.Identity.Generation)
+	}
+	c.Assert(failedStatus.Fresh, qt.IsFalse)
 	c.Assert(s.index.status().SpeculativeReuses, qt.Equals, beforeFailed.SpeculativeReuses)
 	c.Assert(os.WriteFile(filepath.Join(root, "fixture.go"), []byte(source), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(dependency, []byte(indexedDependencySource), 0o600), qt.IsNil)
@@ -330,7 +339,7 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, arguments), qt.DeepEquals, before)
 	status = s.manager.Status()
 	c.Assert(status.Contexts[0].Identity.BackendEpoch, qt.Equals, lastValid.BackendEpoch)
-	c.Assert(status.Contexts[0].Identity.Generation > lastValid.Generation, qt.IsTrue)
+	c.Assert(status.Contexts[0].Identity.Generation > failedStatus.Identity.Generation, qt.IsTrue)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 
