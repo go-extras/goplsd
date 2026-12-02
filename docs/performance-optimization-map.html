@@ -601,6 +601,7 @@
           <label>Workload<select id="index-study">
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
+            <option value="macExternalRoots">macOS · SDK and module-cache verification</option>
             <option value="macExternalProof">macOS · external directory verification</option>
             <option value="macDirectSave">macOS · save and warm requests</option>
             <option value="macDirectFive" selected>macOS · 5 worktrees + editor</option>
@@ -862,6 +863,72 @@
                ["Batch with serial APFS proof", "baseline", 248.9, 2.062],
                ["Batch with parallel APFS proof", "candidate", 192.7, 1.587],
                ["Batch with grouped Git checks", "candidate", 145.0, 1.184]]
+      },
+      macExternalRoots: {
+        "title": "Warm external verification by input root",
+        "context": "One saved-file client, twelve fresh requests. The wall time merges concurrent intervals. SDK and module-cache times sum all worker intervals and can exceed wall time. Other external roots had zero visits in this fixture.",
+        "evidence": "which-external-roots-account-for-warm-verification",
+        "metrics": [
+          [
+            "Elapsed wall time",
+            "ms",
+            2
+          ],
+          [
+            "Go SDK worker / serial time",
+            "ms",
+            2
+          ],
+          [
+            "Module-cache worker / serial time",
+            "ms",
+            2
+          ]
+        ],
+        "rows": [
+          [
+            "Check header coverage",
+            "baseline",
+            3.323875,
+            1.0255435,
+            2.2896894999999997
+          ],
+          [
+            "Verify directory membership twice",
+            "baseline",
+            34.6151665,
+            10.4525,
+            24.022604
+          ],
+          [
+            "Check explicit inputs twice",
+            "baseline",
+            7.001000499999996,
+            0.0,
+            6.994521000000001
+          ],
+          [
+            "Verify files in parallel",
+            "baseline",
+            45.973208500000005,
+            44.570479000000006,
+            126.1496035
+          ],
+          [
+            "Check potential package providers",
+            "baseline",
+            0.2841875000000016,
+            0.0,
+            0.28402099999999997
+          ],
+          [
+            "Recheck physical root bindings",
+            "baseline",
+            15.740541499999992,
+            3.0655015,
+            12.682399499999999
+          ]
+        ]
       },
       macExternalProof: {
         "title": "External dependency checks with native Git routing",

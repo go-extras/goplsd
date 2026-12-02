@@ -2704,6 +2704,67 @@ A separate instrumented process used the ordinary #74 code at `4684699`, one lar
 
 External dependency verification still determined when most warm requests could return. Routing runs before the two checks. Nested routing spans and overlapping filesystem spans cannot be added. In the same diagnostic process, all eight edited or reverted answers matched on the first attempt. The four immediate writes took a median of 342.3 ms to a correct reply. Publication spent a median of 108.3 ms in its final input check across these writes. The direct-performance tables use separate uninstrumented processes.
 
+#### Which external roots account for warm verification
+
+One diagnostic build based on `68c31fd` collected twelve oracle-checked warm pairs in one checkout. It recorded physical path groups without retaining names. The median client pair took **164.0 ms** and external verification took **114.0 ms**. All observed paths in these phases belonged to the Go SDK or the prepared module cache. This fixture gives no timing estimate for external local replacements.
+
+| External stage | SDK visits | Module cache visits | SDK, ms | Module cache, ms | Stage wall, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Check header coverage | 4,363 | 10,709 | 1.03 | 2.29 | 3.32 |
+| Verify directory membership twice | 544 | 1,882 | 10.45 | 24.02 | 34.62 |
+| Check explicit inputs twice | 0 | 980 | 0.00 | 6.99 | 7.00 |
+| Verify files in parallel | 4,363 | 9,611 | 44.57 | 126.15 | 45.97 |
+| Check potential package providers | 0 | 108 | 0.00 | 0.28 | 0.28 |
+| Recheck physical root bindings | 272 | 1,116 | 3.07 | 12.68 | 15.74 |
+
+Visits count loop entries. A selected APFS package can validate several files in one bulk operation. The SDK and module-cache columns measure elapsed time within each worker or serial pass. The wall column counts overlapping intervals only once within a stage. The parallel file pass took about 46 ms wall time, even though its workers spent more than 120 cumulative milliseconds on module-cache paths. The table excludes queueing, revision assembly, and setup outside the timed phases.
+
+The observer visited 1,213 shallow package directories twice and then performed 1,388 final physical binding checks. We tested whether the second qualified APFS observation of a package directory could also prove its precise path, inode, birth time, nonzero generation, and effective list/search access. The hypothesis removes a second path open/stat/close at the final fence. It keeps both membership observations, all per-file checks, and full scanning when evidence is uncertain. Only about 15.7 ms of the 114 ms external stage was spent in final bindings on this host.
+
+| Block | First arm | Individual, ms | Combined, ms | Individual CPU per 12, s | Combined CPU per 12, s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Individual | 158.0 | 148.9 | 5.86 | 6.25 |
+| 2 | Combined | 177.4 | 158.9 | 6.80 | 6.58 |
+| 3 | Individual | 147.9 | 180.4 | 5.53 | 6.87 |
+| 4 | Combined | 164.7 | 144.1 | 6.41 | 5.99 |
+| 5 | Individual | 161.6 | 147.5 | 6.26 | 6.13 |
+
+Across 60 correct pairs per arm, pooled warm latency went from 161.7 to 153.0 ms (-5.4%). Median tree CPU per burst went from 6.26 to 6.25 s and settled physical footprint from 0.630 to 0.654 GiB. One earlier matched direct cohort measured 19.8 ms on retained shared gopls and 20.3 ms on independent gopls. Host load and filesystem cache were uncontrolled.
+
+The mixed workload started a separate process cohort per arm with 5 active worktrees and one independent editor with an unsaved overlay. Agent pairs were checked against the saved-file oracle. The direct shared and independent controls use the already measured matching corpus, SDK, and backend.
+
+| Mode | Warm pair, ms | Burst CPU, s | Settled physical GiB |
+| --- | ---: | ---: | ---: |
+| Individual | 350.8 | 23.70 | 6.134 |
+| Combined | 340.8 | 24.90 | 5.234 |
+| Retained shared gopls | 49.0 | 3.77 | 10.760 |
+| Independent gopls | 51.1 | 4.66 | 15.256 |
+
+Four of five single-worktree pairs favored combining the checks. The five-worktree workload gave a 2.8% faster initial median and 5.1% higher tree CPU in the candidate-first comparison. The later mixed windows on the same live processes changed from 348.4 to 356.9 ms and from 23.34 to 25.66 CPU seconds per window. With only agents issuing queries, latency changed from 351.6 to 353.2 ms and CPU from 23.46 to 25.20 seconds. The extra path check demonstrably disappeared. Its removal did not produce a repeatable CPU saving or a consistent concurrent latency benefit. Keep this patch experimental. The ten-worktree and 10-to-11 results above continue to describe the ordinary build.
+
+A separate instrumented process confirmed a median of 1,213 combined checks and 175 individual bindings on the twelve warm requests. All eight edits/reverts returned the independent answer on their first probe in the same index epoch.
+
+An isolated race-enabled build inserted a synchronous test hook immediately before the final bindings loop. After the first pass, it exercised unchanged inputs, addition of an unselected directory, addition of a Go source with restored directory mtime, same-shape root replacement, an alias back to the original root, separate ACL denials of list and search, and cancellation. The tests compared recovery with a fresh full scan. An unselected new directory during the gap forces a full scan even though its semantic revision is unchanged.
+
+Earlier native checks tested two ways to skip all root scans. A synchronous FSEvents flush returned before any of 200 independently visible mutations had been delivered. In a separate run, file and directory vnode watches missed 48 of 48 second writes to an already dirty mapped page. Both results limit which events can certify an unchanged external root. [FSEvents samples](https://github.com/go-extras/goplsd/blob/99233165132387483af56820b7ea270eb89cfc51/research/performance-evidence/darwin-sparse-directory-repeat.json.gz) · [Vnode observations](https://github.com/go-extras/goplsd/blob/1102793ce238a9304dbb211e438310c64f28c034/research/performance-evidence/darwin-vnode-freshness.json.gz)
+
+To replay, use separate clean checkouts at `68c31fd`. Extract `.sourcePatch` for the diagnostic build and `.candidate.patch` for the uninstrumented experimental one. Apply each with `git apply` and build with `go build -trimpath -pgo=off ./cmd/goplsd`. Use the one-context saved run with twelve rounds described below and enable driver trace capture only for the diagnostic process. The optional `.candidate.betweenPassTests.testOnlyPatch` applies on top of the candidate. Run `go test -race -count=1 -run TestStudyChangeAtFinalDirectoryFence ./internal/watch` in an unprivileged user session on local APFS. The archived `external[].stage` rows contain visit counts and per-class time, with intervals relative to the start of each external check.
+
+[Normalized timing windows, comparison samples, and replay patches](../research/performance-evidence/darwin-external-root-attribution.json.gz)
+
+#### Can a local-variable request use a smaller proof?
+
+The two frozen workload probes exercise different Go semantics. One refers to a top-level exported function with references in two directories. The other refers to a short-declared local variable. Its three occurrences in the declaring function are direct children of assignments. Their exact UTF-16 ranges matched the full independent gopls reference set. This describes one position in this fixture. It does not measure typical client coverage or demonstrate a safe file-only cache.
+
+Two self-contained direct gopls controls showed why visibility alone is insufficient. Each kept the queried file byte-identical and compiled both versions. Another source changed a composite literal’s type from a map to a struct. The same key expression then denoted a field instead of a reference to the local variable. This occurred both with a sibling type declaration and with an imported type.
+
+| Only change | Map version, references including declaration | Struct version, references including declaration |
+| --- | ---: | ---: |
+| Sibling file in same package | 3 | 2 |
+| File in imported package | 3 | 2 |
+
+A narrower proof would need to distinguish unambiguous uses, verify lexical binding and package selection, and preserve error behavior following changes to build tags, imports, and target availability. The exported cross-package query still needs its own proof. The first acceptance test for a new implementation is differential agreement on values and errors across these changes, followed by full request timing for each query class. The archive includes the private-data-free shape classifier and the direct control with both package layouts. Extract `.queryScope.replaySource` as a Python file and run it with absolute paths to a Go SDK executable and the matching gopls binary.
+
 ### macOS launch policy on the serving thread
 
 The shell and disposable user LaunchAgents ran the actual broker against the same large checkout. The default agent used the generated launch policy without a `ProcessType` key. The diagnostic agent used `ProcessType=Interactive`. Each owned label was booted out. The probes recorded `qos_class_self()`, the current and base scheduler priorities returned by `PROC_PIDTHREADID64INFO`, the Mach task role, and logical CPU numbers at the entry and return of actual requests. Apple defines `qos_class_self()` as the **requested** QoS class. Scheduler priorities below are observed kernel values. [Apple thread QoS interface](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/qos.h) · [Apple Silicon performance guidance](https://developer.apple.com/documentation/apple-silicon/tuning-your-code-s-performance-for-apple-silicon)
@@ -2754,6 +2815,6 @@ Set `ARM` to `indexed-batch`, `shared-gopls`, or `independent-gopls` and pass th
 
 | Priority | Change | Measured reason | Acceptance check |
 | --- | --- | --- | --- |
-| 1 | Reduce repeated external dependency verification on the fresh request path. | The ordinary candidate spent 68.4 ms on checkout verification and 114.4 ms on external verification. The external check finished last in 12/12 warm pairs. In the new ten-worktree agent burst there were 80 checkout scans, 32 external observations, zero type checks and zero external bytes hashed for 80 correct pairs. | Attribute the residual metadata calls per checkout and external root. Qualify any reused proof against a forced full observation and the independent oracle in both orders. Exercise permission revocation, missed notifications, directory rebinding, same-time writes, canceled requests and cleanup. |
+| 1 | Reduce repeated module-cache file and directory checks. | The external observer checked 941 module-cache package directories and 272 SDK directories per membership pass. Parallel workers spent a cumulative 126.2 ms on module-cache paths and 44.6 ms on SDK paths. Concurrent checkout verification still took 68.4 ms in the separate critical-path trace. | Compare full-request latency, tree CPU, verified root counts, and direct gopls controls. Exercise missed events, same-time writes, writable mappings, access revocation, and rebinding. Retain the full scan whenever a proposed proof is uncertain. |
 | 2 | Finish qualifying native Git routing for the supported common layout. | Zero warm Git launches on the traced one-worktree workload. | Keep the independent and shared gopls controls. Exercise Git configuration overrides and custom installations, package the exact library, and reproduce the five paired trials on another Mac before enabling it by default. |
 | 3 | Isolate the installed daemon's scheduling cost. | The serving thread's observed base priority was 20 for the standard agent and 31 for the shell and interactive agent. | Randomize launches under comparable load and measure runnable-to-running delay. Include whole-tree CPU and background contention in the decision. |
