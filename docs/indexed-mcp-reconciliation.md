@@ -2378,6 +2378,141 @@ retain the four runs and their order. Repeat the grouped Git build with and
 without the encoder patch on the same saved-file batch workload. CPU and
 peak allocation changes for the new build still need a separate profile.
 
+### Which part of cold initialization used the request budget?
+
+Two instrumented processes built the same previously unindexed 2,045-package graph on macOS ARM64 at `ba67f62`. Both started from private APFS copies of the same prepared Go caches. The normal 30-second broker deadline expired inside package construction. The extended process completed on the same host. Timing starts at client initialization. The trace and the matched performance runs use separate binaries.
+
+| Measurement | 30 s request budget | 90 s request budget |
+| --- | ---: | ---: |
+| Observed client initialize | Timeout at 31.21 s | Ready at 37.05 s |
+| Elapsed before metadata stage | 4.55 s | 4.63 s |
+| Metadata stage | 12.82 s | 10.36 s |
+| Package construction | 13.91 s through cancellation | 21.64 s |
+| Packages completed | 1,099 / 2,045 | 2,045 / 2,045 |
+| Time inside fact indexing | 4.87 s | 9.80 s |
+
+The canceled builder recorded its last counter 57 ms after the client received the timeout. The completed builder parsed 9,223 files and ran 2,044 type checks. Fact indexing, type checking and input verification contribute to package construction. Some internal counters overlap. These two observations identify where one initialization ran out of time. They do not establish the frequency of timeouts or the cause of earlier save latency. A second default-budget process was deferred before admission because of local disk headroom.
+
+### Building symbol keys once per package
+
+The original [encoder study](#reusing-the-go-object-path-encoder-during-indexing) measured 17.18 → 13.74 s to the first verified result on an earlier revision. The candidate ports the archived change onto the current semantic index. A package-local `objectpath.Encoder` and a temporary map reuse the same symbol key across occurrences of one `types.Object`. Each call to `plainFacts.index` owns its encoder and map. The published facts keep the resulting strings. The source, toolchain, profile and dependency keys controlling reuse across worktrees are unchanged.
+
+Five fresh paired processes indexed public Go 1.27.4 SDK source in alternating order. Each process measured 100 calls per package with two Go workers. Type checking happened before the timer. Correctness used a digest of every occurrence, definition, reference and mapped-position flag, including the symbol key and exact range, normalized for iteration order. Both builds agreed on all 2,153 records in `unicode/utf8` and all 3,239 in `go/token` across the ten processes. The semantic index race suite also passed.
+
+| Public package | Fact indexing, master → candidate (ms, median and range) | Bytes per indexing call | Allocations per call |
+| --- | ---: | ---: | ---: |
+| `unicode/utf8` | 6.62 (5.72–9.91) → 1.68 (0.93–1.99) | 824,328 → 377,053 | 6,364 → 1,291 |
+| `go/token` | 39.90 (30.68–50.67) → 4.10 (2.06–4.43) | 2,087,470 → 633,508 | 12,854 → 3,228 |
+
+The small public module exercised real saved-file MCP and direct LSP on the local Mac. The fixed profile was Linux/amd64, cgo disabled. Initial latency covers attach and both verified probes. Warm latency covers one definition/references pair. The two indexed process orders reversed. Independent and retained shared gopls each ran once. Each process made four warm requests. Memory is settled physical footprint across the product tree.
+
+| Process | Initial two probes, s | Warm median, ms | CPU from attach through initial probes, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Master, first order | 2.293 | 263.83 | 1.34 | 22.4 |
+| Candidate, first order | 1.844 | 233.24 | 1.19 | 24.1 |
+| Candidate, reverse order | 2.083 | 251.81 | 1.32 | 23.6 |
+| Master, reverse order | 1.761 | 243.08 | 1.17 | 19.2 |
+| Independent gopls | 0.161 | 2.27 | 0.18 | 35.9 |
+| Retained shared gopls | 0.330 | 2.05 | 0.30 | 35.3 |
+
+All 36 initial and warm query pairs matched the independent answers. The candidate reduced small-module initial latency in one order and increased it in the reverse order. Both direct modes were faster. The public-package allocation and indexing reductions are reproducible. Six small-fixture preflights had previously stopped before starting any product process under the large-fixture disk check. The small comparison used the repository’s normal private cache copy for its 356 KiB seed.
+
+**Replay.** Use Go 1.27.4, compare `ba67f62` and the archived `productPatch`, and build both products using `go build -trimpath -pgo=off ./cmd/goplsd`. For the public component, extract `.component.testSource` into `internal/semanticindex/encoder76_study_test.go` on both revisions. Run the following in a fresh process for each arm, five pairs in alternating order.
+
+```sh
+GOMAXPROCS=2 go test -count=1 -v -run TestStudyFactDigest -bench BenchmarkStudyFactIndex -benchtime=100x -benchmem ./internal/semanticindex
+```
+
+For the product rows, use `scripts/shared_index_oracle.py` to prepare the public small fixture and generate its oracle. Run `scripts/scale_indexed_mcp.py` for one saved context, the matching broker/backend/manifest, and four rounds per fresh process; select the indexed batch, independent, and retained shared arms shown above. The macOS process-tree sampler and timed driver are from the [integrated comparisons](#selected-build-against-direct-gopls). The diagnostic archive contains the full verified trace patch and the additional progress patch. Apply them in that order. The public package benchmark needs no private fixture. [Raw observations, public benchmark and diagnostic patches](../research/performance-evidence/darwin-package-symbol-encoder.json.gz)
+
+### Current large-workload comparison
+
+Each fresh process served one active checkout from the same private APFS copies of the prepared offline Go caches. The candidate binary was built at `516bed8`, the control at `ba67f62`. The only production code difference was how the two trees construct symbol keys. Both used Go 1.27.4 and the same backend. The broker request budget for these cells was 90 s; the preceding 30-second diagnostic used the normal broker request budget. Attach starts after broker startup and registration. It ends after both initial query pairs exactly match the independent oracle. Each fresh process then executed four warm pairs after a four-second pause.
+
+| Process | Completed | Attach through two correct pairs, s | Attach tree CPU, s | Warm pair, ms | Settled / peak tree footprint, GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Master | 5/5 | 50.29 | 44.09 | 405.4 | 0.761 / 0.789 |
+| PR #78 | 5/5 | 30.65 | 32.00 | 388.5 | 0.639 / 0.764 |
+| Independent gopls | 1/1 | 16.39 | 53.06 | 55.9 | 3.236 / 3.236 |
+| Retained shared gopls | 1/1 | 14.68 | 52.22 | 26.9 | 3.139 / 3.139 |
+
+Each indexed row reports a median across five fresh processes. Each direct control was a single fresh process. Times from the small module and the two earlier instrumented large processes are separate cohorts.
+
+| Block | Order | Cold wall, master → PR (s) | Attach CPU, master → PR (s) | Warm median, master → PR (ms) |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Master first | 31.90 → 23.35 | 34.41 → 28.80 | 224.5 → 388.5 |
+| 2 | PR first | 46.58 → 30.65 | 44.09 → 32.19 | 405.4 → 294.9 |
+| 3 | Master first | 53.48 → 33.25 | 45.32 → 32.00 | 444.8 → 481.0 |
+| 4 | PR first | 50.29 → 48.20 | 41.28 → 36.62 | 276.4 → 424.4 |
+| 5 | Master first | 56.29 → 25.56 | 47.51 → 28.09 | 496.5 → 346.2 |
+
+Cold attach was faster in 5/5 completed blocks and attach CPU was lower in 5/5. The median paired changes were -34.2% for cold latency and -27.0% for attach CPU. The four warm pairs per process were a separate endpoint.
+
+The initial interrupted disk-headroom control and four manifest preflight failures produced no product timings. The driver restored and rechecked the frozen manifest before the completed blocks. OS file-cache state and concurrent host load were uncontrolled. Product CPU includes child Go commands. Footprint is macOS physical footprint across the product tree. [Per-process samples and replay sources](../research/performance-evidence/darwin-package-symbol-encoder.json.gz)
+
+The observed cold-time reduction applies to the index construction that the first saved-file client triggers. The direct controls used more settled physical memory and more CPU during this admission, and returned correct results sooner. Warm results favored the candidate in two of the five blocks. No warm speedup is established by this study.
+
+#### Standard initialization deadline
+
+One additional uninstrumented process per revision used the standard 30 s broker deadline with the same one-checkout inputs and extended context limits. The client waited up to 150 s so that a broker timeout remained visible.
+
+| Process | Correct initial pairs | Initialize RPC, s | Outcome |
+| --- | ---: | ---: | --- |
+| Master | 0/2 | 31.66 | Broker timeout |
+| PR #78 | 2/2 | 28.46 | Completed |
+
+Two processes do not estimate the timeout rate. The five timed comparison blocks above retained the longer budget.
+
+### Simultaneous saved-file agents and an editor
+
+Each row starts a fresh broker, one independent MCP client per worktree, and one editor with an unsaved overlay. Each active agent checks two initial and eight warm definition/references pairs against the direct oracle. The editor checks its own overlay during the burst. The ten-client run then adds a worktree with a changed function body, queries the original ten clients, and checks the overlay again. Each revision ran once per configuration. These rows test topology, isolation, and resource use. This sample size cannot establish a latency distribution across runs.
+
+| Fixture | Revision | Active agents | Verified initial + warm pairs | Warm overlay checks | Type checks / artifact hits | Settled tree GiB | Steady tree FDs¹ | Added checkout to first correct pair, s² |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Public small | Master | 5 | 10 + 40 | 8 | 5 / 20 | 0.105 | 121 | — |
+| Public small | PR #78 | 5 | 10 + 40 | 8 | 5 / 20 | 0.197 | 121 | — |
+| Public small | Master | 10 | 20 + 80 | 8 | 5 / 45 | 0.246 | 206 | 1.30 |
+| Public small | PR #78 | 10 | 20 + 80 | 8 | 5 / 45 | 0.154 | 206 | 1.92 |
+| Large | Master | 5 | 10 + 40 | 8 | 2,044 / 8,180 | 3.870 | 131 | — |
+| Large | PR #78 | 5 | 10 + 40 | 8 | 2,044 / 8,180 | 3.532 | 131 | — |
+| Large | Master | 10 | 20 + 80 | 8 | 2,044 / 18,405 | 3.775 | 237 | 13.17 |
+| Large | PR #78 | 10 | 20 + 80 | 8 | 2,044 / 18,405 | 3.783 | 226 | 12.82 |
+
+¹ Highest descriptor count among settled product-tree samples, before the extra checkout.
+² The added-checkout clock starts at admission and stops when the first divergent definition/references pair returns. Both divergent probes are verified. The raw archive also contains per-probe times and background client checks.
+
+#### Large mixed workload against native sessions
+
+One fresh process cohort per configuration. Native controls are the earlier matched runs. Their SDK, backend, fixture, oracle, cache policy, context limits, sampler settings, workloads and requested context counts match the current rows. They ran at a different time on the same host. Warm latency is the median across all verified pairs. CPU covers the full concurrent burst, including the editor. Peak footprint covers the whole product tree.
+
+| Worktrees | Mode | Agents admitted | Warm pairs | Median pair, ms | Burst CPU, s | Settled / peak tree, GiB |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 5 | Master | 5/5 | 40 | 986.5 | 39.66 | 3.870 / 5.549 |
+| 5 | PR #78 | 5/5 | 40 | 1077.3 | 40.75 | 3.532 / 6.024 |
+| 5 | Independent gopls · earlier | 5/5 | 40 | 51.1 | 4.66 | 15.256 / 15.698 |
+| 5 | Retained shared gopls · earlier | 5/5 | 40 | 49.0 | 3.77 | 10.760 / 11.398 |
+| 10 | Master | 10/10 | 80 | 764.0 | 63.66 | 3.775 / 6.058 |
+| 10 | PR #78 | 10/10 | 80 | 758.1 | 62.88 | 3.783 / 5.415 |
+| 10 | Independent gopls · earlier | 6/10 | 0 | — | — | — / 18.207 |
+| 10 | Retained shared gopls · earlier | 10/10 | 80 | 43.2 | 4.22 | 10.277 / 11.229 |
+
+The ten-worktree independent process tree reached the same 18 GiB guard after six successful admissions. Its warm and settled endpoints are unavailable. [Earlier native controls and resource limits](#selected-build-against-direct-gopls)
+
+In the PR cohort, the ten identical worktrees needed 2,044 type checks in total, the same count measured at five. The eleventh worktree changed a function body, bringing the total to 2,045. Between admission and the end of the warm burst, 80 verified pairs caused 80 checkout inventory scans and 32 external observations. These observations rehashed zero external bytes and added zero type checks. Master recorded the same four counters. The package encoder operates during construction. These counters explain why the warm workload offers it no work to accelerate. The [stage timings](#which-check-finishes-last-in-the-release-candidate) show where to evaluate a different warm-path change.
+
+#### Changes to a saved source file
+
+One fresh process per mode performed eight alternating edits and reversions. Every edit changed the independent oracle answer. The timer starts immediately after writing. Four requests were issued immediately and four after a one-second pause. The direct controls used the same mutations and oracle in an earlier run, after eight warm pairs. The current runs used two warm pairs. The three clocks below separate foreground latency from work that could happen before dispatch.
+
+| Process | Correct edits | Immediate write → correct, ms | Delayed write → correct, ms | Delayed dispatch → correct, ms | Failed attempts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Master | 8/8 | 920.8 | 1,407.8 | 405.4 | 0 |
+| PR #78 | 8/8 | 824.8 | 1,344.2 | 341.3 | 0 |
+| Independent gopls · earlier | 8/8 | 53.6 | 1,051.8 | 42.7 | 0 |
+| Retained shared gopls · earlier | 8/8 | 52.5 | 1,053.1 | 47.7 | 0 |
+
+Each cell summarizes four edits in one process. It is a correctness and regression screen for the symbol encoder. A stable save-speed effect would require independent repeated process pairs.
+
 ## Verifying one observed Go source on macOS
 
 The indexed agent can verify a changed regular Go file through its pinned parent, then check the complete candidate checkout inventory. Over-budget growth, scope changes, and ambiguous or multiple modifications use the ordinary scan. The serial fallback also checks that a reusable generation survives hashing. A concurrent same-inode rewrite with a restored timestamp cannot bind an old digest to a new generation.
