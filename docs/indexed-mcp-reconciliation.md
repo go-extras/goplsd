@@ -3149,6 +3149,52 @@ python3 "$replay" base --native-environment --archive "$archive" --repo "$PWD" \
 
 The `routing`, `fixed` and `unified` variants replay the rejected candidates. `trace`, `route-count` and `native --count-native` collect diagnostics separately. `--freshness short` or `--freshness extended` on a direct mode replays the saved-dependency checks. The `service-first`, `service-fixed`, `service-base` and `race` modes exercise the instrumented service and the coordinated edit cases. The archive records the SDK and backend hashes.
 
+#### Static native Git with five divergent worktrees and an editor
+
+Five clients queried saved versions of the same symbol through the real CLI. The main checkout and four linked worktrees had 2, 3, 4, 5 and 6 references respectively. A sixth client kept an unsaved LSP document open in the third checkout with 9 references. Every response matched the exact workspace URI and source spans. The two direct controls used the pinned backend with six live LSP sessions. The broker kept five indexed MCP contexts, five agent connections and one native editor session.
+
+The fixture was a tiny offline module with no imports outside the project. Each of five blocks rotated the order of the four variants. After initialization and one checked read per client, each process ran eight rounds of five concurrent saved references and one overlapping editor read. The table shows medians across the five processes and their ranges. Each latency observation is a process median over 40 saved-file calls. CPU covers those 40 calls and eight editor requests. Physical footprint and descriptors cover the live product tree sampled after warmup. The OS cache and host load were uncontrolled.
+
+| Strategy | Saved references, ms | Tree CPU, s | Physical footprint, MiB | Open FDs |
+| --- | ---: | ---: | ---: | ---: |
+| Current goplsd | 134.4 (123.4–198.6) | 2.525 (2.050–2.578) | 188.7 (96.8–193.9) | 116 (116–116) |
+| Static native Git candidate | 8.4 (7.5–9.4) | 0.202 (0.196–0.217) | 181.1 (88.9–184.0) | 116 (116–116) |
+| Independent gopls | 2.6 (2.1–3.4) | 0.102 (0.096–0.115) | 282.5 (187.3–376.5) | 66 (66–66) |
+| Shared gopls | 2.6 (2.1–2.8) | 0.093 (0.089–0.097) | 36.8 (36.7–37.5) | 18 (18–18) |
+
+The static candidate won latency and CPU in all five broker pairs. Its median saved-file call still took about 3.2 times as long as either direct control. Its footprint was lower than six independent gopls processes and higher than the single shared daemon. Footprint changed direction across the five broker pairs. These runs cannot establish a memory benefit from static linking. A separate diagnostic recorded 40 native routing calls and zero Git children in the measured window. The fixture needed zero external source checks, so these latency figures cannot predict performance on projects with large dependency graphs.
+
+**Portable build.** The arm64 broker links a pinned libgit2 1.9.7 static archive. HTTPS, SSH and NTLM support are disabled. The executable loads only system libraries and frameworks and declares macOS 15.0 as its minimum. Runtime tests used macOS 27.2.1 on Apple Silicon. Earlier builds included local C source paths through compiler file macros. The build recipe maps the paths to source-relative names. Two separate output directories and initially empty Go build caches produced byte-identical unsigned research ZIPs, including libgit2 and Go dependency notices. The package contains the existing private backend. Its independent reproduction was outside this check. Verification and extraction used the repository release tooling. Both extracted broker/backend pairs passed the editor and five-worktree oracle, with 40 readable native route markers in one replay and 39 in the other. A concurrent log line interrupted the remaining marker. The raw report classifies it as unreadable. The timing cohort used the pre-packaging executable. The portable builds separately passed the Git CLI differential and custom-executable fallback tests twice under the race detector. No Intel Mac or macOS 15 runtime was tested.
+
+**Reproduction.** Start in this report checkout with Go 1.27.4, Apple command line tools, CMake, Ninja, pkg-config, prepared Go modules and the pinned private backend. Obtain the [libgit2 1.9.7 source archive](https://github.com/libgit2/libgit2/archive/refs/tags/v1.9.7.tar.gz). The build recipe checks its SHA-256 before extraction. Set the cache and temporary directories on your chosen local volume. Use a new build destination for each repeat. The [compressed raw observations and replay sources](../research/performance-evidence/darwin-static-git-mixed-worktrees.json.gz) include exact order, per-request timings, process-tree samples, source pins, archive digests and both extracted-package checks.
+
+```sh
+report="$PWD"
+replay=$(mktemp -d "$TMPDIR/static-study.XXXXXX")
+python3 - "$replay" <<'PYTHON'
+import gzip, json, sys
+from pathlib import Path
+with gzip.open("research/performance-evidence/darwin-static-git-mixed-worktrees.json.gz", "rt") as evidence:
+    sources = json.load(evidence)["sources"]
+for name in ("build.sh", "mixed.py", "darwin_tree.py", "study-release.patch"):
+    (Path(sys.argv[1]) / name).write_text(sources[name])
+PYTHON
+export GOCACHE="$replay/go-build" GOMAXPROCS=4 PYTHONDONTWRITEBYTECODE=1
+bash "$replay/build.sh" "$report" "$LIBGIT2_TARBALL" "$replay/build"
+src="$replay/build/broker"
+git -C "$src" apply "$replay/study-release.patch"
+(cd "$src" && python3 scripts/release.py build --version v0.0.0-routing.1 \
+  --backend "$BACKEND" --allow-dirty --native-git-study "$replay/build" --output "$replay/bundle")
+zip="$replay/bundle/goplsd_v0.0.0-routing.1_darwin_arm64.zip"
+sha=$(cut -d' ' -f1 "${zip%.zip}.sha256")
+python3 "$src/scripts/release.py" extract --archive "$zip" --sha256 "$sha" --destination "$replay/extracted"
+python3 "$replay/mixed.py" --repo "$src" --go "$(command -v go)" --sampler "$replay" \
+  --broker "$replay/extracted/bin/goplsd" --backend "$replay/extracted/bin/gopls" \
+  --mode indexed-mcp --count-routing --out "$replay/checked.json"
+```
+
+For timings, omit `--count-routing`. Select the stock broker from `$replay/build/stock` for the CLI control. Use `--mode independent-gopls` and `--mode shared-gopls` for the two direct controls and give each execution its own output file. The packaging patch applies only to the disposable study checkout. The next qualification is the imported-dependency workload with equivalent direct controls and the remaining user Git configuration cases.
+
 #### How often can one file determine the reference set?
 
 The research executable reads current Go source and recognizes unambiguous uses of a variable introduced by a short declaration in a block. It rejects ambiguous literal keys, shadowing, repeated short declarations and mapped source positions. It returns a definition and UTF-16 references for eligible positions. The census independently type-checks each selected package and compares the declaration object, identity of every use, and total use count with the syntax result. This comparison assumes a well-typed, selected file.

@@ -604,6 +604,7 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macPortableMixed">macOS · static Git, 5 divergent worktrees + editor</option>
             <option value="macSystemGit">macOS · five agents, system Git compatibility guard</option>
             <option value="macFiveAgentsGit">macOS · five agents on one checkout, direct controls</option>
             <option value="macConcurrentProof">macOS · concurrent verification on public SDK sources</option>
@@ -959,6 +960,67 @@
             "Guarded batch",
             "candidate",
             450.669229
+          ]
+        ]
+      },
+      macPortableMixed: {
+        "title": "Five divergent worktrees with an unsaved editor buffer",
+        "context": "Small module without external imports. Five fresh processes per strategy, five saved-file clients and one live editor. Each timed round checks five different saved reference sets and one unsaved reference set. The package replay is a separate correctness check.",
+        "evidence": "static-native-git-with-five-divergent-worktrees-and-an-editor",
+        "metrics": [
+          [
+            "Five concurrent saved references",
+            "ms",
+            1
+          ],
+          [
+            "CPU for 40 agent and 8 editor requests",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Open descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Current goplsd",
+            "baseline",
+            134.44272899999999,
+            2.524553666666666,
+            188.6628875732422,
+            116
+          ],
+          [
+            "Static native Git candidate",
+            "candidate",
+            8.441354,
+            0.20204208333333362,
+            181.0534439086914,
+            116
+          ],
+          [
+            "Independent gopls",
+            "direct",
+            2.612979,
+            0.10209608333333331,
+            282.52418518066406,
+            66
+          ],
+          [
+            "Shared gopls",
+            "direct",
+            2.6003955,
+            0.09263312499999998,
+            36.782691955566406,
+            18
           ]
         ]
       },
