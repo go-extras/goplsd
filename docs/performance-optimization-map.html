@@ -601,6 +601,7 @@
           <label>Workload<select id="index-study">
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
+            <option value="macQueryScope">macOS · local variable vs exported function</option>
             <option value="macExternalRoots">macOS · SDK and module-cache verification</option>
             <option value="macExternalProof">macOS · external directory verification</option>
             <option value="macDirectSave">macOS · save and warm requests</option>
@@ -863,6 +864,43 @@
                ["Batch with serial APFS proof", "baseline", 248.9, 2.062],
                ["Batch with parallel APFS proof", "candidate", 192.7, 1.587],
                ["Batch with grouped Git checks", "candidate", 145.0, 1.184]]
+      },
+      macQueryScope: {
+        "title": "Local and exported queries on the same checkout",
+        "context": "The same eight warm pairs in each matched cohort, split by their alternating target. Four verified observations per cell. The local variable has three references in one function. The exported function spans two directories.",
+        "evidence": "can-a-local-variable-request-use-a-smaller-proof",
+        "metrics": [
+          [
+            "Exported function",
+            "ms",
+            1
+          ],
+          [
+            "Local variable",
+            "ms",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls",
+            "baseline",
+            33.325375,
+            7.752708
+          ],
+          [
+            "Retained shared gopls",
+            "baseline",
+            32.978417,
+            7.365562
+          ],
+          [
+            "Ordinary goplsd",
+            "candidate",
+            157.2060415,
+            158.503625
+          ]
+        ]
       },
       macExternalRoots: {
         "title": "Warm external verification by input root",
