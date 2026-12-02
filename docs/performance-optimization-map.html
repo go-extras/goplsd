@@ -604,6 +604,8 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macPureGoRouting">macOS · fixture-only Go routing vs. direct gopls</option>
+            <option value="macTwoGitTrace">macOS · where two Git commands delay the request</option>
             <option value="macGitRoster">macOS · one fewer Git process per warm request</option>
             <option value="macGitLauncher">macOS · system Git launcher vs selected Git</option>
             <option value="macWorktreeConfig">macOS · worktree configuration guard</option>
@@ -967,6 +969,142 @@
             "Guarded batch",
             "candidate",
             450.669229
+          ]
+        ]
+      },
+      macPureGoRouting: {
+        "title": "Replacing two Git commands on a qualified test checkout",
+        "context": "Five worktrees, five saved-file agents and one editor. Five paired broker runs. Direct gopls controls on the same fixture and backend ran separately. The Go reader recognizes only the generated fixture.",
+        "evidence": "where-warm-requests-spend-time-with-two-git-commands",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls (earlier)",
+            "direct",
+            4.295375,
+            5.4365205,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Shared gopls (earlier)",
+            "direct",
+            3.5438955,
+            4.5104165,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd #81",
+            "baseline",
+            168.9632085,
+            172.560167,
+            2.383880541666665,
+            363.88170623779297,
+            116
+          ],
+          [
+            "Fixture-only Go reader",
+            "candidate",
+            50.9893125,
+            54.676729,
+            0.6078501666666654,
+            414.63175201416016,
+            116
+          ]
+        ]
+      },
+      macTwoGitTrace: {
+        "title": "Where the broker spends time on a warm request",
+        "context": "Two instrumented processes, 40 saved-file calls each. Each column gives a per-request median. Checkout and external verification overlap. The external scan can serve several clients.",
+        "evidence": "where-warm-requests-spend-time-with-two-git-commands",
+        "metrics": [
+          [
+            "Two Git commands",
+            "ms",
+            2
+          ],
+          [
+            "Other routing work",
+            "ms",
+            2
+          ],
+          [
+            "Index lookup",
+            "ms",
+            2
+          ],
+          [
+            "Checkout verification after lookup",
+            "ms",
+            2
+          ],
+          [
+            "Wait for a shared external scan",
+            "ms",
+            2
+          ],
+          [
+            "External scan",
+            "ms",
+            2
+          ],
+          [
+            "Entire checked binding",
+            "ms",
+            2
+          ]
+        ],
+        "rows": [
+          [
+            "Trace 1",
+            "baseline",
+            142.3498955,
+            4.712313,
+            0.11002100000000001,
+            0.6928125,
+            13.530146,
+            30.751770999999998,
+            189.65531249999998
+          ],
+          [
+            "Trace 2",
+            "candidate",
+            113.23210399999999,
+            4.2261465000000005,
+            0.1095005,
+            0.497354,
+            13.7227705,
+            24.988312999999998,
+            164.3450005
           ]
         ]
       },

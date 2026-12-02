@@ -3284,6 +3284,46 @@ Run `timing.py` for the simultaneous workload, `shapes.py` for the solo and stag
 
 For a code checkout already at `cfd96f8`, use the preceding static build recipe to prepare libgit2 and its pkg-config files in a separate build directory. Set `PKG_CONFIG_LIBDIR` to that directory’s `install/lib/pkgconfig`, `PKG_CONFIG_PATH=`, `MACOSX_DEPLOYMENT_TARGET=15.0`, `CC=/usr/bin/clang`, `CGO_ENABLED=1` and `CGO_LDFLAGS='-O2 -g -lz -liconv'`. Apply `darwin-libgit2-warm-routing.patch` and `darwin-libgit2-system-git.patch` from the report checkout. The timed native build command is `go build -p 2 -trimpath -buildvcs=false -tags goplsd_libgit2_study -ldflags '-s -w -buildid=' -o "$BROKER" ./cmd/goplsd`.
 
+#### Where warm requests spend time with two Git commands
+
+On the public 69-package fixture, five agents read five different worktrees while one editor held an unsaved overlay. The ordinary #81 binary runs the system Git twice to establish the worktree identity for each warm request. One call reads the roster and its common directory. The other confirms the selected checkout. Two separate instrumented processes timed both child calls on the requesting reader, including the wait for exit. Each served 40 warm saved-file queries. Git occupied a median **71.1% and 71.9% of the time inside the checked binding**, calculated on each reader before taking the median. End-to-end client medians in those instrumented runs were 196.7 and 169.1 ms.
+
+| Stage, wall ms per reader | Trace 1 | Trace 2 |
+|---|---:|---:|
+| Two Git commands | 142.35 | 113.23 |
+| Other routing work | 4.71 | 4.23 |
+| Index lookup | 0.11 | 0.11 |
+| Checkout verification after lookup | 0.69 | 0.50 |
+| Wait for a shared external scan | 13.53 | 13.72 |
+| External scan | 30.75 | 24.99 |
+| Entire checked binding | 189.66 | 164.35 |
+
+Checkout and external verification overlap. Several readers can use one external scan. Adding the stage medians would double-count time. The index found references in 0.11 ms in each process. The shared external observation remains visible even when the lookup uses a fully warm index.
+
+**Replacing just the two Git calls.** An isolated pure-Go reader projects the worktree roster for a disposable primary repository with a pristine local config, following the reciprocal markers for linked checkouts. Initial discovery still uses Git. The driver supplies the eligible root and config. It checks checkout-specific URI and ranges, the editor's independent overlay and the first five results after an external dependency edit that preserves size and mtime. The fixture reader produced the same warm projection as Git in 40 alternating standalone comparisons. Eight unsupported configurations or layouts declined twice each. In a separate integration run, all 40 warm routes used the reader, and all five post-edit results agreed with fresh independent gopls sessions.
+
+| Metric | Ordinary #81, median [range] | Fixture-only Go reader, median [range] | Median paired change | Pairs lower |
+|---|---:|---:|---:|---:|
+| Warm saved references, ms | 169.0 [142.4–184.8] | 51.0 [21.1–109.9] | -68.9% | 5/5 |
+| Slowest agent per round, ms | 172.6 [152.0–188.6] | 54.7 [36.8–118.8] | -69.1% | 5/5 |
+| Whole-tree CPU for 48 calls, s | 2.384 [2.302–2.429] | 0.608 [0.515–0.672] | -74.8% | 5/5 |
+| Settled physical footprint, MiB | 363.9 [310.5–415.7] | 414.6 [334.6–497.3] | +7.1% | 2/5 |
+| Settled descriptors, FDs | 116 [116–116] | 116 [116–116] | +0.0% | 0/5 |
+| First query in each checkout after dependency edit, ms | 1,171.7 [981.7–1,283.7] | 1,015.9 [919.4–1,300.7] | -5.8% | 4/5 |
+
+Each cell summarizes five fresh-process values. The timed phase in each process contains eight rounds of five concurrent saved-file calls plus eight editor calls. Post-edit probes were sequential, outside the warm timing and CPU window. Each checkout's first query duration starts when it is issued. The fifth checkout's query can start after earlier work completes. These cells measure individual call latency, not elapsed time from the original write to the fifth answer. Memory is one settled physical-footprint sample of the entire product tree per process. Background load and filesystem cache were uncontrolled.
+
+The separate direct controls on the same fixture and backend measured 4.3 ms for independent gopls and 3.5 ms for retained shared gopls. The [large-workspace comparison](#checking-the-go-executable-on-a-warm-route) covers a different workload and revision. It shows the memory tradeoff for five and ten simultaneously active worktrees.
+
+**Decision.** Keep the reader experimental. In two fresh runs per case, it still accepted a checkout after the primary repository lost its `HEAD` or `objects` directory. System Git rejected both. With a missing linked `HEAD`, Git returned a different projection. The fixture template and environment do not qualify real repositories. System and user Git configuration, repository validity, ownership, output limits, and concurrent topology changes can affect native Git's answer. An eligible reader must agree with fresh Git or delegate to the configured executable. A production trial should first compare both routes under ordinary configuration and topology changes, then repeat the paired full-client timing. External freshness is the next independent cost to address after routing. A reused observation needs a way to detect intervening changes, including external writes with unchanged size and mtime.
+
+**Replay.** The [raw observations, per-reader traces and source patches](../research/performance-evidence/darwin-pure-go-routing-study.json.gz) include the drivers, sampler, build hashes, array field definitions and process order. Extract the archive's `sources` dictionary into a directory. At `f0e3b8db28b4d54a20edbedee4faf823f741a243`, use three separate checkouts for the ordinary, `pure.patch` and `trace.patch` builds. Apply an individual patch with `git apply`. Build each broker with Go 1.27.4, `CGO_ENABLED=0` and `go build -p 2 -trimpath -buildvcs=false -ldflags '-s -w' -o "$BROKER" ./cmd/goplsd`. Use the same backend with its sibling manifest, caches and system Git as in the following roster study. For each label in `order`, run the command below with the matching broker. Use `trace.py --count-routing` for the diagnostic build and `oracle.py --count-routing` for the separate candidate check. To exercise the topology cases, apply only `projection-tests.patch` in a fresh checkout and run `go test -count=2 -v -run '^(TestPureGoRoutingProjectionStudy|TestStudyGitStructuralBoundary)$' ./internal/workspace`.
+
+```sh
+python3 timing.py --repo "$REPO" --go "$GO" --mode indexed-mcp --broker "$BROKER" \
+  --backend "$BACKEND" --sampler . --out "$OUT/$LABEL.json"
+```
+
 #### Combining Apple Git setup and the worktree roster
 
 One system Git process can identify its common directory and enumerate registered worktrees. On an ordinary physical primary checkout, goplsd recognizes Git's exact setup record, then applies the regular NUL-safe roster parser. It checks the common directory's identity on either side of enumeration and runs Git again to verify each selected checkout. A linked registration, alternate Git executable or unrecognized trace uses ordinary discovery. If Git omits the trace, later calls on the same resolver skip the probe. Ordinary discovery invokes Git for the common directory, roster and selected membership. The warm binding test counted two Git commands on the qualifying layout and verified that repeated calls after a missing setup record used the original three. Redirecting a linked worktree after enumeration still invalidated the binding. [Git's setup trace](https://git-scm.com/docs/git#Documentation/git.txt-GITTRACESETUP)
