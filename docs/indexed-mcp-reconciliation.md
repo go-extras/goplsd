@@ -2849,6 +2849,20 @@ The regular Darwin indexed route uses the SDK proof because it removes verified 
 
 The focused native race tests exercised equal-size/equal-mtime executable changes, writable mappings, exact digest fallback, read permission, cancellation, size limits, replacement and a symlink to the previously verified inode. The ordinary route also exercised module edits, SDK defaults, vendor and nested checkout changes. The six warm attempts used a clean candidate derived from `7c3b97c`. Subsequent hardening also rejects the unsupported `math.MaxInt64` file budget. The product always supplies a 256 MiB budget. The five- and ten-context and edit workloads used the locally built hardened production sources before commit. The archive contains both source deltas, all timings, and the isolated benchmark. Use the one-context saved driver with twelve rounds and the same prepared offline inputs described below. [Raw observations and replay patches](../research/performance-evidence/darwin-sdk-routing-proof.json.gz)
 
+#### What identical worktrees actually shared
+
+The broker exposes semantic artifact hits, type checks, and completed checkout and external observations. The driver took a counter snapshot after client admission and another after the verified warm burst and settling. Both builds had one saved-file MCP client per checkout. The five- and ten-worktree trials also had a separate native editor. Its internal type checks are outside these broker counters.
+
+| Active worktrees | Verified warm pairs | Total broker type checks | Total semantic artifact hits | External inventories retained | Checkout scans during the window | External scans during the window, control / SDK proof |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 12 | 2,044 | 0 | 1 | 12 | 12 / 12 |
+| 5 | 40 | 2,044 | 8,180 | 1 | 40 | 16 / 17 |
+| 10 | 80 | 2,044 | 18,405 | 1 | 80 | 32 / 32 |
+
+At ten worktrees the engine still retained one external inventory of 15,072 files. Its own type-check counter stayed at 2,044 across all three scales, with zero new type checks during each warm window. This demonstrates actual sharing in the broker. The settled process-tree footprint includes the native editor as well and cannot be attributed entirely to this mechanism.
+
+The remaining scaling cost is visible in the same windows. At ten contexts there were 80 checkout scans for 80 warm pairs and 32 actual external observations. The shared observer already groups eligible calls; a later arrival can require a new observation to establish freshness. The one-checkout row uses the first matched twelve-pair block. Five and ten each have one process per arm. [Before/after counter samples](../research/performance-evidence/darwin-sdk-routing-proof.json.gz)
+
 #### How often can one file determine the reference set?
 
 The research executable reads current Go source and recognizes unambiguous uses of a variable introduced by a short declaration in a block. It rejects ambiguous literal keys, shadowing, repeated short declarations and mapped source positions. It returns a definition and UTF-16 references for eligible positions. The census independently type-checks each selected package and compares the declaration object, identity of every use, and total use count with the syntax result. This comparison assumes a well-typed, selected file.
