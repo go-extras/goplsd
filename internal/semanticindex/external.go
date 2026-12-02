@@ -121,7 +121,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			previousInputs = watch.Snapshot{}
 		}
 		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes,
-			p.goHeaders, modules, len(discovery.metadata) != 0)
+			p.goHeaders, modules, len(discovery.metadata) != 0, &e.externalProofs)
 	}
 	stats.elapsed("external-inventory", start)
 	if err != nil {
@@ -184,7 +184,7 @@ func (w *externalWitness) close() {
 }
 
 func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
-	modules moduleInputScope, retain bool,
+	modules moduleInputScope, retain bool, proofs *watch.SharedShallowProofs,
 ) (*externalWitness, watch.Snapshot, error) {
 	deep, shallow, files := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, name := range modules.files {
@@ -218,10 +218,10 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 	for dir := range deep {
 		delete(shallow, dir)
 	}
-	options, err := watch.Pin(watch.Options{
+	options, err := watch.Pin((watch.Options{
 		Roots: slices.Sorted(maps.Keys(deep)), ShallowRoots: slices.Sorted(maps.Keys(shallow)),
 		Files: slices.Sorted(maps.Keys(files)), GoCandidates: modules.directories, MaxFiles: maxFiles, MaxBytes: maxBytes, MaxRegistrations: 1,
-	})
+	}).WithSharedShallowProofs(proofs))
 	if err != nil {
 		return nil, watch.Snapshot{}, err
 	}

@@ -126,6 +126,7 @@ type Engine struct {
 	// The sole publication holding buildSlot may borrow this witness after
 	// its caller-owned handoff is released.
 	publishingExternal *externalWitness
+	externalProofs     watch.SharedShallowProofs
 	number             uint64
 	builds             int
 	totals             Work

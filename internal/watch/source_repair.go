@@ -2,10 +2,12 @@ package watch
 
 import (
 	"context"
+	"crypto/sha256"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 
 	"github.com/go-extras/goplsd/internal/safefs"
@@ -123,6 +125,12 @@ func reuseOneChangedSource(ctx context.Context, options Options, previous Snapsh
 	next.Entries[file.path] = file.fingerprint
 	next.Bytes = baseBytes + file.fingerprint.Size
 	updated := *previous.reuseTree
+	if group, ok := updated.bulkShallow[filepath.Dir(file.path)]; ok &&
+		updated.shallow[group].bulkID != ([sha256.Size]byte{}) {
+		updated.shallow = slices.Clone(updated.shallow)
+		root := &updated.shallow[group]
+		root.bulkID, _ = shallowSelectionID(nil, *root, updated.nodes, next.Entries)
+	}
 	updated.reusedBytes += file.fingerprint.Size - old.Size
 	next.reuseTree = &updated
 	next.Revision = reuseRevision(providers, next.reuseTree, next.Entries)

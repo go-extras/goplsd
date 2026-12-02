@@ -3405,6 +3405,87 @@ The modes have different registration contracts. Fixed roots must be registered 
 
 **Replay.** The [raw observations and drivers](../research/performance-evidence/darwin-explicit-checkout-registration.json.gz) use the ordinary binary at `b2ddfa4c889864724bec4d1071834fee0492df9b` with the Go version and flags above. Run `timing.py` with the previous replay's arguments and `--registration git` for the `b` labels or `--registration explicit` for `p`. Run `oracle.py --registration explicit` once for the independent post-edit comparisons. Replay the direct controls with `direct.py` using each row's `--mode` in the archive's `directOrder`.
 
+#### Sharing APFS file proofs across dependency scopes
+
+Saved-file contexts in one semantic engine can share a completed two-pass APFS file check for the same physical package directory. The consumer must have entered its own observation before the producer started. A match requires the same qualified directory state and the same selected names, file modes, sizes, modification times, and native reuse identities. Each scope independently verifies directory membership, explicit inputs, alternate Go providers, and final root bindings. A late arrival, different selection, or failed proof proceeds through the ordinary verifier. The engine retains at most 2,048 completed directory proofs and drops them when the last overlapping observation exits. It opens no handles on behalf of another scope.
+
+A local Darwin arm64 component replay used Go 1.27.4, `GOMAXPROCS=3`, and three real standard-library closures with 60, 188, and 198 package directories selected for Linux/amd64 with cgo disabled. The closures required 255 qualified bulk directory checks per round across 113 distinct directory and file-selection keys. The five blocks alternated clean baseline and candidate processes. Each process primed two rounds and measured 36 rounds of three observations each, with admission gaps of 0, 1, 5, and 15 ms. All 1,080 timed observations returned the unchanged revision with zero rehashed bytes.
+
+| Component metric | Ordinary scanner, median [range] | Shared checks, median [range] | Median paired change | Pairs lower |
+| --- | ---: | ---: | ---: | ---: |
+| Observation, ms | 63.44 [49.42–71.34] | 57.85 [51.61–63.69] | -6.2% | 4/5 |
+| Observation p95, ms | 109.18 [87.57–160.43] | 84.30 [79.63–97.99] | -22.8% | 5/5 |
+| Slowest observation per round, ms | 72.62 [59.12–81.21] | 65.98 [55.84–69.53] | -9.1% | 4/5 |
+| Warm process CPU, s | 5.330 [5.202–5.472] | 4.817 [4.721–4.915] | -7.8% | 5/5 |
+| Warm allocations, count | 1,097,351 [1,097,346–1,097,382] | 946,467 [944,894–961,036] | -13.8% | 5/5 |
+| Setup before first round, s | 1.089 [0.753–1.938] | 1.278 [0.914–2.149] | +21.4% | 1/5 |
+
+Latency cells summarize per-process medians or nearest-rank p95 over 108 observations. The measurements cover the scanner process only. CPU and allocations cover the 36 warm rounds. Setup includes pinning and scanning all three scopes. Host activity and the OS cache were uncontrolled. The setup samples warrant a separate cold-admission check. The component replay measures the external verifier. The product replay below measures the full client path separately.
+
+The APFS tests exercise two independently built scopes sharing a real proof, a later observation seeing an equal-size edit with restored modification time, cancellation, and a compact source repair replacing the key before publishing a proof of changed data. The tests also exercise removal of proofs after the last participant and rejection of different file selections. [Raw observations, reducer and replay sources](../research/performance-evidence/darwin-shallow-proof-sharing.json.gz)
+
+##### Cold attribution and mixed product replay
+
+Ten alternating pairs within one candidate test process toggled creation of the selection keys while pinning and scanning the same three external scopes. Both sides rebuilt the inventories from scratch and matched each expected revision. Median pin-and-scan time was **792.0 ms with key creation off** and **793.3 ms with it on**. The median paired change was **−10.8 ms**, with the enabled arm slower in four pairs. An isolated compact-manifest timing gave a median paired overhead of **0.55 ms** across all three scopes. Building the keys increased allocation traffic by a median **0.60 MiB** during pin-and-scan. These samples do not reproduce the earlier 21% warm-benchmark setup difference.
+
+A separate bounded product run compared clean builds of the ordinary scanner at `38050a6` and the candidate at `2ce993a`. Two saved clients queried two divergent worktrees with 195- and 205-package dependency closures. A live editor on the second worktree retained its own unsaved buffer. The candidate and baseline each kept one semantic engine and two external inventories. The native controls used the same SDK and backend, with three independent processes or three session views in one retained daemon. Explicit checkout roots were used in both indexed arms. The process descriptor limit was 224.
+
+| Mode | Completed processes | Warm p50, ms | Warm p95, ms | Whole-tree CPU, s | Settled footprint, MiB | First agent attach, ms | Settled FDs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 4 | 60.6 | 83.3 | 3.77 | 682.6 | 2,980 | 68 |
+| Shared APFS checks | 4 | 55.8 | 74.3 | 3.63 | 617.1 | 2,868 | 68 |
+| Retained shared gopls | 1 | 46.5 | 124.3 | 3.62 | 687.1 | 581 | 16 |
+| Separate gopls processes | 1 | 40.6 | 56.5 | 2.2 | 775.8 | 685 | 33 |
+
+Indexed columns summarize medians across the four complete paired blocks. The median within-pair changes were **−0.5% for p50**, **+2.5% for p95**, and **−3.1% for CPU**, with lower values in 2/4, 2/4, and 3/4 pairs respectively. The **−5.9%** paired median footprint change varied with the live editor and its descendants. Each measured process served 60 exact saved-file reference calls and 30 editor calls. A separate candidate process also checked both first replies after a same-size, same-mtime external dependency edit against fresh independent gopls sessions. One baseline process was interrupted during the fifth block. Its paired candidate and two planned direct repeats did not start.
+
+This two-worktree series reproduced correct mixed behavior and gave mixed whole-request timings. [Raw product results, cold-probe samples and replay sources](../research/performance-evidence/darwin-shallow-proof-product-replay.json.gz) · [Preceding descriptor study](#closing-unused-shallow-roots-during-a-full-scan) · [Large-project comparison](#selected-build-against-direct-gopls)
+
+##### Five worktrees and exact proof counts
+
+A separate five-worktree replay used source-stamped ordinary and candidate builds at `78aad5a` and `abd0ac7`, the same pinned Go and backend, and 69, 195, 195, 205, and 205 Go packages per closure. Each cohort included a live editor with an unsaved overlay. The indexed arms used explicit checkout roots, one semantic engine, and three external inventories. The native controls used the same reference probes. Each process served 40 exact saved-file calls and eight editor calls in the warm burst. The two indexed pairs reversed order. Each direct control ran once. Each process used a 224-descriptor limit, and the harness sampled global headroom and the owned process tree every 250 ms.
+
+| Mode and block | Warm p50, ms | Warm p95, ms | Whole-tree CPU, s | Settled footprint, MiB | Sampled peak tree FDs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd, block 1 | 75.6 | 213.0 | 2.560 | 673.5 | 150 |
+| Shared APFS checks, block 1 | 117.0 | 309.4 | 1.774 | 602.3 | 185 |
+| Ordinary goplsd, block 2 | 69.2 | 125.2 | 1.795 | 695.5 | 161 |
+| Shared APFS checks, block 2 | 117.3 | 250.8 | 2.002 | 658.4 | 168 |
+| Retained shared gopls | 63.4 | 136.3 | 1.416 | 584.7 | 30 |
+| Separate gopls processes | 39.1 | 56.0 | 1.451 | 978.2 | 110 |
+
+There were 40 complete external observations and 40 checkout observations in every indexed timing process. External observations rehashed zero bytes. A separate candidate process matched fresh independent gopls responses in all five checkouts after an equal-size, equal-mtime dependency edit. The protected series retained at least 265,158 sampled free system descriptors, including the diagnostic and oracle replays. The largest sampled owned-tree descriptor count was 233.
+
+The instrumented candidate recorded **3,872** qualified native check attempts across the 40 observations. **911** used an eligible completed proof from another observation. **362** missed the completed table while an eligible same-key proof was running. **436** had a completed proof older than the reader's admission; miss classifications can overlap. Six observations used zero shared proofs. The instrumented timing does not enter the paired comparison. Background activity varied across the samples.
+
+Keep the coalescer experimental. It removed nearly a quarter of qualified bulk checks while leaving the number of per-scope observations unchanged. Product latency increased in both paired blocks, and product CPU changed in opposite directions. Waiting for in-progress checks could cover at most the 362 recorded additional opportunities on the diagnostic schedule, and may add wait time. The larger opportunity is to eliminate repeated scope observations while preserving each request's file and workspace freshness. [Raw observations, descriptor samples, and diagnostic replay](../research/performance-evidence/darwin-shallow-proof-five-worktrees.json.gz)
+
+##### One covering observation for eligible scopes
+
+A separate scanner experiment checked whether sharing the complete native observation could remove more work than sharing individual directory checks. The qualified covering plan required matching pinned roots and roles, matching expected fingerprints and selected Go-header boundaries, and exact file membership within each smaller scope. A larger inventory with a newer additional file in the smaller scope was refused. The experimental qualification declined aliases, filters, and alternate Go-provider directories. A covering observation had to start after all covered readers were eligible. An invalidated covering scope could still leave a smaller scope current after its own independent proof.
+
+The public SDK closures contained 60, 188, and 198 package directories. The largest closure covered the middle one. The smallest included an additional package, so the complete union held 199 package directories and 3,646 entries. One local Darwin arm64 process ran five alternating blocks of 16 simultaneous reads per scope after two warmup rounds. Both arms used the ordinary verifier. The covering arm started after all three scopes were eligible by construction. The original observation errors, exact revisions, and zero rehashed bytes were checked. The correctness test used owned files and confirmed both a same-size, same-mtime edit inside the shared scope and an extra-scope edit followed by a successful narrow proof.
+
+| Scanner metric | Three parallel observations | One prebuilt covering observation | Median paired change |
+| --- | ---: | ---: | ---: |
+| Warm CPU per 16 rounds, s | 2.08 | 0.86 | -57.7% |
+| Last result per round, ms | 85.07 | 47.66 | -43.2% |
+| Median of all three reader latencies, ms | 71.41 | 47.65 | -34.1% |
+| Smallest scope, ms | 38.27 | 47.65 | +24.5% |
+
+CPU and time to the last result improved in all five pairs. The smallest scope was faster in two pairs. The experiment excludes live request admission, selection of the covering plan, and any extra time a real reader would wait for a peer to become eligible.
+
+A separate five-worktree trace on the ordinary broker recorded 40 post-lookup reader arrivals and 40 complete external observations. The live inventories contained 2,296, 3,589, and 3,670 entries. At the start of the warm burst the larger inventories qualified to cover each smaller member of that chain. The replay matched each original reader to its actual observation. It counted an observation as removable only when another retained observation covered its scope, started after the reader enrolled, and completed within the specified extra time relative to the original reply.
+
+| Maximum added wait per reader | Original observations removable with hindsight | Removable when a covering reader was already eligible |
+| --- | ---: | ---: |
+| 0 ms | 11 of 40 | 3 of 40 |
+| 15 ms | 14 of 40 | 3 of 40 |
+| 30 ms | 17 of 40 | 3 of 40 |
+| 60 ms | 21 of 40 | 4 of 40 |
+
+Hindsight rows describe one observed execution and know future eligible readers. The right column also requires an already eligible covering reader when the narrower request arrives. The replay preserves the recorded observation starts. It neither predicts a new scheduler nor measures service gains. The next candidate needs to find overlap without certifying a read from before its lookup, adding handoff overhead to isolated requests, or forcing a small scope to wait for unrelated changed files. [Raw scope and reader timelines, scanner experiment, and replay tools](../research/performance-evidence/darwin-covering-external-observation.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
