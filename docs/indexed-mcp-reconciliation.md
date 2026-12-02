@@ -2849,6 +2849,53 @@ The regular Darwin indexed route uses the SDK proof because it removes verified 
 
 The focused native race tests exercised equal-size/equal-mtime executable changes, writable mappings, exact digest fallback, read permission, cancellation, size limits, replacement and a symlink to the previously verified inode. The ordinary route also exercised module edits, SDK defaults, vendor and nested checkout changes. The six warm attempts used a clean candidate derived from `7c3b97c`. Subsequent hardening also rejects the unsupported `math.MaxInt64` file budget. The product always supplies a 256 MiB budget. The five- and ten-context and edit workloads used the locally built hardened production sources before commit. The archive contains both source deltas, all timings, and the isolated benchmark. Use the one-context saved driver with twelve rounds and the same prepared offline inputs described below. [Raw observations and replay patches](../research/performance-evidence/darwin-sdk-routing-proof.json.gz)
 
+#### Can one APFS parent listing verify several package directories?
+
+On master `ba67f62`, a trace of twelve verified warm requests on one macOS checkout put the median index lookup at **0.83 ms**, Git discovery at **38.29 ms**, the checkout check at **50.60 ms**, and the external check at **91.79 ms**. External verification finished last in **12/12** warm requests. The two file checks overlapped. The full median in that instrumented process was 131.20 ms. All twelve results and eight edits matched independent and retained shared gopls. [Trace and per-request timings](https://github.com/go-extras/goplsd/pull/74#issuecomment-7334754165)
+
+The scalar membership probe counted 24 passes for twelve verified requests. Every pass visited 1,213 shallow external roots. Across those passes **29,112 membership observations matched the existing generation and zero fell back to enumerating names**. Separate file-content proofs still enumerated selected children where appropriate. There was no second list of names to remove from this membership stage.
+
+| Minimum selected siblings per parent | Qualifying parents | Covered shallow roots |
+| ---: | ---: | ---: |
+| 2 | 207 | 983 |
+| 4 | 78 | 675 |
+| 8 | 24 | 416 |
+| 16 | 11 | 287 |
+
+The candidate groups at least four previously qualified child directories and reads their identity, generation and metadata from the common parent on each membership pass. Both passes, file checks, final path binding and scalar fallbacks still run. The initial prototype timed out on both launches at the standard 30-second broker request budget. The control completed one of its two launches. No paired warm comparison was possible in that block.
+
+Darwin supplies underlying directory attributes when bulk enumeration crosses a mount point. The guarded version requires a reported zero mount/trigger status and rejects duplicate selected names, partial records, or changed parents. XNU can obtain effective access from different sources for native bulk and path-based queries. Every otherwise matching child therefore receives its own path-based user-access and physical identity check. The native race tests exercised directory ACL revocation, additions, parent symlinks, replacement and cancellation. Synthetic decoder tests covered missing mount status, a mount, a trigger, and conflicting duplicate records in both orders. Live mounts and independently changed MAC policy were not exercised. [Darwin bulk attributes](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlistbulk.2) · [XNU effective-access handling](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/vfs/vfs_attrlist.c)
+
+| Ordered pair | Arm | Request budget, s | Initialize, s | Verified warm pairs | Warm median, ms | Tree CPU, s per 12 | Settled physical GiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 · control first | Master | 30 | 23.4 | 12 | 196.9 | 7.30 | 0.600 |
+| 1 · control first | Initial batch | 30 | 30.6 | 0 (timeout) | — | — | — |
+| 2 · candidate first | Initial batch | 30 | 31.3 | 0 (timeout) | — | — | — |
+| 2 · candidate first | Master | 30 | 30.6 | 0 (timeout) | — | — | — |
+| 1 · control first | Master | 90 | 39.3 | 12 | 206.9 | 7.30 | 0.864 |
+| 1 · control first | Guarded batch | 90 | 42.6 | 12 | 395.4 | 8.43 | 0.349 |
+| 2 · candidate first | Guarded batch | 90 | 39.5 | 12 | 456.3 | 9.92 | 0.560 |
+| 2 · candidate first | Master | 90 | 41.4 | 12 | 393.0 | 9.32 | 0.895 |
+
+The 90-second rows are a separate matched diagnostic series. Both arms used freshly cloned private Go build and module caches and fresh gopls disk caches. An earlier extended-budget setup stopped before product launch because the driver could not find the fixture manifest. Another control was interrupted before warm sampling when the ordinary cache copy consumed local disk headroom. The isolated APFS clones preserved contents, permissions and independent writes. The ordinary broker uses its original request budget.
+
+| Matched workload on one checkout | Warm client median, ms | Settled physical GiB |
+| --- | ---: | ---: |
+| Independent gopls | 20.3 | 2.927 |
+| Retained shared gopls | 19.8 | 2.856 |
+| Integrated master | 381.7 | 0.879 |
+| Guarded sibling batch | 450.7 | 0.455 |
+
+Direct controls are the previously recorded same backend, SDK, checkout and alternating probes. Their eight samples per mode were obtained in an earlier run. The broker rows pool warm samples from completed extended-budget processes. OS file-cache temperature and competing applications were uncontrolled. The candidate consumed more tree CPU in both orders. The two candidate processes had a lower settled footprint, but the paired process counts do not establish an attributable memory saving.
+
+A separate guarded process used the batch result plus path-based access for a median of **675/1,213 roots per pass** across 24 passes. It matched both gopls oracles on 12 warm pairs and 8 consecutive edits/reversions. Scalar and guarded diagnostic processes had median membership pass times of 29.98 and 50.69 ms, respectively. Their separate instrumentation and load limit attribution.
+
+The isolated C experiment found all 32 child records byte-equivalent to scalar metadata on a disposable flat APFS directory. Across three 128-iteration series its median per group went from 838.7 to 87.7 microseconds. That experiment omits the per-child path-based access checks and parent binding required by the full candidate.
+
+**Decision.** Keep the ordinary scalar membership path. The guarded batch improved 0 of 2 completed paired medians. Effective access still needs an individual path check on this route. The remaining opportunity is to avoid whole external observations when the application can prove equivalent freshness for the query. The full 5/10-worktree matrix applies once a candidate passes the one-checkout screen.
+
+**Replay.** Use the base tree and the one-checkout twelve-round driver documented here. For the C probe, extract the archived source as `sdk-bulk-children.c` and the synthetic driver beside it, compile with `cc -O2 sdk-bulk-children.c -o sdk-bulk-children`, and run the driver using Python 3. Apply the archive’s `source.guardedPatch` only to the candidate tree. Run `go test -race -run TestStudySibling ./internal/watch` on local APFS. For timing, use `go build -trimpath -pgo=off ./cmd/goplsd` for both binaries. Apply `source.requestBudget` and `source.cloneIsolation` to both copies of the macOS research driver for the extended-budget comparison. The raw archive includes individual observations, the two instrumented patches, complete replay source for the isolated C check, and the original failures. [Download measurements and replay sources](../research/performance-evidence/darwin-sibling-membership.json.gz)
+
 #### What identical worktrees actually shared
 
 The broker exposes semantic artifact hits, type checks, and completed checkout and external observations. The driver took a counter snapshot after client admission and another after the verified warm burst and settling. Both builds had one saved-file MCP client per checkout. The five- and ten-worktree trials also had a separate native editor. Its internal type checks are outside these broker counters.

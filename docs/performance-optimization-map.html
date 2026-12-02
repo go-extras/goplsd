@@ -601,6 +601,8 @@
           <label>Workload<select id="index-study">
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
+            <option value="macCurrentSDKTrace">macOS · current request trace</option>
+            <option value="macSiblingMembership">macOS · batch directory membership checks</option>
             <option value="macSharingCounts">macOS · what worktrees actually share</option>
             <option value="macSDKProof">macOS · SDK executable on a warm route</option>
             <option value="macLexicalCoverage">macOS · scope of local-variable proofs</option>
@@ -867,6 +869,89 @@
                ["Batch with serial APFS proof", "baseline", 248.9, 2.062],
                ["Batch with parallel APFS proof", "candidate", 192.7, 1.587],
                ["Batch with grouped Git checks", "candidate", 145.0, 1.184]]
+      },
+      macCurrentSDKTrace: {
+        "title": "Where a fresh request now spends its time",
+        "context": "Twelve verified warm pairs on one active checkout. Git and the SDK check are part of routing. The checkout and external checks run in parallel. External verification finished last in every pair. This instrumented process is excluded from uninstrumented performance comparisons.",
+        "evidence": "can-one-apfs-parent-listing-verify-several-package-directories",
+        "metrics": [
+          [
+            "Median elapsed time",
+            "ms",
+            3
+          ]
+        ],
+        "rows": [
+          [
+            "Route and bind",
+            "candidate",
+            38.5533
+          ],
+          [
+            "Git inside routing",
+            "candidate",
+            38.28555
+          ],
+          [
+            "SDK proof inside routing",
+            "candidate",
+            0.02725
+          ],
+          [
+            "Index lookup",
+            "candidate",
+            0.8261499999999999
+          ],
+          [
+            "Checkout verification",
+            "candidate",
+            50.59955
+          ],
+          [
+            "External verification",
+            "candidate",
+            91.79065
+          ],
+          [
+            "Full client request",
+            "baseline",
+            131.200208
+          ]
+        ]
+      },
+      macSiblingMembership: {
+        "title": "Can the broker verify several sibling directories at once?",
+        "context": "One checkout and twelve warm pairs per completed broker process. The two broker builds used a 90-second request budget in the separately labeled screen. Direct gopls controls used the same backend and eight earlier matched requests. The report retains the default-budget timeouts.",
+        "evidence": "can-one-apfs-parent-listing-verify-several-package-directories",
+        "metrics": [
+          [
+            "Warm definition and references pair",
+            "ms",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls",
+            "baseline",
+            20.2715835
+          ],
+          [
+            "Retained shared gopls",
+            "baseline",
+            19.815645500000002
+          ],
+          [
+            "Master",
+            "baseline",
+            381.725938
+          ],
+          [
+            "Guarded batch",
+            "candidate",
+            450.669229
+          ]
+        ]
       },
       macSharingCounts: {
         "title": "What does a new worktree reuse?",
