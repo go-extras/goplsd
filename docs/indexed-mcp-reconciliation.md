@@ -3045,6 +3045,309 @@ At ten worktrees the engine still retained one external inventory of 15,072 file
 
 The remaining scaling cost is visible in the same windows. At ten contexts there were 80 checkout scans for 80 warm pairs and 32 actual external observations. The shared observer already groups eligible calls; a later arrival can require a new observation to establish freshness. The one-checkout row uses the first matched twelve-pair block. Five and ten each have one process per arm. [Before/after counter samples](../research/performance-evidence/darwin-sdk-routing-proof.json.gz)
 
+#### Sharing external checks across simultaneous readers
+
+In the [five-agent diagnostic](https://github.com/go-extras/goplsd/pull/78#issuecomment-7346443292), 40 real warm MCP calls shared 16 sequential external scans. Eight scans served one caller each and eight served four each. Median lookup was 3.9 ms. A reader waited a median 506.2 ms between enrolling after lookup and the start of its external scan. Physical scans occupied 10.45 s of the 10.93 s burst. The measurements below test two ways of sharing that work. Production code at the measured PR head `7193ab6` matches master `630c2d5`.
+
+**Registering during routing changes the observable answer.** The [earlier experimental patch](https://github.com/go-extras/goplsd/pull/69#issuecomment-7300326253) lets an indexed client join a still-running observation if it registered before the observation started. We ported that patch and tested two real MCP clients in the same checkout. One client paused during routing. Its peer finished reading the external files and paused before delivering its observation. An equal-size edit in an external Go module changed a map into a struct and restored the file's modification time. The delayed client then performed its lookup and enrolled. Both clients finished before a third, ordinary lookup checked the new state.
+
+The unchanged checkout contains `const Key = 1` and `dependency.T{Key: 3}`. The map literal uses the package constant. The struct literal names a field. Both versions compile. Two independent fresh gopls processes returned exactly the declaration and use at zero-based positions (2, 6) and (3, 21) for the map, and only the declaration for the struct. The comparison below uses the same positions and URI.
+
+| Implementation | Before save | Overlapping peer | Lookup after save | Following request | Trials |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Current goplsd | 2 | 2 | 1 | 1 | 3/3 |
+| Earlier registration | 2 | 2 | **2** | 1 | 3/3 stale on the delayed lookup |
+
+Synchronization hooks fixed the interleaving without replacing the filesystem, semantic index, transport or tool response. The peer's lookup preceded the save. The disagreement is specific to the client whose lookup followed it. Keep the existing observation boundary for ordinary current-state MCP reads.
+
+**Each reader can share work that starts after it enrolls.** A separate component experiment partitions public SDK directories into two independent sets. The first strategy batches readers before starting both physical checks. The second runs one physical check at a time, alternates sets, and records which sets each reader still needs. A caller arriving halfway through the first check can share the next check, then receives a new check of the first set. The same production filesystem verifier reads each set in both arms. Every successful read requires both stored revisions to match. A real equal-stat edit to the first set during an in-flight check was detected for the later reader in 12/12 controlled trials.
+
+On the local Apple M3 Pro, Go 1.27.4, four Go scheduler threads, each process checked 404 shallow SDK directories containing 5,070 Go files (59,213,096 bytes). Five readers made eight requests each. Within each round, the five offsets came from the preceding real MCP trace, scaled to one fixed 283.34 ms solo calibration. Each round waited for all five readers before the next round. Setup and five solo calls precede the timed burst. OS cache state and concurrent host load were uncontrolled.
+
+| Metric across five process pairs | Whole pass | Alternating sets | Median within-pair change | Pairs improved |
+| --- | ---: | ---: | ---: | ---: |
+| Median reader latency | 252.0 ms | 167.3 ms | −14.0% | 4/5 |
+| Process CPU for all 40 reads | 2.540 s | 2.228 s | −14.9% | 5/5 |
+| Sum of eight round durations | 3.816 s | 2.904 s | −11.8% | 4/5 |
+| Physical half-scans per process | 46 | 37 | −14.3% | 5/5 |
+
+The first two columns are medians across independent processes. Paired percentages are calculated separately within each alternating block. One block had slower reader latency, 82.1 → 166.7 ms. The two strategies use the same one-at-a-time I/O limit.
+
+| Block | First arm | Median reader, whole → alternating (ms) | All-read CPU, whole → alternating (ms) | Physical half-scans, whole → alternating |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Whole | 258.3 → 185.4 | 2,540 → 2,162 | 42 → 37 |
+| 2 | Alternating | 283.1 → 243.5 | 2,701 → 2,148 | 42 → 36 |
+| 3 | Whole | 155.5 → 153.3 | 2,424 → 2,322 | 46 → 40 |
+| 4 | Alternating | 82.1 → 166.7 | 2,301 → 2,229 | 48 → 36 |
+| 5 | Whole | 252.0 → 167.3 | 2,929 → 2,228 | 46 → 39 |
+
+**Separate replay with caches on a second APFS volume.** The archive replay ran another five alternating pairs and 400 timed reads on the same Mac. SDK source files stayed on the original volume. Calibration for this series was 92.48 ms. Arrival spacing and host load differed between series, so compare paired arms within each series. The replay repeated the equal-stat correctness case 12/12 times.
+
+| Metric across five replay pairs | Whole pass | Alternating sets | Median within-pair change | Pairs improved |
+| --- | ---: | ---: | ---: | ---: |
+| Median reader latency | 160.0 ms | 130.7 ms | −16.1% | 4/5 |
+| Process CPU for all 40 reads | 1.688 s | 1.556 s | −10.0% | 4/5 |
+| Sum of eight round durations | 1.924 s | 1.658 s | −15.0% | 4/5 |
+| Physical half-scans per process | 32 | 30 | −9.4% | 5/5 |
+
+**Production decision.** Retain the package encoder already merged in #78. Reject early registration for the normal fresh-read path. Advance the alternating-set approach to an integrated experiment. The [subsequent full CLI comparison](#five-agents-on-one-checkout-through-the-real-cli) completed this step and rejected the integration. The prototype only proves the two disjoint shallow scopes. Integration needs the original common filesystem and provider checks around each reader's leaf work, exact checkout/generation ownership, bounded cancellation when all readers leave, and the complete verifier on uncertainty. A benefit to full MCP latency, whole-tree CPU or product memory remains unmeasured. Use the existing [direct gopls comparison](#large-mixed-workload-against-native-sessions) for the product baseline. No gopls comparison is defined for individual half-scans.
+
+**Replay on macOS.** The [evidence archive](../research/performance-evidence/darwin-segmented-observation.json.gz) contains both series of 400 timed reader samples each, CPU observations, the scheduling code, synchronized service tests, direct oracle, rebased earlier patch and source hooks. Run in a local checkout containing `630c2d5` with Go 1.27.4, the repository Go modules available offline, and the pinned backend. The build and module caches and test scratch space can live on a separate mounted volume. Set `GOCACHE`, `GOMODCACHE`, and `TMPDIR` to directories there. The replay creates only its private service socket directory beneath the system temporary directory to meet the broker's socket ownership checks. Each output directory must be new.
+
+```sh
+archive="$PWD/research/performance-evidence/darwin-segmented-observation.json.gz"
+replay="$TMPDIR/replay-observations.py"
+python3 -c 'import gzip,json,sys; open(sys.argv[2],"w").write(json.load(gzip.open(sys.argv[1]))["sources"]["replay.py"])' "$archive" "$replay"
+python3 "$replay" boundary --archive "$archive" --repo "$PWD" --go "$(command -v go)" --backend "$backend" --out "$TMPDIR/proof-boundary"
+python3 "$replay" sdk --archive "$archive" --repo "$PWD" --go "$(command -v go)" --out "$TMPDIR/proof-sdk"
+```
+
+#### Five agents on one checkout through the real CLI
+
+The follow-up integrated the preceding segmented verifier and exercised actual broker and gopls processes. One small Git checkout imports a downloaded module and the Go standard library. Five MCP launchers share its saved-file index. The direct controls have five independent gopls processes or five retained LSP sessions in one daemon. All five clients stay connected during both windows. The single-caller column uses one of those clients. This workload does not measure five separate worktrees, editor overlays or startup.
+
+Each process ran eight single requests followed by eight five-client rounds with 2 ms between scheduled submissions. Each request asks for the references of the same declaration, including that declaration. All accepted responses matched both full UTF-16 ranges and the source URI. The gate caps each product process at 224 descriptors and monitors system headroom. Sampled Darwin physical footprint and CPU cover the product process tree, including launchers and child Go processes. The Python controller is outside the sampler. Memory is one post-warmup sample per run. Each process used an isolated home, module and gopls caches. The Go build cache was warm and shared across runs. Local machine load and OS file caching were uncontrolled.
+
+| Implementation | Fresh process cohorts | One caller, ms | Five callers, median and range of cohort medians, ms | Tree CPU, 40 queries, s | Settled tree footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Current goplsd with Git CLI | 5 | 135.9 | 171.1 (71.1–188.6) | 2.919 | 67.3 |
+| Guarded libgit2 build | 5 | 21.0 | 33.8 (30.5–42.7) | 0.526 | 71.1 |
+| Five independent gopls processes | 2 | 6.9 | 9.3 (8.6–10.0) | 0.317 | 481.7 |
+| Five retained sessions in one shared gopls daemon | 2 | 6.9 | 9.9 (9.1–10.6) | 0.272 | 125.4 |
+
+**Git routing dominated this checkout.** In a separate instrumented control, 40 calls issued 80 `git rev-parse` and 40 `git worktree` commands. Per-call medians were 132.6 ms for Git discovery, 0.08 ms for indexed lookup, 0.45 ms for checkout verification, 22.1 ms for external verification and 164.5 ms at the client. Checkout and external checks overlap. The larger five-worktree trace above had a different dominant cost.
+
+Two routing options were tested at the current revision. Batching identical future Git commands reduced total CPU in all five pairs (3.008 → 2.285 s across cohort medians, −21.5% paired). Callers arriving during an execution waited for the next execution. Latency increased in four pairs (171.6 → 230.5 ms, +16.2% paired). A separate diagnostic counted **59 physical Git children (40 rev-parse, 19 worktree)** in a separate 40-call window. Reject this queue for the ordinary warm path.
+
+The existing [guarded libgit2 patch](../research/goplsd-patches/darwin-libgit2-warm-routing.patch) was applied to `630c2d5` with libgit2 1.9.7. Both arms of this series used their own empty Git home without global Git environment overrides. The diagnostic build completed all 40 warm routing checks natively with zero Git children in that window. In the five uninstrumented pairs, full five-client latency fell in 5/5 (median within-pair change −78.4%), and tree CPU fell in 5/5 (−82.1%). The first verified answer after the imported source edit improved in 4/5 pairs (764.1 → 575.9 ms across cohort medians). The native build is still slower than either direct control for warm reads. Keep it as the leading integration candidate for supported layouts. User Git configuration, custom executables and library packaging remain production qualification requirements. The shipped path continues to use the Git CLI.
+
+**Preserving the configured Git executable.** The previous patch checked that Git existed. A disposable launcher that returned an error for discovery nevertheless received a successful native worktree result in 2/2 controlled trials. The [system Git guard and regression test](../research/goplsd-patches/darwin-libgit2-system-git.patch) require the selected executable to resolve to `/usr/bin/git` for the native fast path. Other installations, including user wrappers, go through the selected Git CLI. With this additional patch the custom launcher took the fallback in 2/2 race-detector trials; the existing main, linked, nested, moved, missing and bare Git comparisons also passed twice. Packaging libgit2 and qualifying the supported Git configuration still precede enabling this in release builds.
+
+| Exact system-Git candidate, uninstrumented | Current goplsd | System Git native path | Median within-pair change | Pairs improved |
+| --- | ---: | ---: | ---: | ---: |
+| One caller | 156.8 ms | 23.4 ms | -83.3% | 5/5 |
+| Five callers | 177.9 ms | 34.6 ms | -82.1% | 5/5 |
+| CPU for 40 queries | 2.871 s | 0.514 s | -82.1% | 5/5 |
+
+The two medians for settled footprint were 74.7 and 61.6 MiB in this separate five-pair series. The earlier direct controls used the same checkout definition and Git environment. In a separate counted window the guarded candidate handled 40 overlapping current-state queries with 40 native routing checks and zero Git children. Replay `system` for this binary and `system-race` for the configured-launcher and worktree differentials.
+
+**The segmented verifier lost after integration.** The first version rebuilt shallow directory membership on every fence. The instrumented service counted 688 enumerations over eight single requests, versus zero on the current service. Retaining membership after successful final checks brought this count back to zero in two independent diagnostics. The full CLI still measured 143.6–181.3 ms across two five-client cohorts. A unified scheduler grouped opening and closing structural fences at physical dispatch and retained both post-enrollment leaf checks for every reader. It measured 130.9–213.5 ms across three cohorts, versus 108.5–131.8 ms on the corresponding control series. A focused race test detected a same-size, same-mtime edit after enrollment, rejected replacement of the pinned root, and verified cancellation when the last reader left, eight times each. These integrated results supersede the component-only promotion decision above. Keep both prototypes out of the product.
+
+**What the extra checks bought in this fixture.** A write changed a downloaded dependency from a map to a struct, retained size and mtime, and changed the valid references from two to one in an untouched checkout file. No editor opened the modified dependency. In both short trials per mode, the ordinary indexed broker returned one on its first post-write request. Both live direct modes still returned two on all three probes through one second without a notification. A fresh independent gopls process returned one in every trial. With an explicit LSP file-change notification the independent sessions returned one in both short trials. Shared sessions still returned two in both short trials, but returned one in the subsequent one- and five-session probes after notification and through eight seconds. Notification delivery timing and shared session state were not instrumented. This establishes automatic detection on this controlled external edit. It does not characterize routine editor saves or all dependency changes.
+
+[Raw times, footprints, traces, source patches and standalone replay](../research/performance-evidence/darwin-five-agents-one-checkout.json.gz). For a local macOS replay, set the three cache directories below, point `backend` and `manifest` to the pinned backend, and start from a checkout containing `630c2d5`. The tagged native comparison also requires libgit2 1.9.7 discoverable through pkg-config. The archive stores every attempted arm in its original cohort, including unfavorable results.
+
+```sh
+export GOCACHE GOMODCACHE TMPDIR
+archive="$PWD/research/performance-evidence/darwin-five-agents-one-checkout.json.gz"
+replay="$TMPDIR/replay-five-agents.py"
+python3 -c 'import gzip,json,sys; open(sys.argv[2],"w").write(json.load(gzip.open(sys.argv[1]))["sources"]["replay.py"])' "$archive" "$replay"
+# Repeat with native, shared, and independent using distinct output files.
+python3 "$replay" base --native-environment --archive "$archive" --repo "$PWD" \
+  --go "$(command -v go)" --backend "$backend" --manifest "$manifest" --out "$TMPDIR/base-agents.json"
+```
+
+The `routing`, `fixed` and `unified` variants replay the rejected candidates. `trace`, `route-count` and `native --count-native` collect diagnostics separately. `--freshness short` or `--freshness extended` on a direct mode replays the saved-dependency checks. The `service-first`, `service-fixed`, `service-base` and `race` modes exercise the instrumented service and the coordinated edit cases. The archive records the SDK and backend hashes.
+
+#### Static native Git with five divergent worktrees and an editor
+
+Five clients queried saved versions of the same symbol through the real CLI. The main checkout and four linked worktrees had 2, 3, 4, 5 and 6 references respectively. A sixth client kept an unsaved LSP document open in the third checkout with 9 references. Every response matched the exact workspace URI and source spans. The two direct controls used the pinned backend with six live LSP sessions. The broker kept five indexed MCP contexts, five agent connections and one native editor session.
+
+The fixture was a tiny offline module with no imports outside the project. Each of five blocks rotated the order of the four variants. After initialization and one checked read per client, each process ran eight rounds of five concurrent saved references and one overlapping editor read. The table shows medians across the five processes and their ranges. Each latency observation is a process median over 40 saved-file calls. CPU covers those 40 calls and eight editor requests. Physical footprint and descriptors cover the live product tree sampled after warmup. The OS cache and host load were uncontrolled.
+
+| Strategy | Saved references, ms | Tree CPU, s | Physical footprint, MiB | Open FDs |
+| --- | ---: | ---: | ---: | ---: |
+| Current goplsd | 134.4 (123.4–198.6) | 2.525 (2.050–2.578) | 188.7 (96.8–193.9) | 116 (116–116) |
+| Static native Git candidate | 8.4 (7.5–9.4) | 0.202 (0.196–0.217) | 181.1 (88.9–184.0) | 116 (116–116) |
+| Independent gopls | 2.6 (2.1–3.4) | 0.102 (0.096–0.115) | 282.5 (187.3–376.5) | 66 (66–66) |
+| Shared gopls | 2.6 (2.1–2.8) | 0.093 (0.089–0.097) | 36.8 (36.7–37.5) | 18 (18–18) |
+
+The static candidate won latency and CPU in all five broker pairs. Its median saved-file call still took about 3.2 times as long as either direct control. Its footprint was lower than six independent gopls processes and higher than the single shared daemon. Footprint changed direction across the five broker pairs. These runs cannot establish a memory benefit from static linking. A separate diagnostic recorded 40 native routing calls and zero Git children in the measured window. The fixture needed zero external source checks, so these latency figures cannot predict performance on projects with large dependency graphs.
+
+**Portable build.** The arm64 broker links a pinned libgit2 1.9.7 static archive. HTTPS, SSH and NTLM support are disabled. The executable loads only system libraries and frameworks and declares macOS 15.0 as its minimum. Runtime tests used macOS 27.2.1 on Apple Silicon. Earlier builds included local C source paths through compiler file macros. The build recipe maps the paths to source-relative names. Two separate output directories and initially empty Go build caches produced byte-identical unsigned research ZIPs, including libgit2 and Go dependency notices. The package contains the existing private backend. Its independent reproduction was outside this check. Verification and extraction used the repository release tooling. Both extracted broker/backend pairs passed the editor and five-worktree oracle, with 40 readable native route markers in one replay and 39 in the other. A concurrent log line interrupted the remaining marker. The raw report classifies it as unreadable. The timing cohort used the pre-packaging executable. The portable builds separately passed the Git CLI differential and custom-executable fallback tests twice under the race detector. No Intel Mac or macOS 15 runtime was tested.
+
+**Reproduction.** Start in this report checkout with Go 1.27.4, Apple command line tools, CMake, Ninja, pkg-config, prepared Go modules and the pinned private backend. Obtain the [libgit2 1.9.7 source archive](https://github.com/libgit2/libgit2/archive/refs/tags/v1.9.7.tar.gz). The build recipe checks its SHA-256 before extraction. Set the cache and temporary directories on your chosen local volume. Use a new build destination for each repeat. The [compressed raw observations and replay sources](../research/performance-evidence/darwin-static-git-mixed-worktrees.json.gz) include exact order, per-request timings, process-tree samples, source pins, archive digests and both extracted-package checks.
+
+```sh
+report="$PWD"
+replay=$(mktemp -d "$TMPDIR/static-study.XXXXXX")
+python3 - "$replay" <<'PYTHON'
+import gzip, json, sys
+from pathlib import Path
+with gzip.open("research/performance-evidence/darwin-static-git-mixed-worktrees.json.gz", "rt") as evidence:
+    sources = json.load(evidence)["sources"]
+for name in ("build.sh", "mixed.py", "darwin_tree.py", "study-release.patch"):
+    (Path(sys.argv[1]) / name).write_text(sources[name])
+PYTHON
+export GOCACHE="$replay/go-build" GOMAXPROCS=4 PYTHONDONTWRITEBYTECODE=1
+bash "$replay/build.sh" "$report" "$LIBGIT2_TARBALL" "$replay/build"
+src="$replay/build/broker"
+git -C "$src" apply "$replay/study-release.patch"
+(cd "$src" && python3 scripts/release.py build --version v0.0.0-routing.1 \
+  --backend "$BACKEND" --allow-dirty --native-git-study "$replay/build" --output "$replay/bundle")
+zip="$replay/bundle/goplsd_v0.0.0-routing.1_darwin_arm64.zip"
+sha=$(cut -d' ' -f1 "${zip%.zip}.sha256")
+python3 "$src/scripts/release.py" extract --archive "$zip" --sha256 "$sha" --destination "$replay/extracted"
+python3 "$replay/mixed.py" --repo "$src" --go "$(command -v go)" --sampler "$replay" \
+  --broker "$replay/extracted/bin/goplsd" --backend "$replay/extracted/bin/gopls" \
+  --mode indexed-mcp --count-routing --out "$replay/checked.json"
+```
+
+For timings, omit `--count-routing`. Select the stock broker from `$replay/build/stock` for the CLI control. Use `--mode independent-gopls` and `--mode shared-gopls` for the two direct controls and give each execution its own output file. The packaging patch applies only to the disposable study checkout. The [imported-dependency workload](#five-worktrees-with-external-dependencies-and-an-unsaved-editor) adds both direct controls. Remaining user Git configuration cases still need qualification.
+
+#### Five worktrees with external dependencies and an unsaved editor
+
+Five saved-file clients and one editor ran eight concurrent rounds on a local Apple Silicon Mac. A synthetic module imports a public dependency through a small adapter. The Go build profile is Linux/amd64 with cgo disabled. Its dependency closure contains 69 Go packages and the external verifier retains one inventory of 2,296 files. Each row summarizes five fresh process trees. Latency is the median of process medians for the 40 saved-file calls. Parentheses show the minimum and maximum across processes. CPU includes all 40 saved-file calls and eight concurrent editor calls. Memory is the sum of settled Darwin physical footprints. The two direct controls run the same backend binary as the indexed service. Median live process counts, including descendants, were 12 for independent gopls, two for shared gopls and nine in both indexed arms. The indexed workload had five saved contexts and one native editor session. The direct controls retained six independent LSP views.
+
+| Mode | Warm saved references, ms | CPU for 48 calls, s | Settled footprint, MiB | Open FDs |
+|---|---:|---:|---:|---:|
+| Independent gopls | 4.3 (2.9–6.0) | 0.112 (0.108–0.130) | 615.6 (516.8–809.2) | 66 |
+| Retained shared gopls | 3.5 (1.8–6.2) | 0.110 (0.076–0.139) | 315.0 (303.5–402.4) | 18 |
+| goplsd with Git CLI | 201.4 (167.4–345.3) | 3.264 (3.141–3.472) | 369.8 (319.9–437.6) | 116 |
+| goplsd with static native Git | 55.9 (53.0–58.9) | 0.886 (0.744–0.986) | 332.8 (305.0–518.0) | 116 |
+
+The editor returned ten reference spans from its unsaved buffer. The five checkouts returned three through seven spans from their saved files. After timing, each indexed run changed an external map into a struct while preserving file size and modification time. The first subsequent reference answer from each of the five clients lost exactly the map-key reference. Each diagnostic also verified the changed answers against five independent fresh backend sessions. The warm direct-control timings cover the original files. The first-correct-response measurements after the dependency edit apply to the indexed arms.
+
+In this cohort static native Git still took 15.8× as long per saved query as shared gopls and 13.0× as long as independent gopls. Its median footprint was 45.9% smaller than the independent processes and 5.7% larger than the shared daemon. These memory differences describe the four process layouts and workloads, including the live editor.
+
+**Repeated work.** A bulk APFS directory check visits all eligible siblings twice. The original contiguous worker partitions split three directories. Three redundant bulk attempts repeated work for 1,653 file entries on each complete instrumented scan. All 40 timed MCP routes used native Git in the baseline and final worker diagnostics. The physical checks can run on behalf of several concurrent requests. The static package made a median of 17 external observations per burst of 40 saved-file calls.
+
+| Instrumented arm | Scans traced | Bulk checks per scan | Repeated file entries | Slowest worker, ms | Worker stage, ms |
+|---|---:|---:|---:|---:|---:|
+| Existing verifier | 19 | 45 | 1653 | 11.18 | 11.67 |
+| Redistributed workers | 18 | 42 | 0 | 7.92 | 8.13 |
+| Shared proof, original partitions | 16 | 42 | 0 | 12.26 | 12.68 |
+
+**Paired experiments.** Within each experiment the two variants alternated first position across five process pairs. Each arrow connects medians across the arm. The percentage is the median change within pairs. Tracing was disabled for timing. The regular CLI verifier comparison uses ordinary CGO-disabled binaries. The packaged comparison above uses a CGO-enabled untagged CLI control. Each pair uses matching compiler and linker settings. Background activity on the Mac was uncontrolled.
+
+| Experiment and build | Warm ms, before → after | Paired latency change | CPU seconds, before → after | Paired CPU change |
+|---|---:|---:|---:|---:|
+| Cache the fingerprint digest, native Git | 53.3 → 51.1 | -3.0% (3/5 faster) | 0.863 → 0.852 | +1.5% (2/5 used less CPU) |
+| Regroup all workers, native Git | 55.8 → 48.6 | -8.8% (3/5 faster) | 0.815 → 0.671 | -19.0% (5/5 used less CPU) |
+| Regroup all workers, regular CLI | 192.8 → 168.6 | -8.4% (4/5 faster) | 3.231 → 3.190 | -1.3% (5/5 used less CPU) |
+| Share split directory proofs, native Git | 56.9 → 53.3 | -13.0% (4/5 faster) | 0.835 → 0.709 | -19.4% (5/5 used less CPU) |
+| Share split directory proofs, regular CLI | 171.9 → 167.2 | -3.2% (3/5 faster) | 3.451 → 3.232 | -5.4% (5/5 used less CPU) |
+
+Caching the immutable fingerprint digest saved about 0.8 ms in its instrumented stage. Its effect on total CPU varied across pairs. Regrouping whole directories reduced duplicate reads but could scatter unrelated scalar files and serialize expensive fallback work. Both remain experiments. The final implementation shares one bulk result between the original workers in one observation. Each worker keeps its own pinned parent and scalar fallback. The instrumented check confirms that all redundant bulk attempts disappeared. Worker wait time and operating system scheduling still affect latency. The measurements apply to the mixed workload shown here. Qualification on the large fixture is pending sufficient system file descriptors. The next local large-project comparison needs the same per-reader timing boundaries for route selection, index lookup, wait for an eligible observation and actual verification. This will quantify how much of the remaining gap comes from waiting. The editor overlay and equal-stat dependency mutation remain correctness gates.
+
+**Reproduction.** The [raw observations, phase and worker traces, patches and replay drivers](../research/performance-evidence/darwin-external-bulk-workers.json.gz) include measurement order, exact hashes and source code. Start at `630c2d5`, using Go 1.27.4, the pinned backend and manifest from the preceding packaging experiment. Seed the Go module cache once with `go mod download golang.org/x/mod@v0.41.0`. Set `TMPDIR`, `GOCACHE`, `GOMODCACHE` and `GOPLSCACHE` on a local APFS volume. Each run creates a private offline module proxy and disposable module cache. The Go build cache is shared. OS caches are warmed by setup and are never flushed. Initializing each view and verifying all six first answers happen before timing.
+
+```sh
+python3 - "$TMPDIR" <<'PYTHON'
+import gzip, json, sys
+from pathlib import Path
+archive = Path("research/performance-evidence/darwin-external-bulk-workers.json.gz")
+for name, data in json.load(gzip.open(archive, "rt"))["sources"].items():
+    (Path(sys.argv[1]) / name).write_text(data)
+PYTHON
+# Run in a disposable checkout of the measured base. Build the ordinary control first.
+CGO_ENABLED=0 go build -p 2 -trimpath -buildvcs=false -ldflags '-s -w' -o "$TMPDIR/control" ./cmd/goplsd
+git apply "$TMPDIR/once.patch"
+CGO_ENABLED=0 go build -p 2 -trimpath -buildvcs=false -ldflags '-s -w' -o "$TMPDIR/candidate" ./cmd/goplsd
+python3 "$TMPDIR/timing.py" --repo "$PWD" --go "$(command -v go)" --sampler "$TMPDIR" \
+  --broker "$TMPDIR/candidate" --backend "$BACKEND" --mode indexed-mcp --out "$TMPDIR/candidate-1.json"
+```
+
+For the direct controls select `independent-gopls` and `shared-gopls`. Use a new output file for every run. The native Git pair uses the preceding static build recipe. Apply `once.patch` to that builder's broker checkout and rebuild with its same native flags. To reproduce the diagnostic comparison, use either a clean native base or that base with the matching candidate, apply the corresponding worker instrumentation patch on top of each variant and run `diagnostic.py --count-routing` with the same arguments. Diagnostics and repeated instrumented stage counts are excluded from the timing comparisons.
+
+#### When five readers become eligible for an external check
+
+All 160 warm calls produced a joined reader trace on the five-worktree, 69-package fixture from the preceding section. The tracing code records each reader’s own eligibility time, the start and end of the exact scan that served it and the return to its caller. The rows below are separate processes, each serving 40 saved-file calls and eight concurrent editor calls. The regular Git CLI ran through the disabled native hook. Native routing used the guarded static Git build. Both included the split-directory fix from `cfd96f8`. The per-call checkout and external checks overlap. Each column reports its own median.
+
+| Diagnostic process | Routing including service admission, ms | Index lookup, ms | Checkout complete after lookup, ms | Wait to start external scan, ms | External scan, ms | Checked call, ms |
+|---|---:|---:|---:|---:|---:|---:|
+| cli1 | 120.52 | 0.12 | 0.64 | 10.19 | 22.25 | 150.82 |
+| native1 | 6.67 | 0.08 | 0.45 | 12.22 | 22.31 | 48.52 |
+| native2 | 6.52 | 0.07 | 0.41 | 5.54 | 17.52 | 40.07 |
+| cli2 | 110.40 | 0.12 | 0.56 | 10.30 | 18.25 | 137.46 |
+
+In all 32 rounds, the five requests had already entered the checked binding when the first caller enrolled for an external observation. The other readers still had to finish routing and their own immutable index lookup. In the native traces the median time spent waiting for an eligible scan was 12.2 and 5.5 ms. Executing that scan took 22.3 and 17.5 ms. In the regular CLI traces routing took 120.5 and 110.4 ms per reader. Both bottlenecks survive the directory deduplication.
+
+**Scheduling experiment.** Only ordinary indexed definition and references calls announce interest during routing. If the external verifier is idle when a reader enrolls after its lookup, it can wait for already-announced peers in the same project and named build profile. The hold expires after half its preceding successful pass, capped at 12 ms. A solo caller or a verifier without a preceding successful pass begins immediately. Each observer still admits a request to a particular scan only after its lookup. A hint from another worktree can affect scheduling but never certifies its membership, revision or data. A canceled or failed routing operation releases its hint.
+
+| Workload | Median call, ms | Slowest call per round, ms | Total tree CPU, s | External scans |
+|---|---:|---:|---:|---:|
+| Five requests, native Git | 42.2 → 34.2 (-17.1%, 5/5) | 44.1 → 51.1 (+16.0%, 2/5) | 0.596 → 0.544 (-3.7%, 4/5) | 16 → 16 (-5.9%, 3/5) |
+| Five requests, regular Git CLI | 160.6 → 148.9 (-5.4%, 4/5) | 178.0 → 154.8 (-10.8%, 4/5) | 3.139 → 3.115 (-4.5%, 4/5) | 21 → 18 (-14.3%, 5/5) |
+| One active caller, native Git | 18.1 → 19.9 (+10.2%, 2/5) | 18.1 → 19.9 (+10.2%, 2/5) | 0.513 → 0.523 (+3.2%, 2/5) | 20 → 20 (+0.0%, 0/5) |
+| Five arrivals 6 ms apart, native Git | 26.8 → 27.2 (+1.4%, 2/5) | 32.6 → 33.6 (+3.2%, 2/5) | 0.782 → 0.766 (-3.2%, 4/5) | 26 → 25 (-3.8%, 3/5) |
+
+Each arrow connects medians across five fresh process trees. Parentheses give the median change within pairs and the number of pairs that decreased. The slowest-call column takes the maximum client latency in each round before computing medians. A staggered round schedules submissions 6 ms apart. Solo rounds rotate a single active caller across all five connected agents, with the editor open. CPU covers 20 calls for a solo row and 40 calls plus eight editor calls for concurrent rows. Earlier direct gopls controls on the identical simultaneous fixture were 4.3 ms independent and 3.5 ms shared. Both use the same backend. They are the preceding section’s controls.
+
+**Correctness.** Every warm response matched the saved-file reference spans. The editor’s unsaved overlay returned ten spans. After changing an external map into a struct with size and modification time preserved, the first answer from every saved context lost exactly one reference. Each trace process also checked the new answers with five fresh independent LSP sessions. A synchronized race test paused the first scan, changed the state, then enrolled a previously announced caller. Only the second caller saw the change. The tests also exercised slow and canceled peers, isolation between projects, and shutdown of an active observer.
+
+**Decision.** Keep the scheduling prototype in research. Simultaneous native callers had lower median latency in all five pairs, but the per-round slowest caller got slower in three pairs. Solo calls showed no reduction in observations, and staggered calls did not show a consistent latency gain. A faster median for a synchronized burst does not establish a general product benefit. The observed gaps point to reducing the cost of each physical external proof and the cost of ordinary Git routing. Pausing an eligible caller introduces a tradeoff even when all other clients have already arrived.
+
+**Replay.** The [raw reader timelines, timed runs, instrumentation and scheduling patches](../research/performance-evidence/darwin-external-reader-timeline.json.gz) include the full sample order, binary hashes and exact drivers. Start at `cfd96f8874aa1fcec6abf3cc5b95c904124a6068` with the Go SDK, backend, source pin, cache preparation, descriptor limits and public module described in the preceding section. The candidate applies `gate.patch`; the traced control applies `trace.patch` in a separate checkout. The native arms also use the two static Git study patches and build settings from the packaging experiment. The ordinary pair uses a plain CGO-disabled broker built with `-trimpath -buildvcs=false -ldflags '-s -w'`. The additional preliminary `releaseB/releaseG` rows in the archive used a disabled study hook in the candidate. The published regular CLI row uses the subsequent matched `exactB/exactG` pair from the same untagged source base. The process controller stays outside the product tree.
+
+Run `timing.py` for the simultaneous workload, `shapes.py` for the solo and staggered cohorts and `trace.py --count-routing` for per-reader traces. Each accepts the preceding replay's `--repo`, `--go`, `--sampler`, `--broker`, `--backend`, `--mode indexed-mcp` and unique `--out` arguments. Apply `test.patch` on top of the scheduling patch and run `go test -race -count=4 -run '^(TestStudyAnnouncedPeerStillNeedsANewObservation|TestStudyRoutingHintsDoNotCrossScopesOrSurviveCancel|TestObservation.*)$' ./internal/watch`.
+
+For a code checkout already at `cfd96f8`, use the preceding static build recipe to prepare libgit2 and its pkg-config files in a separate build directory. Set `PKG_CONFIG_LIBDIR` to that directory’s `install/lib/pkgconfig`, `PKG_CONFIG_PATH=`, `MACOSX_DEPLOYMENT_TARGET=15.0`, `CC=/usr/bin/clang`, `CGO_ENABLED=1` and `CGO_LDFLAGS='-O2 -g -lz -liconv'`. Apply `darwin-libgit2-warm-routing.patch` and `darwin-libgit2-system-git.patch` from the report checkout. The timed native build command is `go build -p 2 -trimpath -buildvcs=false -tags goplsd_libgit2_study -ldflags '-s -w -buildid=' -o "$BROKER" ./cmd/goplsd`.
+
+#### How much does the macOS Git launcher cost?
+
+Five pairs of fresh processes used the ordinary CGO-disabled broker from `cfd96f8` and the same backend. During setup both arms used the system Git. For the product process tree, each arm received its own directory on `PATH` containing a single `git` symlink. One pointed to `/usr/bin/git` and the other to the executable returned by `/usr/bin/xcrun --find git`. Both reported git version 2.54.0 (Apple Git-157). The standard broker resolves symlinks before running the Git commands. The comparison measures this choice end to end, including child processes. It does not isolate a specific launcher syscall.
+
+Each process served five divergent saved-file clients and one editor with an unsaved overlay. Timing covered eight rounds of five concurrent saved references plus an editor query per round. Each saved result had to be fresh and complete. All 400 timed saved calls matched their checkout-specific reference spans. Each process also checked the first result in all five checkouts after an external dependency edit preserving size and modification time. In two separate runs the five post-edit results in each arm agreed with five fresh independent gopls sessions. The editor overlay stayed off disk in all ten timed runs. On eight disposable Git layouts the two executables also returned identical stdout and exit codes for all 40 discovery probes, including a repaired worktree, a redirected linked worktree, a bare repository and a name containing a newline.
+
+| Metric | System launcher, median [range] | Selected Git, median [range] | Median paired change | Pairs lower |
+|---|---:|---:|---:|---:|
+| Warm saved references, ms | 170.2 [165.9–201.2] | 136.0 [116.7–176.9] | -18.0% | 4/5 |
+| Slowest agent per round, ms | 190.8 [167.2–214.1] | 142.6 [134.5–188.8] | -20.9% | 4/5 |
+| Whole-tree CPU for 48 calls, s | 3.225 [3.107–3.306] | 2.209 [2.059–2.310] | -31.5% | 5/5 |
+| Settled physical footprint, MiB | 335.3 [311.1–553.3] | 331.3 [309.6–416.2] | +1.3% | 2/5 |
+| Settled open descriptors, FDs | 116 [116–116] | 116 [116–116] | +0.0% | 0/5 |
+
+Timing cells summarize five process medians per arm. The CPU window includes all 48 calls and reaped child CPU. The arm that ran first alternated between pairs. Memory and descriptors were sampled in the settled product tree. The filesystem cache and background host load were uncontrolled. In the preceding series on the same fixture and backend, warm references took 4.3 ms with independent gopls and 3.5 ms with a retained shared gopls. Those controls ran separately.
+
+Both arms still query Git for worktree membership. An explicitly selected toolchain executable can reduce CPU on this Mac while keeping full Git semantics for that toolchain. Pinning its absolute path is an operational choice. It can outlive a developer-directory switch or become invalid after an Xcode update. The comparison covers one installed Git version. It supplies no basis for silently rewriting the user's Git selection. Guarded in-process routing remains the candidate for eliminating the launches themselves.
+
+The [raw samples, binary identities and runnable drivers](../research/performance-evidence/darwin-apple-git-launcher.json.gz) include both the timed and independent-oracle runs. Extract the `sources` dictionary into one directory. At the revision above, build the ordinary Darwin arm64 broker with `CGO_ENABLED=0` and `go build -p 2 -trimpath -buildvcs=false -ldflags '-s -w' -o "$BROKER" ./cmd/goplsd`. The rebuild matched the measured broker byte for byte. Supply the pinned backend with its sibling manifest and a module cache containing `golang.org/x/mod@v0.41.0`. Set `GOCACHE`, `GOMODCACHE` and `TMPDIR` to the study storage. Run both series and the layout checks from the extracted directory.
+
+```sh
+python3 pair.py --driver timing.py --out "$OUT/timed" --repo "$REPO" --go "$GO" \
+  --broker "$BROKER" --backend "$BACKEND" --sampler .
+python3 pair.py --driver checked.py --out "$OUT/checked" --repo "$REPO" --go "$GO" \
+  --broker "$BROKER" --backend "$BACKEND" --sampler . --pairs 1
+python3 binding.py
+```
+
+#### Git configuration and warm worktree membership
+
+The previous static native Git candidate accepted an existing indexed binding after a linked worktree's `core.worktree` was redirected to another directory. Fresh resolution through the system Git CLI rejected the binding. The native library had enumerated the linked directory without reproducing Git's per-worktree configuration semantics. Git documents how `extensions.worktreeConfig` changes the interpretation of both common and worktree-specific configuration. [Git worktree configuration](https://git-scm.com/docs/git-worktree#_configuration_file)
+
+The [additional native routing patch](../research/goplsd-patches/darwin-libgit2-worktree-config.patch) requires the extension key to be absent in each opened repository. An intermediate guard accepted an effective false value. It still returned the wrong binding when a direct true in the common config was followed by an included false. The final guard also delegates an explicit false, an invalid value or an indeterminate read to the configured Git CLI. Each repository object is fresh. Failure to open or qualify any member sends the whole routing decision through the configured CLI. Ordinary builds already use that CLI path. Both the direct and late-include redirections returned the same error code as fresh resolution in two race-detector executions each. Fifteen CLI/native comparisons used independent disposable homes and repositories on git version 2.54.0 (Apple Git-157).
+
+| Configuration or topology | Previous routing | Effective Boolean guard | Final guard |
+|---|---|---|---|
+| User name and ordinary alias | match | match | match |
+| Global include sets core.bare | match | match | match |
+| Conditional include by Git directory | match | match | match |
+| Conditional include by branch | fallback | fallback | fallback |
+| Malformed global config | fallback | fallback | fallback |
+| Different XDG and CLI config environment | match | match | match |
+| Common core.worktree redirects the checkout | fallback | fallback | fallback |
+| Linked worktree overrides core.worktree | disagreed | fallback | fallback |
+| Relative worktree registry paths | match | match | match |
+| Replacement directory with restored .git pointer | match | match | match |
+| Moved worktree after git worktree repair | match | match | match |
+| Registration through a symlink | match | match | match |
+| Registration from a linked worktree | match | match | match |
+| Direct extension true, later included false | disagreed | disagreed | fallback |
+| Extension explicitly disabled | match | match | fallback |
+
+A match means the projected roots, administration directories, availability, IDs and generations agree in that fixture. Fallback means the native path declined the observation. Configuration files from the developer's account were excluded. The comparison covers the configurations shown above.
+
+| Metric on the ordinary five-worktree layout | Previous native candidate | Guarded native candidate | Median paired change | Pairs lower |
+|---|---:|---:|---:|---:|
+| Warm saved-file call, ms | 53.4 | 56.4 | +4.4% | 2/5 |
+| Whole-tree CPU for 48 calls, s | 0.666 | 0.622 | -3.0% | 4/5 |
+| Settled physical footprint, MiB | 402.0 | 305.9 | -23.8% | 4/5 |
+
+All five processes per arm had a live editor and five divergent saved clients. The ordinary layout had no worktree configuration extension key. A clean standalone build reproduced the timed guarded broker byte for byte. Release tooling verified and extracted a local arm64 research ZIP. The extracted binaries also passed the five-worktree editor, external edit and independent gopls checks. The unsigned research ZIP records the underlying master checkout `630c2d5`; it includes the split-directory patch equivalent to `cfd96f8` and the three routing patches. There is no release tag. The separate guarded trace served 40 native routing calls with zero Git children in the warm window. Its five post-edit results also matched five independent fresh backend sessions. The synthetic dependency, backend, Go build profile and concurrent load match the four-arm comparison above. The guard is needed for correctness. Latency moved in both directions across pairs, and the sampled footprint varied between fresh processes. This series does not establish a performance or memory benefit from the guard itself.
+
+The [raw observations and additional Git tests](../research/performance-evidence/darwin-native-worktree-config.json.gz) supply request samples, exact hashes, order and configuration verdicts. For replay, follow the static build instructions above at `cfd96f8` with the two earlier Git patches and the additional worktree configuration patch. Run the new `TestStudyLinkedWorktreeConfigRevalidation` test with `-race -tags goplsd_libgit2_study`. To package the qualified binary from the replay checkout, extract `study-release.patch` from the preceding packaging archive and apply it in `NEW_OUTPUT_DIR/static/broker`. Run the repository release build with `--version v0.0.0-routing.2 --allow-dirty --native-git-study NEW_OUTPUT_DIR/static --backend BACKEND --output NEW_OUTPUT_DIR/package`. Supply the pinned backend build directory with its adjacent manifest and upstream license. Verify and extract the ZIP with the release commands above. The archive also contains a standalone `replay.sh`. With the pinned libgit2 source tarball and a fresh output directory, run `sh replay.sh REPORT_DIR LIBGIT2_TARBALL NEW_OUTPUT_DIR` to build both brokers and run the live binding tests. The supplementary Go test is stored as `configCorpusTest` in the archive. Place it in `internal/workspace/config_corpus_study_test.go`, compile the opt-in workspace tests and start one test process per `configCorpus` key, setting `STUDY_ROUTING_CASE` to that key. The original native candidate disagreed with the CLI in two cases. The final candidate matched nine cases directly and delegated six to the CLI. The archive preserves the intermediate Boolean-guard timing pairs under `gitB/gitQ`, and the final reported pairs under `strictB/strictQ`. The regular five-worktree trials use `timing.py` from the reader-timeline archive.
+
 #### How often can one file determine the reference set?
 
 The research executable reads current Go source and recognizes unambiguous uses of a variable introduced by a short declaration in a block. It rejects ambiguous literal keys, shadowing, repeated short declarations and mapped source positions. It returns a definition and UTF-16 references for eligible positions. The census independently type-checks each selected package and compares the declaration object, identity of every use, and total use count with the syntax result. This comparison assumes a well-typed, selected file.

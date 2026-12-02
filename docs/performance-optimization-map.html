@@ -291,6 +291,7 @@
     .bar-fill { height: 100%; width: 0; transition: width .42s ease; }
     .bar-fill.baseline { background: var(--baseline); }
     .bar-fill.candidate { background: var(--candidate); }
+    .bar-fill.direct { background: var(--focus); }
     .bar-value { text-align: right; font-family: var(--mono); font-size: .73rem; }
     .delta { font-family: var(--mono); text-align: right; font-size: .85rem; }
     .delta.good { color: var(--verified); }
@@ -603,6 +604,17 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macGitLauncher">macOS · system Git launcher vs selected Git</option>
+            <option value="macWorktreeConfig">macOS · worktree configuration guard</option>
+            <option value="macReaderTimeline">macOS · external wait and execution</option>
+            <option value="macReaderPeers">macOS · scheduling known readers</option>
+            <option value="macImportedMixed">macOS · 5 worktrees, external dependencies + editor</option>
+            <option value="macBulkWorkers">macOS · sharing a directory check across workers</option>
+            <option value="macPortableMixed">macOS · static Git, 5 divergent worktrees + editor</option>
+            <option value="macSystemGit">macOS · five agents, system Git compatibility guard</option>
+            <option value="macFiveAgentsGit">macOS · five agents on one checkout, direct controls</option>
+            <option value="macConcurrentProof">macOS · concurrent verification on public SDK sources</option>
+            <option value="macConcurrentReplay">macOS · concurrent verification, second series</option>
             <option value="macSharingCounts">macOS · what worktrees actually share</option>
             <option value="macSDKProof">macOS · SDK executable on a warm route</option>
             <option value="macLexicalCoverage">macOS · scope of local-variable proofs</option>
@@ -956,6 +968,566 @@
             450.669229
           ]
         ]
+      },
+      macGitLauncher: {
+        "title": "What does the macOS Git launcher cost?",
+        "context": "Five concurrent saved-file agents and one editor. The paired goplsd runs use one ordinary binary. Both direct gopls controls are from the preceding series on the same fixture and backend.",
+        "evidence": "how-much-does-the-macos-git-launcher-cost",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled open descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls (earlier)",
+            "direct",
+            4.295375,
+            5.4365205,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Shared gopls (earlier)",
+            "direct",
+            3.5438955,
+            4.5104165,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd with system Git launcher",
+            "baseline",
+            170.2362915,
+            190.787417,
+            3.2246544999999998,
+            335.30360412597656,
+            116
+          ],
+          [
+            "goplsd with selected Git binary",
+            "candidate",
+            136.0059585,
+            142.56129149999998,
+            2.2088743750000006,
+            331.2878646850586,
+            116
+          ]
+        ]
+      },
+      macWorktreeConfig: {
+        "title": "Native routing with worktree configuration fallback",
+        "context": "Both arms use native Git on the ordinary five-worktree layout. Five matched process pairs. Both worktree redirection cases were exercised in separate correctness trials.",
+        "evidence": "git-configuration-and-warm-worktree-membership",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Previous native routing",
+            "baseline",
+            53.4320625,
+            0.665878750000001,
+            402.00679779052734
+          ],
+          [
+            "Qualified native routing",
+            "candidate",
+            56.40810449999999,
+            0.6224770833333331,
+            305.8972396850586
+          ]
+        ]
+      },
+      macReaderTimeline: {
+        "title": "external wait and execution",
+        "context": "Separate diagnostic processes with 40 checked calls each. Checkout and external work overlap. Each bar is a median stage duration.",
+        "evidence": "when-five-readers-become-eligible-for-an-external-check",
+        "metrics": [
+          [
+            "Routing and admission",
+            "ms",
+            1
+          ],
+          [
+            "Index lookup",
+            "ms",
+            2
+          ],
+          [
+            "External wait",
+            "ms",
+            1
+          ],
+          [
+            "External scan",
+            "ms",
+            1
+          ],
+          [
+            "Checked call",
+            "ms",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "cli1",
+            "baseline",
+            120.52208350000001,
+            0.11591699999999999,
+            10.190354,
+            22.2488955,
+            150.8247495
+          ],
+          [
+            "native1",
+            "candidate",
+            6.671416499999999,
+            0.079375,
+            12.215479,
+            22.306667,
+            48.5218125
+          ],
+          [
+            "native2",
+            "candidate",
+            6.520771,
+            0.0726665,
+            5.5427915,
+            17.516146,
+            40.066311999999996
+          ],
+          [
+            "cli2",
+            "baseline",
+            110.39527100000001,
+            0.1170625,
+            10.304354,
+            18.251208499999997,
+            137.45683350000002
+          ]
+        ]
+      },
+      macReaderPeers: {
+        "title": "scheduling known readers",
+        "context": "Five native Git pairs, simultaneous and staggered calls. Slowest is the median of the slowest client in each round.",
+        "evidence": "when-five-readers-become-eligible-for-an-external-check",
+        "metrics": [
+          [
+            "Median saved call",
+            "ms",
+            1
+          ],
+          [
+            "Slowest call per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU",
+            "s",
+            3
+          ],
+          [
+            "External observations",
+            "scans",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Simultaneous control",
+            "baseline",
+            42.2205625,
+            44.102583499999994,
+            0.5955273749999996,
+            16
+          ],
+          [
+            "Simultaneous candidate",
+            "candidate",
+            34.215354000000005,
+            51.1481665,
+            0.5439530833333333,
+            16
+          ],
+          [
+            "Staggered control",
+            "baseline",
+            26.827583,
+            32.5645625,
+            0.7815842083333315,
+            26
+          ],
+          [
+            "Staggered candidate",
+            "candidate",
+            27.2036455,
+            33.601958,
+            0.766104958333333,
+            25
+          ]
+        ]
+      },
+      macImportedMixed: {
+        "title": "5 worktrees, external dependencies + editor",
+        "context": "Five fresh process trees per arm on a 69-package dependency closure. Five saved-file clients execute 40 verified calls while a live editor makes eight overlapping requests. Medians across runs. Physical footprint covers the whole product tree.",
+        "evidence": "five-worktrees-with-external-dependencies-and-an-unsaved-editor",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Open descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls",
+            "direct",
+            4.295375,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Retained shared gopls",
+            "direct",
+            3.5438955,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd with Git CLI",
+            "baseline",
+            201.4324795,
+            3.264235041666666,
+            369.7722854614258,
+            116
+          ],
+          [
+            "goplsd with static native Git",
+            "candidate",
+            55.8867915,
+            0.8860973750000003,
+            332.80362701416016,
+            116
+          ]
+        ]
+      },
+      macBulkWorkers: {
+        "title": "sharing a directory check across workers",
+        "context": "Five fresh process trees per arm on a 69-package dependency closure. Five saved-file clients execute 40 verified calls while a live editor makes eight overlapping requests. Medians across runs. Physical footprint covers the whole product tree.",
+        "evidence": "five-worktrees-with-external-dependencies-and-an-unsaved-editor",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Open descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Git CLI control",
+            "baseline",
+            171.89489600000002,
+            3.4505511666666653,
+            371.00672912597656,
+            116
+          ],
+          [
+            "Git CLI with shared proof",
+            "candidate",
+            167.23177099999998,
+            3.232443,
+            326.47550201416016,
+            116
+          ],
+          [
+            "Native Git control",
+            "baseline",
+            56.904646,
+            0.8346716250000004,
+            339.60050201416016,
+            116
+          ],
+          [
+            "Native Git with shared proof",
+            "candidate",
+            53.252978999999996,
+            0.7092567499999998,
+            397.63175201416016,
+            116
+          ]
+        ]
+      },
+      macPortableMixed: {
+        "title": "Five divergent worktrees with an unsaved editor buffer",
+        "context": "Small module without external imports. Five fresh processes per strategy, five saved-file clients and one live editor. Each timed round checks five different saved reference sets and one unsaved reference set. The package replay is a separate correctness check.",
+        "evidence": "static-native-git-with-five-divergent-worktrees-and-an-editor",
+        "metrics": [
+          [
+            "Five concurrent saved references",
+            "ms",
+            1
+          ],
+          [
+            "CPU for 40 agent and 8 editor requests",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Open descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Current goplsd",
+            "baseline",
+            134.44272899999999,
+            2.524553666666666,
+            188.6628875732422,
+            116
+          ],
+          [
+            "Static native Git candidate",
+            "candidate",
+            8.441354,
+            0.20204208333333362,
+            181.0534439086914,
+            116
+          ],
+          [
+            "Independent gopls",
+            "direct",
+            2.612979,
+            0.10209608333333331,
+            282.52418518066406,
+            66
+          ],
+          [
+            "Shared gopls",
+            "direct",
+            2.6003955,
+            0.09263312499999998,
+            36.782691955566406,
+            18
+          ]
+        ]
+      },
+      macSystemGit: {
+        "title": "Five clients with the configured Git guard",
+        "context": "The native fast path requires the system Git executable. Five alternating broker pairs, one small checkout, eight five-client rounds per process. Direct controls come from the preceding series on the same fixture.",
+        "evidence": "five-agents-on-one-checkout-through-the-real-cli",
+        "metrics": [
+          [
+            "One active caller",
+            "ms",
+            1
+          ],
+          [
+            "Five overlapping callers",
+            "ms",
+            1
+          ],
+          [
+            "Product CPU for 40 queries",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Current goplsd",
+            "baseline",
+            156.83606,
+            177.90554,
+            2.87052,
+            74.67625
+          ],
+          [
+            "System Git native path",
+            "candidate",
+            23.42198,
+            34.57146,
+            0.5141,
+            61.61375
+          ],
+          [
+            "Independent gopls",
+            "direct",
+            6.86422,
+            9.30827,
+            0.31706,
+            481.65578
+          ],
+          [
+            "Shared gopls",
+            "direct",
+            6.93423,
+            9.86876,
+            0.27231,
+            125.42336
+          ]
+        ]
+      },
+      macFiveAgentsGit: {
+        "title": "Five clients sharing one saved checkout",
+        "context": "One small Go project, five attached clients. A warm round reads references for the same declaration. Five alternating broker pairs and two processes per direct strategy. Physical footprint covers the whole product tree.",
+        "evidence": "five-agents-on-one-checkout-through-the-real-cli",
+        "metrics": [
+          [
+            "One active caller",
+            "ms",
+            1
+          ],
+          [
+            "Five overlapping callers",
+            "ms",
+            1
+          ],
+          [
+            "Product CPU for 40 queries",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Current goplsd",
+            "baseline",
+            135.866,
+            171.146,
+            2.91864,
+            67.301
+          ],
+          [
+            "goplsd with libgit2",
+            "candidate",
+            21.009,
+            33.844,
+            0.5264,
+            71.129
+          ],
+          [
+            "Independent gopls",
+            "direct",
+            6.864,
+            9.308,
+            0.31706,
+            481.656
+          ],
+          [
+            "Shared gopls",
+            "direct",
+            6.934,
+            9.869,
+            0.27231,
+            125.423
+          ]
+        ]
+      },
+      macConcurrentProof: {
+        title: "Five readers on public Go SDK sources",
+        context: "Five matched process pairs. Each arm checked the same 5,070 files with one physical check in flight. CPU fell in all five pairs. Reader latency improved in four. These are filesystem component measurements.",
+        evidence: "sharing-external-checks-across-simultaneous-readers",
+        metrics: [["Median reader latency", "ms", 1], ["CPU for 40 reads", "s", 3], ["Physical half-scans", "scans", 0], ["Eight rounds combined", "s", 3]],
+        rows: [["Whole pass", "baseline", 252.04, 2.53972, 46, 3.81633],
+               ["Alternating sets", "candidate", 167.28, 2.22768, 37, 2.90401]]
+      },
+      macConcurrentReplay: {
+        title: "Concurrent SDK checks, separate replay",
+        context: "Five matched process pairs, 400 reads. Build and module caches moved to a second volume. The SDK sources stayed in place. A fresh calibration set the arrival spacing for both arms. Latency and CPU improved in four of five pairs.",
+        evidence: "sharing-external-checks-across-simultaneous-readers",
+        metrics: [["Median reader latency", "ms", 1], ["CPU for 40 reads", "s", 3], ["Physical half-scans", "scans", 0], ["Eight rounds combined", "s", 3]],
+        rows: [["Whole pass", "baseline", 159.96, 1.68847, 32, 1.92380],
+               ["Alternating sets", "candidate", 130.68, 1.55568, 30, 1.65805]]
       },
       macSharingCounts: {
         "title": "What does a new worktree reuse?",
