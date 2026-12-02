@@ -129,6 +129,14 @@ enabled only for qualified macOS generation counters and qualified Linux
 mounts with multigrain change timestamps, and otherwise reads and hashes the
 file. The [reconciliation report](indexed-mcp-reconciliation.md#reusing-qualified-content-identities)
 documents the safety boundary, measured result, and raw evidence.
+On APFS, the verifier can check selected regular files in a shallow package
+directory using two bounded `getattrlistbulk` passes. It compares each file's
+identity, nonzero generation, size, mode, and modification time. It checks
+directory membership separately using the pinned directory's identity,
+generation, timestamps, and current list and search access. A changed or
+unsupported directory is enumerated again. Individual file checks handle
+incomplete bulk results. Every directory stream closes in the same pass.
+
 On qualified Linux and macOS hosts, the scanner also retains a compact directory
 validation manifest for an immutable snapshot. An unchanged observation
 validates path-contiguous subtrees with at most four workers, hashes inputs that
