@@ -3942,6 +3942,75 @@ SDKs and workspace layouts. The current trace establishes improved
 admission with the tested profile. The direct shared control still has lower
 latency and CPU. [Raw pairs, source delta, drivers, and race replay](../research/performance-evidence/darwin-agent-only-peer-loader-witness.json.gz)
 
+##### Removing Git subprocesses from the ten-agent warm path
+
+The headless agent-only trace above was repeated on the exact `2486c67`
+broker base. Ten active clients used ten linked worktrees from one commit and
+the same 205-package graph. The instrumented ordinary broker attributed a
+median **62.49 ms** of a **91.80 ms** checked call to the two Git routing
+commands. The SDK proof took 0.14 ms, the module proof took 0.05 ms, and the
+semantic lookup took 0.09 ms. Waiting for and executing the external proof
+took 11.37 and 19.09 ms. These are nested stages from one diagnostic process,
+not values added to the uninstrumented comparison below.
+
+The candidate extends the earlier fixture-only pure-Go projection. It reads
+the reciprocal primary and linked-worktree markers, checks the complete
+bounded registry, preserves physical checkout incarnation and nested
+exclusions, and runs the projection twice before accepting it. It now also
+requires the primary `HEAD`, object and reference directories, and every
+linked `HEAD`. Those checks close the three structural holes that caused the
+earlier reader to accept a repository rejected by the system Git. An
+unsupported config, lock, alias, missing marker, changed directory identity,
+or ambiguous layout still delegates to the existing Git path.
+
+Five fresh pairs alternated the ordinary and candidate brokers. Every process
+attached ten agents, verified 80 warm reference answers, created an eleventh
+linked worktree from the common commit while all ten existing agents queried,
+and verified the new agent's first answer. Both builds used the same SDK,
+backend, module cache, source tree, 224-descriptor per-process ceiling, and
+resource guard. No editor or native backend session was present.
+
+| Mode | Runs | First correct answer, ms | Additional nine, s | Warm p50, ms | Warm p95, ms | Warm tree CPU, s | Steady tree, MiB | 10-to-11 plus existing calls, ms | 10-to-11 CPU, s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 5 | 1,169.5 | 5.710 | 83.9 | 116.7 | 3.572 | 107.4 | 666.7 | 1.718 |
+| Pure-Go routing candidate | 5 | 1,079.8 | 4.907 | 40.6 | 71.1 | 1.274 | 116.2 | 570.6 | 1.399 |
+| Retained shared gopls | 1 separate control | 475.1 | 1.765 | 62.4 | 92.1 | 2.209 | 257.4 | 302.7 | 0.960 |
+| Separate gopls processes | 1 separate control | 501.2 | 2.360 | 38.8 | 64.1 | 2.370 | 1,299.9 | 269.2 | 0.741 |
+
+The broker p50 and p95 cells are medians of the five fresh-process values.
+Within the five pairs, warm p50 improved **52.9%**, p95 improved **38.9%**,
+and whole-tree CPU improved **64.3%**. All three decreased in 5/5 pairs. The
+complete append improved 13.5% and its CPU improved 18.0%, also in 5/5 pairs.
+The first answer improved 7.1% in 4/5 pairs and the following nine attachments
+improved 13.1% in 5/5 pairs. Steady footprint moved in both directions and was
+3.6% higher by paired median. Every settled broker process used 169 file
+descriptors.
+
+The counted screen recorded 90 in-process warm routes across the timed burst
+and the existing-agent append burst with **zero Git child launches** in that
+window. Initial discovery and the new agent's attachment still used the
+system Git. The candidate's warm p50 was 4.7% above the separately measured
+independent control while using 46% less warm CPU and 91% less steady memory.
+It was lower than the retained shared control on warm latency, CPU, and
+memory. The direct controls are unchanged one-process observations from the
+preceding exact workload, not members of the new paired series.
+
+The focused Git topology, replacement, stale-record, nested-boundary, and
+structural refusal tests passed twice. Three broader workspace fixtures failed
+under the offline test environment in both the candidate and untouched base,
+so this round does not claim a full workspace-package pass.
+
+**Decision.** Advance this as the leading warm-routing implementation, while
+keeping the present code research-only. The timed reader is still enabled by
+the disposable driver's exact root and pristine config. Production eligibility
+must be derived from an authoritative initial Git result, preserve supported
+user and system configuration, expose fallback reasons, and cover concurrent
+topology replacement before the ordinary build can select it. Startup remains
+the next dominant product gap. The first client and worktree admission are
+still about two times slower than either direct control.
+
+[Raw pairs, trace rows, binary hashes, source deltas, and replay driver](../research/performance-evidence/darwin-agent-only-pure-go-routing.json.gz).
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
