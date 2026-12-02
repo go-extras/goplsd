@@ -604,6 +604,8 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macGitRosterBatch">macOS · sharing fresh Git roster probes</option>
+            <option value="macRouteOverlap">macOS · overlapping Git and index verification</option>
             <option value="macPureGoRouting">macOS · fixture-only Go routing vs. direct gopls</option>
             <option value="macTwoGitTrace">macOS · where two Git commands delay the request</option>
             <option value="macGitRoster">macOS · one fewer Git process per warm request</option>
@@ -969,6 +971,146 @@
             "Guarded batch",
             "candidate",
             450.669229
+          ]
+        ]
+      },
+      macGitRosterBatch: {
+        "title": "Sharing fresh Git roster probes among simultaneous readers",
+        "context": "Five worktrees, five saved-file agents and one editor. Five paired broker runs. The direct controls used the same fixture and backend in a separate series. The candidate kept the per-checkout Git command.",
+        "evidence": "sharing-one-git-roster-probe-among-simultaneous-readers",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls (earlier)",
+            "direct",
+            4.295375,
+            5.4365205,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Shared gopls (earlier)",
+            "direct",
+            3.5438955,
+            4.5104165,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd #81",
+            "baseline",
+            157.082312,
+            167.136771,
+            2.351301125000001,
+            321.36608123779297,
+            116
+          ],
+          [
+            "Shared roster experiment",
+            "candidate",
+            161.344417,
+            167.8967915,
+            2.1412573749999986,
+            419.3035583496094,
+            116
+          ]
+        ]
+      },
+      macRouteOverlap: {
+        "title": "Overlapping Git routing with index verification",
+        "context": "5 paired processes per broker. Five worktrees, five saved-file agents and one editor. The direct controls used the same fixture and backend in a separate series. The candidate kept both Git commands.",
+        "evidence": "overlapping-git-routing-with-index-verification",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls (earlier)",
+            "direct",
+            4.295375,
+            5.4365205,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Shared gopls (earlier)",
+            "direct",
+            3.5438955,
+            4.5104165,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd #81",
+            "baseline",
+            241.62797949999998,
+            243.62687449999999,
+            2.561361708333333,
+            407.35047912597656,
+            116
+          ],
+          [
+            "Overlapping verification",
+            "candidate",
+            133.8858755,
+            151.8309165,
+            2.329334208333334,
+            314.85047912597656,
+            116
           ]
         ]
       },

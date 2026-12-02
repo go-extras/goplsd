@@ -3324,6 +3324,50 @@ python3 timing.py --repo "$REPO" --go "$GO" --mode indexed-mcp --broker "$BROKER
   --backend "$BACKEND" --sampler . --out "$OUT/$LABEL.json"
 ```
 
+#### Sharing one Git roster probe among simultaneous readers
+
+The #81 warm routing path runs a roster command against the primary checkout, then checks the requested checkout's membership with a separate command. Several requests to the same repository often run identical roster commands. The experimental build waited 1.5 ms before starting the existing roster probe and supplied its result to callers that enrolled in that window. Once a probe had started, a later caller required a fresh probe. The subsequent checkout-membership commands, filesystem proof and stock fallback remained in place.
+
+One separate counted process handled 40 warm saved-file queries in eight rounds with 25 roster-probe starts. The previous instrumented #81 processes each ran 40 roster processes and 40 membership processes. These are separate diagnostic runs. The counted candidate matched the first post-edit answers from five independent fresh gopls sessions. In the native race test, a late reader observed an actual new worktree while an earlier probe held its original roster. Cancellation before enrollment issued no Git call. The #81 roster fallback and path replacement checks also passed twice under the race detector.
+
+| Metric | Ordinary #81, median [range] | Shared roster, median [range] | Median paired change | Pairs lower |
+|---|---:|---:|---:|---:|
+| Warm saved references, ms | 157.1 [138.0–209.7] | 161.3 [147.0–166.8] | -0.7% | 3/5 |
+| Slowest agent per round, ms | 167.1 [146.3–230.0] | 167.9 [155.2–177.0] | -1.5% | 3/5 |
+| Whole-tree CPU for 48 calls, s | 2.351 [2.304–2.434] | 2.141 [1.895–2.230] | -10.0% | 5/5 |
+| Settled physical footprint, MiB | 321.4 [306.6–461.2] | 419.3 [349.9–458.3] | +12.4% | 2/5 |
+| Settled descriptors, FDs | 116 [116–116] | 116 [116–116] | +0.0% | 0/5 |
+| First query in each checkout after dependency edit, ms | 1,162.5 [985.7–1,695.6] | 1,005.1 [963.5–1,616.2] | +2.0% | 1/5 |
+
+The five pairs alternated order on the same small macOS fixture as the preceding study. Every process checked all 40 saved-file references, eight concurrent editor calls with an unsaved overlay, and the first result for each of five checkouts after an external dependency edit with the same size and mtime. The CPU window includes all 48 warm calls. External-edit samples are individual first calls for each checkout, issued sequentially outside the warm timing. Host load and filesystem cache were uncontrolled. The earlier same-backend direct controls had warm medians of 4.3 ms for independent gopls and 3.5 ms for retained shared gopls.
+
+**Decision.** Leave this fixed gather window out of the ordinary build. The candidate lowered CPU in all five pairs, with mixed client latency and footprint results. It saves only redundant roster launches that arrive close enough to share a probe. Every request still confirms its selected checkout through Git. A single client also pays the gather delay. Further work should target per-request Git launches or overlap their latency with independently necessary work.
+
+**Replay.** The [raw paired samples, counted run, focused test output and build patches](../research/performance-evidence/darwin-git-roster-batching.json.gz) include the drivers and process-tree sampler. At `a84ccdfa6ef41b452e8236ae08b3f759e1bc06f2` use the build and fixture commands from the previous section. Apply `batch.patch` only for the candidate. Run `timing.py` for fresh processes in the recorded order, and `oracle.py --count-routing` once for the candidate. Apply `batch-with-tests.patch` separately to the same base to run `go test -race -count=2 -run '^(TestRosterStudy.*|TestWarmAppleGitRoster|TestWarmGitRosterRechecksPrimaryDirectory)$' ./internal/workspace`.
+
+#### Overlapping Git routing with index verification
+
+After confirming the registered project, this experimental build started the existing Git and SDK binding check in parallel with a private read of a published index. Checkout and external file observations followed the semantic lookup. The manager awaited routing before delivering a result, marking a snapshot degraded or starting reconciliation. A request without a usable published snapshot had to wait for routing before refresh. The experiment kept both warm Git commands.
+
+The race tests controlled the order of private lookup, source observation and routing. A valid route returned the expected answer only after passing the binding gate. With a rejecting route and a changed checkout observation, the manager returned an error and retained the original metadata and session. A separate five-worktree process preserved the editor overlay and agreed with five fresh gopls sessions after a size- and mtime-preserving external edit. These tests exercise the sequencing gate. They leave arbitrary concurrent changes in Git resolution and filesystem proofs unverified. Both builds returned the same error codes for a redirected linked worktree and a missing linked HEAD accompanied by a save. After restoring the Git metadata, both returned the new saved spans and preserved the editor overlay.
+
+| Metric | Ordinary #81, median [range] | Overlapped, median [range] | Median paired change | Pairs lower |
+|---|---:|---:|---:|---:|
+| Warm saved references, ms | 241.6 [176.5–342.0] | 133.9 [128.2–172.7] | -45.8% | 5/5 |
+| Warm saved references p95, ms | 317.0 [227.8–662.8] | 227.6 [196.7–435.5] | -34.8% | 4/5 |
+| Slowest agent per round, ms | 243.6 [189.1–509.6] | 151.8 [142.8–296.1] | -38.0% | 5/5 |
+| Whole-tree CPU for 48 calls, s | 2.561 [2.439–2.706] | 2.329 [2.305–2.544] | -7.3% | 5/5 |
+| Settled physical footprint, MiB | 407.4 [365.7–418.9] | 314.9 [308.9–501.6] | -19.4% | 4/5 |
+| Settled descriptors, FDs | 116 [116–116] | 116 [116–116] | +0.0% | 0/5 |
+| External observations during warm calls, scans | 19 [17–27] | 16 [16–16] | -15.8% | 5/5 |
+| First query in each checkout after dependency edit, ms | 1,508.1 [1,340.9–1,593.8] | 1,171.8 [1,130.1–1,654.9] | -15.8% | 4/5 |
+
+Each of the 5 alternating pairs used a fresh process for each variant and the same small macOS fixture as the preceding study. Every process checked all 40 saved-file references, eight concurrent editor calls with an unsaved overlay, and the first result for each of five checkouts after an external dependency edit. Each process percentile uses nearest rank over 40 saved-file calls. Its range describes five process samples. The warm CPU window covers 48 calls. Post-edit durations are individual calls issued sequentially outside that window. The overlapped requests also enrolled for external verification earlier in each round. Completed external observations fell from 17–27 to 16 per process. That counter shows less work on this workload. The timing does not isolate its contribution from the overlap itself. Earlier same-backend direct controls measured 4.3 ms for independent gopls and 3.5 ms for retained shared gopls.
+
+**Decision.** Keep this build experimental while verifying the change in ordering. The fixture establishes latency potential. Qualification still needs a larger workload and controlled mutations in the interval between a source observation and a late binding decision.
+
+**Replay.** The [raw observations, focused tests and build patches](../research/performance-evidence/darwin-index-routing-overlap.json.gz) include both timed and independent-oracle runs. Use `a84ccdfa6ef41b452e8236ae08b3f759e1bc06f2` with the build and fixture commands from the previous studies. Apply `overlap.patch` for the experiment. Run `timing.py` in the listed order and `oracle.py` once for the candidate. If present, run `topology.py` for both builds to replay the Git metadata changes and recovery. Apply `overlap-with-tests.patch` separately to the same base to run `go test -race -count=2 -run '^(TestSpeculativeIndexedReadWaitsForRoute|TestConcurrentIndexedReadersRecheckGenerationAfterSave|TestIndexedDeliveryRequiresOverlappingCheckoutAndExternalProofs)$' ./internal/manager`.
+
 #### Combining Apple Git setup and the worktree roster
 
 One system Git process can identify its common directory and enumerate registered worktrees. On an ordinary physical primary checkout, goplsd recognizes Git's exact setup record, then applies the regular NUL-safe roster parser. It checks the common directory's identity on either side of enumeration and runs Git again to verify each selected checkout. A linked registration, alternate Git executable or unrecognized trace uses ordinary discovery. If Git omits the trace, later calls on the same resolver skip the probe. Ordinary discovery invokes Git for the common directory, roster and selected membership. The warm binding test counted two Git commands on the qualifying layout and verified that repeated calls after a missing setup record used the original three. Redirecting a linked worktree after enumeration still invalidated the binding. [Git's setup trace](https://git-scm.com/docs/git#Documentation/git.txt-GITTRACESETUP)
