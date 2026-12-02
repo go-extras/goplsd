@@ -3612,6 +3612,31 @@ The four additional attachments improve by **43.7%** and **43.6%**. Warm p50 cha
 
 The implementation remains experimental. It preserves the proven attach saving through the tested publication and reconciliation boundaries. The production blockers include the complete input contract and the remaining gap to either native control on the initial connection. [Raw product results, test fixtures, and patches](../research/performance-evidence/darwin-go-loader-publication.json.gz)
 
+##### Reusing warm compiler exports on the first attachment
+
+Three separate trace processes with the ordinary broker measured the first saved-file attachment in the same 205-package mixed-editor workload. Median client time through the first correct reference answer was **1.20 s**. Package construction took **530 ms**, discovery took **485 ms**, and the readiness barrier took **32 ms**. Discovery includes the two Go metadata loads (**303 ms**) and the external inventory (**159 ms**). The indexed builder ran 204 type checks and parsed 1,163 files for the first attachment. Type checking took **312 ms** and parsing took **130 ms**. These measurements are nested spans. The two resolution calls together took a median of **113 ms**. The first client query after initialization took a median of **18 ms**.
+
+In a separate 200-package component probe, eight order-balanced pairs compared ordinary metadata and the Go compiler export command after explicitly preparing the compiler cache. Their respective medians were **94.8 and 148.9 ms**. The initial compiler export command took **6.65 s** before these warm trials. On the same profile the dry run listed 199 existing exports from the warm cache and zero from an empty owned cache. This lets the broker try a warm cache without adding a compiler build to the critical path. [Go list documentation](https://pkg.go.dev/cmd/go#hdr-List_packages_or_modules)
+
+The research implementation requests these archives in the existing second metadata load, after observing external files. It compares the ordinary package metadata and uses cached compiler exports only for external dependency-only packages. The file is opened under the selected cache, and its bytes are checked against the content hash in the cache filename. With a warm compiler cache, a race-enabled engine fixture verified identical definition and reference answers to the empty-cache source path. It used 197 archives, reducing type checks from **199 to 2** and parsing from **1,146 files to 2**.
+
+Independent review found two correctness failures in the initial implementation. The first fixture briefly changed a dependency while Go calculated the compiler action, then restored the original source bytes and modification time. The ordinary source check rejected the restored program. The first prototype accepted an archive for the transient source and reported the result current. The revised candidate compares the Go 1.27.4 action's file hashes with the pinned source observation and checks the action prefix of the returned build ID before using the archive. It rejects the mismatched archive and returns the ordinary source error in the same fixture.
+
+The second fixture uses a valid external package that imports a local facade whose private-method type requires source reconstruction. In the first implementation a later body edit failed because decoding the external archive created a partial facade identity before its direct source import. The revised candidate retains the source path for importers of source-only exports. The same successor succeeds. Both regressions and the stable warm and empty-cache cases passed under the native race detector.
+
+In the initial unguarded comparison the first attachment fell from **1.40 to 0.84 s** in two reversed pairs. That series is retained separately. The following table measures the corrected action-check candidate in two new reversed pairs. The product arms use the same warm Go build cache, five saved-file clients, the 205-package graph, and one editor with an unsaved overlay. Each direct control ran once. The additional-attachment column sums checkouts two through five.
+
+| Mode | First attach, s | Additional four, s | Type checks across five attaches | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous loader-witness prototype | 1.08 | 1.07 | 208 | 33.6 | 0.70 | 703.2 |
+| Action-checked compiler exports | 0.83 | 1.08 | 11 | 36.8 | 0.72 | 667.2 |
+| Retained shared gopls | 0.23 | 0.86 | — | 33.5 | 1.21 | 576.1 |
+| Separate gopls processes | 0.24 | 0.92 | — | 23.3 | 1.22 | 1,075.1 |
+
+The first attach improved **27.2%** and **19.9%**. Warm p50 increased **13.4%** and **5.8%**. Both product versions still used six metadata loads across the five attachments. The corrected candidate matched five fresh independent native sessions on their first answers after an equal-size, equal-mtime external edit. Its product tree peaked at 164 sampled descriptors, with at least 233,606 free system slots across the corrected series.
+
+The tested improvement applies to an existing compiler cache. The component test confirms the empty-cache fallback and does not measure a full empty-cache product comparison. The compiler action check uses the diagnostic format of the pinned SDK, and archive selection still relies on the Go tool's build-cache mapping. Production needs broader action and format qualification. The discovery and first-answer gap to either native control is still visible. [Attribution, matched process samples, and regression replay](../research/performance-evidence/darwin-compiler-export-startup.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
