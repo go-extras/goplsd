@@ -601,6 +601,7 @@
           <label>Workload<select id="index-study">
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
+            <option value="macLexicalCoverage">macOS · scope of local-variable proofs</option>
             <option value="macQueryScope">macOS · local variable vs exported function</option>
             <option value="macExternalRoots">macOS · SDK and module-cache verification</option>
             <option value="macExternalProof">macOS · external directory verification</option>
@@ -864,6 +865,37 @@
                ["Batch with serial APFS proof", "baseline", 248.9, 2.062],
                ["Batch with parallel APFS proof", "candidate", 192.7, 1.587],
                ["Batch with grouped Git checks", "candidate", 145.0, 1.184]]
+      },
+      macLexicalCoverage: {
+        "title": "Which local-variable references can one file determine?",
+        "context": "Share of explicit short-declared variables and their source positions, including declarations. The syntax result matched the type checker for every accepted group. Client request frequency and full MCP latency require separate measurements.",
+        "evidence": "how-often-can-one-file-determine-the-reference-set",
+        "metrics": [
+          [
+            "Eligible variables",
+            "%",
+            1
+          ],
+          [
+            "Eligible positions",
+            "%",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "Large checkout",
+            "candidate",
+            48.37409172591609,
+            49.009981211322255
+          ],
+          [
+            "Public goplsd checkout",
+            "baseline",
+            45.22913438122648,
+            47.22222222222222
+          ]
+        ]
       },
       macQueryScope: {
         "title": "Local and exported queries on the same checkout",

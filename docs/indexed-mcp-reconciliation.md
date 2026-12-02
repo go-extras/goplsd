@@ -2780,6 +2780,44 @@ A second control queried a local short declaration used only in ordinary assignm
 
 There are two distinct product decisions. Enforcing the current graph-health contract requires preserving its error when a dependency becomes invalid. Serving an independently verified local fact in that situation could improve availability and would change that policy. Reusing an old file-only answer for the map/struct example would return incorrect positions even when both builds succeed. The archive includes the native replay program and the isolated service test. Install the latter as `internal/service/query_scope_study_test.go` at `39cac53` and run `go test -race -count=1 -run TestStudySavedQueryWithUnchangedSource ./internal/service`.
 
+#### How often can one file determine the reference set?
+
+The research executable reads current Go source and recognizes unambiguous uses of a variable introduced by a short declaration in a block. It rejects ambiguous literal keys, shadowing, repeated short declarations and mapped source positions. It returns a definition and UTF-16 references for eligible positions. The census independently type-checks each selected package and compares the declaration object, identity of every use, and total use count with the syntax result. This comparison assumes a well-typed, selected file.
+
+| Corpus | Selected packages / files | Eligible variables / explicit short variables | Eligible positions / all their positions | Incorrect accepted groups |
+| --- | ---: | ---: | ---: | ---: |
+| Public goplsd at `4684699` | 26 / 127 | 2,043 / 4,517 (45.2%) | 7,888 / 16,704 (47.2%) | 0 |
+| Large frozen checkout | 828 / 3,025 | 30,957 / 63,995 (48.4%) | 111,904 / 228,329 (49.0%) | 0 |
+
+The denominator counts new named variables in short assignments and range declarations. Type-switch case variables are implicit and excluded. Positions include the declaration. These are counts of source constructs. A client workload can have a different query distribution.
+
+On the exact two frozen query points, both process orders returned the three independent gopls reference ranges and the definition for the local variable, and both refused the exported function. Each process repeated these same two locations twelve times. This oracle was originally obtained in smoke mode. The replay verifies the custom fixture manifest, prepared worktree revisions, mutations and clean state, and hashes of the same Go and backend binaries.
+
+| Component on warm files, median and range (ms) | Exported query | Local query |
+| --- | ---: | ---: |
+| Read source, parse, classify and construct positions | 0.015 (0.014–0.115) | 0.019 (0.016–0.030) |
+| Find selected files inside a known package directory with `go/build.ImportDir` | 0.120 (0.109–0.434) | 0.871 (0.823–4.695) |
+| Start `go list -find` and decode the selected files | 61.135 (58.942–90.064) | 18.914 (18.004–45.672) |
+
+The component timers exclude MCP transport, routing, graph health and synchronization with concurrent edits. The two selection stages ran in opposite orders in fresh controllers. The prior client-level comparisons on the local point remain **158.5 ms** for ordinary goplsd, **7.4 ms** for retained shared gopls and **7.8 ms** for an independent gopls process.
+
+In the cgo-disabled target profile, the in-process directory scan returned exactly the Go file names selected by the package loader in **820/820** nonempty large-package observations and **26/26** public ones. Eight large package records had no Go files. A separate nested-module control demonstrates the boundary. Adding a child `go.mod` removed the package from the parent's `go list ./...`, while its directory scan still selected the same source. The directory result alone cannot authorize checkout or module membership. The earlier broken side-effect import also still requires a graph-health decision.
+
+**Decision.** Carry the lexical classifier and in-process directory check into a scoped routing experiment. Use the existing checked checkout identity, prove the package still belongs to the selected module/profile, and fall back for ambiguous uses or changes in ownership. Before changing ordinary MCP, exercise nested modules and worktrees, profile changes, overlays, missed filesystem events, concurrent replacement and incomplete graphs. Compare full requests with both direct gopls modes. Twenty-four correct repetitions of one eligible query establish neither a product speedup nor a client hit rate.
+
+For a public replay, build the probe on the host and then survey a separate checkout with the measured target profile.
+
+```sh
+go build -o "$PROBE" ./research/lexicalprobe
+go test -race -count=1 ./research/lexicalprobe
+GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0 GOWORK=off GOENV=off \
+  GOPACKAGESDRIVER=off GOFLAGS=-mod=readonly "$PROBE" "$MODULE_CHECKOUT"
+python3 research/lexicalprobe/frozen_points.py "$PROBE" "$PREPARED" "$ORACLE" \
+  --go "$GO" --backend "$BACKEND" --manifest "$MANIFEST" --allow-smoke-oracle
+```
+
+Run the last command again with `--cli-first` to reverse the selection-stage order. Exact large-corpus replay requires access to the frozen inputs. The public census and controls require the public source and its dependencies. [Probe source and tests](../research/lexicalprobe/) · [Raw per-observation timings and counts](../research/performance-evidence/darwin-local-query-selection.json)
+
 ### macOS launch policy on the serving thread
 
 The shell and disposable user LaunchAgents ran the actual broker against the same large checkout. The default agent used the generated launch policy without a `ProcessType` key. The diagnostic agent used `ProcessType=Interactive`. Each owned label was booted out. The probes recorded `qos_class_self()`, the current and base scheduler priorities returned by `PROC_PIDTHREADID64INFO`, the Mach task role, and logical CPU numbers at the entry and return of actual requests. Apple defines `qos_class_self()` as the **requested** QoS class. Scheduler priorities below are observed kernel values. [Apple thread QoS interface](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/qos.h) · [Apple Silicon performance guidance](https://developer.apple.com/documentation/apple-silicon/tuning-your-code-s-performance-for-apple-silicon)

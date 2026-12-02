@@ -1,0 +1,232 @@
+{
+  "schema": 1,
+  "productBase": "f68ae192939259ad0fc9a6d4e9e5b070fcc7582c",
+  "publicCensusRevision": "4684699",
+  "host": "macOS arm64",
+  "toolchain": "go1.27.4",
+  "target": "linux/amd64, CGO_ENABLED=0, GOWORK=off, no additional build tags, ./..., no tests",
+  "coverageDenominator": "New named go/types variables with explicit short assignment or range definitions. Excludes type-switch implicit bindings. Occurrences include declarations. Static counts are independent of request frequency.",
+  "oracle": "Same independent LSP answer file and binaries as the prior one-worktree smoke trial. The replay verifies both executable digests, the custom manifest and prepared checkouts.",
+  "public": {
+    "DirectoryComparisons": 26,
+    "DirectoryMismatches": 0,
+    "DirectoryErrors": 0,
+    "Packages": 26,
+    "SelectedFiles": 127,
+    "ShortVariables": 4517,
+    "ShortOccurrences": 16704,
+    "EligibleVariables": 2043,
+    "EligibleOccurrences": 7888,
+    "Mismatches": 0
+  },
+  "large": {
+    "DirectoryComparisons": 820,
+    "DirectoryMismatches": 0,
+    "DirectoryErrors": 0,
+    "Packages": 828,
+    "SelectedFiles": 3025,
+    "ShortVariables": 63995,
+    "ShortOccurrences": 228329,
+    "EligibleVariables": 30957,
+    "EligibleOccurrences": 111904,
+    "Mismatches": 0
+  },
+  "trials": [
+    {
+      "smokeOracle": true,
+      "cliFirst": false,
+      "points": [
+        {
+          "accepted": 0,
+          "refused": 12,
+          "componentNs": [
+            114875,
+            17625,
+            17416,
+            19750,
+            17000,
+            17708,
+            14959,
+            22375,
+            19000,
+            14958,
+            14916,
+            14834
+          ],
+          "importDirNs": [
+            433583,
+            143458,
+            125625,
+            128875,
+            118875,
+            119583,
+            116958,
+            120625,
+            129292,
+            112500,
+            113417,
+            123542
+          ],
+          "goListFindNs": [
+            90063708,
+            62107416,
+            61697000,
+            62006375,
+            60426292,
+            61314417,
+            60253875,
+            59964875,
+            58941833,
+            61288791,
+            61306917,
+            61721917
+          ]
+        },
+        {
+          "accepted": 12,
+          "refused": 0,
+          "componentNs": [
+            30125,
+            19500,
+            17875,
+            21250,
+            20333,
+            18125,
+            20500,
+            17333,
+            17167,
+            18750,
+            22334,
+            19750
+          ],
+          "importDirNs": [
+            4694833,
+            912417,
+            927250,
+            876417,
+            888708,
+            870167,
+            906375,
+            1155750,
+            847583,
+            853458,
+            822917,
+            842166
+          ],
+          "goListFindNs": [
+            19454666,
+            18895750,
+            19165292,
+            19418375,
+            18955958,
+            18970791,
+            18560791,
+            18949542,
+            18182666,
+            18003625,
+            19507209,
+            18378125
+          ]
+        }
+      ]
+    },
+    {
+      "smokeOracle": true,
+      "cliFirst": true,
+      "points": [
+        {
+          "accepted": 0,
+          "refused": 12,
+          "componentNs": [
+            38708,
+            19000,
+            15708,
+            15333,
+            14833,
+            14792,
+            14750,
+            15416,
+            14208,
+            14125,
+            14667,
+            14625
+          ],
+          "goListFindNs": [
+            61050542,
+            61933000,
+            60962541,
+            61168375,
+            61051041,
+            60675417,
+            60555500,
+            61277750,
+            60550000,
+            60847583,
+            61100875,
+            61437042
+          ],
+          "importDirNs": [
+            200875,
+            117666,
+            115583,
+            123000,
+            112083,
+            116042,
+            125583,
+            109333,
+            140375,
+            117416,
+            117542,
+            129958
+          ]
+        },
+        {
+          "accepted": 12,
+          "refused": 0,
+          "componentNs": [
+            24375,
+            19125,
+            18041,
+            17292,
+            16666,
+            16792,
+            16375,
+            16375,
+            16625,
+            18834,
+            18333,
+            19084
+          ],
+          "goListFindNs": [
+            18902542,
+            18848333,
+            18895083,
+            18978417,
+            18094875,
+            19151917,
+            18924833,
+            19363625,
+            18187791,
+            18256791,
+            18786791,
+            45671750
+          ],
+          "importDirNs": [
+            971583,
+            878125,
+            862667,
+            871625,
+            870959,
+            848334,
+            831166,
+            1113042,
+            859084,
+            826083,
+            848417,
+            845084
+          ]
+        }
+      ]
+    }
+  ]
+}
