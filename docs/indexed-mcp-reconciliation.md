@@ -3193,7 +3193,62 @@ python3 "$replay/mixed.py" --repo "$src" --go "$(command -v go)" --sampler "$rep
   --mode indexed-mcp --count-routing --out "$replay/checked.json"
 ```
 
-For timings, omit `--count-routing`. Select the stock broker from `$replay/build/stock` for the CLI control. Use `--mode independent-gopls` and `--mode shared-gopls` for the two direct controls and give each execution its own output file. The packaging patch applies only to the disposable study checkout. The next qualification is the imported-dependency workload with equivalent direct controls and the remaining user Git configuration cases.
+For timings, omit `--count-routing`. Select the stock broker from `$replay/build/stock` for the CLI control. Use `--mode independent-gopls` and `--mode shared-gopls` for the two direct controls and give each execution its own output file. The packaging patch applies only to the disposable study checkout. The [imported-dependency workload](#five-worktrees-with-external-dependencies-and-an-unsaved-editor) adds both direct controls. Remaining user Git configuration cases still need qualification.
+
+#### Five worktrees with external dependencies and an unsaved editor
+
+Five saved-file clients and one editor ran eight concurrent rounds on a local Apple Silicon Mac. A synthetic module imports a public dependency through a small adapter. The Go build profile is Linux/amd64 with cgo disabled. Its dependency closure contains 69 Go packages and the external verifier retains one inventory of 2,296 files. Each row summarizes five fresh process trees. Latency is the median of process medians for the 40 saved-file calls. Parentheses show the minimum and maximum across processes. CPU includes all 40 saved-file calls and eight concurrent editor calls. Memory is the sum of settled Darwin physical footprints. The two direct controls run the same backend binary as the indexed service. Median live process counts, including descendants, were 12 for independent gopls, two for shared gopls and nine in both indexed arms. The indexed workload had five saved contexts and one native editor session. The direct controls retained six independent LSP views.
+
+| Mode | Warm saved references, ms | CPU for 48 calls, s | Settled footprint, MiB | Open FDs |
+|---|---:|---:|---:|---:|
+| Independent gopls | 4.3 (2.9–6.0) | 0.112 (0.108–0.130) | 615.6 (516.8–809.2) | 66 |
+| Retained shared gopls | 3.5 (1.8–6.2) | 0.110 (0.076–0.139) | 315.0 (303.5–402.4) | 18 |
+| goplsd with Git CLI | 201.4 (167.4–345.3) | 3.264 (3.141–3.472) | 369.8 (319.9–437.6) | 116 |
+| goplsd with static native Git | 55.9 (53.0–58.9) | 0.886 (0.744–0.986) | 332.8 (305.0–518.0) | 116 |
+
+The editor returned ten reference spans from its unsaved buffer. The five checkouts returned three through seven spans from their saved files. After timing, each indexed run changed an external map into a struct while preserving file size and modification time. The first subsequent reference answer from each of the five clients lost exactly the map-key reference. Each diagnostic also verified the changed answers against five independent fresh backend sessions. The warm direct-control timings cover the original files. The first-correct-response measurements after the dependency edit apply to the indexed arms.
+
+In this cohort static native Git still took 15.8× as long per saved query as shared gopls and 13.0× as long as independent gopls. Its median footprint was 45.9% smaller than the independent processes and 5.7% larger than the shared daemon. These memory differences describe the four process layouts and workloads, including the live editor.
+
+**Repeated work.** A bulk APFS directory check visits all eligible siblings twice. The original contiguous worker partitions split three directories. Three redundant bulk attempts repeated work for 1,653 file entries on each complete instrumented scan. All 40 timed MCP routes used native Git in the baseline and final worker diagnostics. The physical checks can run on behalf of several concurrent requests. The static package made a median of 17 external observations per burst of 40 saved-file calls.
+
+| Instrumented arm | Scans traced | Bulk checks per scan | Repeated file entries | Slowest worker, ms | Worker stage, ms |
+|---|---:|---:|---:|---:|---:|
+| Existing verifier | 19 | 45 | 1653 | 11.18 | 11.67 |
+| Redistributed workers | 18 | 42 | 0 | 7.92 | 8.13 |
+| Shared proof, original partitions | 16 | 42 | 0 | 12.26 | 12.68 |
+
+**Paired experiments.** Within each experiment the two variants alternated first position across five process pairs. Each arrow connects medians across the arm. The percentage is the median change within pairs. Tracing was disabled for timing. The regular CLI verifier comparison uses ordinary CGO-disabled binaries. The packaged comparison above uses a CGO-enabled untagged CLI control. Each pair uses matching compiler and linker settings. Background activity on the Mac was uncontrolled.
+
+| Experiment and build | Warm ms, before → after | Paired latency change | CPU seconds, before → after | Paired CPU change |
+|---|---:|---:|---:|---:|
+| Cache the fingerprint digest, native Git | 53.3 → 51.1 | -3.0% (3/5 faster) | 0.863 → 0.852 | +1.5% (2/5 used less CPU) |
+| Regroup all workers, native Git | 55.8 → 48.6 | -8.8% (3/5 faster) | 0.815 → 0.671 | -19.0% (5/5 used less CPU) |
+| Regroup all workers, regular CLI | 192.8 → 168.6 | -8.4% (4/5 faster) | 3.231 → 3.190 | -1.3% (5/5 used less CPU) |
+| Share split directory proofs, native Git | 56.9 → 53.3 | -13.0% (4/5 faster) | 0.835 → 0.709 | -19.4% (5/5 used less CPU) |
+| Share split directory proofs, regular CLI | 171.9 → 167.2 | -3.2% (3/5 faster) | 3.451 → 3.232 | -5.4% (5/5 used less CPU) |
+
+Caching the immutable fingerprint digest saved about 0.8 ms in its instrumented stage. Its effect on total CPU varied across pairs. Regrouping whole directories reduced duplicate reads but could scatter unrelated scalar files and serialize expensive fallback work. Both remain experiments. The final implementation shares one bulk result between the original workers in one observation. Each worker keeps its own pinned parent and scalar fallback. The instrumented check confirms that all redundant bulk attempts disappeared. Worker wait time and operating system scheduling still affect latency. The measurements apply to the mixed workload shown here. Qualification on the large fixture is pending sufficient system file descriptors. The next local large-project comparison needs the same per-reader timing boundaries for route selection, index lookup, wait for an eligible observation and actual verification. This will quantify how much of the remaining gap comes from waiting. The editor overlay and equal-stat dependency mutation remain correctness gates.
+
+**Reproduction.** The [raw observations, phase and worker traces, patches and replay drivers](../research/performance-evidence/darwin-external-bulk-workers.json.gz) include measurement order, exact hashes and source code. Start at `630c2d5`, using Go 1.27.4, the pinned backend and manifest from the preceding packaging experiment. Seed the Go module cache once with `go mod download golang.org/x/mod@v0.41.0`. Set `TMPDIR`, `GOCACHE`, `GOMODCACHE` and `GOPLSCACHE` on a local APFS volume. Each run creates a private offline module proxy and disposable module cache. The Go build cache is shared. OS caches are warmed by setup and are never flushed. Initializing each view and verifying all six first answers happen before timing.
+
+```sh
+python3 - "$TMPDIR" <<'PYTHON'
+import gzip, json, sys
+from pathlib import Path
+archive = Path("research/performance-evidence/darwin-external-bulk-workers.json.gz")
+for name, data in json.load(gzip.open(archive, "rt"))["sources"].items():
+    (Path(sys.argv[1]) / name).write_text(data)
+PYTHON
+# Run in a disposable checkout of the measured base. Build the ordinary control first.
+CGO_ENABLED=0 go build -p 2 -trimpath -buildvcs=false -ldflags '-s -w' -o "$TMPDIR/control" ./cmd/goplsd
+git apply "$TMPDIR/once.patch"
+CGO_ENABLED=0 go build -p 2 -trimpath -buildvcs=false -ldflags '-s -w' -o "$TMPDIR/candidate" ./cmd/goplsd
+python3 "$TMPDIR/timing.py" --repo "$PWD" --go "$(command -v go)" --sampler "$TMPDIR" \
+  --broker "$TMPDIR/candidate" --backend "$BACKEND" --mode indexed-mcp --out "$TMPDIR/candidate-1.json"
+```
+
+For the direct controls select `independent-gopls` and `shared-gopls`. Use a new output file for every run. The native Git pair uses the preceding static build recipe. Apply `once.patch` to that builder's broker checkout and rebuild with its same native flags. To reproduce the diagnostic comparison, use either a clean native base or that base with the matching candidate, apply the corresponding worker instrumentation patch on top of each variant and run `diagnostic.py --count-routing` with the same arguments. Diagnostics and repeated instrumented stage counts are excluded from the timing comparisons.
 
 #### How often can one file determine the reference set?
 

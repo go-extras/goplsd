@@ -604,6 +604,8 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macImportedMixed">macOS · 5 worktrees, external dependencies + editor</option>
+            <option value="macBulkWorkers">macOS · sharing a directory check across workers</option>
             <option value="macPortableMixed">macOS · static Git, 5 divergent worktrees + editor</option>
             <option value="macSystemGit">macOS · five agents, system Git compatibility guard</option>
             <option value="macFiveAgentsGit">macOS · five agents on one checkout, direct controls</option>
@@ -960,6 +962,128 @@
             "Guarded batch",
             "candidate",
             450.669229
+          ]
+        ]
+      },
+      macImportedMixed: {
+        "title": "5 worktrees, external dependencies + editor",
+        "context": "Five fresh process trees per arm on a 69-package dependency closure. Five saved-file clients execute 40 verified calls while a live editor makes eight overlapping requests. Medians across runs. Physical footprint covers the whole product tree.",
+        "evidence": "five-worktrees-with-external-dependencies-and-an-unsaved-editor",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Open descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls",
+            "direct",
+            4.295375,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Retained shared gopls",
+            "direct",
+            3.5438955,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd with Git CLI",
+            "baseline",
+            201.4324795,
+            3.264235041666666,
+            369.7722854614258,
+            116
+          ],
+          [
+            "goplsd with static native Git",
+            "candidate",
+            55.8867915,
+            0.8860973750000003,
+            332.80362701416016,
+            116
+          ]
+        ]
+      },
+      macBulkWorkers: {
+        "title": "sharing a directory check across workers",
+        "context": "Five fresh process trees per arm on a 69-package dependency closure. Five saved-file clients execute 40 verified calls while a live editor makes eight overlapping requests. Medians across runs. Physical footprint covers the whole product tree.",
+        "evidence": "five-worktrees-with-external-dependencies-and-an-unsaved-editor",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Open descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Git CLI control",
+            "baseline",
+            171.89489600000002,
+            3.4505511666666653,
+            371.00672912597656,
+            116
+          ],
+          [
+            "Git CLI with shared proof",
+            "candidate",
+            167.23177099999998,
+            3.232443,
+            326.47550201416016,
+            116
+          ],
+          [
+            "Native Git control",
+            "baseline",
+            56.904646,
+            0.8346716250000004,
+            339.60050201416016,
+            116
+          ],
+          [
+            "Native Git with shared proof",
+            "candidate",
+            53.252978999999996,
+            0.7092567499999998,
+            397.63175201416016,
+            116
           ]
         ]
       },
