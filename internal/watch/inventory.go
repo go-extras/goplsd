@@ -41,6 +41,15 @@ type Options struct {
 	configurationBases map[string]string
 	excludedPhysical   []string
 	goHeaders          *goHeaderPlan
+	shallowProofs      *SharedShallowProofs
+}
+
+// WithSharedShallowProofs lets overlapping observations of the supplied
+// external scope share exact native file checks. Scope and freshness fences
+// are still evaluated independently for each observation.
+func (o Options) WithSharedShallowProofs(proofs *SharedShallowProofs) Options {
+	o.shallowProofs = proofs
+	return o
 }
 
 type rootBinding struct {

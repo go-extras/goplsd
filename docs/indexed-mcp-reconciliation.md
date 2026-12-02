@@ -3405,6 +3405,25 @@ The modes have different registration contracts. Fixed roots must be registered 
 
 **Replay.** The [raw observations and drivers](../research/performance-evidence/darwin-explicit-checkout-registration.json.gz) use the ordinary binary at `b2ddfa4c889864724bec4d1071834fee0492df9b` with the Go version and flags above. Run `timing.py` with the previous replay's arguments and `--registration git` for the `b` labels or `--registration explicit` for `p`. Run `oracle.py --registration explicit` once for the independent post-edit comparisons. Replay the direct controls with `direct.py` using each row's `--mode` in the archive's `directOrder`.
 
+#### Sharing APFS file proofs across dependency scopes
+
+Saved-file contexts in one semantic engine can share a completed two-pass APFS file check for the same physical package directory. The consumer must have entered its own observation before the producer started. A match requires the same qualified directory state and the same selected names, file modes, sizes, modification times, and native reuse identities. Each scope independently verifies directory membership, explicit inputs, alternate Go providers, and final root bindings. A late arrival, different selection, or failed proof proceeds through the ordinary verifier. The engine retains at most 2,048 completed directory proofs and drops them when the last overlapping observation exits. It opens no handles on behalf of another scope.
+
+A local Darwin arm64 component replay used Go 1.27.4, `GOMAXPROCS=3`, and three real standard-library closures with 60, 188, and 198 package directories selected for Linux/amd64 with cgo disabled. The closures required 255 qualified bulk directory checks per round across 113 distinct directory and file-selection keys. The five blocks alternated clean baseline and candidate processes. Each process primed two rounds and measured 36 rounds of three observations each, with admission gaps of 0, 1, 5, and 15 ms. All 1,080 timed observations returned the unchanged revision with zero rehashed bytes.
+
+| Component metric | Ordinary scanner, median [range] | Shared checks, median [range] | Median paired change | Pairs lower |
+| --- | ---: | ---: | ---: | ---: |
+| Observation, ms | 63.44 [49.42–71.34] | 57.85 [51.61–63.69] | -6.2% | 4/5 |
+| Observation p95, ms | 109.18 [87.57–160.43] | 84.30 [79.63–97.99] | -22.8% | 5/5 |
+| Slowest observation per round, ms | 72.62 [59.12–81.21] | 65.98 [55.84–69.53] | -9.1% | 4/5 |
+| Warm process CPU, s | 5.330 [5.202–5.472] | 4.817 [4.721–4.915] | -7.8% | 5/5 |
+| Warm allocations, count | 1,097,351 [1,097,346–1,097,382] | 946,467 [944,894–961,036] | -13.8% | 5/5 |
+| Setup before first round, s | 1.089 [0.753–1.938] | 1.278 [0.914–2.149] | +21.4% | 1/5 |
+
+Latency cells summarize per-process medians or nearest-rank p95 over 108 observations. The measurements cover the scanner process only. CPU and allocations cover the 36 warm rounds. Setup includes pinning and scanning all three scopes. Host activity and the OS cache were uncontrolled. The setup samples warrant a separate cold-admission check. This replay measures the external verifier and makes no service-speed or retained-memory claim. The five-worktree service comparison with both direct gopls modes remains pending below the system descriptor headroom threshold. The [preceding descriptor study](#closing-unused-shallow-roots-during-a-full-scan) and [large-project controls](#selected-build-against-direct-gopls) report their own workloads and binaries.
+
+The APFS tests exercise two independently built scopes sharing a real proof, a later observation seeing an equal-size edit with restored modification time, cancellation, and a compact source repair replacing the key before publishing a proof of changed data. The tests also exercise removal of proofs after the last participant and rejection of different file selections. [Raw observations, reducer and replay sources](../research/performance-evidence/darwin-shallow-proof-sharing.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.

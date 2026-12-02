@@ -49,6 +49,7 @@ type reuseShallowRoot struct {
 	children   []string
 	membership shallowDirectoryState
 	bulkFiles  []int
+	bulkID     [sha256.Size]byte
 }
 
 // A reuse attempt owns changes to its shallow evidence. A failed attempt
@@ -150,6 +151,7 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 				manifest.shallow[group].bulkFiles = append(manifest.shallow[group].bulkFiles, index)
 			}
 		}
+		var proofKeyBuffer []byte
 		for index := range manifest.shallow {
 			root := &manifest.shallow[index]
 			if bulkShallowFileCount(len(root.bulkFiles)) {
@@ -157,6 +159,9 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 					manifest.bulkShallow = make(map[string]int)
 				}
 				manifest.bulkShallow[root.path] = index
+				if options.shallowProofs != nil {
+					root.bulkID, proofKeyBuffer = shallowSelectionID(proofKeyBuffer, *root, manifest.nodes, snapshot.Entries)
+				}
 			} else {
 				root.bulkFiles = nil
 			}
@@ -252,6 +257,12 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 	workers := min(workerLimit, len(frontier))
 	partitions := manifestPartitions(manifest, frontier, workers)
 	splitProofs := splitBulkProofs(manifest, partitions)
+	var shared shallowProofScan
+	if len(manifest.bulkShallow) != 0 {
+		shared = options.shallowProofs.start(shallow.roots)
+		defer shared.finish()
+	}
+
 	var changed atomic.Bool
 	var group sync.WaitGroup
 	group.Add(len(partitions))
@@ -259,7 +270,7 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 		go func() {
 			defer group.Done()
 			parents := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
-				reusePath: reusePath, reuseFS: make(map[uint64]bool), repairHint: hint, splitBulk: splitProofs}
+				reusePath: reusePath, reuseFS: make(map[uint64]bool), repairHint: hint, splitBulk: splitProofs, shared: shared}
 			defer parents.close()
 			for _, index := range partition {
 				if changed.Load() {
@@ -684,6 +695,7 @@ func splitBulkProofs(manifest *reuseManifest, partitions [][]int) map[string]*sh
 
 type reuseParentCache struct {
 	splitBulk   map[string]*sharedBulkProof
+	shared      shallowProofScan
 	bulk        bulkDirectoryProof
 	shallowPath string
 	shallowOK   bool
@@ -713,7 +725,9 @@ func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fing
 					}
 					c.shallowPath = root.path
 					c.shallowOK = c.splitBulk[root.path].check(func() bool {
-						return c.bulk.matchesShallow(ctx, parent, c.manifest, entries, root.bulkFiles)
+						return c.shared.check(ctx, group, func() bool {
+							return c.bulk.matchesShallow(ctx, parent, c.manifest, entries, root.bulkFiles)
+						})
 					})
 				}
 				if c.shallowOK {
