@@ -2,6 +2,8 @@ package semanticindex
 
 import (
 	"crypto/sha256"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -42,5 +44,50 @@ func TestRetainedExternalInputsRoundTrip(t *testing.T) {
 	data[len(data)/2] ^= 0xff
 	if _, err := restoreExternalInputs(data, witness); err == nil {
 		t.Fatal("corrupt retained inputs decoded successfully")
+	}
+}
+
+func TestSpeculativeMapTracksOnlyOriginalExternalInputs(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "dep.go")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package a")
+	options, err := watch.Pin(watch.Options{Roots: []string{root}, MaxFiles: 10, MaxBytes: 128, MaxRegistrations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := watch.Scan(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newExternalWitness(options, first, true)
+	t.Cleanup(w.close)
+	held := w.observedInputs.Load()
+	if held == nil || held.Entries[path].Digest != first.Entries[path].Digest {
+		t.Fatal("original external file unavailable for private rebuild")
+	}
+	write("package b")
+	if err := os.Chtimes(path, first.Entries[path].Modified, first.Entries[path].Modified); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := w.current(t.Context()); err != nil || current || w.observedInputs.Load() != nil {
+		t.Fatalf("changed dependency retained as the original observation: current=%v err=%v", current, err)
+	}
+	fallback, err := restoreExternalInputs(w.inputs, w)
+	if err != nil || fallback.Entries[path].Digest != held.Entries[path].Digest || held.Entries[path].Digest != first.Entries[path].Digest {
+		t.Fatal("private rebuild lost the old immutable dependency after an external write", err)
+	}
+	first.HasAliases = true
+	w.rememberInputs(first)
+	if w.observedInputs.Load() != nil {
+		t.Fatal("accepted aliased inputs for private reuse")
 	}
 }

@@ -2436,3 +2436,27 @@ All 48 changes returned the expected answer on the first attempt. All 32 indexed
 The delayed request improved in both run orders. In the first pair the medians went from 337.5 to 298.4 ms and in the second from 391.5 to 331.8 ms. Immediate requests had mixed results. The first pair went from 539.7 to 550.6 ms and the second from 740.4 to 582.6 ms. One candidate request took 2.60 s. Both direct controls used more memory and answered faster in both timing groups. These six processes establish neither a tail percentile nor a stable immediate-request improvement.
 
 Replay the eight-write sequence in fresh processes in the recorded order: candidate, observer, shared gopls, independent gopls, observer, candidate. Before each launch, the sampler required 4,096 free system file slots. Recompute the request columns from the raw save records by subtracting `writeToRequestMs` from `firstCorrectMs` before taking the median. The archive retains tool and public build identities, per-process records and failed-attempt exit codes. The large fixture is private. The public driver describes the workload and the normalized raw data supports checking the reported statistics. [Raw observations](../research/performance-evidence/darwin-combined-checkout-source-proof.json.gz) · [Driver and native control setup](https://github.com/go-extras/goplsd/blob/54baadc728a934d6a09f4ee3b113af13ef2d7558/research/performance-evidence/darwin-native-checkout-event-wakeup.json.gz)
+
+### Borrowing dependency fingerprints after a saved edit
+
+The macOS study reused the preceding one-worktree workload, prepared offline Go caches, one-second delay, semantic oracle, and pinned backend. Master `5e8799b` decoded the compressed inventory on a speculative rebuild. Candidate `5b8ddba` could read the matching immutable entry map held by the observer. Both builds performed a new checkout and external-input verification before publication. Direct shared and independent gopls received the same writes and explicit watched-file notifications.
+
+| Mode | Fresh processes | Immediate request, ms | Request after 1 s, ms | Write to answer after 1 s, ms | CPU from write, s (immediate / delayed) | Pre-save footprint, GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Independent gopls | 1 | 50.4 (22.9–59.8) | 54.5 (24.8–77.4) | 1057.8 | 0.22 / 6.03 | 3.385 |
+| Shared gopls | 1 | 60.5 (55.3–72.7) | 98.8 (56.3–155.2) | 1101.9 | 0.24 / 5.16 | 3.187 |
+| goplsd master | 2 | 496.2 (427.7–633.6) | 312.1 (278.5–352.5) | 1316.6 | 1.44 / 1.52 | 0.779 |
+| goplsd with borrowed inputs | 2 | 440.8 (403.2–559.7) | 315.3 (268.2–338.0) | 1319.9 | 1.25 / 1.40 | 0.567 |
+
+The order was candidate, master, shared gopls, independent gopls, master, candidate. Each process contributed four observations per delay, balanced between editing and reverting the same binding. Request medians and ranges exclude the planned pause. CPU includes it. Footprint covers the product process tree. All 48 saves returned the changed reference on the first attempt and all 32 indexed saves retained the epoch. The candidate borrowed the map in 16 of its 16 speculative metadata reuses. Counters span all eight writes per process.
+
+| Paired process order | Immediate request, master → candidate | Request after 1 s, master → candidate |
+| --- | ---: | ---: |
+| Candidate first | 466.3 → 436.4 ms | 292.2 → 320.1 ms |
+| Master first | 543.3 → 450.2 ms | 323.9 → 311.3 ms |
+
+Immediate request latency fell in both orders, by 29.9 ms and 93.1 ms respectively. The pooled median fell 11.2%, from 496.2 to 440.8 ms. Median CPU from an immediate write to its answer fell from 1.44 to 1.25 CPU seconds. After a one-second pause the paired changes had opposite signs and the pooled request median increased from 312.1 to 315.3 ms. This comparison supports using the borrowed inputs for immediate saves. Both direct gopls controls still answered faster. The two processes per indexed build give limited evidence about typical gains or tail latency.
+
+The observer performed 12–13 external scans per eight saves on master and 13 on the candidate. Their respective hashed-byte counts were 0 and 0. A borrowed map removes work from private reconstruction. Live input verification still runs, including when a foreground request arrives after background publication. Pre-save footprint was recorded before the private reconstruction being optimized. After the clients disconnected, the median resident product footprint was 0.347 GiB on master, 0.336 GiB on the candidate, 3.345 GiB for shared gopls, and 0.000 GiB for independent gopls (its process exited).
+
+Reproduce the product comparison with the delayed eight-write driver, the two clean revisions above, the order shown, and one fresh gopls disk cache per process. The host file cache and background load were uncontrolled. Source and SDK setup took place outside the measured phase. The anonymized observations suffice to recompute the table. Exact end-to-end reruns require access to the frozen private corpus. [Raw observations](../research/performance-evidence/darwin-observed-dependency-map.json.gz) · [Driver and sampler](https://github.com/go-extras/goplsd/blob/54baadc728a934d6a09f4ee3b113af13ef2d7558/research/performance-evidence/darwin-native-checkout-event-wakeup.json.gz)

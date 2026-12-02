@@ -476,6 +476,7 @@ func (e *Engine) addMetrics(stats Work) {
 	e.totals.MetadataMatches += stats.MetadataMatches
 	e.totals.MetadataReuses += stats.MetadataReuses
 	e.totals.SpeculativeReuses += stats.SpeculativeReuses
+	e.totals.ExternalInputBorrows += stats.ExternalInputBorrows
 	e.totals.ExternalReuses += stats.ExternalReuses
 	e.totals.LogicalBytesRead += stats.LogicalBytesRead
 	e.totals.ObservedKeyBytes += stats.ObservedKeyBytes
@@ -719,6 +720,7 @@ type Ownership struct {
 	MetadataMatches             int   `json:"metadataMatches"`
 	MetadataReuses              int   `json:"metadataReuses"`
 	SpeculativeReuses           int   `json:"speculativeMetadataReuses"`
+	ExternalInputBorrows        int   `json:"externalInputBorrows"`
 	RetainedGraphBytes          int   `json:"retainedGraphBytes"`
 	RetainedExternalSets        int   `json:"retainedExternalInventories"`
 	RetainedExternalFiles       int   `json:"retainedExternalFiles"`
@@ -740,8 +742,9 @@ func (e *Engine) Ownership() Ownership {
 	status := Ownership{Checkouts: len(e.checkouts), ArtifactEntries: len(e.artifacts),
 		Handoffs: len(e.handoffs), BusySlots: len(e.buildSlot), MetadataJobs: e.totals.MetadataJobs,
 		MetadataMatches: e.totals.MetadataMatches, MetadataReuses: e.totals.MetadataReuses,
-		SpeculativeReuses: e.totals.SpeculativeReuses,
-		ArtifactHits:      e.totals.Hits, TypeChecks: e.totals.TypeChecks,
+		SpeculativeReuses:    e.totals.SpeculativeReuses,
+		ExternalInputBorrows: e.totals.ExternalInputBorrows,
+		ArtifactHits:         e.totals.Hits, TypeChecks: e.totals.TypeChecks,
 		ExternalReuses: e.totals.ExternalReuses,
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
 	retainedExternal := make(map[*externalWitness]struct{})
