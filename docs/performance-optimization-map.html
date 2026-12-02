@@ -606,6 +606,7 @@
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
             <option value="macGitRosterBatch">macOS · sharing fresh Git roster probes</option>
             <option value="macRouteOverlap">macOS · Git overlap failed the freshness check</option>
+            <option value="macExplicitProofTrace">macOS · fixed-root request stages</option>
             <option value="macExplicitRegistration">macOS · explicitly registered checkout roots</option>
             <option value="macPureGoRouting">macOS · fixture-only Go routing vs. direct gopls</option>
             <option value="macTwoGitTrace">macOS · where two Git commands delay the request</option>
@@ -1112,6 +1113,65 @@
             2.329334208333334,
             314.85047912597656,
             116
+          ]
+        ]
+      },
+      macExplicitProofTrace: {
+        "title": "Where the fixed-root broker spends time",
+        "context": "Two instrumented processes. Five saved-file agents and one editor. The checkout and external observations overlap. Each value is a per-process median. The scan finishes after checkout verification in all 80 requests.",
+        "evidence": "where-the-fixed-root-broker-spends-time",
+        "metrics": [
+          [
+            "Route and admission",
+            "ms",
+            2
+          ],
+          [
+            "Index lookup",
+            "ms",
+            2
+          ],
+          [
+            "Checkout verification after lookup",
+            "ms",
+            2
+          ],
+          [
+            "Wait for a new external scan",
+            "ms",
+            2
+          ],
+          [
+            "External filesystem scan",
+            "ms",
+            2
+          ],
+          [
+            "Broker call",
+            "ms",
+            2
+          ]
+        ],
+        "rows": [
+          [
+            "Trace 1",
+            "baseline",
+            6.0483744999999995,
+            0.057354,
+            0.34433349999999996,
+            7.0344375,
+            15.908395500000001,
+            30.132063000000002
+          ],
+          [
+            "Trace 2",
+            "candidate",
+            0.8920625,
+            0.0625625,
+            0.34662499999999996,
+            11.8129165,
+            18.038625,
+            43.8205205
           ]
         ]
       },

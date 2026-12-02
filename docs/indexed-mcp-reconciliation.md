@@ -3405,6 +3405,44 @@ The modes have different registration contracts. Fixed roots must be registered 
 
 **Replay.** The [raw observations and drivers](../research/performance-evidence/darwin-explicit-checkout-registration.json.gz) use the ordinary binary at `b2ddfa4c889864724bec4d1071834fee0492df9b` with the Go version and flags above. Run `timing.py` with the previous replay's arguments and `--registration git` for the `b` labels or `--registration explicit` for `p`. Run `oracle.py --registration explicit` once for the independent post-edit comparisons. Replay the direct controls with `direct.py` using each row's `--mode` in the archive's `directOrder`.
 
+#### Where the fixed-root broker spends time
+
+Two instrumented processes served the same five fixed roots, five concurrent saved-file agents and one editor. The external proof finished after the checkout proof in all 80 traced calls. Client medians in the instrumented processes were 31.3 and 47.9 ms. Each column gives its own stage median. The checkout and external checks overlap.
+
+| Stage, wall ms per reader | Trace 1 | Trace 2 |
+|---|---:|---:|
+| Route and admission | 6.05 | 0.89 |
+| Index lookup | 0.06 | 0.06 |
+| Checkout verification after lookup | 0.34 | 0.35 |
+| Wait for a new external scan | 7.03 | 11.81 |
+| External filesystem scan | 15.91 | 18.04 |
+| Broker call | 30.13 | 43.82 |
+
+A separate CPU profile sampled the broker during 400 verified saved-file calls and 80 concurrent editor calls. Out of 5.37 CPU-s sampled, 4.67 CPU-s belonged to external verification. The two syscall entry points accounted for 4.93 CPU-s across the broker. The bulk APFS directory verifier had 2.77 cumulative CPU-s, which includes its child calls. These values attribute broker CPU, while the paired trials below measure the whole product tree. The profile points to kernel metadata work in a complete external observation.
+
+Two scheduling variants preserved the existing eligibility rule. The first leaves the pending group open until the worker actually starts. The second additionally permits two simultaneous, independent macOS dependency scans for one scope. Both ran the focused tests four times with the race detector. A late caller in the two-lane test observed a new input while the first scan still held the earlier one. Neither variant consistently reduced repeated observations in the paired trials. The dispatch change raised CPU in both pairs, and the two-lane change raised both the number of scans and CPU in both pairs. Keep the existing scheduler.
+
+A third arm stopped both APFS directory reads once all selected files had matched. It still decoded every record on the last page it read and required identical qualified directory membership before and after the two passes. This tests whether redundant reads for unselected entries explain the bulk cost. Warm latency increased in both pairs, from 43.4 to 52.1 ms and from 37.1 to 81.1 ms. CPU moved in opposite directions. The matched samples show no reason to adopt the early-exit path. The APFS file, membership, access and split-directory checks also passed twice under the race detector. [APFS directory enumeration API](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlistbulk.2)
+
+| Study | Run in execution order | Warm client median, ms | Whole-tree CPU for 48 calls, s | External scans |
+|---|---|---:|---:|---:|
+| dispatch | b1 | 39.68 | 0.548 | 20 |
+| dispatch | p1 | 35.49 | 0.647 | 25 |
+| dispatch | p2 | 39.76 | 0.569 | 20 |
+| dispatch | b2 | 40.69 | 0.500 | 19 |
+| parallel | b1 | 30.77 | 0.586 | 24 |
+| parallel | p1 | 32.23 | 0.726 | 26 |
+| parallel | p2 | 40.87 | 0.781 | 28 |
+| parallel | b2 | 46.59 | 0.558 | 19 |
+| early-pages | b1 | 43.42 | 0.519 | 17 |
+| early-pages | p1 | 52.14 | 0.578 | 20 |
+| early-pages | p2 | 81.07 | 0.537 | 17 |
+| early-pages | b2 | 37.10 | 0.609 | 23 |
+
+All timing rows matched the saved-file reference spans on each checkout and the unsaved editor overlay. Each process checked the first five replies after an equal-size, equal-mtime dependency change. A separate process for each candidate compared these replies with five fresh gopls sessions. The fixed-root replay leaves automatic Git discovery out of the measured path. Local filesystem cache and host load were uncontrolled.
+
+[Raw timelines, timings, CPU profile, source patches and drivers](../research/performance-evidence/darwin-explicit-external-proof-profile.json.gz). Build from `e4e53d597e6d0311a30f4a9c4c4994d5f28a0ba2` with the Go version and flags above. Run `trace.py --registration explicit --count-routing` with `trace.patch`. Run `profile.py --registration explicit --cpu "$PROFILE"` with `profile.patch`. For each trial, apply the named patch only in the candidate checkout and run `timing.py --registration explicit` in the recorded order using the same other arguments. Use `oracle.py` for the extra independent post-edit comparisons.
+
 #### Combining Apple Git setup and the worktree roster
 
 One system Git process can identify its common directory and enumerate registered worktrees. On an ordinary physical primary checkout, goplsd recognizes Git's exact setup record, then applies the regular NUL-safe roster parser. It checks the common directory's identity on either side of enumeration and runs Git again to verify each selected checkout. A linked registration, alternate Git executable or unrecognized trace uses ordinary discovery. If Git omits the trace, later calls on the same resolver skip the probe. Ordinary discovery invokes Git for the common directory, roster and selected membership. The warm binding test counted two Git commands on the qualifying layout and verified that repeated calls after a missing setup record used the original three. Redirecting a linked worktree after enumeration still invalidated the binding. [Git's setup trace](https://git-scm.com/docs/git#Documentation/git.txt-GITTRACESETUP)
