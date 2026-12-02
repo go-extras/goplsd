@@ -102,23 +102,36 @@ func scan(ctx context.Context, options Options, previous Snapshot, journal *plat
 			resultErr = errors.Join(resultErr, root.root.Close())
 		}
 	}()
+	shallowOnly := make(map[string]bool, len(options.ShallowRoots))
+	for _, path := range options.ShallowRoots {
+		shallowOnly[filepath.Clean(path)] = true
+	}
+	for _, path := range slices.Concat(options.Roots, options.IdentityRoots) {
+		delete(shallowOnly, filepath.Clean(path))
+	}
+	for _, path := range slices.Concat(options.Files, options.GoCandidates) {
+		delete(shallowOnly, options.configurationBases[filepath.Clean(path)])
+	}
 	for path, binding := range options.bindings {
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, failure(contextCode(err), err)
 		}
-		if _, err := checkPinnedPath(path, binding); err != nil {
+		checked, err := checkPinnedPath(path, binding)
+		if err != nil {
 			return Snapshot{}, err
 		}
-		root, err := safefs.OpenRoot(binding.physical)
+		// A shallow-only root is not an anchor for another scope. Its
+		// captured incarnation lets us recognize it after closing the
+		// handle, even if a replacement directory reuses the inode.
+		if checked && shallowOnly[path] && binding.incarnation != "" {
+			continue
+		}
+		base, err := openScanRoot(path, binding)
 		if err != nil {
-			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
+			return Snapshot{}, err
 		}
-		roots[path] = scanRoot{root: root, physical: binding.physical, logical: path}
+		roots[path] = base
 		s.result.HasAliases = s.result.HasAliases || path != binding.physical
-		info, err := root.Stat(".")
-		if err != nil || !os.SameFile(binding.info, info) {
-			return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
-		}
 	}
 	for _, path := range options.Roots {
 		path = filepath.Clean(path)
@@ -152,18 +165,7 @@ func scan(ctx context.Context, options Options, previous Snapshot, journal *plat
 	}
 	for _, path := range options.ShallowRoots {
 		path = filepath.Clean(path)
-		base := roots[path]
-		s.result.Roots[path] = RootIdentity{Physical: base.physical, Info: options.bindings[path].info}
-		if err := readDirectory(base.root, func(name string) error {
-			if err := ctx.Err(); err != nil {
-				return failure(contextCode(err), err)
-			}
-			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
-				return nil
-			}
-			logical := filepath.Join(path, name)
-			return s.walkPath(base.root, name, logical, filepath.Join(base.physical, name), nil, true, 0, false, true)
-		}); err != nil {
+		if err := s.scanShallowRoot(path, roots[path]); err != nil {
 			return Snapshot{}, err
 		}
 	}
@@ -177,6 +179,16 @@ func scan(ctx context.Context, options Options, previous Snapshot, journal *plat
 		checked, err := checkPinnedPath(path, binding)
 		if err != nil {
 			return Snapshot{}, err
+		}
+		if roots[path].root == nil {
+			base, err := openScanRoot(path, binding)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			if err := base.root.Close(); err != nil {
+				return Snapshot{}, err
+			}
+			continue
 		}
 		if !checked {
 			info, err := rootInfo(binding.physical)
@@ -210,6 +222,50 @@ func scan(ctx context.Context, options Options, previous Snapshot, journal *plat
 	s.result.Revision = hex.EncodeToString(hash.Sum(nil))
 	s.result.reuseTree = buildReuseManifest(s.options, s.result, paths)
 	return s.result, nil
+}
+
+func openScanRoot(path string, binding rootBinding) (scanRoot, error) {
+	root, err := safefs.OpenRoot(binding.physical)
+	if err != nil {
+		return scanRoot{}, failure(contract.CodeUnavailableRoot, err)
+	}
+	info, err := root.Stat(".")
+	if err != nil || !os.SameFile(binding.info, info) {
+		return scanRoot{}, failure(contract.CodeUnavailableRoot, errors.Join(err, root.Close()))
+	}
+	if binding.incarnation != "" {
+		observed, err := directoryIdentity(root, info)
+		if err != nil || observed != binding.incarnation || !shallowDirectoryFilesystem(root) {
+			return scanRoot{}, failure(contract.CodeUnavailableRoot, errors.Join(err, root.Close()))
+		}
+	}
+	return scanRoot{root: root, physical: binding.physical, logical: path}, nil
+}
+
+func (s *scanner) scanShallowRoot(path string, base scanRoot) (resultErr error) {
+	if err := s.ctx.Err(); err != nil {
+		return failure(contextCode(err), err)
+	}
+	binding := s.options.bindings[path]
+	if base.root == nil {
+		var err error
+		base, err = openScanRoot(path, binding)
+		if err != nil {
+			return err
+		}
+		defer func() { resultErr = errors.Join(resultErr, base.root.Close()) }()
+	}
+	s.result.Roots[path] = RootIdentity{Physical: base.physical, Info: binding.info}
+	return readDirectory(base.root, func(name string) error {
+		if err := s.ctx.Err(); err != nil {
+			return failure(contextCode(err), err)
+		}
+		if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+			return nil
+		}
+		logical := filepath.Join(path, name)
+		return s.walkPath(base.root, name, logical, filepath.Join(base.physical, name), nil, true, 0, false, true)
+	})
 }
 
 // checkPinnedPath verifies the spelling of the root and reports whether the
