@@ -94,29 +94,39 @@ func TestWarmAppleGitRoster(t *testing.T) {
 }
 
 func TestWarmGitRosterRechecksPrimaryDirectory(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("PATH", "/usr/bin:/bin")
-	r := NewResolver("", os.Environ())
-	root := repository(t)
-	other := repository(t)
-	common := filepath.Join(root, ".git")
-	previous := filepath.Join(root, "previous")
-	run := r.Run
-	r.Run = func(ctx context.Context, exe, dir string, env, args []string) ([]byte, error) {
-		data, err := run(ctx, exe, dir, env, args)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(common, previous); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(filepath.Join(other, ".git"), common); err != nil {
-			t.Fatal(err)
-		}
-		return data, nil
-	}
-	data, _, err := r.mainCheckoutRoster(t.Context(), "/usr/bin/git", root, environmentList(r.baseEnvironment()))
-	if err != nil || data != nil {
-		t.Fatalf("replaced common directory yielded an accepted roster: err=%v", err)
+	for _, tc := range []struct {
+		name    string
+		replace func(string, string) error
+	}{
+		{"redirected", os.Symlink},
+		{"new incarnation", os.Rename},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("PATH", "/usr/bin:/bin")
+			r := NewResolver("", os.Environ())
+			root := repository(t)
+			other := repository(t)
+			common := filepath.Join(root, ".git")
+			previous := filepath.Join(root, "previous")
+			run := r.Run
+			r.Run = func(ctx context.Context, exe, dir string, env, args []string) ([]byte, error) {
+				data, err := run(ctx, exe, dir, env, args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(common, previous); err != nil {
+					t.Fatal(err)
+				}
+				if err := tc.replace(filepath.Join(other, ".git"), common); err != nil {
+					t.Fatal(err)
+				}
+				return data, nil
+			}
+			data, _, err := r.mainCheckoutRoster(t.Context(), "/usr/bin/git", root, environmentList(r.baseEnvironment()))
+			if err != nil || data != nil {
+				t.Fatalf("replaced common directory yielded an accepted roster: err=%v", err)
+			}
+		})
 	}
 }

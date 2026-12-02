@@ -604,6 +604,7 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macGitRoster">macOS · one fewer Git process per warm request</option>
             <option value="macGitLauncher">macOS · system Git launcher vs selected Git</option>
             <option value="macWorktreeConfig">macOS · worktree configuration guard</option>
             <option value="macReaderTimeline">macOS · external wait and execution</option>
@@ -966,6 +967,76 @@
             "Guarded batch",
             "candidate",
             450.669229
+          ]
+        ]
+      },
+      macGitRoster: {
+        "title": "One fewer Git process per warm request",
+        "context": "Five worktrees, five saved-file agents and one editor. The paired goplsd builds use the system Git. The direct controls used the same fixture and backend in a separate series.",
+        "evidence": "combining-apple-git-setup-and-the-worktree-roster",
+        "metrics": [
+          [
+            "Warm saved references",
+            "ms",
+            1
+          ],
+          [
+            "Slowest agent per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 48 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "Settled descriptors",
+            "FDs",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Independent gopls (earlier)",
+            "direct",
+            4.295375,
+            5.4365205,
+            0.11166008333333366,
+            615.6025161743164,
+            66
+          ],
+          [
+            "Shared gopls (earlier)",
+            "direct",
+            3.5438955,
+            4.5104165,
+            0.11027208333333327,
+            314.98602294921875,
+            18
+          ],
+          [
+            "goplsd master",
+            "baseline",
+            245.3648955,
+            257.8818125,
+            3.1105907916666666,
+            332.28804779052734,
+            116
+          ],
+          [
+            "goplsd with combined Git probe",
+            "candidate",
+            146.05825,
+            159.12650000000002,
+            2.3440353333333324,
+            320.10052490234375,
+            116
           ]
         ]
       },

@@ -3284,6 +3284,29 @@ Run `timing.py` for the simultaneous workload, `shapes.py` for the solo and stag
 
 For a code checkout already at `cfd96f8`, use the preceding static build recipe to prepare libgit2 and its pkg-config files in a separate build directory. Set `PKG_CONFIG_LIBDIR` to that directory’s `install/lib/pkgconfig`, `PKG_CONFIG_PATH=`, `MACOSX_DEPLOYMENT_TARGET=15.0`, `CC=/usr/bin/clang`, `CGO_ENABLED=1` and `CGO_LDFLAGS='-O2 -g -lz -liconv'`. Apply `darwin-libgit2-warm-routing.patch` and `darwin-libgit2-system-git.patch` from the report checkout. The timed native build command is `go build -p 2 -trimpath -buildvcs=false -tags goplsd_libgit2_study -ldflags '-s -w -buildid=' -o "$BROKER" ./cmd/goplsd`.
 
+#### Combining Apple Git setup and the worktree roster
+
+One system Git process can identify its common directory and enumerate registered worktrees. On an ordinary physical primary checkout, goplsd recognizes Git's exact setup record, then applies the regular NUL-safe roster parser. It checks the common directory's identity on either side of enumeration and runs Git again to verify each selected checkout. A linked registration, alternate Git executable or unrecognized trace uses ordinary discovery. If Git omits the trace, later calls on the same resolver skip the probe. Ordinary discovery invokes Git for the common directory, roster and selected membership. The warm binding test counted two Git commands on the qualifying layout and verified that repeated calls after a missing setup record used the original three. Redirecting a linked worktree after enumeration still invalidated the binding. [Git's setup trace](https://git-scm.com/docs/git#Documentation/git.txt-GITTRACESETUP)
+
+The control is merged master `222bbbd8`. The candidate is `f8525060`. Both ordinary Go binaries used CGO disabled and the same Apple Git launcher, Go SDK and private backend. Five alternating pairs ran on the public 69-package fixture, with five divergent worktrees, five saved-file clients and one editor holding an unsaved overlay. Each process served 40 saved-file calls and eight editor calls in the timed window. All 400 timed saved calls matched their checkout-specific URI and ranges. Each process also checked the first five answers after an equal-size, equal-mtime edit to an external module. In a separate candidate run all five post-edit results matched independent fresh gopls sessions.
+
+| Metric | Master, median [range] | Combined probe, median [range] | Median paired change | Pairs lower |
+|---|---:|---:|---:|---:|
+| Warm saved references, ms | 245.4 [164.2–284.7] | 146.1 [129.3–167.9] | -37.3% | 5/5 |
+| Slowest agent per round, ms | 257.9 [180.9–311.6] | 159.1 [134.9–176.5] | -35.5% | 5/5 |
+| Whole-tree CPU for 48 calls, s | 3.111 [3.053–3.241] | 2.344 [2.284–2.473] | -23.7% | 5/5 |
+| Settled physical footprint, MiB | 332.3 [319.0–560.6] | 320.1 [305.6–412.5] | -1.5% | 4/5 |
+| Settled descriptors, FDs | 116 [116–116] | 116 [116–117] | +0.0% | 0/5 |
+
+Each arm's latency cell summarizes five process medians. The paired percentage is the median of changes within the five blocks. CPU includes the product tree and reaped child processes over the 48 calls. Footprint is the settled Darwin physical footprint of the product tree. Background activity and the OS cache were uncontrolled. Earlier independent gopls used 4.3 ms, 0.112 CPU-s and 615.6 MiB. Earlier retained shared gopls used 3.5 ms, 0.110 CPU-s and 315.0 MiB on the same fixture and backend. The two direct controls were measured separately. The candidate still launches Git for every eligible request and verifies checkout and external sources.
+
+The [raw observations and runnable drivers](../research/performance-evidence/darwin-git-roster-setup.json.gz) include the order, binary hashes, first post-edit samples, all independent-oracle samples and the superseded four-pair screen. To replay, extract `sources` into one directory and build both revisions with `CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags '-s -w' -o "$BROKER" ./cmd/goplsd`. Use Go 1.27.4 and the pinned private backend with its sibling manifest. Prepare `golang.org/x/mod@v0.41.0` in the module cache, put the system Git first on `PATH`, and set the Go caches and temporary directory to the study storage. Run the following in a fresh process for each label in `order`, selecting the corresponding broker. Use `oracle.py` once for the candidate's independent post-edit checks.
+
+```sh
+python3 timing.py --repo "$REPO" --go "$GO" --mode indexed-mcp --broker "$BROKER" \
+  --backend "$BACKEND" --sampler . --out "$OUT/$LABEL.json"
+```
+
 #### How much does the macOS Git launcher cost?
 
 Five pairs of fresh processes used the ordinary CGO-disabled broker from `cfd96f8` and the same backend. During setup both arms used the system Git. For the product process tree, each arm received its own directory on `PATH` containing a single `git` symlink. One pointed to `/usr/bin/git` and the other to the executable returned by `/usr/bin/xcrun --find git`. Both reported git version 2.54.0 (Apple Git-157). The standard broker resolves symlinks before running the Git commands. The comparison measures this choice end to end, including child processes. It does not isolate a specific launcher syscall.
