@@ -3725,6 +3725,58 @@ The CPU saving merits retaining the replay. The mixed latency and first-answer
 regressions keep this variant experimental. The isolated timing probe does
 not predict the combined attachment latency. [Raw product samples and stale-cache replay](../research/performance-evidence/darwin-provisional-go-index.json.gz)
 
+##### Compiler exports without a modified Go metadata loader
+
+This variant adds only compiler export reuse to the ordinary attachment code
+from #86. Both builds use the same unmodified Go SDK, and each starts ten Go
+metadata loads. The candidate confirms the first checkout's graph after
+inventory, checks the compiler action against pinned source hashes, and binds
+each imported archive to its embedded build ID and full content hash. It uses
+the archive only for an external dependency without source-only imports.
+Missing archives keep the source path. Neither build compiles missing packages
+as part of discovery.
+
+Five order-balanced pairs used five saved-file worktrees with 205 packages
+each, one native editor with an unsaved overlay, explicit registration, and a
+warm Go build cache. Both direct modes use the same backend and each ran once.
+All six live clients remained connected during the warm window. CPU covers
+the five agent attachments and excludes editor setup. Memory uses sampled
+Apple physical footprint.
+
+| Mode | First saved answer, s | Additional four, s | Attach tree CPU, s | Warm reference p50, ms | Settled tree, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd from #86 | 2.351 | 3.285 | 10.10 | 61.1 | 608.9 |
+| Verified compiler archives | 1.233 | 3.480 | 9.10 | 58.8 | 612.3 |
+| Retained shared gopls | 0.294 | 1.474 | 5.62 | 39.7 | 590.3 |
+| Separate gopls processes | 0.563 | 1.669 | 5.97 | 28.5 | 981.4 |
+
+Type checks fell from **208 to 11 in all five pairs**. Attach CPU fell in all
+five pairs (median paired change **−9.9%**, range −12.6% to −1.0%). First saved
+answer improved in four pairs (−61.7% to +0.4%, median paired change −49.7%).
+Cold response times varied substantially across launches. Four later
+attachments, warm latency, and settled tree footprint each moved in both
+directions. The broker component went from 66.7 to 42.0 MiB and improved
+in four pairs, with a median paired change of −40.5%. The candidate's native
+editor backend alone had a median footprint of 515.1 MiB. The whole tree
+measurement includes that backend, its children, and the launchers.
+
+In the race-enabled warm/empty cache check, 197 compiler archives reduced type
+checks from 199 to 2 and parsed files from 1,146 to 2 while preserving exact
+definition and reference results. The transient-source and source-only
+dependency regressions also pass on the unmodified SDK. Separately, the
+negative control accepted an intact archive from a different build of the
+same package. Matching the archive's embedded build ID against the selected
+action rejects that archive and still accepts the exact one. A live oracle
+compared the first responses after a dependency edit with preserved size and
+mtime against five fresh independent native gopls sessions. All replies
+matched.
+
+The product comparison qualifies one warm-cache profile. It establishes a
+CPU and construction-work saving, and leaves whole-tree memory, cold-cache
+product latency, and the gap to the direct controls open. The product series
+left at least 265,713 free system descriptors and peaked at 181 sampled
+product-tree descriptors. [Paired product results, source diff, and four race replays](../research/performance-evidence/darwin-isolated-compiler-exports.json.gz)
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
