@@ -604,6 +604,8 @@
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
             <option value="macSiblingMembership">macOS · batch directory membership checks</option>
+            <option value="macReaderTimeline">macOS · external wait and execution</option>
+            <option value="macReaderPeers">macOS · scheduling known readers</option>
             <option value="macImportedMixed">macOS · 5 worktrees, external dependencies + editor</option>
             <option value="macBulkWorkers">macOS · sharing a directory check across workers</option>
             <option value="macPortableMixed">macOS · static Git, 5 divergent worktrees + editor</option>
@@ -962,6 +964,137 @@
             "Guarded batch",
             "candidate",
             450.669229
+          ]
+        ]
+      },
+      macReaderTimeline: {
+        "title": "external wait and execution",
+        "context": "Separate diagnostic processes with 40 checked calls each. Checkout and external work overlap. Each bar is a median stage duration.",
+        "evidence": "when-five-readers-become-eligible-for-an-external-check",
+        "metrics": [
+          [
+            "Routing and admission",
+            "ms",
+            1
+          ],
+          [
+            "Index lookup",
+            "ms",
+            2
+          ],
+          [
+            "External wait",
+            "ms",
+            1
+          ],
+          [
+            "External scan",
+            "ms",
+            1
+          ],
+          [
+            "Checked call",
+            "ms",
+            1
+          ]
+        ],
+        "rows": [
+          [
+            "cli1",
+            "baseline",
+            120.52208350000001,
+            0.11591699999999999,
+            10.190354,
+            22.2488955,
+            150.8247495
+          ],
+          [
+            "native1",
+            "candidate",
+            6.671416499999999,
+            0.079375,
+            12.215479,
+            22.306667,
+            48.5218125
+          ],
+          [
+            "native2",
+            "candidate",
+            6.520771,
+            0.0726665,
+            5.5427915,
+            17.516146,
+            40.066311999999996
+          ],
+          [
+            "cli2",
+            "baseline",
+            110.39527100000001,
+            0.1170625,
+            10.304354,
+            18.251208499999997,
+            137.45683350000002
+          ]
+        ]
+      },
+      macReaderPeers: {
+        "title": "scheduling known readers",
+        "context": "Five native Git pairs, simultaneous and staggered calls. Slowest is the median of the slowest client in each round.",
+        "evidence": "when-five-readers-become-eligible-for-an-external-check",
+        "metrics": [
+          [
+            "Median saved call",
+            "ms",
+            1
+          ],
+          [
+            "Slowest call per round",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU",
+            "s",
+            3
+          ],
+          [
+            "External observations",
+            "scans",
+            0
+          ]
+        ],
+        "rows": [
+          [
+            "Simultaneous control",
+            "baseline",
+            42.2205625,
+            44.102583499999994,
+            0.5955273749999996,
+            16
+          ],
+          [
+            "Simultaneous candidate",
+            "candidate",
+            34.215354000000005,
+            51.1481665,
+            0.5439530833333333,
+            16
+          ],
+          [
+            "Staggered control",
+            "baseline",
+            26.827583,
+            32.5645625,
+            0.7815842083333315,
+            26
+          ],
+          [
+            "Staggered candidate",
+            "candidate",
+            27.2036455,
+            33.601958,
+            0.766104958333333,
+            25
           ]
         ]
       },
