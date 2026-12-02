@@ -105,8 +105,11 @@ func shallowSelectionID(buffer []byte, root reuseShallowRoot, nodes []reuseManif
 		entry := entries[path]
 		buffer = append(append(buffer, filepath.Base(path)...), 0)
 		buffer = binary.LittleEndian.AppendUint64(buffer, uint64(entry.Mode))
+		// #nosec G115 -- Preserve the signed size bit pattern in the proof key.
 		buffer = binary.LittleEndian.AppendUint64(buffer, uint64(entry.Size))
+		// #nosec G115 -- Preserve the signed timestamp bit pattern in the proof key.
 		buffer = binary.LittleEndian.AppendUint64(buffer, uint64(entry.Modified.Unix()))
+		// #nosec G115 -- Nanosecond returns a value in [0, 999999999].
 		buffer = binary.LittleEndian.AppendUint32(buffer, uint32(entry.Modified.Nanosecond()))
 		buffer = append(buffer, entry.ReuseIdentity[:]...)
 	}

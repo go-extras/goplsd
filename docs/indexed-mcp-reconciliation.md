@@ -3420,9 +3420,26 @@ A local Darwin arm64 component replay used Go 1.27.4, `GOMAXPROCS=3`, and three 
 | Warm allocations, count | 1,097,351 [1,097,346–1,097,382] | 946,467 [944,894–961,036] | -13.8% | 5/5 |
 | Setup before first round, s | 1.089 [0.753–1.938] | 1.278 [0.914–2.149] | +21.4% | 1/5 |
 
-Latency cells summarize per-process medians or nearest-rank p95 over 108 observations. The measurements cover the scanner process only. CPU and allocations cover the 36 warm rounds. Setup includes pinning and scanning all three scopes. Host activity and the OS cache were uncontrolled. The setup samples warrant a separate cold-admission check. This replay measures the external verifier and makes no service-speed or retained-memory claim. The five-worktree service comparison with both direct gopls modes remains pending below the system descriptor headroom threshold. The [preceding descriptor study](#closing-unused-shallow-roots-during-a-full-scan) and [large-project controls](#selected-build-against-direct-gopls) report their own workloads and binaries.
+Latency cells summarize per-process medians or nearest-rank p95 over 108 observations. The measurements cover the scanner process only. CPU and allocations cover the 36 warm rounds. Setup includes pinning and scanning all three scopes. Host activity and the OS cache were uncontrolled. The setup samples warrant a separate cold-admission check. The component replay measures the external verifier. The product replay below measures the full client path separately.
 
 The APFS tests exercise two independently built scopes sharing a real proof, a later observation seeing an equal-size edit with restored modification time, cancellation, and a compact source repair replacing the key before publishing a proof of changed data. The tests also exercise removal of proofs after the last participant and rejection of different file selections. [Raw observations, reducer and replay sources](../research/performance-evidence/darwin-shallow-proof-sharing.json.gz)
+
+##### Cold attribution and mixed product replay
+
+Ten alternating pairs within one candidate test process toggled creation of the selection keys while pinning and scanning the same three external scopes. Both sides rebuilt the inventories from scratch and matched each expected revision. Median pin-and-scan time was **792.0 ms with key creation off** and **793.3 ms with it on**. The median paired change was **−10.8 ms**, with the enabled arm slower in four pairs. An isolated compact-manifest timing gave a median paired overhead of **0.55 ms** across all three scopes. Building the keys increased allocation traffic by a median **0.60 MiB** during pin-and-scan. These samples do not reproduce the earlier 21% warm-benchmark setup difference.
+
+A separate bounded product run compared clean builds of the ordinary scanner at `38050a6` and the candidate at `2ce993a`. Two saved clients queried two divergent worktrees with 195- and 205-package dependency closures. A live editor on the second worktree retained its own unsaved buffer. The candidate and baseline each kept one semantic engine and two external inventories. The native controls used the same SDK and backend, with three independent processes or three session views in one retained daemon. Explicit checkout roots were used in both indexed arms. The process descriptor limit was 224.
+
+| Mode | Completed processes | Warm p50, ms | Warm p95, ms | Whole-tree CPU, s | Settled footprint, MiB | First agent attach, ms | Settled FDs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 4 | 60.6 | 83.3 | 3.77 | 682.6 | 2,980 | 68 |
+| Shared APFS checks | 4 | 55.8 | 74.3 | 3.63 | 617.1 | 2,868 | 68 |
+| Retained shared gopls | 1 | 46.5 | 124.3 | 3.62 | 687.1 | 581 | 16 |
+| Separate gopls processes | 1 | 40.6 | 56.5 | 2.2 | 775.8 | 685 | 33 |
+
+Indexed columns summarize medians across the four complete paired blocks. The median within-pair changes were **−0.5% for p50**, **+2.5% for p95**, and **−3.1% for CPU**, with lower values in 2/4, 2/4, and 3/4 pairs respectively. The **−5.9%** paired median footprint change varied with the live editor and its descendants. Each measured process served 60 exact saved-file reference calls and 30 editor calls. A separate candidate process also checked both first replies after a same-size, same-mtime external dependency edit against fresh independent gopls sessions. One baseline process was interrupted during the fifth block. Its paired candidate and two planned direct repeats did not start.
+
+This two-worktree series leaves the change experimental. It reproduces correct mixed behavior but establishes no repeatable whole-request improvement. The five-worktree comparison remains pending. [Raw product results, cold-probe samples and replay sources](../research/performance-evidence/darwin-shallow-proof-product-replay.json.gz) · [Preceding descriptor study](#closing-unused-shallow-roots-during-a-full-scan) · [Large-project comparison](#selected-build-against-direct-gopls)
 
 #### Closing unused shallow roots during a full scan
 
