@@ -601,6 +601,7 @@
           <label>Workload<select id="index-study">
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
+            <option value="macNative">macOS · Git routing and direct gopls</option>
             <option value="macCritical">macOS · warm request critical path</option>
             <option value="macMap">macOS · dependency reuse after a save</option>
             <option value="macSave">macOS · save in a large checkout</option>
@@ -856,6 +857,72 @@
                ["Batch with serial APFS proof", "baseline", 248.9, 2.062],
                ["Batch with parallel APFS proof", "candidate", 192.7, 1.587],
                ["Batch with grouped Git checks", "candidate", 145.0, 1.184]]
+      },
+      macNative: {
+        "title": "Replacing Git processes on the warm path",
+        "context": "One large worktree. Each integrated mode has 5 complete paired trials and 12 verified definition/references requests per process. Direct independent and retained shared gopls come from earlier matched controls on the same host and workload. Physical footprint covers the whole product tree. Background Mac load varied.",
+        "evidence": "macos-routing-without-git-children",
+        "metrics": [
+          [
+            "Warm pair median",
+            "ms",
+            1
+          ],
+          [
+            "CPU per 12 pairs",
+            "s",
+            2
+          ],
+          [
+            "Settled physical footprint",
+            "GiB",
+            3
+          ]
+        ],
+        "rows": [
+          [
+            "Direct independent gopls",
+            "baseline",
+            22.01,
+            0.478,
+            2.934
+          ],
+          [
+            "Direct shared gopls",
+            "baseline",
+            23.52,
+            0.504,
+            2.838
+          ],
+          [
+            "Original Git CLI, initial trials",
+            "baseline",
+            278.089,
+            6.852,
+            0.393
+          ],
+          [
+            "libgit2, initial trials",
+            "candidate",
+            201.184,
+            5.93,
+            0.339
+          ],
+          [
+            "Grouped Git CLI, integrated",
+            "baseline",
+            203.657125,
+            5.542995458333333,
+            0.5381795689463615
+          ],
+          [
+            "libgit2, integrated",
+            "candidate",
+            162.252521,
+            5.069006333333334,
+            0.34103603661060333
+          ]
+        ]
       },
       macCritical: {
         "title": "Freshness checks dominate warm answers",

@@ -2504,3 +2504,96 @@ The final grouped Git build reduced warm latency in both orders. Its pooled medi
 Each fresh process answered twelve pairs in a warmed session with two distinct oracle answers. Two processes per indexed candidate establish the direction for these ordered blocks. Other worktrees, editor overlays, machines and workloads require separate comparisons. The archive includes every timing and relative diagnostic span, the instrumentation patch, the binary identities, and replay arguments. Exact end-to-end reruns require the private frozen fixture.
 
 [Raw timings and diagnostic spans](../research/performance-evidence/darwin-pr73-warm-critical-path.json.gz) · [Native control source](https://github.com/go-extras/goplsd/blob/839e83cac0028130c43cf0ae7482f16e4c1102eb/research/performance-evidence/darwin-current-apfs-leaves.json.gz) · [Driver and sampler](https://github.com/go-extras/goplsd/blob/54baadc728a934d6a09f4ee3b113af13ef2d7558/research/performance-evidence/darwin-native-checkout-event-wakeup.json.gz)
+
+## macOS routing without Git children
+
+One ordinary warm definition/references batch on #73 spent a median 74.2 ms in Git discovery. An isolated Darwin/cgo build opened fresh local repositories with libgit2 1.9.7 during binding revalidation. Initial registration and public worktree discovery still used the configured Git CLI. The probe compared the physical checkout, administrative and common directories, verified the administrative worktree roster before and after the observation, and retained the existing checkout generation and nested exclusions.
+
+The native API lists linked working trees. The prototype added the primary checkout separately and checked that native names matched the administrative roster, including entries whose paths had disappeared. Missing, unsupported, or ambiguous records took the CLI path. The differential test compared just the fields consumed by warm routing for main, linked, nested, locked, renamed and newline-containing paths. It also checked the CLI fallback for a missing nested checkout, a bare repository, an environment override, and cancellation. The optional build links to libgit2. [libgit2 worktree list](https://libgit2.org/docs/reference/v1.9.7/worktree/git_worktree_list.html) · [libgit2 repository open](https://libgit2.org/docs/reference/v1.9.7/repository/git_repository_open_ext.html)
+
+| One large worktree, one saved-file client | Fresh processes | Correct warm pairs | Pair median, ms | CPU per 12 pairs, s | Settled tree footprint, GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original Git discovery | 2 | 24 | 278.1 | 6.85 | 0.393 |
+| Fresh libgit2 discovery | 2 | 24 | 201.2 | 5.93 | 0.339 |
+| Direct independent gopls, earlier matched workload | 1 | 12 | 22.0 | 0.48 | 2.934 |
+| Direct shared gopls, earlier matched workload | 1 | 12 | 23.5 | 0.50 | 2.838 |
+
+The control-first pair went from 282.2 to 202.4 ms. In the reverse order the candidate took 197.8 ms and the control took 275.6 ms. Pooled latency fell 27.7% and median CPU per burst fell 13.5%. All 48 answers matched the same oracle. The diagnostic window counted twelve successful native routing validations and zero Git launches. Absolute process footprint varied across fresh runs and remains an observation for this workload. The two direct modes used the same backend, fixtures, SDK and probes in the earlier uninstrumented comparison. Their launch path does not use either broker routing implementation.
+
+The ordinary comparison used clean product code from #73 (`5b8ddba`) and research revision `7d006ba`. This measures replacing the original Git discovery. Its improvement cannot be added to the separate grouped-Git result above. The harness initially set `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM` on the broker. These settings selected the conservative fallback. Two original candidate processes completed in that configuration. An additional diagnostic process timed out during initialization before warm sampling. The supported comparison removed those two variables from the broker environment in **both** arms. It retained the isolated home, prepared inputs, Go caches and independent answers.
+
+A subsequent compatibility check found that native routing also needs to honor the resolver's Git home and handle a missing Git executable. The guarded research patch adds both fallbacks and passed the differential test twice with the race detector. The guarded source has a distinct revision. The two timed blocks above describe the original native probe. This experiment qualifies native routing for further integration. Library distribution and the 5/10-worktree, 10-to-11 and mixed-editor workloads remain open. [Native observations, source patch, and replay delta](../research/performance-evidence/darwin-libgit2-routing.json.gz)
+
+
+#### libgit2 against the grouped Git CLI
+
+Five pairs started ten fresh broker processes from the **same clean source** (`8b54155` on #74 at `8a488f5`). Only the native build tag changed. The new guards verified the configured Git executable and home, required a physical worktree registry and bounded enumeration to fewer than 4,096 records. Both arms used the same saved-file client, one worktree, two alternating definition/references probes, and a 30-second RPC deadline.
+
+| Paired run | First arm | Grouped CLI median, ms | libgit2 median, ms |
+| --- | --- | ---: | ---: |
+| 1 | CLI | 203.2 | 161.6 |
+| 2 | libgit2 | 208.4 | 161.9 |
+| 3 | CLI | 202.8 | 164.4 |
+| 4 | libgit2 | 204.1 | 161.6 |
+| 5 | CLI | 203.3 | 177.5 |
+
+The integrated routing candidate had lower warm latency in **5 of 5 completed pairs**. Across 60 verified CLI and 60 verified native requests, pooled medians were **203.7 and 162.3 ms** (20.3% lower). Median whole-tree CPU consumption per 12 requests was 5.54 and 5.07 seconds. The corresponding settled physical footprints were 0.538 and 0.341 GiB. One separate traced process verified twelve native bindings and zero Git launches in its warm window. This comparison covers one worktree. Independent and retained shared gopls on the earlier matched workload took 22.0 and 23.5 ms respectively.
+
+### What the current filesystem checks cost
+
+A separate instrumented #73 process traced twelve warm pairs and eight alternating edits and reversals. The changed answer matched the independent oracle on the first attempt for all eight saves. A settled process-tree sample saw 25 descriptors across the broker and launcher. The broker counted 51,368 file-generation `getattrlist` syscalls and 53,866 verifier `Lstat` calls on every warm pair. These counts cover the instrumented sites. Other metadata calls and work in child processes also exist. Go runtime counters across a request had medians of 364,616 allocations and 35,793,568 allocated bytes, including concurrent broker work and diagnostic overhead.
+
+| Instrumented save window | Writes | Write to first correct answer, median | Dispatch to correct answer, median | Final publication check, median |
+| --- | ---: | ---: | ---: | ---: |
+| Immediate request | 4 | 505.4 ms | 505.4 ms | 192.9 ms |
+| Request after a planned one-second pause | 4 | 1,283.6 ms | 277.0 ms | 190.1 ms |
+
+The final checkout and external observations overlap. A background publication can finish during the planned pause. Its cost is part of the write-to-answer interval and may be outside the eventual RPC. Use the paired uninstrumented save comparison for product performance claims. [Per-save spans, warm allocation and filesystem counters, descriptor sampling, and driver patches](../research/performance-evidence/darwin-pr73-save-trace.json.gz)
+
+### Screening verifier changes
+
+| Change | Status and evidence | Decision |
+| --- | --- | --- |
+| Importer artifact reuse, native notification, checked one-file repair | #70, #71 and #72 merged. #69 integrated Linux filesystem evidence. | Preserve worktree, overlay and generation checks in the next build. |
+| Borrowed external fingerprints | #73 reduced immediate save latency from 496.2 to 440.8 ms. Delayed requests showed mixed results. | Keep the save change independent from warm-routing work. |
+| Grouped Git membership | The final ordinary CLI candidate reduced the warm median from 274.3 to 231.2 ms. | Review the portable change in #74. |
+| Standalone APFS leaf reader, PGO, existing syscall pair moved to C | Earlier full-request screens gave mixed latency or higher cost. | Reopen only when the number of operations or the measured critical path changes. |
+| Parallel external directory validation | 282.3 to 240.1 ms, and 7.55 to 10.35 CPU seconds per 12 pairs on #73. | Keep out of the default configuration. |
+| Compact Go directory plan | A retained sorted name segment and exact membership bitmap remove the temporary name list and sort. Same 10,612 observed entries, no new hashes. The two blocks went from 103.32 to 100.92 ms and from 101.76 to 101.05 ms per scan. Allocation fell from about 13.95 to 13.78 MB and from about 133,042 to 132,316 allocations. | The small scanner gain comes with an extra name index. No full-product or native-code promotion. |
+| Direct fingerprint IDs and prepared basenames | Three 15,072-entry in-memory passes per layout took a median 0.288 ms using string-keyed lookups and 0.017 ms with dense slots. A second fingerprint array would occupy 1,688,064 bytes. | Replacing this one pass saves 0.27 ms. Preserve one canonical copy of the fingerprints. No assembly experiment for this pass. |
+| Retained external directory streams | Prior five-worktree mixed measurements reduced late whole-tree CPU in both orders with 512 extra broker descriptors. The archived patch depends on four watch files absent from #73. Its applicability check failed. | First integrate the external bulk verifier, its ACL and pathname checks, and invalidation/eviction tests with a broker-wide descriptor cap. Then compare the same verified external scope with retention off/on. |
+
+The compact Go binary passed the existing change, alias, external forest and repair tests. The warm scanner comparison used four fresh processes in opposite orders, five scans per process, two Go workers and the same checkout. The synthetic direct-slot test measures one pass through records with a consumed result. It does not estimate savings over all filesystem verification. [Compact measurements and replay patches](../research/performance-evidence/darwin-compact-and-qos.json.gz) · [Prior shared-stream comparison](https://github.com/go-extras/goplsd/blob/300764efa5f893814d639551076b1f0f96786057/docs/indexed-mcp-reconciliation.md#shared-dependency-streams-in-the-live-comparison)
+
+### macOS launch policy on the serving thread
+
+The shell and disposable user LaunchAgents ran the actual broker against the same large checkout. The default agent used the generated launch policy without a `ProcessType` key. The diagnostic agent used `ProcessType=Interactive`. Each owned label was booted out. The probes recorded `qos_class_self()`, the current and base scheduler priorities returned by `PROC_PIDTHREADID64INFO`, the Mach task role, and logical CPU numbers at the entry and return of actual requests. Apple defines `qos_class_self()` as the **requested** QoS class. Scheduler priorities below are observed kernel values. [Apple thread QoS interface](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/qos.h) · [Apple Silicon performance guidance](https://developer.apple.com/documentation/apple-silicon/tuning-your-code-s-performance-for-apple-silicon)
+
+| Launch mode with the same 90-second request budget | Correct warm pairs | Warm median, ms | First verified pair, s | Warm samples | Requested QoS | Base priority | Current priority |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Shell | 12 | 327.2 | 21.9 | 24 | 21 | 31 | 23, 31 |
+| Default LaunchAgent | 12 | 394.4 | 47.9 | 24 | 21 | 20 | 20 |
+| Interactive LaunchAgent | 12 | 236.3 | 23.1 | 24 | 21 | 31 | 31 |
+
+The default LaunchAgent's warm window completed and all answers matched. Its trial recorded a failed cleanup check because the first implementation polled immediately after `bootout`. A separate label inventory confirmed removal. The interactive trial waited for disappearance and completed successfully. Two earlier controller attempts hit a signal-permission error before warming. At the normal 30-second budget a shell run completed and a default LaunchAgent timed out during initialization. All attempts are retained in the archive.
+
+Launch policy changed observed base priority on this host. One process per policy under variable load is insufficient to attribute the latency differences to priority, choose a product-wide policy, or quantify time spent runnable without a core. CPU samples identify logical CPUs only. No foreground QoS override or thread pinning is enabled by these results.
+
+### Reproducing the routing and filesystem experiments
+
+Check out the base revision recorded in each archive before applying its source patch. The native routing experiment requires Darwin arm64, Go 1.27.4 and libgit2 1.9.7 available through `pkg-config`. Both binary builds use the same patched tree. To extract and build the integrated comparison from the repository root, keep the archive file available across the checkout.
+
+```sh
+gzip -dc "$routing_archive" | jq -r '.integrated.sourcePatch' | git apply -
+go build -trimpath -pgo=off -o "$output/grouped" ./cmd/goplsd
+go build -trimpath -pgo=off -tags goplsd_libgit2_study -o "$output/native" ./cmd/goplsd
+go test -race -tags goplsd_libgit2_study -run '^TestNativeWarmGitAgainstCLI$' ./internal/workspace
+```
+
+Set `routing_archive` to the absolute path of `darwin-libgit2-routing.json.gz` and `output` to an existing directory. Use the Darwin driver documented above with `.supportedDriverDelta` applied to both arms. Use a disposable home and the same pinned local backend. The diagnostic windows and QoS probes are separate from the uninstrumented routing timings. The shared archive carries ordinal matches against the private oracle and individual timings. An exact data replay requires access to the frozen corpus.
+
+| Priority | Change | Measured reason | Acceptance check |
+| --- | --- | --- | --- |
+| 1 | Remove redundant external-directory reads in the ordinary fresh request. | External verification finished last 12/12 times. Its two directory membership passes took 109 ms together in the traced control. | Compare fresh answers, wall time, CPU and descriptor counts on both orders. Exercise permission revocation, missed notifications, directory rebinding, same-time writes, canceled requests and cleanup. |
+| 2 | Finish qualifying native Git routing for the supported common layout. | Zero warm Git launches on the traced one-worktree workload. | Keep direct independent and shared gopls in the comparison. Verify 1/5/10 active worktrees, 10-to-11 admission, the mixed editor case, configured Git compatibility and packaging before enabling it by default. |
+| 3 | Isolate the installed daemon's scheduling cost. | The serving thread's observed base priority was 20 for the standard agent and 31 for the shell and interactive agent. | Randomize launches under comparable load and measure runnable-to-running delay. Include whole-tree CPU and background contention in the decision. |
