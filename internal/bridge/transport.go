@@ -38,8 +38,16 @@ type frame struct {
 	bytes     int
 	cancelled bool
 	ticket    string
-	cohort    chan struct{}
+	cohort    *callCohort
 	delivery  *delivery
+}
+
+type callCohort struct {
+	ready        chan struct{}
+	checkMu      sync.Mutex
+	checkStarted bool
+	checkDone    chan struct{}
+	checkErr     error
 }
 
 type delivery struct {
@@ -64,7 +72,7 @@ type Transport struct {
 	ticket        uint64
 	cohortWindow  time.Duration
 	cohortEpoch   uint64
-	cohortReady   chan struct{}
+	cohortReady   *callCohort
 	cohortTimer   *time.Timer
 	closed        bool
 }
@@ -182,12 +190,12 @@ func (t *Transport) enableCallCohorts(window time.Duration) {
 // global manager admission limit can split one agent's simultaneous calls into
 // separate checkout observations. The quiet window affects scheduling only;
 // every call retains its own admission, cancellation, and result validation.
-func (t *Transport) joinCallCohortLocked() chan struct{} {
+func (t *Transport) joinCallCohortLocked() *callCohort {
 	if t.cohortWindow <= 0 {
 		return nil
 	}
 	if t.cohortReady == nil {
-		t.cohortReady = make(chan struct{})
+		t.cohortReady = &callCohort{ready: make(chan struct{}), checkDone: make(chan struct{})}
 	}
 	ready := t.cohortReady
 	t.cohortEpoch++
@@ -201,21 +209,23 @@ func (t *Transport) joinCallCohortLocked() chan struct{} {
 		if t.closed || t.cohortEpoch != epoch || t.cohortReady != ready {
 			return
 		}
-		close(ready)
+		close(ready.ready)
 		t.cohortReady = nil
 		t.cohortTimer = nil
 	})
 	return ready
 }
 
-func (t *Transport) waitCallCohort(ctx context.Context, request mcp.Request) error {
+type callCohortKey struct{}
+
+func (t *Transport) waitCallCohort(ctx context.Context, request mcp.Request) (context.Context, error) {
 	extra := request.GetExtra()
 	if extra == nil {
-		return contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil)
+		return ctx, contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil)
 	}
 	ticket := extra.Header.Get(callHeader)
 	t.mu.Lock()
-	var cohort chan struct{}
+	var cohort *callCohort
 	for _, pending := range t.pending {
 		if pending.ticket == ticket && ticket != "" {
 			cohort = pending.cohort
@@ -224,13 +234,46 @@ func (t *Transport) waitCallCohort(ctx context.Context, request mcp.Request) err
 	}
 	t.mu.Unlock()
 	if cohort == nil {
-		return nil
+		return ctx, nil
 	}
 	select {
-	case <-cohort:
-		return nil
+	case <-cohort.ready:
+		return context.WithValue(ctx, callCohortKey{}, cohort), nil
 	case <-ctx.Done():
-		return contract.NewError(contract.CodeCancelled, contract.Identity{}, ctx.Err())
+		return ctx, contract.NewError(contract.CodeCancelled, contract.Identity{}, ctx.Err())
+	}
+}
+
+// ShareCallCohortCheck runs one binding check for calls that arrived in the
+// same indexed transport burst. It does not retain evidence for a later burst.
+func ShareCallCohortCheck(ctx context.Context, check func(context.Context) error) error {
+	cohort, _ := ctx.Value(callCohortKey{}).(*callCohort)
+	if cohort == nil {
+		return check(ctx)
+	}
+	cohort.checkMu.Lock()
+	leader := !cohort.checkStarted
+	if leader {
+		cohort.checkStarted = true
+	}
+	done := cohort.checkDone
+	cohort.checkMu.Unlock()
+	if leader {
+		err := check(ctx)
+		cohort.checkMu.Lock()
+		cohort.checkErr = err
+		close(done)
+		cohort.checkMu.Unlock()
+		return err
+	}
+	select {
+	case <-done:
+		cohort.checkMu.Lock()
+		err := cohort.checkErr
+		cohort.checkMu.Unlock()
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -435,7 +478,7 @@ func (t *Transport) Close() error {
 		t.cohortTimer = nil
 	}
 	if t.cohortReady != nil {
-		close(t.cohortReady)
+		close(t.cohortReady.ready)
 		t.cohortReady = nil
 	}
 	t.mu.Unlock()

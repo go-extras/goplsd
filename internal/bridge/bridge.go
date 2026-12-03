@@ -132,7 +132,8 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 			stopLifetime := context.AfterFunc(lifetime, stop)
 			defer stopLifetime()
 			if selection.Indexed && method == "tools/call" {
-				if err := wire.waitCallCohort(callCtx, request); err != nil {
+				var err error
+				if callCtx, err = wire.waitCallCohort(callCtx, request); err != nil {
 					return nil, rpcError(err)
 				}
 			}

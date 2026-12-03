@@ -296,13 +296,36 @@ func TestIndexedCallsJoinOneTransportCohort(t *testing.T) {
 	c.Assert(secondCohort, qt.Equals, firstCohort)
 	extra, ok := first.Extra.(*mcp.RequestExtra)
 	c.Assert(ok, qt.IsTrue)
-	request := &mcp.ServerRequest[*mcp.ListToolsParams]{Extra: extra}
-	c.Assert(wire.waitCallCohort(t.Context(), request), qt.IsNil)
+	firstRequest := &mcp.ServerRequest[*mcp.ListToolsParams]{Extra: extra}
+	firstContext, err := wire.waitCallCohort(t.Context(), firstRequest)
+	c.Assert(err, qt.IsNil)
 	select {
-	case <-secondCohort:
+	case <-secondCohort.ready:
 	default:
 		t.Fatal("transport cohort did not release all simultaneous calls")
 	}
+	extra, ok = second.Extra.(*mcp.RequestExtra)
+	c.Assert(ok, qt.IsTrue)
+	secondRequest := &mcp.ServerRequest[*mcp.ListToolsParams]{Extra: extra}
+	secondContext, err := wire.waitCallCohort(t.Context(), secondRequest)
+	c.Assert(err, qt.IsNil)
+	started, release := make(chan struct{}), make(chan struct{})
+	var checks atomic.Int32
+	check := func(context.Context) error {
+		if checks.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return nil
+	}
+	checked := make(chan error, 2)
+	go func() { checked <- ShareCallCohortCheck(firstContext, check) }()
+	<-started
+	go func() { checked <- ShareCallCohortCheck(secondContext, check) }()
+	close(release)
+	c.Assert(<-checked, qt.IsNil)
+	c.Assert(<-checked, qt.IsNil)
+	c.Assert(checks.Load(), qt.Equals, int32(1))
 }
 
 func TestTransportDeliveryPin(t *testing.T) {
