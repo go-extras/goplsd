@@ -126,6 +126,11 @@ fall back to the ordinary full scan. This is an attach optimization; every
 latest request still verifies its own checkout. The
 [content-equivalent worktree report](equivalent-worktree-seed.md) separates the
 original five-run candidate from the review-hardened exact-content screen.
+The [diverged-worktree report](diverged-worktree-results.md) repeats that
+comparison after four existing files in different packages and one new file
+are unique in every worktree, both with a retained clean base and after a cold
+daemon restart. It records the reduced but still positive attach lead without
+claiming metadata-graph delta reuse.
 
 The scanner retains an immutable validation manifest with numeric node links,
 stable metadata, and the prior entry table. It still enumerates directories and
