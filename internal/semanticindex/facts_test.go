@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/tools/go/types/objectpath"
 )
 
 func TestCompilerExportReaderExtractsPackageDefinition(t *testing.T) {
@@ -104,7 +106,7 @@ func TestCompilerExportFailureFallsBackToObservedSource(t *testing.T) {
 	}
 }
 
-func TestSourcePositionSymbolsStableAcrossTypeChecks(t *testing.T) {
+func TestObjectPathSymbolsStableAcrossTypeChecks(t *testing.T) {
 	check := func(padFileSet bool) map[string]string {
 		t.Helper()
 		fset := token.NewFileSet()
@@ -126,9 +128,10 @@ func (T) Method() {}
 			t.Fatal(err)
 		}
 		got := make(map[string]string)
+		var encoder objectpath.Encoder
 		for identifier, object := range info.Defs {
 			if identifier.Name == "Field" || identifier.Name == "Method" {
-				got[identifier.Name] = symbol(fset, object)
+				got[identifier.Name] = symbol(fset, &encoder, object)
 			}
 		}
 		return got
@@ -140,9 +143,104 @@ func (T) Method() {}
 		t.Fatalf("symbols: want=%v got=%v", want, got)
 	}
 	for name, key := range want {
-		if got[name] != key || !strings.Contains(key, "fixture.go") {
+		if got[name] != key || !strings.Contains(key, "\x00object\x00") {
 			t.Fatalf("%s key: want %q got %q", name, key, got[name])
 		}
+	}
+}
+
+func TestExportedMethodAndFieldKeysSurviveRehydration(t *testing.T) {
+	const dependencySource = `package dependency
+
+type Item struct {
+	X, Y int
+}
+
+func (Item) Method() {}
+`
+	const consumerSource = `package consumer
+
+import "example.test/dependency"
+
+func Use(item dependency.Item) (int, int) {
+	item.Method()
+	return item.X, item.Y
+}
+`
+	newBatch := func() *packageBatch {
+		return &packageBatch{
+			fset: token.NewFileSet(), packages: make(map[string]*types.Package),
+			artifacts: make(map[string]*artifact), stats: &Work{StageNanos: make(map[string]int64)},
+		}
+	}
+	dependency := packageVersion{
+		input:   packageInput{Name: "dependency", ImportPath: "example.test/dependency"},
+		sources: []source{{name: "dependency/dependency.go", data: []byte(dependencySource)}},
+	}
+
+	sourceBatch := newBatch()
+	_, info, err := sourceBatch.checkTypes(dependency, &artifact{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	definitions := make(map[string]string)
+	var sourceEncoder objectpath.Encoder
+	for identifier, object := range info.Defs {
+		if identifier.Name == "X" || identifier.Name == "Y" || identifier.Name == "Method" {
+			definitions[identifier.Name] = symbol(sourceBatch.fset, &sourceEncoder, object)
+		}
+	}
+
+	producer := newBatch()
+	payload, err := producer.check(dependency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.sourceExports || len(payload.exports) == 0 {
+		t.Fatal("dependency did not produce reusable export data")
+	}
+	compilerExport := filepath.Join(t.TempDir(), "dependency.export")
+	if err := os.WriteFile(compilerExport, payload.exports, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, imported := range map[string]*artifact{
+		"deep-export":     payload,
+		"compiler-export": {compilerExport: compilerExport},
+	} {
+		t.Run(name, func(t *testing.T) {
+			consumer := newBatch()
+			consumer.artifacts["example.test/dependency"] = imported
+			_, info, err := consumer.checkTypes(packageVersion{
+				input:   packageInput{Name: "consumer", ImportPath: "example.test/consumer"},
+				sources: []source{{name: "consumer/consumer.go", data: []byte(consumerSource)}},
+			}, &artifact{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			uses := make(map[string]string)
+			var consumerEncoder objectpath.Encoder
+			for identifier, object := range info.Uses {
+				if identifier.Name == "X" || identifier.Name == "Y" || identifier.Name == "Method" {
+					uses[identifier.Name] = symbol(consumer.fset, &consumerEncoder, object)
+				}
+			}
+			for _, field := range []string{"X", "Y", "Method"} {
+				if uses[field] != definitions[field] {
+					t.Errorf("%s key after import = %q, want declaration key %q", field, uses[field], definitions[field])
+				}
+			}
+			if uses["X"] == uses["Y"] {
+				t.Errorf("same-line fields X and Y share key %q", uses["X"])
+			}
+			wantCompilerLoads := 0
+			if name == "compiler-export" {
+				wantCompilerLoads = 1
+			}
+			if consumer.stats.CompilerExportLoads != wantCompilerLoads {
+				t.Errorf("compiler export loads = %d, want %d", consumer.stats.CompilerExportLoads, wantCompilerLoads)
+			}
+		})
 	}
 }
 
@@ -165,6 +263,35 @@ func queryFixture(t *testing.T, layout, text string) *Engine {
 	return &Engine{checkouts: map[string]*checkout{
 		"fixture": {current: 1, versions: map[uint64]*snapshot{1: current}},
 	}}
+}
+
+func TestReferencesWithoutExternalDefinition(t *testing.T) {
+	const symbol = "example.test/dependency\x00object\x00Item.X"
+	facts := &plainFacts{
+		byFile: map[string][]occurrence{
+			"consumer.go": {{symbol: symbol, start: 10, end: 11, supported: true}},
+		},
+		defs: make(map[string]Span),
+		refs: map[string][]Span{symbol: {{File: "consumer.go", StartLine: 1, StartColumn: 1, EndLine: 1, EndColumn: 2}}},
+	}
+	current := &snapshot{packageSnapshot: packageSnapshot{base: packageSet{
+		"consumer": {artifact: &artifact{facts: facts}, workspace: true},
+	}}, checkout: "fixture", number: 1}
+	index := &Engine{checkouts: map[string]*checkout{
+		"fixture": {current: 1, versions: map[uint64]*snapshot{1: current}},
+	}}
+	query := Query{Checkout: "fixture", Generation: 1, File: "consumer.go", Offset: 10}
+	result, err := index.Lookup(t.Context(), query, true)
+	if err != nil || len(result.Locations) != 1 || result.Locations[0].File != "consumer.go" {
+		t.Fatalf("external references = %+v, %v", result, err)
+	}
+	query.IncludeDeclaration = true
+	if _, err := index.Lookup(t.Context(), query, true); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("external references with declaration returned %v, want unsupported", err)
+	}
+	if _, err := index.Lookup(t.Context(), query, false); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("external definition returned %v, want unsupported", err)
+	}
 }
 
 func fixtureQuery(text, anchor string, shift int) Query {

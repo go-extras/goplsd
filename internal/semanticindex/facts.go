@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/tools/go/gcexportdata"
+	"golang.org/x/tools/go/types/objectpath"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -370,7 +371,7 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 	return pkg, info, nil
 }
 
-func symbol(fset *token.FileSet, obj types.Object) string {
+func symbol(fset *token.FileSet, encoder *objectpath.Encoder, obj types.Object) string {
 	obj = originObject(obj)
 	if obj == nil || obj.Pkg() == nil || !obj.Pos().IsValid() {
 		return ""
@@ -378,10 +379,13 @@ func symbol(fset *token.FileSet, obj types.Object) string {
 	if obj.Parent() == obj.Pkg().Scope() {
 		return obj.Pkg().Path() + "\x00package\x00" + obj.Name()
 	}
-	// Workspace source names are logical checkout-relative identities. Their
-	// physical declaration positions are stable across independently checked
-	// copies of the same content and avoid rebuilding object paths for every
-	// method, field, and local occurrence.
+	// Methods and fields must survive export-data round trips. Export data does
+	// not preserve their source columns, and multiple fields may share one line.
+	if path, err := encoder.For(obj); err == nil {
+		return obj.Pkg().Path() + "\x00object\x00" + string(path)
+	}
+	// Object paths intentionally exclude local bindings. Their logical source
+	// position is stable across independently checked copies of the same content.
 	pos := fset.PositionFor(obj.Pos(), false)
 	return obj.Pkg().Path() + "\x00local\x00" + pos.String()
 }
@@ -830,6 +834,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 	a.refs = make(map[string][]Span)
 	// Release the type objects once this package has been indexed.
 	keys := make(map[types.Object]string)
+	var encoder objectpath.Encoder
 	methods := methodBuilder{
 		descriptors: make(map[*types.Func]*methodDescriptor),
 		receivers:   make(map[types.Object]*receiverMethodSet),
@@ -842,7 +847,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 		}
 		key, cached := keys[obj]
 		if !cached {
-			key = symbol(fset, obj)
+			key = symbol(fset, &encoder, obj)
 			keys[obj] = key
 		}
 		return key

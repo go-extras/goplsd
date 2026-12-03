@@ -186,12 +186,12 @@ class Candidate:
                 raise
             raise ValueError(f"{op} accepted a stale generation")
 
-    def query(self, query, offset, *, generation=None, history_tags=None):
+    def query(self, query, offset, *, generation=None, history_tags=None, operations=oracle.OPERATIONS):
         answers = {}
         operation_ms = {}
         number = self.generation if generation is None else generation
         historical = history_tags is not None
-        for op in oracle.OPERATIONS:
+        for op in operations:
             if self.layout_study:
                 started = time.monotonic_ns()
             answer = self.peer.call(op, self.query_params(query, offset, number, historical))
