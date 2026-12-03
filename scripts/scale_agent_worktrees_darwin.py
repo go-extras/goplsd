@@ -20,10 +20,19 @@ import time
 from darwin_process_tree import DarwinProcessTree
 import scale
 import scale_indexed_mcp as benchmark
+import scale_worktrees
 import shared_index_oracle as oracle
 
 
 ARMS = (benchmark.INDEXED, benchmark.INDEXED_BATCH, benchmark.SHARED, "independent-gopls")
+
+DIVERGED_FILES = (
+    ("internal/cli/root/root.go", "Root"),
+    ("config/projectconfig/config.go", "ProjectConfig"),
+    ("migration/schemadiff/schemadiff.go", "SchemaDiff"),
+    ("provider-sdk/provider/provider.go", "Provider"),
+)
+DIVERGED_NEW_FILE = "core/query/goplsd_diverged_agent.go"
 
 
 def executable_record(go, path):
@@ -101,7 +110,7 @@ def descriptor_headroom():
 
 def guard_product(tree, stop, record, start_free, backend):
     reader = DarwinProcessTree(backend)
-    while not stop.wait(0.25):
+    while True:
         free = descriptor_headroom()
         record["minSampledFree"] = min(record["minSampledFree"], free)
         if free < record["stopFloor"] or start_free - free >= record["maximumDrop"]:
@@ -111,6 +120,8 @@ def guard_product(tree, stop, record, start_free, backend):
         with tree.lock:
             roots = dict(tree.roots)
         if not roots:
+            if stop.wait(0.25):
+                return
             continue
         for pid, role in roots.items():
             count = reader.count_fds(pid)
@@ -119,6 +130,8 @@ def guard_product(tree, stop, record, start_free, backend):
                 record["peakPerProcessFDRole"] = role
         row = reader.sample(roots, memory=True)
         if not row:
+            if stop.wait(0.25):
+                return
             continue
         footprint = row.get("physicalFootprintBytes") or 0
         record["validProductSamples"] += 1
@@ -128,9 +141,53 @@ def guard_product(tree, stop, record, start_free, backend):
             print("stopping before excessive process-tree memory pressure", file=sys.stderr, flush=True)
             os.kill(os.getpid(), signal.SIGINT)
             return
+        if stop.wait(0.25):
+            return
 
 
-def run_cell(args, arm, probes, prepared):
+def failed_cell(args, arm, probes, tree, runtime, env, guard, seed, clients,
+                attaches, initial, cpu_before, phase, exc):
+    try:
+        partial = tree.read(True)
+    except RuntimeError:
+        partial = {
+            "cpuSeconds": 0.0,
+            "physicalFootprintBytes": None,
+            "physicalFootprintByRoleBytes": None,
+            "processCount": 0,
+            "rootProcessCount": 0,
+            "descriptors": None,
+        }
+    service = None
+    if arm in benchmark.INDEXED_ARMS:
+        try:
+            service = benchmark.service_state(args, runtime, env)
+        except Exception:  # noqa: BLE001 -- preserve the primary benchmark failure.
+            pass
+    cpu_after = partial["cpuSeconds"]
+    return {
+        "mode": arm,
+        "requestedAgentClients": len(probes),
+        "agentClients": len(clients),
+        "editors": 0,
+        "seed": seed,
+        "attachMs": attaches,
+        "attachTreeCPUSeconds": 0.0 if cpu_before is None else cpu_after - cpu_before,
+        "initial": initial,
+        "steady": [partial],
+        "steadyPhysicalFootprintBytes": partial["physicalFootprintBytes"],
+        "sampledPeakPhysicalFootprintBytes": max(
+            tree.peak, guard["peakSampledProductFootprintBytes"]
+        ),
+        "service": service,
+        "descriptorGuard": guard,
+        "verifiedQueryPairs": sum(len(item["queries"]) for item in initial),
+        "failurePhase": phase,
+        **scale_worktrees.failure(exc),
+    }
+
+
+def run_cell(args, arm, probes, prepared, seed_probes):
     start_free = descriptor_headroom()
     if start_free < args.start_fd_floor:
         raise RuntimeError("insufficient system file-descriptor headroom")
@@ -164,17 +221,47 @@ def run_cell(args, arm, probes, prepared):
             target=guard_product, args=(tree, stop, guard, start_free, args.backend), daemon=True
         )
         guardian.start()
+        failure_recorded = False
         try:
             with benchmark.product(args, env, runtime, arm, tree, prepared / "repository"), contextlib.ExitStack() as stack:
+                seed = None
+                if seed_probes:
+                    started = time.monotonic_ns()
+                    seed = {"queries": []}
+                    phase = "seed-open"
+                    try:
+                        with benchmark.agent(args, env, runtime, arm, seed_probes[0].root, tree) as client:
+                            phase = "seed-initialize"
+                            handshake, ready = client.initialize()
+                            seed.update(initializeMs=handshake, workspaceReadyMs=ready)
+                            phase = "seed-query"
+                            seed["queries"] = [benchmark.observe_query(client, probe) for probe in seed_probes]
+                    except Exception as exc:  # noqa: BLE001 -- persist the failed observation.
+                        seed["elapsedMs"] = (time.monotonic_ns() - started) / 1e6
+                        failure_recorded = True
+                        return failed_cell(
+                            args, arm, probes, tree, runtime, env, guard, seed, [], [], [], None, phase, exc
+                        )
+                    seed["elapsedMs"] = (time.monotonic_ns() - started) / 1e6
                 cpu_before = tree.read(False)["cpuSeconds"]
                 clients = []
                 attaches = []
                 initial = []
                 for target in probes:
                     started = time.monotonic_ns()
-                    client = stack.enter_context(benchmark.agent(args, env, runtime, arm, target[0].root, tree))
-                    handshake, ready = client.initialize()
-                    answers = [benchmark.observe_query(client, probe) for probe in target]
+                    phase = "client-open"
+                    try:
+                        client = stack.enter_context(benchmark.agent(args, env, runtime, arm, target[0].root, tree))
+                        phase = "client-initialize"
+                        handshake, ready = client.initialize()
+                        phase = "client-query"
+                        answers = [benchmark.observe_query(client, probe) for probe in target]
+                    except Exception as exc:  # noqa: BLE001 -- persist the failed observation.
+                        failure_recorded = True
+                        return failed_cell(
+                            args, arm, probes, tree, runtime, env, guard, seed, clients,
+                            attaches, initial, cpu_before, phase, exc
+                        )
                     clients.append(client)
                     attaches.append((time.monotonic_ns() - started) / 1e6)
                     initial.append({"initializeMs": handshake, "workspaceReadyMs": ready, "queries": answers})
@@ -197,8 +284,9 @@ def run_cell(args, arm, probes, prepared):
                     steady.append(tree.read(True))
                 memory = [row["physicalFootprintBytes"] for row in steady]
                 service = benchmark.service_state(args, runtime, env) if arm in benchmark.INDEXED_ARMS else None
+                expected_contexts = len(probes) + (1 if seed_probes else 0)
                 if service and (
-                    service["indexedContexts"] != 10
+                    service["indexedContexts"] != expected_contexts
                     or service["nativeBackends"]
                     or service["nativeSessions"]
                     or service["editorSessions"]
@@ -209,6 +297,7 @@ def run_cell(args, arm, probes, prepared):
                     "mode": arm,
                     "agentClients": len(clients),
                     "editors": 0,
+                    "seed": seed,
                     "attachMs": attaches,
                     "attachTreeCPUSeconds": attach_cpu,
                     "initial": initial,
@@ -229,8 +318,72 @@ def run_cell(args, arm, probes, prepared):
         finally:
             stop.set()
             guardian.join()
-            if guard["validProductSamples"] == 0:
+            if guard["validProductSamples"] == 0 and not failure_recorded:
                 raise RuntimeError("no owned-tree descriptor samples")
+
+
+def append_diverged_marker(root, relative, label, number):
+    path = root / relative
+    data = path.read_bytes()
+    if not data.endswith(b"\n"):
+        raise ValueError(f"diverged source lacks a final newline: {relative}")
+    identifier = f"goplsdDivergedAgent{number:02}{label}"
+    marker = f'\nconst {identifier} = "agent-{number:02}-{label.lower()}"\n'.encode()
+    if identifier.encode() in data:
+        raise ValueError(f"diverged marker already exists: {relative}")
+    path.write_bytes(data + marker)
+
+
+@contextlib.contextmanager
+def worktree_targets(args, prepared, fixture, expected):
+    if args.worktree_state == "identical":
+        yield ([
+            benchmark.shared.probes(prepared / f"w{number:02}", fixture, expected)
+            for number in range(1, 11)
+        ], None)
+        return
+
+    repository = prepared / "repository"
+    env = oracle.environment(prepared, args.go, prepared)
+    revision = oracle.verify_prepared(prepared, args.corpus)["revision"]
+    roots = []
+    try:
+        for number in range(1, 11):
+            root = prepared / f"diverged-{number:02}"
+            if root.exists():
+                raise ValueError(f"diverged worktree already exists: {root.name}")
+            oracle.add_worktree(repository, root, revision, env)
+            roots.append(root)
+            for relative, label in DIVERGED_FILES:
+                append_diverged_marker(root, relative, label, number)
+            new_file = root / DIVERGED_NEW_FILE
+            new_file.write_text(
+                "package query\n\n"
+                f'const goplsdDivergedAgent{number:02}Query = "agent-{number:02}-query"\n',
+                encoding="utf-8",
+            )
+            status = scale.git(root, "status", "--porcelain", "--untracked-files=all", env=env)
+            # scale.git strips the complete command output, including the
+            # leading worktree-status column of its first line.
+            wanted = {f"M {relative}" for relative, _ in DIVERGED_FILES}
+            wanted.add(f"?? {DIVERGED_NEW_FILE}")
+            observed = {line.strip() for line in status.splitlines()}
+            if observed != wanted:
+                raise ValueError(
+                    f"unexpected diverged worktree status: {root.name}: "
+                    f"observed={sorted(observed)!r} wanted={sorted(wanted)!r}"
+                )
+
+        # Keep the owner-approved young-file rule out of this graph-reuse
+        # comparison. Every arm receives the same stable mtime-plus-size inputs.
+        time.sleep(2.1)
+        targets = [benchmark.shared.probes(root, fixture, expected) for root in roots]
+        seed = benchmark.shared.probes(prepared / "w01", fixture, expected) if args.seed_clean_base else None
+        yield targets, seed
+    finally:
+        for root in reversed(roots):
+            if root.exists():
+                scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
 
 
 def evaluate(args):
@@ -241,10 +394,6 @@ def evaluate(args):
     fixture = oracle.query_fixture(args.corpus)
     if expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]:
         raise ValueError("prepared corpus and oracle differ")
-    targets = [
-        benchmark.shared.probes(args.prepared / f"w{number:02}", fixture, expected["variants"]["identical"])
-        for number in range(1, 11)
-    ]
     header = {
         "format": 1,
         "platform": {"os": "darwin", "architecture": os.uname().machine},
@@ -272,6 +421,13 @@ def evaluate(args):
         "roundsPerContext": args.rounds,
         "repetitions": args.repetitions,
         "arms": args.arms,
+        "worktreeState": args.worktree_state,
+        "seedCleanBase": args.seed_clean_base,
+        "divergedChanges": {
+            "modifiedFiles": [relative for relative, _ in DIVERGED_FILES] if args.worktree_state == "diverged" else [],
+            "newFile": DIVERGED_NEW_FILE if args.worktree_state == "diverged" else None,
+            "uniquePerWorktree": args.worktree_state == "diverged",
+        },
         "observations": [],
     }
     if args.resume:
@@ -282,21 +438,26 @@ def evaluate(args):
             raise ValueError("resume output does not match this experiment")
     else:
         result = header
-    completed = {(row["repeat"], row["mode"]) for row in result["observations"]}
-    for repeat in range(args.repetitions):
-        start = repeat % len(args.arms)
-        order = args.arms[start:] + args.arms[:start]
-        for arm in order:
-            if (repeat, arm) in completed:
-                continue
-            print(f"repeat {repeat + 1}/{args.repetitions} {arm}", flush=True)
-            row = run_cell(args, arm, targets, args.prepared)
-            row["repeat"] = repeat
-            result["observations"].append(row)
-            pending = args.output.with_suffix(".pending")
-            pending.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
-            pending.replace(args.output)
-            print(f"{arm} PASS attach={sum(row['attachMs']):.1f} warm={row['warmP50Ms']:.1f}", flush=True)
+    with worktree_targets(args, args.prepared, fixture, expected["variants"]["identical"]) as (targets, seed_probes):
+        completed = {(row["repeat"], row["mode"]) for row in result["observations"]}
+        for repeat in range(args.repetitions):
+            start = repeat % len(args.arms)
+            order = args.arms[start:] + args.arms[:start]
+            for arm in order:
+                if (repeat, arm) in completed:
+                    continue
+                print(f"repeat {repeat + 1}/{args.repetitions} {arm}", flush=True)
+                row = run_cell(args, arm, targets, args.prepared, seed_probes)
+                row["repeat"] = repeat
+                result["observations"].append(row)
+                pending = args.output.with_suffix(".pending")
+                pending.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
+                pending.replace(args.output)
+                if "failure" in row:
+                    print(f"{arm} FAIL admitted={row['agentClients']}/{row['requestedAgentClients']} "
+                          f"reason={row['failure']}", flush=True)
+                else:
+                    print(f"{arm} PASS attach={sum(row['attachMs']):.1f} warm={row['warmP50Ms']:.1f}", flush=True)
 
 
 def main():
@@ -318,23 +479,30 @@ def main():
     parser.add_argument("--maximum-fd-drop", type=int, default=10000)
     parser.add_argument("--footprint-limit-gib", type=int, default=32)
     parser.add_argument("--runtime-parent", type=Path, default=Path("/private/tmp"))
+    parser.add_argument("--worktree-state", choices=("identical", "diverged"), default="identical")
+    parser.add_argument("--seed-clean-base", action="store_true",
+                        help="attach and release one clean worktree before timing diverged worktrees")
+    parser.add_argument("--trace-log", type=Path, help="preserve broker diagnostics for a non-timing investigation")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     if args.output.exists() != args.resume or min(args.repetitions, args.rounds, args.fd_limit) < 1:
         parser.error("select a new output (or --resume) and positive limits")
     if len(args.arms) != len(set(args.arms)):
         parser.error("select unique arms")
+    if args.seed_clean_base and args.worktree_state != "diverged":
+        parser.error("--seed-clean-base requires --worktree-state=diverged")
     args.prepared = args.prepared.resolve()
     args.oracle = args.oracle.resolve()
     args.output = args.output.resolve()
     args.manifest = args.manifest.resolve()
     args.runtime_parent = args.runtime_parent.resolve()
+    if args.trace_log:
+        args.trace_log = args.trace_log.resolve()
     args.go = scale.resolve_go(args.go)
     args.mode = "ordinary"
     args.extended = True
     args.profiles = None
     args.timeout = 600
-    args.trace_log = None
     resource.setrlimit(resource.RLIMIT_NOFILE, (args.fd_limit, args.fd_limit))
     evaluate(args)
 

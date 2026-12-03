@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="510" viewBox="0 0 1180 510" role="img" aria-labelledby="title desc">
+<title id="title">Ten-agent worktree comparison</title>
+<desc id="desc">Attach time, warm semantic latency, and process-tree physical footprint across direct gopls and goplsd modes.</desc>
+<rect width="100%" height="100%" rx="24" fill="#0c1323"/>
+<text x="44" y="48" fill="#f7f9ff" font-family="system-ui,sans-serif" font-size="25" font-weight="700">Ten agents · diverged linked worktrees · five repetitions</text>
+<text x="44" y="76" fill="#9aa8c7" font-family="system-ui,sans-serif" font-size="14">live clean base; medians; labels show observed ranges. Lower is better.</text>
+<rect x="40" y="96" width="350" height="368" rx="16" fill="#131d32"/>
+<text x="58" y="128" fill="#f7f9ff" font-family="system-ui,sans-serif" font-size="17" font-weight="650">Attach wall time</text>
+<text x="58" y="149" fill="#8291b2" font-family="system-ui,sans-serif" font-size="12">s</text>
+<rect x="58" y="248.8" width="56" height="191.2" rx="8" fill="#ef8354"/>
+<text x="86.0" y="238.8" fill="#f7f9ff" text-anchor="middle" font-family="ui-monospace,monospace" font-size="12">74.0</text>
+<text x="86.0" y="458" fill="#9aa8c7" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10">1</text>
+<text x="86.0" y="476" fill="#647391" text-anchor="middle" font-family="ui-monospace,monospace" font-size="8">65.8–97.4</text>
+<rect x="136" y="227.0" width="56" height="213.0" rx="8" fill="#f6c85f"/>
+<text x="164.0" y="217.0" fill="#f7f9ff" text-anchor="middle" font-family="ui-monospace,monospace" font-size="12">82.4</text>
+<text x="164.0" y="458" fill="#9aa8c7" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10">2</text>
+<text x="164.0" y="476" fill="#647391" text-anchor="middle" font-family="ui-monospace,monospace" font-size="8">68.6–87.8</text>
+<rect x="214" y="311.4" width="56" height="128.6" rx="8" fill="#16b68a"/>
+<text x="242.0" y="301.4" fill="#f7f9ff" text-anchor="middle" font-family="ui-monospace,monospace" font-size="12">49.7</text>
+<text x="242.0" y="458" fill="#9aa8c7" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10">3</text>
+<text x="242.0" y="476" fill="#647391" text-anchor="middle" font-family="ui-monospace,monospace" font-size="8">43.1–64.7</text>
+<rect x="420" y="96" width="350" height="368" rx="16" fill="#131d32"/>
+<text x="438" y="128" fill="#f7f9ff" font-family="system-ui,sans-serif" font-size="17" font-weight="650">Warm semantic pair</text>
+<text x="438" y="149" fill="#8291b2" font-family="system-ui,sans-serif" font-size="12">ms</text>
+<rect x="438" y="227.0" width="56" height="213.0" rx="8" fill="#ef8354"/>
+<text x="466.0" y="217.0" fill="#f7f9ff" text-anchor="middle" font-family="ui-monospace,monospace" font-size="12">397.3</text>
+<text x="466.0" y="458" fill="#9aa8c7" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10">1</text>
+<text x="466.0" y="476" fill="#647391" text-anchor="middle" font-family="ui-monospace,monospace" font-size="8">338.1–654.4</text>
+<rect x="516" y="303.8" width="56" height="136.2" rx="8" fill="#f6c85f"/>
+<text x="544.0" y="293.8" fill="#f7f9ff" text-anchor="middle" font-family="ui-monospace,monospace" font-size="12">254.1</text>
+<text x="544.0" y="458" fill="#9aa8c7" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10">2</text>
+<text x="544.0" y="476" fill="#647391" text-anchor="middle" font-family="ui-monospace,monospace" font-size="8">193.5–329.3</text>
+<rect x="594" y="338.5" width="56" height="101.5" rx="8" fill="#16b68a"/>
+<text x="622.0" y="328.5" fill="#f7f9ff" text-anchor="middle" font-family="ui-monospace,monospace" font-size="12">189.4</text>
+<text x="622.0" y="458" fill="#9aa8c7" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10">3</text>
+<text x="622.0" y="476" fill="#647391" text-anchor="middle" font-family="ui-monospace,monospace" font-size="8">149.7–265.1</text>
+<rect x="800" y="96" width="350" height="368" rx="16" fill="#131d32"/>
+<text x="818" y="128" fill="#f7f9ff" font-family="system-ui,sans-serif" font-size="17" font-weight="650">Steady physical footprint</text>
+<text x="818" y="149" fill="#8291b2" font-family="system-ui,sans-serif" font-size="12">MiB · log scale</text>
+<rect x="818" y="227.0" width="56" height="213.0" rx="8" fill="#ef8354"/>
+<text x="846.0" y="217.0" fill="#f7f9ff" text-anchor="middle" font-family="ui-monospace,monospace" font-size="12">23179.8</text>
+<text x="846.0" y="458" fill="#9aa8c7" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10">1</text>
+<text x="846.0" y="476" fill="#647391" text-anchor="middle" font-family="ui-monospace,monospace" font-size="8">22733.5–23741.1</text>
+<rect x="896" y="240.8" width="56" height="199.2" rx="8" fill="#f6c85f"/>
+<text x="924.0" y="230.8" fill="#f7f9ff" text-anchor="middle" font-family="ui-monospace,monospace" font-size="12">12093.9</text>
+<text x="924.0" y="458" fill="#9aa8c7" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10">2</text>
+<text x="924.0" y="476" fill="#647391" text-anchor="middle" font-family="ui-monospace,monospace" font-size="8">11453.0–14303.9</text>
+<rect x="974" y="308.7" width="56" height="131.3" rx="8" fill="#16b68a"/>
+<text x="1002.0" y="298.7" fill="#f7f9ff" text-anchor="middle" font-family="ui-monospace,monospace" font-size="12">492.2</text>
+<text x="1002.0" y="458" fill="#9aa8c7" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10">3</text>
+<text x="1002.0" y="476" fill="#647391" text-anchor="middle" font-family="ui-monospace,monospace" font-size="8">486.9–508.6</text>
+<circle cx="48" cy="488" r="6" fill="#ef8354"/>
+<text x="60" y="493" fill="#c8d1e6" font-family="system-ui,sans-serif" font-size="13">1. Independent gopls</text>
+<circle cx="318" cy="488" r="6" fill="#f6c85f"/>
+<text x="330" y="493" fill="#c8d1e6" font-family="system-ui,sans-serif" font-size="13">2. Shared gopls</text>
+<circle cx="588" cy="488" r="6" fill="#16b68a"/>
+<text x="600" y="493" fill="#c8d1e6" font-family="system-ui,sans-serif" font-size="13">3. goplsd, one batch</text>
+</svg>

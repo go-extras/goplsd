@@ -247,10 +247,37 @@ func TestCloseSessionsStartsEveryKeeperBeforeWaiting(t *testing.T) {
 		}
 	}
 	cancel()
+	var closeErrors []error
 	select {
-	case <-closed:
+	case closeErrors = <-closed:
 	case <-time.After(time.Second):
 		t.Fatal("parallel keeper shutdown did not honor its shared deadline")
+	}
+	if len(closeErrors) != count {
+		t.Fatalf("close errors=%d, want %d", len(closeErrors), count)
+	}
+	for index, err := range closeErrors {
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("session %d close error=%v, want context canceled", index, err)
+		}
+	}
+	for _, peer := range peers {
+		if err := peer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Error(err)
+		}
+	}
+	for index, session := range sessions {
+		select {
+		case <-session.closed:
+		case <-time.After(time.Second):
+			t.Fatalf("session %d cleanup did not finish", index)
+		}
+	}
+	proc.mu.Lock()
+	remaining := len(proc.sessions)
+	proc.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("sessions remaining after cleanup: %d", remaining)
 	}
 }
 

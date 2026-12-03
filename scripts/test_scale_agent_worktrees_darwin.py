@@ -1,0 +1,101 @@
+import contextlib
+from pathlib import Path
+import sys
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+
+if sys.platform == "darwin":
+    import scale_agent_worktrees_darwin as agent_scale
+else:
+    agent_scale = None
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Darwin process-tree harness")
+class AgentWorktreeDarwinTests(unittest.TestCase):
+    class Tree:
+        def __init__(self, _backend):
+            self.lock = threading.Lock()
+            self.roots = {}
+            self.peak = 0
+
+        def read(self, memory):
+            return {
+                "cpuSeconds": 0.0,
+                "physicalFootprintBytes": 0 if memory else None,
+                "physicalFootprintByRoleBytes": {} if memory else None,
+                "processCount": 0,
+                "rootProcessCount": 0,
+                "descriptors": 0 if memory else None,
+            }
+
+    class Thread:
+        def __init__(self, **_kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def join(self):
+            pass
+
+    class Client:
+        def initialize(self):
+            raise RuntimeError("initialize failed")
+
+    @contextlib.contextmanager
+    def failing_agent(self, *_args, **_kwargs):
+        yield self.Client()
+
+    def run_failure(self, seed):
+        with tempfile.TemporaryDirectory() as directory:
+            prepared = Path(directory)
+            config = prepared / "repository" / ".git" / "config"
+            config.parent.mkdir(parents=True)
+            config.write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8")
+            probe = SimpleNamespace(root=prepared / "worktree")
+            targets = [[probe, probe]]
+            args = SimpleNamespace(
+                backend=prepared / "backend",
+                footprint_limit_gib=1,
+                go=prepared / "go",
+                maximum_fd_drop=100,
+                runtime_parent=prepared,
+                start_fd_floor=100,
+                stop_fd_floor=50,
+            )
+            patches = (
+                mock.patch.object(agent_scale, "descriptor_headroom", return_value=1000),
+                mock.patch.object(agent_scale, "ProductTree", self.Tree),
+                mock.patch.object(agent_scale.threading, "Thread", self.Thread),
+                mock.patch.object(agent_scale.oracle, "environment", return_value={}),
+                mock.patch.object(agent_scale.benchmark, "product", return_value=contextlib.nullcontext()),
+                mock.patch.object(agent_scale.benchmark, "agent", side_effect=self.failing_agent),
+            )
+            with contextlib.ExitStack() as stack:
+                for patch in patches:
+                    stack.enter_context(patch)
+                return agent_scale.run_cell(
+                    args, agent_scale.benchmark.SHARED, targets, prepared, [probe, probe] if seed else None
+                )
+
+    def test_seed_initialize_failure_is_preserved_without_guard_sample(self):
+        row = self.run_failure(seed=True)
+        self.assertEqual(row["failurePhase"], "seed-initialize")
+        self.assertEqual(row["failure"], "initialize failed")
+        self.assertEqual(row["descriptorGuard"]["validProductSamples"], 0)
+        self.assertEqual(row["agentClients"], 0)
+
+    def test_first_client_failure_is_preserved_without_guard_sample(self):
+        row = self.run_failure(seed=False)
+        self.assertEqual(row["failurePhase"], "client-initialize")
+        self.assertEqual(row["failure"], "initialize failed")
+        self.assertEqual(row["descriptorGuard"]["validProductSamples"], 0)
+        self.assertEqual(row["agentClients"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

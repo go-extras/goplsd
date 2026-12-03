@@ -28,7 +28,7 @@ def median_range(values):
     return {"median": statistics.median(values), "minimum": min(values), "maximum": max(values)}
 
 
-def load(paths):
+def load(paths, descriptor_limit):
     rows = []
     common = None
     arms = []
@@ -43,6 +43,7 @@ def load(paths):
             "clientsPerContext", "roundsPerContext", "repetitions",
         )}
         header.update({key: value[key] for key in ("system", "tools", "cache") if key in value})
+        header.update({key: value[key] for key in ("worktreeState", "seedCleanBase", "divergedChanges") if key in value})
         if common is None:
             common = header
         elif header != common:
@@ -63,6 +64,12 @@ def load(paths):
         for row in selected:
             if row["agentClients"] != 10 or row["editors"] != 0 or row["verifiedQueryPairs"] != 100:
                 raise ValueError(f"{arm} has an invalid workload topology")
+            seed = row.get("seed")
+            if common.get("seedCleanBase"):
+                if not seed or len(seed.get("queries", ())) != 2:
+                    raise ValueError(f"{arm} lacks the qualified clean-base seed")
+            elif seed is not None:
+                raise ValueError(f"{arm} unexpectedly used a clean-base seed")
             if len(row["attachMs"]) != 10 or len(row["initial"]) != 10 or len(row["warm"]) != 10:
                 raise ValueError(f"{arm} has an incomplete client cohort")
             if any(len(client) != common["roundsPerContext"] for client in row["warm"]):
@@ -70,15 +77,17 @@ def load(paths):
             guard = row["descriptorGuard"]
             if guard["validProductSamples"] < 1 or guard["minSampledFree"] < guard["stopFloor"]:
                 raise ValueError(f"{arm} lacks a valid descriptor guard")
-            if guard["peakPerProcessFDs"] > 224:
+            if guard["peakPerProcessFDs"] > descriptor_limit:
                 raise ValueError(f"{arm} exceeded the qualified per-process descriptor cap")
+            expected_contexts = 10 + (1 if common.get("seedCleanBase") else 0)
             if row.get("service") and (
-                row["service"]["indexedContexts"] != 10
+                row["service"]["indexedContexts"] != expected_contexts
                 or row["service"]["nativeBackends"]
                 or row["service"]["nativeSessions"]
                 or row["service"]["editorSessions"]
             ):
                 raise ValueError(f"{arm} used an unexpected indexed topology")
+    common["descriptorValidationLimit"] = descriptor_limit
     return common, arms, rows
 
 
@@ -155,13 +164,16 @@ def svg(summary):
         ("Warm semantic pair", "ms", "warmP50Ms", 1, False),
         ("Steady physical footprint", "MiB · log scale", "steadyPhysicalFootprintMiB", 1, True),
     ]
+    worktree_state = summary.get("worktreeState", "identical")
+    scenario = "live clean base" if summary.get("seedCleanBase") else "cold restart"
+    heading = f"Ten agents · {worktree_state} linked worktrees · five repetitions"
     output = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc">',
         '<title id="title">Ten-agent worktree comparison</title>',
         '<desc id="desc">Attach time, warm semantic latency, and process-tree physical footprint across direct gopls and goplsd modes.</desc>',
         '<rect width="100%" height="100%" rx="24" fill="#0c1323"/>',
-        '<text x="44" y="48" fill="#f7f9ff" font-family="system-ui,sans-serif" font-size="25" font-weight="700">Ten agents · linked worktrees · five repetitions</text>',
-        '<text x="44" y="76" fill="#9aa8c7" font-family="system-ui,sans-serif" font-size="14">Medians; labels show observed ranges. Lower is better.</text>',
+        f'<text x="44" y="48" fill="#f7f9ff" font-family="system-ui,sans-serif" font-size="25" font-weight="700">{heading}</text>',
+        f'<text x="44" y="76" fill="#9aa8c7" font-family="system-ui,sans-serif" font-size="14">{scenario}; medians; labels show observed ranges. Lower is better.</text>',
     ]
     panel_width = 350
     for panel_index, (title, unit, key, scale, logarithmic) in enumerate(panels):
@@ -200,8 +212,9 @@ def main():
     parser.add_argument("inputs", nargs="+", type=Path)
     parser.add_argument("--summary", type=Path, required=True)
     parser.add_argument("--figure", type=Path, required=True)
+    parser.add_argument("--descriptor-limit", type=int, default=224)
     args = parser.parse_args()
-    common, arms, rows = load(args.inputs)
+    common, arms, rows = load(args.inputs, args.descriptor_limit)
     result = summarize(common, arms, rows)
     args.summary.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
     args.figure.write_text(svg(result))
