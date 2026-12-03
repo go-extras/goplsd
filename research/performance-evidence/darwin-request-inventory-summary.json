@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "scope": "ten linked saved-file agent worktrees on Darwin arm64",
+  "baselineCommit": "89bf201a610e82876d4bcf71f4578b15b8bdf2a8",
+  "baselineBrokerSHA256": "a29f8d59e9acf47c4ec07f66c8628c4153d577ca9ab5e2babc4b47b0ec152c35",
+  "candidateBrokerSHA256": "5e6926f03b19f15d1fe366876926b77b4e640fa028a5947e6dcb64dceef3f98e",
+  "rawArtifact": "darwin-request-inventory-five.json.gz",
+  "rawArtifactSHA256": "83d9692959c797c9f5e6fa76eb8ef5429bcf6f931d027d72912f41c3438ee729",
+  "runsPerVariant": 5,
+  "verifiedQueryPairsPerVariant": 500,
+  "baseline": {
+    "warmP50Ms": {"median": 222.8587915, "min": 219.953125, "max": 229.944813},
+    "warmP95Ms": {"median": 340.627458, "min": 333.873083, "max": 355.316375},
+    "warmWallMs": {"median": 1905.884583, "min": 1899.358083, "max": 1917.962333},
+    "warmCPUSeconds": {"median": 7.63382025, "min": 7.622888292, "max": 7.6815985},
+    "attachWallMs": {"median": 11844.10954, "min": 11808.332583, "max": 11893.514041},
+    "attachCPUSeconds": {"median": 18.994177875, "min": 18.926110208, "max": 19.073793375},
+    "steadyPhysicalFootprintMiB": {"median": 426.195786, "min": 420.445763, "max": 444.133217},
+    "sampledPeakPhysicalFootprintMiB": {"median": 434.158768, "min": 425.924553, "max": 444.133217}
+  },
+  "candidate": {
+    "warmP50Ms": {"median": 192.1173335, "min": 184.157, "max": 200.6816665},
+    "warmP95Ms": {"median": 289.509709, "min": 282.35575, "max": 299.511625},
+    "warmWallMs": {"median": 1679.686042, "min": 1677.498917, "max": 1716.193042},
+    "warmCPUSeconds": {"median": 6.921995, "min": 6.911901625, "max": 7.091710292},
+    "attachWallMs": {"median": 11827.990415, "min": 11759.267833, "max": 20313.425418},
+    "attachCPUSeconds": {"median": 18.758734333, "min": 18.648131833, "max": 19.029690042},
+    "steadyPhysicalFootprintMiB": {"median": 428.961411, "min": 376.66449, "max": 441.148956},
+    "sampledPeakPhysicalFootprintMiB": {"median": 447.581329, "min": 429.377449, "max": 487.363289}
+  },
+  "candidateDeltaPercent": {
+    "warmP50": -13.794142,
+    "warmP95": -15.006937,
+    "warmWall": -11.868428,
+    "warmCPU": -9.324627,
+    "attachWall": -0.136094,
+    "attachCPU": -1.239556,
+    "steadyPhysicalFootprint": 0.64891,
+    "sampledPeakPhysicalFootprint": 3.091625
+  },
+  "pairedWarmP50": [
+    {"pair": 1, "baselineMs": 220.060667, "candidateMs": 191.175625, "deltaPercent": -13.125945},
+    {"pair": 2, "baselineMs": 219.953125, "candidateMs": 192.117334, "deltaPercent": -12.655329},
+    {"pair": 3, "baselineMs": 222.858792, "candidateMs": 184.157, "deltaPercent": -17.36606},
+    {"pair": 4, "baselineMs": 223.353771, "candidateMs": 200.681667, "deltaPercent": -10.15076},
+    {"pair": 5, "baselineMs": 229.944813, "candidateMs": 197.215709, "deltaPercent": -14.233461}
+  ],
+  "guards": {
+    "minimumSampledSystemFreeDescriptors": 233164,
+    "maximumPerProcessDescriptors": 199,
+    "configuredPerProcessLimit": 224,
+    "allRunsPassed": true
+  }
+}

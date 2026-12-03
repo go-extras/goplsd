@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title description">
+  <title id="title">Ten-agent warm request comparison</title>
+  <desc id="description">goplsd with APFS bulk inventory has the lowest warm median latency, CPU, and physical footprint among the compared modes.</desc>
+  <rect width="1280" height="720" rx="28" fill="#0b1220"/>
+  <text x="56" y="64" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="30" font-weight="700">Ten linked agent worktrees</text>
+  <text x="56" y="96" fill="#9aa8c7" font-family="system-ui,sans-serif" font-size="16">Five-run medians · same frozen fixture, backend, Go SDK, oracle, and harness · lower is better</text>
+
+  <g transform="translate(48 130)">
+    <rect width="376" height="516" rx="20" fill="#121d30" stroke="#22324d"/>
+    <text x="24" y="42" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="20" font-weight="650">Warm p50</text>
+    <text x="24" y="68" fill="#9aa8c7" font-family="system-ui,sans-serif" font-size="14">Definition + exact references, milliseconds</text>
+    <line x1="48" y1="116" x2="344" y2="116" stroke="#3a4b67" stroke-width="2"/>
+    <g fill="#71809c" font-family="system-ui,sans-serif" font-size="12" text-anchor="middle">
+      <text x="48" y="104">180</text><text x="122" y="104">200</text><text x="196" y="104">220</text><text x="270" y="104">240</text><text x="344" y="104">260</text>
+    </g>
+    <g stroke="#31415c" stroke-width="1">
+      <line x1="48" y1="112" x2="48" y2="388"/><line x1="122" y1="112" x2="122" y2="388"/><line x1="196" y1="112" x2="196" y2="388"/><line x1="270" y1="112" x2="270" y2="388"/><line x1="344" y1="112" x2="344" y2="388"/>
+    </g>
+    <g font-family="system-ui,sans-serif" font-size="15">
+      <text x="24" y="160" fill="#cbd5e1">Independent gopls</text><circle cx="204" cy="178" r="7" fill="#7386b7"/><text x="220" y="183" fill="#dbe4f3">222.11</text>
+      <text x="24" y="224" fill="#cbd5e1">Shared gopls</text><circle cx="158" cy="242" r="7" fill="#e28a36"/><text x="174" y="247" fill="#f4d0ad">209.75</text>
+      <text x="24" y="288" fill="#cbd5e1">PR #87 baseline</text><circle cx="207" cy="306" r="7" fill="#9f7aea"/><text x="223" y="311" fill="#decdf8">222.86</text>
+      <text x="24" y="352" fill="#e5fff9" font-weight="650">Bulk inventory</text><circle cx="93" cy="370" r="9" fill="#2dd4bf"/><text x="111" y="375" fill="#8ff3e7" font-weight="700">192.12</text>
+    </g>
+    <rect x="24" y="420" width="328" height="68" rx="14" fill="#0d2f31" stroke="#1c6864"/>
+    <text x="40" y="448" fill="#8ff3e7" font-family="system-ui,sans-serif" font-size="18" font-weight="700">8.4% ahead of shared gopls</text>
+    <text x="40" y="472" fill="#9fd8d3" font-family="system-ui,sans-serif" font-size="14">13.8% ahead of the exact PR #87 baseline</text>
+  </g>
+
+  <g transform="translate(452 130)">
+    <rect width="376" height="516" rx="20" fill="#121d30" stroke="#22324d"/>
+    <text x="24" y="42" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="20" font-weight="650">Warm process-tree CPU</text>
+    <text x="24" y="68" fill="#9aa8c7" font-family="system-ui,sans-serif" font-size="14">Seconds for the concurrent warm burst</text>
+    <g font-family="system-ui,sans-serif" font-size="14">
+      <text x="24" y="126" fill="#cbd5e1">Independent gopls</text><rect x="24" y="140" width="300" height="24" rx="7" fill="#7386b7"/><text x="334" y="157" fill="#dbe4f3">13.63</text>
+      <text x="24" y="208" fill="#cbd5e1">Shared gopls</text><rect x="24" y="222" width="186" height="24" rx="7" fill="#e28a36"/><text x="220" y="239" fill="#f4d0ad">8.46</text>
+      <text x="24" y="290" fill="#cbd5e1">PR #87 baseline</text><rect x="24" y="304" width="168" height="24" rx="7" fill="#9f7aea"/><text x="202" y="321" fill="#decdf8">7.63</text>
+      <text x="24" y="372" fill="#e5fff9" font-weight="650">Bulk inventory</text><rect x="24" y="386" width="152" height="24" rx="7" fill="#2dd4bf"/><text x="186" y="403" fill="#8ff3e7" font-weight="700">6.92</text>
+    </g>
+    <rect x="24" y="438" width="328" height="50" rx="14" fill="#0d2f31" stroke="#1c6864"/>
+    <text x="40" y="469" fill="#8ff3e7" font-family="system-ui,sans-serif" font-size="17" font-weight="700">9.3% less CPU than baseline</text>
+  </g>
+
+  <g transform="translate(856 130)">
+    <rect width="376" height="516" rx="20" fill="#121d30" stroke="#22324d"/>
+    <text x="24" y="42" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="20" font-weight="650">Steady physical footprint</text>
+    <text x="24" y="68" fill="#9aa8c7" font-family="system-ui,sans-serif" font-size="14">MiB for the complete owned product tree</text>
+    <g font-family="system-ui,sans-serif" font-size="14">
+      <text x="24" y="126" fill="#cbd5e1">Independent gopls</text><rect x="24" y="140" width="320" height="24" rx="7" fill="#7386b7"/><text x="344" y="126" fill="#dbe4f3" text-anchor="end">24,043</text>
+      <text x="24" y="208" fill="#cbd5e1">Shared gopls</text><rect x="24" y="222" width="180" height="24" rx="7" fill="#e28a36"/><text x="344" y="208" fill="#f4d0ad" text-anchor="end">13,541</text>
+      <text x="24" y="290" fill="#cbd5e1">PR #87 baseline</text><rect x="24" y="304" width="6" height="24" rx="3" fill="#9f7aea"/><text x="344" y="290" fill="#decdf8" text-anchor="end">426</text>
+      <text x="24" y="372" fill="#e5fff9" font-weight="650">Bulk inventory</text><rect x="24" y="386" width="6" height="24" rx="3" fill="#2dd4bf"/><text x="344" y="372" fill="#8ff3e7" font-weight="700" text-anchor="end">429</text>
+    </g>
+    <rect x="24" y="438" width="328" height="50" rx="14" fill="#0d2f31" stroke="#1c6864"/>
+    <text x="40" y="469" fill="#8ff3e7" font-family="system-ui,sans-serif" font-size="17" font-weight="700">96.8% below shared gopls</text>
+  </g>
+
+  <text x="56" y="690" fill="#71809c" font-family="system-ui,sans-serif" font-size="13">Direct controls are the prior fully interleaved five-run qualification; the APFS candidate is a separate five-pair before/after series with digest-identical inputs.</text>
+</svg>

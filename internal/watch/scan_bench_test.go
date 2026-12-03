@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -182,12 +183,23 @@ func BenchmarkScanExistingTreeReuse(b *testing.B) {
 	}
 	var frontierCount, prefixCount int
 	var largest int32
+	var directories, bulkDirectories, bulkChildren int
 	if previous.reuseTree != nil {
 		frontier, prefixes := manifestFrontier(previous.reuseTree, min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers)*4)
 		for _, index := range frontier {
 			largest = max(largest, previous.reuseTree.nodes[index].subtreeSize)
 		}
 		frontierCount, prefixCount = len(frontier), len(prefixes)
+		for index, node := range previous.reuseTree.nodes {
+			if !previous.Entries[node.path].Mode.IsDir() {
+				continue
+			}
+			directories++
+			if new(bulkDirectoryProof).canMatchDeep(previous.reuseTree, index) {
+				bulkDirectories++
+				bulkChildren += int(node.childCount)
+			}
+		}
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -203,6 +215,58 @@ func BenchmarkScanExistingTreeReuse(b *testing.B) {
 	b.ReportMetric(float64(prefixCount), "prefixes")
 	b.ReportMetric(float64(largest), "largest-subtree")
 	b.ReportMetric(float64(zeroIdentities), "zero-identities")
+	b.ReportMetric(float64(directories), "directories")
+	b.ReportMetric(float64(bulkDirectories), "bulk-directories")
+	b.ReportMetric(float64(bulkChildren), "bulk-children")
+}
+
+func BenchmarkScanExistingTreeReuseCohort(b *testing.B) {
+	raw := os.Getenv("GOPLSD_WATCH_BENCH_ROOTS")
+	if raw == "" {
+		b.Skip("GOPLSD_WATCH_BENCH_ROOTS is not set")
+	}
+	roots := filepath.SplitList(raw)
+	options := make([]Options, len(roots))
+	previous := make([]Snapshot, len(roots))
+	for index, root := range roots {
+		var err error
+		options[index], err = Pin(Options{Roots: []string{root}, MaxFiles: 100_000, MaxBytes: 2 << 30, MaxRegistrations: 1})
+		if err != nil {
+			b.Fatal(err)
+		}
+		previous[index], err = Scan(b.Context(), options[index])
+		if err != nil {
+			b.Fatal(err)
+		}
+		requireQualifiedReuse(b, previous[index])
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		var group sync.WaitGroup
+		group.Add(len(roots))
+		errs := make(chan error, len(roots))
+		for index := range roots {
+			go func() {
+				defer group.Done()
+				next, err := ScanReuse(b.Context(), options[index], previous[index])
+				if err == nil && next.HashedBytes != 0 {
+					err = fmt.Errorf("scan %d hashed %d bytes", index, next.HashedBytes)
+				}
+				if err == nil {
+					previous[index] = next
+				} else {
+					errs <- err
+				}
+			}()
+		}
+		group.Wait()
+		close(errs)
+		if err := <-errs; err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(len(roots)), "scans/op")
 }
 
 func BenchmarkScanExistingTreeCold(b *testing.B) {

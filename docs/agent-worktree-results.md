@@ -1,5 +1,11 @@
 # Ten-agent linked-worktree results
 
+> **Follow-up:** the [Darwin request-inventory optimization](request-inventory-optimization.md)
+> reduces the indexed-batch warm p50 from 222.86 ms to 192.12 ms across five
+> paired runs. That candidate is faster than both direct-control medians while
+> retaining the resource result below. This document preserves the original
+> PR #87 qualification as the baseline.
+
 ## Outcome
 
 For the qualified workload, the shared saved-file index delivers the intended

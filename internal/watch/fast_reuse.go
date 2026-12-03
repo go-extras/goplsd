@@ -30,6 +30,7 @@ const (
 type reuseManifest struct {
 	scope       Options // Pin owns the maps and slices for this immutable observation.
 	nodes       []reuseManifestNode
+	children    []int32
 	roots       []int
 	bulkShallow map[string]int
 	shallow     []reuseShallowRoot
@@ -40,6 +41,8 @@ type reuseManifest struct {
 type reuseManifestNode struct {
 	path        string
 	base        string
+	nameOffset  int32
+	childStart  int32
 	firstChild  int32
 	nextSibling int32
 	childCount  int32
@@ -92,7 +95,9 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		if base == "" {
 			return nil
 		}
-		manifest.nodes[index] = reuseManifestNode{path: path, base: base, firstChild: -1, nextSibling: -1}
+		name := filepath.Base(path)
+		manifest.nodes[index] = reuseManifestNode{path: path, base: base,
+			nameOffset: int32(len(path) - len(name)), childStart: -1, firstChild: -1, nextSibling: -1} // #nosec G115 -- path length is bounded by the platform.
 		indexByPath[path] = index
 		if !entry.Mode.IsDir() {
 			if !entry.Mode.IsRegular() {
@@ -129,6 +134,17 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 			size += manifest.nodes[child].subtreeSize
 		}
 		manifest.nodes[index].subtreeSize = size
+	}
+	manifest.children = make([]int32, 0, len(manifest.nodes)-len(manifest.roots))
+	for index := range manifest.nodes {
+		node := &manifest.nodes[index]
+		if node.childCount == 0 {
+			continue
+		}
+		node.childStart = int32(len(manifest.children)) // #nosec G115 -- len(nodes) was bounded by MaxInt32.
+		for child := node.firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
+			manifest.children = append(manifest.children, child)
+		}
 	}
 	shallowByPath := make(map[string]int, len(options.ShallowRoots))
 	for _, path := range options.ShallowRoots {
@@ -211,7 +227,6 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot) (Sna
 			}
 		}
 	}
-
 	workerLimit := min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers)
 	frontier, prefixes := manifestFrontier(manifest, workerLimit*4)
 	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) {
@@ -319,13 +334,18 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 		if err != nil {
 			return false
 		}
-		valid := os.SameFile(info, opened) && c.validateDirectory(ctx, directory, opened, entries, index)
-		if valid {
-			for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
+		valid := os.SameFile(info, opened)
+		bulk := valid && c.bulk.canMatchDeep(c.manifest, index) && c.validateBulkOpened(ctx, directory, opened, entries, index)
+		if !bulk && valid {
+			valid = valid && c.validateDirectory(ctx, directory, opened, entries, index)
+			for child := node.firstChild; valid && child >= 0; child = c.manifest.nodes[child].nextSibling {
 				if !c.validateNode(ctx, directory, entries, int(child)) {
 					valid = false
-					break
 				}
+			}
+			if valid {
+				after, err := directory.Stat(".")
+				valid = err == nil && os.SameFile(opened, after) && c.validateDirectoryFence(opened, after)
 			}
 		}
 		if valid {
@@ -367,7 +387,13 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, 
 	node := c.manifest.nodes[index]
 	entry := entries[node.path]
 	info, err := root.Stat(".")
-	if err != nil || !entry.Mode.IsDir() || info.Mode() != entry.Mode || !c.validateDirectory(ctx, root, info, entries, index) {
+	if err != nil || !entry.Mode.IsDir() || info.Mode() != entry.Mode {
+		return false
+	}
+	if c.bulk.canMatchDeep(c.manifest, index) && c.validateBulkOpened(ctx, root, info, entries, index) {
+		return true
+	}
+	if !c.validateDirectory(ctx, root, info, entries, index) {
 		return false
 	}
 	for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
@@ -377,6 +403,42 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, 
 	}
 	after, err := root.Stat(".")
 	return err == nil && os.SameFile(info, after) && c.validateDirectoryFence(info, after)
+}
+
+func (c *reuseParentCache) validateBulkOpened(ctx context.Context, directory *os.Root, opened fs.FileInfo,
+	entries map[string]Fingerprint, index int,
+) bool {
+	if !c.bulk.matchesDeep(ctx, directory, c.manifest, entries, index, c.cutoffTime()) {
+		return false
+	}
+	node := c.manifest.nodes[index]
+	for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
+		entry := entries[c.manifest.nodes[child].path]
+		if !entry.Mode.IsDir() {
+			continue
+		}
+		if c.bulk.canMatchDeep(c.manifest, int(child)) {
+			name := filepath.Base(c.manifest.nodes[child].path)
+			nested, childInfo, err := safefs.OpenDirectory(directory, name)
+			if err != nil || childInfo.Mode() != entry.Mode || !c.bulk.sameDeepDirectory(int(child), childInfo) ||
+				!c.validateBulkOpened(ctx, nested, childInfo, entries, int(child)) {
+				if nested != nil {
+					//nolint:errcheck // Validation already fails; a close failure cannot make the proof acceptable.
+					_ = nested.Close()
+				}
+				return false
+			}
+			if nested.Close() != nil {
+				return false
+			}
+			continue
+		}
+		if !c.validateNode(ctx, directory, entries, int(child)) {
+			return false
+		}
+	}
+	after, err := directory.Stat(".")
+	return err == nil && os.SameFile(opened, after) && c.validateDirectoryFence(opened, after)
 }
 
 func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.FileInfo, manifest *reuseManifest, entries map[string]Fingerprint, index int) bool {
@@ -702,10 +764,14 @@ func (c *reuseParentCache) validateDirectoryFence(before, after fs.FileInfo) boo
 }
 
 func (c *reuseParentCache) stableFile(modified time.Time) bool {
+	return !modified.After(c.cutoffTime())
+}
+
+func (c *reuseParentCache) cutoffTime() time.Time {
 	if c.cutoff.IsZero() {
 		c.cutoff = time.Now().Add(-sourceModTimeCutoff)
 	}
-	return !modified.After(c.cutoff)
+	return c.cutoff
 }
 
 func (c *reuseParentCache) validateShallowNode(ctx context.Context, entries map[string]Fingerprint, index int) bool {

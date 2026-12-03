@@ -146,6 +146,10 @@ frozen oracle. `indexed-mcp` sends two calls per semantic pair; `indexed-batch`
 sends one batch containing the same two operations and therefore performs one
 freshness validation per user task.
 
+The follow-up [Darwin request-inventory report](request-inventory-optimization.md)
+documents the APFS bulk verifier, five paired before-and-after product runs,
+and the resulting warm p50 lead over the prior direct-control medians.
+
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
 from the [request-trace patch](../research/goplsd-patches/request-trace.patch),
