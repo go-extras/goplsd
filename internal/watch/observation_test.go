@@ -83,6 +83,30 @@ func TestObservationSharesOnlyWithCallersRegisteredBeforeScan(t *testing.T) {
 	}
 }
 
+func TestDelayedObservationSharesInitialCohort(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var scans atomic.Int32
+	batcher := newDelayedObservationWithCleanup(func(context.Context) (bool, error) {
+		scans.Add(1)
+		return true, nil
+	}, nil, 20*time.Millisecond)
+	t.Cleanup(batcher.Close)
+	results := []<-chan observationResult{
+		runObservation(batcher, ctx),
+		runObservation(batcher, ctx),
+		runObservation(batcher, ctx),
+	}
+	for _, result := range results {
+		if observed := <-result; !observed.current || observed.err != nil {
+			t.Fatalf("delayed cohort received %+v", observed)
+		}
+	}
+	if scans.Load() != 1 {
+		t.Fatalf("initial cohort used %d scans, want 1", scans.Load())
+	}
+}
+
 func TestObservationCancellationKeepsOtherWaitersAndStopsUnusedScan(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stop()

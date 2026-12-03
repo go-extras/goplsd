@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 type observationBatch[T any] struct {
@@ -18,13 +19,15 @@ type observationBatch[T any] struct {
 // scan hasn't reached their files. A queued or completed scan is never cached
 // as evidence for a later call.
 type Observation[T any] struct {
-	mu      sync.Mutex
-	scan    func(context.Context) (T, error)
-	cleanup func()
-	active  *observationBatch[T]
-	pending *observationBatch[T]
-	closed  bool
-	once    sync.Once
+	mu         sync.Mutex
+	scan       func(context.Context) (T, error)
+	cleanup    func()
+	active     *observationBatch[T]
+	pending    *observationBatch[T]
+	startDelay time.Duration
+	startTimer *time.Timer
+	closed     bool
+	once       sync.Once
 }
 
 func NewObservation[T any](scan func(context.Context) (T, error)) *Observation[T] {
@@ -33,6 +36,10 @@ func NewObservation[T any](scan func(context.Context) (T, error)) *Observation[T
 
 func newObservationWithCleanup[T any](scan func(context.Context) (T, error), cleanup func()) *Observation[T] {
 	return &Observation[T]{scan: scan, cleanup: cleanup}
+}
+
+func newDelayedObservationWithCleanup[T any](scan func(context.Context) (T, error), cleanup func(), delay time.Duration) *Observation[T] {
+	return &Observation[T]{scan: scan, cleanup: cleanup, startDelay: delay}
 }
 
 func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
@@ -50,7 +57,7 @@ func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
 	}
 	batch := b.pending
 	batch.waiters++
-	b.start()
+	b.scheduleStart()
 	b.mu.Unlock()
 	defer b.leave(batch)
 	select {
@@ -68,6 +75,10 @@ func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
 func (b *Observation[T]) Close() {
 	b.mu.Lock()
 	b.closed = true
+	if b.startTimer != nil {
+		b.startTimer.Stop()
+		b.startTimer = nil
+	}
 	if b.pending != nil {
 		b.pending.err = context.Canceled
 		close(b.pending.done)
@@ -97,16 +108,39 @@ func (b *Observation[T]) leave(batch *observationBatch[T]) {
 	}
 	if b.pending == batch {
 		b.pending = nil
+		if b.startTimer != nil {
+			b.startTimer.Stop()
+			b.startTimer = nil
+		}
 	}
 	if b.active == batch {
 		batch.cancel()
 	}
 }
 
+// scheduleStart gives the first batch a bounded cohort window. Callers that
+// arrive while an active scan is running already share the pending batch and
+// therefore start immediately when that scan completes.
+func (b *Observation[T]) scheduleStart() {
+	if b.closed || b.active != nil || b.pending == nil || b.startTimer != nil {
+		return
+	}
+	if b.startDelay <= 0 {
+		b.start()
+		return
+	}
+	b.startTimer = time.AfterFunc(b.startDelay, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.startTimer = nil
+		b.start()
+	})
+}
+
 // start runs under mu. The batch owns the worker context until the last
 // waiter leaves. No individual waiter can cancel a peer's observation.
 func (b *Observation[T]) start() {
-	if b.active != nil || b.pending == nil {
+	if b.closed || b.active != nil || b.pending == nil {
 		return
 	}
 	batch := b.pending
