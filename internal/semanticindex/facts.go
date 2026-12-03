@@ -415,10 +415,56 @@ func supported(obj types.Object) bool {
 
 func methodSignature(fn *types.Func) (string, bool) {
 	signature := fn.Signature()
-	withoutReceiver := types.NewSignatureType(nil, nil, nil, signature.Params(), signature.Results(), signature.Variadic())
+	withoutReceiver := types.NewSignatureType(nil, nil, nil,
+		unnamedMethodTuple(signature.Params()), unnamedMethodTuple(signature.Results()), signature.Variadic())
 	return types.TypeString(withoutReceiver, func(pkg *types.Package) string { return pkg.Path() }),
 		signature.RecvTypeParams().Len() != 0 || signature.TypeParams().Len() != 0 ||
 			trickyMethodType(signature.Params()) || trickyMethodType(signature.Results())
+}
+
+// Go method identity ignores parameter and result names, including names in
+// nested function types. Rebuild only the structural containers that can carry
+// a signature. Package-scope named types retain their stable package/name key;
+// local named declarations are marked uncertain by trickyMethodType.
+func unnamedMethodType(value types.Type) types.Type {
+	switch value := value.(type) {
+	case *types.Array:
+		return types.NewArray(unnamedMethodType(value.Elem()), value.Len())
+	case *types.Slice:
+		return types.NewSlice(unnamedMethodType(value.Elem()))
+	case *types.Pointer:
+		return types.NewPointer(unnamedMethodType(value.Elem()))
+	case *types.Map:
+		return types.NewMap(unnamedMethodType(value.Key()), unnamedMethodType(value.Elem()))
+	case *types.Chan:
+		return types.NewChan(value.Dir(), unnamedMethodType(value.Elem()))
+	case *types.Signature:
+		if value.TypeParams().Len() != 0 || value.RecvTypeParams().Len() != 0 {
+			return value
+		}
+		return types.NewSignatureType(nil, nil, nil,
+			unnamedMethodTuple(value.Params()), unnamedMethodTuple(value.Results()), value.Variadic())
+	case *types.Struct:
+		fields := make([]*types.Var, value.NumFields())
+		tags := make([]string, value.NumFields())
+		for i := range value.NumFields() {
+			field := value.Field(i)
+			fields[i] = types.NewField(field.Pos(), field.Pkg(), field.Name(), unnamedMethodType(field.Type()), field.Embedded())
+			tags[i] = value.Tag(i)
+		}
+		return types.NewStruct(fields, tags)
+	default:
+		return value
+	}
+}
+
+func unnamedMethodTuple(tuple *types.Tuple) *types.Tuple {
+	variables := make([]*types.Var, tuple.Len())
+	for i := range tuple.Len() {
+		variable := tuple.At(i)
+		variables[i] = types.NewVar(variable.Pos(), variable.Pkg(), "", unnamedMethodType(variable.Type()))
+	}
+	return types.NewTuple(variables...)
 }
 
 func trickyMethodType(value types.Type) bool {
@@ -449,7 +495,11 @@ func trickyMethodType(value types.Type) bool {
 			if value.TypeArgs().Len() != 0 || value.TypeParams().Len() != 0 {
 				return true
 			}
-			return false
+			// Package path and name uniquely identify package-scope named
+			// declarations. A function-local declaration can reuse the same
+			// printed name, so TypeString alone is not an identity proof.
+			object := value.Obj()
+			return object == nil || object.Pkg() == nil || object.Parent() != object.Pkg().Scope()
 		case *types.Signature:
 			return value.TypeParams().Len() != 0 || value.RecvTypeParams().Len() != 0 ||
 				visit(value.Params()) || visit(value.Results())
@@ -598,7 +648,7 @@ func (b *methodBuilder) receiver(fn *types.Func) *receiverMethodSet {
 }
 
 func (b *methodBuilder) namedReceiver(name *types.TypeName) *receiverMethodSet {
-	if name == nil || name.IsAlias() {
+	if name == nil {
 		return nil
 	}
 	return b.receiverFor(name, effectiveReceiver(name.Type()))
@@ -717,6 +767,7 @@ func methodSetImplements(concrete, contract *receiverMethodSet) (bool, bool) {
 		return false, true
 	}
 	concreteAt := 0
+	uncertain := false
 	for _, required := range contract.methods {
 		for concreteAt < len(concrete.methods) && concrete.methods[concreteAt].id < required.id {
 			concreteAt++
@@ -726,13 +777,14 @@ func methodSetImplements(concrete, contract *receiverMethodSet) (bool, bool) {
 		}
 		available := concrete.methods[concreteAt]
 		if available.tricky || required.tricky {
-			return false, true
+			uncertain = true
+			continue
 		}
 		if available.signature != required.signature {
 			return false, false
 		}
 	}
-	return true, false
+	return !uncertain, uncertain
 }
 
 func utf16Column(line []byte) int {

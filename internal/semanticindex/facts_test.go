@@ -330,6 +330,109 @@ func use(reader Reader, item Item, other Other, wrapper Wrapper, storage LoadSto
 	}
 }
 
+func TestMethodSignatureCorrespondenceAndUncertainty(t *testing.T) {
+	const text = `package fixture
+
+type NamedMethods interface {
+	Write(int)
+	Transform(func(int) string)
+}
+
+type NamedItem struct{}
+
+func (NamedItem) Write(value int) {}
+func (NamedItem) Transform(callback func(input int) (output string)) {}
+
+type PackageArg int
+type Writer struct{}
+
+func (Writer) Put(PackageArg) {}
+
+type AliasPinger = interface { Ping() }
+type Pinger struct{}
+
+func (Pinger) Ping() {}
+
+type FirstArg int
+type SecondArg int
+type Typed interface { Take(FirstArg) }
+type OtherTyped struct{}
+
+func (OtherTyped) Take(SecondArg) {}
+
+type SliceSender interface { Send([]int) }
+type VariadicSender struct{}
+
+func (VariadicSender) Send(...int) {}
+
+func use(named NamedMethods, item NamedItem, alias AliasPinger, pinger Pinger, writer Writer,
+	typed Typed, other OtherTyped, slice SliceSender, variadic VariadicSender) {
+	named.Write(1)
+	item.Write(1)
+	named.Transform(nil)
+	item.Transform(nil)
+	alias.Ping()
+	pinger.Ping()
+	typed.Take(0)
+	other.Take(0)
+	slice.Send(nil)
+	variadic.Send(1)
+
+	type PackageArg int
+	type Local interface { Put(PackageArg) }
+	var local Local
+	local.Put(0)
+	writer.Put(0)
+}
+`
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			for _, anchor := range []string{"named.Write(1)", "item.Write(1)", "named.Transform(nil)", "item.Transform(nil)"} {
+				query := fixtureQuery(text, anchor, strings.Index(anchor, ".")+1)
+				result, err := index.Lookup(t.Context(), query, true)
+				if err != nil || len(result.Locations) != 3 {
+					t.Fatalf("%s references = %+v, %v; want declaration and both calls", anchor, result, err)
+				}
+			}
+			alias := fixtureQuery(text, "alias.Ping()", len("alias."))
+			aliasReferences, err := index.Lookup(t.Context(), alias, true)
+			if err != nil || len(aliasReferences.Locations) != 3 {
+				t.Fatalf("alias interface references = %+v, %v; want declaration and both calls", aliasReferences, err)
+			}
+			for _, anchor := range []string{"typed.Take(0)", "other.Take(0)", "slice.Send(nil)", "variadic.Send(1)"} {
+				query := fixtureQuery(text, anchor, strings.Index(anchor, ".")+1)
+				result, err := index.Lookup(t.Context(), query, true)
+				if err != nil || len(result.Locations) != 2 {
+					t.Fatalf("%s references = %+v, %v; want only its own declaration and call", anchor, result, err)
+				}
+			}
+
+			for _, anchor := range []string{"pinger.Ping()", "local.Put(0)", "writer.Put(0)"} {
+				query := fixtureQuery(text, anchor, strings.Index(anchor, ".")+1)
+				if _, err := index.Lookup(t.Context(), query, true); !errors.Is(err, ErrUnsupported) {
+					t.Fatalf("%s references returned %v, want unsupported", anchor, err)
+				}
+			}
+		})
+	}
+}
+
+func TestMethodSetDefiniteMismatchOverridesEarlierUncertainty(t *testing.T) {
+	apply := &methodDescriptor{id: "Apply", tricky: true}
+	read := &methodDescriptor{id: "Read", signature: "func()"}
+	stop := &methodDescriptor{id: "Stop", signature: "func()"}
+	concrete := &receiverMethodSet{methods: []*methodDescriptor{apply, read}}
+	contract := &receiverMethodSet{isInterface: true, methods: []*methodDescriptor{apply, read, stop}}
+	if match, uncertain := methodSetImplements(concrete, contract); match || uncertain {
+		t.Fatalf("missing method after a tricky pair = (%v, %v), want definite mismatch", match, uncertain)
+	}
+	contract.methods = contract.methods[:2]
+	if match, uncertain := methodSetImplements(concrete, contract); match || !uncertain {
+		t.Fatalf("otherwise complete tricky method set = (%v, %v), want uncertainty", match, uncertain)
+	}
+}
+
 func TestGenericReceiverMethodReferencesAreExplicitlyUnsupported(t *testing.T) {
 	const text = `package fixture
 

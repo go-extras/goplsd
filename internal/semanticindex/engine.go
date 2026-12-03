@@ -602,10 +602,16 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		})
 		if isMethod {
 			if method.descriptor.tricky || method.receiver.tricky {
+				if err := ctx.Err(); err != nil {
+					return Result{}, err
+				}
 				return Result{}, fmt.Errorf("%w: method correspondence requires structural unification", ErrUnsupported)
 			}
 			uncertain := false
 			s.each(func(pkg binding) bool {
+				if ctx.Err() != nil {
+					return false
+				}
 				if pkg.workspace && pkg.artifact.facts != nil {
 					corresponding, unknown := pkg.artifact.facts.correspondingMethods(method)
 					if unknown {
@@ -618,6 +624,9 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 				}
 				return true
 			})
+			if err := ctx.Err(); err != nil {
+				return Result{}, err
+			}
 			if uncertain {
 				return Result{}, fmt.Errorf("%w: method correspondence requires structural unification", ErrUnsupported)
 			}
