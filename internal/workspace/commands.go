@@ -55,10 +55,28 @@ type profileEvidenceCacheEntry struct {
 type Stats struct {
 	ProfileEvidenceHits   uint64 `json:"profileEvidenceHits"`
 	ProfileEvidenceMisses uint64 `json:"profileEvidenceMisses"`
+	GitEvidenceEntries    int    `json:"gitEvidenceEntries"`
+	GitEvidencePending    int    `json:"gitEvidencePending"`
+	GitEvidenceQualified  int    `json:"gitEvidenceQualified"`
 }
 
 func (r *Resolver) Stats() Stats {
-	return Stats{ProfileEvidenceHits: r.profileEvidenceHits.Load(), ProfileEvidenceMisses: r.profileEvidenceMisses.Load()}
+	r.gitEvidenceMu.Lock()
+	gitEvidenceEntries := len(r.gitEvidence)
+	var gitEvidencePending, gitEvidenceQualified int
+	for _, entry := range r.gitEvidence {
+		select {
+		case <-entry.ready:
+			if entry.proof != nil {
+				gitEvidenceQualified++
+			}
+		default:
+			gitEvidencePending++
+		}
+	}
+	r.gitEvidenceMu.Unlock()
+	return Stats{ProfileEvidenceHits: r.profileEvidenceHits.Load(), ProfileEvidenceMisses: r.profileEvidenceMisses.Load(),
+		GitEvidenceEntries: gitEvidenceEntries, GitEvidencePending: gitEvidencePending, GitEvidenceQualified: gitEvidenceQualified}
 }
 
 func NewResolver(goPath string, environment []string) *Resolver {
