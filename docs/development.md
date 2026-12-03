@@ -121,6 +121,8 @@ index stat data, and borrows only the already computed content digests. Young
 files, dirty files, untracked files, split or sparse indexes, merge stages,
 aliases, and unsupported layouts fall back to the ordinary full scan. This is
 an attach optimization; every latest request still verifies its own checkout.
+The [content-equivalent worktree report](equivalent-worktree-seed.md) records
+the five-run direct comparison with shared and independent gopls controls.
 
 The scanner retains an immutable validation manifest with numeric node links,
 stable metadata, and the prior entry table. It still enumerates directories and
