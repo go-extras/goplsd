@@ -27,7 +27,7 @@ const (
 	maxCalls                = 8
 	maxNotifications        = 64
 	maxBytes                = 8 << 20
-	indexedCallCohortWindow = time.Millisecond
+	indexedCallCohortWindow = 5 * time.Millisecond
 	ticketHeader            = "X-Goplsd-Notification"
 	receivedHeader          = "X-Goplsd-Received"
 	callHeader              = "X-Goplsd-Call"
@@ -44,6 +44,7 @@ type frame struct {
 
 type callCohort struct {
 	ready        chan struct{}
+	members      int
 	checkMu      sync.Mutex
 	checkStarted bool
 	checkDone    chan struct{}
@@ -198,10 +199,17 @@ func (t *Transport) joinCallCohortLocked() *callCohort {
 		t.cohortReady = &callCohort{ready: make(chan struct{}), checkDone: make(chan struct{})}
 	}
 	ready := t.cohortReady
+	ready.members++
 	t.cohortEpoch++
 	epoch := t.cohortEpoch
 	if t.cohortTimer != nil {
 		t.cohortTimer.Stop()
+	}
+	if ready.members == maxCalls {
+		close(ready.ready)
+		t.cohortReady = nil
+		t.cohortTimer = nil
+		return ready
 	}
 	t.cohortTimer = time.AfterFunc(t.cohortWindow, func() {
 		t.mu.Lock()
