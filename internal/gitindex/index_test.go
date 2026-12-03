@@ -163,7 +163,7 @@ func TestIndexCurrentRejectsReplacementWithMatchingMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	replacement := filepath.Join(filepath.Dir(path), "replacement")
-	if err := os.WriteFile(replacement, data, 0o600); err != nil {
+	if err := os.WriteFile(replacement, data, 0o600); err != nil { // #nosec G703 -- path belongs to the test fixture.
 		t.Fatal(err)
 	}
 	if err := os.Chtimes(replacement, info.ModTime(), info.ModTime()); err != nil {
