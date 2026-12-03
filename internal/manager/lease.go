@@ -581,21 +581,42 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 	if err != nil {
 		return nil, Metadata{}, err
 	}
+	e := l.entry
+	if e.spec.Indexed {
+		ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence, true, "")
+		if err != nil {
+			return nil, Metadata{}, err
+		}
+		defer finish()
+		return l.callIndexed(ctx, client, metadata, params)
+	}
+	for attempt := 0; ; attempt++ {
+		result, metadata, retry, err := l.callNative(parent, params, minSequence, int64(len(data)))
+		if attempt == 0 && retry && parent.Err() == nil {
+			if effect, classifyErr := editguard.Classify(params.Name); classifyErr == nil && effect == editguard.ReadOnly {
+				continue
+			}
+		}
+		return result, metadata, err
+	}
+}
+
+func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, minSequence uint64, bytes int64) (*mcp.CallToolResult, Metadata, bool, error) {
 	m, e := l.manager, l.entry
-	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence, e.spec.Indexed, "")
+	ctx, client, metadata, finish, err := l.begin(parent, bytes, minSequence, false, "")
 	if err != nil {
-		return nil, Metadata{}, err
+		return nil, Metadata{}, false, err
 	}
 	defer finish()
 	if e.spec.Indexed {
-		return l.callIndexed(ctx, client, metadata, params)
+		return nil, metadata, false, requestError(ctx, metadata.Identity, contract.CodeInvalidConfiguration, nil)
 	}
 	m.mu.Lock()
 	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
 	m.mu.Unlock()
 	arguments, err := editguard.PrepareArguments(policy, params.Name, params.Arguments)
 	if err != nil {
-		return nil, metadata, err
+		return nil, metadata, false, err
 	}
 	prepared := *params
 	prepared.Arguments = arguments
@@ -603,14 +624,22 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 	if err == nil {
 		proposal, checkErr := editguard.ValidateNative(ctx, policy, params.Name, result)
 		if checkErr != nil {
-			return nil, metadata, checkErr
+			return nil, metadata, false, checkErr
 		}
 		metadata.Proposal = proposal
 	}
 	if checkErr := l.accept(ctx, metadata, result); checkErr != nil {
-		return nil, metadata, checkErr
+		return nil, metadata, l.publishedSuccessor(metadata), checkErr
 	}
-	return result, metadata, err
+	return result, metadata, false, err
+}
+
+func (l *Lease) publishedSuccessor(previous Metadata) bool {
+	m, e := l.manager, l.entry
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.entries[e.spec.Key] == e && !m.closed && e.ctx.Err() == nil && e.fresh &&
+		e.identity != previous.Identity && e.sequence > previous.Sequence && e.session != nil && e.session.Identity() == e.identity
 }
 
 // CallSnapshotTool reads the explicitly named immutable indexed snapshot. It

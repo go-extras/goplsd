@@ -303,17 +303,14 @@ func TestNativeEditorIsolation(t *testing.T) {
 	c.Assert(alpha.Call(ctx, "workspace/symbol", map[string]any{"query": "AlphaMarker"}, &fenced), qt.IsNil)
 	for _, name := range []string{"api.go", "external.go"} {
 		path := filepath.Join(f.root, name)
-		info, err := os.Stat(path)
-		c.Assert(err, qt.IsNil)
 		if name == "api.go" {
 			writeEditorSource(t, f.root, "Save")
 		} else {
 			c.Assert(os.WriteFile(path, []byte("package fixture\nfunc ChangeSignal() {}\n"), 0o600), qt.IsNil)
 		}
-		c.Assert(os.Chtimes(path, info.ModTime(), info.ModTime()), qt.IsNil)
 	}
-	// The disk request rebuilds its keeper. Neither editor may lose its buffer
-	// or document version, and their unopened file must see the disk update.
+	// An ordinary disk save rebuilds the disk keeper. Neither editor may lose
+	// its buffer or document version, and their unopened file must see the update.
 	c.Assert(nativeText(t, ctx, disk, "go_search", map[string]any{"query": "Marker"}), qt.Contains, "SaveMarker")
 	assertMarkers("Save")
 	for _, agent := range []*mcp.ClientSession{a, b, disk} {

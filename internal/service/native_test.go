@@ -183,18 +183,9 @@ func nativeWorktreeCase(t *testing.T, backendPath string, nested, ignored bool) 
 	c.Assert(direct.Close(), qt.IsNil)
 	closeOne()
 	c.Assert(nativeText(t, ctx, two, "go_search", map[string]any{"query": "Worktree"}), qt.Contains, "WorktreeBetaSentinel")
-	// Preserve inode, length and mtime while changing content. A new keeper
-	// alone is insufficient with stock gopls's process-wide memoized filesystem.
-	times := map[string]time.Time{}
-	for _, name := range []string{"api.go", "use.go", "go.mod"} {
-		info, err := os.Stat(filepath.Join(child, name))
-		c.Assert(err, qt.IsNil)
-		times[name] = info.ModTime()
-	}
-	writeFixture(t, child, "Zeta")
-	for name, modified := range times {
-		c.Assert(os.Chtimes(filepath.Join(child, name), modified, modified), qt.IsNil)
-	}
+	// An ordinary saved edit must update only this worktree and must not require
+	// replacing the shared backend process.
+	writeFixtureSources(t, child, "Zeta")
 	c.Assert(nativeText(t, ctx, two, "go_search", map[string]any{"query": "Worktree"}), qt.Contains, "WorktreeZetaSentinel")
 	closeTwo()
 	// An old context ID cannot attach to a newly created checkout at the same path.
@@ -244,10 +235,15 @@ func gitRun(t *testing.T, ctx context.Context, directory string, args ...string)
 }
 func writeFixture(t *testing.T, root, sentinel string) {
 	t.Helper()
+	qt.New(t).Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/m1fixture\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	writeFixtureSources(t, root, sentinel)
+}
+
+func writeFixtureSources(t *testing.T, root, sentinel string) {
+	t.Helper()
 	c := qt.New(t)
-	for name, content := range map[string]string{"go.mod": "module example.com/m1fixture\n\ngo 1.26.11\n", "api.go": "package fixture\n\ntype Shared struct{}\nfunc Worktree" + sentinel + "Sentinel() Shared { return Shared{} }\n", "use.go": "package fixture\n\nvar Value = Worktree" + sentinel + "Sentinel()\nfunc Use(value Shared) Shared { return value }\n"} {
-		c.Assert(os.WriteFile(filepath.Join(root, name), []byte(content), 0o600), qt.IsNil)
-	}
+	c.Assert(os.WriteFile(filepath.Join(root, "api.go"), []byte("package fixture\n\ntype Shared struct{}\nfunc Worktree"+sentinel+"Sentinel() Shared { return Shared{} }\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "use.go"), []byte("package fixture\n\nvar Value = Worktree"+sentinel+"Sentinel()\nfunc Use(value Shared) Shared { return value }\n"), 0o600), qt.IsNil)
 }
 func waitService(t *testing.T, ctx context.Context, runtimeDir string) {
 	t.Helper()

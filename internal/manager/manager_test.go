@@ -351,6 +351,53 @@ func TestFreshnessReconstructsAndReconnectsIdleLeases(t *testing.T) {
 	code(t, err, contract.CodeNotReady)
 }
 
+func TestOnlyReadOnlyCallRetriesPublishedSuccessor(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		tool      string
+		wantCalls int64
+		wantRetry bool
+	}{
+		{name: "read only", tool: "go_search", wantCalls: 2, wantRetry: true},
+		{name: "proposal", tool: "go_diagnostics", wantCalls: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var calls atomic.Int64
+			spec := fixture(t, "successor-retry")
+			var m *Manager
+			var publish sync.Once
+			var publishErr error
+			f := &fakeFactory{onCall: func(ctx context.Context, s *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+				calls.Add(1)
+				publish.Do(func() {
+					publishErr = os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("updated"), 0o600)
+					if publishErr == nil {
+						m.mu.Lock()
+						entry := m.entries[spec.Key]
+						m.mu.Unlock()
+						publishErr = m.refresh(ctx, entry)
+					}
+				})
+				return nativeResult(s.loaded), nil
+			}}
+			m = newTestManager(t, f, nil)
+			lease := acquire(t, m, spec, "reader")
+			result, metadata, err := lease.CallTool(t.Context(), &mcp.CallToolParams{Name: test.tool}, 0)
+			c.Assert(publishErr, qt.IsNil)
+			if test.wantRetry {
+				c.Assert(err, qt.IsNil)
+				c.Assert(resultText(t, result), qt.Equals, "updated")
+				c.Assert(metadata.Identity, qt.Equals, lease.Metadata().Identity)
+			} else {
+				c.Assert(result, qt.IsNil)
+				code(t, err, contract.CodeStaleGeneration)
+			}
+			c.Assert(calls.Load(), qt.Equals, test.wantCalls)
+		})
+	}
+}
+
 func TestDiskWriteDuringNativeResultRejectsStaleResponse(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}

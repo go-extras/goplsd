@@ -276,13 +276,16 @@ a child remains independently selectable despite the parent's filters.
 
 ## Freshness and edit proposals
 
-Every admitted native semantic operation reconciles a bounded content-hash inventory
-before dispatch and checks it again before accepting the result. A detected
-change rebuilds the keeper, waits for initial load, validates package metadata,
-and reconnects that client's native MCP transport. The private backend's
-filesystem-cache generation patch prevents unchanged inode/mtime from defeating
-this reconstruction. Polling also discovers package additions, atomic file
-replacement, embedded resources, local dependencies and bulk Git changes.
+Every admitted native semantic operation reconciles a bounded source inventory
+before dispatch and checks it again before accepting the result. Stable files
+reuse their modification time and size; files younger than two seconds are read
+again. A detected source change rebuilds the keeper, waits for initial load,
+validates package metadata, and reconnects that client's native MCP transport.
+Polling also discovers package additions, atomic file replacement, embedded
+resources, local dependencies and bulk Git changes. If eager observation
+publishes a compatible successor while a native read-only tool is in flight,
+the broker replays the tool once within the original request deadline. Proposal
+tools are not replayed automatically.
 
 An opt-in indexed query can read the published immutable snapshot immediately.
 Indexed lookups and checkout verification can overlap within a context under
