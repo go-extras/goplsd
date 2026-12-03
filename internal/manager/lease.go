@@ -469,48 +469,21 @@ func (l *Lease) resultTooLarge(ctx context.Context, metadata Metadata, result an
 // change may cancel an unfinished external observation only when the session
 // can build privately and require a new complete proof before publication.
 func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session, expectedRevision string) (watch.Snapshot, bool, SnapshotReconcile, error) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	var current bool
-	var reconcile SnapshotReconcile
-	var externalErr error
-	var external sync.WaitGroup
-	external.Go(func() {
-		if observer, ok := session.(SnapshotObserver); ok {
-			current, reconcile, externalErr = observer.ObserveSnapshot(ctx)
-		} else {
-			current, externalErr = snapshotCurrent(ctx, session)
-		}
-		if externalErr != nil {
-			cancel(externalErr)
-		}
-	})
+	// Agent requests always verify their checkout. Dependency and SDK inputs are
+	// pinned when the context is attached and are deliberately not polled on the
+	// warm path. A changed build declaration makes declarationsMatch reject the
+	// generation; the replacement context then resolves those external inputs.
 	snapshot, err := checkout.Observe(ctx)
 	if err != nil {
-		cancel(err)
+		return snapshot, false, nil, err
 	}
-	if err == nil && snapshot.Revision != expectedRevision {
-		if direct, ok := session.(SnapshotSpeculativeReconciler); ok {
-			checkoutChanged := errors.New("checkout changed before external observation completed")
-			cancel(checkoutChanged)
-			external.Wait()
-			if cause := context.Cause(ctx); cause != checkoutChanged {
-				return snapshot, false, nil, cause
-			}
-			if externalErr == nil && current && reconcile != nil {
-				return snapshot, true, reconcile, nil
-			}
-			if externalErr == nil {
-				return snapshot, current, reconcile, nil
-			}
-			if !errors.Is(externalErr, context.Canceled) {
-				return snapshot, false, nil, externalErr
-			}
-			return snapshot, false, direct.ReconcileSnapshotSpeculative, nil
-		}
+	if snapshot.Revision == expectedRevision {
+		return snapshot, true, nil, nil
 	}
-	external.Wait()
-	return snapshot, current, reconcile, context.Cause(ctx)
+	if direct, ok := session.(SnapshotSpeculativeReconciler); ok {
+		return snapshot, true, direct.ReconcileSnapshotSpeculative, nil
+	}
+	return snapshot, true, nil, nil
 }
 
 func (l *Lease) checkObservationLocked(ctx context.Context, session Session, metadata Metadata, retry *indexedRetry) error {
@@ -608,21 +581,42 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 	if err != nil {
 		return nil, Metadata{}, err
 	}
+	e := l.entry
+	if e.spec.Indexed {
+		ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence, true, "")
+		if err != nil {
+			return nil, Metadata{}, err
+		}
+		defer finish()
+		return l.callIndexed(ctx, client, metadata, params)
+	}
+	for attempt := 0; ; attempt++ {
+		result, metadata, retry, err := l.callNative(parent, params, minSequence, int64(len(data)))
+		if attempt == 0 && retry && parent.Err() == nil {
+			if effect, classifyErr := editguard.Classify(params.Name); classifyErr == nil && effect == editguard.ReadOnly {
+				continue
+			}
+		}
+		return result, metadata, err
+	}
+}
+
+func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, minSequence uint64, bytes int64) (*mcp.CallToolResult, Metadata, bool, error) {
 	m, e := l.manager, l.entry
-	ctx, client, metadata, finish, err := l.begin(parent, int64(len(data)), minSequence, e.spec.Indexed, "")
+	ctx, client, metadata, finish, err := l.begin(parent, bytes, minSequence, false, "")
 	if err != nil {
-		return nil, Metadata{}, err
+		return nil, Metadata{}, false, err
 	}
 	defer finish()
 	if e.spec.Indexed {
-		return l.callIndexed(ctx, client, metadata, params)
+		return nil, metadata, false, requestError(ctx, metadata.Identity, contract.CodeInvalidConfiguration, nil)
 	}
 	m.mu.Lock()
 	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
 	m.mu.Unlock()
 	arguments, err := editguard.PrepareArguments(policy, params.Name, params.Arguments)
 	if err != nil {
-		return nil, metadata, err
+		return nil, metadata, false, err
 	}
 	prepared := *params
 	prepared.Arguments = arguments
@@ -630,14 +624,22 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 	if err == nil {
 		proposal, checkErr := editguard.ValidateNative(ctx, policy, params.Name, result)
 		if checkErr != nil {
-			return nil, metadata, checkErr
+			return nil, metadata, false, checkErr
 		}
 		metadata.Proposal = proposal
 	}
 	if checkErr := l.accept(ctx, metadata, result); checkErr != nil {
-		return nil, metadata, checkErr
+		return nil, metadata, l.publishedSuccessor(metadata), checkErr
 	}
-	return result, metadata, err
+	return result, metadata, false, err
+}
+
+func (l *Lease) publishedSuccessor(previous Metadata) bool {
+	m, e := l.manager, l.entry
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.entries[e.spec.Key] == e && !m.closed && e.ctx.Err() == nil && e.fresh &&
+		e.identity != previous.Identity && e.sequence > previous.Sequence && e.session != nil && e.session.Identity() == e.identity
 }
 
 // CallSnapshotTool reads the explicitly named immutable indexed snapshot. It

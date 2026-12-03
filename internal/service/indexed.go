@@ -116,6 +116,8 @@ func (p *indexPool) status() IndexStatus {
 		status.RetainedExternalBytes += owned.RetainedExternalBytes
 		status.ArtifactHits += owned.ArtifactHits
 		status.TypeChecks += owned.TypeChecks
+		status.CompilerExportLoads += owned.CompilerExportLoads
+		status.CompilerExportBytes += owned.CompilerExportBytes
 		status.ExternalBytes += owned.ExternalBytes
 		status.ExternalHashedBytes += owned.ExternalHashedBytes
 		status.ExternalGoCandidates += owned.ExternalGoCandidates
@@ -123,6 +125,12 @@ func (p *indexPool) status() IndexStatus {
 		status.ExternalObservations += owned.ExternalObservations
 		status.ExternalObservedHashedBytes += owned.ExternalObservedHashedBytes
 		status.ExternalObservedReusedBytes += owned.ExternalObservedReusedBytes
+		if status.StageNanos == nil {
+			status.StageNanos = make(map[string]int64)
+		}
+		for stage, elapsed := range owned.StageNanos {
+			status.StageNanos[stage] += elapsed
+		}
 	}
 	return status
 }
@@ -292,11 +300,12 @@ func (s *indexedSession) observeSnapshot(ctx context.Context) (*indexedSnapshot,
 }
 
 func (s *indexedSession) Barrier(ctx context.Context) error {
-	current, err := s.SnapshotCurrent(ctx)
-	if err == nil && !current {
-		err = contract.NewError(contract.CodeNotReady, s.Identity(), nil)
-	}
-	return err
+	// AttachObserved has completed package analysis and a dependency/SDK
+	// observation before the session is returned. The manager brackets this
+	// call with checkout inventories, so another external scan here would only
+	// duplicate the attachment proof. Later requests validate the checkout;
+	// build-configuration changes replace the context and attach again.
+	return s.available(ctx)
 }
 
 func (s *indexedSession) NotifyChanges(ctx context.Context, _ []watch.Event) error {

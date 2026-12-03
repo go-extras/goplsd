@@ -26,6 +26,12 @@ type discoveredInputs struct {
 
 func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, error) {
 	stats := builder.stats
+	if retained, ok, err := reuseSiblingMetadata(ctx, p, prior, builder); err != nil {
+		return discoveredInputs{}, err
+	} else if ok {
+		stats.MetadataReuses++
+		return retained, nil
+	}
 	if retained, ok := reuseMetadata(ctx, p, prior, builder); ok {
 		stats.MetadataReuses++
 		return retained, nil
@@ -145,6 +151,15 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 	checkedBeforeDiscovery := p.goHeaders && reuseObservation
 	if prior != nil && discovery.external == prior.external && (checkedBeforeDiscovery || discovery.workspace == prior.workspace) {
 		stats.MetadataMatches++
+		return discovery, nil
+	}
+	if p.inputs != nil && p.goHeaders {
+		// The manager supplies a complete checkout inventory before discovery
+		// and validates it again before serving this generation. The external
+		// witness covers selected files, directory membership, module files, and
+		// unselected Go headers over the same interval. Repeating go list cannot
+		// strengthen those byte and membership proofs; it only recompiles export
+		// data that the first qualified load already made available.
 		return discovery, nil
 	}
 	confirmed, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.maxBytes, stats)
@@ -384,9 +399,10 @@ type ExternalObservation struct {
 	speculative bool
 }
 
-// SpeculativeExternalObservation permits retained predecessor fingerprints for
-// a private candidate. Reconcile still verifies the entire external scope
-// after candidate analysis and before publication.
+// SpeculativeExternalObservation pins the predecessor's dependency inputs for
+// a private checkout-only candidate. The manager proves the checkout before
+// publication; a changed build configuration replaces the entire context and
+// performs a fresh dependency observation during attachment.
 func SpeculativeExternalObservation() ExternalObservation {
 	return ExternalObservation{speculative: true}
 }

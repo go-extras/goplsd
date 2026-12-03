@@ -72,13 +72,10 @@ func TestIndexedCheckoutEventPublishesBeforeQuery(t *testing.T) {
 	}
 	waitFor(func(v manager.ContextStatus) bool { return v.WatchingCheckout })
 	path := filepath.Join(child, "calls.go")
-	info, err := os.Stat(path)
-	c.Assert(err, qt.IsNil)
 	modified := strings.Replace(calls, "First ()", "Lookup()", 1)
 	c.Assert(modified, qt.HasLen, len(calls))
 	tmp := filepath.Join(child, "replacement")
 	c.Assert(os.WriteFile(tmp, []byte(modified), 0o600), qt.IsNil)
-	c.Assert(os.Chtimes(tmp, info.ModTime(), info.ModTime()), qt.IsNil)
 	c.Assert(os.Rename(tmp, path), qt.IsNil)
 	waitFor(func(v manager.ContextStatus) bool {
 		return v.ObservedUpdates > 0 && v.Identity.Generation > id.Identity.Generation

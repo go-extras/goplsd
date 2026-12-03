@@ -19,12 +19,13 @@ documents command examples, configuration, routing, freshness and policy limits.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 
-`mcp --indexed` selects single and batched saved-file definitions and references for the scoped
-profiles described in the [runtime guide](runtime.md#indexed-saved-file-queries).
-The service uses `internal/semanticindex` for package artifacts and immutable
-snapshots. The service tests exercise the selected wire tools over local IPC,
-including divergent worktrees and dependency changes with a preserved file size
-and modification time. Run them with
+`mcp --indexed` selects single and batched saved-file definitions and references
+for the scoped profiles described in the
+[runtime guide](runtime.md#indexed-saved-file-queries). The service uses
+`internal/semanticindex` for package artifacts and immutable snapshots. The
+service tests exercise the selected wire tools over local IPC, including
+divergent worktrees, ordinary saved-file changes, and dependency changes that
+force a new binding. Run them with
 `go test ./internal/service -run '^TestIndexedMCP'`. With the qualified backend
 selected through `GOPLSD_TEST_PRIVATE_GOPLS`, the
 `TestNativeEditorAndIndexedMCPIsolation` test compares exact definition and
@@ -80,121 +81,70 @@ checksum state. Use `go test ./internal/service -run
 '^TestIndexedMCPRejectsIncompleteModuleCache$'` for the offline native IPC
 regression.
 
-Inventory reads compare descriptor identity with the initial pathname and
-verify the pathname and metadata once more after reading. The scanner lists
-names through the checked directory handle and loads metadata for each
-selected entry. During an indexed save, a matching prior external observation
-can overlap Go metadata discovery.
-When a semantic request triggers in-place reconciliation, the broker can replay
-that request privately against the successor. Publication and delivery require
-both final input proofs to run after the private lookup. A request that follows
-a successor published by someone else still verifies the inputs after its own
-lookup.
+Every latest indexed request validates the complete saved source scope of its
+own worktree. That scope includes selected checkout packages, `go.work` modules,
+local replacements, explicit files, and directory membership where Git does not
+define the file list. Notifications never establish freshness; they only start
+the same validated rebuild before a request arrives.
 
-The same request can carry its successful external observation into
-reconciliation. It is eligible only for the same predecessor, Go package
-graph, and alternate-provider scope. With a qualified direct Go SDK, that
-matching graph can be confirmed by one loader invocation between the
-request's input observations and the successor's final input checks.
-For an ordinary edit that changes only selected Go function bodies, the
-successor can instead decode the retained qualified package graph. Eligibility
-requires the same checkout inventory predecessor, build tags, external input
-witness, selected source set, and loader-visible package/import/build headers.
-Changes to file membership, imports, build constraints, workspace declarations,
-module state, alternate providers, aliases, or external inputs use ordinary
-discovery or fail closed. Both final input observations still precede
-publication. The retained graph is compressed and independently capped at
-2 MiB per live checkout; an encoding failure only disables this fast path.
-If the checkout observation proves a local edit before the concurrent external
-observation finishes, the request can cancel its participation in that first
-external scan. The indexed session may build a private successor from the
-retained graph and retained predecessor fingerprints. This authority is
-separate from ordinary reconciliation and always requires a new complete
-external observation plus checkout validation after analysis and before
-publication. The retained external inventory is shared with an equivalent
-external witness and exists only when graph retention succeeded. Its package-key
-fingerprints use a sorted compressed representation capped at 4 MiB. A private
-rebuild borrows the immutable entry map already held by the observer when the
-pinned witness, revision, alias status, file count, and byte count agree.
-An observation of a changed scope drops the reference. The rebuild can then
-decode the original compressed entries. Encoding or decoding failures fall back
-to ordinary discovery. Index status reports the logical file count, retained
-compressed bytes, and speculative metadata reuses that borrowed entries
-(`externalInputBorrows`). Publication still verifies both live input scopes.
+A stable file is unchanged when its modification time and size match the prior
+observation. Files less than two seconds old are read again, following the
+conservative rule used by Go's module index. Equal-size edits with a restored
+old modification time are outside the supported contract. Workspace
+declarations and Git service files use the same metadata rule. Historical APFS
+generation-counter and full-content proofs remain research evidence, but no
+longer define production freshness.
 
-The scanner can also reuse a prior SHA-256 digest when a platform-qualified
-file identity proves that the pathname still names the same unchanged file.
-The optimization is deliberately narrower than metadata-only freshness: it is
-enabled only for qualified macOS generation counters and qualified Linux
-mounts with multigrain change timestamps, and otherwise reads and hashes the
-file. The [reconciliation report](indexed-mcp-reconciliation.md#reusing-qualified-content-identities)
-documents the safety boundary, measured result, and raw evidence.
-A full scan opens each directly verified shallow-only APFS root for the duration
-of its own read when the filesystem supplies a stable directory incarnation.
-The scoped open and final check both compare that incarnation to the original
-binding. It retains roots that also anchor explicit files, deep traversal,
-identity checks or Go-provider discovery until the end of the scan. Use
-`go test ./internal/watch -run '^TestShallowScanFitsDescriptorBudget$'` on Darwin
-with APFS to verify bounded admission under a low descriptor limit.
+Dependencies and the Go SDK are observed when a context attaches and when
+`go.mod`, `go.sum`, or `go.work` changes. They are not scanned on every semantic
+request. Configuration changes create a new binding before a result can be
+published. A compatible source-only successor retains the qualified package
+graph and rebuilds only the affected package delta. If eager observation
+publishes that successor while a native read-only tool is in flight, the broker
+replays the tool once under the original request deadline. Proposal tools are
+never replayed automatically.
 
-On APFS, the verifier can check selected regular files in a shallow package
-directory using two bounded `getattrlistbulk` passes. It compares each file's
-identity, nonzero generation, size, mode, and modification time. It checks
-directory membership separately using the pinned directory's identity,
-generation, timestamps, and current list and search access. A changed or
-unsupported directory is enumerated again. Individual file checks handle
-incomplete bulk results. Workers whose partitions intersect the same shallow
-directory share its bulk result within one observation. Each worker retains
-its own scalar fallback. Every directory stream closes in the same pass.
+Worktrees are modeled as a shared content base plus checkout-local replacements
+and removals. During attach, Git establishes the selected tree and its delta
+from the base. An identical clean sibling reuses the already analyzed package
+graph and artifacts without another `go list`, parse, or type-check pass. Sharing
+is keyed by verified content and build inputs rather than commit identity.
+External dependencies use compiler export data where available; malformed or
+unreadable export data falls back to the observed source path without publishing
+partial type identities.
 
-On qualified Linux and macOS hosts, the scanner also retains a compact directory
-validation manifest for an immutable snapshot. An unchanged observation
-validates path-contiguous subtrees with at most four workers, hashes inputs that
-do not have a safe content identity, and shares the previous fingerprint map
-instead of cloning it. Directory membership, shallow roots, explicit files,
-Go-provider presence, root identity, and the final revision remain part of the
-proof. Unsupported platforms and layouts, any mismatch, or any I/O failure
-fall back to a complete scan. The
-[parallel-validation result](indexed-mcp-reconciliation.md#parallel-validation-of-the-retained-inventory)
-records the production comparison and raw evidence.
+The scanner retains an immutable validation manifest with numeric node links,
+stable metadata, and the prior entry table. It still enumerates directories and
+checks the complete selected source set on every latest request. On Darwin,
+related linked worktrees share one parent FSEvents stream; stream failure removes
+the dead group so a later subscription can establish a replacement. Listener
+shutdown releases the native stream without holding the group lock.
 
-The indexed manager owns an optional native checkout listener per active
-context and joins it during retirement. A filesystem notification schedules a
-cancellable exact scan. A confirmed edit takes the existing publication lane
-and follows the normal external and final checkout proofs. Latest reads still
-verify their inputs. The service test
-`TestIndexedCheckoutEventPublishesBeforeQuery` makes an equal-size atomic
-replacement with restored mtime, waits for publication without sending a
-semantic request, and verifies divergent reference locations across worktrees.
+Warm Darwin routing validates the retained Git binding through the built-in Go
+reader. The supported linked-worktree path starts no system Git subprocess on a
+warm request. Unfamiliar layouts fail closed or use the ordinary discovery
+fallback during attach; they do not silently inherit another checkout's binding.
 
-Use the [recorded warm request trace](indexed-mcp-reconciliation.md#where-a-warm-macos-query-waits) to compare Git discovery with the two concurrent input checks. A checkout with unambiguous canonical Git output uses one process to verify its top-level, common, and worktree directories. Other output retains the per-path queries.
+The qualified ten-agent comparison and its raw observations are in the
+[agent worktree report](agent-worktree-results.md). Reproduce the Darwin run with
+the prepared fixture, frozen oracle, matched backend, and a fresh output path:
 
-For a retained binding on macOS, the system Git can report the primary checkout's common directory during the porcelain worktree listing. The resolver accepts the exact setup for a physical primary `.git` directory and checks its identity before and after the command. Git still verifies each selected worktree's membership after enumeration. Linked registrations, alternate executables and unfamiliar layouts use ordinary discovery. When the platform omits the requested setup output, the resolver remembers that capability for its lifetime. [Git setup tracing](https://git-scm.com/docs/git#Documentation/git.txt-GITTRACESETUP)
+```sh
+python3 scripts/scale_agent_worktrees_darwin.py corpus \
+  --prepared "$fixture" --oracle "$oracle" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --output "$raw"
+python3 scripts/scale_agent_worktrees_report.py "$raw" \
+  --summary "$summary" --figure "$figure"
+```
 
-On macOS a direct, qualified Go SDK can retain a content proof for its executable.
-Two equal nonzero Darwin data generations bracket the initial hash of the same
-inode. Each warm binding opens the file for reading and checks the current
-device, inode, birth time, and generation. A different or unavailable proof
-uses the full digest, including when a writable mapping suppresses generation
-information. The resolver still checks the SDK path, defaults, module, and
-checkout membership. See the [SDK routing trial](indexed-mcp-reconciliation.md#checking-the-go-executable-on-a-warm-route).
-
-The Linux journal retains coverage only for supported filesystems across the
-observed directory and file paths. It polls the mount namespace before reusing
-an inventory and holds read leases through the last verification of read
-opens. It watches the ancestors of explicit files and falls back when a
-Go-provider entry follows a symlink. A tracked inventory invalidated during
-its initial scan requires a fresh portable scan before publication. Separately,
-the editor's advisory inotify source bounds traversal work during registration
-and rearming. An incomplete rearm requests reconciliation and switches back
-to polling. The editor retries an initial observation that reports `NotReady`.
-
-On macOS, indexed checkout verification can hash one changed Go source of up to
-1 MiB through its pinned parent directory. For an atomic replacement it can
-also verify the existing parent and its complete membership. It checks the
-entire proposed manifest before returning the new inventory. Multiple edits,
-unrecognized change identities, unsupported layouts, and budget violations
-continue through the complete scan.
+The driver fixes ten linked worktrees, ten agent clients, no editor, eight warm
+definition/reference pairs per context, and five repetitions. It enforces
+per-process and system descriptor guards, samples the complete product process
+tree, preserves failed runs, and verifies every semantic answer against the
+frozen oracle. `indexed-mcp` sends two calls per semantic pair; `indexed-batch`
+sends one batch containing the same two operations and therefore performs one
+freshness validation per user task.
 
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths

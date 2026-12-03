@@ -304,7 +304,7 @@ func benchmarkChangedFile(b *testing.B, scan func(context.Context, Options, Snap
 	requireQualifiedReuse(b, previous)
 	var target string
 	for path, entry := range previous.Entries {
-		if goSource && (filepath.Ext(path) != ".go" || entry.Size > maximumRepairBytes) {
+		if goSource && filepath.Ext(path) != ".go" {
 			continue
 		}
 		if entry.Mode.IsRegular() && entry.Size != 0 && (target == "" || path < target) {

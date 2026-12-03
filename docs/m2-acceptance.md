@@ -7,7 +7,7 @@ artifacts. M3 research remains outside portable v1.
 
 | Story | Production implementation | Required evidence |
 | --- | --- | --- |
-| [S14 / #15](https://github.com/go-extras/goplsd/issues/15) | `lsp`, `editor list`, explicit `mcp --editor-session`; independent native sessions in `internal/editor`; versioned overlay edit guard | `TestNativeEditorIsolation`: two editors, three agents, unsaved definitions/diagnostics/rename, same-mtime disk changes, keeper reconstruction, stale handles and epoch recovery |
+| [S14 / #15](https://github.com/go-extras/goplsd/issues/15) | `lsp`, `editor list`, explicit `mcp --editor-session`; independent native sessions in `internal/editor`; versioned overlay edit guard | `TestNativeEditorIsolation`: two editors, three agents, unsaved definitions/diagnostics/rename, ordinary saved disk changes, keeper reconstruction, stale handles and epoch recovery |
 | [S26 / #27](https://github.com/go-extras/goplsd/issues/27) | Bounded LSP/MCP framing, callback ownership, cancellation/deadlines, saved-file and overlay freshness, authenticated IPC | Native package matrix; transport/manager/fault tests; race suite; actual foreign-user denial; all [M1 gates](m1-acceptance.md) remain required |
 | [S27 / #28](https://github.com/go-extras/goplsd/issues/28) | Per-user launchd integration, immutable installed versions and captured environment | Native macOS lifecycle fixture on amd64 and arm64; generated plist/escaping; interrupted activation and rollback |
 | [S28 / #29](https://github.com/go-extras/goplsd/issues/29) | Optional systemd user unit; foreground `serve`; graceful private shutdown | Native Linux lifecycle under a user manager, foreground packaged CLI smoke, ownership and failure fixtures |

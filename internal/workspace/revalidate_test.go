@@ -14,7 +14,7 @@ import (
 	"github.com/go-extras/goplsd/internal/project"
 )
 
-func TestBoundIndexedResolutionObservesContentAndTopology(t *testing.T) {
+func TestBoundIndexedResolutionDefersBuildInputsButObservesTopology(t *testing.T) {
 	c := qt.New(t)
 	r := testResolver(t)
 	sdk, program := testDirectSDK(t, r)
@@ -40,7 +40,7 @@ func TestBoundIndexedResolutionObservesContentAndTopology(t *testing.T) {
 	plain, err := r.Resolve(ctx, p, root, "", "backend")
 	c.Assert(err, qt.IsNil)
 	c.Assert(plain.ID, qt.Equals, bound.ID)
-	c.Assert(goCalls, qt.Equals, 3)
+	c.Assert(goCalls, qt.Equals, 2)
 
 	t.Run("equal-stat module bytes", func(t *testing.T) {
 		c := qt.New(t)
@@ -48,9 +48,8 @@ func TestBoundIndexedResolutionObservesContentAndTopology(t *testing.T) {
 		rewriteEqualStat(t, path, "example.com/shared", "example.com/edited")
 		t.Cleanup(func() { rewriteEqualStat(t, path, "example.com/edited", "example.com/shared") })
 		goCalls = 0
-		err := r.Revalidate(ctx, p, bound, "backend")
-		c.Assert(code(t, err), qt.Equals, contract.CodeStaleGeneration)
-		c.Assert(goCalls, qt.Equals, 3)
+		c.Assert(r.Revalidate(ctx, p, bound, "backend"), qt.IsNil)
+		c.Assert(goCalls, qt.Equals, 0)
 	})
 	t.Run("equal-stat SDK defaults", func(t *testing.T) {
 		c := qt.New(t)
@@ -60,9 +59,8 @@ func TestBoundIndexedResolutionObservesContentAndTopology(t *testing.T) {
 		rewriteEqualStat(t, path, before, after)
 		t.Cleanup(func() { rewriteEqualStat(t, path, after, before) })
 		goCalls = 0
-		err := r.Revalidate(ctx, p, bound, "backend")
-		c.Assert(code(t, err), qt.Equals, contract.CodeStaleGeneration)
-		c.Assert(goCalls, qt.Equals, 3)
+		c.Assert(r.Revalidate(ctx, p, bound, "backend"), qt.IsNil)
+		c.Assert(goCalls, qt.Equals, 0)
 	})
 	t.Run("vendor directory appears", func(t *testing.T) {
 		c := qt.New(t)
@@ -70,9 +68,8 @@ func TestBoundIndexedResolutionObservesContentAndTopology(t *testing.T) {
 		c.Assert(os.Mkdir(vendor, 0o700), qt.IsNil)
 		t.Cleanup(func() { c.Check(os.Remove(vendor), qt.IsNil) })
 		goCalls = 0
-		err := r.Revalidate(ctx, p, bound, "backend")
-		c.Assert(code(t, err), qt.Equals, contract.CodeStaleGeneration)
-		c.Assert(goCalls, qt.Equals, 3)
+		c.Assert(r.Revalidate(ctx, p, bound, "backend"), qt.IsNil)
+		c.Assert(goCalls, qt.Equals, 0)
 	})
 	t.Run("nested checkout appears", func(subtest *testing.T) {
 		c := qt.New(subtest)
@@ -82,7 +79,7 @@ func TestBoundIndexedResolutionObservesContentAndTopology(t *testing.T) {
 		goCalls = 0
 		err := r.Revalidate(ctx, p, bound, "backend")
 		c.Assert(code(subtest, err), qt.Equals, contract.CodeStaleGeneration)
-		c.Assert(goCalls, qt.Equals, 3)
+		c.Assert(goCalls, qt.Equals, 2)
 	})
 	t.Run("SDK is no longer discoverable", func(t *testing.T) {
 		c := qt.New(t)
@@ -90,9 +87,8 @@ func TestBoundIndexedResolutionObservesContentAndTopology(t *testing.T) {
 		c.Assert(os.Remove(tools), qt.IsNil)
 		t.Cleanup(func() { c.Check(os.Mkdir(tools, 0o700), qt.IsNil) })
 		goCalls = 0
-		err := r.Revalidate(ctx, p, bound, "backend")
-		c.Assert(code(t, err), qt.Equals, contract.CodeInvalidConfiguration)
-		c.Assert(goCalls, qt.Equals, 1)
+		c.Assert(r.Revalidate(ctx, p, bound, "backend"), qt.IsNil)
+		c.Assert(goCalls, qt.Equals, 0)
 	})
 	t.Run("equal-stat executable bytes", func(t *testing.T) {
 		c := qt.New(t)
@@ -106,9 +102,8 @@ func TestBoundIndexedResolutionObservesContentAndTopology(t *testing.T) {
 		c.Assert(writeErr, qt.IsNil)
 		c.Assert(os.Chtimes(program, info.ModTime(), info.ModTime()), qt.IsNil)
 		goCalls = 0
-		err = r.Revalidate(ctx, p, bound, "backend")
-		c.Assert(code(t, err), qt.Equals, contract.CodeInvalidConfiguration)
-		c.Assert(goCalls, qt.Equals, 1)
+		c.Assert(r.Revalidate(ctx, p, bound, "backend"), qt.IsNil)
+		c.Assert(goCalls, qt.Equals, 0)
 	})
 }
 

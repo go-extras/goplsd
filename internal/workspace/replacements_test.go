@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -81,7 +82,7 @@ func TestVendorModeUsesVendoredSourcesAfterOriginalReplacementIsRemoved(t *testi
 	}
 }
 
-func TestRepeatedDeclarationReadKeepsTheFirstDigest(t *testing.T) {
+func TestRepeatedDeclarationReadKeepsTheFirstProof(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
 	root := canonical(t, t.TempDir())
@@ -92,13 +93,26 @@ func TestRepeatedDeclarationReadKeepsTheFirstDigest(t *testing.T) {
 	path := filepath.Join(root, "go.mod")
 	arguments := []string{"mod", "edit", "-json", path}
 	var module moduleFile
-	declarations := map[string]string{}
+	declarations := map[string]declarationProof{}
 	c.Assert(r.declaration(t.Context(), build.profile, root, arguments, &module, declarations), qt.IsNil)
 	first := declarations[path]
+	// #nosec G304 -- path is the owned temporary module fixture.
+	original, err := os.ReadFile(path)
+	c.Assert(err, qt.IsNil)
+	info, err := os.Stat(path)
+	c.Assert(err, qt.IsNil)
+	changed := strings.Replace(string(original), "example.com/main", "example.com/maim", 1)
+	c.Assert(changed, qt.HasLen, len(original))
+	writeFixture(t, path, changed)
+	c.Assert(os.Chtimes(path, info.ModTime(), info.ModTime()), qt.IsNil)
+	err = r.declaration(t.Context(), build.profile, root, arguments, &module, declarations)
+	c.Assert(code(t, err), qt.Equals, contract.CodeNotReady)
+	c.Assert(declarations[path].equal(first), qt.IsTrue)
+	writeFixture(t, path, string(original))
 	writeFixture(t, path, "module example.com/main\ngo 1.26.0\nreplace example.com/main => .\n")
 	err = r.declaration(t.Context(), build.profile, root, arguments, &module, declarations)
 	c.Assert(code(t, err), qt.Equals, contract.CodeNotReady)
-	c.Assert(declarations[path], qt.Equals, first)
+	c.Assert(declarations[path].equal(first), qt.IsTrue)
 }
 
 func TestReplacementGraphIsRecheckedAfterDiscoveringItsDeclarations(t *testing.T) {

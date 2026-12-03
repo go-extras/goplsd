@@ -158,36 +158,29 @@ Ordinary saved-file changes can replace an indexed generation within the same
 session. Unchanged package artifacts stay available while the broker builds and
 validates the successor. The broker waits for prior result deliveries before
 replacing a generation and prunes unreferenced artifacts after publication.
-Indexed callers can share a dependency scan when they use the same pinned
-scope and were waiting before the scan began. Each later caller waits for its
-own observation window. On qualifying Linux filesystems, the observer can
-retain the inventory and prove it is still current with kernel watches. The
-proof checks configured root identities, mount changes, and read opens while
-holding bounded file leases. Coverage includes the ancestors of explicit files.
-Go-provider symlinks, watch quota exhaustion, and unsupported filesystems use
-the ordinary observation path. If the journal detects a change while building
-a covered inventory, the broker starts a fresh ordinary scan before using it.
-When Linux supports unprivileged fanotify file identifiers, the journal uses
-inode marks for files and inotify for directory topology. Otherwise it can use
-inotify for both. The broker does not require elevated privileges.
-For a ready generation the indexed tool can perform its read before the
-filesystem scan and validate the result before delivery. If the scan detects a
-compatible source change, the broker can publish a successor and retry the
-read once using the same request deadline.
+Every latest indexed request validates the complete saved source scope of its
+own worktree, including selected `go.work` modules, local replacements, and
+directory membership outside Git. A stable file is unchanged when its
+modification time and size match. Files younger than two seconds are read again.
+An edit that restores both an old modification time and size is unsupported.
+Dependencies and the Go SDK are checked when the context attaches and after a
+`go.mod`, `go.sum`, or `go.work` change, rather than on every request.
+
+For a ready generation the indexed tool can perform its semantic read before
+the source scan and validate the result before delivery. If the scan detects a
+compatible source change, the broker can publish a successor and retry the read
+once using the same request deadline.
 For an active indexed checkout, native filesystem notifications can start a
 verified rebuild while the client is idle. On macOS the broker registers one
-recursive FSEvents stream. On Windows it uses a recursive directory watch.
-Linux registers the checkout root and up to the configured registration budget
-of directories from its verified inventory. Paths outside that set, new
-directories, external dependencies, and missed events still participate in
-the ordinary foreground validation. During a save burst the broker coalesces
-pending wakeups. A foreground request can preempt an uncommitted background
-scan. Status reports `watchingCheckout` for an armed listener and
+recursive FSEvents stream for related siblings. On Windows it uses a recursive
+directory watch. Notifications only schedule work; they never prove freshness.
+During a save burst the broker coalesces pending wakeups. A foreground request
+can preempt an uncommitted background scan. Status reports `watchingCheckout`
+for an armed listener and
 `observedUpdates` for successor generations published in response to a wake.
 
-All reads in a batch share this generation check and the checkout and
-dependency observations. A retry after a save reruns the whole batch against
-one successor.
+All reads in a batch share one generation and worktree-source validation. A
+retry after a save reruns the whole batch against one successor.
 
 To request a particular published version, copy `snapshot` from
 `_meta["go-extras.github.io/goplsd/context"]` on a verified indexed result
@@ -283,29 +276,32 @@ a child remains independently selectable despite the parent's filters.
 
 ## Freshness and edit proposals
 
-Every admitted native semantic operation reconciles a bounded content-hash inventory
-before dispatch and checks it again before accepting the result. A detected
-change rebuilds the keeper, waits for initial load, validates package metadata,
-and reconnects that client's native MCP transport. The private backend's
-filesystem-cache generation patch prevents unchanged inode/mtime from defeating
-this reconstruction. Polling also discovers package additions, atomic file
-replacement, embedded resources, local dependencies and bulk Git changes.
+Every admitted native semantic operation reconciles a bounded source inventory
+before dispatch and checks it again before accepting the result. Stable files
+reuse their modification time and size; files younger than two seconds are read
+again. A detected source change rebuilds the keeper, waits for initial load,
+validates package metadata, and reconnects that client's native MCP transport.
+Polling also discovers package additions, atomic file replacement, embedded
+resources, local dependencies and bulk Git changes. If eager observation
+publishes a compatible successor while a native read-only tool is in flight,
+the broker replays the tool once within the original request deadline. Proposal
+tools are not replayed automatically.
 
 An opt-in indexed query can read the published immutable snapshot immediately.
 Indexed lookups and checkout verification can overlap within a context under
 the normal global request budget. A full checkout observation can serve the
 requests that registered before that observation started. The broker also
-verifies external content alongside the checkout observation. Both checks
-and the published generation must agree before delivery.
+requires the published generation and its pinned configuration to agree before
+delivery.
 Ordinary saved-source changes can reconcile the index and trigger one retry
 within the original request deadline. Indexed contexts do not duplicate this
 proof with periodic background checkout walks. Their status reflects the last
-verified publication; every new query observes checkout and external inputs on
-its own path before delivery.
+verified publication; every new latest query observes its worktree source scope
+and file membership on its own path before delivery.
 
-Repeated checks of a bound single-module index can reuse Go build facts after
-verifying the checkout, configuration, and supported direct SDK by content.
-Changes to a selection input fall back to full workspace resolution.
+Repeated checks of a bound index reuse pinned dependency, SDK, and Go build
+facts. Changes to `go.mod`, `go.sum`, `go.work`, or another selection input fall
+back to full workspace resolution before another result is published.
 
 A delivered LSP notification is not a flush acknowledgement. Freshness means
 the broker accepted matching bounded disk observations around the operation.

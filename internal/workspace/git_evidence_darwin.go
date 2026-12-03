@@ -1,0 +1,661 @@
+//go:build darwin
+
+package workspace
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/safefs"
+)
+
+const (
+	gitMetadataLimit = 64 << 10
+	gitConfigLimit   = 256 << 10
+	gitWorktreeLimit = 128
+	gitEvidenceLimit = 128
+	gitModTimeCutoff = 2 * time.Second
+)
+
+// gitEvidence is an immutable proof that the narrow in-process worktree reader
+// describes the same ordinary repository layout that Git accepted during
+// attachment. Unsupported layouts and any changed proof use Git again.
+type gitEvidence struct {
+	projectID      string
+	repositoryRoot string
+	common         string
+	config         []gitFileProof
+	absent         []string
+	xcodeSelection gitLinkProof
+	mu             sync.RWMutex
+	bindings       map[string]*gitBindingProof
+}
+
+type gitBindingProof struct {
+	target      string
+	checkouts   []Checkout
+	files       []gitFileProof
+	absent      []string
+	directories []gitDirectoryProof
+	topology    gitTopologyProof
+}
+
+type gitDirectoryProof struct {
+	path string
+	info os.FileInfo
+}
+
+type gitTopologyProof struct {
+	registry string
+	absent   bool
+	names    []string
+	links    []gitFileProof
+}
+
+type gitFileProof struct {
+	path     string
+	content  []byte
+	modified time.Time
+	length   int64
+}
+
+type gitLinkProof struct {
+	path, target string
+	modified     time.Time
+	length       int64
+	absent       bool
+}
+
+func (r *Resolver) captureGitEvidence(ctx context.Context, p project.Project, target string, expected []Checkout) *gitEvidence {
+	environment := r.baseEnvironment()
+	git, err := executablePath("git", environment)
+	if err != nil || git != "/usr/bin/git" || p.ResolvedRoot == "" {
+		return nil
+	}
+	key := p.ID + "\x00" + p.ResolvedRoot
+	return r.cachedGitEvidence(ctx, key, func() *gitEvidence {
+		return r.captureGitEvidenceUncached(ctx, p, target, expected, environment, git)
+	})
+}
+
+func (r *Resolver) cachedGitEvidence(ctx context.Context, key string, capture func() *gitEvidence) *gitEvidence {
+	for {
+		r.gitEvidenceMu.Lock()
+		entry := r.gitEvidence[key]
+		if entry == nil {
+			if len(r.gitEvidence) >= gitEvidenceLimit {
+				r.gitEvidenceMu.Unlock()
+				return capture()
+			}
+			if r.gitEvidence == nil {
+				r.gitEvidence = make(map[string]*gitEvidenceCacheEntry)
+			}
+			entry = &gitEvidenceCacheEntry{ready: make(chan struct{})}
+			r.gitEvidence[key] = entry
+			r.gitEvidenceMu.Unlock()
+			proof := capture()
+			r.gitEvidenceMu.Lock()
+			entry.proof = proof
+			close(entry.ready)
+			if proof == nil {
+				delete(r.gitEvidence, key)
+			}
+			r.gitEvidenceMu.Unlock()
+			return proof
+		}
+		ready := entry.ready
+		r.gitEvidenceMu.Unlock()
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return nil
+		}
+		if entry.proof != nil && entry.proof.configMatches(ctx) {
+			return entry.proof
+		}
+		r.gitEvidenceMu.Lock()
+		if r.gitEvidence[key] == entry {
+			delete(r.gitEvidence, key)
+		}
+		r.gitEvidenceMu.Unlock()
+	}
+}
+
+func (r *Resolver) cachedGitCheckouts(ctx context.Context, p project.Project, target string) ([]Checkout, bool) {
+	key := p.ID + "\x00" + p.ResolvedRoot
+	r.gitEvidenceMu.Lock()
+	entry := r.gitEvidence[key]
+	if entry == nil {
+		r.gitEvidenceMu.Unlock()
+		return nil, false
+	}
+	ready := entry.ready
+	r.gitEvidenceMu.Unlock()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		return nil, false
+	}
+	if entry.proof == nil {
+		return nil, false
+	}
+	return entry.proof.checkouts(ctx, p, target)
+}
+
+func (r *Resolver) captureGitEvidenceUncached(ctx context.Context, p project.Project, target string, expected []Checkout, environment map[string]string, git string) *gitEvidence {
+	repositoryRoot := p.ResolvedRoot
+	common := filepath.Join(repositoryRoot, ".git")
+	if !ownedDirectory(repositoryRoot) || !ownedDirectory(common) {
+		return nil
+	}
+	gitEnv := environmentList(environment)
+	before, err := r.command(ctx, git, repositoryRoot, gitEnv, []string{"config", "-z", "--show-origin", "--show-scope", "--list"})
+	if err != nil {
+		return nil
+	}
+	origins, ok := gitConfigOrigins(repositoryRoot, before)
+	if !ok {
+		return nil
+	}
+	execData, err := r.command(ctx, git, repositoryRoot, gitEnv, []string{"--exec-path"})
+	if err != nil {
+		return nil
+	}
+	execPath := strings.TrimSuffix(string(execData), "\n")
+	if !filepath.IsAbs(execPath) || filepath.Clean(execPath) != execPath {
+		return nil
+	}
+
+	proof := &gitEvidence{projectID: p.ID, repositoryRoot: repositoryRoot, common: common,
+		bindings: make(map[string]*gitBindingProof)}
+	proof.config, proof.absent, ok = captureGitConfigProofs(ctx, environment["HOME"], common, execPath, origins)
+	if !ok {
+		return nil
+	}
+	proof.xcodeSelection, ok = captureGitLink("/var/db/xcode_select_link")
+	if !ok {
+		return nil
+	}
+	first, ok := proof.project(ctx, p, target)
+	if !ok || !sameRoutingCheckouts(first, expected) {
+		return nil
+	}
+	second, ok := proof.project(ctx, p, target)
+	if !ok || !sameRoutingCheckouts(first, second) || !proof.configMatches(ctx) {
+		return nil
+	}
+	binding, ok := captureGitBindingProof(ctx, common, target, second)
+	if !ok {
+		return nil
+	}
+	proof.bindings[target] = binding
+	after, err := r.command(ctx, git, repositoryRoot, gitEnv, []string{"config", "-z", "--show-origin", "--show-scope", "--list"})
+	if err != nil || !bytes.Equal(before, after) || ctx.Err() != nil {
+		return nil
+	}
+	return proof
+}
+
+func (e *gitEvidence) checkouts(ctx context.Context, p project.Project, target string) ([]Checkout, bool) {
+	if e == nil || p.ID != e.projectID || p.ResolvedRoot != e.repositoryRoot || !e.configMatches(ctx) {
+		return nil, false
+	}
+	e.mu.RLock()
+	binding := e.bindings[target]
+	e.mu.RUnlock()
+	if binding != nil {
+		if checkouts, ok := binding.matches(ctx, p, e.common); ok && e.configMatches(ctx) {
+			return checkouts, true
+		}
+		return nil, false
+	}
+	first, ok := e.project(ctx, p, target)
+	if !ok {
+		return nil, false
+	}
+	second, ok := e.project(ctx, p, target)
+	if !ok || !sameRoutingCheckouts(first, second) || !e.configMatches(ctx) {
+		return nil, false
+	}
+	binding, ok = captureGitBindingProof(ctx, e.common, target, second)
+	if !ok {
+		return nil, false
+	}
+	e.mu.Lock()
+	if existing := e.bindings[target]; existing == nil {
+		e.bindings[target] = binding
+	} else {
+		binding = existing
+	}
+	e.mu.Unlock()
+	if checkouts, ok := binding.matches(ctx, p, e.common); ok && e.configMatches(ctx) {
+		return checkouts, true
+	}
+	return nil, false
+}
+
+func gitConfigOrigins(directory string, data []byte) ([]string, bool) {
+	fields := bytes.Split(data, []byte{0})
+	if len(fields) < 4 || len(fields[len(fields)-1]) != 0 || (len(fields)-1)%3 != 0 {
+		return nil, false
+	}
+	origins := make([]string, 0, (len(fields)-1)/3)
+	for i := 0; i < len(fields)-1; i += 3 {
+		scope, origin, entry := string(fields[i]), string(fields[i+1]), fields[i+2]
+		key, value, found := bytes.Cut(entry, []byte{'\n'})
+		if !found || len(key) == 0 || scope == "command" || !strings.HasPrefix(origin, "file:") {
+			return nil, false
+		}
+		name := strings.ToLower(string(key))
+		switch {
+		case strings.HasPrefix(name, "include."), strings.HasPrefix(name, "includeif."),
+			name == "core.worktree", name == "extensions.worktreeconfig":
+			return nil, false
+		case name == "core.bare" && !strings.EqualFold(string(value), "false"):
+			return nil, false
+		}
+		path := strings.TrimPrefix(origin, "file:")
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(directory, path)
+		}
+		path = filepath.Clean(path)
+		if !filepath.IsAbs(path) {
+			return nil, false
+		}
+		origins = append(origins, path)
+	}
+	slices.Sort(origins)
+	return slices.Compact(origins), true
+}
+
+func captureGitConfigProofs(ctx context.Context, home, common, execPath string, origins []string) ([]gitFileProof, []string, bool) {
+	if home == "" || !filepath.IsAbs(home) {
+		return nil, nil, false
+	}
+	prefix := filepath.Dir(filepath.Dir(execPath))
+	candidates := append(slices.Clone(origins),
+		filepath.Join(home, ".gitconfig"),
+		filepath.Join(home, ".config", "git", "config"),
+		filepath.Join(common, "config"),
+		filepath.Join(common, "config.worktree"),
+		filepath.Join(prefix, "etc", "gitconfig"),
+		filepath.Join(prefix, "share", "git-core", "gitconfig"),
+		"/etc/gitconfig",
+	)
+	slices.Sort(candidates)
+	candidates = slices.Compact(candidates)
+	proofs := make([]gitFileProof, 0, len(candidates))
+	absent := make([]string, 0, len(candidates))
+	for _, path := range candidates {
+		proof, missing, ok := captureGitFile(ctx, path)
+		if !ok {
+			return nil, nil, false
+		}
+		if missing {
+			absent = append(absent, path)
+		} else {
+			proofs = append(proofs, proof)
+		}
+	}
+	return proofs, absent, true
+}
+
+func captureGitFile(ctx context.Context, path string) (gitFileProof, bool, bool) {
+	before, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return gitFileProof{}, true, true
+	}
+	if err != nil || !before.Mode().IsRegular() || before.Mode()&os.ModeSymlink != 0 || before.Size() > gitConfigLimit {
+		return gitFileProof{}, false, false
+	}
+	content, ok := readGitFile(ctx, path, gitConfigLimit)
+	if !ok {
+		return gitFileProof{}, false, false
+	}
+	after, afterErr := os.Lstat(path)
+	if afterErr != nil || !after.Mode().IsRegular() || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		return gitFileProof{}, false, false
+	}
+	return gitFileProof{path: path, content: content, modified: before.ModTime(), length: before.Size()}, false, true
+}
+
+func (p gitFileProof) matches(ctx context.Context, now time.Time) bool {
+	info, err := os.Lstat(p.path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != p.length || !info.ModTime().Equal(p.modified) {
+		return false
+	}
+	if info.ModTime().After(now.Add(-gitModTimeCutoff)) {
+		content, ok := readGitFile(ctx, p.path, gitConfigLimit)
+		return ok && bytes.Equal(content, p.content)
+	}
+	return ctx.Err() == nil
+}
+
+func captureGitBindingProof(ctx context.Context, common, target string, checkouts []Checkout) (*gitBindingProof, bool) {
+	proof := &gitBindingProof{target: target, checkouts: slices.Clone(checkouts)}
+	addFile := func(path string) bool {
+		file, missing, ok := captureGitFile(ctx, path)
+		if !ok || missing {
+			return false
+		}
+		proof.files = append(proof.files, file)
+		return true
+	}
+	addDirectory := func(path string) bool {
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ownedDirectory(path) {
+			return false
+		}
+		proof.directories = append(proof.directories, gitDirectoryProof{path: path, info: info})
+		return true
+	}
+	if !addDirectory(common) || !addDirectory(filepath.Join(common, "objects")) ||
+		!addDirectory(filepath.Join(common, "refs")) || !addFile(filepath.Join(common, "HEAD")) {
+		return nil, false
+	}
+	proof.absent = append(proof.absent, filepath.Join(common, "config.worktree"), filepath.Join(common, "commondir"))
+	for _, checkout := range proof.checkouts {
+		if checkout.GitDirectory == common {
+			if !addDirectory(filepath.Join(checkout.Root, ".git")) {
+				return nil, false
+			}
+			continue
+		}
+		admin := checkout.GitDirectory
+		if !addDirectory(admin) || !addFile(filepath.Join(admin, "HEAD")) ||
+			!addFile(filepath.Join(admin, "commondir")) || !addFile(filepath.Join(admin, "gitdir")) ||
+			!addFile(filepath.Join(checkout.Root, ".git")) {
+			return nil, false
+		}
+		proof.absent = append(proof.absent, filepath.Join(admin, "locked"), filepath.Join(admin, "config.worktree"))
+	}
+	topology, ok := captureGitTopology(ctx, common)
+	if !ok {
+		return nil, false
+	}
+	proof.topology = topology
+	return proof, ctx.Err() == nil
+}
+
+func captureGitTopology(ctx context.Context, common string) (gitTopologyProof, bool) {
+	registry := filepath.Join(common, "worktrees")
+	entries, err := os.ReadDir(registry)
+	if errors.Is(err, os.ErrNotExist) {
+		return gitTopologyProof{registry: registry, absent: true}, true
+	}
+	if err != nil || !ownedDirectory(registry) || len(entries) > gitWorktreeLimit {
+		return gitTopologyProof{}, false
+	}
+	proof := gitTopologyProof{registry: registry}
+	for _, entry := range entries {
+		if !entry.IsDir() || ctx.Err() != nil {
+			return gitTopologyProof{}, false
+		}
+		proof.names = append(proof.names, entry.Name())
+		link, missing, ok := captureGitFile(ctx, filepath.Join(registry, entry.Name(), "gitdir"))
+		if !ok || missing {
+			return gitTopologyProof{}, false
+		}
+		proof.links = append(proof.links, link)
+	}
+	slices.Sort(proof.names)
+	slices.SortFunc(proof.links, func(a, b gitFileProof) int { return strings.Compare(a.path, b.path) })
+	return proof, true
+}
+
+func (p gitBindingProof) matches(ctx context.Context, registration project.Project, common string) ([]Checkout, bool) {
+	now := time.Now()
+	if p.target == "" || !p.topology.matches(ctx, now) {
+		return nil, false
+	}
+	for _, path := range p.absent {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return nil, false
+		}
+	}
+	for _, directory := range p.directories {
+		info, err := os.Lstat(directory.path)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 ||
+			!os.SameFile(directory.info, info) || !ownedDirectory(directory.path) {
+			return nil, false
+		}
+	}
+	for _, file := range p.files {
+		if !file.matches(ctx, now) {
+			return nil, false
+		}
+	}
+	current := make([]Checkout, len(p.checkouts))
+	for i, checkout := range p.checkouts {
+		physical, err := physicalCheckout(registration.ID, checkout, common)
+		if err != nil || !physical.Available {
+			return nil, false
+		}
+		current[i] = physical
+	}
+	if !sameRoutingCheckouts(current, p.checkouts) || ctx.Err() != nil {
+		return nil, false
+	}
+	return current, true
+}
+
+func (p gitTopologyProof) matches(ctx context.Context, now time.Time) bool {
+	entries, err := os.ReadDir(p.registry)
+	if p.absent {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	if err != nil || !ownedDirectory(p.registry) || len(entries) != len(p.names) {
+		return false
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			return false
+		}
+		names = append(names, entry.Name())
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, p.names) {
+		return false
+	}
+	for _, link := range p.links {
+		if !link.matches(ctx, now) {
+			return false
+		}
+	}
+	return ctx.Err() == nil
+}
+
+func captureGitLink(path string) (gitLinkProof, bool) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return gitLinkProof{path: path, absent: true}, true
+	}
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return gitLinkProof{}, false
+	}
+	target, err := os.Readlink(path)
+	return gitLinkProof{path: path, target: target, modified: info.ModTime(), length: info.Size()}, err == nil
+}
+
+func (p gitLinkProof) matches(now time.Time) bool {
+	info, err := os.Lstat(p.path)
+	if p.absent {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	if err != nil || info.Mode()&os.ModeSymlink == 0 || info.Size() != p.length || !info.ModTime().Equal(p.modified) {
+		return false
+	}
+	if !info.ModTime().After(now.Add(-gitModTimeCutoff)) {
+		return true
+	}
+	target, err := os.Readlink(p.path)
+	return err == nil && target == p.target
+}
+
+func (e *gitEvidence) configMatches(ctx context.Context) bool {
+	now := time.Now()
+	if !e.xcodeSelection.matches(now) {
+		return false
+	}
+	for _, path := range e.absent {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	for _, proof := range e.config {
+		if !proof.matches(ctx, now) {
+			return false
+		}
+	}
+	return ctx.Err() == nil
+}
+
+func ownedDirectory(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	uid := os.Geteuid()
+	return ok && uid >= 0 && uint64(stat.Uid) == uint64(uid)
+}
+
+func readGitMetadata(ctx context.Context, path string) (string, bool) {
+	data, ok := readGitFile(ctx, path, gitMetadataLimit)
+	return string(data), ok
+}
+
+func readGitFile(ctx context.Context, path string, limit int64) ([]byte, bool) {
+	directory, err := safefs.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, false
+	}
+	data, _, err := safefs.ReadFile(ctx, directory, filepath.Base(path), limit)
+	return data, errors.Join(err, directory.Close()) == nil
+}
+
+func gitPathAbsent(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func (e *gitEvidence) project(ctx context.Context, p project.Project, target string) ([]Checkout, bool) {
+	root, common := e.repositoryRoot, e.common
+	primary, err := os.Lstat(common)
+	if err != nil || !primary.IsDir() || !ownedDirectory(root) || !ownedDirectory(common) || ctx.Err() != nil {
+		return nil, false
+	}
+	if _, ok := readGitMetadata(ctx, filepath.Join(common, "HEAD")); !ok ||
+		!ownedDirectory(filepath.Join(common, "objects")) || !ownedDirectory(filepath.Join(common, "refs")) ||
+		!gitPathAbsent(filepath.Join(common, "config.worktree")) || !gitPathAbsent(filepath.Join(common, "commondir")) {
+		return nil, false
+	}
+
+	all := []Checkout{{Root: root, OriginalRoot: root, GitDirectory: common}}
+	registry := filepath.Join(common, "worktrees")
+	// #nosec G304 -- registry is derived from the owner-verified common Git directory.
+	directory, err := os.Open(registry)
+	if errors.Is(err, os.ErrNotExist) {
+		return e.finishProjection(ctx, p, target, primary, nil, all)
+	}
+	if err != nil || !ownedDirectory(registry) {
+		return nil, false
+	}
+	opened, statErr := directory.Stat()
+	names, readErr := directory.ReadDir(gitWorktreeLimit + 1)
+	closeErr := directory.Close()
+	if statErr != nil || !opened.IsDir() || (readErr != nil && readErr != io.EOF) || closeErr != nil || len(names) > gitWorktreeLimit {
+		return nil, false
+	}
+	for _, name := range names {
+		if !name.IsDir() || ctx.Err() != nil {
+			return nil, false
+		}
+		admin := filepath.Join(registry, name.Name())
+		if !ownedDirectory(admin) || !gitPathAbsent(filepath.Join(admin, "locked")) ||
+			!gitPathAbsent(filepath.Join(admin, "config.worktree")) {
+			return nil, false
+		}
+		if _, ok := readGitMetadata(ctx, filepath.Join(admin, "HEAD")); !ok {
+			return nil, false
+		}
+		commondir, ok := readGitMetadata(ctx, filepath.Join(admin, "commondir"))
+		if !ok || commondir != "../..\n" {
+			return nil, false
+		}
+		marker, ok := readGitMetadata(ctx, filepath.Join(admin, "gitdir"))
+		if !ok || !strings.HasSuffix(marker, "\n") {
+			return nil, false
+		}
+		marker = strings.TrimSuffix(marker, "\n")
+		if !filepath.IsAbs(marker) || filepath.Clean(marker) != marker || filepath.Base(marker) != ".git" {
+			return nil, false
+		}
+		link, ok := readGitMetadata(ctx, marker)
+		if !ok || link != "gitdir: "+admin+"\n" {
+			return nil, false
+		}
+		worktree := filepath.Dir(marker)
+		physical, err := filepath.EvalSymlinks(worktree)
+		if err != nil || physical != worktree || !ownedDirectory(worktree) {
+			return nil, false
+		}
+		all = append(all, Checkout{Root: worktree, OriginalRoot: worktree, GitDirectory: admin})
+	}
+	return e.finishProjection(ctx, p, target, primary, opened, all)
+}
+
+func (e *gitEvidence) finishProjection(ctx context.Context, p project.Project, target string, primary, registry os.FileInfo, all []Checkout) ([]Checkout, bool) {
+	after, err := os.Lstat(e.common)
+	if err != nil || !os.SameFile(primary, after) {
+		return nil, false
+	}
+	if registry != nil {
+		afterRegistry, err := os.Lstat(filepath.Join(e.common, "worktrees"))
+		if err != nil || !os.SameFile(registry, afterRegistry) {
+			return nil, false
+		}
+	} else if !gitPathAbsent(filepath.Join(e.common, "worktrees")) {
+		return nil, false
+	}
+	scoped, err := scopeCheckouts(all, checkoutScope{target: target, includeNested: true})
+	if err != nil {
+		return nil, false
+	}
+	for i, checkout := range scoped {
+		physical, err := physicalCheckout(p.ID, checkout, e.common)
+		if err != nil || !physical.Available {
+			return nil, false
+		}
+		scoped[i] = physical
+	}
+	return scoped, ctx.Err() == nil
+}
+
+func sameRoutingCheckouts(left, right []Checkout) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	copyLeft, copyRight := slices.Clone(left), slices.Clone(right)
+	slices.SortFunc(copyLeft, func(a, b Checkout) int { return strings.Compare(a.Root, b.Root) })
+	slices.SortFunc(copyRight, func(a, b Checkout) int { return strings.Compare(a.Root, b.Root) })
+	for i := range copyLeft {
+		a, b := copyLeft[i], copyRight[i]
+		if a.Root != b.Root || a.GitDirectory != b.GitDirectory || a.ID != b.ID || a.RepositoryID != b.RepositoryID ||
+			a.Generation != b.Generation || a.Available != b.Available || a.Bare != b.Bare {
+			return false
+		}
+	}
+	return true
+}

@@ -1,5 +1,15 @@
 # Indexed source reconciliation
 
+> **Current production qualification:** the owner-policy implementation and
+> final ten-agent comparison are documented in the
+> [agent worktree report](agent-worktree-results.md). That contract treats
+> stable modification time plus size as unchanged, rereads files younger than
+> two seconds, validates the complete worktree source scope on every latest
+> request, and checks dependencies and the SDK on attach or workspace
+> configuration change. Earlier equal-size/equal-mtime and per-request external
+> proof experiments below are retained as historical measurements, not current
+> requirements.
+
 After a normal body edit, the indexed service can publish a new snapshot
 inside the current index. It retains the predecessor while building from
 unchanged package artifacts, verifies source reads against the workspace

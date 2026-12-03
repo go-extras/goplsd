@@ -92,7 +92,7 @@ func NewSnapshotObservation(options Options, initial Snapshot, onScan func(Snaps
 // NewCheckoutSnapshotObservation uses the indexed checkout verifier when
 // the platform has no authoritative event journal for this observation.
 func NewCheckoutSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot)) *Observation[Snapshot] {
-	return newSnapshotObservation(options, initial, onScan, reuseCheckoutSnapshot)
+	return newSnapshotObservation(options, initial, onScan, reuseUnchangedSnapshot)
 }
 
 func newSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot), reuse snapshotReuse) *Observation[Snapshot] {

@@ -185,10 +185,13 @@ def service_state(args, runtime, env):
              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends),
              "indexedInventoryScans": status["manager"].get("indexedInventoryScans")}
     index = status.get("index") or {}
+    workspace = status.get("workspace") or {}
+    state.update({key: workspace[key] for key in ("profileEvidenceHits", "profileEvidenceMisses") if key in workspace})
     for key in ("externalBytes", "externalHashedBytes", "externalGoCandidates", "externalObservationReuses",
                 "externalObservations", "externalObservedHashedBytes", "externalObservedReusedBytes",
-                "metadataJobs", "metadataReuses", "speculativeMetadataReuses", "retainedGraphBytes",
-                "retainedExternalInventories", "retainedExternalFiles", "retainedExternalBytes"):
+                "metadataJobs", "metadataReuses", "speculativeMetadataReuses", "typeChecks",
+                "compilerExportLoads", "compilerExportBytes", "retainedGraphBytes",
+                "retainedExternalInventories", "retainedExternalFiles", "retainedExternalBytes", "stageNanos"):
         if key in index:
             state[key] = index[key]
     return state

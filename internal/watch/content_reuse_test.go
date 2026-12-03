@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -28,14 +29,10 @@ func TestScanReuseFencesUnchangedSameStatAndReplacementContent(t *testing.T) {
 	limited.MaxBytes = int64(len("package a\n") - 1)
 	_, err = ScanReuse(t.Context(), limited, initial)
 	assertCode(t, err, contract.CodeResourceExhausted)
-	if initial.Entries[name].ReuseIdentity == [reuseIdentitySize]byte{} {
-		t.Skip("filesystem does not provide a safe content-change identity")
-	}
 	unchanged, err := ScanReuse(t.Context(), options, initial)
 	c.Assert(err, qt.IsNil)
 	c.Assert(unchanged.Revision, qt.Equals, initial.Revision)
-	c.Assert(unchanged.HashedBytes, qt.Equals, int64(0))
-	c.Assert(unchanged.ReusedBytes, qt.Equals, int64(len("package a\n")))
+	c.Assert(unchanged.HashedBytes, qt.Equals, int64(len("package a\n")))
 
 	observed := unchanged.Entries[name]
 	write(t, name, "package b\n")
@@ -55,4 +52,23 @@ func TestScanReuseFencesUnchangedSameStatAndReplacementContent(t *testing.T) {
 	c.Assert(replaced.HashedBytes, qt.Equals, int64(len("package c\n")))
 	c.Assert(replaced.Entries[name].Digest, qt.Equals, sha256.Sum256([]byte("package c\n")))
 	c.Assert(replaced.Revision, qt.Not(qt.Equals), changed.Revision)
+}
+
+func TestScanReuseAcceptsOldSameStatContentByOwnerPolicy(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	name := filepath.Join(root, "source.go")
+	write(t, name, "package a\n")
+	old := time.Now().Add(-3 * time.Second)
+	c.Assert(os.Chtimes(name, old, old), qt.IsNil)
+	options, err := Pin(testOptions(root))
+	c.Assert(err, qt.IsNil)
+	initial, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	write(t, name, "package b\n")
+	c.Assert(os.Chtimes(name, old, old), qt.IsNil)
+	unchanged, err := ScanReuse(t.Context(), options, initial)
+	c.Assert(err, qt.IsNil)
+	c.Assert(unchanged.Revision, qt.Equals, initial.Revision)
+	c.Assert(unchanged.Entries[name].Digest, qt.Equals, initial.Entries[name].Digest)
 }

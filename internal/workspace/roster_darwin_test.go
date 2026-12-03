@@ -3,8 +3,8 @@ package workspace
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +13,10 @@ import (
 )
 
 func TestWarmAppleGitRoster(t *testing.T) {
-	goexe := filepath.Join(runtime.GOROOT(), "bin", "go")
+	goexe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", "/usr/bin:/bin")
 	r := NewResolver(goexe, os.Environ())
@@ -28,6 +31,9 @@ func TestWarmAppleGitRoster(t *testing.T) {
 	if err != nil || bound.evidence == nil {
 		t.Fatalf("initial indexed binding: %v", err)
 	}
+	// This test isolates the subprocess-backed fallback. The in-process reader
+	// has separate topology and configuration tests.
+	bound.evidence.git = nil
 
 	var calls []string
 	var omitSetup, mutateAfterList bool

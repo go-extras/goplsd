@@ -72,6 +72,44 @@ func TestResolutionPreservesSourceAndSeparatesConfigurationRevision(t *testing.T
 	c.Assert(inner.Checkout.ID, qt.Equals, resolved.Checkout.ID)
 }
 
+func TestIndexedSiblingResolutionReusesVerifiedSDKProfile(t *testing.T) {
+	left, right := canonical(t, t.TempDir()), canonical(t, t.TempDir())
+	singleModule(t, left, "example.com/sibling")
+	singleModule(t, right, "example.com/sibling")
+	profile := project.Profile{GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}
+	leftProject, rightProject := registration(t, left), registration(t, right)
+	leftProject.Discovery, rightProject.Discovery = "none", "none"
+	leftProject.Profiles["default"], rightProject.Profiles["default"] = profile, profile
+	r := testResolver(t)
+	original := r.Run
+	commands := 0
+	r.Run = func(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
+		commands++
+		return original(ctx, executable, directory, environment, arguments)
+	}
+	first, err := r.ResolveIndexed(t.Context(), leftProject, "", "", "backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstCommands := commands
+	if firstCommands == 0 || first.evidence == nil {
+		t.Fatalf("initial indexed resolution did not establish direct SDK evidence: commands=%d", firstCommands)
+	}
+	second, err := r.ResolveIndexed(t.Context(), rightProject, "", "", "backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if commands != firstCommands {
+		t.Fatalf("identical sibling resolution launched %d additional Go commands", commands-firstCommands)
+	}
+	if first.Profile.Fingerprint != second.Profile.Fingerprint || first.Profile.ShardKey != second.Profile.ShardKey {
+		t.Fatalf("sibling profiles diverged: left=%+v right=%+v", first.Profile, second.Profile)
+	}
+	if first.Modules[0].Directory == second.Modules[0].Directory || second.Modules[0].Directory != right {
+		t.Fatalf("cached profile replaced root-specific module selection: left=%+v right=%+v", first.Modules, second.Modules)
+	}
+}
+
 func TestAncestorWorkspaceAndExternalReplacementsHaveExplicitAuthority(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
@@ -352,17 +390,17 @@ func TestExplicitToolchainAndInconsistentResolutionFailClosed(t *testing.T) {
 	_, err = r.Resolve(t.Context(), p, "", "watcher", "backend")
 	c.Assert(code(t, err), qt.Equals, contract.CodeInvalidConfiguration)
 	delete(p.Profiles, "watcher")
-	original := r.Run
-	r.Run = func(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
-		data, err := original(ctx, executable, directory, environment, arguments)
-		if len(arguments) >= 2 && arguments[0] == "mod" && arguments[1] == "edit" {
-			writeFixture(t, filepath.Join(root, "go.mod"), "module example.com/replaced\n\ngo 1.26.0\n")
+	originalRead := r.ReadFile
+	r.ReadFile = func(path string) ([]byte, error) {
+		data, err := originalRead(path)
+		if path == filepath.Join(root, "go.mod") {
+			writeFixture(t, path, "module example.com/replaced\n\ngo 1.26.0\n")
 		}
 		return data, err
 	}
 	_, err = r.Resolve(t.Context(), p, "", "", "backend")
 	c.Assert(code(t, err), qt.Equals, contract.CodeNotReady)
-	r.Run = original
+	r.ReadFile = originalRead
 	writeFixture(t, filepath.Join(root, "go.mod"), "module example.com/future\n\ngo 1.99.0\n")
 	_, err = r.Resolve(t.Context(), p, "", "", "backend")
 	c.Assert(code(t, err), qt.Equals, contract.CodeWorkspaceLoadFailed)

@@ -75,7 +75,7 @@ func TestIndexedMCPReusesRetainedGraphForBodyEdit(t *testing.T) {
 	c.Assert(os.WriteFile(name, []byte(changed), 0o600), qt.IsNil)
 	c.Assert(definition(changed), qt.Equals, indexPoint{Line: 4, Character: 5})
 	after := s.index.status()
-	c.Assert(after.MetadataJobs, qt.Equals, reused.MetadataJobs+2)
+	c.Assert(after.MetadataJobs, qt.Equals, reused.MetadataJobs+1)
 	c.Assert(after.MetadataReuses, qt.Equals, reused.MetadataReuses)
 	c.Assert(after.ExternalInputBorrows, qt.Equals, reused.ExternalInputBorrows)
 	c.Assert(after.SpeculativeReuses, qt.Equals, reused.SpeculativeReuses)

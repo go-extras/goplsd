@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""Compare ten agent worktrees on Darwin with explicit resource guards."""
+
+import argparse
+import concurrent.futures
+import contextlib
+import json
+import os
+from pathlib import Path
+import platform
+import resource
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from darwin_process_tree import DarwinProcessTree
+import scale
+import scale_indexed_mcp as benchmark
+import shared_index_oracle as oracle
+
+
+ARMS = (benchmark.INDEXED, benchmark.INDEXED_BATCH, benchmark.SHARED, "independent-gopls")
+
+
+def executable_record(go, path):
+    lines = scale.run(go, "version", "-m", path).splitlines()
+    record = {"sha256": scale.digest(path)}
+    if lines and ": " in lines[0]:
+        record["goVersion"] = lines[0].rsplit(": ", 1)[1]
+    for line in lines[1:]:
+        fields = line.strip().split("\t")
+        if fields[:1] == ["path"] and len(fields) == 2:
+            record["module"] = fields[1]
+        elif fields[:1] == ["mod"] and len(fields) >= 3:
+            record["moduleVersion"] = fields[2]
+        elif fields[:1] == ["build"] and len(fields) == 2 and fields[1].startswith("vcs."):
+            key, value = fields[1].split("=", 1)
+            record[key] = value
+    return record
+
+
+def system_record():
+    def sysctl(name):
+        return subprocess.check_output(["/usr/sbin/sysctl", "-n", name], text=True).strip()
+
+    return {
+        "osRelease": sysctl("kern.osrelease"),
+        "logicalCPU": int(sysctl("hw.logicalcpu")),
+        "physicalMemoryBytes": int(sysctl("hw.memsize")),
+    }
+
+
+class ProductTree:
+    def __init__(self, backend):
+        self.reader = DarwinProcessTree(backend)
+        self.roots = {}
+        self.lock = threading.Lock()
+        self.peak = 0
+
+    def add(self, pid, role):
+        with self.lock:
+            self.roots[pid] = role
+
+    def exited(self, pid, _role):
+        with self.lock:
+            self.roots.pop(pid, None)
+
+    def read(self, memory):
+        for _ in range(30):
+            with self.lock:
+                roots = dict(self.roots)
+            if not roots:
+                return {
+                    "cpuSeconds": 0.0,
+                    "physicalFootprintBytes": 0 if memory else None,
+                    "physicalFootprintByRoleBytes": {} if memory else None,
+                    "processCount": 0,
+                    "rootProcessCount": 0,
+                    "descriptors": 0 if memory else None,
+                }
+            row = self.reader.sample(roots, memory=memory)
+            if row:
+                row.pop("cpuOwnByIncarnation", None)
+                if memory:
+                    self.peak = max(self.peak, row["physicalFootprintBytes"] or 0)
+                return row
+            time.sleep(0.01)
+        raise RuntimeError("unstable process-tree sample")
+
+
+def descriptor_headroom():
+    maximum, used = subprocess.check_output(
+        ["/usr/sbin/sysctl", "-n", "kern.maxfiles", "kern.num_files"]
+    ).split()
+    return int(maximum) - int(used)
+
+
+def guard_product(tree, stop, record, start_free, backend):
+    reader = DarwinProcessTree(backend)
+    while not stop.wait(0.25):
+        free = descriptor_headroom()
+        record["minSampledFree"] = min(record["minSampledFree"], free)
+        if free < record["stopFloor"] or start_free - free >= record["maximumDrop"]:
+            print("stopping before system descriptor pressure", file=sys.stderr, flush=True)
+            os.kill(os.getpid(), signal.SIGINT)
+            return
+        with tree.lock:
+            roots = dict(tree.roots)
+        if not roots:
+            continue
+        for pid, role in roots.items():
+            count = reader.count_fds(pid)
+            if count is not None and count > record["peakPerProcessFDs"]:
+                record["peakPerProcessFDs"] = count
+                record["peakPerProcessFDRole"] = role
+        row = reader.sample(roots, memory=True)
+        if not row:
+            continue
+        footprint = row.get("physicalFootprintBytes") or 0
+        record["validProductSamples"] += 1
+        record["peakSampledProductFDs"] = max(record["peakSampledProductFDs"], row["descriptors"] or 0)
+        record["peakSampledProductFootprintBytes"] = max(record["peakSampledProductFootprintBytes"], footprint)
+        if footprint >= record["productFootprintLimitBytes"]:
+            print("stopping before excessive process-tree memory pressure", file=sys.stderr, flush=True)
+            os.kill(os.getpid(), signal.SIGINT)
+            return
+
+
+def run_cell(args, arm, probes, prepared):
+    start_free = descriptor_headroom()
+    if start_free < args.start_fd_floor:
+        raise RuntimeError("insufficient system file-descriptor headroom")
+    with tempfile.TemporaryDirectory(prefix="goplsd-agent-scale-", dir=args.runtime_parent) as scratch:
+        runtime = Path(scratch).resolve()
+        env = oracle.environment(runtime, args.go, prepared)
+        env.update(
+            GOMAXPROCS="4",
+            GOCACHE=str(prepared / "gocache"),
+            GOMODCACHE=str(prepared / "modcache"),
+            GOPLSCACHE=str(runtime / "goplscache"),
+            GOPLSD_RESEARCH_DISPOSABLE_ROOT=str(prepared / "repository"),
+            GOPLSD_RESEARCH_PRISTINE_CONFIG=(prepared / "repository" / ".git" / "config").read_text(),
+        )
+        tree = ProductTree(args.backend)
+        guard = {
+            "startFree": start_free,
+            "minSampledFree": start_free,
+            "peakSampledProductFDs": 0,
+            "peakPerProcessFDs": 0,
+            "peakPerProcessFDRole": "",
+            "peakSampledProductFootprintBytes": 0,
+            "validProductSamples": 0,
+            "startFloor": args.start_fd_floor,
+            "stopFloor": args.stop_fd_floor,
+            "maximumDrop": args.maximum_fd_drop,
+            "productFootprintLimitBytes": args.footprint_limit_gib * 2**30,
+        }
+        stop = threading.Event()
+        guardian = threading.Thread(
+            target=guard_product, args=(tree, stop, guard, start_free, args.backend), daemon=True
+        )
+        guardian.start()
+        try:
+            with benchmark.product(args, env, runtime, arm, tree, prepared / "repository"), contextlib.ExitStack() as stack:
+                cpu_before = tree.read(False)["cpuSeconds"]
+                clients = []
+                attaches = []
+                initial = []
+                for target in probes:
+                    started = time.monotonic_ns()
+                    client = stack.enter_context(benchmark.agent(args, env, runtime, arm, target[0].root, tree))
+                    handshake, ready = client.initialize()
+                    answers = [benchmark.observe_query(client, probe) for probe in target]
+                    clients.append(client)
+                    attaches.append((time.monotonic_ns() - started) / 1e6)
+                    initial.append({"initializeMs": handshake, "workspaceReadyMs": ready, "queries": answers})
+                attach_cpu = tree.read(False)["cpuSeconds"] - cpu_before
+                cpu_before = tree.read(False)["cpuSeconds"]
+                started = time.monotonic_ns()
+                with concurrent.futures.ThreadPoolExecutor(max_workers=len(clients)) as pool:
+                    jobs = [
+                        pool.submit(benchmark.burst, client, target, args.rounds)
+                        for client, target in zip(clients, probes, strict=True)
+                    ]
+                    warm = [job.result() for job in jobs]
+                warm_wall = (time.monotonic_ns() - started) / 1e6
+                warm_cpu = tree.read(False)["cpuSeconds"] - cpu_before
+                time.sleep(1)
+                steady = []
+                for number in range(5):
+                    if number:
+                        time.sleep(0.5)
+                    steady.append(tree.read(True))
+                memory = [row["physicalFootprintBytes"] for row in steady]
+                service = benchmark.service_state(args, runtime, env) if arm in benchmark.INDEXED_ARMS else None
+                if service and (
+                    service["indexedContexts"] != 10
+                    or service["nativeBackends"]
+                    or service["nativeSessions"]
+                    or service["editorSessions"]
+                ):
+                    raise ValueError("unexpected indexed product topology")
+                values = [query["ms"] for client in warm for query in client]
+                return {
+                    "mode": arm,
+                    "agentClients": len(clients),
+                    "editors": 0,
+                    "attachMs": attaches,
+                    "attachTreeCPUSeconds": attach_cpu,
+                    "initial": initial,
+                    "warm": warm,
+                    "warmWallMs": warm_wall,
+                    "warmTreeCPUSeconds": warm_cpu,
+                    "warmP50Ms": statistics.median(values),
+                    "warmP95Ms": sorted(values)[int(0.95 * (len(values) - 1))],
+                    "steady": steady,
+                    "steadyPhysicalFootprintBytes": statistics.median(memory),
+                    "sampledPeakPhysicalFootprintBytes": max(
+                        tree.peak, guard["peakSampledProductFootprintBytes"]
+                    ),
+                    "service": service,
+                    "descriptorGuard": guard,
+                    "verifiedQueryPairs": 20 + len(values),
+                }
+        finally:
+            stop.set()
+            guardian.join()
+            if guard["validProductSamples"] == 0:
+                raise RuntimeError("no owned-tree descriptor samples")
+
+
+def evaluate(args):
+    if platform.system() != "Darwin":
+        raise ValueError("this process-tree measurement requires Darwin")
+    prepared = oracle.verify_prepared(args.prepared, args.corpus)
+    expected = json.loads(args.oracle.read_text())
+    fixture = oracle.query_fixture(args.corpus)
+    if expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]:
+        raise ValueError("prepared corpus and oracle differ")
+    targets = [
+        benchmark.shared.probes(args.prepared / f"w{number:02}", fixture, expected["variants"]["identical"])
+        for number in range(1, 11)
+    ]
+    header = {
+        "format": 1,
+        "platform": {"os": "darwin", "architecture": os.uname().machine},
+        "system": system_record(),
+        "memoryMetric": "physical-footprint",
+        "fixture": prepared,
+        "tools": {
+            "go": {"version": scale.run(args.go, "version"), "sha256": scale.digest(args.go)},
+            "broker": executable_record(args.go, args.broker),
+            "backend": executable_record(args.go, args.backend),
+            "backendManifestSHA256": scale.digest(args.manifest),
+            "oracleSHA256": scale.digest(args.oracle),
+            "harnessSHA256": scale.digest(Path(__file__)),
+            "samplerSHA256": scale.digest(Path(__file__).with_name("darwin_process_tree.py")),
+        },
+        "cache": {
+            "goBuild": "prepared fixture cache",
+            "goModule": "prepared offline cache",
+            "goplsDisk": "empty per observation",
+            "os": "uncontrolled",
+        },
+        "sourceScope": "saved non-test Go packages",
+        "contexts": 10,
+        "clientsPerContext": 1,
+        "roundsPerContext": args.rounds,
+        "repetitions": args.repetitions,
+        "arms": args.arms,
+        "observations": [],
+    }
+    if args.resume:
+        result = json.loads(args.output.read_text())
+        if {key: result.get(key) for key in header if key != "observations"} != {
+            key: value for key, value in header.items() if key != "observations"
+        }:
+            raise ValueError("resume output does not match this experiment")
+    else:
+        result = header
+    completed = {(row["repeat"], row["mode"]) for row in result["observations"]}
+    for repeat in range(args.repetitions):
+        start = repeat % len(args.arms)
+        order = args.arms[start:] + args.arms[:start]
+        for arm in order:
+            if (repeat, arm) in completed:
+                continue
+            print(f"repeat {repeat + 1}/{args.repetitions} {arm}", flush=True)
+            row = run_cell(args, arm, targets, args.prepared)
+            row["repeat"] = repeat
+            result["observations"].append(row)
+            pending = args.output.with_suffix(".pending")
+            pending.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
+            pending.replace(args.output)
+            print(f"{arm} PASS attach={sum(row['attachMs']):.1f} warm={row['warmP50Ms']:.1f}", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("corpus", choices=oracle.manifest()["corpora"])
+    parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--oracle", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--go", type=scale.absolute_program, required=True)
+    parser.add_argument("--broker", type=scale.absolute_program, required=True)
+    parser.add_argument("--backend", type=scale.absolute_program, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    parser.add_argument("--repetitions", type=int, default=5)
+    parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--fd-limit", type=int, default=224)
+    parser.add_argument("--start-fd-floor", type=int, default=50000)
+    parser.add_argument("--stop-fd-floor", type=int, default=40000)
+    parser.add_argument("--maximum-fd-drop", type=int, default=10000)
+    parser.add_argument("--footprint-limit-gib", type=int, default=32)
+    parser.add_argument("--runtime-parent", type=Path, default=Path("/private/tmp"))
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+    if args.output.exists() != args.resume or min(args.repetitions, args.rounds, args.fd_limit) < 1:
+        parser.error("select a new output (or --resume) and positive limits")
+    if len(args.arms) != len(set(args.arms)):
+        parser.error("select unique arms")
+    args.prepared = args.prepared.resolve()
+    args.oracle = args.oracle.resolve()
+    args.output = args.output.resolve()
+    args.manifest = args.manifest.resolve()
+    args.runtime_parent = args.runtime_parent.resolve()
+    args.go = scale.resolve_go(args.go)
+    args.mode = "ordinary"
+    args.extended = True
+    args.profiles = None
+    args.timeout = 600
+    args.trace_log = None
+    resource.setrlimit(resource.RLIMIT_NOFILE, (args.fd_limit, args.fd_limit))
+    evaluate(args)
+
+
+if __name__ == "__main__":
+    main()

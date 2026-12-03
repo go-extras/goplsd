@@ -95,6 +95,8 @@ type snapshot struct {
 	root          string
 	tags          []string
 	number        uint64
+	content       [sha256.Size]byte
+	contentKnown  bool
 	external      *externalWitness
 	graph         [sha256.Size]byte
 	workspace     [sha256.Size]byte
@@ -280,6 +282,11 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		return Publication{}, err
 	}
 	defer func() { <-e.buildSlot }()
+	var content [sha256.Size]byte
+	var contentKnown bool
+	if !update && p.inputs != nil && !p.inputAliases {
+		content, contentKnown = checkoutContentDigest(p.Root, p.inputs)
+	}
 	e.mu.Lock()
 	live := e.checkouts[p.Checkout]
 	var prior *snapshot
@@ -294,6 +301,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		if p.Tags == nil {
 			p.Tags = prior.tags
 		}
+		if p.inputs != nil && !p.inputAliases {
+			content, contentKnown = checkoutContentDigest(p.Root, p.inputs)
+		}
 	} else if live != nil {
 		e.mu.Unlock()
 		return Publication{}, errors.New("checkout already exists")
@@ -305,6 +315,17 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		for _, handoff := range handoffs {
 			if handoff.root == p.Root && slices.Equal(handoff.tags, p.Tags) && (prior == nil || handoff.number > prior.number) {
 				prior = handoff
+			}
+		}
+	}
+	if prior == nil && contentKnown {
+		for _, candidate := range e.checkouts {
+			for _, snap := range candidate.versions {
+				if snap.contentKnown && snap.content == content && snap.goHeaders == p.goHeaders &&
+					len(snap.metadata) != 0 && slices.Equal(snap.tags, p.Tags) &&
+					(prior == nil || snap.number > prior.number) {
+					prior = snap
+				}
 			}
 		}
 	}
@@ -357,13 +378,20 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		base = built
 	}
 	next := &snapshot{packageSnapshot: packageSnapshot{base: base, delta: deltaFrom(base, built)}, checkout: p.Checkout,
-		root: p.Root, tags: p.Tags, number: generation, external: discovery.external, graph: discovery.graph,
+		root: p.Root, tags: p.Tags, number: generation, content: content, contentKnown: contentKnown,
+		external: discovery.external, graph: discovery.graph,
 		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision}
 	if p.inspect != nil {
 		p.inspect(ctx, next.lookup)
 	}
 	if p.validate != nil {
-		if err := verifySuccessor(ctx, next.external, p.validate); err != nil {
+		var err error
+		if p.observed.speculative {
+			err = p.validate(ctx)
+		} else {
+			err = verifySuccessor(ctx, next.external, p.validate)
+		}
+		if err != nil {
 			return Publication{}, err
 		}
 	}
@@ -433,12 +461,17 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 				}
 			}
 			stats.MissReasons[reason]++
-			if err := builder.readSources(version.sources); err != nil {
-				return nil, err
-			}
-			payload, err = batch.check(version)
-			if err != nil {
-				return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
+			if input.DepOnly && input.Export != "" && !watch.Within(builder.root, input.Dir) {
+				payload = &artifact{key: version.key, local: version.local, compilerExport: input.Export}
+				batch.sourceImports[input.ImportPath] = version
+			} else {
+				if err := builder.readSources(version.sources); err != nil {
+					return nil, err
+				}
+				payload, err = batch.check(version)
+				if err != nil {
+					return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
+				}
 			}
 			payload.importerKey, err = version.importerKey(payload.exports, stats)
 			if err != nil {
@@ -446,9 +479,9 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 			}
 		} else {
 			stats.Hits++
-			if payload.sourceExports {
+			if payload.sourceExports || payload.compilerExport != "" {
 				// Facts still match. Only a checker importing this package needs its source.
-				batch.sourceImports[input.ImportPath] = packageVersion{input: input, sources: version.sources}
+				batch.sourceImports[input.ImportPath] = version
 			}
 		}
 		keys[input.ImportPath] = payload.importerKey
@@ -486,6 +519,8 @@ func (e *Engine) addMetrics(stats Work) {
 	e.totals.BytesHashed += stats.BytesHashed
 	e.totals.Parses += stats.Parses
 	e.totals.TypeChecks += stats.TypeChecks
+	e.totals.CompilerExportLoads += stats.CompilerExportLoads
+	e.totals.CompilerExportBytes += stats.CompilerExportBytes
 	e.totals.Hits += stats.Hits
 	e.totals.Misses += stats.Misses
 	e.totals.SerialBytes += stats.SerialBytes
@@ -712,29 +747,32 @@ func (e *Engine) pruneArtifacts() {
 // engine lookup map. Retiring snapshots held for replacement are counted as
 // handoffs. A busy slot can be building or releasing a generation.
 type Ownership struct {
-	Checkouts                   int   `json:"checkouts"`
-	Snapshots                   int   `json:"snapshots"`
-	ArtifactEntries             int   `json:"artifactEntries"`
-	Handoffs                    int   `json:"handoffs"`
-	BusySlots                   int   `json:"busySlots"`
-	MetadataJobs                int   `json:"metadataJobs"`
-	MetadataMatches             int   `json:"metadataMatches"`
-	MetadataReuses              int   `json:"metadataReuses"`
-	SpeculativeReuses           int   `json:"speculativeMetadataReuses"`
-	ExternalInputBorrows        int   `json:"externalInputBorrows"`
-	RetainedGraphBytes          int   `json:"retainedGraphBytes"`
-	RetainedExternalSets        int   `json:"retainedExternalInventories"`
-	RetainedExternalFiles       int   `json:"retainedExternalFiles"`
-	RetainedExternalBytes       int   `json:"retainedExternalBytes"`
-	ArtifactHits                int   `json:"artifactHits"`
-	TypeChecks                  int   `json:"typeChecks"`
-	ExternalBytes               int64 `json:"externalBytes"`
-	ExternalHashedBytes         int64 `json:"externalHashedBytes"`
-	ExternalGoCandidates        int   `json:"externalGoCandidates"`
-	ExternalReuses              int   `json:"externalObservationReuses"`
-	ExternalObservations        int64 `json:"externalObservations"`
-	ExternalObservedHashedBytes int64 `json:"externalObservedHashedBytes"`
-	ExternalObservedReusedBytes int64 `json:"externalObservedReusedBytes"`
+	Checkouts                   int              `json:"checkouts"`
+	Snapshots                   int              `json:"snapshots"`
+	ArtifactEntries             int              `json:"artifactEntries"`
+	Handoffs                    int              `json:"handoffs"`
+	BusySlots                   int              `json:"busySlots"`
+	MetadataJobs                int              `json:"metadataJobs"`
+	MetadataMatches             int              `json:"metadataMatches"`
+	MetadataReuses              int              `json:"metadataReuses"`
+	SpeculativeReuses           int              `json:"speculativeMetadataReuses"`
+	ExternalInputBorrows        int              `json:"externalInputBorrows"`
+	RetainedGraphBytes          int              `json:"retainedGraphBytes"`
+	RetainedExternalSets        int              `json:"retainedExternalInventories"`
+	RetainedExternalFiles       int              `json:"retainedExternalFiles"`
+	RetainedExternalBytes       int              `json:"retainedExternalBytes"`
+	ArtifactHits                int              `json:"artifactHits"`
+	TypeChecks                  int              `json:"typeChecks"`
+	CompilerExportLoads         int              `json:"compilerExportLoads"`
+	CompilerExportBytes         int64            `json:"compilerExportBytes"`
+	ExternalBytes               int64            `json:"externalBytes"`
+	ExternalHashedBytes         int64            `json:"externalHashedBytes"`
+	ExternalGoCandidates        int              `json:"externalGoCandidates"`
+	ExternalReuses              int              `json:"externalObservationReuses"`
+	ExternalObservations        int64            `json:"externalObservations"`
+	ExternalObservedHashedBytes int64            `json:"externalObservedHashedBytes"`
+	ExternalObservedReusedBytes int64            `json:"externalObservedReusedBytes"`
+	StageNanos                  map[string]int64 `json:"stageNanos,omitempty"`
 }
 
 func (e *Engine) Ownership() Ownership {
@@ -746,8 +784,10 @@ func (e *Engine) Ownership() Ownership {
 		SpeculativeReuses:    e.totals.SpeculativeReuses,
 		ExternalInputBorrows: e.totals.ExternalInputBorrows,
 		ArtifactHits:         e.totals.Hits, TypeChecks: e.totals.TypeChecks,
+		CompilerExportLoads: e.totals.CompilerExportLoads, CompilerExportBytes: e.totals.CompilerExportBytes,
 		ExternalReuses: e.totals.ExternalReuses,
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
+	status.StageNanos = maps.Clone(e.totals.StageNanos)
 	retainedExternal := make(map[*externalWitness]struct{})
 	countExternal := func(witness *externalWitness) {
 		if witness == nil {
