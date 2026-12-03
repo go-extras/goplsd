@@ -8,7 +8,7 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 )
 
-const indexedProofCohortWait = 25 * time.Millisecond
+const indexedProofCohortWait = 100 * time.Millisecond
 
 type admission struct {
 	client       string
