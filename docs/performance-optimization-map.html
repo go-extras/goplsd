@@ -607,6 +607,7 @@
             <option value="macGitRosterBatch">macOS · sharing fresh Git roster probes</option>
             <option value="macRouteOverlap">macOS · Git overlap failed the freshness check</option>
             <option value="macExplicitRegistration">macOS · explicitly registered checkout roots</option>
+            <option value="macAgentPureRouting">macOS · 10 agents, pure-Go warm routing</option>
             <option value="macPureGoRouting">macOS · fixture-only Go routing vs. direct gopls</option>
             <option value="macTwoGitTrace">macOS · where two Git commands delay the request</option>
             <option value="macGitRoster">macOS · one fewer Git process per warm request</option>
@@ -1182,6 +1183,85 @@
             0.6346234583333334,
             412.61614990234375,
             116
+          ]
+        ]
+      },
+      macAgentPureRouting: {
+        "title": "Ten agent worktrees after removing warm Git launches",
+        "context": "Ten saved-file agents in linked worktrees from one commit. Broker rows summarize five paired processes with 80 warm calls each. Direct controls are separate one-process observations on the same fixture and backend.",
+        "evidence": "removing-git-subprocesses-from-the-ten-agent-warm-path",
+        "metrics": [
+          [
+            "Warm p50",
+            "ms",
+            1
+          ],
+          [
+            "Warm p95",
+            "ms",
+            1
+          ],
+          [
+            "Whole-tree CPU for 80 calls",
+            "s",
+            3
+          ],
+          [
+            "Settled physical footprint",
+            "MiB",
+            1
+          ],
+          [
+            "10-to-11 plus existing calls",
+            "ms",
+            1
+          ],
+          [
+            "10-to-11 tree CPU",
+            "s",
+            3
+          ]
+        ],
+        "rows": [
+          [
+            "Separate gopls processes",
+            "direct",
+            38.8067495,
+            64.1384247,
+            2.3697,
+            1299.9,
+            269.2,
+            0.741
+          ],
+          [
+            "Retained shared gopls",
+            "direct",
+            62.4005625,
+            92.0690226,
+            2.209,
+            257.4,
+            302.7,
+            0.960
+          ],
+          [
+            "Ordinary goplsd #86",
+            "baseline",
+            83.878,
+            116.66,
+            3.572,
+            107.446,
+            666.734,
+            1.718
+          ],
+          [
+            "Pure-Go routing candidate",
+            "candidate",
+            40.641,
+            71.14,
+            1.274,
+            116.196,
+            570.649,
+            1.399
           ]
         ]
       },

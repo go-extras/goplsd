@@ -3486,6 +3486,531 @@ A separate five-worktree trace on the ordinary broker recorded 40 post-lookup re
 
 Hindsight rows describe one observed execution and know future eligible readers. The right column also requires an already eligible covering reader when the narrower request arrives. The replay preserves the recorded observation starts. It neither predicts a new scheduler nor measures service gains. The next candidate needs to find overlap without certifying a read from before its lookup, adding handoff overhead to isolated requests, or forcing a small scope to wait for unrelated changed files. [Raw scope and reader timelines, scanner experiment, and replay tools](../research/performance-evidence/darwin-covering-external-observation.json.gz)
 
+##### Confirming peer worktree metadata during attachment
+
+A new checked-out worktree normally runs the qualified Go loader twice. The second call confirms the graph after the first call identifies the external inventory. The experimental candidate kept the first Go call. It attempted to eliminate confirmation by observing an existing sibling's external scope before the loader, comparing the complete package graph after projecting only checkout-local location fields, and matching the tracked alternate-provider paths and configuration inputs. Matching module-file checksums and tags select a candidate sibling. They do not prove graph equivalence. A dirty external scope, changed graph, or absent sibling continues through ordinary discovery and confirmation. Manager admission still checked the observed external witness and checkout before serving.
+
+The paired product replay starts from `fd9b044`, including the merged #83 code. It selects five real worktrees created from a public fixture, using an identical 205-package graph in one workload and 69, 195, 195, 205, and 205 packages in the other. Source spans differ by checkout. Every cohort concurrently retains an editor with an independent unsaved overlay. Agent attachment starts with the launch and ends after the first exact saved-file reference reply. The attachment metric below sums the second through fifth agents. The first indexed checkout has no peer. It continues to run both loads.
+
+| Workload and mode | Processes | First attach, s | Additional four, s | Go metadata loads | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Identical graph, ordinary goplsd | 5 | 2.56 | 4.49 | 10 | 80.1 | 0.84 | 619.8 |
+| Identical graph, peer confirmation | 5 | 2.71 | 2.67 | 6 | 93.9 | 0.95 | 594.5 |
+| Identical graph, retained shared gopls | 1 | 0.47 | 2.61 | — | 44.0 | 1.43 | 549.6 |
+| Identical graph, separate gopls processes | 1 | 0.86 | 2.80 | — | 61.9 | 1.35 | 965.9 |
+| Diverse graphs, ordinary goplsd | 2 | 2.15 | 6.47 | 10 | 84.3 | 1.98 | 579.6 |
+| Diverse graphs, peer confirmation | 2 | 1.90 | 4.83 | 8 | 72.4 | 2.14 | 581.1 |
+
+Additional attach time fell by a paired median of **35.6%** for the identical graph and **25.4%** for the diverse graphs. It improved in all seven indexed pairs. The identical-graph warm p50 moved in both directions and its paired median rose **17.2%**. The diverse-graph warm p50 also moved in both directions. The series establishes a repeated attach improvement and leaves warm latency open for qualification. First attach, steady footprint, and native controls use the observed product tree. Host activity and OS file caches were uncontrolled. The saved-file burst checked 40 exact results and eight editor results per process. The candidate matched five fresh independent gopls sessions on the first reply from each checkout after an equal-size, equal-mtime edit to an external module.
+
+The focused race tests confirmed the new checkout's definition location, ordinary confirmation for an added local package, and invalidation on a same-stat edit to selected external source. Independent review identified a distinct module-graph case. The real Go 1.27.4 loader read a dependency's transitive `go.mod` in a `go 1.16` workspace even though no packages from that module appeared in the package graph. The fixture removed only that file from an owned offline cache immediately after the first successful load. The candidate then attached with one load and its external barrier reported current. The ordinary second package load rejected the missing metadata. Both `go list -m all` and `go mod graph` also detected the missing input in this fixture.
+
+The original shortcut failed this correctness gate. Its implementation and evidence are archived for replay. [Original samples, patch, and module-only input reproducer](../research/performance-evidence/darwin-peer-worktree-metadata.json.gz)
+
+##### Observing offline module declarations during attachment
+
+Two cheaper Go commands were tested as alternatives to the second package load. Twelve blocks per fixture rotated all command orders on the pinned Go 1.27.4 SDK. The fixture uses an already populated offline module cache. These are elapsed times for the Go command alone.
+
+| Fixture | `go list -deps -json=… ./...` | `go list -m -json all` | `go mod graph` |
+| --- | ---: | ---: | ---: |
+| Go 1.16 main and dependency | 203.7 ms | 17.1 ms | 17.5 ms |
+| Pruned modern main and dependency | 219.4 ms | 20.0 ms | 18.8 ms |
+
+Both module commands reject the missing transitive declaration in the original fixture and when the main module selects a newer version of that transitive dependency. In a separate fixture with a modern main module and a Go 1.16 dependency, both module commands reject the missing declaration even though the ordinary package load succeeds. In the modern pruned fixture and the tested workspace case, all three commands succeed after removal. The tested module commands have different failure behavior from the package loader.
+
+A second experiment supplemented peer pre-observation with the offline cached `.mod` and `.info` paths derived from `go.sum`, plus `go.mod` for local replacements. The prototype observes these declarations before and after the first real package load. It confines the shortcut to a single module in the explicitly offline readonly profile. If an observation cannot be made or its fingerprint changes, it runs the ordinary package confirmation. The observations are limited to attachment and are not retained for warm lookup.
+
+A focused race-enabled engine test removed the same `.mod` between loads in both fixtures with a Go 1.16 dependency. The unpruned graph returned the ordinary Go error. The modern graph still published a current index after two package loads. Both fixtures took one load on a subsequent attachment with a stable full cache. The existing peer regression also passed for a changed package graph and a same-size, same-mtime edit to selected external source.
+
+Two new process pairs use the same five distinct worktrees, identical 205-package graph, and live unsaved editor described above. All warm saved-file references and editor results were checked within each process. The two direct gopls rows each represent one control run with the same five agent clients and one editor. The private backend binary and build profile match across modes.
+
+| Mode | Process runs | First attach, s | Additional four, s | Go metadata loads | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 2 | 2.84 | 4.27 | 10 | 82.7 | 1.02 | 671.8 |
+| Peer confirmation with declarations | 2 | 2.82 | 2.50 | 6 | 93.4 | 1.10 | 758.4 |
+| Retained shared gopls | 1 | 0.52 | 2.41 | — | 69.0 | 2.09 | 696.0 |
+| Separate gopls processes | 1 | 0.48 | 2.01 | — | 45.6 | 1.47 | 1,255.1 |
+
+The additional attachments improved by **35.1%** and **46.7%** in opposite process orders. Candidate warm p50 increased by **24.0%** and **4.2%**. The first indexed attachment still takes both package loads. Two pairs with uncontrolled host load and file cache are insufficient to attribute footprint or warm latency changes to the declaration observer. The product tree peaked at 166 sampled descriptors and the host retained at least 264,871 free slots.
+
+The declaration verification cost grows with checksummed versions even when their packages are unused. A separate APFS component test filled the cache with two paths per version, ran both observations, and discarded one warm-up per inventory size. It recorded seven consecutive samples per size in one process. It did not run Go package loading or exercise the broker.
+
+| Cached versions in the checksum inventory | Paths | Median time for both observations, ms | Range, ms |
+| --- | ---: | ---: | ---: |
+| 2 | 4 | 0.43 | 0.43–0.57 |
+| 32 | 64 | 12.74 | 10.10–13.44 |
+| 128 | 256 | 46.80 | 38.08–66.66 |
+| 512 | 1,024 | 242.12 | 186.15–294.67 |
+
+At 512 versions, the proof by itself costs about as much as the package load measured above on the smaller fixture. These separate measurements give the scan's scale and do not estimate the net effect on a large project.
+
+Two further engine replays found inputs outside the supplemental declaration proof. When a checkout imports only a downloaded module's subpackage, the Go loader separately reads the module's extracted root `go.mod`. Changing only its Go version after the first load made ordinary Go report a newer-toolchain requirement. With a dotless import path already provided by the checkout, adding the same package under a disposable SDK's `src` made ordinary Go report an ambiguous import. The candidate attached after one load and reported current in both cases.
+
+A narrow guard variant also observes extracted declarations and retains the second load for module-provided packages whose first import-path component has no dot. Both targeted replay cases then return the ordinary Go errors. Stable dotted imports still use one load, and the earlier lazy-versus-unpruned regressions still pass. The measurements in the tables above precede these guard changes.
+
+Keep this approach experimental. Standard-library vendored imports in a modified SDK remain a separate provider case, and the supplemental proof only covers the two observations within attachment. It does not become an ongoing barrier witness. The scale test shows why a general replacement should identify the inputs actually needed by the loader instead of scanning the entire checksum inventory. The archive includes the exact supplemental patch, both added regressions and guards, the command and cardinality screens, and the product runs. [Raw observations, binary identities, and replay source](../research/performance-evidence/darwin-peer-worktree-metadata.json.gz)
+
+##### Verifying the module files the Go loader actually reads
+
+A local instrumented copy of Go 1.27.4 recorded open and directory-query outcomes through the standard library and captured digests of module declarations, checksums, and version files as the Go command read them. A compact mode retained those digests, directory open outcomes, and extraction marker probes. The build used an overlay and the originally installed SDK remained intact. All ten fixtures matched the ordinary Go process for exit status, stdout, and stderr. This tracer starts in the Go command's main function and covers the instrumented operations.
+
+The large-checksum synthetic workload has 512 historical versions with populated cache metadata and no imported packages. Including those entries leaves the 200-package graph unchanged. The unpruned loader records five distinct module-cache file reads with either 2 or 514 versions in `go.sum`. The modern, lazily loaded graph records four reads out of the same inventory. It never consults the unused dependency's cached declaration. On the public goplsd checkout the loader reads 11 downloaded declarations out of 23 checksummed versions and records 44 distinct module-cache metadata observations, including other kinds of files.
+
+| Loader workload | Order-balanced blocks | Ordinary Go, ms | Full trace, ms | Compact trace, ms | Median paired compact minus ordinary, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 200 packages, unpruned, 514 versions | 6 | 87.15 | 91.21 | 86.13 | -2.06 |
+| 200 packages, lazy, 514 versions | 6 | 87.45 | 91.17 | 90.46 | 2.61 |
+| Public goplsd checkout, 321 packages | 6 | 142.18 | 146.49 | 142.78 | 0.42 |
+
+The compact trace keeps 1,418 of 8,038 events in the unpruned case. Host activity and OS file caches were uncontrolled in these elapsed-time samples. A separate verifier reads the observed files through the ordinary pinned inventory scanner and compares the digests with those emitted by Go. It also checks the observed missing paths. Ten samples per fixture put the unpruned 514-version case at **0.51 ms** for 8 paths, and the public checkout at **2.67 ms** for 57 paths. It rejects the removed cache declaration, the changed extracted declaration, and the newly created SDK provider directory. The lazy test remains valid with the unused declaration removed. Editing an unrelated historical file leaves the unpruned case valid.
+
+One research-only broker combines the captured module input observations with the ordinary checkout validation and a pre-observed sibling external inventory. The first worktree still uses the two normal loads. Further matching worktrees use one audited Go load and verify its recorded inputs before sharing confirmation. Another arm uses the earlier full declaration sweep. The same pinned backend and matching Go profile were used for all five-worktree arms. Each process runs five saved-file clients and one editor with an unsaved overlay. All 40 timed saved-file references and editor results are checked. The selected graphs have 205 packages and all worktrees inherit 512 unused historical checksums.
+
+| Mode | Process runs | First attach, s | Additional four, s | Go metadata loads | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 2 | 1.93 | 3.14 | 10 | 57.9 | 0.83 | 621.1 |
+| Peer confirmation with full declaration sweep | 2 | 2.23 | 1.94 | 6 | 50.2 | 0.79 | 600.4 |
+| Peer confirmation with loader observations | 2 | 2.05 | 1.51 | 6 | 49.3 | 0.76 | 635.3 |
+| Retained shared gopls | 1 | 0.25 | 0.95 | — | 33.8 | 1.33 | 580.5 |
+| Separate gopls processes | 1 | 0.26 | 0.98 | — | 20.7 | 1.03 | 1,359.4 |
+
+Compared with the ordinary broker, the median paired change for the four additional attachments is **-47.1%** (-69.2% and -24.9%). The median paired change was **-23.2%** versus the full sweep (-29.8% and -16.6%). Warm p50 moved in opposite directions between paired blocks. The separate oracle run matched five fresh independent native sessions on their first answers after an equal-size, equal-mtime edit to the selected external module. The largest observed product tree used 182 descriptors and the host retained at least 266,456 free slots.
+
+Independent review found a missing observation in this comparison. With a readable SDK directory already in place, the absence of a Go package depends on the directory entries. A race test adds the first `.go` file after the audited load in an owned SDK copy. The initial candidate attaches after one load and reports the result current. Ordinary Go rejects the resulting ambiguous import. The follow-up tracer records the SDK package lookup outcome itself. Its focused verifier checks for the same presence predicate and preserves the ordinary ambiguity error while the unchanged checkout still uses one load. The table above uses the initial trace. Two further reversed pairs measure the corrected audit and the same ordinary broker. Each direct gopls control below ran once in this series.
+
+| Mode | First attach, s | Additional four, s | Go metadata loads | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 1.14 | 1.87 | 10 | 38.1 | 0.78 | 744.9 |
+| Peer confirmation with SDK lookup outcomes | 1.12 | 1.08 | 6 | 39.7 | 0.76 | 718.9 |
+| Retained shared gopls | 0.23 | 0.88 | — | 37.9 | 1.54 | 675.3 |
+| Separate gopls processes | 0.24 | 0.88 | — | 24.3 | 1.32 | 1,177.9 |
+
+The additional attachments improved **43.3%** and **41.2%** in opposite process orders, with a paired median of **42.3%**. The first attachment still uses two loads and remained slower than either direct control. Warm latency and footprint changed in opposite directions between pairs. The corrected process tree peaked at 158 sampled descriptors and all arms retained at least 266,637 free system slots.
+
+The experiment supports replacing a blind checksum sweep with compact outcomes emitted by the loader. The current hooks do not establish completeness for all Go filesystem decisions or provide a proof retained by subsequent warm barriers. Production evaluation needs an explicit loader input contract, including directory and provider decisions, initialization, and a publication fence for those inputs. [Trace generator, verifier, product runs, and regression replay](../research/performance-evidence/darwin-go-loader-input-trace.json.gz)
+
+##### Keeping loader input validation through publication and reconciliation
+
+The loader-observation prototype verified the captured inputs during discovery. It discarded that proof before package analysis and publication. A race-enabled engine fixture removed the metadata-only cached declaration in the private inspector after package analysis. The old prototype published the candidate and reported it current. The first correction pins the observed files and retains their verification state per snapshot. This state can refer to checkout-local paths, so the existing sharing of external inventories stays independent. The engine rechecks the loader inputs after analysis and any private inspection, before making the generation visible. The same witness participates in live freshness and in reusable external observations. The fixture confirms rejection before publication, one metadata load for a stable peer attachment, and invalidation after publication.
+
+Independent review found a separate transition where the first correction lost its witness. A new local package forced an ordinary two-load reconciliation. The original implementation discarded the prior witness along this path. Removing the declaration during the successor's private inspection again let a stale generation publish. The revised path renews the witness from an audited load for the previously witnessed checkout, including ordinary discovery after a topology change. A stable witnessed generation can still reuse retained metadata when the normal proof allows it. Failed renewal aborts the private proposal.
+
+The second race test rejects late deletion during a graph change and verifies the stable two-load successor. Changing only the declaration's modification time preserves freshness. Rewriting the declaration with the same size and restoring its modification time invalidates it. A negative-path scan checks cancellation between paths. These observations cover the recorded loader inputs. The compatibility boundary for unobserved Go decisions and external local replacements still needs coverage.
+
+The first publication correction was measured separately in two reversed three-arm blocks. A fresh five-session oracle matched all post-edit answers. The candidate kept six metadata loads, while warm p50 moved by +13.3% and -4.0% relative to the preceding trace candidate. The same source had a +60.7% and -1.3% paired change in additional attach time. First-attach time also varied despite keeping both ordinary loads, so this series does not isolate a latency cost for the fence. All samples are retained.
+
+The full candidate was then measured in two reversed pairs against the ordinary broker. The public five-worktree fixture retains the same 205-package graph, 512 unused historical checksums, and an editor with an independent unsaved overlay. Each direct gopls control ran once. All arms used the pinned backend and matching Go profile.
+
+| Mode | First attach, s | Additional four, s | Go metadata loads | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 1.18 | 1.92 | 10 | 39.1 | 0.72 | 712.7 |
+| Peer confirmation with retained loader validation | 1.12 | 1.08 | 6 | 40.0 | 0.78 | 706.3 |
+| Retained shared gopls | 0.24 | 0.88 | — | 35.9 | 1.30 | 583.4 |
+| Separate gopls processes | 0.25 | 0.91 | — | 21.9 | 0.97 | 1,172.2 |
+
+The four additional attachments improve by **43.7%** and **43.6%**. Warm p50 changes by +5.0% and -0.5%, while warm whole-tree CPU increases by 4.1% and 12.1%. Settled footprint moves in both directions. The full candidate peaked at 179 sampled descriptors and all arms retained at least 266,635 free slots. The first connection still runs both metadata loads without a peer. The high-variance footprint and warm results need more exact replication to support a product claim.
+
+The implementation remains experimental. It preserves the proven attach saving through the tested publication and reconciliation boundaries. The production blockers include the complete input contract and the remaining gap to either native control on the initial connection. [Raw product results, test fixtures, and patches](../research/performance-evidence/darwin-go-loader-publication.json.gz)
+
+##### Reusing warm compiler exports on the first attachment
+
+Three separate trace processes with the ordinary broker measured the first saved-file attachment in the same 205-package mixed-editor workload. Median client time through the first correct reference answer was **1.20 s**. Package construction took **530 ms**, discovery took **485 ms**, and the readiness barrier took **32 ms**. Discovery includes the two Go metadata loads (**303 ms**) and the external inventory (**159 ms**). The indexed builder ran 204 type checks and parsed 1,163 files for the first attachment. Type checking took **312 ms** and parsing took **130 ms**. These measurements are nested spans. The two resolution calls together took a median of **113 ms**. The first client query after initialization took a median of **18 ms**.
+
+In a separate 200-package component probe, eight order-balanced pairs compared ordinary metadata and the Go compiler export command after explicitly preparing the compiler cache. Their respective medians were **94.8 and 148.9 ms**. The initial compiler export command took **6.65 s** before these warm trials. On the same profile the dry run listed 199 existing exports from the warm cache and zero from an empty owned cache. This lets the broker try a warm cache without adding a compiler build to the critical path. [Go list documentation](https://pkg.go.dev/cmd/go#hdr-List_packages_or_modules)
+
+The research implementation requests these archives in the existing second metadata load, after observing external files. It compares the ordinary package metadata and uses cached compiler exports only for external dependency-only packages. The file is opened under the selected cache, and its bytes are checked against the content hash in the cache filename. With a warm compiler cache, a race-enabled engine fixture verified identical definition and reference answers to the empty-cache source path. It used 197 archives, reducing type checks from **199 to 2** and parsing from **1,146 files to 2**.
+
+Independent review found two correctness failures in the initial implementation. The first fixture briefly changed a dependency while Go calculated the compiler action, then restored the original source bytes and modification time. The ordinary source check rejected the restored program. The first prototype accepted an archive for the transient source and reported the result current. The revised candidate compares the Go 1.27.4 action's file hashes with the pinned source observation and checks the action prefix of the returned build ID before using the archive. It rejects the mismatched archive and returns the ordinary source error in the same fixture.
+
+The second fixture uses a valid external package that imports a local facade whose private-method type requires source reconstruction. In the first implementation a later body edit failed because decoding the external archive created a partial facade identity before its direct source import. The revised candidate retains the source path for importers of source-only exports. The same successor succeeds. Both regressions and the stable warm and empty-cache cases passed under the native race detector.
+
+In the initial unguarded comparison the first attachment fell from **1.40 to 0.84 s** in two reversed pairs. That series is retained separately. The following table measures the corrected action-check candidate in two new reversed pairs. The product arms use the same warm Go build cache, five saved-file clients, the 205-package graph, and one editor with an unsaved overlay. Each direct control ran once. The additional-attachment column sums checkouts two through five.
+
+| Mode | First attach, s | Additional four, s | Type checks across five attaches | Warm reference p50, ms | Warm tree CPU, s | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous loader-witness prototype | 1.08 | 1.07 | 208 | 33.6 | 0.70 | 703.2 |
+| Action-checked compiler exports | 0.83 | 1.08 | 11 | 36.8 | 0.72 | 667.2 |
+| Retained shared gopls | 0.23 | 0.86 | — | 33.5 | 1.21 | 576.1 |
+| Separate gopls processes | 0.24 | 0.92 | — | 23.3 | 1.22 | 1,075.1 |
+
+The first attach improved **27.2%** and **19.9%**. Warm p50 increased **13.4%** and **5.8%**. Both product versions still used six metadata loads across the five attachments. The corrected candidate matched five fresh independent native sessions on their first answers after an equal-size, equal-mtime external edit. Its product tree peaked at 164 sampled descriptors, with at least 233,606 free system slots across the corrected series.
+
+The tested improvement applies to an existing compiler cache. The component test confirms the empty-cache fallback and does not measure a full empty-cache product comparison. The compiler action check uses the diagnostic format of the pinned SDK, and archive selection still relies on the Go tool's build-cache mapping. Production needs broader action and format qualification. The discovery and first-answer gap to either native control is still visible. [Attribution, matched process samples, and regression replay](../research/performance-evidence/darwin-compiler-export-startup.json.gz)
+
+##### Overlapping package graph confirmation and index construction
+
+The second Go metadata load confirms the graph after the external inventory has
+identified and observed dependency inputs. This prototype starts confirmation
+and private index construction from the same inventory. It joins them before
+publishing package artifacts or the snapshot. The manager still verifies the
+checkout and external witness before serving. Only an observed attachment that
+would run both metadata loads uses the new scheduling. Reconciliation follows
+its existing order.
+
+Five macOS arm64 APFS process pairs alternated launch order, using the attach
+routing change from [PR #86](https://github.com/go-extras/goplsd/pull/86) as the
+control. Each process used five real worktrees with the same 205-package closure,
+five saved-file agents, one native editor with an independent unsaved overlay,
+and a warm Go build cache. Each direct control ran once. Attachment time ends
+at the first exact reference answer. The CPU column covers all five saved-file
+attachments and excludes native editor startup. Settled footprint is the sum
+of Apple physical footprints in the process tree at the settled observation.
+
+| Mode | First attach, s | Additional four, s | Attach tree CPU, s | Warm reference p50, ms | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sequential confirmation and construction | 1.100 | 1.697 | 8.22 | 36.7 | 628.9 |
+| Overlapping confirmation and construction | 1.019 | 1.632 | 8.23 | 37.6 | 699.8 |
+| Retained shared gopls | 0.224 | 0.986 | 4.23 | 30.4 | 645.2 |
+| Separate gopls processes | 0.395 | 1.028 | 4.87 | 22.8 | 1,073.8 |
+
+First attachment improved in all five pairs. The median paired change was
+**−9.2%**, with individual changes from −15.8% to −1.2%. The four subsequent
+attachments had a median paired change of −2.2% and improved in three pairs.
+Both arms performed ten Go metadata loads and 208 type checks. Median paired
+changes were +1.6% for attachment CPU, +4.5% for warm latency, +0.5% for settled
+footprint, and −1.3% for peak sampled footprint. The two footprint measures
+varied in both directions. The editor's first-answer latency, which is outside
+the changed path, also varied between pairs. The series left at least 265,834
+descriptors free and recorded a peak of 169 sampled product-tree descriptors.
+
+A controlled race test held the confirming command, added a source file to
+an external package, and then released the command. The new graph was rejected.
+Cancellation during the same wait returned without publishing a snapshot or
+retaining an artifact or build slot. Native editor and worktree isolation race
+tests passed. A separate oracle confirmed all five first responses after an
+equal-size, equal-mtime external edit against fresh independent gopls sessions.
+
+The overlap remains experimental. It saves startup wall time on this workload
+while performing the same work, and the first attachment is still 4.6 times as
+long as in the direct shared control.
+
+A separate component probe tested Go's built-in package metadata index on the
+existing external-module fixture. Across 16 order-balanced pairs, the
+uncached-metadata and cache-enabled commands produced identical bytes. Median
+wall time was **81.9 vs. 31.5 ms**, and median child CPU was **192 vs. 53 ms**.
+The Go build cache was warm in both arms. A separate controlled edit changed a
+build tag while preserving file size and modification time. The cached load
+still selected the file, and the fresh load correctly excluded it. This supports
+testing the cache as provisional discovery with independent fresh confirmation.
+Package selection that fails or disagrees would require fresh discovery.
+The component result includes no broker or editor time. [Raw runs, probe, patch, and replay](../research/performance-evidence/darwin-overlapped-metadata-confirmation.json.gz)
+
+##### Using cached Go metadata as a provisional graph
+
+A follow-up changes the first observed-attachment load to allow Go's package
+index. It still obtains the authoritative graph with the module index disabled
+after inventory. The candidate must match every field in the fresh graph.
+A failed or divergent candidate starts ordinary fresh discovery and drops its
+private inventory. A focused race test first warms a stale build-tag entry, then
+reproduces matching size and mtime and checks that the published answers exclude
+the stale file. Native mixed-editor and worktree isolation tests also pass.
+
+Three reversed macOS pairs on the same saved-file and editor workload measured
+a lower attachment CPU in every pair. The first correct answer was slower in
+two pairs. Both builds still ran ten metadata loads. The direct shared and
+separate controls above belong to the separate overlap series.
+
+| Mode | First attach, s | Additional four, s | Attach tree CPU, s | Warm reference p50, ms | Settled footprint, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two fresh metadata loads | 1.289 | 2.920 | 9.73 | 59.5 | 715.3 |
+| Cached discovery with fresh confirmation | 1.583 | 2.687 | 8.59 | 61.7 | 649.5 |
+
+The individual first-attachment changes were −18.6%, +35.4%, and +20.9%.
+Attachment CPU changed by −13.8%, −11.7%, and −14.0%. The four subsequent
+attachments improved in two of three pairs. Footprint changed in both
+directions. The six runs left at least 265,795 descriptors free, with a peak
+of 182 sampled descriptors across the product tree.
+
+The CPU saving merits retaining the replay. The mixed latency and first-answer
+regressions keep this variant experimental. The isolated timing probe does
+not predict the combined attachment latency. [Raw product samples and stale-cache replay](../research/performance-evidence/darwin-provisional-go-index.json.gz)
+
+##### Compiler exports without a modified Go metadata loader
+
+This variant adds only compiler export reuse to the ordinary attachment code
+from #86. Both builds use the same unmodified Go SDK, and each starts ten Go
+metadata loads. The candidate confirms the first checkout's graph after
+inventory, checks the compiler action against pinned source hashes, and binds
+each imported archive to its embedded build ID and full content hash. It uses
+the archive only for an external dependency without source-only imports.
+Missing archives keep the source path. Neither build compiles missing packages
+as part of discovery.
+
+Five order-balanced pairs used five saved-file worktrees with 205 packages
+each, one native editor with an unsaved overlay, explicit registration, and a
+warm Go build cache. Both direct modes use the same backend and each ran once.
+All six live clients remained connected during the warm window. CPU covers
+the five agent attachments and excludes editor setup. Memory uses sampled
+Apple physical footprint.
+
+| Mode | First saved answer, s | Additional four, s | Attach tree CPU, s | Warm reference p50, ms | Settled tree, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd from #86 | 2.351 | 3.285 | 10.10 | 61.1 | 608.9 |
+| Verified compiler archives | 1.233 | 3.480 | 9.10 | 58.8 | 612.3 |
+| Retained shared gopls | 0.294 | 1.474 | 5.62 | 39.7 | 590.3 |
+| Separate gopls processes | 0.563 | 1.669 | 5.97 | 28.5 | 981.4 |
+
+Type checks fell from **208 to 11 in all five pairs**. Attach CPU fell in all
+five pairs (median paired change **−9.9%**, range −12.6% to −1.0%). First saved
+answer improved in four pairs (−61.7% to +0.4%, median paired change −49.7%).
+Cold response times varied substantially across launches. Four later
+attachments, warm latency, and settled tree footprint each moved in both
+directions. The broker component went from 66.7 to 42.0 MiB and improved
+in four pairs, with a median paired change of −40.5%. The candidate's native
+editor backend alone had a median footprint of 515.1 MiB. The whole tree
+measurement includes that backend, its children, and the launchers.
+
+In the race-enabled warm/empty cache check, 197 compiler archives reduced type
+checks from 199 to 2 and parsed files from 1,146 to 2 while preserving exact
+definition and reference results. The transient-source and source-only
+dependency regressions also pass on the unmodified SDK. Separately, the
+negative control accepted an intact archive from a different build of the
+same package. Matching the archive's embedded build ID against the selected
+action rejects that archive and still accepts the exact one. A live oracle
+compared the first responses after a dependency edit with preserved size and
+mtime against five fresh independent native gopls sessions. All replies
+matched.
+
+The product comparison qualifies one warm-cache profile. It establishes a
+CPU and construction-work saving, and leaves whole-tree memory, cold-cache
+product latency, and the gap to the direct controls open. The product series
+left at least 265,713 free system descriptors and peaked at 181 sampled
+product-tree descriptors. [Paired product results, source diff, and four race replays](../research/performance-evidence/darwin-isolated-compiler-exports.json.gz)
+
+##### Compiler input changes during cache production
+
+Independent review identified a difference between the bytes that Go hashes
+for the build action and the bytes that its compiler later opens. A controlled
+race test reproduces it with an unmodified compiler and an owned build cache.
+The tool wrapper forwards the ordinary compiler version and schedules a source
+edit after action hashing. The compiler reads the changed file, and the fixture
+restores the original source before goplsd starts. The content hash and
+embedded build ID both validate on the resulting archive.
+
+Two consumers expose both effects. The ordinary source path accepts the
+program that matches the restored source, and the experimental path rejects it.
+For a separate consumer that matches only the temporary source, ordinary
+checking returns an error, and the experimental path publishes an index. An
+error-triggered source retry could address the first case. Publication in the
+second case would still require evidence tying the archive to the bytes the
+compiler actually consumed. Leave this compiler-cache path out of production.
+
+Before that finding, one screening process per arm extended the same mixed
+workload to ten active saved-file worktrees and one native editor. Every process
+served 80 verified warm queries. Both indexed arms returned the expected first
+answers after the selected external edit. These controls are single
+observations under extended limits with a 224-descriptor cap per process.
+
+| Mode | First saved answer, ms | Warm reference p50, ms | Attach tree CPU, s | Settled tree, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary goplsd from #86 | 1,297 | 39.6 | 13.55 | 741.8 |
+| Compiler archive experiment | 1,878 | 85.0 | 15.83 | 663.5 |
+| Retained shared gopls | 239 | 143.4 | 7.68 | 568.7 |
+| Separate gopls processes | 306 | 32.2 | 8.22 | 1,560.7 |
+
+Ordinary goplsd used about half the physical footprint of separate gopls in
+this screen and exceeded shared gopls. The varied startup and warm timings
+need paired replication and the scale fixture does not exercise the 10-to-11
+transition. [Native race replay and raw ten-worktree screen](../research/performance-evidence/darwin-compiler-provenance-and-ten-worktrees.json.gz)
+
+##### Agent-only fanout from one commit
+
+Ten agents use one main checkout and nine linked Git worktrees. Each linked
+checkout changes a small source file from the common commit. All ten agents
+remain active during eight concurrent rounds of reference queries. The driver
+then creates an eleventh linked worktree from the common commit and waits for
+its first correct answer while each existing agent issues one additional
+reference query. No editor or editor backend is present. The indexed broker
+reports zero native sessions, ten live snapshots before the append, and eleven
+after it. Direct controls use the same backend over LSP with the corresponding
+reference scopes. The independent control ran once. Five broker/shared pairs
+reverse order. The Go build cache is warm, broker limits are extended, and
+the host is macOS arm64 APFS.
+
+| Mode | First correct answer, ms | Warm p50, ms | Tree footprint at ten, MiB | 10-to-11 plus existing calls, ms | 10-to-11 tree CPU, s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shared goplsd index | 1,231 | 108.6 | 108.1 | 754.0 | 1.85 |
+| Retained shared gopls | 677 | 55.3 | 256.9 | 304.5 | 0.92 |
+| Separate gopls processes | 428 | 31.7 | 1,204.6 | 268.5 | 0.73 |
+
+At ten worktrees, the indexed process tree used **58.3% less physical
+footprint** than shared gopls by paired median. All five pairs improved,
+with changes between −54.8% and −61.5%. All five indexed appends reused
+**205 package artifacts** and performed **zero additional type checks**.
+The indexed arm still performed **two extra Go metadata loads** per append.
+The combined append window took longer and used more CPU in all five pairs.
+Warm latency improved in one pair. Whole-tree CPU for the 80 warm requests
+was 4.17 s for the indexed broker, 2.29 s for retained shared gopls, and 2.56 s
+for separate gopls.
+
+The append wall time includes checkout creation, the original clients' fixed
+burst and the new agent. Process-tree CPU excludes the harness and its Git
+checkout creation process. The steady footprint is one Apple physical-footprint
+sample at a fixed half-second settle point before the warm burst. These are
+reference-query measurements. They leave the cost of diagnostics, unsupported
+indexed operations, and a native keeper fallback open.
+
+Two separate single-pair screens add a local package that imports the
+edited package. A body-only edit changed reference membership and reused
+205 of 206 package artifacts. An exported type change reused 204 artifacts
+and rechecked the edited package and its importer. Both controls returned
+the expected references for the edited symbol.
+
+| Eleventh worktree change | Indexed type checks | Indexed package hits | Indexed append, ms | Shared append, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Function body | 1 | 205 | 712.2 | 273.6 |
+| Exported return type | 2 | 204 | 1,260.5 | 281.2 |
+
+The four changed-worktree processes are single observations without a
+latency qualification claim. A setup attempt with an invalid import alias was
+discarded before timing and corrected. Across timed processes, at least
+265,505 system descriptors stayed free. The peak of 366 is a whole-tree
+sample across multiple processes subject to individual limits.
+
+The cached package payloads already avoid rebuilding an identical sibling.
+The remaining work for an identical admission is Go discovery, inventory and
+verification. Reusing the base graph must account for the selected build
+profile, dependency declarations and possible competing package providers.
+A commit ID identifies the starting tree, while working-tree edits and build
+inputs determine whether reuse remains valid. [Raw runs, both drivers, and replay](../research/performance-evidence/darwin-agent-only-worktree-fanout.json.gz)
+
+##### Reusing loader evidence during agent-only worktree admission
+
+This comparison ports the retained loader-witness prototype to the exact
+broker base used by the agent-only fanout experiment. The candidate runs an
+audited Go load when a live peer has a matching projected graph and external
+scope. It checks the loader's observed metadata inputs before publication
+and on later freshness checks. The first worktree still runs two loads. Both
+broker arms use true Git discovery and keep zero native backend sessions.
+
+Five order-balanced pairs use ten live agents on a 205-package graph and
+append an eleventh linked worktree from the common commit. All processes
+verify 80 warm reference answers, one additional query from each existing
+agent during admission, and the new agent's first answer. The same pinned
+SDK, backend, warm compiler cache, and extended broker limits apply across
+arms. The direct shared and independent controls each ran once.
+
+| Mode | First correct answer, ms | Additional nine, s | Warm p50, ms | Ten-client tree, MiB | 10-to-11 plus existing calls, ms | 10-to-11 CPU, s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 1,218 | 5.975 | 95.3 | 107.8 | 707.0 | 1.82 |
+| Retained loader witness | 1,201 | 4.140 | 92.6 | 105.8 | 506.5 | 1.31 |
+| Retained shared gopls | 475 | 1.765 | 62.4 | 257.4 | 302.7 | 0.96 |
+| Separate gopls processes | 501 | 2.360 | 38.8 | 1,299.9 | 269.2 | 0.74 |
+
+In every pair the ten initial worktrees used **20 versus 11 Go metadata
+loads**, and the eleventh used **two versus one**. Both builds reused all
+205 package artifacts for the identical append and performed no new type
+checks. The nine later attachments improved **30.6%** by paired median.
+The complete append improved **28.2%** and its process-tree CPU improved
+**28.0%**. Each of these results held in all five pairs. Warm latency and
+warm CPU moved in both directions. The full append includes the fixed burst
+of existing queries. The CPU column covers the product process tree and
+does not include the separate harness Git process.
+
+Both race-enabled regressions passed on the same candidate. A late missing
+module declaration prevents publication, and a topology-changing successor
+renews the witness even when ordinary two-load discovery is needed. A
+timestamp-only change stays current, while an equal-size change with restored
+mtime invalidates the successor.
+
+Two single-run-per-mode screens also append a checkout containing either a
+function body change or a public return-type change. The references for the
+edited symbol match in all arms. The candidate uses one Go load for each
+append and rechecks one package for the body edit or two for the API change.
+
+| Appended edit | Ordinary goplsd, ms | Candidate, ms | Shared gopls, ms | CPU above one ten-only burst, ordinary / candidate / shared, s |
+| --- | ---: | ---: | ---: | ---: |
+| Function body | 703.9 | 493.2 | 254.5 | 1.335 / 0.809 / 0.580 |
+| Public return type | 703.8 | 505.5 | 246.1 | 1.342 / 0.850 / 0.561 |
+
+The CPU values subtract an immediately preceding ten-only burst of the same
+ten calls in each process. They are an attribution screen, with one control
+burst per process. They leave the matched independent ten-only qualification
+open. Across all timed runs, the system retained at least 265,714 free
+descriptors and the peak sampled product tree used 338 descriptors across
+its individually capped processes.
+
+In the five identical-branch pairs, the counters from the end of ten-agent
+startup through the append record 91 checkout inventory scans in every
+broker process. External observations number 38 for the ordinary broker and
+39 for the candidate, with zero rehashed external bytes in either arm. This
+places a separate cost outside package graph construction.
+
+The candidate remains experimental. It uses a locally audited Go command,
+and the audit has incomplete coverage of loader inputs across arbitrary Go
+SDKs and workspace layouts. The current trace establishes improved
+admission with the tested profile. The direct shared control still has lower
+latency and CPU. [Raw pairs, source delta, drivers, and race replay](../research/performance-evidence/darwin-agent-only-peer-loader-witness.json.gz)
+
+##### Removing Git subprocesses from the ten-agent warm path
+
+The headless agent-only trace above was repeated on the exact `2486c67`
+broker base. Ten active clients used ten linked worktrees from one commit and
+the same 205-package graph. The instrumented ordinary broker attributed a
+median **62.49 ms** of a **91.80 ms** checked call to the two Git routing
+commands. The SDK proof took 0.14 ms, the module proof took 0.05 ms, and the
+semantic lookup took 0.09 ms. Waiting for and executing the external proof
+took 11.37 and 19.09 ms. These are nested stages from one diagnostic process,
+not values added to the uninstrumented comparison below.
+
+The candidate extends the earlier fixture-only pure-Go projection. It reads
+the reciprocal primary and linked-worktree markers, checks the complete
+bounded registry, preserves physical checkout incarnation and nested
+exclusions, and runs the projection twice before accepting it. It now also
+requires the primary `HEAD`, object and reference directories, and every
+linked `HEAD`. Those checks close the three structural holes that caused the
+earlier reader to accept a repository rejected by the system Git. An
+unsupported config, lock, alias, missing marker, changed directory identity,
+or ambiguous layout still delegates to the existing Git path.
+
+Five fresh pairs alternated the ordinary and candidate brokers. Every process
+attached ten agents, verified 80 warm reference answers, created an eleventh
+linked worktree from the common commit while all ten existing agents queried,
+and verified the new agent's first answer. Both builds used the same SDK,
+backend, module cache, source tree, 224-descriptor per-process ceiling, and
+resource guard. No editor or native backend session was present.
+
+| Mode | Runs | First correct answer, ms | Additional nine, s | Warm p50, ms | Warm p95, ms | Warm tree CPU, s | Steady tree, MiB | 10-to-11 plus existing calls, ms | 10-to-11 CPU, s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary goplsd | 5 | 1,169.5 | 5.710 | 83.9 | 116.7 | 3.572 | 107.4 | 666.7 | 1.718 |
+| Pure-Go routing candidate | 5 | 1,079.8 | 4.907 | 40.6 | 71.1 | 1.274 | 116.2 | 570.6 | 1.399 |
+| Retained shared gopls | 1 separate control | 475.1 | 1.765 | 62.4 | 92.1 | 2.209 | 257.4 | 302.7 | 0.960 |
+| Separate gopls processes | 1 separate control | 501.2 | 2.360 | 38.8 | 64.1 | 2.370 | 1,299.9 | 269.2 | 0.741 |
+
+The broker p50 and p95 cells are medians of the five fresh-process values.
+Within the five pairs, warm p50 improved **52.9%**, p95 improved **38.9%**,
+and whole-tree CPU improved **64.3%**. All three decreased in 5/5 pairs. The
+complete append improved 13.5% and its CPU improved 18.0%, also in 5/5 pairs.
+The first answer improved 7.1% in 4/5 pairs and the following nine attachments
+improved 13.1% in 5/5 pairs. Steady footprint moved in both directions and was
+3.6% higher by paired median. Every settled broker process used 169 file
+descriptors.
+
+The counted screen recorded 90 in-process warm routes across the timed burst
+and the existing-agent append burst with **zero Git child launches** in that
+window. Initial discovery and the new agent's attachment still used the
+system Git. The candidate's warm p50 was 4.7% above the separately measured
+independent control while using 46% less warm CPU and 91% less steady memory.
+It was lower than the retained shared control on warm latency, CPU, and
+memory. The direct controls are unchanged one-process observations from the
+preceding exact workload, not members of the new paired series.
+
+The focused Git topology, replacement, stale-record, nested-boundary, and
+structural refusal tests passed twice. Three broader workspace fixtures failed
+under the offline test environment in both the candidate and untouched base,
+so this round does not claim a full workspace-package pass.
+
+**Decision.** Advance this as the leading warm-routing implementation, while
+keeping the present code research-only. The timed reader is still enabled by
+the disposable driver's exact root and pristine config. Production eligibility
+must be derived from an authoritative initial Git result, preserve supported
+user and system configuration, expose fallback reasons, and cover concurrent
+topology replacement before the ordinary build can select it. Startup remains
+the next dominant product gap. The first client and worktree admission are
+still about two times slower than either direct control.
+
+[Raw pairs, trace rows, binary hashes, source deltas, and replay driver](../research/performance-evidence/darwin-agent-only-pure-go-routing.json.gz).
+
 #### Closing unused shallow roots during a full scan
 
 A broader mixed-worktree fixture adds real standard-library package graphs to the public workload. Five saved-file clients and one editor remain live. The five dependency closures contain 69, 195, 195, 205 and 205 Go packages, including the fixture package. The 205-package closure covers their union. The three distinct closures together account for 469 package memberships.
