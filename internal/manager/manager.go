@@ -54,6 +54,8 @@ type entry struct {
 	cleanupFinished  bool
 }
 
+type equivalentCheckoutScanner func(context.Context, watch.Options, watch.Snapshot, string, string, string, string) (watch.Snapshot, bool, error)
+
 type Manager struct {
 	changedCheckouts      chan checkoutWake
 	indexedPoll           *indexedPoll
@@ -90,6 +92,7 @@ type Manager struct {
 	now                   func() time.Time
 	deliveries            int
 	clientDeliveries      map[string]int
+	scanEquivalent        equivalentCheckoutScanner
 }
 
 func New(factory Factory, options Options) (*Manager, error) {
@@ -102,7 +105,7 @@ func New(factory Factory, options Options) (*Manager, error) {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), laneQueues: make(map[*entry][]*admission), joined: make(chan struct{}), now: time.Now}
+	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), laneQueues: make(map[*entry][]*admission), joined: make(chan struct{}), now: time.Now, scanEquivalent: watch.ScanGitEquivalentCheckout}
 	m.changedCheckouts = make(chan checkoutWake, min(32, options.MaxContexts))
 	m.workers.Go(m.observeChanges)
 	m.workers.Go(m.maintain)
@@ -508,7 +511,7 @@ func (m *Manager) seedInventory(ctx context.Context, target *entry) (watch.Snaps
 	}
 	m.mu.Unlock()
 	for _, candidate := range seeds {
-		snapshot, eligible, err := watch.ScanGitEquivalentCheckout(ctx, target.watchOptions, candidate.inventory,
+		snapshot, eligible, err := m.scanEquivalent(ctx, target.watchOptions, candidate.inventory,
 			candidate.spec.Root, target.spec.Root, filepath.Join(candidate.spec.GitDirectory, "index"), filepath.Join(target.spec.GitDirectory, "index"))
 		if err != nil {
 			if ctx.Err() != nil {
