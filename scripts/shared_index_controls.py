@@ -160,6 +160,20 @@ def verify_reopen(args, env, independent_env, temporary, prepared, fixture):
 def verify_scoped_bindings(args, env, independent_env, temporary, fixture):
     root = temporary / "scoped-bindings"
     oracle.write_small_files(root, fixture)
+    compiler_dependency = temporary / "compiler-dependency"
+    compiler_dependency.mkdir()
+    (compiler_dependency / "go.mod").write_text("""module example.test/compiler
+
+go 1.26.11
+""", encoding="utf-8")
+    (compiler_dependency / "value.go").write_text("""package compiler
+
+type Exported struct { X, Y int }
+
+func (Exported) Method() {}
+""", encoding="utf-8")
+    with (root / "go.mod").open("a", encoding="utf-8") as go_mod:
+        go_mod.write("\nrequire example.test/compiler v0.0.0\nreplace example.test/compiler => ../compiler-dependency\n")
     source = "api/bindings.go"
     (root / source).write_text("""package api
 
@@ -171,6 +185,7 @@ type Reader interface {
 }
 
 type Item struct {
+	X, Y int
 	Value int
 }
 
@@ -266,7 +281,10 @@ func Switch(input any) int {
 """, encoding="utf-8")
     (root / "client/bindings.go").write_text("""package client
 
-import "example.test/indexfixture/api"
+import (
+	"example.test/compiler"
+	"example.test/indexfixture/api"
+)
 
 type localReader interface {
 	hidden() int
@@ -284,12 +302,15 @@ func localBindings(reader localReader, item localItem) {
 func Bindings(reader api.Reader, item api.Item, other api.Other, wrapper api.Wrapper,
 	storage api.LoadStore, combined api.Combined, pointerReader api.PointerReader, pointerItem *api.PointerItem,
 	mixed api.Mixed, named api.NamedMethods, namedItem api.NamedItem, alias api.AliasPinger,
-	typed api.Typed, otherTyped api.OtherTyped, slice api.SliceSender, variadic api.VariadicSender) {
+	typed api.Typed, otherTyped api.OtherTyped, slice api.SliceSender, variadic api.VariadicSender,
+	external compiler.Exported) {
 	_ = reader.Read()
 	_ = item.Read()
 	_ = other.Read()
 	_ = wrapper.Read()
 	_ = item.Value
+	_ = item.X
+	_ = item.Y
 	_ = wrapper.Value
 	_ = wrapper.Item
 	_ = api.Item{Value: 1}
@@ -313,6 +334,9 @@ func Bindings(reader api.Reader, item api.Item, other api.Other, wrapper api.Wra
 	otherTyped.Take(0)
 	slice.Send(nil)
 	variadic.Send(1)
+	external.Method()
+	_ = external.X
+	_ = external.Y
 }
 """, encoding="utf-8")
     cases = {
@@ -321,7 +345,9 @@ func Bindings(reader api.Reader, item api.Item, other api.Other, wrapper api.Wra
         "embedded-field-use": (source, "{ Embedded }", "Embedded", oracle.OPERATIONS),
         "embedded-type-declaration": (source, "type Embedded", "Embedded", oracle.OPERATIONS),
         "interface-method-use": ("client/bindings.go", "reader.Read()", "Read", oracle.OPERATIONS),
-        "concrete-method-use": ("client/bindings.go", "item.Read()", "Read", oracle.OPERATIONS),
+        "deep-export-method-use": ("client/bindings.go", "item.Read()", "Read", oracle.OPERATIONS),
+        "deep-export-field-x-use": ("client/bindings.go", "item.X", "X", oracle.OPERATIONS),
+        "deep-export-field-y-use": ("client/bindings.go", "item.Y", "Y", oracle.OPERATIONS),
         "unrelated-method-use": ("client/bindings.go", "other.Read()", "Read", oracle.OPERATIONS),
         "promoted-method-use": ("client/bindings.go", "wrapper.Read()", "Read", oracle.OPERATIONS),
         "composite-interface-method-use": ("client/bindings.go", "storage.Load()", "Load", oracle.OPERATIONS),
@@ -345,22 +371,38 @@ func Bindings(reader api.Reader, item api.Item, other api.Other, wrapper api.Wra
         "different-named-argument-use": ("client/bindings.go", "otherTyped.Take(0)", "Take", oracle.OPERATIONS),
         "slice-argument-method-use": ("client/bindings.go", "slice.Send(nil)", "Send", oracle.OPERATIONS),
         "variadic-method-use": ("client/bindings.go", "variadic.Send(1)", "Send", oracle.OPERATIONS),
+        "compiler-export-method-use": ("client/bindings.go", "external.Method()", "Method", ("references",)),
+        "compiler-export-field-x-use": ("client/bindings.go", "external.X", "X", ("references",)),
+        "compiler-export-field-y-use": ("client/bindings.go", "external.Y", "Y", ("references",)),
     }
     selected = oracle.source_files(args.go, root, independent_env, (), args.timeout)
+    without_declaration = {
+        "compiler-export-method-use", "compiler-export-field-x-use", "compiler-export-field-y-use",
+    }
     with measure.connect(args, env, temporary, "prototype-reuse-on", root, "scoped-bindings") as client:
         client.initialize()
+        compiler_export_loads = client.work.get("compilerExportLoads", 0)
+        if compiler_export_loads == 0:
+            raise ValueError("compiler-export controls did not load a compiler export")
         with oracle.oracle(args, independent_env, root, ()) as native:
             for name, (file, anchor, token, operations) in cases.items():
-                query = {"file": file, "anchor": anchor, "token": token, "includeDeclaration": True}
+                query = {"file": file, "anchor": anchor, "token": token,
+                         "includeDeclaration": name not in without_declaration}
                 offset, position = oracle.query_point(root, query)
                 expected = oracle.project_answer(root, native.query(query, position))
-                actual = client.query(query, offset)
+                try:
+                    actual = client.query(query, offset, operations=operations)
+                except Exception as error:
+                    raise ValueError(f"{name} candidate query failed") from error
                 for operation in operations:
                     got = oracle.normalize(root, selected, actual[operation])
                     want = oracle.normalize(root, selected, expected[operation])
                     if got != want:
                         raise ValueError(f"{name} {operation} differs from the independent oracle")
-    return {name: list(operations) for name, (_, _, _, operations) in cases.items()}
+    return {
+        "cases": {name: list(operations) for name, (_, _, _, operations) in cases.items()},
+        "compilerExportLoads": compiler_export_loads,
+    }
 
 
 def main():

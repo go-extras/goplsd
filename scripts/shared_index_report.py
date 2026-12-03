@@ -150,7 +150,9 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
             "embedded-field-use": ["definition", "references"],
             "embedded-type-declaration": ["definition", "references"],
             "interface-method-use": ["definition", "references"],
-            "concrete-method-use": ["definition", "references"],
+            "deep-export-method-use": ["definition", "references"],
+            "deep-export-field-x-use": ["definition", "references"],
+            "deep-export-field-y-use": ["definition", "references"],
             "unrelated-method-use": ["definition", "references"],
             "promoted-method-use": ["definition", "references"],
             "composite-interface-method-use": ["definition", "references"],
@@ -165,8 +167,25 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
             "promoted-field-use": ["definition", "references"],
             "embedded-field-selector": ["definition", "references"],
             "struct-literal-field": ["definition", "references"],
+            "named-interface-method-use": ["definition", "references"],
+            "named-concrete-method-use": ["definition", "references"],
+            "nested-signature-interface-use": ["definition", "references"],
+            "nested-signature-concrete-use": ["definition", "references"],
+            "alias-interface-method-use": ["definition", "references"],
+            "named-argument-interface-use": ["definition", "references"],
+            "different-named-argument-use": ["definition", "references"],
+            "slice-argument-method-use": ["definition", "references"],
+            "variadic-method-use": ["definition", "references"],
+            "compiler-export-method-use": ["references"],
+            "compiler-export-field-x-use": ["references"],
+            "compiler-export-field-y-use": ["references"],
         }
-        controls_pass &= controls.get("scopedBindings") in (legacy_bindings, extended_bindings)
+        scoped_bindings = controls.get("scopedBindings")
+        if isinstance(scoped_bindings, dict) and "cases" in scoped_bindings:
+            controls_pass &= (scoped_bindings.get("cases") == extended_bindings
+                              and scoped_bindings.get("compilerExportLoads", 0) > 0)
+        else:
+            controls_pass &= scoped_bindings in (legacy_bindings, extended_bindings)
     if not pilot and not matched_order:
         raise ValueError("observation order differs from the counterbalanced manifest")
     complete = all(

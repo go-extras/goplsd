@@ -666,10 +666,10 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 	if mapped {
 		return Result{}, fmt.Errorf("%w: source-mapped symbol", ErrUnsupported)
 	}
-	if def == nil {
+	if def == nil && (!references || p.IncludeDeclaration) {
 		return Result{}, fmt.Errorf("%w: definition is outside the indexed source", ErrUnsupported)
 	}
-	if !references || p.IncludeDeclaration {
+	if def != nil && (!references || p.IncludeDeclaration) {
 		matches = append(matches, *def)
 	}
 	slices.SortFunc(matches, func(a, b Span) int {
