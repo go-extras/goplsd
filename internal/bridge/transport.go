@@ -181,7 +181,7 @@ func (t *Transport) Read(ctx context.Context) (jsonrpc.Message, error) {
 func (t *Transport) enableCallCohorts(window time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.pending) != 0 || window <= 0 {
+	if len(t.pending) != 0 || window <= 0 || t.cohortWindow > 0 {
 		return
 	}
 	t.cohortWindow = window

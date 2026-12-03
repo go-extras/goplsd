@@ -24,17 +24,18 @@ import (
 )
 
 type testRouter struct {
-	mu          sync.Mutex
-	selections  []Selection
-	clients     []string
-	released    atomic.Int32
-	releases    chan string
-	started     chan string
-	calls       atomic.Int32
-	onCall      func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error)
-	pinError    error
-	inactive    bool
-	attachError error
+	mu           sync.Mutex
+	selections   []Selection
+	clients      []string
+	released     atomic.Int32
+	releases     chan string
+	started      chan string
+	calls        atomic.Int32
+	onCall       func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error)
+	bindingCheck func(context.Context) error
+	pinError     error
+	inactive     bool
+	attachError  error
 }
 
 func (r *testRouter) Attach(_ context.Context, selection Selection, clientID string) (Binding, error) {
@@ -81,6 +82,11 @@ func (b *testBinding) ListTools(context.Context, *mcp.ListToolsParams, uint64) (
 }
 func (b *testBinding) CallTool(ctx context.Context, params *mcp.CallToolParams, _ uint64) (*mcp.CallToolResult, manager.Metadata, error) {
 	b.router.calls.Add(1)
+	if b.router.bindingCheck != nil {
+		if err := ShareCallCohortCheck(ctx, b.router.bindingCheck); err != nil {
+			return nil, b.metadata(), err
+		}
+	}
 	if b.router.onCall != nil {
 		result, err := b.router.onCall(ctx, b, params)
 		return result, b.metadata(), err
@@ -123,12 +129,22 @@ func connectTest(t *testing.T, router *testRouter, selection Selection, options 
 }
 
 func connectClientTest(t *testing.T, router *testRouter, selection Selection, client *mcp.Client) (*mcp.ClientSession, func()) {
+	return connectClientTestWithServerTransport(t, router, selection, client, nil)
+}
+
+func connectClientTestWithServerTransport(t *testing.T, router *testRouter, selection Selection, client *mcp.Client,
+	prepare func(*Transport),
+) (*mcp.ClientSession, func()) {
 	t.Helper()
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	left, right := net.Pipe()
+	serverTransport := NewTransport(left, nil)
+	if prepare != nil {
+		prepare(serverTransport)
+	}
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, NewTransport(left, nil), router, selection, nil) }()
+	go func() { done <- Run(ctx, serverTransport, router, selection, nil) }()
 	session, err := client.Connect(ctx, NewTransport(right, nil), &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	c.Assert(err, qt.IsNil)
 	var once sync.Once
@@ -395,6 +411,50 @@ func TestCallCohortFollowerRetriesCanceledLeaderCheck(t *testing.T) {
 	c.Assert(<-leaderDone, qt.ErrorIs, context.Canceled)
 	c.Assert(ShareCallCohortCheck(followerContext, check), qt.IsNil)
 	c.Assert(checks.Load(), qt.Equals, int32(2))
+}
+
+func TestIndexedBridgeRetriesBindingCheckAfterLeaderCancellation(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	var checks atomic.Int32
+	router := &testRouter{bindingCheck: func(context.Context) error {
+		if checks.Add(1) == 1 {
+			return context.Canceled
+		}
+		return nil
+	}}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"},
+		&mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
+	session, _ := connectClientTestWithServerTransport(t, router, Selection{Root: "/indexed", Indexed: true}, client,
+		func(wire *Transport) { wire.enableCallCohorts(time.Hour) })
+	type outcome struct {
+		result *mcp.CallToolResult
+		err    error
+	}
+	outcomes := make(chan outcome, maxCalls)
+	for range maxCalls {
+		go func() {
+			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native"})
+			outcomes <- outcome{result: result, err: err}
+		}()
+	}
+	succeeded, canceled := 0, 0
+	for range maxCalls {
+		observed := <-outcomes
+		if observed.err == nil {
+			c.Assert(observed.result.IsError, qt.IsFalse)
+			succeeded++
+			continue
+		}
+		failure, ok := errors.AsType[*jsonrpc.Error](observed.err)
+		c.Assert(ok, qt.IsTrue)
+		c.Assert(failure.Code, qt.Equals, int64(-32800))
+		canceled++
+	}
+	c.Assert(succeeded, qt.Equals, maxCalls-1)
+	c.Assert(canceled, qt.Equals, 1)
+	c.Assert(checks.Load(), qt.Equals, int32(maxCalls))
+	c.Assert(router.calls.Load(), qt.Equals, int32(maxCalls))
 }
 
 func TestTransportDeliveryPin(t *testing.T) {
