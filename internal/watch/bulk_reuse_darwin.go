@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -31,6 +33,9 @@ type bulkDirectoryProof struct {
 	page      []byte
 	remaining map[string]int
 	unmatched int
+	seen      []uint64
+	dirDev    []uint32
+	dirIno    []uint64
 }
 
 func bulkShallowFileCount(count int) bool {
@@ -213,4 +218,191 @@ func bulkFileMode(mode fs.FileMode) uint32 {
 		permissions |= unix.S_ISVTX
 	}
 	return permissions
+}
+
+// matchesDeep verifies one directory's complete direct membership and the
+// stable metadata of every regular child in one APFS enumeration. Directory
+// children are still opened and recursively fenced by the caller.
+func (proof *bulkDirectoryProof) matchesDeep(ctx context.Context, directory *os.Root, manifest *reuseManifest,
+	entries map[string]Fingerprint, index int, cutoff time.Time,
+) bool {
+	if ctx.Err() != nil || !proof.canMatchDeep(manifest, index) {
+		return false
+	}
+	if proof.page == nil {
+		proof.page = make([]byte, 64<<10)
+	}
+	if len(proof.seen) < (len(manifest.nodes)+63)/64 {
+		proof.seen = make([]uint64, (len(manifest.nodes)+63)/64)
+		proof.dirDev = make([]uint32, len(manifest.nodes))
+		proof.dirIno = make([]uint64, len(manifest.nodes))
+	}
+	stream, err := directory.Open(".")
+	if err != nil {
+		return false
+	}
+	valid := proof.readDeep(ctx, stream, manifest, entries, index, cutoff)
+	return stream.Close() == nil && valid
+}
+
+func (proof *bulkDirectoryProof) readDeep(ctx context.Context, stream *os.File, manifest *reuseManifest,
+	entries map[string]Fingerprint, index int, cutoff time.Time,
+) bool {
+	var filesystem unix.Statfs_t
+	if err := unix.Fstatfs(int(stream.Fd()), &filesystem); err != nil || unix.ByteSliceToString(filesystem.Fstypename[:]) != "apfs" {
+		return false
+	}
+	attributes := unix.Attrlist{
+		Bitmapcount: unix.ATTR_BIT_MAP_COUNT,
+		Commonattr:  bulkFileAttributes | unix.ATTR_CMN_ERROR,
+		Fileattr:    unix.ATTR_FILE_DATALENGTH,
+	}
+	node := manifest.nodes[index]
+	matched := 0
+	remainingRecords := int(node.childCount) + 1 // The deep scanner omits only .git.
+	for ctx.Err() == nil {
+		//nolint:staticcheck // Use the documented Darwin ABI without requiring cgo.
+		// #nosec G103 -- The synchronous call retains neither request nor result pointers.
+		count, _, errno := unix.Syscall6(unix.SYS_GETATTRLISTBULK, stream.Fd(), uintptr(unsafe.Pointer(&attributes)),
+			uintptr(unsafe.Pointer(&proof.page[0])), uintptr(len(proof.page)), unix.FSOPT_ATTR_CMN_EXTENDED, 0)
+		runtime.KeepAlive(stream)
+		if errno != 0 || count > uintptr(min(remainingRecords, len(proof.page)/bulkHeaderBytes)) {
+			return false
+		}
+		if count == 0 {
+			return matched == int(node.childCount)
+		}
+		remainingRecords -= int(count)
+		page := proof.page
+		for range count {
+			if len(page) < bulkHeaderBytes {
+				return false
+			}
+			length := binary.NativeEndian.Uint32(page[:4])
+			if length < bulkHeaderBytes || length%8 != 0 || uint64(length) > uint64(len(page)) {
+				return false
+			}
+			record := page[:length]
+			page = page[length:]
+			name, field, common, ok := deepRecordName(record)
+			if !ok {
+				return false
+			}
+			if bytes.Equal(name, []byte(".git")) {
+				continue
+			}
+			child, ok := deepChild(manifest, index, name)
+			if !ok || proof.deepSeen(child) {
+				return false
+			}
+			entry := entries[manifest.nodes[child].path]
+			if !deepRecordMatches(record, field, common, entry, cutoff) {
+				return false
+			}
+			if entry.Mode.IsDir() {
+				proof.dirDev[child] = binary.NativeEndian.Uint32(record[field : field+4])
+				proof.dirIno[child] = binary.NativeEndian.Uint64(record[field+52 : field+60])
+			}
+			proof.deepMark(child)
+			matched++
+		}
+	}
+	return false
+}
+
+func deepRecordName(record []byte) ([]byte, int, uint32, bool) {
+	common := binary.NativeEndian.Uint32(record[4:8])
+	field := bulkHeaderBytes
+	if common&unix.ATTR_CMN_ERROR != 0 {
+		if len(record) < field+4 || binary.NativeEndian.Uint32(record[field:field+4]) != 0 {
+			return nil, 0, 0, false
+		}
+		field += 4
+	}
+	if common&bulkNameAttributes != bulkNameAttributes || len(record) < field+8 {
+		return nil, 0, 0, false
+	}
+	offset := binary.NativeEndian.Uint32(record[field : field+4])
+	length := binary.NativeEndian.Uint32(record[field+4 : field+8])
+	// #nosec G115 -- the available record tail is non-negative and bounded by the 64 KiB page.
+	if offset < 8 || length < 2 || uint64(offset)+uint64(length) > uint64(len(record)-field) {
+		return nil, 0, 0, false
+	}
+	start := field + int(offset)
+	name := record[start : start+int(length)]
+	if name[len(name)-1] != 0 || bytes.IndexByte(name[:len(name)-1], 0) >= 0 || bytes.IndexByte(name, '/') >= 0 {
+		return nil, 0, 0, false
+	}
+	return name[:len(name)-1], field + 8, common, true
+}
+
+func deepChild(manifest *reuseManifest, parent int, name []byte) (int, bool) {
+	node := manifest.nodes[parent]
+	start, count := int(node.childStart), int(node.childCount)
+	position, found := slices.BinarySearchFunc(manifest.children[start:start+count], name, func(index int32, target []byte) int {
+		child := manifest.nodes[index]
+		return compareDeepName(child.path[child.nameOffset:], target)
+	})
+	if !found {
+		return 0, false
+	}
+	return int(manifest.children[start+position]), true
+}
+
+func compareDeepName(value string, target []byte) int {
+	limit := min(len(value), len(target))
+	for index := range limit {
+		if value[index] < target[index] {
+			return -1
+		}
+		if value[index] > target[index] {
+			return 1
+		}
+	}
+	return len(value) - len(target)
+}
+
+func deepRecordMatches(record []byte, field int, common uint32, entry Fingerprint, cutoff time.Time) bool {
+	const commonBytes = 60
+	if common&^unix.ATTR_CMN_ERROR != bulkFileAttributes || len(record) < field+commonBytes ||
+		binary.NativeEndian.Uint32(record[field+44:field+48])&unix.SF_FIRMLINK != 0 {
+		return false
+	}
+	objectType := binary.NativeEndian.Uint32(record[field+4 : field+8])
+	mode := binary.NativeEndian.Uint32(record[field+40 : field+44])
+	if mode&0o7777 != bulkFileMode(entry.Mode) {
+		return false
+	}
+	if entry.Mode.IsDir() {
+		return objectType == 2 // Darwin VDIR.
+	}
+	if !entry.Mode.IsRegular() || entry.HeaderBytes != 0 || objectType != bulkRegularFile ||
+		binary.NativeEndian.Uint32(record[16:20]) != unix.ATTR_FILE_DATALENGTH || len(record) < field+68 {
+		return false
+	}
+	// #nosec G115 -- Darwin timespec seconds use a signed int64 bit representation.
+	modifiedSeconds := int64(binary.NativeEndian.Uint64(record[field+24 : field+32]))
+	modifiedNanos := binary.NativeEndian.Uint64(record[field+32 : field+40])
+	size := binary.NativeEndian.Uint64(record[field+60 : field+68])
+	// #nosec G115 -- time.Time.Nanosecond returns a value in [0, 999999999].
+	return !entry.Modified.After(cutoff) && entry.Size >= 0 && size == uint64(entry.Size) &&
+		modifiedSeconds == entry.Modified.Unix() && modifiedNanos == uint64(entry.Modified.Nanosecond())
+}
+
+func (proof *bulkDirectoryProof) deepSeen(index int) bool {
+	return proof.seen[index/64]&(uint64(1)<<uint(index%64)) != 0
+}
+
+func (proof *bulkDirectoryProof) deepMark(index int) {
+	proof.seen[index/64] |= uint64(1) << uint(index%64)
+}
+
+func (*bulkDirectoryProof) canMatchDeep(manifest *reuseManifest, index int) bool {
+	node := manifest.nodes[index]
+	return node.childCount >= 1 && node.childCount <= bulkMaxChildren && node.childStart >= 0
+}
+
+func (proof *bulkDirectoryProof) sameDeepDirectory(index int, info fs.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Dev >= 0 && uint32(stat.Dev) == proof.dirDev[index] && stat.Ino == proof.dirIno[index]
 }
