@@ -22,21 +22,23 @@ import (
 )
 
 const (
-	MaxFrame         = 1 << 20
-	maxOutput        = 4 << 20
-	maxCalls         = 8
-	maxNotifications = 64
-	maxBytes         = 8 << 20
-	ticketHeader     = "X-Goplsd-Notification"
-	receivedHeader   = "X-Goplsd-Received"
-	callHeader       = "X-Goplsd-Call"
-	sequenceHeader   = "X-Goplsd-Minimum-Sequence"
+	MaxFrame                = 1 << 20
+	maxOutput               = 4 << 20
+	maxCalls                = 8
+	maxNotifications        = 64
+	maxBytes                = 8 << 20
+	indexedCallCohortWindow = time.Millisecond
+	ticketHeader            = "X-Goplsd-Notification"
+	receivedHeader          = "X-Goplsd-Received"
+	callHeader              = "X-Goplsd-Call"
+	sequenceHeader          = "X-Goplsd-Minimum-Sequence"
 )
 
 type frame struct {
 	bytes     int
 	cancelled bool
 	ticket    string
+	cohort    chan struct{}
 	delivery  *delivery
 }
 
@@ -60,6 +62,10 @@ type Transport struct {
 	notifications map[string]int
 	bytes         int
 	ticket        uint64
+	cohortWindow  time.Duration
+	cohortEpoch   uint64
+	cohortReady   chan struct{}
+	cohortTimer   *time.Timer
 	closed        bool
 }
 
@@ -126,7 +132,11 @@ func (t *Transport) Read(ctx context.Context) (jsonrpc.Message, error) {
 			t.ticket++
 			ticket := strconv.FormatUint(t.ticket, 10)
 			extra.Header.Set(callHeader, ticket)
-			t.pending[req.ID] = frame{bytes: len(line), ticket: ticket}
+			pending := frame{bytes: len(line), ticket: ticket}
+			if req.Method == "tools/call" {
+				pending.cohort = t.joinCallCohortLocked()
+			}
+			t.pending[req.ID] = pending
 			t.bytes += len(line)
 		} else {
 			if len(t.notifications) >= maxNotifications || t.bytes+len(line) > maxBytes {
@@ -156,6 +166,71 @@ func (t *Transport) Read(ctx context.Context) (jsonrpc.Message, error) {
 		}
 		t.mu.Unlock()
 		return msg, nil
+	}
+}
+
+func (t *Transport) enableCallCohorts(window time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.pending) != 0 || window <= 0 {
+		return
+	}
+	t.cohortWindow = window
+}
+
+// joinCallCohortLocked groups a burst at the transport boundary, before the
+// global manager admission limit can split one agent's simultaneous calls into
+// separate checkout observations. The quiet window affects scheduling only;
+// every call retains its own admission, cancellation, and result validation.
+func (t *Transport) joinCallCohortLocked() chan struct{} {
+	if t.cohortWindow <= 0 {
+		return nil
+	}
+	if t.cohortReady == nil {
+		t.cohortReady = make(chan struct{})
+	}
+	ready := t.cohortReady
+	t.cohortEpoch++
+	epoch := t.cohortEpoch
+	if t.cohortTimer != nil {
+		t.cohortTimer.Stop()
+	}
+	t.cohortTimer = time.AfterFunc(t.cohortWindow, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.closed || t.cohortEpoch != epoch || t.cohortReady != ready {
+			return
+		}
+		close(ready)
+		t.cohortReady = nil
+		t.cohortTimer = nil
+	})
+	return ready
+}
+
+func (t *Transport) waitCallCohort(ctx context.Context, request mcp.Request) error {
+	extra := request.GetExtra()
+	if extra == nil {
+		return contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil)
+	}
+	ticket := extra.Header.Get(callHeader)
+	t.mu.Lock()
+	var cohort chan struct{}
+	for _, pending := range t.pending {
+		if pending.ticket == ticket && ticket != "" {
+			cohort = pending.cohort
+			break
+		}
+	}
+	t.mu.Unlock()
+	if cohort == nil {
+		return nil
+	}
+	select {
+	case <-cohort:
+		return nil
+	case <-ctx.Done():
+		return contract.NewError(contract.CodeCancelled, contract.Identity{}, ctx.Err())
 	}
 }
 
@@ -354,6 +429,15 @@ func (t *Transport) writeMessage(ctx context.Context, msg jsonrpc.Message) (resu
 func (t *Transport) Close() error {
 	t.mu.Lock()
 	t.closed = true
+	t.cohortEpoch++
+	if t.cohortTimer != nil {
+		t.cohortTimer.Stop()
+		t.cohortTimer = nil
+	}
+	if t.cohortReady != nil {
+		close(t.cohortReady)
+		t.cohortReady = nil
+	}
 	t.mu.Unlock()
 	err := t.conn.Close()
 	// A closed socket cannot accept a late result. Join the active write before

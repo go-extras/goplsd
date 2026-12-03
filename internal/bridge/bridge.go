@@ -102,6 +102,9 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if selection.Indexed {
+		wire.enableCallCohorts(indexedCallCohortWindow)
+	}
 	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire}
 	defer func() { runErr = errors.Join(runErr, c.release()) }()
 	server := mcp.NewServer(&mcp.Implementation{Name: "goplsd", Version: "m2"}, &mcp.ServerOptions{
@@ -128,6 +131,11 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 			defer stop()
 			stopLifetime := context.AfterFunc(lifetime, stop)
 			defer stopLifetime()
+			if selection.Indexed && method == "tools/call" {
+				if err := wire.waitCallCohort(callCtx, request); err != nil {
+					return nil, rpcError(err)
+				}
+			}
 			switch method {
 			case "initialize":
 				return c.initialize(callCtx, next, request)

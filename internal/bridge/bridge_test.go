@@ -266,6 +266,45 @@ func TestTransportAdmissionAndCancellation(t *testing.T) {
 	}
 }
 
+func TestIndexedCallsJoinOneTransportCohort(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	left, right := net.Pipe()
+	t.Cleanup(func() { c.Check(left.Close(), qt.IsNil); c.Check(right.Close(), qt.IsNil) })
+	wire := NewTransport(left, nil)
+	wire.enableCallCohorts(20 * time.Millisecond)
+	written := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(right, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"one\"}}\n"+
+			"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"two\"}}\n")
+		written <- err
+	}()
+	firstMessage, err := wire.Read(t.Context())
+	c.Assert(err, qt.IsNil)
+	secondMessage, err := wire.Read(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(<-written, qt.IsNil)
+	first, ok := firstMessage.(*jsonrpc.Request)
+	c.Assert(ok, qt.IsTrue)
+	second, ok := secondMessage.(*jsonrpc.Request)
+	c.Assert(ok, qt.IsTrue)
+	wire.mu.Lock()
+	firstCohort := wire.pending[first.ID].cohort
+	secondCohort := wire.pending[second.ID].cohort
+	wire.mu.Unlock()
+	c.Assert(firstCohort, qt.IsNotNil)
+	c.Assert(secondCohort, qt.Equals, firstCohort)
+	extra, ok := first.Extra.(*mcp.RequestExtra)
+	c.Assert(ok, qt.IsTrue)
+	request := &mcp.ServerRequest[*mcp.ListToolsParams]{Extra: extra}
+	c.Assert(wire.waitCallCohort(t.Context(), request), qt.IsNil)
+	select {
+	case <-secondCohort:
+	default:
+		t.Fatal("transport cohort did not release all simultaneous calls")
+	}
+}
+
 func TestTransportDeliveryPin(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
