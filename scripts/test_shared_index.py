@@ -10,10 +10,27 @@ from xml.etree import ElementTree
 import scale
 import scale_shared_index as measure
 import shared_index_evidence as evidence
+import shared_index_oracle as oracle
 import shared_index_report as report
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_exact_replay_validates_platform_tools_from_oracle(self):
+        args = SimpleNamespace(go=Path("/tools/go"), backend=Path("/tools/gopls"))
+        expected = {
+            "goVersion": "go1.27.4",
+            "goExecutableSHA256": "darwin-go",
+            "backendExecutableSHA256": "darwin-gopls",
+        }
+        with patch.object(oracle.scale, "run", return_value="go version go1.27.4 darwin/arm64"), patch.object(
+            oracle.scale, "digest", side_effect=["darwin-go", "darwin-gopls"]
+        ):
+            self.assertEqual(oracle.validate_tools(args, exact=True, expected=expected), expected)
+        with patch.object(oracle.scale, "run", return_value="go version go1.27.4 darwin/arm64"), patch.object(
+            oracle.scale, "digest", side_effect=["darwin-go", "wrong-gopls"]
+        ), self.assertRaisesRegex(ValueError, "differs from the frozen protocol"):
+            oracle.validate_tools(args, exact=True, expected=expected)
+
     @staticmethod
     def proc_stat(waited):
         values = ["0"] * 22

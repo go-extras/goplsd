@@ -311,16 +311,20 @@ def negative_verifier_controls(root, selected, answer, foreign):
     reject(lambda: verify(root, selected, incomplete, answer))
 
 
-def validate_tools(args, exact):
+def validate_tools(args, exact, expected=None):
     protocol = manifest()
+    expected = expected or {
+        "goVersion": protocol["toolchain"]["version"],
+        "goExecutableSHA256": protocol["toolchain"]["executableSHA256"],
+        "backendExecutableSHA256": protocol["gopls"]["executableSHA256"],
+    }
     go_version = scale.run(args.go, "version").split()[2]
-    if go_version != protocol["toolchain"]["version"]:
+    if go_version != expected["goVersion"]:
         raise ValueError("Go version differs from the frozen protocol")
     tools = {"goVersion": go_version, "goExecutableSHA256": scale.digest(args.go)}
     if args.backend:
         tools["backendExecutableSHA256"] = scale.digest(args.backend)
-    if exact and (tools["goExecutableSHA256"] != protocol["toolchain"]["executableSHA256"]
-                  or tools["backendExecutableSHA256"] != protocol["gopls"]["executableSHA256"]):
+    if exact and tools != expected:
         raise ValueError("Go or gopls executable differs from the frozen protocol")
     return tools
 

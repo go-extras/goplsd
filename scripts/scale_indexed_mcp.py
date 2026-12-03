@@ -467,7 +467,7 @@ def target_probes(args, expected, fixture, count):
 def evaluate(args):
     prepared = oracle.verify_prepared(args.prepared, args.corpus)
     expected = json.loads(args.oracle.read_text(encoding="utf-8"))
-    tools = oracle.validate_tools(args, exact=not args.smoke)
+    tools = oracle.validate_tools(args, exact=not args.smoke, expected=expected["tools"])
     if (expected["tools"] != tools or expected["smoke"] != args.smoke or expected.get("layoutProbeSHA256")
             or expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]):
         raise ValueError("fixture, oracle, and measured tools must match")
