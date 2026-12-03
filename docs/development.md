@@ -113,6 +113,20 @@ External dependencies use compiler export data where available; malformed or
 unreadable export data falls back to the observed source path without publishing
 partial type identities.
 
+On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
+from an identical live sibling. A narrow built-in reader compares sorted path,
+mode, and object-ID records without a Git subprocess. The APFS verifier then
+enumerates the complete target tree, checks each target file against its own
+index stat data, and hashes every regular target file before accepting the
+source digest. That final proof prevents clean/smudge filters, EOL conversion,
+working-tree encoding, or another checkout transformation from attaching the
+wrong semantic content. Young files, content mismatches, dirty files, untracked
+files, split or sparse indexes, merge stages, aliases, and unsupported layouts
+fall back to the ordinary full scan. This is an attach optimization; every
+latest request still verifies its own checkout. The
+[content-equivalent worktree report](equivalent-worktree-seed.md) separates the
+original five-run candidate from the review-hardened exact-content screen.
+
 The scanner retains an immutable validation manifest with numeric node links,
 stable metadata, and the prior entry table. It still enumerates directories and
 checks the complete selected source set on every latest request. On Darwin,

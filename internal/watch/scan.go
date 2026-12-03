@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/gitindex"
 	"github.com/go-extras/goplsd/internal/safefs"
 )
 
@@ -31,18 +32,24 @@ type scanScope struct {
 }
 
 type scanner struct {
-	ctx       context.Context
-	options   Options
-	previous  map[string]Fingerprint
-	reusePath contentReuseDomains
-	reuseFS   map[uint64]bool
-	filters   []directoryFilter
-	result    Snapshot
-	scopes    []scanScope
-	traversed map[string]bool
-	journal   *platformSnapshotJournal
-	cutoff    time.Time
-	buffer    [32 << 10]byte
+	ctx      context.Context
+	options  Options
+	previous map[string]Fingerprint
+	// equivalent permits digest reuse from a separately attested checkout.
+	// The caller must prove that every selected regular file has the same
+	// content as previous. The scan still enumerates the complete target tree,
+	// checks its current metadata, and rereads files inside the young-file
+	// window.
+	equivalent bool
+	reusePath  contentReuseDomains
+	reuseFS    map[uint64]bool
+	filters    []directoryFilter
+	result     Snapshot
+	scopes     []scanScope
+	traversed  map[string]bool
+	journal    *platformSnapshotJournal
+	cutoff     time.Time
+	buffer     [32 << 10]byte
 }
 
 // Scan reads through checked directory handles and their relative descendants.
@@ -65,9 +72,76 @@ func ScanIndexedCheckout(ctx context.Context, options Options, previous Snapshot
 	return scan(ctx, options, previous, nil, reuseUnchangedSnapshot)
 }
 
+// scanEquivalentCheckout builds a target inventory from a content-equivalent
+// sibling checkout without rereading stable regular-file bytes. It is an
+// attach-only primitive: callers must fence it with an independent Git content
+// equivalence proof before and after the scan. Ordinary request freshness must
+// continue through ScanIndexedCheckout.
+func scanEquivalentCheckout(ctx context.Context, options Options, previous Snapshot, fromRoot, toRoot string) (Snapshot, error) {
+	if snapshot, supported, err := scanEquivalentNative(ctx, options, previous, fromRoot, toRoot, nil); supported || err != nil {
+		return snapshot, err
+	}
+	rebased, ok := rebaseEquivalentSnapshot(previous, fromRoot, toRoot)
+	if !ok {
+		return Snapshot{}, failure(contract.CodeNotReady, nil)
+	}
+	return scanConfigured(ctx, options, rebased, nil, func(context.Context, Options, Snapshot) (Snapshot, bool, error) {
+		return Snapshot{}, false, nil
+	}, true)
+}
+
+// ScanGitEquivalentCheckout constructs a complete target inventory by
+// borrowing content digests from an already observed sibling. The two ordinary
+// Git index files must describe identical tracked content, every selected file
+// must be tracked and stat-clean under the owner's size/mtime policy, and the
+// platform verifier must prove exact target membership. Unsupported layouts
+// return eligible=false so callers can use ScanIndexedCheckout.
+func ScanGitEquivalentCheckout(ctx context.Context, options Options, previous Snapshot, fromRoot, toRoot, fromIndexPath, toIndexPath string) (Snapshot, bool, error) {
+	if !equivalentNativeSupported() {
+		return Snapshot{}, false, nil
+	}
+	fromIndex, err := gitindex.ReadSHA1(fromIndexPath)
+	if err != nil {
+		return Snapshot{}, false, nil
+	}
+	toIndex, err := gitindex.ReadSHA1(toIndexPath)
+	if err != nil || fromIndex.Content != toIndex.Content || !snapshotMatchesIndex(previous, fromRoot, fromIndex) {
+		return Snapshot{}, false, nil
+	}
+	snapshot, supported, err := scanEquivalentNative(ctx, options, previous, fromRoot, toRoot, &toIndex)
+	if err != nil || !supported || !fromIndex.Current() || !toIndex.Current() {
+		return Snapshot{}, false, err
+	}
+	return snapshot, true, nil
+}
+
+func snapshotMatchesIndex(snapshot Snapshot, root string, index gitindex.Index) bool {
+	files := 0
+	cutoff := time.Now().Add(-sourceModTimeCutoff)
+	for path, fingerprint := range snapshot.Entries {
+		if !fingerprint.Mode.IsRegular() {
+			continue
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil || !filepath.IsLocal(relative) {
+			return false
+		}
+		entry, found := index.Find(filepath.ToSlash(relative))
+		if !found || !entry.Matches(fingerprint.Size, fingerprint.Mode, fingerprint.Modified) || fingerprint.Modified.After(cutoff) {
+			return false
+		}
+		files++
+	}
+	return files == len(index.Entries)
+}
+
 type snapshotReuse func(context.Context, Options, Snapshot) (Snapshot, bool, error)
 
 func scan(ctx context.Context, options Options, previous Snapshot, journal *platformSnapshotJournal, reuse snapshotReuse) (_ Snapshot, resultErr error) {
+	return scanConfigured(ctx, options, previous, journal, reuse, false)
+}
+
+func scanConfigured(ctx context.Context, options Options, previous Snapshot, journal *platformSnapshotJournal, reuse snapshotReuse, equivalent bool) (_ Snapshot, resultErr error) {
 	options, err := Pin(options)
 	if err != nil {
 		return Snapshot{}, err
@@ -88,7 +162,7 @@ func scan(ctx context.Context, options Options, previous Snapshot, journal *plat
 	if err != nil {
 		return Snapshot{}, err
 	}
-	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
+	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, equivalent: equivalent, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
 		cutoff: time.Now().Add(-sourceModTimeCutoff),
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
 	roots := make(map[string]scanRoot, len(options.bindings))
@@ -497,10 +571,12 @@ func (s *scanner) recordHashedFile(logical, physical string, after fs.FileInfo, 
 	return nil
 }
 
-func (s *scanner) reuse(path, _ string, current fs.FileInfo, shallow bool) (Fingerprint, bool) {
+func (s *scanner) reuse(path, physical string, current fs.FileInfo, shallow bool) (Fingerprint, bool) {
 	previous, ok := s.previous[path]
-	if !ok || previous.Size != current.Size() || previous.Mode != current.Mode() ||
-		!previous.Modified.Equal(current.ModTime()) {
+	if !ok || previous.Size != current.Size() || previous.Mode != current.Mode() {
+		return Fingerprint{}, false
+	}
+	if !s.equivalent && !previous.Modified.Equal(current.ModTime()) {
 		return Fingerprint{}, false
 	}
 	if current.ModTime().After(s.cutoff) {
@@ -515,7 +591,31 @@ func (s *scanner) reuse(path, _ string, current fs.FileInfo, shallow bool) (Fing
 	if limit < 0 || previous.HeaderBytes != limit {
 		return Fingerprint{}, false
 	}
+	if s.equivalent {
+		previous.Modified = current.ModTime()
+		previous.ReuseIdentity, _ = s.contentReuseIdentity(physical, current)
+	}
 	return previous, true
+}
+
+func rebaseEquivalentSnapshot(previous Snapshot, fromRoot, toRoot string) (Snapshot, bool) {
+	fromRoot, toRoot = filepath.Clean(fromRoot), filepath.Clean(toRoot)
+	if !filepath.IsAbs(fromRoot) || !filepath.IsAbs(toRoot) || fromRoot == toRoot || len(previous.Entries) == 0 {
+		return Snapshot{}, false
+	}
+	entries := make(map[string]Fingerprint, len(previous.Entries))
+	for path, fingerprint := range previous.Entries {
+		relative, err := filepath.Rel(fromRoot, path)
+		if err != nil || !filepath.IsLocal(relative) {
+			return Snapshot{}, false
+		}
+		target := filepath.Join(toRoot, relative)
+		if _, exists := entries[target]; exists {
+			return Snapshot{}, false
+		}
+		entries[target] = fingerprint
+	}
+	return Snapshot{Entries: entries, Bytes: previous.Bytes}, true
 }
 
 func (s *scanner) contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byte, bool) {

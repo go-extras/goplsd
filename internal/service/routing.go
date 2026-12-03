@@ -212,7 +212,13 @@ func contextSpec(resolved workspace.Context) (manager.Spec, error) {
 			return manager.Spec{}, failure(contract.CodeInvalidConfiguration, err)
 		}
 	}
-	return manager.Spec{Key: resolved.ID, ContextID: resolved.ID, ProjectID: resolved.ProjectID, Root: resolved.Root, ReadRoots: resolved.SourceRoots, ModuleRoots: moduleRoots, EditRoots: resolved.EditRoots, ExcludedRoots: resolved.ExcludedRoots, ConfigurationFiles: resolved.ConfigurationFiles, DeclarationFiles: declarationFiles, Filters: filters, ProfileKey: resolved.Profile.Fingerprint, ShardKey: resolved.Profile.ShardKey, Environment: resolved.Profile.Environment, LaunchEnvironment: resolved.Profile.LaunchEnvironment, GoExecutable: resolved.Profile.GoPath, Configuration: settings}, nil
+	return manager.Spec{Key: resolved.ID, ContextID: resolved.ID, ProjectID: resolved.ProjectID,
+		RepositoryID: resolved.Checkout.RepositoryID, GitDirectory: resolved.Checkout.GitDirectory,
+		Root: resolved.Root, ReadRoots: resolved.SourceRoots, ModuleRoots: moduleRoots, EditRoots: resolved.EditRoots,
+		ExcludedRoots: resolved.ExcludedRoots, ConfigurationFiles: resolved.ConfigurationFiles, DeclarationFiles: declarationFiles,
+		Filters: filters, ProfileKey: resolved.Profile.Fingerprint, ShardKey: resolved.Profile.ShardKey,
+		Environment: resolved.Profile.Environment, LaunchEnvironment: resolved.Profile.LaunchEnvironment,
+		GoExecutable: resolved.Profile.GoPath, Configuration: settings}, nil
 }
 
 type resolutionTarget struct {

@@ -109,6 +109,9 @@ def summarize(common, arms, rows):
             result["arms"][arm]["indexedInventoryScans"] = median_range([
                 service["indexedInventoryScans"] for service in services
             ])
+            result["arms"][arm]["indexedInventorySeeds"] = median_range([
+                service["indexedInventorySeeds"] for service in services
+            ])
             result["arms"][arm]["metadataJobs"] = median_range([
                 service["metadataJobs"] for service in services
             ])

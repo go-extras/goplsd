@@ -15,6 +15,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/go-extras/goplsd/internal/gitindex"
 )
 
 const (
@@ -37,6 +39,10 @@ type bulkDirectoryProof struct {
 	seen      []uint64
 	dirDev    []uint32
 	dirIno    []uint64
+	// equivalentIndex is attach-only evidence from a narrow Git index reader.
+	// Ordinary freshness verification leaves both fields empty.
+	equivalentRoot  string
+	equivalentIndex *gitindex.Index
 }
 
 func bulkShallowFileCount(count int) bool {

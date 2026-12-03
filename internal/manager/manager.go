@@ -54,6 +54,8 @@ type entry struct {
 	cleanupFinished  bool
 }
 
+type equivalentCheckoutScanner func(context.Context, watch.Options, watch.Snapshot, string, string, string, string) (watch.Snapshot, bool, error)
+
 type Manager struct {
 	changedCheckouts      chan checkoutWake
 	indexedPoll           *indexedPoll
@@ -84,11 +86,13 @@ type Manager struct {
 	freshnessFailures     uint64
 	watcherFailures       uint64
 	indexedInventoryScans uint64
+	indexedInventorySeeds uint64
 	joined                chan struct{}
 	shutdownOnce          sync.Once
 	now                   func() time.Time
 	deliveries            int
 	clientDeliveries      map[string]int
+	scanEquivalent        equivalentCheckoutScanner
 }
 
 func New(factory Factory, options Options) (*Manager, error) {
@@ -101,7 +105,7 @@ func New(factory Factory, options Options) (*Manager, error) {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), laneQueues: make(map[*entry][]*admission), joined: make(chan struct{}), now: time.Now}
+	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), laneQueues: make(map[*entry][]*admission), joined: make(chan struct{}), now: time.Now, scanEquivalent: watch.ScanGitEquivalentCheckout}
 	m.changedCheckouts = make(chan checkoutWake, min(32, options.MaxContexts))
 	m.workers.Go(m.observeChanges)
 	m.workers.Go(m.maintain)
@@ -363,7 +367,10 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			case <-timer.C:
 			}
 		}
-		before, err := m.scan(ctx, e)
+		before, seeded, err := m.seedInventory(ctx, e)
+		if err == nil && !seeded {
+			before, err = m.scan(ctx, e)
+		}
 		if err != nil {
 			return err
 		}
@@ -480,6 +487,74 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 		}
 	}
 	return requestError(ctx, e.identity, contract.CodeBackendFailure, nil)
+}
+
+func (m *Manager) seedInventory(ctx context.Context, target *entry) (watch.Snapshot, bool, error) {
+	if !target.spec.Indexed || target.spec.RepositoryID == "" || target.spec.GitDirectory == "" {
+		return watch.Snapshot{}, false, nil
+	}
+	m.mu.Lock()
+	var candidates []*entry
+	for _, candidate := range m.entries {
+		if candidate != target && candidate.inventory.Revision != "" && equivalentInventoryShape(candidate.spec, target.spec) {
+			candidates = append(candidates, candidate)
+		}
+	}
+	slices.SortFunc(candidates, func(left, right *entry) int { return cmp.Compare(right.identity.Generation, left.identity.Generation) })
+	type seed struct {
+		spec      Spec
+		inventory watch.Snapshot
+	}
+	seeds := make([]seed, len(candidates))
+	for index, candidate := range candidates {
+		seeds[index] = seed{spec: candidate.spec, inventory: candidate.inventory}
+	}
+	m.mu.Unlock()
+	for _, candidate := range seeds {
+		snapshot, eligible, err := m.scanEquivalent(ctx, target.watchOptions, candidate.inventory,
+			candidate.spec.Root, target.spec.Root, filepath.Join(candidate.spec.GitDirectory, "index"), filepath.Join(target.spec.GitDirectory, "index"))
+		if err != nil {
+			if ctx.Err() != nil {
+				return watch.Snapshot{}, false, ctx.Err()
+			}
+			continue
+		}
+		if eligible {
+			m.mu.Lock()
+			m.indexedInventorySeeds++
+			m.mu.Unlock()
+			return snapshot, true, nil
+		}
+	}
+	return watch.Snapshot{}, false, nil
+}
+
+func equivalentInventoryShape(left, right Spec) bool {
+	if left.RepositoryID != right.RepositoryID || left.ProfileKey != right.ProfileKey ||
+		left.IndexGoHeaders != right.IndexGoHeaders || !slices.Equal(left.IndexTags, right.IndexTags) ||
+		!slices.Equal(left.Filters, right.Filters) {
+		return false
+	}
+	return sameRelativePaths(left.Root, right.Root, left.ReadRoots, right.ReadRoots) &&
+		sameRelativePaths(left.Root, right.Root, left.ModuleRoots, right.ModuleRoots) &&
+		sameRelativePaths(left.Root, right.Root, left.EditRoots, right.EditRoots) &&
+		sameRelativePaths(left.Root, right.Root, left.ExcludedRoots, right.ExcludedRoots) &&
+		sameRelativePaths(left.Root, right.Root, left.ConfigurationFiles, right.ConfigurationFiles) &&
+		sameRelativePaths(left.Root, right.Root, left.DeclarationFiles, right.DeclarationFiles)
+}
+
+func sameRelativePaths(leftRoot, rightRoot string, left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		leftName, leftErr := filepath.Rel(leftRoot, left[index])
+		rightName, rightErr := filepath.Rel(rightRoot, right[index])
+		if leftErr != nil || rightErr != nil || !filepath.IsLocal(leftName) || !filepath.IsLocal(rightName) || leftName != rightName {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Manager) openSession(ctx context.Context, spec Spec, generation uint64, subscriptions *watch.Set, before watch.Snapshot) (Session, error) {
@@ -1027,7 +1102,7 @@ func (m *Manager) Close(ctx context.Context) error {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	status := Status{Limits: m.options, Pending: m.pending, Active: m.active, Queued: m.pending - m.active, Closing: m.closing, Deliveries: m.deliveries, QueuedBytes: m.queuedBytes, Initializations: len(m.initializing), LastEviction: m.lastEviction, LastDrain: m.lastDrain, Restarts: m.restarts, FreshnessFailures: m.freshnessFailures, WatcherFailures: m.watcherFailures, IndexedInventoryScans: m.indexedInventoryScans}
+	status := Status{Limits: m.options, Pending: m.pending, Active: m.active, Queued: m.pending - m.active, Closing: m.closing, Deliveries: m.deliveries, QueuedBytes: m.queuedBytes, Initializations: len(m.initializing), LastEviction: m.lastEviction, LastDrain: m.lastDrain, Restarts: m.restarts, FreshnessFailures: m.freshnessFailures, WatcherFailures: m.watcherFailures, IndexedInventoryScans: m.indexedInventoryScans, IndexedInventorySeeds: m.indexedInventorySeeds}
 	entries := make([]*entry, 0, len(m.entries)+len(m.retiring))
 	for _, e := range m.entries {
 		entries = append(entries, e)

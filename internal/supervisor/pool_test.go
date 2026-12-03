@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -189,6 +190,67 @@ func TestDrainingShardReclaimsAfterLateProcessCompletion(t *testing.T) {
 	}
 	if _, err := p.Open(t.Context(), lifecycleSpec(p, "new")); !errors.Is(err, attempted) {
 		t.Fatal("late process completion wedged drain", err)
+	}
+}
+
+func TestCloseSessionsStartsEveryKeeperBeforeWaiting(t *testing.T) {
+	const count = 3
+	proc := &process{done: make(chan struct{}), sessions: make(map[*Session]struct{})}
+	root := t.TempDir()
+	sessions := make([]*Session, count)
+	peers := make([]net.Conn, count)
+	started := make(chan int, count)
+	for i := range count {
+		client, peer := net.Pipe()
+		keeperClient, err := keeper.New(client, keeper.Options{
+			Root: root,
+			Identity: contract.Identity{
+				ContextID:    fmt.Sprintf("context-%d", i),
+				BackendEpoch: 1,
+				Generation:   1,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := &Session{process: proc, keeper: keeperClient, done: make(chan struct{}), closed: make(chan struct{})}
+		proc.sessions[session] = struct{}{}
+		sessions[i] = session
+		peers[i] = peer
+		go func(index int) {
+			buffer := make([]byte, 1)
+			if _, err := peer.Read(buffer); err != nil {
+				return
+			}
+			started <- index
+			if _, err := io.Copy(io.Discard, peer); err != nil {
+				return
+			}
+		}(i)
+	}
+	t.Cleanup(func() {
+		for _, peer := range peers {
+			if err := peer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Error(err)
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	closed := make(chan []error, 1)
+	go func() { closed <- closeSessions(ctx, sessions) }()
+	for range count {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("keeper shutdowns were serialized")
+		}
+	}
+	cancel()
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("parallel keeper shutdown did not honor its shared deadline")
 	}
 }
 

@@ -691,13 +691,14 @@ func (p *process) stopOwned() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer cancel()
-	for _, session := range sessions {
-		if err := session.Close(ctx); err != nil {
-			select {
-			case <-p.done:
-			default:
-				p.stopErr = errors.Join(p.stopErr, err)
-			}
+	for _, err := range closeSessions(ctx, sessions) {
+		if err == nil {
+			continue
+		}
+		select {
+		case <-p.done:
+		default:
+			p.stopErr = errors.Join(p.stopErr, err)
 		}
 	}
 	p.adapter.Retire()
@@ -722,6 +723,18 @@ func (p *process) stopOwned() {
 		p.stopErr = errors.Join(p.stopErr, os.RemoveAll(p.dir))
 	default:
 	}
+}
+
+func closeSessions(ctx context.Context, sessions []*Session) []error {
+	// One slow LSP shutdown must not consume the shared deadline before the
+	// other keepers even begin releasing their transports.
+	errorsBySession := make([]error, len(sessions))
+	var closes sync.WaitGroup
+	for i, session := range sessions {
+		closes.Go(func() { errorsBySession[i] = session.Close(ctx) })
+	}
+	closes.Wait()
+	return errorsBySession
 }
 
 func (p *Pool) Close(ctx context.Context) error {
