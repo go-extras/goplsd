@@ -1,5 +1,6 @@
 from contextlib import nullcontext
 import json
+import os
 from pathlib import Path
 import random
 import socket
@@ -19,6 +20,7 @@ import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "the scale harness uses POSIX descriptors")
     def test_peer_call_many_matches_out_of_order_replies(self):
         client, server = socket.socketpair()
         observed = []

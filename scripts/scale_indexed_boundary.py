@@ -14,7 +14,6 @@ import threading
 import time
 
 import scale
-import scale_agent_worktrees_darwin as darwin
 import scale_indexed_mcp as benchmark
 import scale_shared_index as shared
 import scale_worktrees
@@ -30,7 +29,12 @@ class Tree:
 
     def __init__(self, backend):
         self.darwin = platform.system() == "Darwin"
-        self.tree = darwin.ProductTree(backend) if self.darwin else shared.ProductTree()
+        if self.darwin:
+            import scale_agent_worktrees_darwin as darwin
+
+            self.tree = darwin.ProductTree(backend)
+        else:
+            self.tree = shared.ProductTree()
 
     def __enter__(self):
         if not self.darwin:
