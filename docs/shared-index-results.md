@@ -5,8 +5,10 @@
 qualification, representation study, and integrated production qualification
 are complete. In the final ten-agent linked-worktree workload, the batched
 production path beat both independent gopls processes and retained sessions in
-one shared gopls daemon on attach time, warm latency, CPU, and physical
-footprint. See the [integrated results](agent-worktree-results.md).
+one shared gopls daemon on attach time, attach CPU, warm p95, warm CPU, and
+physical footprint. Warm p50 remained 3.8% above independent gopls and 10.0%
+above shared gopls in the fully interleaved series. See the
+[integrated results](agent-worktree-results.md).
 
 The candidate builds immutable Go package artifacts. A worktree binds to a
 common package map and stores its own replacements and removals. The Go

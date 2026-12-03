@@ -2,20 +2,23 @@
 
 ## Outcome
 
-For the qualified workload, the shared saved-file index is faster and uses
-substantially fewer resources than both direct gopls controls. Ten agents attach
-to ten linked worktrees created from the same commit, with no editor and no
-unsaved overlays. Every agent requests the same application task: a definition
-and its exact references in its own worktree.
+For the qualified workload, the shared saved-file index delivers the intended
+resource result and materially better tail latency, but it does not yet beat
+both direct gopls controls at warm p50. Ten agents attach to ten linked
+worktrees created from the same commit, with no editor and no unsaved overlays.
+Every agent requests the same application task: a definition and its exact
+references in its own worktree.
 
-The production `goplsd_index_batch` path wins all measured primary metrics:
+The production `goplsd_index_batch` path has a clear but not universal win:
 
-- 4.62x faster aggregate attach than a retained shared gopls daemon and 4.73x
+- 4.54x faster aggregate attach than a retained shared gopls daemon and 4.57x
   faster than independent gopls processes;
-- 12.6% lower warm median latency than shared gopls and 5.2% lower than
-  independent gopls;
-- 26.2% and 54.5% less warm process-tree CPU, respectively;
-- 96.6% and 98.2% less steady process-tree physical footprint, respectively.
+- 88.0% and 87.5% less attach process-tree CPU, respectively;
+- 30.6% and 11.8% lower warm p95 latency, respectively;
+- 7.8% and 42.8% less warm process-tree CPU, respectively;
+- 96.8% and 98.2% less steady process-tree physical footprint, respectively;
+- warm p50 is still 10.0% slower than shared gopls and 3.8% slower than
+  independent gopls.
 
 ![Ten-agent comparison](scale-figures/darwin-agent-worktrees-final.svg)
 
@@ -33,10 +36,10 @@ references pair in every arm.
 
 | Mode | Attach wall | Attach CPU | Warm p50 | Warm p95 | Warm CPU | Steady physical footprint | Sampled peak |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Independent gopls processes | 56.54 s (54.14–56.88) | 156.54 s (152.77–172.88) | 240.39 ms (187.02–293.59) | 470.35 ms (459.41–620.37) | 16.97 s (13.66–20.42) | 24,104 MiB (23,171–24,370) | 24,104 MiB (23,171–24,373) |
-| Retained sessions in one shared gopls daemon | 55.14 s (53.47–59.33) | 166.77 s (161.32–171.46) | 260.86 ms (224.35–317.38) | 534.54 ms (505.85–941.56) | 10.46 s (9.47–11.54) | 12,654 MiB (11,866–12,874) | 12,654 MiB (12,002–12,875) |
-| goplsd, two indexed calls | 21.32 s (13.11–26.63) | 22.39 s (21.71–27.45) | 492.72 ms (462.12–769.69) | 661.52 ms (613.71–1,062.05) | 16.48 s (15.31–22.66) | 431 MiB (422–467) | 476 MiB (422–501) |
-| **goplsd, one indexed batch** | **11.94 s (11.90–12.35)** | **19.19 s (19.05–19.52)** | **227.99 ms (214.92–232.56)** | **339.54 ms (327.14–364.05)** | **7.72 s (7.70–8.34)** | **433 MiB (413–446)** | **454 MiB (419–494)** |
+| Independent gopls processes | 54.94 s (52.72–56.12) | 154.16 s (153.04–155.19) | 222.11 ms (153.05–258.57) | 389.76 ms (295.45–529.81) | 13.63 s (11.15–20.24) | 24,043 MiB (23,412–24,318) | 24,043 MiB (23,412–24,318) |
+| Retained sessions in one shared gopls daemon | 54.58 s (52.90–58.24) | 161.04 s (158.65–165.57) | 209.75 ms (140.87–326.17) | 495.91 ms (259.34–647.61) | 8.46 s (4.85–10.86) | 13,541 MiB (11,958–14,816) | 13,549 MiB (12,099–14,816) |
+| goplsd, two indexed calls | 20.86 s (14.51–21.46) | 21.85 s (21.76–23.51) | 453.30 ms (449.29–529.52) | 600.13 ms (580.09–659.48) | 15.33 s (15.24–17.67) | 429 MiB (424–438) | 474 MiB (445–499) |
+| **goplsd, one indexed batch** | **12.03 s (11.96–21.44)** | **19.26 s (19.09–20.79)** | **230.64 ms (215.60–257.25)** | **343.95 ms (324.11–380.10)** | **7.80 s (7.73–8.96)** | **430 MiB (426–431)** | **439 MiB (436–500)** |
 
 The unbatched indexed row is intentionally retained as a diagnostic control. It
 performs two complete latest-snapshot validations for one user task and is not
@@ -50,10 +53,10 @@ evidence. Every indexed batch run performed exactly 100 worktree inventory
 scans, one metadata job, and 828 type checks; adding nine identical siblings did
 not repeat workspace loading or analysis.
 
-## Why the indexed path wins
+## Why the indexed resource path wins
 
-The measured result comes from deleting repeated work, not from making a full
-gopls session marginally faster:
+The measured attach, CPU, memory, and p95 result comes from deleting repeated
+work, not from making a full gopls session marginally faster:
 
 1. The first worktree builds one content-addressed package graph. Identical
    siblings reuse that graph and its immutable semantic artifacts.
@@ -73,6 +76,15 @@ gopls session marginally faster:
 The resource result is therefore not a hidden concurrency limit. All ten agents
 remain connected and issue their warm bursts concurrently. The indexed topology
 contains ten indexed contexts and no native backend or native session.
+
+The remaining p50 gap is narrower and belongs to a different layer. An indexed
+batch must still enumerate and stat the complete source scope of ten worktrees
+before it can answer. Direct gopls serves from live sessions and does not provide
+the same latest-saved-file fence on each request. The batch reduces that proof to
+one scan per worktree and user task; the unbatched diagnostic performs it twice.
+Removing or weakening that proof would change the product contract, so the next
+latency optimization must make the exact inventory walk cheaper or share its
+result within a bounded request cohort.
 
 ## Workload and controls
 
@@ -95,15 +107,17 @@ contains ten indexed contexts and no native backend or native session.
 The driver applies a 224-descriptor per-process limit, refuses to start below
 50,000 free system descriptors, interrupts below 40,000 or after a 10,000
 descriptor drop, and caps sampled product footprint. The indexed batch median
-peak was 192 descriptors in one process (range 192–193). The measurement process
+peak was 192 descriptors in one process (range 192–196). The measurement process
 is excluded from product CPU and memory.
 
-The direct-control series and the batch series were collected consecutively,
-not as one four-arm rotation. Each arm still has five fresh observations and the
-same frozen fixture, oracle, SDK, backend, caches, limits, and query cohort. Host
-load and the OS cache were not controlled. The narrow batch ranges and the size
-of the CPU and memory differences make the resource conclusion strong; a fully
-interleaved rerun remains the stricter latency confirmation.
+All four arms were collected in one rotation. Each repeat advanced the starting
+arm, so no mode always inherited the same position. Every arm has five fresh
+observations and the same frozen fixture, oracle, SDK, backend, caches, limits,
+and query cohort. Host load and the OS cache were not controlled. That noise is
+visible in the direct controls, whose p50 ranges overlap the indexed batch.
+The batch beat independent gopls p50 in one of five matched repeats and shared
+gopls in two of five, so the remaining p50 gap is reported as real rather than
+hidden by the earlier consecutive series.
 
 ## Freshness contract
 
@@ -125,8 +139,9 @@ where tools save ordinary files and goplsd owns the latest-snapshot fence.
 
 ## Evidence and reproduction
 
-- [Raw direct and unbatched observations](../research/performance-evidence/darwin-agent-worktrees-five.json.gz)
-- [Raw batch observations](../research/performance-evidence/darwin-agent-worktrees-batch-five.json.gz)
+- [Raw fully interleaved observations](../research/performance-evidence/darwin-agent-worktrees-interleaved-five.json.gz)
+- [Earlier direct and unbatched observations](../research/performance-evidence/darwin-agent-worktrees-five.json.gz)
+- [Earlier consecutive batch observations](../research/performance-evidence/darwin-agent-worktrees-batch-five.json.gz)
 - [Validated summary](../research/performance-evidence/darwin-agent-worktrees-summary.json)
 - [Rendered comparison](scale-figures/darwin-agent-worktrees-final.svg)
 

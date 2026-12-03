@@ -566,7 +566,7 @@
       <header class="hero" id="top">
         <div class="hero-copy">
           <h1>Ten agents now share one semantic base.</h1>
-          <p>On macOS with ten linked worktrees, the production indexed batch answered the same definition-and-references task 12.6% faster than shared gopls and used 96.6% less steady physical footprint. Against ten independent gopls processes it was 5.2% faster and used 98.2% less footprint.</p>
+          <p>On macOS with ten linked worktrees, the production indexed batch attached 4.54–4.57× faster and used 96.8–98.2% less steady physical footprint than the direct gopls controls. Warm p95 improved by 11.8–30.6%; warm p50 remains 3.8–10.0% slower and is the next optimization frontier.</p>
           <div class="hero-meta">
             <span>Linux and macOS</span>
             <span>independent gopls, shared gopls, goplsd</span>
@@ -865,8 +865,9 @@
           <a href="scale-figures/parallel-manifest-dirid-final-five.svg">Static five-context figure</a>
           <a href="agent-worktree-results.md">Final ten-agent production report</a>
           <a href="../research/performance-evidence/darwin-agent-worktrees-summary.json">Final validated summary</a>
-          <a href="../research/performance-evidence/darwin-agent-worktrees-five.json.gz">Final direct-control observations</a>
-          <a href="../research/performance-evidence/darwin-agent-worktrees-batch-five.json.gz">Final batch observations</a>
+          <a href="../research/performance-evidence/darwin-agent-worktrees-interleaved-five.json.gz">Final interleaved observations</a>
+          <a href="../research/performance-evidence/darwin-agent-worktrees-five.json.gz">Earlier direct-control observations</a>
+          <a href="../research/performance-evidence/darwin-agent-worktrees-batch-five.json.gz">Earlier batch observations</a>
         </div>
         <p class="footnote">Measured effects apply only to the stated revision, platform, workload, and cache state. Expected effects in the opportunity table are experiment targets, not performance claims.</p>
       </section>
@@ -876,16 +877,16 @@
   <script>
     const indexedStudies = {
       macAgentTen: {
-        title: "The base-plus-delta model wins",
-        context: "Ten linked worktrees, ten agents, no editor, five fresh observations per mode, and 2,000 oracle-verified definition/reference pairs overall. Physical footprint covers the complete owned product tree. The unbatched row is a diagnostic control that validates the worktree twice per user task.",
+        title: "Base plus delta wins resources and tail latency",
+        context: "Ten linked worktrees, ten agents, no editor, five fully interleaved fresh observations per mode, and 2,000 oracle-verified definition/reference pairs overall. Physical footprint covers the complete owned product tree. The unbatched row is a diagnostic control that validates the worktree twice per user task; the batch still trails direct gopls at p50.",
         evidence: "agent-worktree-results.md",
         metrics: [["Aggregate attach", "s", 2], ["Warm pair p50", "ms", 2],
                   ["Warm pair p95", "ms", 2], ["Warm burst CPU", "s", 2],
                   ["Steady physical footprint", "MiB", 0]],
-        rows: [["Independent gopls", "baseline", 56.54, 240.39, 470.35, 16.97, 24104],
-               ["Shared gopls", "baseline", 55.14, 260.86, 534.54, 10.46, 12654],
-               ["goplsd · two calls", "baseline", 21.32, 492.72, 661.52, 16.48, 431],
-               ["goplsd · one batch", "candidate", 11.94, 227.99, 339.54, 7.72, 433]]
+        rows: [["Independent gopls", "baseline", 54.94, 222.11, 389.76, 13.63, 24043],
+               ["Shared gopls", "baseline", 54.58, 209.75, 495.91, 8.46, 13541],
+               ["goplsd · two calls", "baseline", 20.86, 453.30, 600.13, 15.33, 429],
+               ["goplsd · one batch", "candidate", 12.03, 230.64, 343.95, 7.80, 430]]
       },
       linux: {
         title: "Warm wins at ten worktrees",
