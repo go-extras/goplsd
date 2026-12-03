@@ -243,7 +243,10 @@ def service_state(args, runtime, env):
              "mcpClients": sum(item["clients"] for item in contexts), "editorSessions": len(status.get("editors") or []),
              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends),
              "indexedInventoryScans": status["manager"].get("indexedInventoryScans", 0),
-             "indexedInventorySeeds": status["manager"].get("indexedInventorySeeds", 0)}
+             "indexedInventorySeeds": status["manager"].get("indexedInventorySeeds", 0),
+             "indexedCohortWaits": status["manager"].get("indexedCohortWaits", 0),
+             "indexedCohortJoins": status["manager"].get("indexedCohortJoins", 0),
+             "indexedCohortTimeouts": status["manager"].get("indexedCohortTimeouts", 0)}
     index = status.get("index") or {}
     workspace = status.get("workspace") or {}
     state.update({key: workspace[key] for key in ("profileEvidenceHits", "profileEvidenceMisses") if key in workspace})
@@ -395,12 +398,15 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                         row["warmCPUSeconds"] = cpu_change(warm, tree.cpu_seconds())
                         if warm_state_before is not None:
                             warm_state_after = service_state(args, runtime, env)
-                            before_scans = warm_state_before["indexedInventoryScans"]
-                            after_scans = warm_state_after["indexedInventoryScans"]
+                            counters = ("indexedInventoryScans", "indexedCohortWaits",
+                                        "indexedCohortJoins", "indexedCohortTimeouts")
+                            deltas = {key + "Delta": warm_state_after[key] - warm_state_before[key]
+                                      for key in counters}
+                            deltas["indexedInventoryScanDelta"] = deltas.pop("indexedInventoryScansDelta")
                             row["warmService"] = {
-                                "before": {"indexedInventoryScans": before_scans},
-                                "after": {"indexedInventoryScans": after_scans},
-                                "indexedInventoryScanDelta": after_scans - before_scans,
+                                "before": {key: warm_state_before[key] for key in counters},
+                                "after": {key: warm_state_after[key] for key in counters},
+                                **deltas,
                             }
                         row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)
                         if arm in INDEXED_ARMS:

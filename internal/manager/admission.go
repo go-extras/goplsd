@@ -230,6 +230,7 @@ func (p *permit) joinCohort(ctx context.Context) error {
 		m.signalIndexedLookupsLocked(e)
 	}
 	var timer *time.Timer
+	waiting := false
 	defer func() {
 		if timer != nil {
 			timer.Stop()
@@ -247,8 +248,15 @@ func (p *permit) joinCohort(ctx context.Context) error {
 			return requestError(ctx, identity, contract.CodeCancelled, err)
 		}
 		if e.indexedLookups == 0 && len(m.laneQueues[e]) == 0 {
+			if waiting {
+				m.indexedCohortJoins++
+			}
 			m.mu.Unlock()
 			return nil
+		}
+		if !waiting {
+			waiting = true
+			m.indexedCohortWaits++
 		}
 		if timer == nil {
 			timer = time.NewTimer(indexedProofCohortWait)
@@ -260,6 +268,9 @@ func (p *permit) joinCohort(ctx context.Context) error {
 		case <-e.ctx.Done():
 		case <-changed:
 		case <-timer.C:
+			m.mu.Lock()
+			m.indexedCohortTimeouts++
+			m.mu.Unlock()
 			return nil
 		}
 		m.mu.Lock()

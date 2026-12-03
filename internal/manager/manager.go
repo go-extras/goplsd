@@ -89,6 +89,9 @@ type Manager struct {
 	watcherFailures       uint64
 	indexedInventoryScans uint64
 	indexedInventorySeeds uint64
+	indexedCohortWaits    uint64
+	indexedCohortJoins    uint64
+	indexedCohortTimeouts uint64
 	joined                chan struct{}
 	shutdownOnce          sync.Once
 	now                   func() time.Time
@@ -1104,7 +1107,7 @@ func (m *Manager) Close(ctx context.Context) error {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	status := Status{Limits: m.options, Pending: m.pending, Active: m.active, Queued: m.pending - m.active, Closing: m.closing, Deliveries: m.deliveries, QueuedBytes: m.queuedBytes, Initializations: len(m.initializing), LastEviction: m.lastEviction, LastDrain: m.lastDrain, Restarts: m.restarts, FreshnessFailures: m.freshnessFailures, WatcherFailures: m.watcherFailures, IndexedInventoryScans: m.indexedInventoryScans, IndexedInventorySeeds: m.indexedInventorySeeds}
+	status := Status{Limits: m.options, Pending: m.pending, Active: m.active, Queued: m.pending - m.active, Closing: m.closing, Deliveries: m.deliveries, QueuedBytes: m.queuedBytes, Initializations: len(m.initializing), LastEviction: m.lastEviction, LastDrain: m.lastDrain, Restarts: m.restarts, FreshnessFailures: m.freshnessFailures, WatcherFailures: m.watcherFailures, IndexedInventoryScans: m.indexedInventoryScans, IndexedInventorySeeds: m.indexedInventorySeeds, IndexedCohortWaits: m.indexedCohortWaits, IndexedCohortJoins: m.indexedCohortJoins, IndexedCohortTimeouts: m.indexedCohortTimeouts}
 	entries := make([]*entry, 0, len(m.entries)+len(m.retiring))
 	for _, e := range m.entries {
 		entries = append(entries, e)
