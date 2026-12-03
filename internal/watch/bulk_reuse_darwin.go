@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -220,11 +221,12 @@ func bulkFileMode(mode fs.FileMode) uint32 {
 	return permissions
 }
 
-// matchesDeep verifies one directory's complete direct membership and the
-// stable metadata of every regular child in one APFS enumeration. Directory
-// children are still opened and recursively fenced by the caller.
-func (proof *bulkDirectoryProof) matchesDeep(ctx context.Context, directory *os.Root, manifest *reuseManifest,
-	entries map[string]Fingerprint, index int, cutoff time.Time,
+// matchesDeepTree keeps one directory descriptor for both the APFS bulk cursor
+// and recursive child opens. The portable authority remains responsible for
+// opening the partition root. Nested directories no longer need one os.Root
+// descriptor plus a second stream descriptor merely to enumerate attributes.
+func (proof *bulkDirectoryProof) matchesDeepTree(ctx context.Context, directory *os.Root, opened fs.FileInfo,
+	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
 ) bool {
 	if ctx.Err() != nil || !proof.canMatchDeep(manifest, index) {
 		return false
@@ -241,8 +243,57 @@ func (proof *bulkDirectoryProof) matchesDeep(ctx context.Context, directory *os.
 	if err != nil {
 		return false
 	}
-	valid := proof.readDeep(ctx, stream, manifest, entries, index, cutoff)
+	streamInfo, err := stream.Stat()
+	valid := err == nil && os.SameFile(opened, streamInfo) && proof.walkDeep(ctx, stream, streamInfo, manifest, entries, index, cutoff)
 	return stream.Close() == nil && valid
+}
+
+func (proof *bulkDirectoryProof) walkDeep(ctx context.Context, directory *os.File, opened fs.FileInfo,
+	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
+) bool {
+	if !proof.readDeep(ctx, directory, manifest, entries, index, cutoff) {
+		return false
+	}
+	node := manifest.nodes[index]
+	for child := node.firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
+		entry := entries[manifest.nodes[child].path]
+		if !entry.Mode.IsDir() {
+			continue
+		}
+		if !proof.canMatchDeep(manifest, int(child)) {
+			return false
+		}
+		childNode := manifest.nodes[child]
+		name := childNode.path[childNode.nameOffset:]
+		nested, childInfo, err := openBulkDirectory(directory, name)
+		if err != nil || childInfo.Mode() != entry.Mode || !proof.sameDeepDirectory(int(child), childInfo) ||
+			!proof.walkDeep(ctx, nested, childInfo, manifest, entries, int(child), cutoff) {
+			if nested != nil {
+				//nolint:errcheck // Validation already fails; a close failure cannot make the proof acceptable.
+				_ = nested.Close()
+			}
+			return false
+		}
+		if nested.Close() != nil {
+			return false
+		}
+	}
+	after, err := directory.Stat()
+	return err == nil && os.SameFile(opened, after) && after.Mode() == opened.Mode() &&
+		after.Size() == opened.Size() && after.ModTime().Equal(opened.ModTime())
+}
+
+func openBulkDirectory(parent *os.File, name string) (*os.File, fs.FileInfo, error) {
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	directory := os.NewFile(uintptr(fd), name)
+	info, err := directory.Stat()
+	if err != nil || !info.IsDir() {
+		return nil, nil, errors.Join(err, fs.ErrInvalid, directory.Close())
+	}
+	return directory, info, nil
 }
 
 func (proof *bulkDirectoryProof) readDeep(ctx context.Context, stream *os.File, manifest *reuseManifest,

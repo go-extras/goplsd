@@ -416,37 +416,7 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, 
 func (c *reuseParentCache) validateBulkOpened(ctx context.Context, directory *os.Root, opened fs.FileInfo,
 	entries map[string]Fingerprint, index int,
 ) bool {
-	if !c.bulk.matchesDeep(ctx, directory, c.manifest, entries, index, c.cutoffTime()) {
-		return false
-	}
-	node := c.manifest.nodes[index]
-	for child := node.firstChild; child >= 0; child = c.manifest.nodes[child].nextSibling {
-		entry := entries[c.manifest.nodes[child].path]
-		if !entry.Mode.IsDir() {
-			continue
-		}
-		if c.bulk.canMatchDeep(c.manifest, int(child)) {
-			name := filepath.Base(c.manifest.nodes[child].path)
-			nested, childInfo, err := safefs.OpenDirectory(directory, name)
-			if err != nil || childInfo.Mode() != entry.Mode || !c.bulk.sameDeepDirectory(int(child), childInfo) ||
-				!c.validateBulkOpened(ctx, nested, childInfo, entries, int(child)) {
-				if nested != nil {
-					//nolint:errcheck // Validation already fails; a close failure cannot make the proof acceptable.
-					_ = nested.Close()
-				}
-				return false
-			}
-			if nested.Close() != nil {
-				return false
-			}
-			continue
-		}
-		if !c.validateNode(ctx, directory, entries, int(child)) {
-			return false
-		}
-	}
-	after, err := directory.Stat(".")
-	return err == nil && os.SameFile(opened, after) && c.validateDirectoryFence(opened, after)
+	return c.bulk.matchesDeepTree(ctx, directory, opened, c.manifest, entries, index, c.cutoffTime())
 }
 
 func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.FileInfo, manifest *reuseManifest, entries map[string]Fingerprint, index int) bool {
