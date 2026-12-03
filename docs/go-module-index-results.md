@@ -24,10 +24,10 @@ The change has a measurable CPU benefit but is not a latency breakthrough:
 
 The larger result comes from the shared semantic architecture rather than this
 single switch. In the production `goplsd mcp --indexed` comparison on Linux,
-ten agents used 96.2% less steady PSS and 92.9% less attach CPU than retained
-sessions in one shared gopls daemon. The definition-plus-references p50 and p95
-were 104.9% and 105.4% of that shared-gopls control, within the 110% target from
-issue #44.
+ten agents used 96.2% less steady PSS and 93.5% less attach CPU than retained
+sessions in one shared gopls daemon. The definition-plus-references p50 was
+105.9% of that shared-gopls control and p95 was 12.8% lower, within the 110%
+target from issue #44.
 
 ![Linux ten-agent comparison](scale-figures/linux-agent-worktrees-production.svg)
 
@@ -36,8 +36,8 @@ issue #44.
 Ten clients connected to ten clean linked worktrees from the same revision.
 Each client made separate definition and references calls through the
 production CLI. Every answer was checked against the frozen independent oracle.
-There were five fresh-process observations per mode and 400 verified warm calls
-per mode.
+There were five fresh-process observations per mode, 400 verified warm
+definition/reference pairs per mode, and 2,400 measured operation calls in all.
 
 Attach, CPU, and PSS are medians across the five observations. Parentheses show
 the observed run range. Semantic latency pools 200 definition/reference pairs
@@ -45,26 +45,28 @@ from the five observations and uses nearest-rank p95. Lower is better.
 
 | Mode | Attach wall | Attach CPU | Definition p50 | References p50 | Pair p50 / p95 | Warm CPU | Steady PSS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Independent gopls processes | 34.06 s (33.57–35.03) | 282.14 s (278.34–291.40) | **85.10 ms** | **95.65 ms** | **181.34 / 231.91 ms** | **8.78 s** (8.57–10.80) | 23,460 MiB (22,586–23,672) |
-| Retained sessions in one shared gopls daemon | 34.88 s (34.42–36.40) | 283.19 s (279.12–286.82) | **175.55 ms** | 212.59 ms | **340.74 / 707.31 ms** | 19.99 s (12.58–20.13) | 13,295 MiB (11,960–13,670) |
-| **goplsd indexed MCP** | **16.04 s (15.76–16.56)** | **20.21 s (19.89–20.46)** | 179.66 ms | **179.73 ms** | 357.38 / 745.74 ms | **14.42 s (14.18–15.77)** | **500 MiB (495–506)** |
+| Independent gopls processes | 36.18 s (34.86–37.13) | 311.23 s (306.19–324.52) | **24.69 ms** | **69.37 ms** | **95.18 / 143.04 ms** | **9.77 s** (9.67–11.62) | 23,117 MiB (22,501–23,695) |
+| Retained sessions in one shared gopls daemon | 37.21 s (35.74–38.17) | 313.76 s (306.57–326.06) | 39.82 ms | 134.85 ms | 181.63 / 448.16 ms | 21.56 s (10.68–22.56) | 13,235 MiB (11,191–13,789) |
+| **goplsd indexed MCP** | **16.09 s (15.75–16.28)** | **20.25 s (19.89–20.50)** | 96.22 ms | 103.27 ms | 192.29 / 390.89 ms | 15.71 s (14.99–15.84) | **503 MiB (498–507)** |
 
-Against the shared daemon, goplsd was 2.17 times faster to attach, used 92.9%
-less attach CPU, 27.9% less warm CPU, and 96.2% less steady PSS. Definition p50
-was 2.3% slower and references p50 was 15.5% faster. The combined pair remained
-within the declared 10% latency budget at both p50 and p95.
+Against the shared daemon, goplsd was 2.31 times faster to attach, used 93.5%
+less attach CPU, 27.1% less warm CPU, and 96.2% less steady PSS. Definition p50
+was 141.6% slower, references p50 was 23.4% faster, the combined p50 was 5.9%
+slower, and combined p95 was 12.8% faster. The combined pair remained within
+the declared 10% latency budget.
 
-The shared daemon was noisy. Its per-process pair p50 ranged from 252 to 483 ms,
-while goplsd ranged from 353 to 382 ms. In matched-repeat analysis, goplsd won
-pair p50 in four of five pairs with a 24.0% median paired reduction; when all
-200 pairs are pooled, goplsd is 4.9% slower. Both estimands are retained because
-the conclusion about resource use is stable while the p50 ordering depends on
-how the shared-gopls modes are aggregated.
+The shared daemon was noisy. Its per-process pair p50 ranged from 104 to 226 ms,
+while goplsd ranged from 186 to 202 ms. In matched-repeat analysis, goplsd won
+pair p50 in one of five pairs and had a 1.0% median paired increase; when all
+400 pairs per arm are pooled, goplsd is 5.9% slower. At p95 goplsd won four of
+five matched repeats, with an 11.0% median paired reduction and a 12.8% pooled
+reduction. Both estimands are retained because the resource result is stable
+while the shared-gopls latency distribution is visibly noisy.
 
-Independent gopls remains the latency leader: goplsd's pooled pair p50 is 97%
-higher and its warm CPU is 64% higher. It obtains that result with ten complete
-language-server process trees: 23,460 MiB steady PSS and 282 CPU-seconds during
-attach. goplsd uses 500 MiB and 20 CPU-seconds. This is the remaining product
+Independent gopls remains the latency leader: goplsd's pooled pair p50 is 102%
+higher and its warm CPU is 61% higher. It obtains that result with ten complete
+language-server process trees: 23,117 MiB steady PSS and 311 CPU-seconds during
+attach. goplsd uses 503 MiB and 20 CPU-seconds. This is the remaining product
 tradeoff, not evidence that the shared daemon is universally faster.
 
 This series does not replace the issue #44 10-to-11 admission measurement. It

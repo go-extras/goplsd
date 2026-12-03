@@ -204,7 +204,8 @@ def plot(rows, destination, *, styles=STYLE, title="Semantic query latency and p
             ax.grid(axis="y", alpha=.25)
     handles, labels = axes[0][0].get_legend_handles_labels()
     if handles:
-        fig.legend(handles, labels, loc="outside lower center", ncol=len(handles), frameon=False)
+        fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(.5, 0),
+                   ncol=len(handles), frameon=False)
     fig.suptitle(title, fontweight="bold")
     fig.tight_layout(rect=(0, .07, 1, .95))
     save_chart(fig, destination, "Indexed MCP comparison on the frozen worktree corpus")
