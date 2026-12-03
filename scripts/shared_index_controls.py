@@ -227,6 +227,33 @@ func (Mixed) Simple() int { return 0 }
 
 func (Mixed) Apply(interface{ Read() int }) {}
 
+type NamedMethods interface {
+	Write(int)
+	Transform(func(int) string)
+}
+
+type NamedItem struct{}
+
+func (NamedItem) Write(value int) {}
+func (NamedItem) Transform(callback func(input int) (output string)) {}
+
+type AliasPinger = interface{ Ping() }
+type Pinger struct{}
+
+func (Pinger) Ping() {}
+
+type FirstArg int
+type SecondArg int
+type Typed interface{ Take(FirstArg) }
+type OtherTyped struct{}
+
+func (OtherTyped) Take(SecondArg) {}
+
+type SliceSender interface{ Send([]int) }
+type VariadicSender struct{}
+
+func (VariadicSender) Send(...int) {}
+
 func Switch(input any) int {
 	switch v := input.(type) {
 	case int:
@@ -256,7 +283,8 @@ func localBindings(reader localReader, item localItem) {
 
 func Bindings(reader api.Reader, item api.Item, other api.Other, wrapper api.Wrapper,
 	storage api.LoadStore, combined api.Combined, pointerReader api.PointerReader, pointerItem *api.PointerItem,
-	mixed api.Mixed) {
+	mixed api.Mixed, named api.NamedMethods, namedItem api.NamedItem, alias api.AliasPinger,
+	typed api.Typed, otherTyped api.OtherTyped, slice api.SliceSender, variadic api.VariadicSender) {
 	_ = reader.Read()
 	_ = item.Read()
 	_ = other.Read()
@@ -276,6 +304,15 @@ func Bindings(reader api.Reader, item api.Item, other api.Other, wrapper api.Wra
 	methodExpression := api.Item.Read
 	_ = methodExpression
 	_ = mixed.Simple()
+	named.Write(1)
+	namedItem.Write(1)
+	named.Transform(nil)
+	namedItem.Transform(nil)
+	alias.Ping()
+	typed.Take(0)
+	otherTyped.Take(0)
+	slice.Send(nil)
+	variadic.Send(1)
 }
 """, encoding="utf-8")
     cases = {
@@ -299,6 +336,15 @@ func Bindings(reader api.Reader, item api.Item, other api.Other, wrapper api.Wra
         "promoted-field-use": ("client/bindings.go", "wrapper.Value", "Value", oracle.OPERATIONS),
         "embedded-field-selector": ("client/bindings.go", "wrapper.Item", "Item", oracle.OPERATIONS),
         "struct-literal-field": ("client/bindings.go", "Item{Value", "Value", oracle.OPERATIONS),
+        "named-interface-method-use": ("client/bindings.go", "named.Write(1)", "Write", oracle.OPERATIONS),
+        "named-concrete-method-use": ("client/bindings.go", "namedItem.Write(1)", "Write", oracle.OPERATIONS),
+        "nested-signature-interface-use": ("client/bindings.go", "named.Transform(nil)", "Transform", oracle.OPERATIONS),
+        "nested-signature-concrete-use": ("client/bindings.go", "namedItem.Transform(nil)", "Transform", oracle.OPERATIONS),
+        "alias-interface-method-use": ("client/bindings.go", "alias.Ping()", "Ping", oracle.OPERATIONS),
+        "named-argument-interface-use": ("client/bindings.go", "typed.Take(0)", "Take", oracle.OPERATIONS),
+        "different-named-argument-use": ("client/bindings.go", "otherTyped.Take(0)", "Take", oracle.OPERATIONS),
+        "slice-argument-method-use": ("client/bindings.go", "slice.Send(nil)", "Send", oracle.OPERATIONS),
+        "variadic-method-use": ("client/bindings.go", "variadic.Send(1)", "Send", oracle.OPERATIONS),
     }
     selected = oracle.source_files(args.go, root, independent_env, (), args.timeout)
     with measure.connect(args, env, temporary, "prototype-reuse-on", root, "scoped-bindings") as client:
