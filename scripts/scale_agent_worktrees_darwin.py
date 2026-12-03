@@ -110,7 +110,7 @@ def descriptor_headroom():
 
 def guard_product(tree, stop, record, start_free, backend):
     reader = DarwinProcessTree(backend)
-    while not stop.wait(0.25):
+    while True:
         free = descriptor_headroom()
         record["minSampledFree"] = min(record["minSampledFree"], free)
         if free < record["stopFloor"] or start_free - free >= record["maximumDrop"]:
@@ -120,6 +120,8 @@ def guard_product(tree, stop, record, start_free, backend):
         with tree.lock:
             roots = dict(tree.roots)
         if not roots:
+            if stop.wait(0.25):
+                return
             continue
         for pid, role in roots.items():
             count = reader.count_fds(pid)
@@ -128,6 +130,8 @@ def guard_product(tree, stop, record, start_free, backend):
                 record["peakPerProcessFDRole"] = role
         row = reader.sample(roots, memory=True)
         if not row:
+            if stop.wait(0.25):
+                return
             continue
         footprint = row.get("physicalFootprintBytes") or 0
         record["validProductSamples"] += 1
@@ -137,6 +141,50 @@ def guard_product(tree, stop, record, start_free, backend):
             print("stopping before excessive process-tree memory pressure", file=sys.stderr, flush=True)
             os.kill(os.getpid(), signal.SIGINT)
             return
+        if stop.wait(0.25):
+            return
+
+
+def failed_cell(args, arm, probes, tree, runtime, env, guard, seed, clients,
+                attaches, initial, cpu_before, phase, exc):
+    try:
+        partial = tree.read(True)
+    except RuntimeError:
+        partial = {
+            "cpuSeconds": 0.0,
+            "physicalFootprintBytes": None,
+            "physicalFootprintByRoleBytes": None,
+            "processCount": 0,
+            "rootProcessCount": 0,
+            "descriptors": None,
+        }
+    service = None
+    if arm in benchmark.INDEXED_ARMS:
+        try:
+            service = benchmark.service_state(args, runtime, env)
+        except Exception:  # noqa: BLE001 -- preserve the primary benchmark failure.
+            pass
+    cpu_after = partial["cpuSeconds"]
+    return {
+        "mode": arm,
+        "requestedAgentClients": len(probes),
+        "agentClients": len(clients),
+        "editors": 0,
+        "seed": seed,
+        "attachMs": attaches,
+        "attachTreeCPUSeconds": 0.0 if cpu_before is None else cpu_after - cpu_before,
+        "initial": initial,
+        "steady": [partial],
+        "steadyPhysicalFootprintBytes": partial["physicalFootprintBytes"],
+        "sampledPeakPhysicalFootprintBytes": max(
+            tree.peak, guard["peakSampledProductFootprintBytes"]
+        ),
+        "service": service,
+        "descriptorGuard": guard,
+        "verifiedQueryPairs": sum(len(item["queries"]) for item in initial),
+        "failurePhase": phase,
+        **scale_worktrees.failure(exc),
+    }
 
 
 def run_cell(args, arm, probes, prepared, seed_probes):
@@ -173,52 +221,47 @@ def run_cell(args, arm, probes, prepared, seed_probes):
             target=guard_product, args=(tree, stop, guard, start_free, args.backend), daemon=True
         )
         guardian.start()
+        failure_recorded = False
         try:
             with benchmark.product(args, env, runtime, arm, tree, prepared / "repository"), contextlib.ExitStack() as stack:
                 seed = None
                 if seed_probes:
                     started = time.monotonic_ns()
-                    with benchmark.agent(args, env, runtime, arm, seed_probes[0].root, tree) as client:
-                        handshake, ready = client.initialize()
-                        answers = [benchmark.observe_query(client, probe) for probe in seed_probes]
-                    seed = {
-                        "elapsedMs": (time.monotonic_ns() - started) / 1e6,
-                        "initializeMs": handshake,
-                        "workspaceReadyMs": ready,
-                        "queries": answers,
-                    }
+                    seed = {"queries": []}
+                    phase = "seed-open"
+                    try:
+                        with benchmark.agent(args, env, runtime, arm, seed_probes[0].root, tree) as client:
+                            phase = "seed-initialize"
+                            handshake, ready = client.initialize()
+                            seed.update(initializeMs=handshake, workspaceReadyMs=ready)
+                            phase = "seed-query"
+                            seed["queries"] = [benchmark.observe_query(client, probe) for probe in seed_probes]
+                    except Exception as exc:  # noqa: BLE001 -- persist the failed observation.
+                        seed["elapsedMs"] = (time.monotonic_ns() - started) / 1e6
+                        failure_recorded = True
+                        return failed_cell(
+                            args, arm, probes, tree, runtime, env, guard, seed, [], [], [], None, phase, exc
+                        )
+                    seed["elapsedMs"] = (time.monotonic_ns() - started) / 1e6
                 cpu_before = tree.read(False)["cpuSeconds"]
                 clients = []
                 attaches = []
                 initial = []
                 for target in probes:
                     started = time.monotonic_ns()
-                    client = stack.enter_context(benchmark.agent(args, env, runtime, arm, target[0].root, tree))
+                    phase = "client-open"
                     try:
+                        client = stack.enter_context(benchmark.agent(args, env, runtime, arm, target[0].root, tree))
+                        phase = "client-initialize"
                         handshake, ready = client.initialize()
+                        phase = "client-query"
                         answers = [benchmark.observe_query(client, probe) for probe in target]
-                    except Exception as exc:
-                        partial = tree.read(True)
-                        return {
-                            "mode": arm,
-                            "requestedAgentClients": len(probes),
-                            "agentClients": len(clients),
-                            "editors": 0,
-                            "seed": seed,
-                            "attachMs": attaches,
-                            "attachTreeCPUSeconds": tree.read(False)["cpuSeconds"] - cpu_before,
-                            "initial": initial,
-                            "steady": [partial],
-                            "steadyPhysicalFootprintBytes": partial["physicalFootprintBytes"],
-                            "sampledPeakPhysicalFootprintBytes": max(
-                                tree.peak, guard["peakSampledProductFootprintBytes"]
-                            ),
-                            "service": benchmark.service_state(args, runtime, env)
-                            if arm in benchmark.INDEXED_ARMS else None,
-                            "descriptorGuard": guard,
-                            "verifiedQueryPairs": sum(len(item["queries"]) for item in initial),
-                            **scale_worktrees.failure(exc),
-                        }
+                    except Exception as exc:  # noqa: BLE001 -- persist the failed observation.
+                        failure_recorded = True
+                        return failed_cell(
+                            args, arm, probes, tree, runtime, env, guard, seed, clients,
+                            attaches, initial, cpu_before, phase, exc
+                        )
                     clients.append(client)
                     attaches.append((time.monotonic_ns() - started) / 1e6)
                     initial.append({"initializeMs": handshake, "workspaceReadyMs": ready, "queries": answers})
@@ -275,7 +318,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
         finally:
             stop.set()
             guardian.join()
-            if guard["validProductSamples"] == 0:
+            if guard["validProductSamples"] == 0 and not failure_recorded:
                 raise RuntimeError("no owned-tree descriptor samples")
 
 
