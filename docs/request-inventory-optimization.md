@@ -108,6 +108,12 @@ complete-manifest pass after the exact inventory has succeeded. In five longer
 paired runs it reduced warm process-tree CPU by 2.0%, wall time by 2.1%, p50 by
 1.3%, and p95 by 5.0% without changing the freshness contract.
 
+The subsequent [single-descriptor Darwin walk](darwin-bulk-fd.md) removes the
+duplicate nested-directory open exposed by an integrated CPU profile. Across
+five 32-round pairs it reduced warm p50 by 28.0%, p95 by 30.0%, process-tree CPU
+by 29.1%, and wall time by 31.1%. It retains exact membership and the complete
+request-local freshness fence.
+
 ## Evidence and reproduction
 
 - [Raw paired runs](../research/performance-evidence/darwin-request-inventory-five.json.gz)

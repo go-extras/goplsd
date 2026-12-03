@@ -85,3 +85,8 @@ Reproduce one product arm with the prepared frozen fixture and the command in
 the [Darwin inventory report](request-inventory-optimization.md), changing
 `--rounds` to `32`. The raw artifact contains no local paths, login names,
 hostnames, or private infrastructure identifiers.
+
+The next [single-descriptor Darwin walk](darwin-bulk-fd.md) eliminates a much
+larger syscall hot path exposed after this digest pass was removed. It reduced
+warm p50 by 28.0% and process-tree CPU by 29.1% across five paired ten-agent
+runs while preserving the same freshness contract.

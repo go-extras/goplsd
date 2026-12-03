@@ -6,8 +6,11 @@
 > retaining the resource result below. The subsequent
 > [proven-revision optimization](revision-digest-reuse.md) removes one more
 > complete-manifest pass and reduces warm p95 by 5.0%, process-tree CPU by
-> 2.0%, and wall time by 2.1% across five longer pairs. This document preserves
-> the original PR #87 qualification as the baseline.
+> 2.0%, and wall time by 2.1% across five longer pairs. The following
+> [single-descriptor Darwin walk](darwin-bulk-fd.md) removes the largest
+> remaining filesystem syscall class and reaches 154.65 ms p50 and 215.63 ms
+> p95 across five 32-round pairs. This document preserves the original PR #87
+> qualification as the baseline.
 
 ## Outcome
 

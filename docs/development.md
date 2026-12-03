@@ -157,6 +157,14 @@ scopes retain provider discovery and the complete digest comparison. The
 [revision-reuse report](revision-digest-reuse.md) records the five-pair product
 result and isolated digest cost.
 
+The Darwin deep-bulk verifier uses one request-local descriptor per active
+directory. The same descriptor drives `getattrlistbulk`, relative child opens,
+and the final directory fence; nested directories are no longer opened once as
+an `os.Root` and again as a bulk stream. Any native mismatch or unsupported
+layout rejects the proof and runs the portable subtree verifier. The
+[single-descriptor report](darwin-bulk-fd.md) records the CPU attribution,
+isolated scanner result, and five paired ten-agent product runs.
+
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
 from the [request-trace patch](../research/goplsd-patches/request-trace.patch),

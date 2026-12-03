@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title description">
+<title id="title">One descriptor per APFS bulk directory</title>
+<desc id="description">Five paired runs show lower median latency, tail latency, and CPU after eliminating duplicate nested directory opens.</desc>
+<rect width="1280" height="720" rx="28" fill="#07131c"/>
+<text x="56" y="64" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="30" font-weight="700">Open each nested directory once</text>
+<text x="56" y="96" fill="#9fb3c8" font-family="system-ui,sans-serif" font-size="16">Ten linked agent worktrees · five paired runs · 1,700 verified query pairs per variant · lower is better</text>
+<g transform="translate(48 138)">
+<rect width="376" height="500" rx="20" fill="#102432" stroke="#24465b"/>
+<text x="24" y="46" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="21" font-weight="650">Warm p50</text>
+<text x="24" y="112" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="15">Two descriptors per nested directory</text>
+<rect x="24" y="132" width="300" height="32" rx="8" fill="#fb7185"/>
+<text x="24" y="202" fill="#fecdd3" font-family="system-ui,sans-serif" font-size="26" font-weight="700">214.74 ms</text>
+<text x="24" y="272" fill="#e6fffb" font-family="system-ui,sans-serif" font-size="15" font-weight="650">One raw descriptor</text>
+<rect x="24" y="292" width="216.05" height="32" rx="8" fill="#22d3ee"/>
+<text x="24" y="362" fill="#a5f3fc" font-family="system-ui,sans-serif" font-size="26" font-weight="700">154.65 ms</text>
+<rect x="24" y="402" width="328" height="66" rx="14" fill="#082f49" stroke="#0e7490"/>
+<text x="40" y="433" fill="#a5f3fc" font-family="system-ui,sans-serif" font-size="20" font-weight="700">28.0% lower</text>
+<text x="40" y="456" fill="#bae6fd" font-family="system-ui,sans-serif" font-size="13">Exact membership and fences retained</text>
+</g>
+<g transform="translate(452 138)">
+<rect width="376" height="500" rx="20" fill="#102432" stroke="#24465b"/>
+<text x="24" y="46" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="21" font-weight="650">Warm p95</text>
+<text x="24" y="112" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="15">Two descriptors per nested directory</text>
+<rect x="24" y="132" width="300" height="32" rx="8" fill="#fb7185"/>
+<text x="24" y="202" fill="#fecdd3" font-family="system-ui,sans-serif" font-size="26" font-weight="700">308.11 ms</text>
+<text x="24" y="272" fill="#e6fffb" font-family="system-ui,sans-serif" font-size="15" font-weight="650">One raw descriptor</text>
+<rect x="24" y="292" width="209.96" height="32" rx="8" fill="#22d3ee"/>
+<text x="24" y="362" fill="#a5f3fc" font-family="system-ui,sans-serif" font-size="26" font-weight="700">215.63 ms</text>
+<rect x="24" y="402" width="328" height="66" rx="14" fill="#082f49" stroke="#0e7490"/>
+<text x="40" y="433" fill="#a5f3fc" font-family="system-ui,sans-serif" font-size="20" font-weight="700">30.0% lower</text>
+<text x="40" y="456" fill="#bae6fd" font-family="system-ui,sans-serif" font-size="13">Exact membership and fences retained</text>
+</g>
+<g transform="translate(856 138)">
+<rect width="376" height="500" rx="20" fill="#102432" stroke="#24465b"/>
+<text x="24" y="46" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="21" font-weight="650">Warm process-tree CPU</text>
+<text x="24" y="112" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="15">Two descriptors per nested directory</text>
+<rect x="24" y="132" width="300" height="32" rx="8" fill="#fb7185"/>
+<text x="24" y="202" fill="#fecdd3" font-family="system-ui,sans-serif" font-size="26" font-weight="700">31.31 s</text>
+<text x="24" y="272" fill="#e6fffb" font-family="system-ui,sans-serif" font-size="15" font-weight="650">One raw descriptor</text>
+<rect x="24" y="292" width="212.73" height="32" rx="8" fill="#22d3ee"/>
+<text x="24" y="362" fill="#a5f3fc" font-family="system-ui,sans-serif" font-size="26" font-weight="700">22.20 s</text>
+<rect x="24" y="402" width="328" height="66" rx="14" fill="#082f49" stroke="#0e7490"/>
+<text x="40" y="433" fill="#a5f3fc" font-family="system-ui,sans-serif" font-size="20" font-weight="700">29.1% lower</text>
+<text x="40" y="456" fill="#bae6fd" font-family="system-ui,sans-serif" font-size="13">Exact membership and fences retained</text>
+</g>
+<text x="56" y="686" fill="#7890a5" font-family="system-ui,sans-serif" font-size="13">All five p50, p95, warm-wall, and CPU pairs improved. No retained descriptors are added.</text>
+</svg>
