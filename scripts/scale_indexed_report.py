@@ -77,6 +77,23 @@ def summarize(raw):
         if len({row["repeat"] for row in passed}) != len(passed):
             raise ValueError("more than one complete observation for a repeat")
         queries = [query["ms"] for row in passed for client in row["warm"] for query in client]
+        two_call_workload = passed and all(
+            len(initial["pairs"]) == 2
+            for row in passed
+            for initial in row["initial"]
+        )
+        definitions = []
+        references = []
+        definition_reference_pairs = []
+        if two_call_workload:
+            for row in passed:
+                for client in row["warm"]:
+                    definitions.extend(query["ms"] for query in client[::2])
+                    references.extend(query["ms"] for query in client[1::2])
+                    definition_reference_pairs.extend(
+                        client[index]["ms"] + client[index + 1]["ms"]
+                        for index in range(0, len(client) - 1, 2)
+                    )
         editor = [sample for row in passed for sample in row.get("editor", {}).get("warmOverlayMs", [])]
         summary = {"scenario": scenario, "contexts": count, "arm": arm, "completeTrials": len(passed),
                      "attempts": len(trials), "failures": [row["failure"] for row in trials if "failure" in row],
@@ -86,10 +103,20 @@ def summarize(raw):
                      "warmPairMs": distribution(queries, latency=True),
                      "editorDefinitionMs": distribution(editor, latency=True),
                      "attachSeconds": distribution(item["elapsedMs"] / 1000 for row in passed for item in row["initial"]),
+                     "attachTotalSeconds": distribution(
+                         sum(item["elapsedMs"] for item in row["initial"]) / 1000
+                         for row in passed
+                     ),
                      "attachCPUSeconds": distribution(row["attachCPUSeconds"] for row in passed),
                      "warmWallSeconds": distribution(row["warmWallMs"] / 1000 for row in passed),
                      "warmCPUSeconds": distribution(row["warmCPUSeconds"] for row in passed),
                      "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])}
+        if two_call_workload:
+            summary.update(
+                warmDefinitionMs=distribution(definitions, latency=True),
+                warmReferencesMs=distribution(references, latency=True),
+                warmDefinitionReferencesMs=distribution(definition_reference_pairs, latency=True),
+            )
         if raw.get("saveVariant"):
             summary["saveToCorrectMs"] = distribution(row["save"]["firstCorrectMs"] for row in passed)
             summary["saveFailedAttempts"] = sum(len(row.get("save", {}).get("failedAttempts", [])) for row in trials)

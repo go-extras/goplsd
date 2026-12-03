@@ -10,11 +10,47 @@ import xml.etree.ElementTree as ET
 import compare_indexed_observations
 import scale
 import scale_artifact
+import scale_indexed_report
 import scale_scenario
 import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    def test_indexed_report_separates_definition_and_references_calls(self):
+        raw = {
+            "samples": {"warmRoundsPerContext": 4, "clientsPerWorktree": 1},
+            "observations": [{
+                "scenario": "saved",
+                "contexts": 1,
+                "arm": "indexed-mcp",
+                "complete": True,
+                "repeat": 0,
+                "initial": [{"elapsedMs": 125, "pairs": [
+                    {"answerSHA256": "definition"},
+                    {"answerSHA256": "references"},
+                ]}],
+                "warm": [[
+                    {"ms": 10, "answerSHA256": "definition"},
+                    {"ms": 20, "answerSHA256": "references"},
+                    {"ms": 30, "answerSHA256": "definition"},
+                    {"ms": 40, "answerSHA256": "references"},
+                ]],
+                "steady": [{"pssBytes": 1 << 20, "rootProcessCount": 2, "processCount": 2}],
+                "steadyPSSBytes": 1 << 20,
+                "peakPSSBytes": 1 << 20,
+                "attachCPUSeconds": 0.1,
+                "warmWallMs": 100,
+                "warmCPUSeconds": 0.1,
+                "oomKills": 0,
+            }],
+        }
+
+        summary, = scale_indexed_report.summarize(raw)
+        self.assertEqual(summary["attachTotalSeconds"]["median"], 0.125)
+        self.assertEqual(summary["warmDefinitionMs"]["median"], 20)
+        self.assertEqual(summary["warmReferencesMs"]["median"], 30)
+        self.assertEqual(summary["warmDefinitionReferencesMs"]["median"], 50)
+
     def test_indexed_comparison_has_dependency_free_svg_renderer(self):
         with TemporaryDirectory() as directory:
             output = Path(directory) / "comparison.svg"
