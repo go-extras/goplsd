@@ -266,11 +266,14 @@ def module_reconnect(args, env, runtime, tree, row, client, probe):
 
 def execute_cell(args, runtime, targets, row, fixture, expected):
     env = oracle.environment(runtime, args.go, runtime)
+    if args.shared_prepared_go_caches:
+        env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
     if args.trace_log:
         env["GOPLSD_EXPERIMENT_TRACE"] = "1"
     if args.profiles:
         env["GOPLSD_EXPERIMENT_PROFILES"] = str(args.profiles)
-    shared.seed_caches(args.prepared, runtime)
+    if not args.shared_prepared_go_caches:
+        shared.seed_caches(args.prepared, runtime)
     registration_root = args.prepared / "repository"
     if args.save_body or args.reconnect_module:
         checkout = runtime / "checkout"
@@ -381,7 +384,10 @@ def evaluate(args):
                           "clientsPerWorktree": args.clients_per_worktree,
                           "memorySettleSeconds": (args.memory_settle_seconds if args.memory_settle_seconds is not None
                                                   else (0 if args.smoke or args.corpus == "small" else 3))},
-              "cache": {"goBuild": "copied prepared fixture cache", "goModule": "copied offline cache",
+              "cache": {"goBuild": ("shared prepared fixture cache" if args.shared_prepared_go_caches
+                                    else "copied prepared fixture cache"),
+                        "goModule": ("shared prepared offline cache" if args.shared_prepared_go_caches
+                                     else "copied offline cache"),
                         "goplsDisk": "empty per cell", "os": "uncontrolled"},
               "requestedContexts": args.contexts, "scenarios": args.scenarios, "arms": args.arms, "repeats": args.repeats,
               "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default"}
@@ -464,6 +470,8 @@ def main():
     parser.add_argument("--pss-by-role", action="store_true", help="attribute steady process-tree PSS to roots and descendants")
     parser.add_argument("--memory-settle-seconds", type=float,
                         help="override the pre-sampling memory settle interval")
+    parser.add_argument("--shared-prepared-go-caches", action="store_true",
+                        help="reuse prepared Go build and module cache paths across cells")
     mutation = parser.add_mutually_exclusive_group()
     mutation.add_argument("--save-body", action="store_true", help="time an oracle-verified body edit in an owned clone")
     mutation.add_argument("--reconnect-module", action="store_true", help="time a verified reconnect after a go.mod comment edit")
@@ -481,6 +489,8 @@ def main():
         parser.error("multiple clients require 2–16 clients per worktree and an indexed-only timing run")
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
+    if args.shared_prepared_go_caches and any(not (args.prepared / name).is_dir() for name in ("gocache", "modcache")):
+        parser.error("shared prepared Go caches require prepared gocache and modcache directories")
     if (args.save_body or args.reconnect_module) and (args.contexts != [1] or args.variant != "identical"):
         parser.error("an edit trial starts from one unchanged checkout")
     if args.reconnect_module and args.scenarios != ["saved"]:

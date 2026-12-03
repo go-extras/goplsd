@@ -95,6 +95,11 @@ declarations and Git service files use the same metadata rule. Historical APFS
 generation-counter and full-content proofs remain research evidence, but no
 longer define production freshness.
 
+Package discovery leaves Go's module index enabled. Its modification-time and
+size contract now matches the product freshness contract above; forcing
+`GODEBUG=goindex=0` would repeat source traversal during initial index builds
+without providing a supported correctness guarantee.
+
 Dependencies and the Go SDK are observed when a context attaches and when
 `go.mod`, `go.sum`, or `go.work` changes. They are not scanned on every semantic
 request. Configuration changes create a new binding before a result can be
