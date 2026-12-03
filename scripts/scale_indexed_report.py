@@ -77,6 +77,11 @@ def summarize(raw):
         if len({row["repeat"] for row in passed}) != len(passed):
             raise ValueError("more than one complete observation for a repeat")
         queries = [query["ms"] for row in passed for client in row["warm"] for query in client]
+        operation_samples = [query for row in passed for client in row["warm"] for query in client]
+        has_operation_timings = bool(operation_samples) and all(
+            set(query.get("operationMs", ())) == set(benchmark.oracle.OPERATIONS)
+            for query in operation_samples
+        )
         editor = [sample for row in passed for sample in row.get("editor", {}).get("warmOverlayMs", [])]
         summary = {"scenario": scenario, "contexts": count, "arm": arm, "completeTrials": len(passed),
                      "attempts": len(trials), "failures": [row["failure"] for row in trials if "failure" in row],
@@ -86,10 +91,23 @@ def summarize(raw):
                      "warmPairMs": distribution(queries, latency=True),
                      "editorDefinitionMs": distribution(editor, latency=True),
                      "attachSeconds": distribution(item["elapsedMs"] / 1000 for row in passed for item in row["initial"]),
+                     "attachTotalSeconds": distribution(
+                         sum(item["elapsedMs"] for item in row["initial"]) / 1000
+                         for row in passed
+                     ),
                      "attachCPUSeconds": distribution(row["attachCPUSeconds"] for row in passed),
                      "warmWallSeconds": distribution(row["warmWallMs"] / 1000 for row in passed),
                      "warmCPUSeconds": distribution(row["warmCPUSeconds"] for row in passed),
                      "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])}
+        if has_operation_timings:
+            definitions = [query["operationMs"]["definition"] for query in operation_samples]
+            references = [query["operationMs"]["references"] for query in operation_samples]
+            definition_reference_pairs = [sum(query["operationMs"].values()) for query in operation_samples]
+            summary.update(
+                warmDefinitionMs=distribution(definitions, latency=True),
+                warmReferencesMs=distribution(references, latency=True),
+                warmDefinitionReferencesMs=distribution(definition_reference_pairs, latency=True),
+            )
         if raw.get("saveVariant"):
             summary["saveToCorrectMs"] = distribution(row["save"]["firstCorrectMs"] for row in passed)
             summary["saveFailedAttempts"] = sum(len(row.get("save", {}).get("failedAttempts", [])) for row in trials)
@@ -186,7 +204,8 @@ def plot(rows, destination, *, styles=STYLE, title="Semantic query latency and p
             ax.grid(axis="y", alpha=.25)
     handles, labels = axes[0][0].get_legend_handles_labels()
     if handles:
-        fig.legend(handles, labels, loc="outside lower center", ncol=len(handles), frameon=False)
+        fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(.5, 0),
+                   ncol=len(handles), frameon=False)
     fig.suptitle(title, fontweight="bold")
     fig.tight_layout(rect=(0, .07, 1, .95))
     save_chart(fig, destination, "Indexed MCP comparison on the frozen worktree corpus")

@@ -7,9 +7,11 @@ import os
 from pathlib import Path, PurePosixPath
 import subprocess
 import tempfile
+import time
 from urllib.parse import unquote, urlsplit
 
 import scale
+import scale_worktrees
 
 MANIFEST = Path(__file__).resolve().parents[1] / "research/shared-index/experiment.json"
 OPERATIONS = ("definition", "references")
@@ -232,19 +234,27 @@ class Native:
     def query(self, query, point):
         source = (self.root / query["file"]).as_uri()
         params = {"textDocument": {"uri": source}, "position": point}
+        started = time.monotonic_ns()
         definition = self.peer.call("textDocument/definition", params)
+        definition_ms = scale_worktrees.ms(started)
         if isinstance(definition, dict):
             definition = [definition]
+        started = time.monotonic_ns()
         references = self.peer.call("textDocument/references", dict(
             params, context={"includeDeclaration": query["includeDeclaration"]}))
-        return {"definition": definition, "references": references, "native": True}
+        return {"definition": definition, "references": references, "native": True,
+                "operationMs": {"definition": definition_ms, "references": scale_worktrees.ms(started)}}
 
 
 def project_answer(root, answer):
     if not answer.get("native"):
         return answer
     references, excluded = project_native_references(root, answer["references"])
-    return {"definition": answer["definition"], "references": references, "excludedNativeReferences": excluded}
+    projected = {"definition": answer["definition"], "references": references,
+                 "excludedNativeReferences": excluded}
+    if "operationMs" in answer:
+        projected["operationMs"] = answer["operationMs"]
+    return projected
 
 
 def comparable(root, selected, answer):

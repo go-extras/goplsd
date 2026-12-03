@@ -10,11 +10,76 @@ import xml.etree.ElementTree as ET
 import compare_indexed_observations
 import scale
 import scale_artifact
+import scale_indexed_report
 import scale_scenario
 import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    def test_indexed_report_uses_measured_operation_timings(self):
+        raw = {
+            "samples": {"warmRoundsPerContext": 4, "clientsPerWorktree": 1},
+            "observations": [{
+                "scenario": "saved",
+                "contexts": 1,
+                "arm": "indexed-mcp",
+                "complete": True,
+                "repeat": 0,
+                "initial": [{"elapsedMs": 125, "pairs": [
+                    {"answerSHA256": "definition"},
+                    {"answerSHA256": "references"},
+                ]}],
+                "warm": [[
+                    {"ms": 35, "answerSHA256": "definition",
+                     "operationMs": {"definition": 10, "references": 20}},
+                    {"ms": 55, "answerSHA256": "references",
+                     "operationMs": {"definition": 30, "references": 40}},
+                    {"ms": 34, "answerSHA256": "definition",
+                     "operationMs": {"definition": 12, "references": 18}},
+                    {"ms": 56, "answerSHA256": "references",
+                     "operationMs": {"definition": 28, "references": 42}},
+                ]],
+                "steady": [{"pssBytes": 1 << 20, "rootProcessCount": 2, "processCount": 2}],
+                "steadyPSSBytes": 1 << 20,
+                "peakPSSBytes": 1 << 20,
+                "attachCPUSeconds": 0.1,
+                "warmWallMs": 100,
+                "warmCPUSeconds": 0.1,
+                "oomKills": 0,
+            }],
+        }
+
+        summary, = scale_indexed_report.summarize(raw)
+        self.assertEqual(summary["attachTotalSeconds"]["median"], 0.125)
+        self.assertEqual(summary["warmDefinitionMs"]["median"], 20)
+        self.assertEqual(summary["warmReferencesMs"]["median"], 30)
+        self.assertEqual(summary["warmDefinitionReferencesMs"]["median"], 50)
+
+    def test_indexed_report_does_not_infer_operations_from_probe_slots(self):
+        raw = {
+            "samples": {"warmRoundsPerContext": 2, "clientsPerWorktree": 1},
+            "observations": [{
+                "scenario": "saved", "contexts": 1, "arm": "indexed-mcp",
+                "complete": True, "repeat": 0,
+                "initial": [{"elapsedMs": 125, "pairs": [
+                    {"answerSHA256": "first"}, {"answerSHA256": "second"},
+                ]}],
+                "warm": [[
+                    {"ms": 10, "answerSHA256": "first"},
+                    {"ms": 20, "answerSHA256": "second"},
+                ]],
+                "steady": [{"pssBytes": 1 << 20, "rootProcessCount": 2, "processCount": 2}],
+                "steadyPSSBytes": 1 << 20, "peakPSSBytes": 1 << 20,
+                "attachCPUSeconds": 0.1, "warmWallMs": 30, "warmCPUSeconds": 0.1,
+                "oomKills": 0,
+            }],
+        }
+
+        summary, = scale_indexed_report.summarize(raw)
+        self.assertNotIn("warmDefinitionMs", summary)
+        self.assertNotIn("warmReferencesMs", summary)
+        self.assertNotIn("warmDefinitionReferencesMs", summary)
+
     def test_indexed_comparison_has_dependency_free_svg_renderer(self):
         with TemporaryDirectory() as directory:
             output = Path(directory) / "comparison.svg"

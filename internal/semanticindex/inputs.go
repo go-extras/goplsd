@@ -129,25 +129,6 @@ func logical(root, path string) string {
 	return "external:" + filepath.ToSlash(path)
 }
 
-// The Go tool's module index assumes downloaded module inputs are immutable
-// and can return an old package graph after our inventory detects an edit.
-// Builds tied to a disk observation load metadata from that disk instead.
-func freshMetadataEnvironment(environment []string) []string {
-	if environment == nil {
-		environment = os.Environ()
-	}
-	debug := ""
-	for _, entry := range environment {
-		if value, ok := strings.CutPrefix(entry, "GODEBUG="); ok {
-			debug = value
-		}
-	}
-	if debug != "" {
-		debug += ","
-	}
-	return append(slices.Clone(environment), "GODEBUG="+debug+"goindex=0")
-}
-
 type limitedOutput struct {
 	buffer   bytes.Buffer
 	max      int64

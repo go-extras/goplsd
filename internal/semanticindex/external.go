@@ -37,9 +37,6 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		return retained, nil
 	}
 	environment := e.environment
-	if p.inputs != nil {
-		environment = freshMetadataEnvironment(environment)
-	}
 	canReadPrior := p.inputs != nil && prior != nil && prior.external != nil && p.goHeaders == prior.goHeaders && slices.Equal(prior.tags, p.Tags)
 	var previousInputs watch.Snapshot
 	var previousErr error
