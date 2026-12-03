@@ -2,7 +2,9 @@ package semanticindex
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"io"
@@ -102,6 +104,48 @@ func TestCompilerExportFailureFallsBackToObservedSource(t *testing.T) {
 	}
 }
 
+func TestSourcePositionSymbolsStableAcrossTypeChecks(t *testing.T) {
+	check := func(padFileSet bool) map[string]string {
+		t.Helper()
+		fset := token.NewFileSet()
+		if padFileSet {
+			if _, err := parser.ParseFile(fset, "padding.go", "package padding\nvar _ = 1\n", 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		batch := &packageBatch{fset: fset, packages: make(map[string]*types.Package),
+			artifacts: make(map[string]*artifact), stats: &Work{StageNanos: make(map[string]int64)}}
+		_, info, err := batch.checkTypes(packageVersion{
+			input: packageInput{Name: "fixture", ImportPath: "example.test/fixture"},
+			sources: []source{{name: "fixture.go", data: []byte(`package fixture
+type T struct{ Field int }
+func (T) Method() {}
+`)}},
+		}, &artifact{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(map[string]string)
+		for identifier, object := range info.Defs {
+			if identifier.Name == "Field" || identifier.Name == "Method" {
+				got[identifier.Name] = symbol(fset, object)
+			}
+		}
+		return got
+	}
+
+	want := check(false)
+	got := check(true)
+	if len(want) != 2 || len(got) != 2 {
+		t.Fatalf("symbols: want=%v got=%v", want, got)
+	}
+	for name, key := range want {
+		if got[name] != key || !strings.Contains(key, "fixture.go") {
+			t.Fatalf("%s key: want %q got %q", name, key, got[name])
+		}
+	}
+}
+
 func queryFixture(t *testing.T, layout, text string) *Engine {
 	t.Helper()
 	batch := &packageBatch{
@@ -152,7 +196,7 @@ func switchCase(input any) int {
 				anchor string
 				shift  int
 				count  int
-			}{{"v :=", 0, 3}, {"return v", len("return "), 3}, {"struct{ Embedded", len("struct{ "), 2}} {
+			}{{"v :=", 0, 3}, {"return v", len("return "), 3}, {"struct{ Embedded", len("struct{ "), 1}} {
 				request := fixtureQuery(text, item.anchor, item.shift)
 				definition, err := index.Lookup(t.Context(), request, false)
 				if err != nil {
@@ -171,6 +215,188 @@ func switchCase(input any) int {
 			}
 			if _, err := index.Lookup(t.Context(), fixtureQuery(text, "_ int", 0), false); err == nil {
 				t.Fatal("blank identifier has no binding")
+			}
+		})
+	}
+}
+
+func TestMethodAndFieldReferences(t *testing.T) {
+	const text = `package fixture
+
+type Reader interface {
+	Read() int
+}
+
+type Item struct {
+	Value int
+}
+
+func (item Item) Read() int { return item.Value }
+
+type Other struct {
+	Value int
+}
+
+func (other Other) Read() int { return other.Value }
+
+type Wrapper struct{ Item }
+
+type LoadStore interface {
+	Load() int
+	Store(int)
+}
+
+type Loader struct{}
+
+func (Loader) Load() int { return 0 }
+
+type Storer struct{}
+
+func (Storer) Store(int) {}
+
+type Combined struct {
+	Loader
+	Storer
+}
+
+func use(reader Reader, item Item, other Other, wrapper Wrapper, storage LoadStore, combined Combined) {
+	_ = reader.Read()
+	_ = item.Read()
+	_ = other.Read()
+	_ = wrapper.Read()
+	_ = item.Value
+	_ = wrapper.Value
+	_ = wrapper.Item
+	_ = Item{Value: 1}
+	_ = storage.Load()
+	_ = combined.Load()
+	storage.Store(1)
+	combined.Store(1)
+}
+`
+	line := func(anchor string) int {
+		at := strings.Index(text, anchor)
+		if at < 0 {
+			t.Fatalf("missing anchor %q", anchor)
+		}
+		return strings.Count(text[:at], "\n")
+	}
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			check := func(anchor, token string, definitionLine, references int) {
+				t.Helper()
+				query := fixtureQuery(text, anchor, strings.Index(anchor, token))
+				gotDefinition, err := index.Lookup(t.Context(), query, false)
+				if err != nil || len(gotDefinition.Locations) != 1 || gotDefinition.Locations[0].StartLine != definitionLine {
+					t.Fatalf("%s definition = %+v, %v; want line %d", anchor, gotDefinition, err, definitionLine)
+				}
+				gotReferences, err := index.Lookup(t.Context(), query, true)
+				if err != nil || len(gotReferences.Locations) != references {
+					t.Fatalf("%s references = %+v, %v; want %d locations", anchor, gotReferences, err, references)
+				}
+				query.IncludeDeclaration = false
+				withoutDeclaration, err := index.Lookup(t.Context(), query, true)
+				if err != nil || len(withoutDeclaration.Locations) != references-1 {
+					t.Fatalf("%s references without declaration = %+v, %v; want %d locations",
+						anchor, withoutDeclaration, err, references-1)
+				}
+			}
+
+			check("Read() int", "Read", line("Read() int"), 5)
+			check("item.Read()", "Read", line("func (item Item) Read"), 4)
+			check("other.Read()", "Read", line("func (other Other) Read"), 3)
+			check("item.Value", "Value", line("type Item struct")+1, 5)
+			check("other.Value", "Value", line("type Other struct")+1, 2)
+			check("wrapper.Value", "Value", line("type Item struct")+1, 5)
+			check("Item{Value", "Value", line("type Item struct")+1, 5)
+			check("storage.Load()", "Load", line("Load() int"), 3)
+
+			embedded := fixtureQuery(text, "struct{ Item }", len("struct{ "))
+			definition, err := index.Lookup(t.Context(), embedded, false)
+			if err != nil || len(definition.Locations) != 1 || definition.Locations[0].StartLine != line("type Item struct") {
+				t.Fatalf("embedded field definition = %+v, %v", definition, err)
+			}
+			references, err := index.Lookup(t.Context(), embedded, true)
+			if err != nil || len(references.Locations) != 2 {
+				t.Fatalf("embedded field references = %+v, %v", references, err)
+			}
+			selector := fixtureQuery(text, "wrapper.Item", len("wrapper."))
+			definition, err = index.Lookup(t.Context(), selector, false)
+			if err != nil || len(definition.Locations) != 1 || definition.Locations[0].StartLine != line("type Wrapper struct") {
+				t.Fatalf("embedded selector definition = %+v, %v", definition, err)
+			}
+		})
+	}
+}
+
+func TestGenericReceiverMethodReferencesAreExplicitlyUnsupported(t *testing.T) {
+	const text = `package fixture
+
+type Box[T any] struct{ Value T }
+
+func (box Box[T]) Get() T { return box.Value }
+
+type IntegerReader interface {
+	~int
+	Read() int
+}
+
+type StructuralReader interface {
+	Apply(interface{ Read() int })
+}
+
+type StructuralItem struct{}
+
+func (StructuralItem) Apply(interface{ Read() int }) {}
+
+type Mixed struct{}
+
+func (Mixed) Simple() int { return 0 }
+func (Mixed) Apply(interface{ Read() int }) {}
+
+func use() {
+	box := Box[int]{Value: 1}
+	_ = box.Get()
+	_ = box.Value
+	item := StructuralItem{}
+	item.Apply(nil)
+	mixed := Mixed{}
+	_ = mixed.Simple()
+}
+`
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			method := fixtureQuery(text, "box.Get()", len("box."))
+			definition, err := index.Lookup(t.Context(), method, false)
+			if err != nil || len(definition.Locations) != 1 || definition.Locations[0].StartLine != 4 {
+				t.Fatalf("generic method definition = %+v, %v", definition, err)
+			}
+			if _, err := index.Lookup(t.Context(), method, true); !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("generic method references returned %v", err)
+			}
+			constraint := fixtureQuery(text, "Read() int", 0)
+			if _, err := index.Lookup(t.Context(), constraint, true); !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("constraint method references returned %v", err)
+			}
+			structural := fixtureQuery(text, "item.Apply(nil)", len("item."))
+			definition, err = index.Lookup(t.Context(), structural, false)
+			if err != nil || len(definition.Locations) != 1 {
+				t.Fatalf("structural method definition = %+v, %v", definition, err)
+			}
+			if _, err := index.Lookup(t.Context(), structural, true); !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("structural method references returned %v", err)
+			}
+			simple := fixtureQuery(text, "mixed.Simple()", len("mixed."))
+			references, err := index.Lookup(t.Context(), simple, true)
+			if err != nil || len(references.Locations) != 2 {
+				t.Fatalf("simple method on mixed receiver = %+v, %v", references, err)
+			}
+			field := fixtureQuery(text, "box.Value", len("box."))
+			references, err = index.Lookup(t.Context(), field, true)
+			if err != nil || len(references.Locations) != 4 {
+				t.Fatalf("generic field references = %+v, %v", references, err)
 			}
 		})
 	}

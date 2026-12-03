@@ -197,6 +197,96 @@ func TestIndexedMCPWorktreeIsolation(t *testing.T) {
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 
+func TestIndexedMCPMethodsAndFields(t *testing.T) {
+	c := qt.New(t)
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(stop)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	const source = `package fixture
+
+type Reader interface {
+	Read() int
+}
+
+type Item struct {
+	Value int
+}
+
+func (item Item) Read() int { return item.Value }
+
+type Other struct{}
+func (Other) Read() int { return 0 }
+
+type Wrapper struct{ Item }
+
+type Box[T any] struct{ Value T }
+func (box Box[T]) Get() T { return box.Value }
+
+func use(reader Reader, item Item, other Other, wrapper Wrapper) {
+	_ = reader.Read()
+	_ = item.Read()
+	_ = other.Read()
+	_ = wrapper.Value
+	_ = wrapper.Item
+	_ = Item{Value: 1}
+	box := Box[int]{Value: 1}
+	_ = box.Get()
+}
+`
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/methods\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	name := filepath.Join(root, "fixture.go")
+	c.Assert(os.WriteFile(name, []byte(source), 0o600), qt.IsNil)
+	s, factory, runtimeDir := serveIndexedFixture(t, ctx)
+	registration := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
+		Root: root, Profiles: map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}},
+	}})
+	c.Assert(registration.Error, qt.IsNil)
+	client, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+	uri := watch.PathURI(name)
+	arguments := func(anchor, token string) map[string]any {
+		t.Helper()
+		at := strings.Index(source, anchor)
+		c.Assert(at, qt.Not(qt.Equals), -1)
+		return map[string]any{"uri": uri, "byteOffset": at + strings.Index(anchor, token)}
+	}
+	line := func(anchor string) int {
+		t.Helper()
+		at := strings.Index(source, anchor)
+		c.Assert(at, qt.Not(qt.Equals), -1)
+		return strings.Count(source[:at], "\n")
+	}
+	check := func(args map[string]any, definitionLine, referenceCount int) {
+		t.Helper()
+		definition := callIndexedTool(t, ctx, client, indexDefinition, args)
+		c.Assert(definition.Locations, qt.HasLen, 1)
+		c.Assert(definition.Locations[0].Range.Start.Line, qt.Equals, definitionLine)
+		references := callIndexedTool(t, ctx, client, indexReferences, args)
+		c.Assert(references.Locations, qt.HasLen, referenceCount)
+		batch := callIndexedBatch(t, ctx, client,
+			map[string]any{"operation": "definition", "uri": args["uri"], "byteOffset": args["byteOffset"]},
+			map[string]any{"operation": "references", "uri": args["uri"], "byteOffset": args["byteOffset"]})
+		c.Assert(batch, qt.DeepEquals, [][]indexLocation{definition.Locations, references.Locations})
+	}
+
+	check(arguments("reader.Read()", "Read"), line("Read() int"), 4)
+	check(arguments("item.Read()", "Read"), line("func (item Item) Read"), 3)
+	check(arguments("wrapper.Value", "Value"), line("Value int"), 4)
+	check(arguments("Item{Value", "Value"), line("Value int"), 4)
+	check(arguments("wrapper.Item", "Item"), line("type Wrapper"), 2)
+	embedded := arguments("struct{ Item }", "Item")
+	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, embedded).Locations[0].Range.Start.Line,
+		qt.Equals, line("type Item struct"))
+
+	generic := arguments("box.Get()", "Get")
+	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, generic).Locations[0].Range.Start.Line,
+		qt.Equals, line("func (box Box[T]) Get"))
+	wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexReferences, Arguments: generic})
+	c.Assert(err, qt.IsNil)
+	assertIndexedSnapshotFailure(t, wire, contract.CodeIndexQuery)
+	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+}
+
 func TestIndexedBatchBoundsWorkAndRetainedResults(t *testing.T) {
 	c := qt.New(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())

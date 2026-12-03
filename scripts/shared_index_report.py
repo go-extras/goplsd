@@ -138,12 +138,35 @@ def summarize(raw, controls, protocol, protocol_digest, *, pilot=False):
     controls_pass = (set(controls["controls"]) == {item["name"] for item in protocol["corpora"]["small"]["controls"]}
                      and lifecycle.get("finalPayloads") == 0 and lifecycle.get("pinnedSiblingVerified") is True)
     if not pilot:
-        controls_pass &= controls.get("scopedBindings") == {
+        legacy_bindings = {
             "switch-header": ["definition", "references"],
             "switch-case": ["definition", "references"],
             "embedded-type-use": ["definition"],
             "embedded-type-declaration": ["definition", "references"],
         }
+        extended_bindings = {
+            "switch-header": ["definition", "references"],
+            "switch-case": ["definition", "references"],
+            "embedded-field-use": ["definition", "references"],
+            "embedded-type-declaration": ["definition", "references"],
+            "interface-method-use": ["definition", "references"],
+            "concrete-method-use": ["definition", "references"],
+            "unrelated-method-use": ["definition", "references"],
+            "promoted-method-use": ["definition", "references"],
+            "composite-interface-method-use": ["definition", "references"],
+            "composite-promoted-method-use": ["definition", "references"],
+            "pointer-interface-method-use": ["definition", "references"],
+            "pointer-method-use": ["definition", "references"],
+            "method-value-use": ["definition", "references"],
+            "method-expression-use": ["definition", "references"],
+            "api-private-method-use": ["definition", "references"],
+            "client-private-method-use": ["definition", "references"],
+            "mixed-simple-method-use": ["definition", "references"],
+            "promoted-field-use": ["definition", "references"],
+            "embedded-field-selector": ["definition", "references"],
+            "struct-literal-field": ["definition", "references"],
+        }
+        controls_pass &= controls.get("scopedBindings") in (legacy_bindings, extended_bindings)
     if not pilot and not matched_order:
         raise ValueError("observation order differs from the counterbalanced manifest")
     complete = all(

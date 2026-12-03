@@ -20,7 +20,6 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/tools/go/gcexportdata"
-	"golang.org/x/tools/go/types/objectpath"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -36,6 +35,39 @@ type occurrence struct {
 	symbol     string
 	start, end int
 	supported  bool
+}
+
+type selectedOccurrence struct {
+	occurrence
+	definition string
+}
+
+type receiverMethodSet struct {
+	methods     []*methodDescriptor
+	isInterface bool
+	tricky      bool
+}
+
+type methodDescriptor struct {
+	id, signature string
+	tricky        bool
+}
+
+type methodFact struct {
+	symbol     string
+	descriptor *methodDescriptor
+	receiver   *receiverMethodSet
+}
+
+type methodIndex struct {
+	facts       []methodFact
+	memberships []methodFact
+}
+
+type methodBuilder struct {
+	descriptors map[*types.Func]*methodDescriptor
+	receivers   map[types.Object]*receiverMethodSet
+	members     map[*receiverMethodSet][]*types.Func
 }
 
 type artifact struct {
@@ -132,17 +164,21 @@ func (r *countingReader) Read(data []byte) (int, error) {
 }
 
 type factIndex interface {
-	lookup(file string, offset int) (occurrence, bool)
+	lookup(file string, offset int) (selectedOccurrence, bool)
 	definition(symbol string) (Span, bool)
 	references(symbol string) []Span
 	hasMappedLocation(symbol string) bool
+	method(symbol string) (methodFact, bool)
+	correspondingMethods(methodFact) ([]string, bool)
 }
 
 type plainFacts struct {
-	byFile map[string][]occurrence
-	defs   map[string]Span
-	refs   map[string][]Span
-	mapped map[string]struct{}
+	byFile              map[string][]occurrence
+	defs                map[string]Span
+	refs                map[string][]Span
+	mapped              map[string]struct{}
+	definitionOverrides map[string]map[int]string
+	methods             methodIndex
 }
 
 type packageBatch struct {
@@ -334,34 +370,369 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 	return pkg, info, nil
 }
 
-func symbol(fset *token.FileSet, encoder *objectpath.Encoder, obj types.Object) string {
+func symbol(fset *token.FileSet, obj types.Object) string {
+	obj = originObject(obj)
 	if obj == nil || obj.Pkg() == nil || !obj.Pos().IsValid() {
 		return ""
 	}
 	if obj.Parent() == obj.Pkg().Scope() {
 		return obj.Pkg().Path() + "\x00package\x00" + obj.Name()
 	}
-	if name, err := encoder.For(obj); err == nil {
-		return obj.Pkg().Path() + "\x00object\x00" + string(name)
-	}
+	// Workspace source names are logical checkout-relative identities. Their
+	// physical declaration positions are stable across independently checked
+	// copies of the same content and avoid rebuilding object paths for every
+	// method, field, and local occurrence.
 	pos := fset.PositionFor(obj.Pos(), false)
 	return obj.Pkg().Path() + "\x00local\x00" + pos.String()
+}
+
+func originObject(obj types.Object) types.Object {
+	switch obj := obj.(type) {
+	case *types.Func:
+		return obj.Origin()
+	case *types.Var:
+		return obj.Origin()
+	default:
+		return obj
+	}
 }
 
 func supported(obj types.Object) bool {
 	if obj == nil || obj.Name() == "_" {
 		return false
 	}
-	switch obj := obj.(type) {
+	switch obj.(type) {
 	case *types.Func:
-		return obj.Signature().Recv() == nil
+		return true
 	case *types.Var:
-		return !obj.IsField()
+		return true
 	case *types.Const, *types.TypeName, *types.Label:
 		return true
 	default:
 		return false
 	}
+}
+
+func methodSignature(fn *types.Func) (string, bool) {
+	signature := fn.Signature()
+	withoutReceiver := types.NewSignatureType(nil, nil, nil, signature.Params(), signature.Results(), signature.Variadic())
+	return types.TypeString(withoutReceiver, func(pkg *types.Package) string { return pkg.Path() }),
+		signature.RecvTypeParams().Len() != 0 || signature.TypeParams().Len() != 0 ||
+			trickyMethodType(signature.Params()) || trickyMethodType(signature.Results())
+}
+
+func trickyMethodType(value types.Type) bool {
+	seen := make(map[types.Type]struct{})
+	var visit func(types.Type) bool
+	visit = func(value types.Type) bool {
+		if value == nil {
+			return false
+		}
+		if _, ok := seen[value]; ok {
+			return false
+		}
+		seen[value] = struct{}{}
+		switch value := value.(type) {
+		case *types.Alias, *types.TypeParam, *types.Union:
+			return true
+		case *types.Array:
+			return visit(value.Elem())
+		case *types.Slice:
+			return visit(value.Elem())
+		case *types.Pointer:
+			return visit(value.Elem())
+		case *types.Map:
+			return visit(value.Key()) || visit(value.Elem())
+		case *types.Chan:
+			return visit(value.Elem())
+		case *types.Named:
+			if value.TypeArgs().Len() != 0 || value.TypeParams().Len() != 0 {
+				return true
+			}
+			return false
+		case *types.Signature:
+			return value.TypeParams().Len() != 0 || value.RecvTypeParams().Len() != 0 ||
+				visit(value.Params()) || visit(value.Results())
+		case *types.Struct:
+			for field := range value.Fields() {
+				if visit(field.Type()) {
+					return true
+				}
+			}
+		case *types.Tuple:
+			for variable := range value.Variables() {
+				if visit(variable.Type()) {
+					return true
+				}
+			}
+		case *types.Interface:
+			// Anonymous interface identity is structural and independent of
+			// declaration order. TypeString is not our equivalence proof for
+			// that case, so decline cross-receiver correspondence.
+			return true
+		}
+		return false
+	}
+	return visit(value)
+}
+
+func methodID(fn *types.Func) string {
+	return types.Id(fn.Pkg(), fn.Name())
+}
+
+func effectiveReceiver(receiver types.Type) types.Type {
+	if !types.IsInterface(receiver) {
+		if _, pointer := receiver.(*types.Pointer); !pointer {
+			receiver = types.NewPointer(receiver)
+		}
+	}
+	return receiver
+}
+
+func effectiveMethodReceiver(fn *types.Func) types.Type {
+	return effectiveReceiver(fn.Signature().Recv().Type())
+}
+
+func receiverOwner(fn *types.Func) types.Object {
+	receiver := fn.Signature().Recv().Type()
+	if pointer, ok := receiver.(*types.Pointer); ok {
+		receiver = pointer.Elem()
+	}
+	switch receiver := receiver.(type) {
+	case *types.Named:
+		return receiver.Origin().Obj()
+	case *types.Alias:
+		return receiver.Obj()
+	default:
+		return nil
+	}
+}
+
+func (b *methodBuilder) describe(fn *types.Func) *methodDescriptor {
+	fn = fn.Origin()
+	if descriptor := b.descriptors[fn]; descriptor != nil {
+		return descriptor
+	}
+	signature, tricky := methodSignature(fn)
+	descriptor := &methodDescriptor{id: methodID(fn), signature: signature, tricky: tricky}
+	b.descriptors[fn] = descriptor
+	return descriptor
+}
+
+func (b *methodBuilder) addReceiverMethod(result *receiverMethodSet, function *types.Func) {
+	if function == nil {
+		return
+	}
+	method := function.Origin()
+	result.methods = append(result.methods, b.describe(method))
+	b.members[result] = append(b.members[result], method)
+}
+
+func (b *methodBuilder) addReceiverMethods(result *receiverMethodSet, receiver types.Type) {
+	base := receiver
+	if pointer, ok := base.(*types.Pointer); ok {
+		base = pointer.Elem()
+	}
+	if named, ok := base.(*types.Named); ok {
+		if underlying, ok := named.Underlying().(*types.Interface); ok {
+			underlying.Complete()
+			for method := range underlying.Methods() {
+				b.addReceiverMethod(result, method)
+			}
+			return
+		}
+		direct := true
+		if underlying, ok := named.Underlying().(*types.Struct); ok {
+			for field := range underlying.Fields() {
+				if field.Embedded() {
+					direct = false
+					break
+				}
+			}
+		}
+		if direct {
+			for method := range named.Methods() {
+				b.addReceiverMethod(result, method)
+			}
+			return
+		}
+	}
+	for selection := range types.NewMethodSet(receiver).Methods() {
+		function, ok := selection.Obj().(*types.Func)
+		if ok {
+			b.addReceiverMethod(result, function)
+		}
+	}
+}
+
+func (b *methodBuilder) newReceiverMethodSet(receiver types.Type) *receiverMethodSet {
+	result := &receiverMethodSet{isInterface: types.IsInterface(receiver)}
+	base := receiver
+	if pointer, ok := base.(*types.Pointer); ok {
+		base = pointer.Elem()
+	}
+	if _, alias := base.(*types.Alias); alias {
+		result.tricky = true
+	}
+	if iface, ok := types.Unalias(base).Underlying().(*types.Interface); ok && !iface.IsMethodSet() {
+		result.tricky = true
+	}
+	b.addReceiverMethods(result, receiver)
+	slices.SortFunc(result.methods, func(left, right *methodDescriptor) int { return cmp.Compare(left.id, right.id) })
+	return result
+}
+
+func (b *methodBuilder) receiverFor(owner types.Object, receiverType types.Type) *receiverMethodSet {
+	receiver := b.receivers[owner]
+	if receiver == nil {
+		receiver = b.newReceiverMethodSet(receiverType)
+		if owner != nil {
+			b.receivers[owner] = receiver
+		}
+	}
+	return receiver
+}
+
+func (b *methodBuilder) receiver(fn *types.Func) *receiverMethodSet {
+	return b.receiverFor(receiverOwner(fn), effectiveMethodReceiver(fn))
+}
+
+func (b *methodBuilder) namedReceiver(name *types.TypeName) *receiverMethodSet {
+	if name == nil || name.IsAlias() {
+		return nil
+	}
+	return b.receiverFor(name, effectiveReceiver(name.Type()))
+}
+
+func (m *methodIndex) record(fn *types.Func, symbol string, builder *methodBuilder) {
+	if symbol == "" {
+		return
+	}
+	fn = fn.Origin()
+	descriptor := builder.describe(fn)
+	receiver := builder.receiver(fn)
+	m.facts = append(m.facts, methodFact{
+		symbol: symbol, descriptor: descriptor, receiver: receiver,
+	})
+}
+
+func (m *methodIndex) recordMembership(fn *types.Func, symbol string, receiver *receiverMethodSet, builder *methodBuilder) {
+	if symbol == "" || receiver == nil {
+		return
+	}
+	descriptor := builder.describe(fn.Origin())
+	m.memberships = append(m.memberships, methodFact{
+		symbol: symbol, descriptor: descriptor, receiver: receiver,
+	})
+}
+
+func (m *methodIndex) finish() {
+	slices.SortFunc(m.facts, func(left, right methodFact) int { return cmp.Compare(left.symbol, right.symbol) })
+	unique := m.facts[:0]
+	for _, fact := range m.facts {
+		if len(unique) == 0 || unique[len(unique)-1].symbol != fact.symbol {
+			unique = append(unique, fact)
+		}
+	}
+	m.facts = unique
+	slices.SortFunc(m.memberships, func(left, right methodFact) int {
+		return cmp.Or(cmp.Compare(left.descriptor.id, right.descriptor.id),
+			cmp.Compare(left.descriptor.signature, right.descriptor.signature),
+			cmp.Compare(left.symbol, right.symbol))
+	})
+}
+
+func (m methodIndex) method(symbol string) (methodFact, bool) {
+	index, ok := slices.BinarySearchFunc(m.facts, symbol, func(fact methodFact, symbol string) int {
+		return cmp.Compare(fact.symbol, symbol)
+	})
+	if !ok {
+		return methodFact{}, false
+	}
+	return m.facts[index], true
+}
+
+func (m methodIndex) corresponding(selected methodFact) ([]string, bool) {
+	at, found := slices.BinarySearchFunc(m.memberships, selected.descriptor.id, func(fact methodFact, id string) int {
+		return cmp.Compare(fact.descriptor.id, id)
+	})
+	if !found {
+		return nil, false
+	}
+	symbols := make(map[string]struct{})
+	uncertain := false
+	for ; at < len(m.memberships) && m.memberships[at].descriptor.id == selected.descriptor.id; at++ {
+		candidate := m.memberships[at]
+		if candidate.symbol == selected.symbol {
+			continue
+		}
+		if candidate.descriptor.signature != selected.descriptor.signature {
+			uncertain = uncertain || candidate.descriptor.tricky
+			continue
+		}
+		if candidate.descriptor.tricky {
+			uncertain = true
+			continue
+		}
+		corresponding, unknown := methodSetsCorrespond(selected.receiver, candidate.receiver)
+		uncertain = uncertain || unknown
+		if corresponding {
+			symbols[candidate.symbol] = struct{}{}
+		}
+	}
+	return slices.Sorted(maps.Keys(symbols)), uncertain
+}
+
+func (m methodIndex) counts() (facts, memberships, receivers, entries int64) {
+	seen := make(map[*receiverMethodSet]struct{})
+	count := func(fact methodFact) {
+		if _, ok := seen[fact.receiver]; !ok {
+			seen[fact.receiver] = struct{}{}
+			entries += int64(len(fact.receiver.methods))
+		}
+	}
+	for _, fact := range m.facts {
+		count(fact)
+	}
+	for _, membership := range m.memberships {
+		count(membership)
+	}
+	return int64(len(m.facts)), int64(len(m.memberships)), int64(len(seen)), entries
+}
+
+func methodSetsCorrespond(left, right *receiverMethodSet) (bool, bool) {
+	leftMatch, leftUnknown := methodSetImplements(left, right)
+	rightMatch, rightUnknown := methodSetImplements(right, left)
+	if leftMatch || rightMatch {
+		return true, false
+	}
+	return false, leftUnknown || rightUnknown
+}
+
+func methodSetImplements(concrete, contract *receiverMethodSet) (bool, bool) {
+	if concrete == nil || contract == nil || !contract.isInterface {
+		return false, false
+	}
+	if concrete.tricky || contract.tricky {
+		return false, true
+	}
+	concreteAt := 0
+	for _, required := range contract.methods {
+		for concreteAt < len(concrete.methods) && concrete.methods[concreteAt].id < required.id {
+			concreteAt++
+		}
+		if concreteAt == len(concrete.methods) || concrete.methods[concreteAt].id != required.id {
+			return false, false
+		}
+		available := concrete.methods[concreteAt]
+		if available.tricky || required.tricky {
+			return false, true
+		}
+		if available.signature != required.signature {
+			return false, false
+		}
+	}
+	return true, false
 }
 
 func utf16Column(line []byte) int {
@@ -405,61 +776,131 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 	a.byFile = make(map[string][]occurrence)
 	a.defs = make(map[string]Span)
 	a.refs = make(map[string][]Span)
-	// Release the type objects and encoder once this package has been indexed.
-	var encoder objectpath.Encoder
+	// Release the type objects once this package has been indexed.
 	keys := make(map[types.Object]string)
+	methods := methodBuilder{
+		descriptors: make(map[*types.Func]*methodDescriptor),
+		receivers:   make(map[types.Object]*receiverMethodSet),
+		members:     make(map[*receiverMethodSet][]*types.Func),
+	}
+	keyFor := func(obj types.Object) string {
+		obj = originObject(obj)
+		if !supported(obj) {
+			return ""
+		}
+		key, cached := keys[obj]
+		if !cached {
+			key = symbol(fset, obj)
+			keys[obj] = key
+		}
+		return key
+	}
+	add := func(ident *ast.Ident, key string, declared, includeSite bool) (Span, int) {
+		start := fset.PositionFor(ident.Pos(), false)
+		end := fset.PositionFor(ident.End(), false)
+		if key != "" && (start != fset.PositionFor(ident.Pos(), true) || end != fset.PositionFor(ident.End(), true)) {
+			if a.mapped == nil {
+				a.mapped = make(map[string]struct{})
+			}
+			a.mapped[key] = struct{}{}
+		}
+		body := data[start.Filename]
+		location := Span{
+			File:        start.Filename,
+			StartLine:   start.Line - 1,
+			StartColumn: utf16Column(body[start.Offset-start.Column+1 : start.Offset]),
+			EndLine:     end.Line - 1,
+			EndColumn:   utf16Column(body[end.Offset-end.Column+1 : end.Offset]),
+		}
+		if includeSite {
+			a.byFile[location.File] = append(a.byFile[location.File], occurrence{key, start.Offset, end.Offset, key != ""})
+		}
+		if key != "" {
+			if declared {
+				a.defs[key] = location
+			} else {
+				a.refs[key] = append(a.refs[key], location)
+			}
+		}
+		return location, start.Offset
+	}
+	embedded := make(map[*ast.Ident]struct{})
 	for _, declared := range []bool{true, false} {
 		identifiers := info.Uses
 		if declared {
 			identifiers = info.Defs
 		}
 		for ident, obj := range identifiers {
-			if declared && !supported(obj) && supported(info.Uses[ident]) {
-				// An embedded field token doubles as a use of its type.
-				continue
-			}
-			var key string
-			if supported(obj) {
-				var cached bool
-				key, cached = keys[obj]
-				if !cached {
-					key = symbol(fset, &encoder, obj)
-					keys[obj] = key
+			if !declared {
+				if _, handled := embedded[ident]; handled {
+					continue
 				}
 			}
-			start := fset.PositionFor(ident.Pos(), false)
-			end := fset.PositionFor(ident.End(), false)
-			if key != "" && (start != fset.PositionFor(ident.Pos(), true) || end != fset.PositionFor(ident.End(), true)) {
-				if a.mapped == nil {
-					a.mapped = make(map[string]struct{})
+			if declared {
+				if field, ok := obj.(*types.Var); ok && field.IsField() && field.Embedded() {
+					fieldKey := keyFor(field)
+					typeKey := keyFor(info.Uses[ident])
+					if fieldKey != "" {
+						location, offset := add(ident, fieldKey, true, true)
+						if typeKey != "" {
+							if a.definitionOverrides == nil {
+								a.definitionOverrides = make(map[string]map[int]string)
+							}
+							if a.definitionOverrides[location.File] == nil {
+								a.definitionOverrides[location.File] = make(map[int]string)
+							}
+							a.definitionOverrides[location.File][offset] = typeKey
+							add(ident, typeKey, false, false)
+						}
+						embedded[ident] = struct{}{}
+						continue
+					}
+					if typeKey != "" {
+						// Preserve the type use when the field itself cannot be named.
+						continue
+					}
 				}
-				a.mapped[key] = struct{}{}
 			}
-			body := data[start.Filename]
-			location := Span{
-				File:        start.Filename,
-				StartLine:   start.Line - 1,
-				StartColumn: utf16Column(body[start.Offset-start.Column+1 : start.Offset]),
-				EndLine:     end.Line - 1,
-				EndColumn:   utf16Column(body[end.Offset-end.Column+1 : end.Offset]),
-			}
-			site := occurrence{key, start.Offset, end.Offset, key != ""}
-			a.byFile[location.File] = append(a.byFile[location.File], site)
-			if site.supported {
-				if declared {
-					a.defs[key] = location
-				} else {
-					a.refs[key] = append(a.refs[key], location)
+			key := keyFor(obj)
+			if declared {
+				if fn, ok := originObject(obj).(*types.Func); ok && fn.Signature().Recv() != nil {
+					a.methods.record(fn, key, &methods)
 				}
 			}
+			add(ident, key, declared, true)
 		}
 	}
+	typeNames := make(map[*types.TypeName]struct{})
+	for _, object := range info.Defs {
+		if name, ok := object.(*types.TypeName); ok {
+			typeNames[name] = struct{}{}
+		}
+	}
+	receivers := make([]*types.TypeName, 0, len(typeNames))
+	for name := range typeNames {
+		if name.Pkg() != nil && name.Pos().IsValid() {
+			receivers = append(receivers, name)
+		}
+	}
+	slices.SortFunc(receivers, func(left, right *types.TypeName) int {
+		return cmp.Or(cmp.Compare(left.Pos(), right.Pos()), cmp.Compare(left.Name(), right.Name()))
+	})
+	for _, name := range receivers {
+		receiver := methods.namedReceiver(name)
+		if receiver == nil {
+			continue
+		}
+		for _, method := range methods.members[receiver] {
+			a.methods.recordMembership(method, keyFor(method), receiver, &methods)
+		}
+	}
+	a.methods.finish()
 	for file := range a.byFile {
 		slices.SortFunc(a.byFile[file], func(a, b occurrence) int { return cmp.Compare(a.start, b.start) })
 	}
 }
 
-func (a *plainFacts) lookup(file string, offset int) (occurrence, bool) {
+func (a *plainFacts) lookup(file string, offset int) (selectedOccurrence, bool) {
 	sites := a.byFile[file]
 	at, _ := slices.BinarySearchFunc(sites, offset, func(site occurrence, point int) int {
 		switch {
@@ -472,9 +913,11 @@ func (a *plainFacts) lookup(file string, offset int) (occurrence, bool) {
 		}
 	})
 	if at == len(sites) || sites[at].start > offset || offset >= sites[at].end {
-		return occurrence{}, false
+		return selectedOccurrence{}, false
 	}
-	return sites[at], true
+	selected := selectedOccurrence{occurrence: sites[at]}
+	selected.definition = a.definitionOverrides[file][sites[at].start]
+	return selected, true
 }
 
 func (a *plainFacts) definition(symbol string) (Span, bool) {
@@ -489,4 +932,12 @@ func (a *plainFacts) references(symbol string) []Span {
 func (a *plainFacts) hasMappedLocation(symbol string) bool {
 	_, ok := a.mapped[symbol]
 	return ok
+}
+
+func (a *plainFacts) method(symbol string) (methodFact, bool) {
+	return a.methods.method(symbol)
+}
+
+func (a *plainFacts) correspondingMethods(selected methodFact) ([]string, bool) {
+	return a.methods.corresponding(selected)
 }

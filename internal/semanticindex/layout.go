@@ -21,19 +21,21 @@ type denseOccurrence struct {
 }
 
 type denseFacts struct {
-	fileIDs   map[string]uint32
-	files     []string
-	symbolIDs map[string]uint32
-	symbols   []string
-	fileRows  []row
-	sites     []denseOccurrence
-	defs      map[uint32]coordinate
-	refRows   []row
-	refs      []coordinate
-	postings  []byte
-	encoded   bool
-	refCount  int
-	mapped    map[string]struct{}
+	fileIDs             map[string]uint32
+	files               []string
+	symbolIDs           map[string]uint32
+	symbols             []string
+	fileRows            []row
+	sites               []denseOccurrence
+	definitionOverrides map[uint32]uint32
+	defs                map[uint32]coordinate
+	refRows             []row
+	refs                []coordinate
+	postings            []byte
+	encoded             bool
+	refCount            int
+	mapped              map[string]struct{}
+	methods             methodIndex
 }
 
 type layoutPacker struct {
@@ -79,12 +81,20 @@ func pack(a *plainFacts, compressed bool) (*denseFacts, error) {
 		defs:      make(map[uint32]coordinate, len(a.defs)),
 		encoded:   compressed,
 		mapped:    a.mapped,
+		methods:   a.methods,
 	}}
 	for number, file := range d.files {
 		d.fileIDs[file] = d.number(number)
 		start := d.number(len(d.sites))
 		for _, site := range a.byFile[file] {
+			index := d.number(len(d.sites))
 			d.sites = append(d.sites, denseOccurrence{d.intern(site.symbol), d.number(site.start), d.number(site.end)})
+			if definition := a.definitionOverrides[file][site.start]; definition != "" {
+				if d.definitionOverrides == nil {
+					d.definitionOverrides = make(map[uint32]uint32)
+				}
+				d.definitionOverrides[index] = d.intern(definition)
+			}
 		}
 		d.fileRows = append(d.fileRows, row{start, d.number(len(d.sites))})
 	}
@@ -129,10 +139,10 @@ func pack(a *plainFacts, compressed bool) (*denseFacts, error) {
 	return d.denseFacts, nil
 }
 
-func (d *denseFacts) lookup(file string, offset int) (occurrence, bool) {
+func (d *denseFacts) lookup(file string, offset int) (selectedOccurrence, bool) {
 	id, ok := d.fileIDs[file]
 	if !ok {
-		return occurrence{}, false
+		return selectedOccurrence{}, false
 	}
 	run := d.fileRows[id]
 	sites := d.sites[run.start:run.end]
@@ -147,13 +157,17 @@ func (d *denseFacts) lookup(file string, offset int) (occurrence, bool) {
 		}
 	})
 	if at >= len(sites) {
-		return occurrence{}, false
+		return selectedOccurrence{}, false
 	}
 	site := sites[at]
 	if int(site.start) > offset || offset >= int(site.end) {
-		return occurrence{}, false
+		return selectedOccurrence{}, false
 	}
-	return occurrence{d.symbols[site.symbol], int(site.start), int(site.end), site.symbol != 0}, true
+	selected := selectedOccurrence{occurrence: occurrence{d.symbols[site.symbol], int(site.start), int(site.end), site.symbol != 0}}
+	// #nosec G115 -- at indexes a packed row whose uint32 endpoints were validated by pack.
+	siteIndex := run.start + uint32(at)
+	selected.definition = d.symbols[d.definitionOverrides[siteIndex]]
+	return selected, true
 }
 
 func (d *denseFacts) definition(symbol string) (Span, bool) {
@@ -198,4 +212,12 @@ func (d *denseFacts) postingBytes() int {
 func (d *denseFacts) hasMappedLocation(symbol string) bool {
 	_, ok := d.mapped[symbol]
 	return ok
+}
+
+func (d *denseFacts) method(symbol string) (methodFact, bool) {
+	return d.methods.method(symbol)
+}
+
+func (d *denseFacts) correspondingMethods(selected methodFact) ([]string, bool) {
+	return d.methods.corresponding(selected)
 }
