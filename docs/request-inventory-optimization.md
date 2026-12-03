@@ -103,6 +103,11 @@ larger measured effects. The warm built-in Git reader already launches zero
 system Git subprocesses on the supported path; future Git work should target
 remaining metadata checks or unsupported layouts with separate profiles.
 
+The follow-up [proven revision reuse](revision-digest-reuse.md) removes another
+complete-manifest pass after the exact inventory has succeeded. In five longer
+paired runs it reduced warm process-tree CPU by 2.0%, wall time by 2.1%, p50 by
+1.3%, and p95 by 5.0% without changing the freshness contract.
+
 ## Evidence and reproduction
 
 - [Raw paired runs](../research/performance-evidence/darwin-request-inventory-five.json.gz)

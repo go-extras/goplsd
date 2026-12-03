@@ -1,0 +1,339 @@
+{
+  "format": 1,
+  "scope": "ten linked saved-file agent worktrees on Darwin arm64",
+  "baselineCommit": "ac058270db7b55f86f954da11e7d0fb64d4cd2c4",
+  "baselineBrokerSHA256": "5e6926f03b19f15d1fe366876926b77b4e640fa028a5947e6dcb64dceef3f98e",
+  "candidateBrokerSHA256": "dc176d6c972665039429f6d05a44adb99f53d9572ccb071440324bad8cd31beb",
+  "rawArtifact": "darwin-revision-digest-five.json.gz",
+  "rawArtifactSHA256": "6d109367e94d7ddfe54ec90867646f227216b280c3fd3fa762e38cbfe847c8f5",
+  "runsPerVariant": 5,
+  "roundsPerContext": 32,
+  "verifiedQueryPairsPerVariant": 1700,
+  "baseline": {
+    "warmP50Ms": {
+      "median": 200.1634585,
+      "min": 192.94037550000002,
+      "max": 202.376083
+    },
+    "warmP95Ms": {
+      "median": 304.593625,
+      "min": 299.473083,
+      "max": 315.112416
+    },
+    "warmWallMs": {
+      "median": 6703.179125,
+      "min": 6640.065458,
+      "max": 6804.007166
+    },
+    "warmCPUSeconds": {
+      "median": 27.662556249999994,
+      "min": 27.373687166666667,
+      "max": 28.259224749999998
+    },
+    "attachWallMs": {
+      "median": 11855.087999,
+      "min": 11773.817793,
+      "max": 11943.923206
+    },
+    "attachCPUSeconds": {
+      "median": 18.771354916666667,
+      "min": 18.73262395833333,
+      "max": 18.88158658333333
+    },
+    "steadyPhysicalFootprintMiB": {
+      "median": 446.82073974609375,
+      "min": 443.88330841064453,
+      "max": 462.25828552246094
+    },
+    "sampledPeakPhysicalFootprintMiB": {
+      "median": 447.52386474609375,
+      "min": 443.88330841064453,
+      "max": 510.25391387939453
+    }
+  },
+  "candidate": {
+    "warmP50Ms": {
+      "median": 197.5544585,
+      "min": 197.245417,
+      "max": 199.316292
+    },
+    "warmP95Ms": {
+      "median": 289.48325,
+      "min": 273.747833,
+      "max": 301.47175
+    },
+    "warmWallMs": {
+      "median": 6559.440916,
+      "min": 6549.626375,
+      "max": 6579.9615
+    },
+    "warmCPUSeconds": {
+      "median": 27.111512833333332,
+      "min": 27.05999729166666,
+      "max": 27.249082374999997
+    },
+    "attachWallMs": {
+      "median": 11813.231164,
+      "min": 11713.06854,
+      "max": 11833.236
+    },
+    "attachCPUSeconds": {
+      "median": 18.734899541666664,
+      "min": 18.615345666666666,
+      "max": 18.772915791666666
+    },
+    "steadyPhysicalFootprintMiB": {
+      "median": 442.6646270751953,
+      "min": 433.55516052246094,
+      "max": 459.14891052246094
+    },
+    "sampledPeakPhysicalFootprintMiB": {
+      "median": 454.5864791870117,
+      "min": 440.58631896972656,
+      "max": 489.7383804321289
+    }
+  },
+  "candidateDeltaPercent": {
+    "warmP50Ms": -1.3034347125851498,
+    "warmP95Ms": -4.96083100885647,
+    "warmWallMs": -2.144328926910488,
+    "warmCPUSeconds": -1.99201914561552,
+    "attachWallMs": -0.3530706394041849,
+    "attachCPUSeconds": -0.19420747815936945,
+    "steadyPhysicalFootprintMiB": -0.930152139594087,
+    "sampledPeakPhysicalFootprintMiB": 1.5781537024679215
+  },
+  "pairs": [
+    {
+      "pair": 1,
+      "metrics": {
+        "warmP50Ms": {
+          "baseline": 202.376083,
+          "candidate": 198.7441875,
+          "deltaPercent": -1.794626838389779
+        },
+        "warmP95Ms": {
+          "baseline": 303.059791,
+          "candidate": 289.48325,
+          "deltaPercent": -4.4798225971191314
+        },
+        "warmWallMs": {
+          "baseline": 6687.997709,
+          "candidate": 6566.951625,
+          "deltaPercent": -1.809900201327963
+        },
+        "warmCPUSeconds": {
+          "baseline": 27.6189315,
+          "candidate": 27.111512833333332,
+          "deltaPercent": -1.837213241456015
+        },
+        "attachWallMs": {
+          "baseline": 11863.297709,
+          "candidate": 11713.06854,
+          "deltaPercent": -1.2663356571253392
+        },
+        "attachCPUSeconds": {
+          "baseline": 18.88158658333333,
+          "candidate": 18.615345666666666,
+          "deltaPercent": -1.4100558525186324
+        },
+        "steadyPhysicalFootprintMiB": {
+          "baseline": 448.82073974609375,
+          "candidate": 445.0239791870117,
+          "deltaPercent": -0.8459414244604502
+        },
+        "sampledPeakPhysicalFootprintMiB": {
+          "baseline": 510.25391387939453,
+          "candidate": 454.5864791870117,
+          "deltaPercent": -10.909751631134101
+        }
+      }
+    },
+    {
+      "pair": 2,
+      "metrics": {
+        "warmP50Ms": {
+          "baseline": 200.1634585,
+          "candidate": 197.5544585,
+          "deltaPercent": -1.3034347125851498
+        },
+        "warmP95Ms": {
+          "baseline": 304.593625,
+          "candidate": 301.47175,
+          "deltaPercent": -1.024931168536436
+        },
+        "warmWallMs": {
+          "baseline": 6709.86975,
+          "candidate": 6552.924875,
+          "deltaPercent": -2.339015224550378
+        },
+        "warmCPUSeconds": {
+          "baseline": 27.672353499999996,
+          "candidate": 27.0656605,
+          "deltaPercent": -2.1924156179921495
+        },
+        "attachWallMs": {
+          "baseline": 11855.087999,
+          "candidate": 11833.236,
+          "deltaPercent": -0.1843259113879392
+        },
+        "attachCPUSeconds": {
+          "baseline": 18.73262395833333,
+          "candidate": 18.735601499999998,
+          "deltaPercent": 0.015894952427863984
+        },
+        "steadyPhysicalFootprintMiB": {
+          "baseline": 462.25828552246094,
+          "candidate": 442.6646270751953,
+          "deltaPercent": -4.238681936251321
+        },
+        "sampledPeakPhysicalFootprintMiB": {
+          "baseline": 464.9407043457031,
+          "candidate": 489.7383804321289,
+          "deltaPercent": 5.333513683497082
+        }
+      }
+    },
+    {
+      "pair": 3,
+      "metrics": {
+        "warmP50Ms": {
+          "baseline": 192.94037550000002,
+          "candidate": 197.30154149999998,
+          "deltaPercent": 2.2603698104650904
+        },
+        "warmP95Ms": {
+          "baseline": 309.553792,
+          "candidate": 273.747833,
+          "deltaPercent": -11.566958611187028
+        },
+        "warmWallMs": {
+          "baseline": 6703.179125,
+          "candidate": 6549.626375,
+          "deltaPercent": -2.2907451395310807
+        },
+        "warmCPUSeconds": {
+          "baseline": 27.662556249999994,
+          "candidate": 27.131614666666664,
+          "deltaPercent": -1.9193511204638969
+        },
+        "attachWallMs": {
+          "baseline": 11852.019376,
+          "candidate": 11813.231164,
+          "deltaPercent": -0.32727091282472864
+        },
+        "attachCPUSeconds": {
+          "baseline": 18.771354916666667,
+          "candidate": 18.734899541666664,
+          "deltaPercent": -0.19420747815936945
+        },
+        "steadyPhysicalFootprintMiB": {
+          "baseline": 445.50828552246094,
+          "candidate": 433.55516052246094,
+          "deltaPercent": -2.6830309083886505
+        },
+        "sampledPeakPhysicalFootprintMiB": {
+          "baseline": 445.50828552246094,
+          "candidate": 440.9251022338867,
+          "deltaPercent": -1.028753771256885
+        }
+      }
+    },
+    {
+      "pair": 4,
+      "metrics": {
+        "warmP50Ms": {
+          "baseline": 197.7229375,
+          "candidate": 197.245417,
+          "deltaPercent": -0.24150991586395776
+        },
+        "warmP95Ms": {
+          "baseline": 315.112416,
+          "candidate": 286.020208,
+          "deltaPercent": -9.23232678968764
+        },
+        "warmWallMs": {
+          "baseline": 6804.007166,
+          "candidate": 6559.440916,
+          "deltaPercent": -3.5944443330705456
+        },
+        "warmCPUSeconds": {
+          "baseline": 28.259224749999998,
+          "candidate": 27.05999729166666,
+          "deltaPercent": -4.2436672235084405
+        },
+        "attachWallMs": {
+          "baseline": 11943.923206,
+          "candidate": 11788.792874,
+          "deltaPercent": -1.2988222489748513
+        },
+        "attachCPUSeconds": {
+          "baseline": 18.872187541666666,
+          "candidate": 18.675899166666667,
+          "deltaPercent": -1.040093389103014
+        },
+        "steadyPhysicalFootprintMiB": {
+          "baseline": 443.88330841064453,
+          "candidate": 440.58631896972656,
+          "deltaPercent": -0.7427604008637068
+        },
+        "sampledPeakPhysicalFootprintMiB": {
+          "baseline": 443.88330841064453,
+          "candidate": 440.58631896972656,
+          "deltaPercent": -0.7427604008637068
+        }
+      }
+    },
+    {
+      "pair": 5,
+      "metrics": {
+        "warmP50Ms": {
+          "baseline": 200.592187,
+          "candidate": 199.316292,
+          "deltaPercent": -0.6360641553800894
+        },
+        "warmP95Ms": {
+          "baseline": 299.473083,
+          "candidate": 294.832208,
+          "deltaPercent": -1.549680176097823
+        },
+        "warmWallMs": {
+          "baseline": 6640.065458,
+          "candidate": 6579.9615,
+          "deltaPercent": -0.9051711670641116
+        },
+        "warmCPUSeconds": {
+          "baseline": 27.373687166666667,
+          "candidate": 27.249082374999997,
+          "deltaPercent": -0.4551991513163878
+        },
+        "attachWallMs": {
+          "baseline": 11773.817793,
+          "candidate": 11821.273127999999,
+          "deltaPercent": 0.4030581739443262
+        },
+        "attachCPUSeconds": {
+          "baseline": 18.753061374999998,
+          "candidate": 18.772915791666666,
+          "deltaPercent": 0.10587293599506609
+        },
+        "steadyPhysicalFootprintMiB": {
+          "baseline": 446.82073974609375,
+          "candidate": 459.14891052246094,
+          "deltaPercent": 2.759086514957354
+        },
+        "sampledPeakPhysicalFootprintMiB": {
+          "baseline": 447.52386474609375,
+          "candidate": 462.9563751220703,
+          "deltaPercent": 3.4484217695814445
+        }
+      }
+    }
+  ],
+  "guards": {
+    "minimumSampledSystemFreeDescriptors": 233033,
+    "maximumPerProcessDescriptors": 193,
+    "configuredPerProcessLimit": 224,
+    "allRunsPassed": true
+  }
+}

@@ -220,6 +220,30 @@ func BenchmarkScanExistingTreeReuse(b *testing.B) {
 	b.ReportMetric(float64(bulkChildren), "bulk-children")
 }
 
+func BenchmarkReuseRevisionExistingTree(b *testing.B) {
+	root := os.Getenv("GOPLSD_WATCH_BENCH_ROOT")
+	if root == "" {
+		b.Skip("GOPLSD_WATCH_BENCH_ROOT is not set")
+	}
+	options, err := Pin(Options{Roots: []string{root}, MaxFiles: 100_000, MaxBytes: 2 << 30, MaxRegistrations: 1})
+	if err != nil {
+		b.Fatal(err)
+	}
+	previous, err := Scan(b.Context(), options)
+	if err != nil {
+		b.Fatal(err)
+	}
+	requireQualifiedReuse(b, previous)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if revision := reuseRevision(nil, previous.reuseTree, previous.Entries); revision != previous.Revision {
+			b.Fatalf("revision changed from %q to %q", previous.Revision, revision)
+		}
+	}
+	b.ReportMetric(float64(len(previous.Entries)), "entries")
+}
+
 func BenchmarkScanExistingTreeReuseCohort(b *testing.B) {
 	raw := os.Getenv("GOPLSD_WATCH_BENCH_ROOTS")
 	if raw == "" {
