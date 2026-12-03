@@ -247,6 +247,12 @@ def service_state(args, runtime, env):
              "indexedCohortWaits": status["manager"].get("indexedCohortWaits", 0),
              "indexedCohortJoins": status["manager"].get("indexedCohortJoins", 0),
              "indexedCohortTimeouts": status["manager"].get("indexedCohortTimeouts", 0)}
+    state["indexedContextProofs"] = {
+        item["contextId"]: {key: item.get(key, 0) for key in (
+            "indexedInventoryScans", "indexedCohortWaits", "indexedCohortJoins", "indexedCohortTimeouts"
+        )}
+        for item in contexts if item.get("indexed")
+    }
     index = status.get("index") or {}
     workspace = status.get("workspace") or {}
     state.update({key: workspace[key] for key in ("profileEvidenceHits", "profileEvidenceMisses") if key in workspace})
@@ -407,6 +413,15 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                                 "before": {key: warm_state_before[key] for key in counters},
                                 "after": {key: warm_state_after[key] for key in counters},
                                 **deltas,
+                            }
+                            before_contexts = warm_state_before["indexedContextProofs"]
+                            after_contexts = warm_state_after["indexedContextProofs"]
+                            row["warmService"]["contexts"] = {
+                                context_id: {
+                                    key + "Delta": values[key] - before_contexts.get(context_id, {}).get(key, 0)
+                                    for key in values
+                                }
+                                for context_id, values in after_contexts.items()
                             }
                         row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)
                         if arm in INDEXED_ARMS:

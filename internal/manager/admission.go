@@ -250,6 +250,7 @@ func (p *permit) joinCohort(ctx context.Context) error {
 		if e.indexedLookups == 0 && len(m.laneQueues[e]) == 0 {
 			if waiting {
 				m.indexedCohortJoins++
+				e.indexedJoins++
 			}
 			m.mu.Unlock()
 			return nil
@@ -257,6 +258,7 @@ func (p *permit) joinCohort(ctx context.Context) error {
 		if !waiting {
 			waiting = true
 			m.indexedCohortWaits++
+			e.indexedWaits++
 		}
 		if timer == nil {
 			timer = time.NewTimer(indexedProofCohortWait)
@@ -270,6 +272,7 @@ func (p *permit) joinCohort(ctx context.Context) error {
 		case <-timer.C:
 			m.mu.Lock()
 			m.indexedCohortTimeouts++
+			e.indexedTimeouts++
 			m.mu.Unlock()
 			return nil
 		}

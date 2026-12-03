@@ -39,7 +39,11 @@ type entry struct {
 	watchOptions     watch.Options
 	indexedInventory *watch.Observation[watch.Snapshot]
 	indexedReaders   sync.WaitGroup
+	indexedScans     uint64
 	indexedLookups   int
+	indexedWaits     uint64
+	indexedJoins     uint64
+	indexedTimeouts  uint64
 	indexedChanged   chan struct{}
 	declarations     map[string]declaration
 	fresh            bool
@@ -323,6 +327,7 @@ func (m *Manager) initialize(e *entry) {
 			e.indexedInventory = watch.NewCheckoutSnapshotObservation(e.watchOptions, inventory, func(watch.Snapshot) {
 				m.mu.Lock()
 				m.indexedInventoryScans++
+				e.indexedScans++
 				m.mu.Unlock()
 			})
 		}
@@ -1116,7 +1121,7 @@ func (m *Manager) Status() Status {
 		entries = append(entries, e)
 	}
 	for _, e := range entries {
-		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
+		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, IndexedInventoryScans: e.indexedScans, IndexedCohortWaits: e.indexedWaits, IndexedCohortJoins: e.indexedJoins, IndexedCohortTimeouts: e.indexedTimeouts, ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
 		if _, retiring := m.retiring[e]; retiring {
 			s.State = "closing"
 		}
