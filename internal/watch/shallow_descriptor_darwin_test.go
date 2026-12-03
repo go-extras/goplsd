@@ -76,6 +76,7 @@ func TestShallowScanFitsDescriptorBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The lowered descriptor limit applies only to our test process.
+	// #nosec G204 -- executable is the current owned test binary.
 	command := exec.CommandContext(t.Context(), executable, "-test.run=^TestShallowScanFitsDescriptorBudget$")
 	command.Env = append(os.Environ(), descriptorTestRoot+"="+root)
 	output, err := command.CombinedOutput()

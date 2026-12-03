@@ -576,7 +576,7 @@ func TestOneHundredCyclesReleaseOwnedResourcesAndCacheShard(t *testing.T) {
 	c.Assert(runtime.NumGoroutine() <= before+2, qt.IsTrue)
 }
 
-func TestPreservedMtimeContentChangeStillReconstructs(t *testing.T) {
+func TestOldPreservedMtimeAndSizeChangeIsOutsideOwnerContract(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
 	spec := fixture(t, "one")
@@ -590,8 +590,8 @@ func TestPreservedMtimeContentChangeStillReconstructs(t *testing.T) {
 	c.Assert(os.Chtimes(path, oldTime, oldTime), qt.IsNil)
 	result, after, err := search(t, lease)
 	c.Assert(err, qt.IsNil)
-	c.Assert(resultText(t, result), qt.Equals, "changed")
-	c.Assert(after.Identity.Generation > before.Identity.Generation, qt.IsTrue)
+	c.Assert(resultText(t, result), qt.Equals, "initial")
+	c.Assert(after.Identity.Generation, qt.Equals, before.Identity.Generation)
 }
 
 func TestSessionBudgetBoundsLoadsAndRotatesIdleClientLeases(t *testing.T) {

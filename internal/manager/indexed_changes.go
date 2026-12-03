@@ -32,8 +32,9 @@ func (m *Manager) startCheckoutHints(e *entry, initial watch.Snapshot) {
 		}()
 		m.mu.Lock()
 		e.watchingCheckout = true
-		e.hintPending = true
-		m.queueCheckoutHintLocked(e)
+		// Opening the hint source is not itself a change. The request path
+		// verifies the complete checkout, so only a real event should spend
+		// background I/O to publish work before the next request.
 		m.mu.Unlock()
 		defer func() {
 			m.mu.Lock()

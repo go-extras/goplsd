@@ -6,12 +6,15 @@ import (
 	"errors"
 	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
 )
+
+const profileEvidenceLimit = 128
 
 type profileResolution struct {
 	profile   ResolvedProfile
@@ -20,6 +23,40 @@ type profileResolution struct {
 }
 
 func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdentity string, configured project.Profile, retainEvidence bool) (profileResolution, error) {
+	if !retainEvidence || configured.GOWORK != "off" || configured.GOOS != "linux" || configured.GOARCH != "amd64" || configured.CGO != "0" {
+		return r.resolveProfileUncached(ctx, root, name, backendIdentity, configured, retainEvidence)
+	}
+	if err := project.ValidateProfile(configured); err != nil {
+		return profileResolution{}, err
+	}
+	environment := r.baseEnvironment()
+	maps.Copy(environment, configured.Env)
+	goName := configured.Go
+	if goName == "" {
+		goName = r.goPath
+	}
+	if goName == "" {
+		goName = "go"
+	}
+	selected, err := executablePath(goName, environment)
+	if err != nil {
+		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
+	}
+	encoded, err := json.Marshal(struct {
+		Name, Backend, Go string
+		Profile           project.Profile
+		Environment       []string
+	}{name, backendIdentity, selected, configured, environmentList(environment)})
+	if err != nil {
+		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
+	}
+	key := hashStrings(string(encoded))
+	return r.cachedProfileEvidence(ctx, key, root, func() (profileResolution, error) {
+		return r.resolveProfileUncached(ctx, root, name, backendIdentity, configured, true)
+	})
+}
+
+func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backendIdentity string, configured project.Profile, retainEvidence bool) (profileResolution, error) {
 	if err := project.ValidateProfile(configured); err != nil {
 		return profileResolution{}, err
 	}
@@ -52,7 +89,7 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
 	var sdk *sdkEvidence
-	if retainEvidence && configured.GOWORK == "off" && configured.GOOS == "linux" && configured.GOARCH == "amd64" && configured.CGO == "0" {
+	if configured.GOWORK == "off" && configured.GOOS == "linux" && configured.GOARCH == "amd64" && configured.CGO == "0" {
 		sdk = captureSDK(ctx, selected, goName, environment["PATH"])
 	}
 	probeEnvironment := maps.Clone(environment)
@@ -93,13 +130,15 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 		// chooses a new context if an ancestor workspace later appears.
 		environment["GOWORK"] = "off"
 	}
-	digest, err := fileDigest(ctx, goPath, sdkExecutableLimit)
-	if err != nil {
-		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
-	}
-	if sdk != nil && (sdk.program != goPath || sdk.root != first["GOROOT"] || sdk.version != first["GOVERSION"] ||
-		sdk.executable != digest || !sdk.sameDefaults(ctx)) {
+	var digest string
+	if sdk != nil && sdk.program == goPath && sdk.root == first["GOROOT"] && sdk.version == first["GOVERSION"] && sdk.sameInputs(ctx) {
+		digest = sdk.executable
+	} else {
 		sdk = nil
+		digest, err = fileDigest(ctx, goPath, sdkExecutableLimit)
+		if err != nil {
+			return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
+		}
 	}
 	settings := map[string]json.RawMessage{}
 	for key, value := range configured.Settings {
@@ -147,5 +186,74 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 	if backendIdentity == "" {
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, errors.New("backend identity is required for profile compatibility"))
 	}
-	return profileResolution{profile: profile, effective: effective, sdk: sdk}, nil
+	result := profileResolution{profile: profile, effective: effective, sdk: sdk}
+	if !retainEvidence {
+		result.sdk = nil
+	}
+	return result, nil
+}
+
+func (r *Resolver) cachedProfileEvidence(ctx context.Context, key, root string, capture func() (profileResolution, error)) (profileResolution, error) {
+	for {
+		r.profileEvidenceMu.Lock()
+		entry := r.profileEvidence[key]
+		if entry == nil {
+			r.profileEvidenceMisses.Add(1)
+			if len(r.profileEvidence) >= profileEvidenceLimit {
+				r.profileEvidenceMu.Unlock()
+				return capture()
+			}
+			if r.profileEvidence == nil {
+				r.profileEvidence = make(map[string]*profileEvidenceCacheEntry)
+			}
+			entry = &profileEvidenceCacheEntry{ready: make(chan struct{})}
+			r.profileEvidence[key] = entry
+			r.profileEvidenceMu.Unlock()
+			result, err := capture()
+			r.profileEvidenceMu.Lock()
+			entry.result, entry.err = cloneProfileResolution(result), err
+			close(entry.ready)
+			if err != nil || result.sdk == nil {
+				delete(r.profileEvidence, key)
+			}
+			r.profileEvidenceMu.Unlock()
+			return result, err
+		}
+		ready := entry.ready
+		r.profileEvidenceMu.Unlock()
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return profileResolution{}, ctx.Err()
+		}
+		if entry.err == nil && entry.result.sdk != nil && entry.result.sdk.sameInputs(ctx) {
+			r.profileEvidenceHits.Add(1)
+			result := cloneProfileResolution(entry.result)
+			result.effective["GOMOD"] = filepath.Join(root, "go.mod")
+			return result, nil
+		}
+		r.profileEvidenceMu.Lock()
+		if r.profileEvidence[key] == entry {
+			delete(r.profileEvidence, key)
+		}
+		r.profileEvidenceMu.Unlock()
+	}
+}
+
+func cloneProfileResolution(value profileResolution) profileResolution {
+	result := value
+	result.effective = maps.Clone(value.effective)
+	profile := value.profile
+	profile.BuildFlags = slices.Clone(profile.BuildFlags)
+	profile.Environment = slices.Clone(profile.Environment)
+	profile.LaunchEnvironment = slices.Clone(profile.LaunchEnvironment)
+	profile.EnvironmentKeys = slices.Clone(profile.EnvironmentKeys)
+	profile.Configured = maps.Clone(profile.Configured)
+	profile.Settings = maps.Clone(profile.Settings)
+	result.profile = profile
+	if value.sdk != nil {
+		sdk := *value.sdk
+		result.sdk = &sdk
+	}
+	return result
 }

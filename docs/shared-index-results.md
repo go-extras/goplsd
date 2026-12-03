@@ -1,9 +1,12 @@
 # Shared semantic index results
 
-**Status** — GO for the qualified saved-file slice in
-[#49](https://github.com/go-extras/goplsd/issues/49). The five paired Ptah
-repetitions, six layout cells, and allocator diagnostics are complete.
-The integrated MCP/LSP service remains subject to product qualification.
+**Status** — GO for the qualified saved-file agent slice in
+[#49](https://github.com/go-extras/goplsd/issues/49). The original prototype
+qualification, representation study, and integrated production qualification
+are complete. In the final ten-agent linked-worktree workload, the batched
+production path beat both independent gopls processes and retained sessions in
+one shared gopls daemon on attach time, warm latency, CPU, and physical
+footprint. See the [integrated results](agent-worktree-results.md).
 
 The candidate builds immutable Go package artifacts. A worktree binds to a
 common package map and stores its own replacements and removals. The Go
@@ -32,14 +35,10 @@ using the [frozen commands and inputs](shared-index-experiment.md#reproduce-the-
 
 Keep the native routes for editor LSP, diagnostics, unsaved overlays,
 refactoring, and operations or configurations outside the qualified slice.
-The integrated measurement must account for every native and indexed process
-the workload starts. Preserve the existing protocol contracts and verify the
-real agent entry points in [#50](https://github.com/go-extras/goplsd/issues/50).
-Publish coherent snapshots and bound retained state in
-[#51](https://github.com/go-extras/goplsd/issues/51). Remove the measured
-native-path overhead in [#52](https://github.com/go-extras/goplsd/issues/52),
-then measure the integrated service with the full qualification workloads in
-[#53](https://github.com/go-extras/goplsd/issues/53).
+The production measurement accounts for every indexed process and descendant,
+uses the real agent IPC entry point, validates coherent snapshots, and retains
+explicit descriptor and memory guards. Its freshness contract follows the
+owner policy documented in the [runtime guide](runtime.md#indexed-saved-file-queries).
 
 ## Synthetic qualification
 

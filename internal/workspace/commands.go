@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,17 +24,45 @@ import (
 
 const commandLimit = 4 << 20
 
-// Resolver captures launcher inputs once. Run can be replaced for command-fault
-// tests before use; callers must not mutate it while operations are in flight.
+// Resolver captures launcher inputs once. Run and ReadFile can be replaced for
+// fault tests before use; callers must not mutate them while operations are in
+// flight.
 type Resolver struct {
-	goPath              string
-	environment         []string
-	Run                 Runner
-	gitSetupUnavailable atomic.Bool // The platform Git omitted a requested setup record.
+	goPath                string
+	environment           []string
+	Run                   Runner
+	ReadFile              func(string) ([]byte, error)
+	gitSetupUnavailable   atomic.Bool // The platform Git omitted a requested setup record.
+	gitEvidenceMu         sync.Mutex
+	gitEvidence           map[string]*gitEvidenceCacheEntry
+	profileEvidenceMu     sync.Mutex
+	profileEvidence       map[string]*profileEvidenceCacheEntry
+	profileEvidenceHits   atomic.Uint64
+	profileEvidenceMisses atomic.Uint64
+}
+
+type gitEvidenceCacheEntry struct {
+	ready chan struct{}
+	proof *gitEvidence
+}
+
+type profileEvidenceCacheEntry struct {
+	ready  chan struct{}
+	result profileResolution
+	err    error
+}
+
+type Stats struct {
+	ProfileEvidenceHits   uint64 `json:"profileEvidenceHits"`
+	ProfileEvidenceMisses uint64 `json:"profileEvidenceMisses"`
+}
+
+func (r *Resolver) Stats() Stats {
+	return Stats{ProfileEvidenceHits: r.profileEvidenceHits.Load(), ProfileEvidenceMisses: r.profileEvidenceMisses.Load()}
 }
 
 func NewResolver(goPath string, environment []string) *Resolver {
-	return &Resolver{goPath: goPath, environment: append([]string{}, environment...), Run: runCommand}
+	return &Resolver{goPath: goPath, environment: append([]string{}, environment...), Run: runCommand, ReadFile: os.ReadFile}
 }
 
 type boundedBuffer struct {

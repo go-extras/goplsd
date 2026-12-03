@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/go-extras/goplsd/internal/safefs"
 )
@@ -23,6 +24,7 @@ const (
 	minimumParallelReuseEntries = 256
 	maximumParallelReuseWorkers = 4
 	maximumCachedReuseRoots     = 32
+	sourceModTimeCutoff         = 2 * time.Second
 )
 
 type reuseManifest struct {
@@ -142,31 +144,6 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 	for index := range manifest.shallow {
 		slices.Sort(manifest.shallow[index].children)
 	}
-	if supportsShallowBulk && len(shallowByPath) != 0 {
-		for _, index := range manifest.roots {
-			node := manifest.nodes[index]
-			group, ok := shallowByPath[node.base]
-			entry := snapshot.Entries[node.path]
-			if ok && filepath.Dir(node.path) == node.base && entry.Mode.IsRegular() && entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
-				manifest.shallow[group].bulkFiles = append(manifest.shallow[group].bulkFiles, index)
-			}
-		}
-		var proofKeyBuffer []byte
-		for index := range manifest.shallow {
-			root := &manifest.shallow[index]
-			if bulkShallowFileCount(len(root.bulkFiles)) {
-				if manifest.bulkShallow == nil {
-					manifest.bulkShallow = make(map[string]int)
-				}
-				manifest.bulkShallow[root.path] = index
-				if options.shallowProofs != nil {
-					root.bulkID, proofKeyBuffer = shallowSelectionID(proofKeyBuffer, *root, manifest.nodes, snapshot.Entries)
-				}
-			} else {
-				root.bulkFiles = nil
-			}
-		}
-	}
 	return manifest
 }
 
@@ -193,7 +170,10 @@ func reuseBase(options Options, path string) string {
 // shallow roots must gain no relevant files, and Go-provider presence remains
 // part of the same revision.
 func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
-	return reuseSnapshotWithRepairHint(ctx, options, previous, nil)
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, false, failure(contextCode(err), err)
+	}
+	return reuseSnapshot(ctx, options, previous)
 }
 
 // The serial walk visits deep and explicit inputs before shallow roots.
@@ -214,10 +194,7 @@ func (o Options) compactGoHeaderLimit(path string, entries map[string]Fingerprin
 	return limit
 }
 
-func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous Snapshot, hint *reuseRepairHints) (Snapshot, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return Snapshot{}, false, failure(contextCode(err), err)
-	}
+func reuseSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
 	manifest := previous.reuseTree
 	if !parallelReuseLayout(options, previous) || manifest == nil || len(manifest.nodes) != len(previous.Entries) || previous.Revision == "" {
 		return Snapshot{}, false, nil
@@ -235,13 +212,9 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 		}
 	}
 
-	if hint != nil {
-		hint.remainingBytes = options.MaxBytes - previous.Bytes
-	}
 	workerLimit := min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers)
 	frontier, prefixes := manifestFrontier(manifest, workerLimit*4)
-	reusePath := newContentReuseDomains()
-	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath, hint) {
+	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) {
 		return Snapshot{}, false, nil
 	}
 	shallow := shallowReuse{roots: manifest.shallow}
@@ -270,7 +243,7 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 		go func() {
 			defer group.Done()
 			parents := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
-				reusePath: reusePath, reuseFS: make(map[uint64]bool), repairHint: hint, splitBulk: splitProofs, shared: shared}
+				splitBulk: splitProofs, shared: shared}
 			defer parents.close()
 			for _, index := range partition {
 				if changed.Load() {
@@ -287,7 +260,7 @@ func reuseSnapshotWithRepairHint(ctx context.Context, options Options, previous 
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
-	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes, reusePath, hint) ||
+	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) ||
 		!shallow.validate(ctx, options) || !validateReuseExplicit(ctx, options, previous.Entries) {
 		return Snapshot{}, false, nil
 	}
@@ -357,7 +330,7 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 		}
 		if valid {
 			after, err := parent.Lstat(name)
-			valid = err == nil && os.SameFile(opened, after) && c.validateDirectoryFence(ctx, directory, after, entries, index)
+			valid = err == nil && os.SameFile(opened, after) && c.validateDirectoryFence(opened, after)
 		}
 		return directory.Close() == nil && valid
 	}
@@ -366,22 +339,10 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 
 func (c *reuseParentCache) validateFile(ctx context.Context, parent *os.Root, name, path string, info fs.FileInfo, entry Fingerprint) bool {
 	if info.Size() != entry.Size || !info.ModTime().Equal(entry.Modified) {
-		c.noteFileRepair(ctx, parent, name, path, info, entry)
 		return false
 	}
-	if entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
-		identity, ok := c.contentReuseIdentity(path, info)
-		if !ok || identity != entry.ReuseIdentity {
-			c.noteFileRepair(ctx, parent, name, path, info, entry)
-			return false
-		}
-		after, err := parent.Lstat(name)
-		if err != nil || !os.SameFile(info, after) || after.Size() != entry.Size || after.Mode() != entry.Mode ||
-			!after.ModTime().Equal(entry.Modified) {
-			return false
-		}
-		identity, ok = c.contentReuseIdentity(path, after)
-		return ok && identity == entry.ReuseIdentity
+	if c.stableFile(info.ModTime()) {
+		return true
 	}
 	var digest [sha256.Size]byte
 	var after fs.FileInfo
@@ -415,7 +376,7 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, 
 		}
 	}
 	after, err := root.Stat(".")
-	return err == nil && os.SameFile(info, after) && c.validateDirectoryFence(ctx, root, after, entries, index)
+	return err == nil && os.SameFile(info, after) && c.validateDirectoryFence(info, after)
 }
 
 func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.FileInfo, manifest *reuseManifest, entries map[string]Fingerprint, index int) bool {
@@ -425,10 +386,6 @@ func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.F
 	node := manifest.nodes[index]
 	entry := entries[node.path]
 	if opened.Mode() != entry.Mode {
-		return false
-	}
-	identity, err := directoryIdentity(directory, opened)
-	if err != nil || identity != entry.DirectoryIdentity {
 		return false
 	}
 	names := make([]string, 0, node.childCount)
@@ -469,9 +426,6 @@ func (observed *shallowReuse) validate(ctx context.Context, options Options) boo
 			return false
 		}
 		before, qualified := observeShallowDirectory(binding)
-		if qualified && before == shallow.membership {
-			continue
-		}
 		root, ok := cache.base(shallow.path)
 		if !ok {
 			return false
@@ -639,10 +593,9 @@ func manifestPartitions(manifest *reuseManifest, frontier []int, workers int) []
 }
 
 func validateReusePrefixes(ctx context.Context, options Options, manifest *reuseManifest, entries map[string]Fingerprint,
-	prefixes []int, reusePath contentReuseDomains, hint *reuseRepairHints,
+	prefixes []int,
 ) bool {
-	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
-		reusePath: reusePath, reuseFS: make(map[uint64]bool), repairHint: hint}
+	cache := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root)}
 	defer cache.close()
 	for _, index := range prefixes {
 		if !cache.validateShallowNode(ctx, entries, index) {
@@ -699,12 +652,10 @@ type reuseParentCache struct {
 	bulk        bulkDirectoryProof
 	shallowPath string
 	shallowOK   bool
-	repairHint  *reuseRepairHints
 	options     Options
 	manifest    *reuseManifest
 	opened      map[string]*os.Root
-	reusePath   contentReuseDomains
-	reuseFS     map[uint64]bool
+	cutoff      time.Time
 	buffer      [32 << 10]byte
 }
 
@@ -740,47 +691,21 @@ func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fing
 	return ok && c.validateNode(ctx, parent, entries, index)
 }
 
-func (c *reuseParentCache) contentReuseIdentity(path string, info fs.FileInfo) ([reuseIdentitySize]byte, bool) {
-	domain, ok := c.reusePath.lookup(path)
-	if !ok {
-		return [reuseIdentitySize]byte{}, false
-	}
-	supported, known := c.reuseFS[domain]
-	if !known {
-		supported = contentReuseFilesystem(path)
-		c.reuseFS[domain] = supported
-	}
-	if !supported {
-		return [reuseIdentitySize]byte{}, false
-	}
-	return contentReuseIdentity(path, info)
-}
-
 func (c *reuseParentCache) validateDirectory(ctx context.Context, directory *os.Root, info fs.FileInfo,
 	entries map[string]Fingerprint, index int,
 ) bool {
-	entry := entries[c.manifest.nodes[index].path]
-	if entry.ReuseIdentity != ([reuseIdentitySize]byte{}) {
-		identity, ok := c.contentReuseIdentity(c.manifest.nodes[index].path, info)
-		if !ok || identity != entry.ReuseIdentity {
-			if ok {
-				c.noteDirectoryRepair(ctx, directory, info, entries, index, identity)
-			}
-			return false
-		}
-	}
 	return validateReuseDirectory(ctx, directory, info, c.manifest, entries, index)
 }
 
-func (c *reuseParentCache) validateDirectoryFence(ctx context.Context, directory *os.Root, info fs.FileInfo,
-	entries map[string]Fingerprint, index int,
-) bool {
-	entry := entries[c.manifest.nodes[index].path]
-	if entry.ReuseIdentity == ([reuseIdentitySize]byte{}) {
-		return validateReuseDirectory(ctx, directory, info, c.manifest, entries, index)
+func (c *reuseParentCache) validateDirectoryFence(before, after fs.FileInfo) bool {
+	return after.Mode() == before.Mode() && after.Size() == before.Size() && after.ModTime().Equal(before.ModTime())
+}
+
+func (c *reuseParentCache) stableFile(modified time.Time) bool {
+	if c.cutoff.IsZero() {
+		c.cutoff = time.Now().Add(-sourceModTimeCutoff)
 	}
-	identity, ok := c.contentReuseIdentity(c.manifest.nodes[index].path, info)
-	return ok && identity == entry.ReuseIdentity
+	return !modified.After(c.cutoff)
 }
 
 func (c *reuseParentCache) validateShallowNode(ctx context.Context, entries map[string]Fingerprint, index int) bool {

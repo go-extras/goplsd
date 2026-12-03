@@ -29,6 +29,7 @@ type module struct {
 
 type packageInput struct {
 	Name, ImportPath, Dir string
+	Export                string
 	DepOnly, Incomplete   bool
 	GoFiles, CgoFiles     []string
 	EmbedFiles, SFiles    []string
@@ -84,6 +85,8 @@ type Work struct {
 	BytesHashed          int64            `json:"bytesHashed"`
 	Parses               int              `json:"parseActions"`
 	TypeChecks           int              `json:"typeCheckActions"`
+	CompilerExportLoads  int              `json:"compilerExportLoads"`
+	CompilerExportBytes  int64            `json:"compilerExportBytes"`
 	Hits                 int              `json:"cacheHits"`
 	Misses               int              `json:"cacheMisses"`
 	FactBytes            int64            `json:"encodedFactBytes"`
@@ -164,7 +167,7 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	defer stats.elapsed("metadata-load", start)
 	stats.MetadataJobs++
 	// #nosec G204 -- Callers verify the Go SDK executable; package metadata is queried with explicit arguments and no shell.
-	command := exec.CommandContext(ctx, goPath, "list", "-deps", "-json=Name,ImportPath,Dir,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors", "-tags="+strings.Join(tags, ","), "./...")
+	command := exec.CommandContext(ctx, goPath, "list", "-deps", "-export", "-json=Name,ImportPath,Dir,Export,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors", "-tags="+strings.Join(tags, ","), "./...")
 	command.Dir = root
 	command.Env = environment
 	commandStart := time.Now()
@@ -188,7 +191,19 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	}
 	decodeStart := time.Now()
 	defer stats.elapsed("metadata-decode", decodeStart)
-	return decodePackageOrder(&stdout.buffer)
+	order, err := decodePackageOrder(&stdout.buffer)
+	if err != nil {
+		return nil, err
+	}
+	for i := range order {
+		// Export files are an implementation input only for dependency-only
+		// packages outside the indexed workspace. Keeping workspace export paths
+		// would make an ordinary body edit look like a package-graph change.
+		if !order[i].DepOnly || watch.Within(root, order[i].Dir) {
+			order[i].Export = ""
+		}
+	}
+	return order, nil
 }
 
 func decodePackageOrder(input io.Reader) ([]packageInput, error) {

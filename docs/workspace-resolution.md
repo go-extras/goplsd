@@ -38,11 +38,17 @@ from the registration document.
 
 ## Physical checkout identity
 
-Git discovery uses `git worktree list --porcelain -z`. NUL record parsing preserves
+Initial Git discovery uses `git worktree list --porcelain -z`. NUL record parsing preserves
 spaces, Unicode, tabs, newlines and carriage returns where the filesystem permits
 them. Bare records are inspectable but cannot become editable checkouts. Detached,
 locked and prunable states are descriptive: discovery does not repair, prune,
 remove or check out anything.
+
+On supported Darwin layouts, the resolver captures a bounded proof of the Git
+configuration, common directory, worktree registry, and selected binding during
+attach. Warm routing re-reads those files through the built-in Go reader and
+starts no system Git subprocess while the proof matches. A changed proof or an
+unfamiliar layout returns to ordinary Git discovery instead of guessing.
 
 The common Git directory is a repository grouping key. A checkout ID additionally
 depends on physical directory and Git metadata identities. Linux uses device,
@@ -73,10 +79,12 @@ choose `discovery: git`. No shell interprets path arguments.
 
 ## Go workspace and dependency scope
 
-The resolver verifies the selected Go SDK, then runs read-only `go env`, `go work
-edit -json` and `go mod edit -json` commands with explicit directory and environment
-arguments. It does not call `os.Chdir` or `os.Setenv`. Both parsing and declaration
-hashes are checked; a configuration change during resolution returns `not_ready`
+The resolver verifies the selected Go SDK and runs read-only `go env` with
+explicit directory and environment arguments. It parses selected `go.work` and
+`go.mod` declarations in process with `golang.org/x/mod/modfile`; it does not
+start `go work edit` or `go mod edit` subprocesses. It does not call `os.Chdir`
+or `os.Setenv`. Declaration size and modification time are checked before and
+after the read. A configuration change during resolution returns `not_ready`
 instead of combining one declaration's roots with another declaration's revision.
 
 Automatic ancestor `go.work` discovery, an explicit absolute `GOWORK` path and

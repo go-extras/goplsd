@@ -58,8 +58,11 @@ func TestIndexedMCPReplacementRetainsPackageFacts(t *testing.T) {
 		answer := callIndexedTool(t, ctx, client, indexDefinition, args)
 		c.Assert(answer.Locations, qt.DeepEquals, first.Locations)
 		stale, err := previous.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: args})
-		c.Assert(err, qt.IsNil)
-		c.Assert(stale.IsError, qt.IsTrue)
+		if err == nil {
+			c.Assert(stale.IsError, qt.IsTrue)
+		} else {
+			c.Assert(err, qt.ErrorMatches, `(?i).*request was cancel.*`)
+		}
 	}
 	after := s.manager.Status().Contexts
 	c.Assert(after, qt.HasLen, 1)
@@ -81,7 +84,7 @@ func TestIndexedMCPReplacementRetainsPackageFacts(t *testing.T) {
 	c.Assert(owned.ArtifactEntries, qt.Equals, 1)
 	c.Assert(owned.Handoffs, qt.Equals, 0)
 	c.Assert(s.closeContext(ctx, after[0].ContextID), qt.IsNil)
-	c.Assert(indexStatus(), qt.Equals, IndexStatus{})
+	c.Assert(indexStatus(), qt.DeepEquals, IndexStatus{})
 	c.Assert(s.index.handoffSlots, qt.HasLen, 0)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
@@ -223,7 +226,7 @@ func TestIndexedBatchBoundsWorkAndRetainedResults(t *testing.T) {
 	c.Assert(lookups, qt.Equals, 2)
 }
 
-func TestIndexedMCPRevalidatesExternalModuleContent(t *testing.T) {
+func TestIndexedMCPPinsDependenciesUntilBuildConfigurationChanges(t *testing.T) {
 	c := qt.New(t)
 	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
 	t.Cleanup(stop)
@@ -260,18 +263,9 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	c.Assert(status.Contexts, qt.HasLen, 1)
 	prior := status.Contexts[0].Identity
 
-	owned := s.index.status()
+	// External module and SDK state is pinned for the context. Warm requests do
+	// not poll it, even if a module-cache file changes underneath the process.
 	c.Assert(os.WriteFile(testFile, []byte(testHeader+"// Changed body.\n}\n"), 0o600), qt.IsNil)
-	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, arguments), qt.DeepEquals, before)
-	status = s.manager.Status()
-	c.Assert(status.Contexts, qt.HasLen, 1)
-	if owned.ExternalBytes > owned.ExternalHashedBytes {
-		c.Assert(status.Contexts[0].Identity, qt.Equals, prior)
-	}
-
-	// A downloaded module has a Go metadata cache distinct from the index.
-	// Activating a second Value declaration must fail even if the original
-	// selected package stays in the toolchain's module metadata cache.
 	tagPath := filepath.Join(filepath.Dir(dependency), "tagged.go")
 	c.Assert(os.Chmod(tagPath, 0o600), qt.IsNil)
 	tagInfo, err := os.Stat(tagPath)
@@ -280,66 +274,34 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 	c.Assert(int64(len(active)), qt.Equals, tagInfo.Size())
 	c.Assert(os.WriteFile(tagPath, []byte(active), 0o600), qt.IsNil)
 	c.Assert(os.Chtimes(tagPath, tagInfo.ModTime(), tagInfo.ModTime()), qt.IsNil)
-	failed, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: arguments})
-	c.Assert(err, qt.IsNil)
-	c.Assert(failed.IsError, qt.IsTrue)
-	c.Assert(failed.StructuredContent, qt.IsNil)
-	c.Assert(os.WriteFile(tagPath, []byte(indexedDependencyTagged), 0o600), qt.IsNil)
-	c.Assert(os.Chtimes(tagPath, tagInfo.ModTime(), tagInfo.ModTime()), qt.IsNil)
-	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, arguments), qt.DeepEquals, before)
-	prior = s.manager.Status().Contexts[0].Identity
-
 	info, err := os.Stat(dependency)
 	c.Assert(err, qt.IsNil)
 	c.Assert(os.WriteFile(dependency, []byte(strings.Replace(indexedDependencySource, "= 0", "= 1", 1)), 0o600), qt.IsNil)
 	c.Assert(os.Chtimes(dependency, info.ModTime(), info.ModTime()), qt.IsNil)
-	replaced, err := os.Stat(dependency)
-	c.Assert(err, qt.IsNil)
-	c.Assert(replaced.Size(), qt.Equals, info.Size())
-	c.Assert(replaced.ModTime().Equal(info.ModTime()), qt.IsTrue)
-
-	after := callIndexedTool(t, ctx, client, indexDefinition, arguments)
-	c.Assert(after.Locations, qt.HasLen, 1)
-	c.Assert(after, qt.DeepEquals, before)
-	status = s.manager.Status()
-	c.Assert(status.Contexts, qt.HasLen, 1)
-	c.Assert(status.Contexts[0].Identity.ContextID, qt.Equals, prior.ContextID)
-	c.Assert(status.Contexts[0].Identity.BackendEpoch, qt.Equals, prior.BackendEpoch)
-	c.Assert(status.Contexts[0].Identity.Generation > prior.Generation, qt.IsTrue)
-	lastValid := status.Contexts[0].Identity
-	beforeFailed := s.index.status()
-
-	// A simultaneous local body edit may cancel the first dependency scan and
-	// build a private candidate from retained fingerprints. The mandatory final
-	// scan must still reject this incompatible dependency edit.
-	local := strings.Replace(source, "func Use() {", "func Use() {\n", 1)
-	c.Assert(os.WriteFile(filepath.Join(root, "fixture.go"), []byte(local), 0o600), qt.IsNil)
-	c.Assert(os.WriteFile(dependency, []byte(strings.Replace(indexedDependencySource, "int", "any", 1)), 0o600), qt.IsNil)
-	c.Assert(os.Chtimes(dependency, info.ModTime(), info.ModTime()), qt.IsNil)
-	result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: arguments})
-	c.Assert(err, qt.IsNil)
-	c.Assert(result.IsError, qt.IsTrue)
-	c.Assert(result.StructuredContent, qt.IsNil)
-	status = s.manager.Status()
-	failedStatus := status.Contexts[0]
-	c.Assert(failedStatus.Identity.ContextID, qt.Equals, lastValid.ContextID)
-	c.Assert(failedStatus.Identity.BackendEpoch, qt.Equals, lastValid.BackendEpoch)
-	switch failedStatus.Identity.Generation {
-	case lastValid.Generation, lastValid.Generation + 1:
-		// The checkout observer may publish the valid local body edit before
-		// the incompatible dependency write. The request must still reject it.
-	default:
-		t.Fatalf("failed request advanced generation from %d to %d", lastValid.Generation, failedStatus.Identity.Generation)
-	}
-	c.Assert(failedStatus.Fresh, qt.IsFalse)
-	c.Assert(s.index.status().SpeculativeReuses, qt.Equals, beforeFailed.SpeculativeReuses)
-	c.Assert(os.WriteFile(filepath.Join(root, "fixture.go"), []byte(source), 0o600), qt.IsNil)
-	c.Assert(os.WriteFile(dependency, []byte(indexedDependencySource), 0o600), qt.IsNil)
-	c.Assert(os.Chtimes(dependency, info.ModTime(), info.ModTime()), qt.IsNil)
 	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, arguments), qt.DeepEquals, before)
 	status = s.manager.Status()
-	c.Assert(status.Contexts[0].Identity.BackendEpoch, qt.Equals, lastValid.BackendEpoch)
-	c.Assert(status.Contexts[0].Identity.Generation > failedStatus.Identity.Generation, qt.IsTrue)
+	c.Assert(status.Contexts[0].Identity, qt.Equals, prior)
+
+	// A local source edit is still observed and reconciled without consulting
+	// the pinned dependency tree.
+	local := strings.Replace(source, "func Use() {", "func Use() {\n", 1)
+	c.Assert(os.WriteFile(filepath.Join(root, "fixture.go"), []byte(local), 0o600), qt.IsNil)
+	localArguments := map[string]any{"uri": watch.PathURI(filepath.Join(root, "fixture.go")), "byteOffset": strings.LastIndex(local, "Lookup")}
+	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, localArguments), qt.DeepEquals, before)
+	status = s.manager.Status()
+	c.Assert(status.Contexts[0].Identity.Generation > prior.Generation, qt.IsTrue)
+
+	// Build declarations are part of every checkout proof. Their change makes
+	// the old context stale; resolving its successor rechecks SDK/dependencies.
+	goMod := filepath.Join(root, "go.mod")
+	declaration, err := os.ReadFile(goMod)
+	c.Assert(err, qt.IsNil)
+	// #nosec G703 -- goMod is inside the owned temporary fixture.
+	c.Assert(os.WriteFile(goMod, append(declaration, []byte("\n// force dependency re-resolution\n")...), 0o600), qt.IsNil)
+	failed, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: arguments})
+	c.Assert(err, qt.IsNil)
+	c.Assert(failed.IsError, qt.IsTrue)
+	c.Assert(failed.StructuredContent, qt.IsNil)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 

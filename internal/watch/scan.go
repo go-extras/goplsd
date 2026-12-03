@@ -9,10 +9,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/safefs"
@@ -41,6 +41,7 @@ type scanner struct {
 	scopes    []scanScope
 	traversed map[string]bool
 	journal   *platformSnapshotJournal
+	cutoff    time.Time
 	buffer    [32 << 10]byte
 }
 
@@ -61,17 +62,10 @@ func ScanReuse(ctx context.Context, options Options, previous Snapshot) (_ Snaps
 // ScanIndexedCheckout verifies saved checkout inputs. On macOS, one changed
 // Go source can be rehashed and checked against the entire existing manifest.
 func ScanIndexedCheckout(ctx context.Context, options Options, previous Snapshot) (Snapshot, error) {
-	return scan(ctx, options, previous, nil, reuseCheckoutSnapshot)
+	return scan(ctx, options, previous, nil, reuseUnchangedSnapshot)
 }
 
 type snapshotReuse func(context.Context, Options, Snapshot) (Snapshot, bool, error)
-
-func reuseCheckoutSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
-	if runtime.GOOS == "darwin" {
-		return reuseOneChangedSource(ctx, options, previous)
-	}
-	return reuseUnchangedSnapshot(ctx, options, previous)
-}
 
 func scan(ctx context.Context, options Options, previous Snapshot, journal *platformSnapshotJournal, reuse snapshotReuse) (_ Snapshot, resultErr error) {
 	options, err := Pin(options)
@@ -95,6 +89,7 @@ func scan(ctx context.Context, options Options, previous Snapshot, journal *plat
 		return Snapshot{}, err
 	}
 	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
+		cutoff: time.Now().Add(-sourceModTimeCutoff),
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
 	roots := make(map[string]scanRoot, len(options.bindings))
 	defer func() {
@@ -413,11 +408,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	}
 	if previous, ok := s.reuse(logical, physical, info, shallow); ok {
 		after, err := parent.Lstat(name)
-		identity, supported := [reuseIdentitySize]byte{}, false
-		if err == nil {
-			identity, supported = s.contentReuseIdentity(physical, after)
-		}
-		if err == nil && supported && identity == previous.ReuseIdentity && os.SameFile(info, after) &&
+		if err == nil && os.SameFile(info, after) &&
 			info.Mode() == after.Mode() && info.Size() == after.Size() && info.ModTime().Equal(after.ModTime()) {
 			if s.journal != nil {
 				if err := s.journal.watchFile(s.ctx, parent, name, physical, info, after, previous); err != nil {
@@ -506,14 +497,13 @@ func (s *scanner) recordHashedFile(logical, physical string, after fs.FileInfo, 
 	return nil
 }
 
-func (s *scanner) reuse(path, physical string, current fs.FileInfo, shallow bool) (Fingerprint, bool) {
+func (s *scanner) reuse(path, _ string, current fs.FileInfo, shallow bool) (Fingerprint, bool) {
 	previous, ok := s.previous[path]
 	if !ok || previous.Size != current.Size() || previous.Mode != current.Mode() ||
 		!previous.Modified.Equal(current.ModTime()) {
 		return Fingerprint{}, false
 	}
-	identity, supported := s.contentReuseIdentity(physical, current)
-	if !supported || identity != previous.ReuseIdentity {
+	if current.ModTime().After(s.cutoff) {
 		return Fingerprint{}, false
 	}
 	limit := 0

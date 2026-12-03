@@ -31,6 +31,7 @@ type Status struct {
 	NextOffset       int              `json:"nextOffset,omitempty"`
 	Manager          manager.Status   `json:"manager"`
 	Index            IndexStatus      `json:"index"`
+	Workspace        workspace.Stats  `json:"workspace"`
 	Removed          []RemovedContext `json:"removed"`
 	Metrics          Metrics          `json:"metrics"`
 	Editors          []editor.Info    `json:"editors,omitempty"`
@@ -219,7 +220,7 @@ func (s *Service) status(ctx context.Context, request Request, redacted bool) (S
 	}
 	result := Status{
 		SchemaVersion: ProtocolVersion, InstanceID: s.config.InstanceID, Backend: s.identity(),
-		Manager: s.manager.Status(), Index: s.index.status(), Metrics: s.observer.Snapshot(),
+		Manager: s.manager.Status(), Index: s.index.status(), Workspace: s.resolver.Stats(), Metrics: s.observer.Snapshot(),
 		Projects: []ProjectStatus{}, Removed: []RemovedContext{},
 	}
 	if s.editors != nil && !redacted {

@@ -8,6 +8,7 @@ import (
 	"go/version"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -18,9 +19,17 @@ import (
 const sdkExecutableLimit = 256 << 20
 
 type sdkEvidence struct {
-	proof                              sdkProof
 	program, name, path, root, version string
 	executable, defaults               string
+	executableProof, defaultsProof     fileStateProof
+}
+
+type fileStateProof struct {
+	path     string
+	size     int64
+	modified time.Time
+	digest   string
+	missing  bool
 }
 
 // captureSDK accepts a direct cmd/go executable in its own SDK. A launcher or
@@ -48,12 +57,13 @@ func captureSDK(ctx context.Context, program, name, path string) (evidence *sdkE
 	if errors.Join(err, file.Close()) != nil || !directGoCommand(info) {
 		return nil
 	}
-	executable, proof, err := captureSDKDigest(ctx, program)
+	executable, executableProof, err := captureFileState(ctx, program, sdkExecutableLimit, false)
 	if err != nil {
 		return nil
 	}
-	sdk := &sdkEvidence{proof: proof, program: program, name: name, path: path, root: sdkRoot, version: info.GoVersion, executable: executable}
-	sdk.defaults, err = sdkDefaults(ctx, sdk.root)
+	sdk := &sdkEvidence{program: program, name: name, path: path, root: sdkRoot, version: info.GoVersion,
+		executable: executable, executableProof: executableProof}
+	sdk.defaults, sdk.defaultsProof, err = captureFileState(ctx, filepath.Join(sdk.root, "go.env"), commandLimit, true)
 	if err != nil {
 		return nil
 	}
@@ -86,25 +96,63 @@ func hasSDKTools(root string) bool {
 	return err == nil && info.IsDir()
 }
 
-func sdkDefaults(ctx context.Context, root string) (string, error) {
-	digest, err := fileDigest(ctx, filepath.Join(root, "go.env"), commandLimit)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
-	return digest, err
+func (s sdkEvidence) sameInputs(ctx context.Context) bool {
+	return s.executableProof.matches(ctx, sdkExecutableLimit) && s.defaultsProof.matches(ctx, commandLimit)
 }
 
-func (s sdkEvidence) sameDefaults(ctx context.Context) bool {
-	digest, err := sdkDefaults(ctx, s.root)
-	return err == nil && digest == s.defaults
+func captureFileState(ctx context.Context, path string, limit int64, optional bool) (string, fileStateProof, error) {
+	before, err := os.Stat(path)
+	if optional && errors.Is(err, os.ErrNotExist) {
+		proof := fileStateProof{path: path, missing: true}
+		return hashStrings(path, "missing"), proof, nil
+	}
+	if err != nil {
+		return "", fileStateProof{}, err
+	}
+	if !before.Mode().IsRegular() || before.Size() > limit {
+		return "", fileStateProof{}, errors.New("file is not a bounded regular input")
+	}
+	proof := fileStateProof{path: path, size: before.Size(), modified: before.ModTime()}
+	if time.Since(before.ModTime()) < 2*time.Second {
+		proof.digest, err = fileDigest(ctx, path, limit)
+		if err != nil {
+			return "", fileStateProof{}, err
+		}
+	}
+	after, err := os.Stat(path)
+	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		return "", fileStateProof{}, errors.New("file changed while its state was captured")
+	}
+	identity := hashStrings(path, strconv.FormatInt(proof.size, 10), strconv.FormatInt(proof.modified.UnixNano(), 10), proof.digest)
+	return identity, proof, nil
+}
+
+func (p fileStateProof) matches(ctx context.Context, limit int64) bool {
+	if err := ctx.Err(); err != nil {
+		return false
+	}
+	info, err := os.Stat(p.path)
+	if p.missing {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() != p.size || !info.ModTime().Equal(p.modified) {
+		return false
+	}
+	if time.Since(info.ModTime()) >= 2*time.Second {
+		return true
+	}
+	if p.digest == "" {
+		return false
+	}
+	digest, err := fileDigest(ctx, p.path, limit)
+	return err == nil && digest == p.digest
 }
 
 type resolutionEvidence struct {
 	owner                        *Resolver
 	sdk                          sdkEvidence
+	git                          *gitEvidence
 	backend, projectRoot, config string
-	moduleDigest, vendorGo       string
-	automaticVendor              bool
 }
 
 func configDigest(config project.Config) string {
@@ -115,9 +163,11 @@ func configDigest(config project.Config) string {
 	return hashStrings(string(data))
 }
 
-// Revalidate checks an existing binding. The direct-build path avoids Go
-// subprocesses while still observing the toolchain and go.mod by content.
-// Unproven cases use the same resolution and errors as a fresh selection.
+// Revalidate checks an existing binding. A retained binding rechecks project
+// registration and physical worktree membership only. The manager observes
+// go.mod, go.sum, go.work and source roots on every semantic request; SDK and
+// dependency state are intentionally rechecked only when attaching a context
+// or resolving a changed build configuration.
 func (r *Resolver) Revalidate(ctx context.Context, p project.Project, previous Context, backend string) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -145,7 +195,13 @@ func (e *resolutionEvidence) matches(ctx context.Context, p project.Project, pre
 	if err != nil || root != previous.Root {
 		return false
 	}
-	checkouts, err := e.owner.discover(ctx, p, checkoutScope{target: root, includeNested: true, warmBinding: true})
+	var checkouts []Checkout
+	if e.git != nil {
+		checkouts, _ = e.git.checkouts(ctx, p, root)
+	}
+	if checkouts == nil {
+		checkouts, err = e.owner.discover(ctx, p, checkoutScope{target: root, includeNested: true, warmBinding: true})
+	}
 	if err != nil {
 		return false
 	}
@@ -155,26 +211,6 @@ func (e *resolutionEvidence) matches(ctx context.Context, p project.Project, pre
 	}
 	for _, checkout := range checkouts {
 		if checkout.ID != selected.ID && checkout.Root != selected.Root && Contains(selected.Root, checkout.Root) {
-			return false
-		}
-	}
-	program, err := executablePath(e.sdk.name, map[string]string{"PATH": e.sdk.path})
-	if err != nil || program != e.sdk.program || !hasSDKTools(e.sdk.root) || !e.sdk.sameDefaults(ctx) {
-		return false
-	}
-	if !e.sdk.proof.Matches(ctx, program, sdkExecutableLimit) {
-		digest, err := fileDigest(ctx, program, sdkExecutableLimit)
-		if err != nil || digest != e.sdk.executable {
-			return false
-		}
-	}
-	digest, err := fileDigest(ctx, filepath.Join(root, "go.mod"), commandLimit)
-	if err != nil || digest != e.moduleDigest {
-		return false
-	}
-	if e.automaticVendor {
-		mode, err := automaticModuleMode(ctx, filepath.Join(root, "vendor"), e.vendorGo, false)
-		if err != nil || mode != "readonly" {
 			return false
 		}
 	}

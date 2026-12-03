@@ -565,8 +565,8 @@
     <main>
       <header class="hero" id="top">
         <div class="hero-copy">
-          <h1>Shared indexing pays off when input verification stays cheap.</h1>
-          <p>On Linux with ten active worktrees, indexed goplsd with fanotify answered warm queries in 66.8 ms and used 641 MiB of steady process-tree PSS. On macOS with one active worktree, grouped checks cut an experimental indexed path to 145.0 ms. Ordinary gopls still answers that workload in 35–37 ms.</p>
+          <h1>Ten agents now share one semantic base.</h1>
+          <p>On macOS with ten linked worktrees, the production indexed batch answered the same definition-and-references task 12.6% faster than shared gopls and used 96.6% less steady physical footprint. Against ten independent gopls processes it was 5.2% faster and used 98.2% less footprint.</p>
           <div class="hero-meta">
             <span>Linux and macOS</span>
             <span>independent gopls, shared gopls, goplsd</span>
@@ -600,6 +600,7 @@
         </div>
         <div class="study-controls">
           <label>Workload<select id="index-study">
+            <option value="macAgentTen" selected>macOS · 10 linked worktree agents · final</option>
             <option value="linux">Linux · 10 active worktrees</option>
             <option value="mac">macOS · 1 warm worktree</option>
             <option value="macCurrentSDKTrace">macOS · current request trace</option>
@@ -629,7 +630,7 @@
             <option value="macExternalRoots">macOS · SDK and module-cache verification</option>
             <option value="macExternalProof">macOS · external directory verification</option>
             <option value="macDirectSave">macOS · save and warm requests</option>
-            <option value="macDirectFive" selected>macOS · 5 worktrees + editor</option>
+            <option value="macDirectFive">macOS · 5 worktrees + editor</option>
             <option value="macDirectTen">macOS · 10 to 11 worktrees + editor</option>
             <option value="macIntegratedBlocks">macOS · five paired verifier trials</option>
             <option value="macNative">macOS · Git routing and direct gopls</option>
@@ -862,6 +863,10 @@
           <a href="../research/performance-evidence/parallel-manifest-hotpath-profile.json">Normalized hot-path profile</a>
           <a href="../research/performance-evidence/indexed-observations/">Raw indexed observations</a>
           <a href="scale-figures/parallel-manifest-dirid-final-five.svg">Static five-context figure</a>
+          <a href="agent-worktree-results.md">Final ten-agent production report</a>
+          <a href="../research/performance-evidence/darwin-agent-worktrees-summary.json">Final validated summary</a>
+          <a href="../research/performance-evidence/darwin-agent-worktrees-five.json.gz">Final direct-control observations</a>
+          <a href="../research/performance-evidence/darwin-agent-worktrees-batch-five.json.gz">Final batch observations</a>
         </div>
         <p class="footnote">Measured effects apply only to the stated revision, platform, workload, and cache state. Expected effects in the opportunity table are experiment targets, not performance claims.</p>
       </section>
@@ -870,6 +875,18 @@
 
   <script>
     const indexedStudies = {
+      macAgentTen: {
+        title: "The base-plus-delta model wins",
+        context: "Ten linked worktrees, ten agents, no editor, five fresh observations per mode, and 2,000 oracle-verified definition/reference pairs overall. Physical footprint covers the complete owned product tree. The unbatched row is a diagnostic control that validates the worktree twice per user task.",
+        evidence: "agent-worktree-results.md",
+        metrics: [["Aggregate attach", "s", 2], ["Warm pair p50", "ms", 2],
+                  ["Warm pair p95", "ms", 2], ["Warm burst CPU", "s", 2],
+                  ["Steady physical footprint", "MiB", 0]],
+        rows: [["Independent gopls", "baseline", 56.54, 240.39, 470.35, 16.97, 24104],
+               ["Shared gopls", "baseline", 55.14, 260.86, 534.54, 10.46, 12654],
+               ["goplsd · two calls", "baseline", 21.32, 492.72, 661.52, 16.48, 431],
+               ["goplsd · one batch", "candidate", 11.94, 227.99, 339.54, 7.72, 433]]
+      },
       linux: {
         title: "Warm wins at ten worktrees",
         context: "Two alternating blocks per arm and 640 verified warm pairs overall. Fanotify beats both native latency controls. The first cold answer still takes 16.65 s. PSS covers the product process tree and excludes kernel watch memory.",
@@ -2797,7 +2814,9 @@
       studyMetric.replaceChildren(...study.metrics.map(([label]) => new Option(label)));
       document.querySelector("#index-title").textContent = study.title;
       document.querySelector("#index-context").textContent = study.context;
-      document.querySelector("#index-evidence").href = `indexed-mcp-reconciliation.md#${study.evidence}`;
+      document.querySelector("#index-evidence").href = study.evidence.includes(".md")
+        ? study.evidence
+        : `indexed-mcp-reconciliation.md#${study.evidence}`;
       updateIndexedChart();
     }
 

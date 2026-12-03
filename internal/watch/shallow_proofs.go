@@ -3,8 +3,6 @@ package watch
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
-	"path/filepath"
 	"sync"
 )
 
@@ -94,24 +92,4 @@ func (scan shallowProofScan) check(ctx context.Context, group int, verify func()
 		pool.mu.Unlock()
 	}
 	return true
-}
-
-// shallowSelectionID covers the native proof predicate, including full size
-// and modification time even for files carrying only a Go-header digest.
-func shallowSelectionID(buffer []byte, root reuseShallowRoot, nodes []reuseManifestNode, entries map[string]Fingerprint) ([sha256.Size]byte, []byte) {
-	buffer = append(append(buffer[:0], root.path...), 0)
-	for _, index := range root.bulkFiles {
-		path := nodes[index].path
-		entry := entries[path]
-		buffer = append(append(buffer, filepath.Base(path)...), 0)
-		buffer = binary.LittleEndian.AppendUint64(buffer, uint64(entry.Mode))
-		// #nosec G115 -- Preserve the signed size bit pattern in the proof key.
-		buffer = binary.LittleEndian.AppendUint64(buffer, uint64(entry.Size))
-		// #nosec G115 -- Preserve the signed timestamp bit pattern in the proof key.
-		buffer = binary.LittleEndian.AppendUint64(buffer, uint64(entry.Modified.Unix()))
-		// #nosec G115 -- Nanosecond returns a value in [0, 999999999].
-		buffer = binary.LittleEndian.AppendUint32(buffer, uint32(entry.Modified.Nanosecond()))
-		buffer = append(buffer, entry.ReuseIdentity[:]...)
-	}
-	return sha256.Sum256(buffer), buffer
 }

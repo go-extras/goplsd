@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,8 +10,11 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/modfile"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
@@ -71,9 +75,15 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	if err != nil || !info.IsDir() {
 		return Context{}, failure(contract.CodeUnavailableRoot, err)
 	}
-	checkouts, err := r.discover(ctx, p, checkoutScope{target: root, includeNested: true})
-	if err != nil {
-		return Context{}, err
+	var checkouts []Checkout
+	if retainEvidence {
+		checkouts, _ = r.cachedGitCheckouts(ctx, p, root)
+	}
+	if checkouts == nil {
+		checkouts, err = r.discover(ctx, p, checkoutScope{target: root, includeNested: true})
+		if err != nil {
+			return Context{}, err
+		}
 	}
 	selected := deepestCheckout(checkouts, root)
 	if selected == nil || !selected.Available {
@@ -114,7 +124,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	var workspaceGo string
 	var vendorRoot string
 	var vendorGo string
-	declarations := map[string]string{}
+	declarations := map[string]declarationProof{}
 	var auxiliaryPaths []string
 	if workspacePath != "" && workspacePath != "off" {
 		// Relative uses, the checksum file and vendor are based on the path
@@ -327,14 +337,13 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	sort.Slice(resolved.Modules, func(i, j int) bool { return resolved.Modules[i].Directory < resolved.Modules[j].Directory })
 	var revisions []string
 	for _, path := range resolved.ConfigurationFiles {
-		digest, err := fileDigest(ctx, path, commandLimit)
-		if err != nil {
+		proof := declarations[path]
+		if ok, err := proof.matches(ctx, r.ReadFile); err != nil {
 			return Context{}, failure(contract.CodeWorkspaceLoadFailed, err)
-		}
-		if digest != declarations[path] {
+		} else if !ok {
 			return Context{}, failure(contract.CodeNotReady, errors.New("go configuration changed during resolution"))
 		}
-		revisions = append(revisions, path, digest)
+		revisions = append(revisions, path, proof.stamp)
 	}
 	settings, err := json.Marshal(resolved.Profile.Settings)
 	if err != nil {
@@ -348,8 +357,8 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		!hasLocalReplacements && len(resolved.Modules) == 1 && effective["GOMOD"] == filepath.Join(root, "go.mod") &&
 		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && len(resolved.Profile.Settings) == 0 {
 		resolved.evidence = &resolutionEvidence{owner: r, sdk: *sdk, backend: backendIdentity,
-			projectRoot: p.ResolvedRoot, config: configDigest(config), moduleDigest: declarations[effective["GOMOD"]],
-			automaticVendor: automaticVendor, vendorGo: vendorGo}
+			projectRoot: p.ResolvedRoot, config: configDigest(config)}
+		resolved.evidence.git = r.captureGitEvidence(ctx, p, root, checkouts)
 	}
 	resolved.ConfigurationFiles = uniquePaths(append(resolved.ConfigurationFiles, auxiliaryPaths...))
 	return resolved, nil
@@ -362,28 +371,116 @@ func compatibleGo(required, selected string) error {
 	return nil
 }
 
-func (r *Resolver) declaration(ctx context.Context, profile ResolvedProfile, root string, arguments []string, result any, declarations map[string]string) error {
+type declarationProof struct {
+	path    string
+	stamp   string
+	content []byte
+}
+
+func (r *Resolver) declaration(ctx context.Context, profile ResolvedProfile, root string, arguments []string, result any, declarations map[string]declarationProof) error {
 	path := arguments[len(arguments)-1]
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > commandLimit {
+	before, err := os.Stat(path)
+	if err != nil || !before.Mode().IsRegular() || before.Size() > commandLimit {
 		return failure(contract.CodeWorkspaceLoadFailed, err)
 	}
-	before, err := fileDigest(ctx, path, commandLimit)
-	if err != nil {
+	// #nosec G304 -- path is a canonical, selected Go declaration owned by the resolved workspace.
+	data, err := r.ReadFile(path)
+	if err != nil || len(data) > commandLimit {
 		return failure(contract.CodeWorkspaceLoadFailed, err)
 	}
-	if err := r.goJSON(ctx, profile, root, arguments, result); err != nil {
+	if err := parseDeclaration(path, data, result); err != nil {
 		return err
 	}
-	after, err := fileDigest(ctx, path, commandLimit)
-	if err != nil || after != before {
+	after, err := os.Stat(path)
+	if err != nil || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
 		return failure(contract.CodeNotReady, err)
 	}
-	if prior, seen := declarations[path]; seen && prior != before {
+	proof := declarationProof{path: path, stamp: declarationStampFromInfo(before)}
+	if before.ModTime().After(time.Now().Add(-2 * time.Second)) {
+		proof.content = slices.Clone(data)
+	}
+	if prior, seen := declarations[path]; seen && !prior.equal(proof) {
 		return failure(contract.CodeNotReady, errors.New("go configuration changed during resolution"))
 	}
-	declarations[path] = before
+	declarations[path] = proof
 	return nil
+}
+
+func (p declarationProof) equal(other declarationProof) bool {
+	return p.path == other.path && p.stamp == other.stamp && bytes.Equal(p.content, other.content)
+}
+
+func (p declarationProof) matches(ctx context.Context, readFile func(string) ([]byte, error)) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	before, err := os.Stat(p.path)
+	if err != nil {
+		return false, err
+	}
+	if !before.Mode().IsRegular() || before.Size() > commandLimit || declarationStampFromInfo(before) != p.stamp {
+		return false, nil
+	}
+	if p.content == nil {
+		return true, nil
+	}
+	data, err := readFile(p.path)
+	if err != nil {
+		return false, err
+	}
+	after, err := os.Stat(p.path)
+	if err != nil {
+		return false, err
+	}
+	return declarationStampFromInfo(after) == p.stamp && bytes.Equal(data, p.content), nil
+}
+
+func parseDeclaration(path string, data []byte, result any) error {
+	switch target := result.(type) {
+	case *moduleFile:
+		parsed, err := modfile.Parse(path, data, nil)
+		if err != nil {
+			return failure(contract.CodeWorkspaceLoadFailed, err)
+		}
+		*target = moduleFile{}
+		if parsed.Module != nil {
+			target.Module = &moduleVersion{Path: parsed.Module.Mod.Path, Version: parsed.Module.Mod.Version}
+		}
+		if parsed.Go != nil {
+			target.Go = parsed.Go.Version
+		}
+		for _, replacement := range parsed.Replace {
+			target.Replace = append(target.Replace, replacementFromModfile(replacement))
+		}
+		return nil
+	case *workFile:
+		parsed, err := modfile.ParseWork(path, data, nil)
+		if err != nil {
+			return failure(contract.CodeWorkspaceLoadFailed, err)
+		}
+		*target = workFile{}
+		if parsed.Go != nil {
+			target.Go = parsed.Go.Version
+		}
+		for _, use := range parsed.Use {
+			target.Use = append(target.Use, struct{ DiskPath string }{DiskPath: use.Path})
+		}
+		for _, replacement := range parsed.Replace {
+			target.Replace = append(target.Replace, replacementFromModfile(replacement))
+		}
+		return nil
+	default:
+		return failure(contract.CodeWorkspaceLoadFailed, errors.New("unsupported Go declaration target"))
+	}
+}
+
+func replacementFromModfile(value *modfile.Replace) replacement {
+	return replacement{Old: moduleVersion{Path: value.Old.Path, Version: value.Old.Version},
+		New: moduleVersion{Path: value.New.Path, Version: value.New.Version}}
+}
+
+func declarationStampFromInfo(info os.FileInfo) string {
+	return strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
 }
 
 func replacementDirectory(base, target string) (string, error) {
@@ -399,15 +496,4 @@ func replacementDirectory(base, target string) (string, error) {
 		return "", failure(contract.CodeWorkspaceLoadFailed, err)
 	}
 	return path, nil
-}
-
-func (r *Resolver) goJSON(ctx context.Context, profile ResolvedProfile, root string, arguments []string, result any) error {
-	data, err := r.command(ctx, profile.GoPath, root, profile.Environment, arguments)
-	if err != nil {
-		return failure(contract.CodeWorkspaceLoadFailed, err)
-	}
-	if err := json.Unmarshal(data, result); err != nil {
-		return failure(contract.CodeWorkspaceLoadFailed, err)
-	}
-	return nil
 }

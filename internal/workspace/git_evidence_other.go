@@ -1,0 +1,25 @@
+//go:build !darwin
+
+package workspace
+
+import (
+	"context"
+
+	"github.com/go-extras/goplsd/internal/project"
+)
+
+// gitEvidence is deliberately unavailable off Darwin until each platform has
+// an equivalent ownership and configuration proof.
+type gitEvidence struct{}
+
+func (r *Resolver) captureGitEvidence(context.Context, project.Project, string, []Checkout) *gitEvidence {
+	return nil
+}
+
+func (r *Resolver) cachedGitCheckouts(context.Context, project.Project, string) ([]Checkout, bool) {
+	return nil, false
+}
+
+func (*gitEvidence) checkouts(context.Context, project.Project, string) ([]Checkout, bool) {
+	return nil, false
+}

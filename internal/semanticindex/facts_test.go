@@ -1,11 +1,30 @@
 package semanticindex
 
 import (
+	"bytes"
+	"fmt"
 	"go/token"
 	"go/types"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestCompilerExportReaderExtractsPackageDefinition(t *testing.T) {
+	payload := []byte("go object fixture\nbuild id fixture\n$$B\nuDATA\n$$\n")
+	header := fmt.Sprintf("%-16s%-12d%-6d%-6d%-8o%-10d`\n", "__.PKGDEF", 0, 0, 0, 0, len(payload))
+	archive := append([]byte("!<arch>\n"+header), payload...)
+	reader, err := compilerExportReader(bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(reader)
+	if err != nil || string(got) != "uDATA" {
+		t.Fatalf("export = %q, %v", got, err)
+	}
+}
 
 func TestCompleteImportedPackagePreservesIdentity(t *testing.T) {
 	newBatch := func() *packageBatch {
@@ -52,6 +71,34 @@ func TestCompleteImportedPackagePreservesIdentity(t *testing.T) {
 	result := signature.Results().At(0).Type()
 	if !types.Identical(result, completed.Scope().Lookup("T").Type()) {
 		t.Fatal("rehydration changed named type identity")
+	}
+}
+
+func TestCompilerExportFailureFallsBackToObservedSource(t *testing.T) {
+	export := filepath.Join(t.TempDir(), "invalid.a")
+	if err := os.WriteFile(export, []byte("not compiler export data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	version := packageVersion{
+		input:   packageInput{Name: "dependency", ImportPath: "dependency"},
+		sources: []source{{name: "dependency.go", data: []byte("package dependency\nconst Value = 42\n")}},
+	}
+	batch := &packageBatch{
+		fset: token.NewFileSet(), packages: make(map[string]*types.Package),
+		artifacts:     map[string]*artifact{"dependency": {compilerExport: export}},
+		sourceImports: map[string]packageVersion{"dependency": version},
+		readSources:   func([]source) error { return nil },
+		stats:         &Work{StageNanos: make(map[string]int64)},
+	}
+	pkg, err := batch.load("dependency")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pkg.Complete() || pkg.Scope().Lookup("Value") == nil || batch.stats.TypeChecks != 1 {
+		t.Fatalf("source fallback returned incomplete package: pkg=%v work=%+v", pkg, batch.stats)
+	}
+	if _, ok := batch.stats.StageNanos["compiler-export-fallback"]; !ok {
+		t.Fatal("source fallback was not recorded")
 	}
 }
 

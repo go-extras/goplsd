@@ -130,7 +130,7 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
 	replaceSameStat("tag.go", strings.Replace(ignored, "freebsd", "linux  ", 1))
 	checkCurrent(false)
 	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, watch.Snapshot{}, inputs, ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
-	if err != nil || pub.Work.MetadataJobs != 2 || pub.Work.TypeChecks != 2 {
+	if err != nil || pub.Work.MetadataJobs != 1 || pub.Work.TypeChecks != 1 || pub.Work.CompilerExportLoads != 1 {
 		t.Fatalf("activated source must be loaded and analyzed: work=%+v error=%v", pub.Work, err)
 	}
 	checkCurrent(true)
@@ -225,7 +225,7 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) 
 		return next
 	}
 	updated := update(replacement, 2, 0)
-	if updated.Work.TypeChecks != 2 {
+	if updated.Work.TypeChecks != 1 || updated.Work.CompilerExportLoads != 1 {
 		t.Fatalf("changed external bytes reused stale artifacts: %+v", updated.Work)
 	}
 	// Checkout edits require the second command even with identical metadata.
@@ -317,7 +317,7 @@ func TestReconcileReusesOnlyMatchingObservedExternalInputs(t *testing.T) {
 	writeDeclarationFixture(t, root, "added.go", "package app\nconst Added = 1\n")
 	edited = checkoutInputs()
 	changedGraph, err := engine.Reconcile(ctx, unchanged.Checkout, unchanged.Generation, watch.Snapshot{}, edited, observed, nil, validate)
-	if err != nil || changedGraph.Work.ExternalReuses != 0 || changedGraph.Work.MetadataJobs != 2 {
+	if err != nil || changedGraph.Work.ExternalReuses != 0 || changedGraph.Work.MetadataJobs != 1 {
 		t.Fatalf("changed graph retained observation: work=%+v error=%v", changedGraph.Work, err)
 	}
 }

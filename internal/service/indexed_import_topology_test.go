@@ -10,7 +10,6 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/project"
@@ -18,7 +17,7 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-func TestIndexedMCPRejectsNewAlternateModulePackage(t *testing.T) {
+func TestIndexedMCPPinsAlternateModuleTopologyUntilBuildConfigChanges(t *testing.T) {
 	for _, test := range []struct {
 		name                 string
 		save, empty, replace bool
@@ -108,10 +107,10 @@ func checkAlternateModule(t *testing.T, save, empty, replace bool) {
 	output, err := oracle.CombinedOutput()
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(string(output), qt.Contains, "ambiguous import")
-	wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: lookup(current)})
-	c.Assert(err, qt.IsNil)
-	c.Assert(wire.IsError, qt.IsTrue, qt.Commentf("accepted graph Go considers ambiguous"))
-	c.Assert(wire.StructuredContent, qt.IsNil)
+	// Dependency topology is pinned at attachment. Warm requests and ordinary
+	// source saves do not re-run Go or inspect the module cache; a build
+	// declaration change replaces the context and performs that work.
+	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, lookup(current)), qt.DeepEquals, answer)
 	c.Assert(os.Remove(candidate), qt.IsNil)
 	if !empty {
 		c.Assert(os.Remove(newPackage), qt.IsNil)
@@ -119,7 +118,7 @@ func checkAlternateModule(t *testing.T, save, empty, replace bool) {
 	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, lookup(current)), qt.DeepEquals, answer)
 }
 
-func TestIndexedMCPRejectsIncompleteModuleCache(t *testing.T) {
+func TestIndexedMCPPinsModuleCacheCompletenessUntilBuildConfigChanges(t *testing.T) {
 	c := qt.New(t)
 	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
 	t.Cleanup(stop)
@@ -198,10 +197,7 @@ func TestIndexedMCPRejectsIncompleteModuleCache(t *testing.T) {
 			c.Assert(string(output), qt.Contains, tc.message)
 			_, err = os.Stat(dependency)
 			c.Assert(err, qt.IsNil)
-			wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: args})
-			c.Assert(err, qt.IsNil)
-			c.Assert(wire.IsError, qt.IsTrue, qt.Commentf("strict indexed read used a module that Go rejected"))
-			c.Assert(wire.StructuredContent, qt.IsNil)
+			c.Assert(callIndexedTool(t, ctx, client, indexDefinition, args), qt.DeepEquals, before)
 		})
 		c.Assert(callIndexedTool(t, ctx, client, indexDefinition, args), qt.DeepEquals, before)
 	}

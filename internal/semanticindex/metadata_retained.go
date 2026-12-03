@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +19,44 @@ import (
 // Bound resident graph data independently of the transient Go output budget.
 // Larger graphs continue through ordinary discovery.
 const maxRetainedGraph = 2 << 20
+
+// checkoutContentDigest identifies a checkout by selected bytes and names, not
+// by its commit or physical path. Modification times and filesystem identities
+// deliberately do not participate: the manager has already observed the bytes
+// and validates the same inventory again before publishing the session.
+// Checkouts with selected inputs outside root use ordinary Go discovery.
+func checkoutContentDigest(root string, inputs map[string]watch.Fingerprint) ([sha256.Size]byte, bool) {
+	if root == "" || len(inputs) == 0 {
+		return [sha256.Size]byte{}, false
+	}
+	hash := sha256.New()
+	encoder := json.NewEncoder(hash)
+	for _, path := range slices.Sorted(maps.Keys(inputs)) {
+		name, err := filepath.Rel(root, path)
+		if err != nil || !filepath.IsLocal(name) {
+			return [sha256.Size]byte{}, false
+		}
+		name = filepath.ToSlash(name)
+		// Git metadata proves checkout binding separately. A linked worktree's
+		// .git marker contains its unique administration path and is not source
+		// content, so including it would prevent sharing identical trees.
+		if name == ".git" || strings.HasPrefix(name, ".git/") {
+			continue
+		}
+		entry := inputs[path]
+		value := struct {
+			Path        string
+			Digest      [sha256.Size]byte
+			Size        int64
+			Mode        uint32
+			HeaderBytes int
+		}{name, entry.Digest, entry.Size, uint32(entry.Mode), entry.HeaderBytes}
+		if err := encoder.Encode(value); err != nil {
+			return [sha256.Size]byte{}, false
+		}
+	}
+	return [sha256.Size]byte(hash.Sum(nil)), true
+}
 
 func retainMetadata(order []packageInput) ([]byte, error) {
 	output := limitedOutput{max: maxRetainedGraph}
@@ -35,6 +74,121 @@ func retainMetadata(order []packageInput) ([]byte, error) {
 		return nil, err
 	}
 	return output.buffer.Bytes(), nil
+}
+
+func decodeRetainedMetadata(data []byte) ([]packageInput, error) {
+	reader, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	order, decodeErr := decodePackageOrder(reader)
+	return order, errors.Join(decodeErr, reader.Close())
+}
+
+// reuseSiblingMetadata rebases an exact content match onto another linked
+// worktree. The profile shard and tags are already identical. Dependencies and
+// the SDK are observed again at attachment; only the path-dependent Go package
+// graph and its immutable artifacts are reused.
+func reuseSiblingMetadata(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, bool, error) {
+	if p.validate != nil || prior == nil || prior.root == p.Root || !p.goHeaders || !prior.goHeaders ||
+		len(prior.metadata) == 0 || !slices.Equal(p.Tags, prior.tags) {
+		return discoveredInputs{}, false, nil
+	}
+	started := time.Now()
+	defer builder.stats.elapsed("sibling-graph-reuse", started)
+	var inputs watch.Snapshot
+	if prior.external != nil {
+		proofStarted := time.Now()
+		observed, err := prior.external.observations.Observe(ctx)
+		builder.stats.elapsed("sibling-external-proof", proofStarted)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return discoveredInputs{}, false, ctxErr
+			}
+			return discoveredInputs{}, false, nil
+		}
+		if observed.Revision != prior.external.revision {
+			return discoveredInputs{}, false, nil
+		}
+		inputs = observed
+	}
+	rebaseStarted := time.Now()
+	order, err := decodeRetainedMetadata(prior.metadata)
+	if err != nil {
+		return discoveredInputs{}, false, nil
+	}
+	order, ok := rebasePackageOrder(order, prior.root, p.Root)
+	if !ok || len(order) == 0 {
+		return discoveredInputs{}, false, nil
+	}
+	graph, err := graphDigest(order)
+	if err != nil {
+		return discoveredInputs{}, false, err
+	}
+	metadata, err := retainMetadata(order)
+	if err != nil {
+		return discoveredInputs{}, false, nil
+	}
+	workspace, err := builder.workspaceMetadataDigest()
+	if err != nil {
+		return discoveredInputs{}, false, err
+	}
+	builder.stats.elapsed("sibling-graph-rebase", rebaseStarted)
+	return discoveredInputs{order: order, inputs: inputs, external: prior.external, graph: graph,
+		workspace: workspace, metadata: metadata}, true, nil
+}
+
+func rebasePackageOrder(order []packageInput, fromRoot, toRoot string) ([]packageInput, bool) {
+	for i := range order {
+		inside := watch.Within(fromRoot, order[i].Dir)
+		if !order[i].DepOnly && !inside {
+			return nil, false
+		}
+		if inside {
+			order[i].Dir = rebasePath(fromRoot, toRoot, order[i].Dir)
+		}
+		var ok bool
+		order[i].Module, ok = rebaseModule(order[i].Module, fromRoot, toRoot)
+		if !ok {
+			return nil, false
+		}
+	}
+	return order, true
+}
+
+func rebaseModule(value *module, fromRoot, toRoot string) (*module, bool) {
+	if value == nil {
+		return nil, true
+	}
+	result := *value
+	if result.Main && result.Dir != "" && !watch.Within(fromRoot, result.Dir) {
+		return nil, false
+	}
+	// An unversioned module outside the checkout is a local replacement. Its
+	// content is not represented by this root-relative identity.
+	if !result.Main && result.Version == "" && result.Dir != "" && !watch.Within(fromRoot, result.Dir) {
+		return nil, false
+	}
+	if watch.Within(fromRoot, result.Dir) {
+		result.Dir = rebasePath(fromRoot, toRoot, result.Dir)
+	}
+	if watch.Within(fromRoot, result.GoMod) {
+		result.GoMod = rebasePath(fromRoot, toRoot, result.GoMod)
+	}
+	var ok bool
+	result.Replace, ok = rebaseModule(result.Replace, fromRoot, toRoot)
+	if !ok {
+		return nil, false
+	}
+	return &result, true
+}
+
+func rebasePath(fromRoot, toRoot, path string) string {
+	relative, err := filepath.Rel(fromRoot, path)
+	if err != nil || !filepath.IsLocal(relative) {
+		return path
+	}
+	return filepath.Join(toRoot, relative)
 }
 
 // reuseMetadata applies only between two exact input observations of the same

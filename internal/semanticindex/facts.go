@@ -1,14 +1,20 @@
 package semanticindex
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io"
+	"maps"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,13 +39,96 @@ type occurrence struct {
 }
 
 type artifact struct {
-	importerKey   string
-	sourceExports bool
-	key           string
-	local         string
-	exports       []byte
-	facts         factIndex
-	headers       map[string]watch.GoHeader
+	importerKey    string
+	sourceExports  bool
+	compilerExport string
+	key            string
+	local          string
+	exports        []byte
+	facts          factIndex
+	headers        map[string]watch.GoHeader
+}
+
+type countingReader struct {
+	reader io.Reader
+	bytes  int64
+}
+
+// compilerExportReader extracts the first __.PKGDEF export section from the
+// ordinary archive emitted by `go list -export`. Keeping this narrow parser
+// avoids gcexportdata.NewReader, whose compiler-archive support is deprecated
+// and scheduled for removal. The Go archive format fixes the member header at
+// 60 bytes and places __.PKGDEF first.
+func compilerExportReader(input io.Reader) (io.Reader, error) {
+	reader := bufio.NewReaderSize(input, 4096)
+	first, err := reader.Peek(1)
+	if err != nil {
+		return nil, err
+	}
+	if first[0] == 'i' {
+		return reader, nil
+	}
+	magic := make([]byte, len("!<arch>\n"))
+	if _, err := io.ReadFull(reader, magic); err != nil {
+		return nil, fmt.Errorf("read compiler archive header: %w", err)
+	}
+	if string(magic) != "!<arch>\n" {
+		return nil, errors.New("invalid compiler archive header")
+	}
+	header := make([]byte, 60)
+	if _, err := io.ReadFull(reader, header); err != nil {
+		return nil, fmt.Errorf("read compiler archive member: %w", err)
+	}
+	if strings.TrimSpace(string(header[:16])) != "__.PKGDEF" || string(header[58:]) != "`\n" {
+		return nil, errors.New("compiler archive does not start with __.PKGDEF")
+	}
+	size, err := strconv.ParseInt(strings.TrimSpace(string(header[48:58])), 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid compiler archive member size: %w", err)
+	}
+	if size <= 0 {
+		return nil, errors.New("invalid compiler archive member size")
+	}
+	remaining := size
+	readHeader := func() ([]byte, error) {
+		line, err := reader.ReadSlice('\n')
+		remaining -= int64(len(line))
+		if err != nil || remaining < 0 {
+			return nil, errors.Join(err, errors.New("invalid compiler object header"))
+		}
+		return line, nil
+	}
+	line, err := readHeader()
+	if err != nil || !bytes.HasPrefix(line, []byte("go object ")) {
+		return nil, errors.Join(err, errors.New("compiler package definition lacks an object header"))
+	}
+	for {
+		marker, err := reader.Peek(2)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Equal(marker, []byte("$$")) {
+			break
+		}
+		if _, err := readHeader(); err != nil {
+			return nil, err
+		}
+	}
+	line, err = readHeader()
+	if err != nil || string(line) != "$$B\n" {
+		return nil, errors.Join(err, errors.New("compiler package definition lacks binary export data"))
+	}
+	remaining -= int64(len("\n$$\n"))
+	if remaining < 0 {
+		return nil, errors.New("compiler export data has an invalid size")
+	}
+	return &io.LimitedReader{R: reader, N: remaining}, nil
+}
+
+func (r *countingReader) Read(data []byte) (int, error) {
+	n, err := r.reader.Read(data)
+	r.bytes += int64(n)
+	return n, err
 }
 
 type factIndex interface {
@@ -111,8 +200,45 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 		delete(b.sourceImports, path)
 		return pkg, err
 	}
+	if dependency.compilerExport != "" {
+		file, err := os.Open(dependency.compilerExport)
+		if err != nil {
+			return b.loadSourceFallback(path, start, err)
+		}
+		counted := &countingReader{reader: file}
+		reader, readerErr := compilerExportReader(counted)
+		if readerErr != nil {
+			return b.loadSourceFallback(path, start, errors.Join(readerErr, file.Close()))
+		}
+		decoded := maps.Clone(b.packages)
+		pkg, readErr := gcexportdata.Read(reader, b.fset, decoded, path)
+		loadErr := errors.Join(readErr, file.Close())
+		b.stats.CompilerExportLoads++
+		b.stats.CompilerExportBytes += counted.bytes
+		b.stats.elapsed("compiler-export-load", start)
+		if loadErr != nil {
+			return b.loadSourceFallback(path, start, loadErr)
+		}
+		maps.Copy(b.packages, decoded)
+		delete(b.sourceImports, path)
+		return pkg, nil
+	}
 	pkg, err := gcexportdata.Read(bytes.NewReader(dependency.exports), b.fset, b.packages, path)
 	b.stats.elapsed("rehydration", start)
+	return pkg, err
+}
+
+func (b *packageBatch) loadSourceFallback(path string, start time.Time, cause error) (*types.Package, error) {
+	version, ok := b.sourceImports[path]
+	if !ok {
+		return nil, cause
+	}
+	if err := b.readSources(version.sources); err != nil {
+		return nil, errors.Join(cause, err)
+	}
+	pkg, _, err := b.checkTypes(version, nil)
+	b.stats.elapsed("compiler-export-fallback", start)
+	delete(b.sourceImports, path)
 	return pkg, err
 }
 

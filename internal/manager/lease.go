@@ -469,48 +469,21 @@ func (l *Lease) resultTooLarge(ctx context.Context, metadata Metadata, result an
 // change may cancel an unfinished external observation only when the session
 // can build privately and require a new complete proof before publication.
 func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session, expectedRevision string) (watch.Snapshot, bool, SnapshotReconcile, error) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	var current bool
-	var reconcile SnapshotReconcile
-	var externalErr error
-	var external sync.WaitGroup
-	external.Go(func() {
-		if observer, ok := session.(SnapshotObserver); ok {
-			current, reconcile, externalErr = observer.ObserveSnapshot(ctx)
-		} else {
-			current, externalErr = snapshotCurrent(ctx, session)
-		}
-		if externalErr != nil {
-			cancel(externalErr)
-		}
-	})
+	// Agent requests always verify their checkout. Dependency and SDK inputs are
+	// pinned when the context is attached and are deliberately not polled on the
+	// warm path. A changed build declaration makes declarationsMatch reject the
+	// generation; the replacement context then resolves those external inputs.
 	snapshot, err := checkout.Observe(ctx)
 	if err != nil {
-		cancel(err)
+		return snapshot, false, nil, err
 	}
-	if err == nil && snapshot.Revision != expectedRevision {
-		if direct, ok := session.(SnapshotSpeculativeReconciler); ok {
-			checkoutChanged := errors.New("checkout changed before external observation completed")
-			cancel(checkoutChanged)
-			external.Wait()
-			if cause := context.Cause(ctx); cause != checkoutChanged {
-				return snapshot, false, nil, cause
-			}
-			if externalErr == nil && current && reconcile != nil {
-				return snapshot, true, reconcile, nil
-			}
-			if externalErr == nil {
-				return snapshot, current, reconcile, nil
-			}
-			if !errors.Is(externalErr, context.Canceled) {
-				return snapshot, false, nil, externalErr
-			}
-			return snapshot, false, direct.ReconcileSnapshotSpeculative, nil
-		}
+	if snapshot.Revision == expectedRevision {
+		return snapshot, true, nil, nil
 	}
-	external.Wait()
-	return snapshot, current, reconcile, context.Cause(ctx)
+	if direct, ok := session.(SnapshotSpeculativeReconciler); ok {
+		return snapshot, true, direct.ReconcileSnapshotSpeculative, nil
+	}
+	return snapshot, true, nil, nil
 }
 
 func (l *Lease) checkObservationLocked(ctx context.Context, session Session, metadata Metadata, retry *indexedRetry) error {

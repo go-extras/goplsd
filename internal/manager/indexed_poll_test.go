@@ -35,7 +35,7 @@ func (s observedIndexSession) SnapshotCurrent(ctx context.Context) (bool, error)
 	return s.verify(ctx)
 }
 
-func TestIndexedIdleMaintenanceDefersObservationToRequest(t *testing.T) {
+func TestIndexedRequestDoesNotPollPinnedDependencies(t *testing.T) {
 	c := qt.New(t)
 	spec := fixture(t, "indexed-maintenance")
 	spec.Indexed = true
@@ -53,7 +53,7 @@ func TestIndexedIdleMaintenanceDefersObservationToRequest(t *testing.T) {
 	c.Assert(result, qt.IsNotNil)
 	c.Assert(accepted.Fresh, qt.IsTrue)
 	c.Assert(lease.Metadata().Fresh, qt.IsTrue)
-	c.Assert(calls.Load(), qt.Equals, int64(1))
+	c.Assert(calls.Load(), qt.Equals, int64(0))
 }
 
 func TestIndexedRequestRejectsChangedContentWithoutIdlePolling(t *testing.T) {
