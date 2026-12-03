@@ -166,6 +166,94 @@ def verify_scoped_bindings(args, env, independent_env, temporary, fixture):
 type Embedded struct{}
 type Holder struct{ Embedded }
 
+type Reader interface {
+	Read() int
+}
+
+type Item struct {
+	Value int
+}
+
+func (item Item) Read() int { return item.Value }
+
+type Other struct{}
+
+func (Other) Read() int { return 0 }
+
+type Wrapper struct{ Item }
+
+type LoadStore interface {
+	Load() int
+	Store(int)
+}
+
+type Loader struct{}
+
+func (Loader) Load() int { return 0 }
+
+type Storer struct{}
+
+func (Storer) Store(int) {}
+
+type Combined struct {
+	Loader
+	Storer
+}
+
+type PointerReader interface {
+	PointerRead() int
+}
+
+type PointerItem struct{}
+
+func (*PointerItem) PointerRead() int { return 0 }
+
+type localReader interface {
+	hidden() int
+}
+
+type localItem struct{}
+
+func (localItem) hidden() int { return 0 }
+
+func localBindings(reader localReader, item localItem) {
+	_ = reader.hidden()
+	_ = item.hidden()
+}
+
+type Mixed struct{}
+
+func (Mixed) Simple() int { return 0 }
+
+func (Mixed) Apply(interface{ Read() int }) {}
+
+type NamedMethods interface {
+	Write(int)
+	Transform(func(int) string)
+}
+
+type NamedItem struct{}
+
+func (NamedItem) Write(value int) {}
+func (NamedItem) Transform(callback func(input int) (output string)) {}
+
+type AliasPinger = interface{ Ping() }
+type Pinger struct{}
+
+func (Pinger) Ping() {}
+
+type FirstArg int
+type SecondArg int
+type Typed interface{ Take(FirstArg) }
+type OtherTyped struct{}
+
+func (OtherTyped) Take(SecondArg) {}
+
+type SliceSender interface{ Send([]int) }
+type VariadicSender struct{}
+
+func (VariadicSender) Send(...int) {}
+
 func Switch(input any) int {
 	switch v := input.(type) {
 	case int:
@@ -176,18 +264,94 @@ func Switch(input any) int {
 	return 0
 }
 """, encoding="utf-8")
+    (root / "client/bindings.go").write_text("""package client
+
+import "example.test/indexfixture/api"
+
+type localReader interface {
+	hidden() int
+}
+
+type localItem struct{}
+
+func (localItem) hidden() int { return 0 }
+
+func localBindings(reader localReader, item localItem) {
+	_ = reader.hidden()
+	_ = item.hidden()
+}
+
+func Bindings(reader api.Reader, item api.Item, other api.Other, wrapper api.Wrapper,
+	storage api.LoadStore, combined api.Combined, pointerReader api.PointerReader, pointerItem *api.PointerItem,
+	mixed api.Mixed, named api.NamedMethods, namedItem api.NamedItem, alias api.AliasPinger,
+	typed api.Typed, otherTyped api.OtherTyped, slice api.SliceSender, variadic api.VariadicSender) {
+	_ = reader.Read()
+	_ = item.Read()
+	_ = other.Read()
+	_ = wrapper.Read()
+	_ = item.Value
+	_ = wrapper.Value
+	_ = wrapper.Item
+	_ = api.Item{Value: 1}
+	_ = storage.Load()
+	_ = combined.Load()
+	storage.Store(1)
+	combined.Store(1)
+	_ = pointerReader.PointerRead()
+	_ = pointerItem.PointerRead()
+	methodValue := item.Read
+	_ = methodValue
+	methodExpression := api.Item.Read
+	_ = methodExpression
+	_ = mixed.Simple()
+	named.Write(1)
+	namedItem.Write(1)
+	named.Transform(nil)
+	namedItem.Transform(nil)
+	alias.Ping()
+	typed.Take(0)
+	otherTyped.Take(0)
+	slice.Send(nil)
+	variadic.Send(1)
+}
+""", encoding="utf-8")
     cases = {
-        "switch-header": ("switch v :=", "v", oracle.OPERATIONS),
-        "switch-case": ("return v", "v", oracle.OPERATIONS),
-        "embedded-type-use": ("{ Embedded }", "Embedded", ("definition",)),
-        "embedded-type-declaration": ("type Embedded", "Embedded", oracle.OPERATIONS),
+        "switch-header": (source, "switch v :=", "v", oracle.OPERATIONS),
+        "switch-case": (source, "return v", "v", oracle.OPERATIONS),
+        "embedded-field-use": (source, "{ Embedded }", "Embedded", oracle.OPERATIONS),
+        "embedded-type-declaration": (source, "type Embedded", "Embedded", oracle.OPERATIONS),
+        "interface-method-use": ("client/bindings.go", "reader.Read()", "Read", oracle.OPERATIONS),
+        "concrete-method-use": ("client/bindings.go", "item.Read()", "Read", oracle.OPERATIONS),
+        "unrelated-method-use": ("client/bindings.go", "other.Read()", "Read", oracle.OPERATIONS),
+        "promoted-method-use": ("client/bindings.go", "wrapper.Read()", "Read", oracle.OPERATIONS),
+        "composite-interface-method-use": ("client/bindings.go", "storage.Load()", "Load", oracle.OPERATIONS),
+        "composite-promoted-method-use": ("client/bindings.go", "combined.Load()", "Load", oracle.OPERATIONS),
+        "pointer-interface-method-use": ("client/bindings.go", "pointerReader.PointerRead()", "PointerRead", oracle.OPERATIONS),
+        "pointer-method-use": ("client/bindings.go", "pointerItem.PointerRead()", "PointerRead", oracle.OPERATIONS),
+        "method-value-use": ("client/bindings.go", "methodValue := item.Read", "Read", oracle.OPERATIONS),
+        "method-expression-use": ("client/bindings.go", "methodExpression := api.Item.Read", "Read", oracle.OPERATIONS),
+        "api-private-method-use": (source, "reader.hidden()", "hidden", oracle.OPERATIONS),
+        "client-private-method-use": ("client/bindings.go", "reader.hidden()", "hidden", oracle.OPERATIONS),
+        "mixed-simple-method-use": ("client/bindings.go", "mixed.Simple()", "Simple", oracle.OPERATIONS),
+        "promoted-field-use": ("client/bindings.go", "wrapper.Value", "Value", oracle.OPERATIONS),
+        "embedded-field-selector": ("client/bindings.go", "wrapper.Item", "Item", oracle.OPERATIONS),
+        "struct-literal-field": ("client/bindings.go", "Item{Value", "Value", oracle.OPERATIONS),
+        "named-interface-method-use": ("client/bindings.go", "named.Write(1)", "Write", oracle.OPERATIONS),
+        "named-concrete-method-use": ("client/bindings.go", "namedItem.Write(1)", "Write", oracle.OPERATIONS),
+        "nested-signature-interface-use": ("client/bindings.go", "named.Transform(nil)", "Transform", oracle.OPERATIONS),
+        "nested-signature-concrete-use": ("client/bindings.go", "namedItem.Transform(nil)", "Transform", oracle.OPERATIONS),
+        "alias-interface-method-use": ("client/bindings.go", "alias.Ping()", "Ping", oracle.OPERATIONS),
+        "named-argument-interface-use": ("client/bindings.go", "typed.Take(0)", "Take", oracle.OPERATIONS),
+        "different-named-argument-use": ("client/bindings.go", "otherTyped.Take(0)", "Take", oracle.OPERATIONS),
+        "slice-argument-method-use": ("client/bindings.go", "slice.Send(nil)", "Send", oracle.OPERATIONS),
+        "variadic-method-use": ("client/bindings.go", "variadic.Send(1)", "Send", oracle.OPERATIONS),
     }
     selected = oracle.source_files(args.go, root, independent_env, (), args.timeout)
     with measure.connect(args, env, temporary, "prototype-reuse-on", root, "scoped-bindings") as client:
         client.initialize()
         with oracle.oracle(args, independent_env, root, ()) as native:
-            for name, (anchor, token, operations) in cases.items():
-                query = {"file": source, "anchor": anchor, "token": token, "includeDeclaration": True}
+            for name, (file, anchor, token, operations) in cases.items():
+                query = {"file": file, "anchor": anchor, "token": token, "includeDeclaration": True}
                 offset, position = oracle.query_point(root, query)
                 expected = oracle.project_answer(root, native.query(query, position))
                 actual = client.query(query, offset)
@@ -196,7 +360,7 @@ func Switch(input any) int {
                     want = oracle.normalize(root, selected, expected[operation])
                     if got != want:
                         raise ValueError(f"{name} {operation} differs from the independent oracle")
-    return {name: list(operations) for name, (_, _, operations) in cases.items()}
+    return {name: list(operations) for name, (_, _, _, operations) in cases.items()}
 
 
 def main():

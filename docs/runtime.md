@@ -147,9 +147,17 @@ Single-tool results carry `engine`, `coverage`, and `locations` in
 `structuredContent`. Batch results carry `engine`, `coverage`, and `results`.
 Locations use zero-based UTF-16 line and character ranges. The broker attaches
 its context and generation to the result metadata. The indexed slice covers
-supported functions, variables, constants, types, and labels. Methods, fields,
-definitions outside the selected checkout, and source-mapped positions can
-return `unsupported_index_query`. Unsupported profiles return
+supported functions, methods, variables, fields, constants, types, and labels.
+Field lookups distinguish an embedded field from the type named by the same
+token: definition follows the embedded type, while references follow the field.
+Method references include corresponding concrete and interface methods when
+their method sets can be compared exactly, including implementations assembled
+from promoted methods on several embedded types. Definitions remain supported
+for generic receivers and method signatures that depend on aliases, type
+parameters, or anonymous structural interfaces, but their complete reference
+search returns `unsupported_index_query`. Definitions outside the selected
+checkout and source-mapped positions can also return
+`unsupported_index_query`. Unsupported profiles return
 `unsupported_index_profile`. A changing, unreadable, or over-budget graph can
 return a readiness, load, or resource error. Save edits to include them in an
 indexed generation.

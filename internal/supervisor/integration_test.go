@@ -150,7 +150,10 @@ func TestPrivateBackendIsolationLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	endpoint := endpoints.MCP + "/sessions/" + sessions[0].keeper.Handle().SessionID
-	client := &http.Client{Timeout: time.Second}
+	// This verifies authentication, not response latency. Keep the request
+	// bounded without turning a loaded native runner into a one-second
+	// performance gate.
+	client := &http.Client{Timeout: 10 * time.Second}
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut} {
 		request, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
 		if err != nil {

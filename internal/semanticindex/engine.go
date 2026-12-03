@@ -569,7 +569,7 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 	if !filepath.IsLocal(p.File) || filepath.ToSlash(filepath.Clean(p.File)) != p.File || p.Offset < 0 {
 		return Result{}, errors.New("invalid query source")
 	}
-	var selected occurrence
+	var selected selectedOccurrence
 	var found bool
 	s.each(func(pkg binding) bool {
 		if ctx.Err() != nil {
@@ -586,6 +586,52 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 	if !found || !selected.supported {
 		return Result{}, ErrUnsupported
 	}
+	definitionSymbol := selected.symbol
+	if !references && selected.definition != "" {
+		definitionSymbol = selected.definition
+	}
+	targets := map[string]struct{}{selected.symbol: {}}
+	if references {
+		var method methodFact
+		var isMethod bool
+		s.each(func(pkg binding) bool {
+			if pkg.artifact.facts != nil {
+				method, isMethod = pkg.artifact.facts.method(selected.symbol)
+			}
+			return !isMethod
+		})
+		if isMethod {
+			if method.descriptor.tricky || method.receiver.tricky {
+				if err := ctx.Err(); err != nil {
+					return Result{}, err
+				}
+				return Result{}, fmt.Errorf("%w: method correspondence requires structural unification", ErrUnsupported)
+			}
+			uncertain := false
+			s.each(func(pkg binding) bool {
+				if ctx.Err() != nil {
+					return false
+				}
+				if pkg.workspace && pkg.artifact.facts != nil {
+					corresponding, unknown := pkg.artifact.facts.correspondingMethods(method)
+					if unknown {
+						uncertain = true
+						return false
+					}
+					for _, symbol := range corresponding {
+						targets[symbol] = struct{}{}
+					}
+				}
+				return true
+			})
+			if err := ctx.Err(); err != nil {
+				return Result{}, err
+			}
+			if uncertain {
+				return Result{}, fmt.Errorf("%w: method correspondence requires structural unification", ErrUnsupported)
+			}
+		}
+	}
 	var matches []Span
 	var def *Span
 	mapped := false
@@ -596,15 +642,21 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		if pkg.artifact.facts == nil {
 			return true
 		}
-		if pkg.artifact.facts.hasMappedLocation(selected.symbol) {
+		if pkg.artifact.facts.hasMappedLocation(definitionSymbol) {
 			mapped = true
 			return false
 		}
-		if loc, ok := pkg.artifact.facts.definition(selected.symbol); ok {
+		if loc, ok := pkg.artifact.facts.definition(definitionSymbol); ok {
 			def = &loc
 		}
 		if references && pkg.workspace {
-			matches = append(matches, pkg.artifact.facts.references(selected.symbol)...)
+			for symbol := range targets {
+				if pkg.artifact.facts.hasMappedLocation(symbol) {
+					mapped = true
+					return false
+				}
+				matches = append(matches, pkg.artifact.facts.references(symbol)...)
+			}
 		}
 		return true
 	})
@@ -829,6 +881,7 @@ func (e *Engine) Stats() any {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	var payloadBytes, generations, deltas, referenced, postings, occurrences, declarations, refs int64
+	var methodFacts, methodMemberships, methodReceiverSets, methodSetEntries int64
 	for _, payload := range e.artifacts {
 		payloadBytes += int64(len(payload.exports))
 		switch facts := payload.facts.(type) {
@@ -840,11 +893,21 @@ func (e *Engine) Stats() any {
 			for _, list := range facts.refs {
 				refs += int64(len(list))
 			}
+			indexed, memberships, receivers, entries := facts.methods.counts()
+			methodFacts += indexed
+			methodMemberships += memberships
+			methodReceiverSets += receivers
+			methodSetEntries += entries
 		case *denseFacts:
 			occurrences += int64(len(facts.sites))
 			declarations += int64(len(facts.defs))
 			refs += int64(facts.refCount)
 			postings += int64(facts.postingBytes())
+			indexed, memberships, receivers, entries := facts.methods.counts()
+			methodFacts += indexed
+			methodMemberships += memberships
+			methodReceiverSets += receivers
+			methodSetEntries += entries
 		}
 	}
 	liveKeys := make(map[string]struct{})
@@ -896,6 +959,8 @@ func (e *Engine) Stats() any {
 		"unreferencedBaseExportBytes": unreferencedBaseExports,
 		"referencedPayloads":          referenced, "uniquePayloads": len(e.artifacts), "exportPayloadBytes": payloadBytes,
 		"postingsBytes": postings, "occurrences": occurrences, "declarations": declarations, "references": refs,
+		"methodFacts": methodFacts, "methodMemberships": methodMemberships,
+		"methodReceiverSets": methodReceiverSets, "methodSetEntries": methodSetEntries,
 		"heapAllocBytes": memory.HeapAlloc, "heapInuseBytes": memory.HeapInuse,
 		"totalAllocBytes": memory.TotalAlloc}
 }
