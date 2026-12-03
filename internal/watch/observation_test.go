@@ -90,25 +90,13 @@ func TestDelayedObservationSharesInitialCohort(t *testing.T) {
 	batcher := newDelayedObservationWithCleanup(func(context.Context) (bool, error) {
 		scans.Add(1)
 		return true, nil
-	}, nil, time.Hour)
+	}, nil, 20*time.Millisecond)
 	t.Cleanup(batcher.Close)
-	results := []<-chan observationResult{runObservation(batcher, ctx)}
-	waitForPending(t, ctx, batcher, 1)
-	batcher.mu.Lock()
-	firstEpoch := batcher.startEpoch
-	batcher.mu.Unlock()
-	results = append(results, runObservation(batcher, ctx), runObservation(batcher, ctx))
-	waitForPending(t, ctx, batcher, 3)
-	batcher.mu.Lock()
-	if batcher.startEpoch <= firstEpoch {
-		batcher.mu.Unlock()
-		t.Fatal("new callers did not defer the cohort start")
+	results := []<-chan observationResult{
+		runObservation(batcher, ctx),
+		runObservation(batcher, ctx),
+		runObservation(batcher, ctx),
 	}
-	batcher.startEpoch++
-	batcher.startTimer.Stop()
-	batcher.startTimer = nil
-	batcher.start()
-	batcher.mu.Unlock()
 	for _, result := range results {
 		if observed := <-result; !observed.current || observed.err != nil {
 			t.Fatalf("delayed cohort received %+v", observed)

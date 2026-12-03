@@ -26,7 +26,6 @@ type Observation[T any] struct {
 	pending    *observationBatch[T]
 	startDelay time.Duration
 	startTimer *time.Timer
-	startEpoch uint64
 	closed     bool
 	once       sync.Once
 }
@@ -76,7 +75,6 @@ func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
 func (b *Observation[T]) Close() {
 	b.mu.Lock()
 	b.closed = true
-	b.startEpoch++
 	if b.startTimer != nil {
 		b.startTimer.Stop()
 		b.startTimer = nil
@@ -110,7 +108,6 @@ func (b *Observation[T]) leave(batch *observationBatch[T]) {
 	}
 	if b.pending == batch {
 		b.pending = nil
-		b.startEpoch++
 		if b.startTimer != nil {
 			b.startTimer.Stop()
 			b.startTimer = nil
@@ -125,24 +122,16 @@ func (b *Observation[T]) leave(batch *observationBatch[T]) {
 // arrive while an active scan is running already share the pending batch and
 // therefore start immediately when that scan completes.
 func (b *Observation[T]) scheduleStart() {
-	if b.closed || b.active != nil || b.pending == nil {
+	if b.closed || b.active != nil || b.pending == nil || b.startTimer != nil {
 		return
 	}
 	if b.startDelay <= 0 {
 		b.start()
 		return
 	}
-	b.startEpoch++
-	epoch := b.startEpoch
-	if b.startTimer != nil {
-		b.startTimer.Stop()
-	}
 	b.startTimer = time.AfterFunc(b.startDelay, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if b.closed || b.startEpoch != epoch {
-			return
-		}
 		b.startTimer = nil
 		b.start()
 	})
