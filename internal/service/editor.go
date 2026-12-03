@@ -46,7 +46,7 @@ func (s *Service) forwardEditor(ctx context.Context, conn net.Conn, reader *bufi
 		return
 	}
 	defer finish()
-	resolved, err := s.resolve(ctx, selection)
+	resolved, unlock, err := s.resolveForAttach(ctx, selection)
 	if err != nil {
 		refuse(err)
 		return
@@ -55,25 +55,7 @@ func (s *Service) forwardEditor(ctx context.Context, conn net.Conn, reader *bufi
 		refuse(failure(contract.CodeUnavailableRoot, nil))
 		return
 	}
-	key := resolutionScope(*resolved)
-	unlock, err := s.lockScope(ctx, key)
-	if err != nil {
-		refuse(err)
-		return
-	}
 	defer unlock()
-	resolved, err = s.resolve(ctx, selection)
-	if err != nil || resolved == nil {
-		if err == nil {
-			err = failure(contract.CodeUnavailableRoot, nil)
-		}
-		refuse(err)
-		return
-	}
-	if resolutionScope(*resolved) != key {
-		refuse(failure(contract.CodeStaleGeneration, nil))
-		return
-	}
 	release, err := s.holdResolution(*resolved)
 	if err != nil {
 		refuse(err)

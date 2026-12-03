@@ -38,7 +38,7 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 	if selection.EditorSession != "" {
 		return s.attachEditor(ctx, selection, clientID)
 	}
-	resolved, err := s.resolve(ctx, selection)
+	resolved, unlock, err := s.resolveForAttach(ctx, selection)
 	if err != nil {
 		return nil, err
 	}
@@ -47,28 +47,8 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 			return nil, failure(contract.CodeUnavailableRoot, nil)
 		}
 		return nil, nil
-	}
-	key := resolutionScope(*resolved)
-	unlock, err := s.lockScope(ctx, key)
-	if err != nil {
-		return nil, err
 	}
 	defer unlock()
-	// A concurrent attach may have published a newer context while this one
-	// waited. Resolve again inside the scope gate before retiring anything.
-	resolved, err = s.resolve(ctx, selection)
-	if err != nil {
-		return nil, err
-	}
-	if resolved == nil {
-		if selection.Indexed {
-			return nil, failure(contract.CodeUnavailableRoot, nil)
-		}
-		return nil, nil
-	}
-	if resolutionScope(*resolved) != key {
-		return nil, failure(contract.CodeStaleGeneration, nil)
-	}
 	release, err := s.holdResolution(*resolved)
 	if err != nil {
 		return nil, err
@@ -134,8 +114,41 @@ func (s *Service) retireSuperseded(ctx context.Context, resolved workspace.Conte
 	return nil
 }
 
-func resolutionScope(resolved workspace.Context) string {
-	return resolved.ProjectID + "\x00" + resolved.Root + "\x00" + resolved.Profile.Name
+func resolutionScope(projectID, root, profile string) string {
+	return projectID + "\x00" + root + "\x00" + profile
+}
+
+func (s *Service) resolveForAttach(ctx context.Context, selection bridge.Selection) (*workspace.Context, func(), error) {
+	target, err := s.selectResolution(ctx, selection)
+	if err != nil || target == nil {
+		return nil, nil, err
+	}
+	key := target.scope()
+	unlock, err := s.lockScope(ctx, key)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Project membership and the default profile may change while this
+	// attach waits. Resolve Go only for the target selected under the gate.
+	target, err = s.selectResolution(ctx, selection)
+	if err != nil || target == nil {
+		unlock()
+		return nil, nil, err
+	}
+	if target.scope() != key {
+		unlock()
+		return nil, nil, failure(contract.CodeStaleGeneration, nil)
+	}
+	resolved, err := s.resolveTarget(ctx, selection, *target)
+	if err != nil || resolved == nil {
+		unlock()
+		return nil, nil, err
+	}
+	if resolutionScope(resolved.ProjectID, resolved.Root, resolved.Profile.Name) != key {
+		unlock()
+		return nil, nil, failure(contract.CodeStaleGeneration, nil)
+	}
+	return resolved, unlock, nil
 }
 
 // Only competing attaches to the same project/root/profile serialize. The
@@ -202,11 +215,19 @@ func contextSpec(resolved workspace.Context) (manager.Spec, error) {
 	return manager.Spec{Key: resolved.ID, ContextID: resolved.ID, ProjectID: resolved.ProjectID, Root: resolved.Root, ReadRoots: resolved.SourceRoots, ModuleRoots: moduleRoots, EditRoots: resolved.EditRoots, ExcludedRoots: resolved.ExcludedRoots, ConfigurationFiles: resolved.ConfigurationFiles, DeclarationFiles: declarationFiles, Filters: filters, ProfileKey: resolved.Profile.Fingerprint, ShardKey: resolved.Profile.ShardKey, Environment: resolved.Profile.Environment, LaunchEnvironment: resolved.Profile.LaunchEnvironment, GoExecutable: resolved.Profile.GoPath, Configuration: settings}, nil
 }
 
-func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*workspace.Context, error) {
-	resolve := s.resolver.Resolve
-	if selection.Indexed {
-		resolve = s.resolver.ResolveIndexed
-	}
+type resolutionTarget struct {
+	project         project.Project
+	root            string
+	profile         string
+	contextRevision uint64
+	explicit        bool
+}
+
+func (t resolutionTarget) scope() string {
+	return resolutionScope(t.project.ID, t.root, t.profile)
+}
+
+func (s *Service) selectResolution(ctx context.Context, selection bridge.Selection) (*resolutionTarget, error) {
 	if selection.ContextID != "" {
 		if selection.Root != "" || selection.Profile != "" || len(selection.Roots) > 0 {
 			return nil, failure(contract.CodeInvalidConfiguration, nil)
@@ -221,17 +242,11 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 		if err != nil {
 			return nil, failure(contract.CodeUnknownContext, err)
 		}
-		resolved, err := resolve(ctx, p, record.Context.Root, record.Context.Profile.Name, s.identity())
-		if err != nil {
-			return nil, err
-		}
-		if resolved.ID != selection.ContextID || resolved.ProjectRevision != record.Context.ProjectRevision {
+		if p.Revision != record.Context.ProjectRevision {
 			return nil, failure(contract.CodeStaleGeneration, nil)
 		}
-		if err := s.remember(resolved); err != nil {
-			return nil, err
-		}
-		return &resolved, nil
+		return &resolutionTarget{project: p, root: record.Context.Root, profile: record.Context.Profile.Name,
+			contextRevision: record.Context.ProjectRevision, explicit: true}, nil
 	}
 	root := selection.Root
 	explicit := root != ""
@@ -308,14 +323,38 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 	if len(candidates) > 1 && candidates[0].root == candidates[1].root && candidates[0].project.ID != candidates[1].project.ID {
 		return nil, failure(contract.CodeAmbiguousContext, nil)
 	}
-	resolved, err := resolve(ctx, candidates[0].project, canonical, selection.Profile, s.identity())
+	p := candidates[0].project
+	profile := selection.Profile
+	if profile == "" {
+		profile = p.DefaultProfile
+	}
+	return &resolutionTarget{project: p, root: canonical, profile: profile, explicit: explicit}, nil
+}
+
+func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*workspace.Context, error) {
+	target, err := s.selectResolution(ctx, selection)
+	if err != nil || target == nil {
+		return nil, err
+	}
+	return s.resolveTarget(ctx, selection, *target)
+}
+
+func (s *Service) resolveTarget(ctx context.Context, selection bridge.Selection, target resolutionTarget) (*workspace.Context, error) {
+	resolve := s.resolver.Resolve
+	if selection.Indexed {
+		resolve = s.resolver.ResolveIndexed
+	}
+	resolved, err := resolve(ctx, target.project, target.root, target.profile, s.identity())
 	if err != nil {
-		if !explicit {
-			if typed, ok := errors.AsType[*contract.Error](err); ok && typed.Data().Code == contract.CodeUnavailableRoot && !goMarker(canonical) {
+		if !target.explicit {
+			if typed, ok := errors.AsType[*contract.Error](err); ok && typed.Data().Code == contract.CodeUnavailableRoot && !goMarker(target.root) {
 				return nil, nil
 			}
 		}
 		return nil, err
+	}
+	if selection.ContextID != "" && (resolved.ID != selection.ContextID || resolved.ProjectRevision != target.contextRevision) {
+		return nil, failure(contract.CodeStaleGeneration, nil)
 	}
 	if err := s.remember(resolved); err != nil {
 		return nil, err
