@@ -414,7 +414,7 @@ func TestQueuedIndexedLookupsShareOneCheckoutProof(t *testing.T) {
 	}
 	for m.Status().Pending != 3 {
 		if err := ctx.Err(); err != nil {
-			t.Fatal("lookup cohort did not enter admission", err)
+			c.Assert(err, qt.IsNil, qt.Commentf("lookup cohort did not enter admission"))
 		}
 		runtime.Gosched()
 	}
