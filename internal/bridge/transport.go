@@ -255,8 +255,8 @@ func (t *Transport) waitCallCohort(ctx context.Context, request mcp.Request) (co
 // ShareCallCohortCheck runs one binding check for calls that arrived in the
 // same indexed transport burst. It does not retain evidence for a later burst.
 func ShareCallCohortCheck(ctx context.Context, check func(context.Context) error) error {
-	cohort, _ := ctx.Value(callCohortKey{}).(*callCohort)
-	if cohort == nil {
+	cohort, ok := ctx.Value(callCohortKey{}).(*callCohort)
+	if !ok {
 		return check(ctx)
 	}
 	cohort.checkMu.Lock()
