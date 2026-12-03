@@ -208,7 +208,8 @@ func TestConcurrentIndexedReadersRecheckGenerationAfterSave(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(resultText(t, answer), qt.Equals, "changed")
 	c.Assert(latest.Identity.Generation > before.Identity.Generation, qt.IsTrue)
-	c.Assert(m.Status().Active, qt.Equals, 1) // The first reader remains charged.
+	c.Assert(m.Status().Active, qt.Equals, 0)
+	c.Assert(m.Status().Pending, qt.Equals, 1) // The first reader retains its bounded pending charge.
 	close(release)
 	select {
 	case late := <-result:
@@ -406,6 +407,11 @@ func TestQueuedIndexedLookupsShareOneCheckoutProof(t *testing.T) {
 	}
 	go call()
 	go call()
+	select {
+	case <-secondStarted:
+	case <-ctx.Done():
+		t.Fatal("second immutable lookup occupied the native-work execution slot")
+	}
 	for m.Status().Pending != 3 {
 		if err := ctx.Err(); err != nil {
 			t.Fatal("lookup cohort did not enter admission", err)
@@ -413,11 +419,6 @@ func TestQueuedIndexedLookupsShareOneCheckoutProof(t *testing.T) {
 		runtime.Gosched()
 	}
 	close(releaseFirst)
-	select {
-	case <-secondStarted:
-	case <-ctx.Done():
-		t.Fatal("second lookup did not start")
-	}
 	// Exceed the observation's scheduler cushion. Only the manager barrier can
 	// keep the first lookup from starting a separate checkout proof.
 	time.Sleep(20 * time.Millisecond)

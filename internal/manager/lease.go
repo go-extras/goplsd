@@ -185,6 +185,13 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 		e.indexedReaders.Add(1)
 		detached = true
 		permit.leaveLane()
+		if cohort {
+			// Immutable indexed lookups retain bounded pending and byte budgets,
+			// but do not serialize behind the native-work execution budget. Let a
+			// simultaneous cohort reach its one checkout proof before any member
+			// can start a second observation wave.
+			permit.leaveExecution()
+		}
 	}
 	joinCohort := func(wait context.Context) error {
 		return permit.joinCohort(wait)
