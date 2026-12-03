@@ -370,16 +370,16 @@ scanned data per context; the broker stores fingerprints, not all file contents.
 Idle unleased keepers expire after five minutes. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
 
-An indexed read occupies an active-operation slot through the immutable lookup
-and result-size check. It retains its pending-request and byte budgets but yields
-the active slot before waiting for the checkout proof. This lets simultaneous
-queries for the same worktree reach the shared observation instead of serializing
-each filesystem proof behind the global execution limit. The per-client limit
-still bounds one agent to eight pending calls. When peers are queued for the
-same worktree, a reader waits at most 100 ms for their immutable lookups; a slow
-peer cannot block it indefinitely. The first indexed checkout proof then uses a
-5 ms scheduler cushion so the released cohort shares one complete observation.
-Callers that arrive during an active proof share the already queued successor.
+An indexed `CallTool` read releases its active-operation slot before the
+immutable lookup while retaining its pending-request and byte budgets. This lets
+simultaneous queries for the same worktree reach the shared observation instead
+of serializing behind the global execution limit. Snapshot reads retain their
+active slot through the lookup. The per-client limit still bounds one agent to
+eight pending calls. When peers are queued for the same worktree, a reader waits
+at most 100 ms for their immutable lookups; a slow peer cannot block it
+indefinitely. The first indexed checkout proof then uses a 5 ms scheduler
+cushion so the released cohort shares one complete observation. Callers that
+arrive during an active proof share the already queued successor.
 
 Tune explicit startup limits, for example:
 

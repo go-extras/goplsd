@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -272,35 +275,40 @@ func TestIndexedCallsJoinOneTransportCohort(t *testing.T) {
 	left, right := net.Pipe()
 	t.Cleanup(func() { c.Check(left.Close(), qt.IsNil); c.Check(right.Close(), qt.IsNil) })
 	wire := NewTransport(left, nil)
-	wire.enableCallCohorts(20 * time.Millisecond)
+	wire.enableCallCohorts(time.Hour)
 	written := make(chan error, 1)
 	go func() {
-		_, err := io.WriteString(right, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"one\"}}\n"+
-			"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"two\"}}\n")
+		var payload strings.Builder
+		for id := 1; id <= maxCalls; id++ {
+			_, _ = fmt.Fprintf(&payload, "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"tools/call\",\"params\":{\"name\":\"call-%d\"}}\n", id, id)
+		}
+		_, err := io.WriteString(right, payload.String())
 		written <- err
 	}()
-	firstMessage, err := wire.Read(t.Context())
-	c.Assert(err, qt.IsNil)
-	secondMessage, err := wire.Read(t.Context())
-	c.Assert(err, qt.IsNil)
+	messages := make([]*jsonrpc.Request, 0, maxCalls)
+	for range maxCalls {
+		message, err := wire.Read(t.Context())
+		c.Assert(err, qt.IsNil)
+		request, ok := message.(*jsonrpc.Request)
+		c.Assert(ok, qt.IsTrue)
+		messages = append(messages, request)
+	}
 	c.Assert(<-written, qt.IsNil)
-	first, ok := firstMessage.(*jsonrpc.Request)
-	c.Assert(ok, qt.IsTrue)
-	second, ok := secondMessage.(*jsonrpc.Request)
-	c.Assert(ok, qt.IsTrue)
+	first, second := messages[0], messages[1]
 	wire.mu.Lock()
 	firstCohort := wire.pending[first.ID].cohort
-	secondCohort := wire.pending[second.ID].cohort
+	for _, request := range messages[1:] {
+		c.Assert(wire.pending[request.ID].cohort, qt.Equals, firstCohort)
+	}
 	wire.mu.Unlock()
 	c.Assert(firstCohort, qt.IsNotNil)
-	c.Assert(secondCohort, qt.Equals, firstCohort)
 	extra, ok := first.Extra.(*mcp.RequestExtra)
 	c.Assert(ok, qt.IsTrue)
 	firstRequest := &mcp.ServerRequest[*mcp.ListToolsParams]{Extra: extra}
 	firstContext, err := wire.waitCallCohort(t.Context(), firstRequest)
 	c.Assert(err, qt.IsNil)
 	select {
-	case <-secondCohort.ready:
+	case <-firstCohort.ready:
 	default:
 		t.Fatal("transport cohort did not release all simultaneous calls")
 	}
@@ -326,6 +334,67 @@ func TestIndexedCallsJoinOneTransportCohort(t *testing.T) {
 	c.Assert(<-checked, qt.IsNil)
 	c.Assert(<-checked, qt.IsNil)
 	c.Assert(checks.Load(), qt.Equals, int32(1))
+}
+
+func TestWaitCallCohortPreservesContextCause(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+		code int64
+	}{
+		{"cancel", func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx, cancel
+		}, -32800},
+		{"deadline", func() (context.Context, context.CancelFunc) {
+			return context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		}, -32803},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			cohort := &callCohort{ready: make(chan struct{})}
+			wire := &Transport{pending: map[jsonrpc.ID]frame{}, writeMu: &sync.Mutex{}}
+			id, err := jsonrpc.MakeID("request")
+			c.Assert(err, qt.IsNil)
+			wire.pending[id] = frame{ticket: "ticket", cohort: cohort}
+			request := &mcp.ServerRequest[*mcp.ListToolsParams]{Extra: &mcp.RequestExtra{Header: http.Header{callHeader: {"ticket"}}}}
+			ctx, cancel := test.ctx()
+			defer cancel()
+			_, err = wire.waitCallCohort(ctx, request)
+			c.Assert(err, qt.ErrorIs, ctx.Err())
+			failure, ok := rpcError(err).(*jsonrpc.Error)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(failure.Code, qt.Equals, test.code)
+		})
+	}
+}
+
+func TestCallCohortFollowerRetriesCanceledLeaderCheck(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	cohort := &callCohort{checkDone: make(chan struct{})}
+	leaderContext, cancelLeader := context.WithCancel(context.WithValue(t.Context(), callCohortKey{}, cohort))
+	followerContext := context.WithValue(t.Context(), callCohortKey{}, cohort)
+	started := make(chan struct{})
+	var checks atomic.Int32
+	check := func(ctx context.Context) error {
+		if checks.Add(1) == 1 {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}
+	leaderDone := make(chan error, 1)
+	go func() { leaderDone <- ShareCallCohortCheck(leaderContext, check) }()
+	<-started
+	cancelLeader()
+	c.Assert(<-leaderDone, qt.ErrorIs, context.Canceled)
+	c.Assert(ShareCallCohortCheck(followerContext, check), qt.IsNil)
+	c.Assert(checks.Load(), qt.Equals, int32(2))
 }
 
 func TestTransportDeliveryPin(t *testing.T) {

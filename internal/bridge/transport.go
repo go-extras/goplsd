@@ -248,7 +248,7 @@ func (t *Transport) waitCallCohort(ctx context.Context, request mcp.Request) (co
 	case <-cohort.ready:
 		return context.WithValue(ctx, callCohortKey{}, cohort), nil
 	case <-ctx.Done():
-		return ctx, contract.NewError(contract.CodeCancelled, contract.Identity{}, ctx.Err())
+		return ctx, ctx.Err()
 	}
 }
 
@@ -279,6 +279,14 @@ func ShareCallCohortCheck(ctx context.Context, check func(context.Context) error
 		cohort.checkMu.Lock()
 		err := cohort.checkErr
 		cohort.checkMu.Unlock()
+		// A leader's context belongs only to that request. Its cancellation
+		// cannot establish the binding for live followers in the same cohort.
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return check(ctx)
+		}
 		return err
 	case <-ctx.Done():
 		return ctx.Err()

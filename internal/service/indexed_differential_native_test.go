@@ -145,9 +145,15 @@ func TestIndexedMCPDifferentialEdits(t *testing.T) {
 	c.Assert(os.WriteFile(applicationPath, []byte(applicationEdit), 0o600), qt.IsNil)
 	info, err := os.Stat(applicationPath)
 	c.Assert(err, qt.IsNil)
-	c.Assert(time.Until(info.ModTime().Add(2*time.Second)) > 0, qt.IsTrue,
+	requestStarted := time.Now()
+	c.Assert(requestStarted.Before(info.ModTime().Add(2*time.Second)), qt.IsTrue,
 		qt.Commentf("edited file is not inside the young-file window: %s", info.ModTime()))
-	compareIndexedWithNative(t, ctx, f, mainIndex, f.root, differentialProbes)
+	applicationResults := readIndexedLocations(t, ctx, mainIndex, f.root, differentialProbes)
+	// #nosec G304 -- applicationPath is inside this test's owned temporary repository.
+	applicationBytes, err := os.ReadFile(applicationPath)
+	c.Assert(err, qt.IsNil)
+	c.Assert(applicationBytes, qt.DeepEquals, []byte(applicationEdit))
+	compareIndexedResultsWithNative(t, ctx, f, f.root, differentialProbes, applicationResults)
 	afterApplication := f.s.index.status()
 	c.Assert(afterApplication.TypeChecks-beforeApplication.TypeChecks, qt.Equals, 1)
 	c.Assert(afterApplication.ArtifactHits > beforeApplication.ArtifactHits, qt.IsTrue,
@@ -188,14 +194,35 @@ func compareIndexedWithNative(t *testing.T, ctx context.Context, fixture *editor
 	root string, probes []differentialProbe,
 ) map[string][][]indexLocation {
 	t.Helper()
-	c := qt.New(t)
-	oracle, closeOracle := openDifferentialOracle(t, ctx, fixture, root)
-	defer closeOracle()
+	results := readIndexedLocations(t, ctx, indexed, root, probes)
+	compareIndexedResultsWithNative(t, ctx, fixture, root, probes, results)
+	return results
+}
+
+func readIndexedLocations(t *testing.T, ctx context.Context, indexed *mcp.ClientSession,
+	root string, probes []differentialProbe,
+) map[string][][]indexLocation {
+	t.Helper()
 	results := make(map[string][][]indexLocation, len(probes))
 	for _, probe := range probes {
 		arguments := indexedProbeArguments(t, root, probe)
 		definition := callIndexedTool(t, ctx, indexed, indexDefinition, arguments).Locations
 		references := callIndexedTool(t, ctx, indexed, indexReferences, arguments).Locations
+		results[probe.name] = [][]indexLocation{definition, references}
+	}
+	return results
+}
+
+func compareIndexedResultsWithNative(t *testing.T, ctx context.Context, fixture *editorFixture,
+	root string, probes []differentialProbe, results map[string][][]indexLocation,
+) {
+	t.Helper()
+	c := qt.New(t)
+	oracle, closeOracle := openDifferentialOracle(t, ctx, fixture, root)
+	defer closeOracle()
+	for _, probe := range probes {
+		definition := results[probe.name][0]
+		references := results[probe.name][1]
 		nativeDefinition := nativeProbeLocations(t, ctx, oracle, root, probe, false)
 		nativeReferences := nativeProbeLocations(t, ctx, oracle, root, probe, true)
 		sortIndexLocations(definition)
@@ -204,9 +231,7 @@ func compareIndexedWithNative(t *testing.T, ctx context.Context, fixture *editor
 		sortIndexLocations(nativeReferences)
 		c.Assert(definition, qt.DeepEquals, nativeDefinition, qt.Commentf("%s definition", probe.name))
 		c.Assert(references, qt.DeepEquals, nativeReferences, qt.Commentf("%s references", probe.name))
-		results[probe.name] = [][]indexLocation{definition, references}
 	}
-	return results
 }
 
 func indexedProbeArguments(t *testing.T, root string, probe differentialProbe) map[string]any {

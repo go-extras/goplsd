@@ -30,7 +30,11 @@ func TestValidateEquivalentContentRejectsTransformedBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = root.Close() })
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	entries := map[string]Fingerprint{path: {
 		Digest: sha256.Sum256([]byte("package source\n")), Size: info.Size(), Mode: info.Mode(), Modified: info.ModTime(),
 	}}

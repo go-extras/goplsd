@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -58,10 +59,22 @@ class Tree:
         return self.tree.cpu_seconds()
 
 
+def valid_cpu_seconds(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def cpu_change(before, after):
-    if before is None or after is None or after < before:
+    if not valid_cpu_seconds(before) or not valid_cpu_seconds(after) or after < before:
         return None
     return after - before
+
+
+def begin_boundary(begin, tree):
+    """Release queued work even when the initial product-tree sample fails."""
+    try:
+        return tree.cpu_seconds()
+    finally:
+        begin.set()
 
 
 def tool_record(go, executable):
@@ -118,9 +131,8 @@ def boundary(args, env, runtime, arm, tree, clients, initial, added):
             for client, probes in zip(clients, initial, strict=True)
         ]
         added_job = pool.submit(addition) if added is not None else None
-        before = tree.cpu_seconds()
         started = time.monotonic_ns()
-        begin.set()
+        before = begin_boundary(begin, tree)
         background_answers = [job.result() for job in background_jobs]
         added_answer = added_job.result() if added_job else None
         after = tree.cpu_seconds()
@@ -170,15 +182,19 @@ def execute_cell(args, arm, scenario, initial, added):
                     or service_after["editorSessions"]
                 ):
                     raise ValueError("indexed boundary has an unexpected product topology")
-                return {
+                complete = valid_cpu_seconds(measured["cpuSeconds"])
+                result = {
                     "arm": arm,
                     "scenario": scenario,
                     "initial": readiness,
                     "boundary": measured,
                     "serviceBefore": service_before,
                     "serviceAfter": service_after,
-                    "complete": True,
+                    "complete": complete,
                 }
+                if not complete:
+                    result["failure"] = "invalid process-tree CPU measurement"
+                return result
 
 
 def summarize(rows):
@@ -189,7 +205,8 @@ def summarize(rows):
             selected = [
                 row["boundary"]["cpuSeconds"]
                 for row in rows
-                if row.get("complete") and row["arm"] == arm and row["scenario"] == scenario
+                if row.get("complete") and valid_cpu_seconds(row["boundary"].get("cpuSeconds"))
+                and row["arm"] == arm and row["scenario"] == scenario
             ]
             by_scenario[scenario] = {
                 "n": len(selected),

@@ -22,7 +22,7 @@ const (
 	indexReferences      = "goplsd_index_references"
 	indexBatch           = "goplsd_index_batch"
 	maxIndexBatchQueries = 16
-	indexedInstructions  = "The saved-file index provides scoped definitions and references. When a task needs more than one query, send all queries in one goplsd_index_batch call so the checkout is verified once. Use an individual tool only for a single query, and use a separate native MCP connection for other Go operations."
+	indexedInstructions  = "The saved-file index provides scoped definitions and references. When a task needs more than one query, send batches of at most 16 queries in goplsd_index_batch calls so each checkout is verified as few times as possible. Use an individual tool only for a single query, and use a separate native MCP connection for other Go operations."
 	indexedBatchHelp     = "Send multiple definition and references queries together; the service verifies one saved-file snapshot for the whole batch."
 )
 

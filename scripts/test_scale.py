@@ -169,6 +169,18 @@ class ScaleTests(unittest.TestCase):
             self.assertTrue(labels)
             self.assertEqual(labels[0].attrib["x"], "177")
 
+    def test_indexed_comparison_selects_single_operation_metric(self):
+        self.assertEqual(
+            compare_indexed_observations.semantic_latency_metric(
+                {"samples": {"operation": "definition"}}
+            ),
+            ("warmOperationMs", "Median definition"),
+        )
+        self.assertEqual(
+            compare_indexed_observations.semantic_latency_metric({"samples": {}}),
+            ("warmPairMs", "Median definition and references"),
+        )
+
     def test_indexed_comparison_identifies_the_executed_binary(self):
         data = {
             "brokerSHA256": "broker",

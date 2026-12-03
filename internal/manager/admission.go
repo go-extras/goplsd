@@ -201,9 +201,9 @@ func (p *permit) leaveLane() {
 }
 
 // leaveExecution releases the global execution slot while retaining the
-// bounded pending-request and byte budgets. Indexed readers call this only
-// after their immutable lookup and result-size check, before joining the
-// checkout observation shared by peer requests.
+// bounded pending-request and byte budgets. Indexed CallTool readers call this
+// before their immutable lookup so peers can reach the same checkout proof;
+// snapshot readers retain their slot through the lookup.
 func (p *permit) leaveExecution() {
 	m, a := p.manager, p.request
 	m.mu.Lock()

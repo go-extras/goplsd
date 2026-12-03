@@ -129,12 +129,22 @@ func (b *Observation[T]) scheduleStart() {
 		b.start()
 		return
 	}
+	batch := b.pending
 	b.startTimer = time.AfterFunc(b.startDelay, func() {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		b.startTimer = nil
-		b.start()
+		b.startScheduled(batch)
 	})
+}
+
+func (b *Observation[T]) startScheduled(batch *observationBatch[T]) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// A stopped timer may already have queued its callback. Do not let that
+	// stale callback clear or start the replacement batch's timer.
+	if b.closed || b.pending != batch {
+		return
+	}
+	b.startTimer = nil
+	b.start()
 }
 
 // start runs under mu. The batch owns the worker context until the last
