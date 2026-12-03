@@ -5,7 +5,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
-import os
 from pathlib import Path
 import random
 import shutil
@@ -162,11 +161,13 @@ def churn(args, env, origin, sandbox, record):
                     current = origin / "scale.go"
                     before = current.stat()
                     current.write_text(source("OtherMarker"), encoding="utf-8")
-                    os.utime(current, ns=(before.st_atime_ns, before.st_mtime_ns))
+                    after = current.stat()
+                    if after.st_mtime_ns == before.st_mtime_ns:
+                        raise ValueError("ordinary save did not advance the source modification time")
                     changed = time.monotonic_ns()
                     marker(main_agent, "Marker", "OtherMarker")
                     record({"cacheState": phase, "cycle": index, "state": "complete", "ms": (time.monotonic_ns() - changed) / 1e6,
-                            "sameMtime": current.stat().st_mtime_ns == before.st_mtime_ns})
+                            "mtimeAdvanced": after.st_mtime_ns > before.st_mtime_ns})
                 phase = "worktree_churn"
             status = json.loads(scale.run(args.broker, "project", "list", "--json", "--runtime-dir", runtime, env=launch))["result"]
             child_reg = next(item for item in status if item["root"] == str(child))
