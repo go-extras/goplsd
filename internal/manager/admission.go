@@ -8,12 +8,13 @@ import (
 )
 
 type admission struct {
-	client   string
-	bytes    int64
-	ready    chan struct{}
-	granted  bool
-	released bool
-	lane     *entry
+	client    string
+	bytes     int64
+	ready     chan struct{}
+	granted   bool
+	executing bool
+	released  bool
+	lane      *entry
 }
 type permit struct {
 	manager *Manager
@@ -121,6 +122,7 @@ func (m *Manager) dispatchLocked() {
 				delete(m.queues, client)
 			}
 			a.granted = true
+			a.executing = true
 			m.active++
 			close(a.ready)
 			granted = true
@@ -168,6 +170,22 @@ func (p *permit) leaveLane() {
 	m.dispatchLocked()
 }
 
+// leaveExecution releases the global execution slot while retaining the
+// bounded pending-request and byte budgets. Indexed readers call this only
+// after their immutable lookup and result-size check, before joining the
+// checkout observation shared by peer requests.
+func (p *permit) leaveExecution() {
+	m, a := p.manager, p.request
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if a.released || !a.granted || !a.executing {
+		return
+	}
+	a.executing = false
+	m.active--
+	m.dispatchLocked()
+}
+
 func (p *permit) release() {
 	p.once.Do(func() {
 		m, a := p.manager, p.request
@@ -181,7 +199,9 @@ func (p *permit) release() {
 			delete(m.clientPending, a.client)
 		}
 		if a.granted {
-			m.active--
+			if a.executing {
+				m.active--
+			}
 			if a.lane != nil {
 				<-a.lane.op
 			}

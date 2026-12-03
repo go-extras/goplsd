@@ -146,7 +146,7 @@ type Options struct {
 }
 
 func DefaultOptions() Options {
-	return Options{MaxContexts: 8, MaxInitializations: 2, MaxPending: 64,
+	return Options{MaxContexts: 8, MaxInitializations: 2, MaxPending: 128,
 		MaxPendingPerClient: 8, MaxConcurrent: 8, MaxQueuedBytes: 8 << 20,
 		MaxResultBytes: 4 << 20, MaxFiles: 100000, MaxInventoryBytes: 512 << 20,
 		MaxRegistrations: 128, MaxSessionsPerShard: 100, IdleTTL: 5 * time.Minute,

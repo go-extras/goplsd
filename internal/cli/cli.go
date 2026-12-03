@@ -232,7 +232,7 @@ func parse(operation string, args []string) (options, error) {
 	fs.IntVar(&opt.maxBackends, "max-backends", 4, "maximum process shards")
 	fs.IntVar(&opt.maxContexts, "max-contexts", 8, "maximum warm keepers")
 	fs.IntVar(&opt.maxInitializing, "max-initializing", 2, "maximum simultaneous initializations")
-	fs.IntVar(&opt.maxPending, "max-pending", 64, "maximum pending requests")
+	fs.IntVar(&opt.maxPending, "max-pending", 128, "maximum pending requests")
 	fs.IntVar(&opt.maxConcurrent, "max-concurrent", 8, "maximum dispatched requests")
 	fs.IntVar(&opt.maxFiles, "max-files", 100000, "maximum inventory files per context")
 	fs.DurationVar(&opt.idleTTL, "idle-ttl", 5*time.Minute, "unleased keeper TTL")

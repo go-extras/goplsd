@@ -277,6 +277,77 @@ func TestIndexedDeliveryRequiresCheckoutProofOnly(t *testing.T) {
 	c.Assert(externalCalls.Load(), qt.Equals, int32(0))
 }
 
+func TestIndexedProofDoesNotOccupyExecutionSlot(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	lookedUp := make(chan struct{}, 3)
+	f := &fakeFactory{onCall: func(_ context.Context, session *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+		lookedUp <- struct{}{}
+		return nativeResult(session.loaded), nil
+	}}
+	m := newTestManager(t, f, func(options *Options) {
+		options.MaxConcurrent = 1
+		options.MaxPending = 3
+		options.MaxPendingPerClient = 3
+	})
+	spec := fixture(t, "indexed-proof-execution")
+	spec.Indexed = true
+	lease := acquire(t, m, spec, "reader")
+	snapshot := lease.entry.inventory
+	lease.entry.indexedInventory.Close()
+	proofStarted, releaseProof := make(chan struct{}), make(chan struct{})
+	var scans atomic.Int32
+	lease.entry.indexedInventory = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
+		if scans.Add(1) == 1 {
+			close(proofStarted)
+			select {
+			case <-releaseProof:
+			case <-ctx.Done():
+				return watch.Snapshot{}, ctx.Err()
+			}
+		}
+		return snapshot, nil
+	})
+
+	type outcome struct {
+		result *mcp.CallToolResult
+		err    error
+	}
+	answers := make(chan outcome, 3)
+	call := func() {
+		result, _, err := lease.CallTool(ctx, &mcp.CallToolParams{Name: "goplsd_index_definition"}, 0)
+		answers <- outcome{result: result, err: err}
+	}
+	go call()
+	select {
+	case <-proofStarted:
+	case <-ctx.Done():
+		t.Fatal("first checkout proof did not start")
+	}
+	go call()
+	go call()
+	for range 3 {
+		select {
+		case <-lookedUp:
+		case <-ctx.Done():
+			t.Fatal("queued indexed lookup did not pass the occupied proof", ctx.Err())
+		}
+	}
+	close(releaseProof)
+	for range 3 {
+		select {
+		case answer := <-answers:
+			c.Assert(answer.err, qt.IsNil)
+			c.Assert(resultText(t, answer.result), qt.Equals, "initial")
+		case <-ctx.Done():
+			t.Fatal("indexed lookup did not complete", ctx.Err())
+		}
+	}
+	c.Assert(m.Status().Active, qt.Equals, 0)
+	c.Assert(m.Status().Pending, qt.Equals, 0)
+}
+
 func TestIndexedPinnedDependencyFailureIsNotPolled(t *testing.T) {
 	c := qt.New(t)
 	witnessErr := errors.New("external witness failed")

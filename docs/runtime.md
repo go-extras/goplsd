@@ -362,13 +362,20 @@ are outside the headless M1 interface.
 ## Limits and recovery
 
 Defaults are eight warm contexts, two simultaneous initializations, eight active
-operations, 64 pending operations, eight pending per client, 8 MiB queued request
+operations, 128 pending operations, eight pending per client, 8 MiB queued request
 bytes, 1 MiB input frames and 4 MiB results. A slow socket writer has five seconds
 to accept a result. Connection admission is bounded at 64. Notification queues
 are bounded independently. Inventory defaults are 100,000 files and 512 MiB of
 scanned data per context; the broker stores fingerprints, not all file contents.
 Idle unleased keepers expire after five minutes. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
+
+An indexed read occupies an active-operation slot through the immutable lookup
+and result-size check. It retains its pending-request and byte budgets but yields
+the active slot before waiting for the checkout proof. This lets simultaneous
+queries for the same worktree reach the shared observation instead of serializing
+each filesystem proof behind the global execution limit. The per-client limit
+still bounds one agent to eight pending calls.
 
 Tune explicit startup limits, for example:
 
