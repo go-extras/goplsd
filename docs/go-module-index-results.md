@@ -25,9 +25,9 @@ The change has a measurable CPU benefit but is not a latency breakthrough:
 The larger result comes from the shared semantic architecture rather than this
 single switch. In the production `goplsd mcp --indexed` comparison on Linux,
 ten agents used 96.2% less steady PSS and 93.5% less attach CPU than retained
-sessions in one shared gopls daemon. The definition-plus-references p50 was
-105.9% of that shared-gopls control and p95 was 12.8% lower, within the 110%
-target from issue #44.
+sessions in one shared gopls daemon. This historical comparison sent definition
+and references as two separate indexed calls. It reports the cost of those
+individual calls; it is not the issue #44 batch-latency acceptance measurement.
 
 ![Linux ten-agent comparison](scale-figures/linux-agent-worktrees-production.svg)
 
@@ -52,8 +52,9 @@ from the five observations and uses nearest-rank p95. Lower is better.
 Against the shared daemon, goplsd was 2.31 times faster to attach, used 93.5%
 less attach CPU, 27.1% less warm CPU, and 96.2% less steady PSS. Definition p50
 was 141.6% slower, references p50 was 23.4% faster, the combined p50 was 5.9%
-slower, and combined p95 was 12.8% faster. The combined pair remained within
-the declared 10% latency budget.
+slower, and combined p95 was 12.8% faster. The combined pair is descriptive: the
+frozen acceptance threshold compares one `goplsd_index_batch` call with the two
+corresponding gopls calls.
 
 The shared daemon was noisy. Its per-process pair p50 ranged from 104 to 226 ms,
 while goplsd ranged from 186 to 202 ms. In matched-repeat analysis, goplsd won
@@ -71,7 +72,9 @@ tradeoff, not evidence that the shared daemon is universally faster.
 
 This series does not replace the issue #44 10-to-11 admission measurement. It
 establishes the matched ten-agent production topology, separate-call latency,
-and Linux resource result.
+and Linux resource result. The final cross-platform batch, individual-operation,
+incremental-CPU, and correctness results are reported in
+[the indexed-agent acceptance report](indexed-agent-acceptance.md).
 
 ## Module-index A/B
 

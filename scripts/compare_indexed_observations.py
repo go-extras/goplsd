@@ -18,6 +18,13 @@ WORKLOAD_KEYS = ("format", "platform", "fixture", "variant", "cache", "cgroup", 
 PALETTE = (("#526695", "o"), ("#b65f16", "s"), ("#0b796e", "D"), ("#8d4d8b", "^"), ("#424c58", "x"))
 
 
+def semantic_latency_metric(workload):
+    operation = workload["samples"].get("operation")
+    if operation:
+        return "warmOperationMs", f"Median {operation}"
+    return "warmPairMs", "Median definition and references"
+
+
 def build_identity(data, native):
     if native:
         vcs = data.get("backendVCS", {})
@@ -137,7 +144,8 @@ def plot_bursts(rows, output, styles, metrics, title):
                 continue
             stats = row[metric]
             extent = [[(value - stats["min"]) / divisor], [(stats["max"] - value) / divisor]]
-            bar = axis.barh(i, value / divisor, color=color, xerr=extent if stats["n"] > 1 and metric != "warmPairMs" else None)
+            no_error_bar = metric in ("warmPairMs", "warmOperationMs")
+            bar = axis.barh(i, value / divisor, color=color, xerr=extent if stats["n"] > 1 and not no_error_bar else None)
             axis.bar_label(bar, fmt="%.2f", padding=5)
         axis.set_title(label)
         axis.set_yticks(range(len(rows)), [styles[row["arm"]][0] for row in rows] if axis is axes[0] else [])
@@ -199,6 +207,7 @@ def main():
     if args.figure:
         styles = {name: (name, *style) for name, style in zip(names, PALETTE)}
         clients = result["workload"]["samples"].get("clientsPerWorktree", 1)
+        latency_metric, latency_label = semantic_latency_metric(result["workload"])
         if result["workload"]["samples"].get("pssByRole") and {(row["scenario"], row["contexts"]) for row in result["rows"]} == {("mixed-editor", 10)}:
             plot_pss_by_role(result["rows"], args.figure, styles)
         elif result["workload"]["saveVariant"] == "module-comment-reconnect":
@@ -207,12 +216,12 @@ def main():
                        ("attachSeconds", "Initial connection", 1))
             plot_bursts(result["rows"], args.figure, styles, metrics, "Reconnect after a go.mod comment edit")
         elif result["workload"]["saveVariant"] == "body" and {(row["scenario"], row["contexts"]) for row in result["rows"]} == {("saved", 1)}:
-            metrics = (("warmPairMs", "Median definition and references", 1000),
+            metrics = ((latency_metric, latency_label, 1000),
                        ("saveToCorrectMs", "Save to verified answer", 1000),
                        ("warmCPUSeconds", "CPU for the warm burst", 1))
             plot_bursts(result["rows"], args.figure, styles, metrics, "Warm requests and a saved function-body edit")
         elif clients > 1 and {(row["scenario"], row["contexts"]) for row in result["rows"]} == {("saved", 1)}:
-            metrics = (("warmPairMs", "Median definition and references", 1000),
+            metrics = ((latency_metric, latency_label, 1000),
                        ("warmWallSeconds", "Full concurrent burst", 1),
                        ("warmCPUSeconds", "CPU for the burst", 1))
             plot_bursts(result["rows"], args.figure, styles, metrics, f"{clients} MCP clients sharing one indexed worktree")
@@ -222,7 +231,7 @@ def main():
                 plot(result["rows"], args.figure, styles=styles, title=title)
             except ModuleNotFoundError:
                 metrics = (("steadyPSSMiB", "Steady product PSS (GiB)", 1024),
-                           ("warmPairMs", "Definition and references (s)", 1000),
+                           (latency_metric, latency_label, 1000),
                            ("warmCPUSeconds", "CPU for warm burst (s)", 1))
                 plot_svg_bars(result["rows"], args.figure, styles, metrics, title)
 

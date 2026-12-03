@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,17 +24,18 @@ import (
 )
 
 type testRouter struct {
-	mu          sync.Mutex
-	selections  []Selection
-	clients     []string
-	released    atomic.Int32
-	releases    chan string
-	started     chan string
-	calls       atomic.Int32
-	onCall      func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error)
-	pinError    error
-	inactive    bool
-	attachError error
+	mu           sync.Mutex
+	selections   []Selection
+	clients      []string
+	released     atomic.Int32
+	releases     chan string
+	started      chan string
+	calls        atomic.Int32
+	onCall       func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error)
+	bindingCheck func(context.Context) error
+	pinError     error
+	inactive     bool
+	attachError  error
 }
 
 func (r *testRouter) Attach(_ context.Context, selection Selection, clientID string) (Binding, error) {
@@ -78,6 +82,11 @@ func (b *testBinding) ListTools(context.Context, *mcp.ListToolsParams, uint64) (
 }
 func (b *testBinding) CallTool(ctx context.Context, params *mcp.CallToolParams, _ uint64) (*mcp.CallToolResult, manager.Metadata, error) {
 	b.router.calls.Add(1)
+	if b.router.bindingCheck != nil {
+		if err := ShareCallCohortCheck(ctx, b.router.bindingCheck); err != nil {
+			return nil, b.metadata(), err
+		}
+	}
 	if b.router.onCall != nil {
 		result, err := b.router.onCall(ctx, b, params)
 		return result, b.metadata(), err
@@ -120,12 +129,22 @@ func connectTest(t *testing.T, router *testRouter, selection Selection, options 
 }
 
 func connectClientTest(t *testing.T, router *testRouter, selection Selection, client *mcp.Client) (*mcp.ClientSession, func()) {
+	return connectClientTestWithServerTransport(t, router, selection, client, nil)
+}
+
+func connectClientTestWithServerTransport(t *testing.T, router *testRouter, selection Selection, client *mcp.Client,
+	prepare func(*Transport),
+) (*mcp.ClientSession, func()) {
 	t.Helper()
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	left, right := net.Pipe()
+	serverTransport := NewTransport(left, nil)
+	if prepare != nil {
+		prepare(serverTransport)
+	}
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, NewTransport(left, nil), router, selection, nil) }()
+	go func() { done <- Run(ctx, serverTransport, router, selection, nil) }()
 	session, err := client.Connect(ctx, NewTransport(right, nil), &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	c.Assert(err, qt.IsNil)
 	var once sync.Once
@@ -264,6 +283,178 @@ func TestTransportAdmissionAndCancellation(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("reader did not stop")
 	}
+}
+
+func TestIndexedCallsJoinOneTransportCohort(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	left, right := net.Pipe()
+	t.Cleanup(func() { c.Check(left.Close(), qt.IsNil); c.Check(right.Close(), qt.IsNil) })
+	wire := NewTransport(left, nil)
+	wire.enableCallCohorts(time.Hour)
+	written := make(chan error, 1)
+	go func() {
+		var payload strings.Builder
+		for id := 1; id <= maxCalls; id++ {
+			_, _ = fmt.Fprintf(&payload, "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"tools/call\",\"params\":{\"name\":\"call-%d\"}}\n", id, id)
+		}
+		_, err := io.WriteString(right, payload.String())
+		written <- err
+	}()
+	messages := make([]*jsonrpc.Request, 0, maxCalls)
+	for range maxCalls {
+		message, err := wire.Read(t.Context())
+		c.Assert(err, qt.IsNil)
+		request, ok := message.(*jsonrpc.Request)
+		c.Assert(ok, qt.IsTrue)
+		messages = append(messages, request)
+	}
+	c.Assert(<-written, qt.IsNil)
+	first, second := messages[0], messages[1]
+	wire.mu.Lock()
+	firstCohort := wire.pending[first.ID].cohort
+	for _, request := range messages[1:] {
+		c.Assert(wire.pending[request.ID].cohort, qt.Equals, firstCohort)
+	}
+	wire.mu.Unlock()
+	c.Assert(firstCohort, qt.IsNotNil)
+	extra, ok := first.Extra.(*mcp.RequestExtra)
+	c.Assert(ok, qt.IsTrue)
+	firstRequest := &mcp.ServerRequest[*mcp.ListToolsParams]{Extra: extra}
+	firstContext, err := wire.waitCallCohort(t.Context(), firstRequest)
+	c.Assert(err, qt.IsNil)
+	select {
+	case <-firstCohort.ready:
+	default:
+		t.Fatal("transport cohort did not release all simultaneous calls")
+	}
+	extra, ok = second.Extra.(*mcp.RequestExtra)
+	c.Assert(ok, qt.IsTrue)
+	secondRequest := &mcp.ServerRequest[*mcp.ListToolsParams]{Extra: extra}
+	secondContext, err := wire.waitCallCohort(t.Context(), secondRequest)
+	c.Assert(err, qt.IsNil)
+	started, release := make(chan struct{}), make(chan struct{})
+	var checks atomic.Int32
+	check := func(context.Context) error {
+		if checks.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return nil
+	}
+	checked := make(chan error, 2)
+	go func() { checked <- ShareCallCohortCheck(firstContext, check) }()
+	<-started
+	go func() { checked <- ShareCallCohortCheck(secondContext, check) }()
+	close(release)
+	c.Assert(<-checked, qt.IsNil)
+	c.Assert(<-checked, qt.IsNil)
+	c.Assert(checks.Load(), qt.Equals, int32(1))
+}
+
+func TestWaitCallCohortPreservesContextCause(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+		code int64
+	}{
+		{"cancel", func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx, cancel
+		}, -32800},
+		{"deadline", func() (context.Context, context.CancelFunc) {
+			return context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		}, -32803},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			cohort := &callCohort{ready: make(chan struct{})}
+			wire := &Transport{pending: map[jsonrpc.ID]frame{}, writeMu: &sync.Mutex{}}
+			id, err := jsonrpc.MakeID("request")
+			c.Assert(err, qt.IsNil)
+			wire.pending[id] = frame{ticket: "ticket", cohort: cohort}
+			request := &mcp.ServerRequest[*mcp.ListToolsParams]{Extra: &mcp.RequestExtra{Header: http.Header{callHeader: {"ticket"}}}}
+			ctx, cancel := test.ctx()
+			defer cancel()
+			_, err = wire.waitCallCohort(ctx, request)
+			c.Assert(err, qt.ErrorIs, ctx.Err())
+			failure, ok := rpcError(err).(*jsonrpc.Error)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(failure.Code, qt.Equals, test.code)
+		})
+	}
+}
+
+func TestCallCohortFollowerRetriesCanceledLeaderCheck(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	cohort := &callCohort{checkDone: make(chan struct{})}
+	leaderContext, cancelLeader := context.WithCancel(context.WithValue(t.Context(), callCohortKey{}, cohort))
+	followerContext := context.WithValue(t.Context(), callCohortKey{}, cohort)
+	started := make(chan struct{})
+	var checks atomic.Int32
+	check := func(ctx context.Context) error {
+		if checks.Add(1) == 1 {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}
+	leaderDone := make(chan error, 1)
+	go func() { leaderDone <- ShareCallCohortCheck(leaderContext, check) }()
+	<-started
+	cancelLeader()
+	c.Assert(<-leaderDone, qt.ErrorIs, context.Canceled)
+	c.Assert(ShareCallCohortCheck(followerContext, check), qt.IsNil)
+	c.Assert(checks.Load(), qt.Equals, int32(2))
+}
+
+func TestIndexedBridgeRetriesBindingCheckAfterLeaderCancellation(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	var checks atomic.Int32
+	router := &testRouter{bindingCheck: func(context.Context) error {
+		if checks.Add(1) == 1 {
+			return context.Canceled
+		}
+		return nil
+	}}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"},
+		&mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
+	session, _ := connectClientTestWithServerTransport(t, router, Selection{Root: "/indexed", Indexed: true}, client,
+		func(wire *Transport) { wire.enableCallCohorts(time.Hour) })
+	type outcome struct {
+		result *mcp.CallToolResult
+		err    error
+	}
+	outcomes := make(chan outcome, maxCalls)
+	for range maxCalls {
+		go func() {
+			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native"})
+			outcomes <- outcome{result: result, err: err}
+		}()
+	}
+	succeeded, canceled := 0, 0
+	for range maxCalls {
+		observed := <-outcomes
+		if observed.err == nil {
+			c.Assert(observed.result.IsError, qt.IsFalse)
+			succeeded++
+			continue
+		}
+		failure, ok := errors.AsType[*jsonrpc.Error](observed.err)
+		c.Assert(ok, qt.IsTrue)
+		c.Assert(failure.Code, qt.Equals, int64(-32800))
+		canceled++
+	}
+	c.Assert(succeeded, qt.Equals, maxCalls-1)
+	c.Assert(canceled, qt.Equals, 1)
+	c.Assert(checks.Load(), qt.Equals, int32(maxCalls))
+	c.Assert(router.calls.Load(), qt.Equals, int32(maxCalls))
 }
 
 func TestTransportDeliveryPin(t *testing.T) {

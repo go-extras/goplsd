@@ -81,6 +81,7 @@ func TestEquivalentLinkedWorktreeSeedsInventoryAndDirtyTreeFallsBack(t *testing.
 
 	old := time.Now().Add(-time.Hour).Truncate(time.Second)
 	for _, root := range []string{repository, equivalent, transformed, dirty} {
+		// #nosec G302 -- this is a directory inside the test-owned repository.
 		c.Assert(os.Chmod(filepath.Join(root, "pkg"), 0o700), qt.IsNil)
 		for _, name := range names {
 			path := filepath.Join(root, name)

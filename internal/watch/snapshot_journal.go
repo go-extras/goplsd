@@ -3,7 +3,10 @@ package watch
 import (
 	"context"
 	"errors"
+	"time"
 )
+
+const checkoutProofCohortWindow = 5 * time.Millisecond
 
 // SnapshotJournal is a fail-closed kernel observation established around a
 // complete inventory scan. It proves only that no selected filesystem change
@@ -92,7 +95,8 @@ func NewSnapshotObservation(options Options, initial Snapshot, onScan func(Snaps
 // NewCheckoutSnapshotObservation uses the indexed checkout verifier when
 // the platform has no authoritative event journal for this observation.
 func NewCheckoutSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot)) *Observation[Snapshot] {
-	return newSnapshotObservation(options, initial, onScan, reuseUnchangedSnapshot)
+	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan, reuse: reuseUnchangedSnapshot}
+	return newDelayedObservationWithCleanup(state.scan, state.close, checkoutProofCohortWindow)
 }
 
 func newSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot), reuse snapshotReuse) *Observation[Snapshot] {

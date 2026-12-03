@@ -488,7 +488,9 @@ type checkedBinding struct {
 }
 
 func (b *checkedBinding) check(ctx context.Context) error {
-	return b.service.checkResolution(ctx, b.resolved)
+	return bridge.ShareCallCohortCheck(ctx, func(ctx context.Context) error {
+		return b.service.checkResolution(ctx, b.resolved)
+	})
 }
 
 func (s *Service) checkResolution(ctx context.Context, previous workspace.Context) error {

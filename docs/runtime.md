@@ -141,7 +141,9 @@ specifies `operation` as `definition` or `references`, along with its `uri`
 and `byteOffset`. Reference entries may include `includeDeclaration`.
 The response contains an ordered `results` array with `locations` for each
 entry. A failed lookup, invalidated snapshot, or exceeded result limit fails
-the call as a whole.
+the call as a whole. Agents should send every saved-file query needed for one
+task in a single batch so the checkout is verified once. The individual tools
+are intended for tasks that need only one query.
 
 Single-tool results carry `engine`, `coverage`, and `locations` in
 `structuredContent`. Batch results carry `engine`, `coverage`, and `results`.
@@ -360,13 +362,24 @@ are outside the headless M1 interface.
 ## Limits and recovery
 
 Defaults are eight warm contexts, two simultaneous initializations, eight active
-operations, 64 pending operations, eight pending per client, 8 MiB queued request
+operations, 128 pending operations, eight pending per client, 8 MiB queued request
 bytes, 1 MiB input frames and 4 MiB results. A slow socket writer has five seconds
 to accept a result. Connection admission is bounded at 64. Notification queues
 are bounded independently. Inventory defaults are 100,000 files and 512 MiB of
 scanned data per context; the broker stores fingerprints, not all file contents.
 Idle unleased keepers expire after five minutes. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
+
+An indexed `CallTool` read releases its active-operation slot before the
+immutable lookup while retaining its pending-request and byte budgets. This lets
+simultaneous queries for the same worktree reach the shared observation instead
+of serializing behind the global execution limit. Snapshot reads retain their
+active slot through the lookup. The per-client limit still bounds one agent to
+eight pending calls. When peers are queued for the same worktree, a reader waits
+at most 100 ms for their immutable lookups; a slow peer cannot block it
+indefinitely. The first indexed checkout proof then uses a 5 ms scheduler
+cushion so the released cohort shares one complete observation. Callers that
+arrive during an active proof share the already queued successor.
 
 Tune explicit startup limits, for example:
 

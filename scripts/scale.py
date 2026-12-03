@@ -205,6 +205,33 @@ class Peer:
                 return message.get("result")
             self.observe(message)
 
+    def call_many(self, requests):
+        """Send one concurrent request cohort on this connection."""
+        if not requests:
+            return []
+        pending = {}
+        order = []
+        for method, params in requests:
+            self.number += 1
+            mid = self.number
+            started = time.monotonic_ns()
+            self.send(id=mid, method=method, params=params)
+            pending[mid] = (method, started)
+            order.append(mid)
+        deadline = time.monotonic() + self.timeout
+        replies = {}
+        while pending:
+            message = self.receive(deadline)
+            mid = message.get("id")
+            if mid in pending and "method" not in message:
+                method, started = pending.pop(mid)
+                if "error" in message:
+                    raise RPCError(method, message["error"].get("code"))
+                replies[mid] = (message.get("result"), (time.monotonic_ns() - started) / 1e6)
+                continue
+            self.observe(message)
+        return [replies[mid] for mid in order]
+
     def initialize(self, root, env=None, options=None):
         start = time.monotonic_ns()
         if not self.lsp:

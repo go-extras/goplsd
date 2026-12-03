@@ -3,17 +3,23 @@ package manager
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
 )
 
+const indexedProofCohortWait = 100 * time.Millisecond
+
 type admission struct {
-	client   string
-	bytes    int64
-	ready    chan struct{}
-	granted  bool
-	released bool
-	lane     *entry
+	client       string
+	bytes        int64
+	ready        chan struct{}
+	granted      bool
+	executing    bool
+	released     bool
+	lane         *entry
+	cohortLane   *entry
+	lookupActive bool
 }
 type permit struct {
 	manager *Manager
@@ -29,6 +35,14 @@ func (m *Manager) admit(ctx context.Context, client string, bytes int64) (*permi
 }
 
 func (m *Manager) admitLane(ctx context.Context, client string, bytes int64, lane *entry) (*permit, error) {
+	return m.admitLaneKind(ctx, client, bytes, lane, false)
+}
+
+func (m *Manager) admitCohortLane(ctx context.Context, client string, bytes int64, lane *entry) (*permit, error) {
+	return m.admitLaneKind(ctx, client, bytes, lane, true)
+}
+
+func (m *Manager) admitLaneKind(ctx context.Context, client string, bytes int64, lane *entry, cohort bool) (*permit, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, requestError(ctx, contract.Identity{}, contract.CodeCancelled, err)
 	}
@@ -45,6 +59,9 @@ func (m *Manager) admitLane(ctx context.Context, client string, bytes int64, lan
 		return nil, requestError(ctx, contract.Identity{}, contract.CodeOverloaded, nil)
 	}
 	a := &admission{client: client, bytes: bytes, ready: make(chan struct{}), lane: lane}
+	if cohort {
+		a.cohortLane = lane
+	}
 	if len(m.queues[client]) == 0 {
 		m.order = append(m.order, client)
 	}
@@ -121,6 +138,12 @@ func (m *Manager) dispatchLocked() {
 				delete(m.queues, client)
 			}
 			a.granted = true
+			a.executing = true
+			if a.cohortLane != nil {
+				a.lookupActive = true
+				a.cohortLane.indexedLookups++
+				m.signalIndexedLookupsLocked(a.cohortLane)
+			}
 			m.active++
 			close(a.ready)
 			granted = true
@@ -136,6 +159,7 @@ func (m *Manager) dequeueLaneLocked(a *admission) {
 	if a.lane == nil {
 		return
 	}
+	lane := a.lane
 	queue := m.laneQueues[a.lane]
 	for index, candidate := range queue {
 		if candidate == a {
@@ -148,6 +172,14 @@ func (m *Manager) dequeueLaneLocked(a *admission) {
 	} else {
 		m.laneQueues[a.lane] = queue
 	}
+	m.signalIndexedLookupsLocked(lane)
+}
+
+func (m *Manager) signalIndexedLookupsLocked(e *entry) {
+	if e.indexedChanged != nil {
+		close(e.indexedChanged)
+	}
+	e.indexedChanged = make(chan struct{})
 }
 
 func (m *Manager) releaseLane(e *entry) {
@@ -168,12 +200,97 @@ func (p *permit) leaveLane() {
 	m.dispatchLocked()
 }
 
+// leaveExecution releases the global execution slot while retaining the
+// bounded pending-request and byte budgets. Indexed CallTool readers call this
+// before their immutable lookup so peers can reach the same checkout proof;
+// snapshot readers retain their slot through the lookup.
+func (p *permit) leaveExecution() {
+	m, a := p.manager, p.request
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if a.released || !a.granted || !a.executing {
+		return
+	}
+	a.executing = false
+	m.active--
+	m.dispatchLocked()
+}
+
+func (p *permit) joinCohort(ctx context.Context) error {
+	p.leaveExecution()
+	m, a := p.manager, p.request
+	e := a.cohortLane
+	if e == nil {
+		return nil
+	}
+	m.mu.Lock()
+	if a.lookupActive {
+		a.lookupActive = false
+		e.indexedLookups--
+		m.signalIndexedLookupsLocked(e)
+	}
+	var timer *time.Timer
+	waiting := false
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	for {
+		if m.entries[e.spec.Key] != e || m.closed || e.ctx.Err() != nil {
+			identity := e.identity
+			m.mu.Unlock()
+			return requestError(ctx, identity, contract.CodeStaleGeneration, nil)
+		}
+		if err := ctx.Err(); err != nil {
+			identity := e.identity
+			m.mu.Unlock()
+			return requestError(ctx, identity, contract.CodeCancelled, err)
+		}
+		if e.indexedLookups == 0 && len(m.laneQueues[e]) == 0 {
+			if waiting {
+				m.indexedCohortJoins++
+				e.indexedJoins++
+			}
+			m.mu.Unlock()
+			return nil
+		}
+		if !waiting {
+			waiting = true
+			m.indexedCohortWaits++
+			e.indexedWaits++
+		}
+		if timer == nil {
+			timer = time.NewTimer(indexedProofCohortWait)
+		}
+		changed := e.indexedChanged
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-e.ctx.Done():
+		case <-changed:
+		case <-timer.C:
+			m.mu.Lock()
+			m.indexedCohortTimeouts++
+			e.indexedTimeouts++
+			m.mu.Unlock()
+			return nil
+		}
+		m.mu.Lock()
+	}
+}
+
 func (p *permit) release() {
 	p.once.Do(func() {
 		m, a := p.manager, p.request
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		a.released = true
+		if a.lookupActive {
+			a.lookupActive = false
+			a.cohortLane.indexedLookups--
+			m.signalIndexedLookupsLocked(a.cohortLane)
+		}
 		m.pending--
 		m.queuedBytes -= a.bytes
 		m.clientPending[a.client]--
@@ -181,7 +298,9 @@ func (p *permit) release() {
 			delete(m.clientPending, a.client)
 		}
 		if a.granted {
-			m.active--
+			if a.executing {
+				m.active--
+			}
 			if a.lane != nil {
 				<-a.lane.op
 			}

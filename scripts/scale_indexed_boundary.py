@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""Measure production indexed MCP and shared gopls at the 10-to-11 boundary."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import statistics
+import tempfile
+import threading
+import time
+
+import scale
+import scale_indexed_mcp as benchmark
+import scale_shared_index as shared
+import scale_worktrees
+import shared_index_oracle as oracle
+
+
+ARMS = (benchmark.INDEXED, benchmark.SHARED)
+SCENARIOS = ("ten-only", "identical", "body")
+
+
+class Tree:
+    """Present one CPU interface over the Linux and Darwin owned-tree samplers."""
+
+    def __init__(self, backend):
+        self.darwin = platform.system() == "Darwin"
+        if self.darwin:
+            import scale_agent_worktrees_darwin as darwin
+
+            self.tree = darwin.ProductTree(backend)
+        else:
+            self.tree = shared.ProductTree()
+
+    def __enter__(self):
+        if not self.darwin:
+            self.tree.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        if not self.darwin:
+            return self.tree.__exit__(*exc)
+        return None
+
+    def add(self, pid, role):
+        self.tree.add(pid, role)
+
+    def exited(self, pid, role):
+        self.tree.exited(pid, role)
+
+    def cpu_seconds(self):
+        if self.darwin:
+            return self.tree.read(False)["cpuSeconds"]
+        return self.tree.cpu_seconds()
+
+
+def valid_cpu_seconds(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def cpu_change(before, after):
+    if not valid_cpu_seconds(before) or not valid_cpu_seconds(after) or after < before:
+        return None
+    return after - before
+
+
+def begin_boundary(begin, tree):
+    """Release queued work even when the initial product-tree sample fails."""
+    try:
+        return tree.cpu_seconds()
+    finally:
+        begin.set()
+
+
+def tool_record(go, executable):
+    return {
+        "sha256": scale.digest(executable),
+        "build": scale.run(go, "version", "-m", executable),
+    }
+
+
+def initialize_client(stack, args, env, runtime, arm, probes, tree):
+    started = time.monotonic_ns()
+    client = stack.enter_context(benchmark.agent(args, env, runtime, arm, probes[0].root, tree))
+    handshake, ready = client.initialize()
+    answers = [benchmark.observe_query(client, probe) for probe in probes]
+    return client, {
+        "elapsedMs": scale_worktrees.ms(started),
+        "initializeMs": handshake,
+        "workspaceReadyMs": ready,
+        "pairs": answers,
+    }
+
+
+def boundary(args, env, runtime, arm, tree, clients, initial, added):
+    begin = threading.Event()
+    added_stack = ExitStack()
+
+    def background(client, probes):
+        begin.wait()
+        return benchmark.observe_query(client, probes[0])
+
+    def addition():
+        begin.wait()
+        started = time.monotonic_ns()
+        client = added_stack.enter_context(benchmark.agent(args, env, runtime, arm, added[0].root, tree))
+        handshake, ready = client.initialize()
+        answers = []
+        first_correct = None
+        for probe in added:
+            answers.append(benchmark.observe_query(client, probe))
+            if first_correct is None:
+                first_correct = scale_worktrees.ms(started)
+        return {
+            "elapsedMs": scale_worktrees.ms(started),
+            "firstCorrectMs": first_correct,
+            "initializeMs": handshake,
+            "workspaceReadyMs": ready,
+            "pairs": answers,
+        }
+
+    workers = len(clients) + int(added is not None)
+    with added_stack, ThreadPoolExecutor(max_workers=workers) as pool:
+        background_jobs = [
+            pool.submit(background, client, probes)
+            for client, probes in zip(clients, initial, strict=True)
+        ]
+        added_job = pool.submit(addition) if added is not None else None
+        started = time.monotonic_ns()
+        before = begin_boundary(begin, tree)
+        background_answers = [job.result() for job in background_jobs]
+        added_answer = added_job.result() if added_job else None
+        after = tree.cpu_seconds()
+    return {
+        "elapsedMs": scale_worktrees.ms(started),
+        "cpuBeforeSeconds": before,
+        "cpuAfterSeconds": after,
+        "cpuSeconds": cpu_change(before, after),
+        "background": background_answers,
+        "added": added_answer,
+    }
+
+
+def execute_cell(args, arm, scenario, initial, added):
+    with tempfile.TemporaryDirectory(prefix="goplsd-boundary-", dir=args.runtime_parent) as scratch:
+        runtime = Path(scratch).resolve()
+        env = oracle.environment(runtime, args.go, runtime)
+        env.update(
+            GOCACHE=str(args.prepared / "gocache"),
+            GOMODCACHE=str(args.prepared / "modcache"),
+        )
+        with Tree(args.backend) as tree:
+            with benchmark.product(
+                args, env, runtime, arm, tree, args.prepared / "repository"
+            ), ExitStack() as stack:
+                clients = []
+                readiness = []
+                for probes in initial:
+                    client, row = initialize_client(stack, args, env, runtime, arm, probes, tree)
+                    clients.append(client)
+                    readiness.append(row)
+                time.sleep(args.settle_seconds)
+                service_before = (
+                    benchmark.service_state(args, runtime, env)
+                    if arm in benchmark.INDEXED_ARMS else None
+                )
+                measured = boundary(args, env, runtime, arm, tree, clients, initial, added)
+                service_after = (
+                    benchmark.service_state(args, runtime, env)
+                    if arm in benchmark.INDEXED_ARMS else None
+                )
+                expected_contexts = len(initial) + int(added is not None)
+                if service_after is not None and (
+                    service_after["indexedContexts"] != expected_contexts
+                    or service_after["nativeBackends"]
+                    or service_after["nativeSessions"]
+                    or service_after["editorSessions"]
+                ):
+                    raise ValueError("indexed boundary has an unexpected product topology")
+                complete = valid_cpu_seconds(measured["cpuSeconds"])
+                result = {
+                    "arm": arm,
+                    "scenario": scenario,
+                    "initial": readiness,
+                    "boundary": measured,
+                    "serviceBefore": service_before,
+                    "serviceAfter": service_after,
+                    "complete": complete,
+                }
+                if not complete:
+                    result["failure"] = "invalid process-tree CPU measurement"
+                return result
+
+
+def summarize(rows):
+    result = {}
+    for arm in ARMS:
+        by_scenario = {}
+        for scenario in SCENARIOS:
+            selected = [
+                row["boundary"]["cpuSeconds"]
+                for row in rows
+                if row.get("complete") and valid_cpu_seconds(row["boundary"].get("cpuSeconds"))
+                and row["arm"] == arm and row["scenario"] == scenario
+            ]
+            by_scenario[scenario] = {
+                "n": len(selected),
+                "medianCPUSeconds": statistics.median(selected) if selected else None,
+                "rangeCPUSeconds": [min(selected), max(selected)] if selected else None,
+            }
+        result[arm] = by_scenario
+    for scenario in ("identical", "body"):
+        indexed = result[benchmark.INDEXED][scenario]["medianCPUSeconds"]
+        control = result[benchmark.SHARED][scenario]["medianCPUSeconds"]
+        result.setdefault("ratios", {})[scenario] = indexed / control if indexed is not None and control else None
+    return result
+
+
+def evaluate(args):
+    prepared = oracle.verify_prepared(args.prepared, args.corpus)
+    expected = json.loads(args.oracle.read_text(encoding="utf-8"))
+    tools = oracle.validate_tools(args, exact=True, expected=expected["tools"])
+    if (
+        expected["tools"] != tools
+        or expected["corpus"] != args.corpus
+        or expected["manifestSHA256"] != prepared["manifestSHA256"]
+    ):
+        raise ValueError("fixture, oracle, and measured tools must match")
+    fixture = oracle.query_fixture(args.corpus)
+    initial = [
+        shared.probes(args.prepared / f"w{number:02}", fixture, expected["variants"]["identical"])
+        for number in range(1, 11)
+    ]
+    additions = {
+        "ten-only": None,
+        "identical": shared.probes(
+            args.prepared / "identical", fixture, expected["variants"]["identical"]
+        ),
+        "body": shared.probes(args.prepared / "body", fixture, expected["variants"]["body"]),
+    }
+    header = {
+        "format": 1,
+        "fixture": prepared,
+        "platform": {"os": platform.system(), "arch": platform.machine()},
+        "tools": tools,
+        "broker": tool_record(args.go, args.broker),
+        "backendManifestSHA256": scale.digest(args.manifest),
+        "harnessSHA256": scale.digest(Path(__file__)),
+        "oracleSHA256": scale.digest(args.oracle),
+        "repeats": args.repeats,
+        "initialContexts": 10,
+        "backgroundPairs": 10,
+        "settleSeconds": args.settle_seconds,
+        "arms": args.arms,
+        "scenarios": args.scenarios,
+        "observations": [],
+    }
+    result = header
+    if args.resume:
+        result = json.loads(args.output.read_text(encoding="utf-8"))
+        if {key: result[key] for key in header if key != "observations"} != {
+            key: value for key, value in header.items() if key != "observations"
+        }:
+            raise ValueError("resume requires the same tools and workload")
+    completed = {
+        (row["repeat"], row["arm"], row["scenario"])
+        for row in result["observations"]
+        if row.get("complete")
+    }
+    for repeat in range(args.repeats):
+        arm_start = repeat % len(args.arms)
+        arms = args.arms[arm_start:] + args.arms[:arm_start]
+        for arm in arms:
+            for scenario in args.scenarios:
+                key = repeat, arm, scenario
+                if key in completed:
+                    continue
+                print(f"run {repeat + 1}/{args.repeats} {arm} {scenario}", flush=True)
+                try:
+                    row = execute_cell(args, arm, scenario, initial, additions[scenario])
+                except scale.MEASUREMENT_ERRORS as exc:
+                    row = {"arm": arm, "scenario": scenario, "complete": False,
+                           **scale_worktrees.failure(exc)}
+                row["repeat"] = repeat
+                result["observations"].append(row)
+                result["summary"] = summarize(result["observations"])
+                pending = args.output.with_suffix(".pending")
+                scale.dump(pending, result)
+                pending.replace(args.output)
+                print(f"complete={row['complete']}", flush=True)
+    expected_cells = args.repeats * len(args.arms) * len(args.scenarios)
+    return sum(row.get("complete", False) for row in result["observations"]) == expected_cells
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("corpus", choices=oracle.manifest()["corpora"])
+    parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--oracle", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--broker", type=scale.absolute_program, required=True)
+    parser.add_argument("--backend", type=scale.absolute_program, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--go", type=scale.absolute_program, required=True)
+    parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
+    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--settle-seconds", type=float, default=1.0)
+    parser.add_argument("--runtime-parent", type=Path, default=Path(tempfile.gettempdir()))
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+    if args.output.exists() != args.resume:
+        parser.error("select a new output file or use --resume")
+    if args.repeats < 1 or args.settle_seconds < 0:
+        parser.error("repeats must be positive and settle time must be non-negative")
+    if any(len(values) != len(set(values)) for values in (args.arms, args.scenarios)):
+        parser.error("select unique arms and scenarios")
+    args.prepared = args.prepared.resolve()
+    args.oracle = args.oracle.resolve()
+    args.output = args.output.resolve()
+    args.manifest = args.manifest.resolve()
+    args.runtime_parent = args.runtime_parent.resolve()
+    args.go = scale.resolve_go(args.go)
+    args.trace_log = None
+    args.mode = "ordinary"
+    args.extended = True
+    args.profiles = None
+    args.timeout = 600
+    if not evaluate(args):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

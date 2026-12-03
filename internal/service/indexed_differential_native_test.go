@@ -1,0 +1,368 @@
+package service
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/keeper"
+	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+const differentialDependency = `package dependency
+
+const ExportedConst = 7
+var ExportedVar = 8
+
+type Item struct {
+	X, Y int
+}
+
+func ExportedFunc() int { return ExportedConst }
+func (item Item) Method() int { return item.X + ExportedVar }
+
+func DependencyLabel() int {
+DependencyLoop:
+	for {
+		break DependencyLoop
+	}
+	return 0
+}
+
+type Box[T any] struct{ Value T }
+func (box Box[T]) Get() T { return box.Value }
+func UseGeneric() int { return Box[int]{Value: 1}.Get() }
+`
+
+const differentialApplication = `package application
+
+import "example.test/differential/dependency"
+
+func WorktreeValue() int { return 1 }
+
+func Use() int {
+	item := dependency.Item{X: dependency.ExportedConst, Y: dependency.ExportedVar}
+	value := dependency.ExportedFunc() + WorktreeValue()
+	value += item.Method()
+ApplicationLoop:
+	for value < 10 {
+		value++
+		if value == 9 {
+			break ApplicationLoop
+		}
+	}
+	return value + item.X + item.Y
+}
+`
+
+type differentialProbe struct {
+	name, file, anchor, identifier string
+}
+
+var differentialProbes = []differentialProbe{
+	{name: "function", file: "application/application.go", anchor: "dependency.ExportedFunc()", identifier: "ExportedFunc"},
+	{name: "variable", file: "application/application.go", anchor: "dependency.ExportedVar", identifier: "ExportedVar"},
+	{name: "constant", file: "application/application.go", anchor: "dependency.ExportedConst", identifier: "ExportedConst"},
+	{name: "type", file: "application/application.go", anchor: "dependency.Item{", identifier: "Item"},
+	{name: "label", file: "application/application.go", anchor: "break ApplicationLoop", identifier: "ApplicationLoop"},
+	{name: "dependency label", file: "dependency/dependency.go", anchor: "break DependencyLoop", identifier: "DependencyLoop"},
+	{name: "field", file: "application/application.go", anchor: "item.X + item.Y", identifier: "X"},
+	{name: "same-line field", file: "application/application.go", anchor: "item.X + item.Y", identifier: "Y"},
+	{name: "method", file: "application/application.go", anchor: "item.Method()", identifier: "Method"},
+	{name: "worktree function", file: "application/application.go", anchor: "WorktreeValue()\n", identifier: "WorktreeValue"},
+}
+
+// TestIndexedMCPDifferentialEdits is a native correctness gate. It compares
+// the saved-file index with the pinned gopls over the production LSP path,
+// including incremental reuse and two linked worktrees with the same module.
+func TestIndexedMCPDifferentialEdits(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	limits := manager.DefaultOptions()
+	limits.PollInterval = time.Hour
+	limits.RequestTimeout = time.Minute
+	limits.InitializationTimeout = time.Minute
+	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
+		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
+	})
+	for _, name := range []string{"api.go", "external.go"} {
+		c.Assert(os.Remove(filepath.Join(f.root, name)), qt.IsNil)
+	}
+	c.Assert(os.WriteFile(filepath.Join(f.root, "go.mod"), []byte("module example.test/differential\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	writeDifferentialSources(t, f.root, differentialApplication, differentialDependency)
+	gitRun(t, ctx, f.root, "init", "-q")
+	gitRun(t, ctx, f.root, "add", ".")
+	gitRun(t, ctx, f.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", "fixture")
+	worktreeParent := t.TempDir()
+	child := filepath.Join(worktreeParent, "child")
+	gitRun(t, ctx, f.root, "worktree", "add", "-q", "-b", "child", child)
+	childApplication := strings.Replace(differentialApplication,
+		"func WorktreeValue() int { return 1 }",
+		"// Child has distinct source and a distinct definition position.\nfunc WorktreeValue() int { return 2 }", 1)
+	c.Assert(os.WriteFile(filepath.Join(child, "application", "application.go"), []byte(childApplication), 0o600), qt.IsNil)
+
+	registrations, err := f.s.registry.List(ctx)
+	c.Assert(err, qt.IsNil)
+	c.Assert(registrations, qt.HasLen, 1)
+	config := registrations[0].Config
+	config.Discovery = "git"
+	_, err = f.s.registry.Update(ctx, registrations[0].ID, registrations[0].Revision, config)
+	c.Assert(err, qt.IsNil)
+
+	mainIndex, closeMain := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeMain()
+	childIndex, closeChild := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: child, Indexed: true})
+	defer closeChild()
+
+	mainInitial := compareIndexedWithNative(t, ctx, f, mainIndex, f.root, differentialProbes)
+	childInitial := compareIndexedWithNative(t, ctx, f, childIndex, child, differentialProbes)
+	mainDefinition := mainInitial["worktree function"][0][0]
+	childDefinition := childInitial["worktree function"][0][0]
+	c.Assert(mainDefinition.URI, qt.Not(qt.Equals), childDefinition.URI)
+	c.Assert(mainDefinition.Range.Start.Line, qt.Not(qt.Equals), childDefinition.Range.Start.Line)
+
+	// An immediate request after editing package A must reread the young file.
+	// The unchanged dependency must be imported from the retained artifact.
+	beforeApplication := f.s.index.status()
+	applicationEdit := strings.Replace(differentialApplication, "func Use() int {", "func Use() int {\n\t// Package A body edit.", 1)
+	applicationPath := filepath.Join(f.root, "application", "application.go")
+	c.Assert(os.WriteFile(applicationPath, []byte(applicationEdit), 0o600), qt.IsNil)
+	info, err := os.Stat(applicationPath)
+	c.Assert(err, qt.IsNil)
+	requestStarted := time.Now()
+	c.Assert(requestStarted.Before(info.ModTime().Add(2*time.Second)), qt.IsTrue,
+		qt.Commentf("edited file is not inside the young-file window: %s", info.ModTime()))
+	applicationResults := readIndexedLocations(t, ctx, mainIndex, f.root, differentialProbes)
+	// #nosec G304 -- applicationPath is inside this test's owned temporary repository.
+	applicationBytes, err := os.ReadFile(applicationPath)
+	c.Assert(err, qt.IsNil)
+	c.Assert(applicationBytes, qt.DeepEquals, []byte(applicationEdit))
+	compareIndexedResultsWithNative(t, ctx, f, f.root, differentialProbes, applicationResults)
+	afterApplication := f.s.index.status()
+	c.Assert(afterApplication.TypeChecks-beforeApplication.TypeChecks, qt.Equals, 1)
+	c.Assert(afterApplication.ArtifactHits > beforeApplication.ArtifactHits, qt.IsTrue,
+		qt.Commentf("dependency artifact was not reused: before=%+v after=%+v", beforeApplication, afterApplication))
+
+	// Shift and change dependency B. Package A may remain cached only if its
+	// imported object identities still resolve to B's new definition spans.
+	beforeDependency := f.s.index.status()
+	dependencyEdit := strings.Replace(differentialDependency, "package dependency\n",
+		"package dependency\n\n// Dependency B edit.\n", 1)
+	dependencyEdit = strings.Replace(dependencyEdit, "return ExportedConst }", "return ExportedConst + 0 }", 1)
+	c.Assert(os.WriteFile(filepath.Join(f.root, "dependency", "dependency.go"), []byte(dependencyEdit), 0o600), qt.IsNil)
+	compareIndexedWithNative(t, ctx, f, mainIndex, f.root, differentialProbes)
+	afterDependency := f.s.index.status()
+	c.Assert(afterDependency.TypeChecks > beforeDependency.TypeChecks, qt.IsTrue)
+
+	// The sibling remains pinned to its own bytes after both main-worktree edits.
+	compareIndexedWithNative(t, ctx, f, childIndex, child, differentialProbes)
+
+	generic := differentialProbe{name: "generic method", file: "dependency/dependency.go", anchor: ".Get()", identifier: "Get"}
+	args := indexedProbeArguments(t, f.root, generic)
+	wire, err := mainIndex.CallTool(ctx, &mcp.CallToolParams{Name: indexReferences, Arguments: args})
+	c.Assert(err, qt.IsNil)
+	assertIndexedSnapshotFailure(t, wire, contract.CodeIndexQuery)
+}
+
+func writeDifferentialSources(t *testing.T, root, application, dependency string) {
+	t.Helper()
+	c := qt.New(t)
+	for _, directory := range []string{"application", "dependency"} {
+		c.Assert(os.MkdirAll(filepath.Join(root, directory), 0o700), qt.IsNil)
+	}
+	c.Assert(os.WriteFile(filepath.Join(root, "application", "application.go"), []byte(application), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "dependency", "dependency.go"), []byte(dependency), 0o600), qt.IsNil)
+}
+
+func compareIndexedWithNative(t *testing.T, ctx context.Context, fixture *editorFixture, indexed *mcp.ClientSession,
+	root string, probes []differentialProbe,
+) map[string][][]indexLocation {
+	t.Helper()
+	results := readIndexedLocations(t, ctx, indexed, root, probes)
+	compareIndexedResultsWithNative(t, ctx, fixture, root, probes, results)
+	return results
+}
+
+func readIndexedLocations(t *testing.T, ctx context.Context, indexed *mcp.ClientSession,
+	root string, probes []differentialProbe,
+) map[string][][]indexLocation {
+	t.Helper()
+	results := make(map[string][][]indexLocation, len(probes))
+	for _, probe := range probes {
+		arguments := indexedProbeArguments(t, root, probe)
+		definition := callIndexedTool(t, ctx, indexed, indexDefinition, arguments).Locations
+		references := callIndexedTool(t, ctx, indexed, indexReferences, arguments).Locations
+		results[probe.name] = [][]indexLocation{definition, references}
+	}
+	return results
+}
+
+func compareIndexedResultsWithNative(t *testing.T, ctx context.Context, fixture *editorFixture,
+	root string, probes []differentialProbe, results map[string][][]indexLocation,
+) {
+	t.Helper()
+	c := qt.New(t)
+	oracle, closeOracle := openDifferentialOracle(t, ctx, fixture, root)
+	defer closeOracle()
+	for _, probe := range probes {
+		definition := results[probe.name][0]
+		references := results[probe.name][1]
+		nativeDefinition := nativeProbeLocations(t, ctx, oracle, root, probe, false)
+		nativeReferences := nativeProbeLocations(t, ctx, oracle, root, probe, true)
+		sortIndexLocations(definition)
+		sortIndexLocations(references)
+		sortIndexLocations(nativeDefinition)
+		sortIndexLocations(nativeReferences)
+		c.Assert(definition, qt.DeepEquals, nativeDefinition, qt.Commentf("%s definition", probe.name))
+		c.Assert(references, qt.DeepEquals, nativeReferences, qt.Commentf("%s references", probe.name))
+	}
+}
+
+func indexedProbeArguments(t *testing.T, root string, probe differentialProbe) map[string]any {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(probe.file))
+	// #nosec G304 -- path is a static probe inside this test's owned temporary repository.
+	text, err := os.ReadFile(path)
+	qt.New(t).Assert(err, qt.IsNil)
+	offset := differentialOffset(t, string(text), probe)
+	return map[string]any{"uri": watch.PathURI(path), "byteOffset": offset}
+}
+
+func nativeProbeLocations(t *testing.T, ctx context.Context, client *keeper.Client, root string,
+	probe differentialProbe, references bool,
+) []indexLocation {
+	t.Helper()
+	c := qt.New(t)
+	path := filepath.Join(root, filepath.FromSlash(probe.file))
+	// #nosec G304 -- path is a static probe inside this test's owned temporary repository.
+	text, err := os.ReadFile(path)
+	c.Assert(err, qt.IsNil)
+	offset := differentialOffset(t, string(text), probe)
+	line, character := lspPoint(string(text), offset)
+	params := map[string]any{
+		"textDocument": map[string]any{"uri": keeper.FileURI(path)},
+		"position":     map[string]int{"line": line, "character": character},
+	}
+	method := "textDocument/definition"
+	if references {
+		method = "textDocument/references"
+		params["context"] = map[string]bool{"includeDeclaration": true}
+	}
+	var locations []indexLocation
+	err = client.Call(ctx, method, params, &locations)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s %s response cause: %v", probe.name, method, errors.Unwrap(err)))
+	for i, location := range locations {
+		path, err := watch.URIPath(location.URI)
+		c.Assert(err, qt.IsNil)
+		path, err = project.CanonicalPath(path)
+		c.Assert(err, qt.IsNil)
+		locations[i].URI = watch.PathURI(path)
+	}
+	return locations
+}
+
+func differentialOffset(t *testing.T, text string, probe differentialProbe) int {
+	t.Helper()
+	c := qt.New(t)
+	anchor := strings.Index(text, probe.anchor)
+	c.Assert(anchor, qt.Not(qt.Equals), -1, qt.Commentf("missing %s anchor %q", probe.name, probe.anchor))
+	identifier := strings.Index(probe.anchor, probe.identifier)
+	c.Assert(identifier, qt.Not(qt.Equals), -1,
+		qt.Commentf("missing %s identifier %q", probe.name, probe.identifier))
+	return anchor + identifier
+}
+
+func lspPoint(text string, offset int) (int, int) {
+	line := strings.Count(text[:offset], "\n")
+	start := strings.LastIndex(text[:offset], "\n") + 1
+	return line, offset - start
+}
+
+func sortIndexLocations(locations []indexLocation) {
+	slices.SortFunc(locations, func(left, right indexLocation) int {
+		if order := strings.Compare(left.URI, right.URI); order != 0 {
+			return order
+		}
+		for _, pair := range [][2]int{
+			{left.Range.Start.Line, right.Range.Start.Line},
+			{left.Range.Start.Character, right.Range.Start.Character},
+			{left.Range.End.Line, right.Range.End.Line},
+			{left.Range.End.Character, right.Range.End.Character},
+		} {
+			if pair[0] < pair[1] {
+				return -1
+			}
+			if pair[0] > pair[1] {
+				return 1
+			}
+		}
+		return 0
+	})
+}
+
+func openDifferentialOracle(t *testing.T, ctx context.Context, fixture *editorFixture, root string) (*keeper.Client, func()) {
+	t.Helper()
+	c := qt.New(t)
+	conn, err := Dial(ctx, fixture.runtimeDir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(conn.SetDeadline(time.Now().Add(time.Minute)), qt.IsNil)
+	c.Assert(json.NewEncoder(conn).Encode(Request{Version: 1, Operation: "lsp", Selection: bridge.Selection{Root: root},
+		ClientName: "indexed-differential-oracle"}), qt.IsNil)
+	reader := bufio.NewReaderSize(conn, bridge.MaxFrame+1)
+	line, err := reader.ReadBytes('\n')
+	c.Assert(err, qt.IsNil)
+	var acknowledgment Response
+	c.Assert(json.Unmarshal(line, &acknowledgment), qt.IsNil)
+	c.Assert(acknowledgment.Error, qt.IsNil)
+	c.Assert(conn.SetDeadline(time.Time{}), qt.IsNil)
+	client, err := keeper.New(&bufferedConnection{Conn: conn, reader: reader}, keeper.Options{
+		Identity: contract.Identity{ContextID: "indexed-differential-oracle", BackendEpoch: 1}, Root: root,
+	})
+	c.Assert(err, qt.IsNil)
+	abort := ownFixtureCleanup(t, client.Abort)
+	var initialized json.RawMessage
+	c.Assert(client.Call(ctx, "initialize", map[string]any{
+		"processId": os.Getpid(), "clientInfo": map[string]any{"name": "indexed-differential-oracle"},
+		"rootUri": keeper.FileURI(root), "workspaceFolders": []map[string]string{{"uri": keeper.FileURI(root), "name": "oracle"}},
+		"capabilities":          map[string]any{"window": map[string]any{"workDoneProgress": true}, "workspace": map[string]any{"configuration": true, "workspaceFolders": true}},
+		"initializationOptions": map[string]any{"verboseWorkDoneProgress": true},
+	}, &initialized), qt.IsNil)
+	c.Assert(client.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
+	c.Assert(filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() && entry.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if entry.IsDir() || filepath.Ext(path) != ".go" {
+			return nil
+		}
+		// #nosec G304,G122 -- WalkDir constrains path to this test's owned temporary repository, which has no adversarial writers.
+		text, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		return client.Notify(ctx, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
+			"uri": keeper.FileURI(path), "languageId": "go", "version": 1, "text": string(text),
+		}})
+	}), qt.IsNil)
+	c.Assert(client.AwaitInitialLoad(ctx), qt.IsNil)
+	return client, abort
+}

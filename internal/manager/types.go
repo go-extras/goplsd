@@ -146,7 +146,7 @@ type Options struct {
 }
 
 func DefaultOptions() Options {
-	return Options{MaxContexts: 8, MaxInitializations: 2, MaxPending: 64,
+	return Options{MaxContexts: 8, MaxInitializations: 2, MaxPending: 128,
 		MaxPendingPerClient: 8, MaxConcurrent: 8, MaxQueuedBytes: 8 << 20,
 		MaxResultBytes: 4 << 20, MaxFiles: 100000, MaxInventoryBytes: 512 << 20,
 		MaxRegistrations: 128, MaxSessionsPerShard: 100, IdleTTL: 5 * time.Minute,
@@ -174,24 +174,28 @@ type Metadata struct {
 }
 
 type ContextStatus struct {
-	WatchingCheckout bool              `json:"watchingCheckout,omitempty"`
-	ObservedUpdates  uint64            `json:"observedUpdates,omitempty"`
-	Indexed          bool              `json:"indexed,omitempty"`
-	ContextID        string            `json:"contextId"`
-	ProjectID        string            `json:"projectId"`
-	ShardKey         string            `json:"shardKey"`
-	Identity         contract.Identity `json:"identity"`
-	State            string            `json:"state"`
-	Sequence         uint64            `json:"sequence"`
-	Fresh            bool              `json:"fresh"`
-	Clients          int               `json:"clients"`
-	Active           int               `json:"active"`
-	Registrations    int               `json:"registrations"`
-	PhysicalWatches  int               `json:"physicalWatches"`
-	InventoryFiles   int               `json:"inventoryFiles"`
-	InventoryBytes   int64             `json:"inventoryBytes"`
-	RecoveryAttempts int               `json:"recoveryAttempts"`
-	Failure          *contract.Failure `json:"failure,omitempty"`
+	WatchingCheckout      bool              `json:"watchingCheckout,omitempty"`
+	ObservedUpdates       uint64            `json:"observedUpdates,omitempty"`
+	Indexed               bool              `json:"indexed,omitempty"`
+	IndexedInventoryScans uint64            `json:"indexedInventoryScans,omitempty"`
+	IndexedCohortWaits    uint64            `json:"indexedCohortWaits,omitempty"`
+	IndexedCohortJoins    uint64            `json:"indexedCohortJoins,omitempty"`
+	IndexedCohortTimeouts uint64            `json:"indexedCohortTimeouts,omitempty"`
+	ContextID             string            `json:"contextId"`
+	ProjectID             string            `json:"projectId"`
+	ShardKey              string            `json:"shardKey"`
+	Identity              contract.Identity `json:"identity"`
+	State                 string            `json:"state"`
+	Sequence              uint64            `json:"sequence"`
+	Fresh                 bool              `json:"fresh"`
+	Clients               int               `json:"clients"`
+	Active                int               `json:"active"`
+	Registrations         int               `json:"registrations"`
+	PhysicalWatches       int               `json:"physicalWatches"`
+	InventoryFiles        int               `json:"inventoryFiles"`
+	InventoryBytes        int64             `json:"inventoryBytes"`
+	RecoveryAttempts      int               `json:"recoveryAttempts"`
+	Failure               *contract.Failure `json:"failure,omitempty"`
 }
 
 type Status struct {
@@ -211,4 +215,7 @@ type Status struct {
 	WatcherFailures       uint64          `json:"watcherFailures"`
 	IndexedInventoryScans uint64          `json:"indexedInventoryScans"`
 	IndexedInventorySeeds uint64          `json:"indexedInventorySeeds"`
+	IndexedCohortWaits    uint64          `json:"indexedCohortWaits"`
+	IndexedCohortJoins    uint64          `json:"indexedCohortJoins"`
+	IndexedCohortTimeouts uint64          `json:"indexedCohortTimeouts"`
 }
