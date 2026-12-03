@@ -279,10 +279,18 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot) (Sna
 		!shallow.validate(ctx, options) || !validateReuseExplicit(ctx, options, previous.Entries) {
 		return Snapshot{}, false, nil
 	}
-	providers, ok := reuseGoProviders(ctx, options)
-	revision := reuseRevision(providers, manifest, previous.Entries)
-	if !ok || revision != previous.Revision {
-		return Snapshot{}, false, nil
+	// Every fingerprint in the previous revision has just been matched against
+	// the live tree. With no out-of-tree package candidates, rebuilding the
+	// same revision digest only serializes and hashes the complete manifest a
+	// second time. Candidate presence is the one revision input that is not
+	// represented by an entry, so retain the explicit comparison for that
+	// scope and otherwise preserve the already proven revision.
+	if len(options.GoCandidates) != 0 {
+		providers, ok := reuseGoProviders(ctx, options)
+		revision := reuseRevision(providers, manifest, previous.Entries)
+		if !ok || revision != previous.Revision {
+			return Snapshot{}, false, nil
+		}
 	}
 	for path, pinned := range options.bindings {
 		checked, err := checkPinnedPath(path, pinned)

@@ -150,6 +150,13 @@ The follow-up [Darwin request-inventory report](request-inventory-optimization.m
 documents the APFS bulk verifier, five paired before-and-after product runs,
 and the resulting warm p50 lead over the prior direct-control medians.
 
+After an exact unchanged checkout inventory, a scope without out-of-tree Go
+package candidates preserves its already proven revision instead of
+serializing and hashing every fingerprint again. Candidate-bearing external
+scopes retain provider discovery and the complete digest comparison. The
+[revision-reuse report](revision-digest-reuse.md) records the five-pair product
+result and isolated digest cost.
+
 For request-stage attribution, use a scratch copy of the measured source at
 `85cda6a`. Apply the `cmd/goplsd/main.go` and `internal/perftrace/trace.go` paths
 from the [request-trace patch](../research/goplsd-patches/request-trace.patch),

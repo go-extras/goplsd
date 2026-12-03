@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title description">
+<title id="title">Avoiding redundant revision hashing</title>
+<desc id="description">Five paired runs show lower median latency, tail latency, and CPU after preserving a proven unchanged revision.</desc>
+<rect width="1280" height="720" rx="28" fill="#0b1220"/>
+<text x="56" y="64" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="30" font-weight="700">Do not hash a tree that was just proven unchanged</text>
+<text x="56" y="96" fill="#9aa8c7" font-family="system-ui,sans-serif" font-size="16">Ten linked agent worktrees · five paired runs · 1,700 verified query pairs per variant · lower is better</text>
+<g transform="translate(48 138)">
+<rect width="376" height="500" rx="20" fill="#121d30" stroke="#22324d"/>
+<text x="24" y="44" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="21" font-weight="650">Warm p50</text>
+<text x="24" y="72" fill="#9aa8c7" font-family="system-ui,sans-serif" font-size="13">milliseconds per definition + references batch</text>
+<text x="24" y="132" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="15">PR #88 baseline</text>
+<rect x="24" y="150" width="300.00" height="32" rx="8" fill="#9f7aea"/>
+<text x="24" y="213" fill="#decdf8" font-family="system-ui,sans-serif" font-size="26" font-weight="700">200.16 ms</text>
+<text x="24" y="278" fill="#e5fff9" font-family="system-ui,sans-serif" font-size="15" font-weight="650">Proven revision reuse</text>
+<rect x="24" y="296" width="296.09" height="32" rx="8" fill="#2dd4bf"/>
+<text x="24" y="359" fill="#8ff3e7" font-family="system-ui,sans-serif" font-size="26" font-weight="700">197.55 ms</text>
+<rect x="24" y="400" width="328" height="68" rx="14" fill="#0d2f31" stroke="#1c6864"/>
+<text x="40" y="431" fill="#8ff3e7" font-family="system-ui,sans-serif" font-size="20" font-weight="700">1.3% lower</text>
+<text x="40" y="454" fill="#9fd8d3" font-family="system-ui,sans-serif" font-size="13">No freshness, capability, or FD trade-off</text>
+</g>
+<g transform="translate(452 138)">
+<rect width="376" height="500" rx="20" fill="#121d30" stroke="#22324d"/>
+<text x="24" y="44" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="21" font-weight="650">Warm p95</text>
+<text x="24" y="72" fill="#9aa8c7" font-family="system-ui,sans-serif" font-size="13">milliseconds across 1,600 warm samples per variant</text>
+<text x="24" y="132" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="15">PR #88 baseline</text>
+<rect x="24" y="150" width="300.00" height="32" rx="8" fill="#9f7aea"/>
+<text x="24" y="213" fill="#decdf8" font-family="system-ui,sans-serif" font-size="26" font-weight="700">304.59 ms</text>
+<text x="24" y="278" fill="#e5fff9" font-family="system-ui,sans-serif" font-size="15" font-weight="650">Proven revision reuse</text>
+<rect x="24" y="296" width="285.12" height="32" rx="8" fill="#2dd4bf"/>
+<text x="24" y="359" fill="#8ff3e7" font-family="system-ui,sans-serif" font-size="26" font-weight="700">289.48 ms</text>
+<rect x="24" y="400" width="328" height="68" rx="14" fill="#0d2f31" stroke="#1c6864"/>
+<text x="40" y="431" fill="#8ff3e7" font-family="system-ui,sans-serif" font-size="20" font-weight="700">5.0% lower</text>
+<text x="40" y="454" fill="#9fd8d3" font-family="system-ui,sans-serif" font-size="13">No freshness, capability, or FD trade-off</text>
+</g>
+<g transform="translate(856 138)">
+<rect width="376" height="500" rx="20" fill="#121d30" stroke="#22324d"/>
+<text x="24" y="44" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="21" font-weight="650">Warm process-tree CPU</text>
+<text x="24" y="72" fill="#9aa8c7" font-family="system-ui,sans-serif" font-size="13">seconds for 320 concurrent agent tasks</text>
+<text x="24" y="132" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="15">PR #88 baseline</text>
+<rect x="24" y="150" width="300.00" height="32" rx="8" fill="#9f7aea"/>
+<text x="24" y="213" fill="#decdf8" font-family="system-ui,sans-serif" font-size="26" font-weight="700">27.66 s</text>
+<text x="24" y="278" fill="#e5fff9" font-family="system-ui,sans-serif" font-size="15" font-weight="650">Proven revision reuse</text>
+<rect x="24" y="296" width="294.02" height="32" rx="8" fill="#2dd4bf"/>
+<text x="24" y="359" fill="#8ff3e7" font-family="system-ui,sans-serif" font-size="26" font-weight="700">27.11 s</text>
+<rect x="24" y="400" width="328" height="68" rx="14" fill="#0d2f31" stroke="#1c6864"/>
+<text x="40" y="431" fill="#8ff3e7" font-family="system-ui,sans-serif" font-size="20" font-weight="700">2.0% lower</text>
+<text x="40" y="454" fill="#9fd8d3" font-family="system-ui,sans-serif" font-size="13">No freshness, capability, or FD trade-off</text>
+</g>
+<text x="56" y="686" fill="#71809c" font-family="system-ui,sans-serif" font-size="13">Every p95, warm-wall, and CPU pair improved; four of five p50 pairs improved. Memory ranges overlap, so no memory benefit is claimed.</text>
+</svg>
