@@ -10,13 +10,18 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/go-extras/goplsd/internal/gitindex"
+	"github.com/go-extras/goplsd/internal/safefs"
 )
+
+func equivalentNativeSupported() bool { return true }
 
 // scanEquivalentNative is the APFS attach fast path. It enumerates the exact
 // target tree in bulk, captures target-local metadata, and borrows only content
@@ -30,6 +35,9 @@ func scanEquivalentNative(ctx context.Context, options Options, previous Snapsho
 	pinned, err := Pin(options)
 	if err != nil {
 		return Snapshot{}, true, err
+	}
+	if len(previous.Entries) > pinned.MaxFiles || previous.Bytes > pinned.MaxBytes {
+		return Snapshot{}, false, nil
 	}
 	rebased, ok := rebaseEquivalentSnapshot(previous, fromRoot, toRoot)
 	if !ok {
@@ -58,6 +66,13 @@ func scanEquivalentNative(ctx context.Context, options Options, previous Snapsho
 	if !proof.cloneEquivalentTree(ctx, root.root, opened, manifest, rebased.Entries, rootIndex, time.Now().Add(-sourceModTimeCutoff)) {
 		return Snapshot{}, false, nil
 	}
+	hashedBytes, reusedBytes := int64(0), previous.Bytes
+	if targetIndex != nil {
+		if !validateEquivalentContent(ctx, root.root, filepath.Clean(toRoot), manifest, rebased.Entries) {
+			return Snapshot{}, false, nil
+		}
+		hashedBytes, reusedBytes = previous.Bytes, 0
+	}
 	if !validateReuseExplicit(ctx, pinned, rebased.Entries) {
 		return Snapshot{}, false, nil
 	}
@@ -74,7 +89,61 @@ func scanEquivalentNative(ctx context.Context, options Options, previous Snapsho
 		roots[path] = RootIdentity{Physical: expected.physical, Info: expected.info}
 	}
 	return Snapshot{Entries: rebased.Entries, Revision: reuseRevision(nil, manifest, rebased.Entries), Bytes: previous.Bytes,
-		ReusedBytes: previous.Bytes, Roots: roots, reuseTree: manifest}, true, nil
+		HashedBytes: hashedBytes, ReusedBytes: reusedBytes, Roots: roots, reuseTree: manifest}, true, nil
+}
+
+// validateEquivalentContent prevents Git clean/smudge, EOL, encoding, or other
+// checkout transformations from making equal blob IDs describe different
+// working-tree bytes. The APFS walk establishes target membership and metadata;
+// this final pass binds every borrowed digest to the target file itself.
+func validateEquivalentContent(ctx context.Context, root *os.Root, rootPath string, manifest *reuseManifest, entries map[string]Fingerprint) bool {
+	workers := min(maximumParallelReuseWorkers, runtime.GOMAXPROCS(0), len(manifest.nodes))
+	if workers == 0 {
+		return ctx.Err() == nil
+	}
+	jobs := make(chan int)
+	var valid atomic.Bool
+	valid.Store(true)
+	var group sync.WaitGroup
+	for range workers {
+		group.Go(func() {
+			buffer := make([]byte, 32<<10)
+			for index := range jobs {
+				if !valid.Load() || ctx.Err() != nil {
+					continue
+				}
+				node := manifest.nodes[index]
+				entry := entries[node.path]
+				if !entry.Mode.IsRegular() {
+					continue
+				}
+				relative, err := filepath.Rel(rootPath, node.path)
+				if err != nil || !filepath.IsLocal(relative) {
+					valid.Store(false)
+					continue
+				}
+				before, err := root.Lstat(relative)
+				if err != nil || before.Mode() != entry.Mode || before.Size() != entry.Size || !before.ModTime().Equal(entry.Modified) {
+					valid.Store(false)
+					continue
+				}
+				digest, after, err := safefs.HashObservedFile(ctx, root, relative, before, entry.Size, buffer)
+				if err != nil || digest != entry.Digest || after.Mode() != entry.Mode || after.Size() != entry.Size ||
+					!after.ModTime().Equal(entry.Modified) {
+					valid.Store(false)
+				}
+			}
+		})
+	}
+	for index := range manifest.nodes {
+		if !valid.Load() || ctx.Err() != nil {
+			break
+		}
+		jobs <- index
+	}
+	close(jobs)
+	group.Wait()
+	return valid.Load() && ctx.Err() == nil
 }
 
 func (proof *bulkDirectoryProof) cloneEquivalentTree(ctx context.Context, directory *os.Root, opened fs.FileInfo,

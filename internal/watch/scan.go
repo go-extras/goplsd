@@ -97,6 +97,9 @@ func scanEquivalentCheckout(ctx context.Context, options Options, previous Snaps
 // platform verifier must prove exact target membership. Unsupported layouts
 // return eligible=false so callers can use ScanIndexedCheckout.
 func ScanGitEquivalentCheckout(ctx context.Context, options Options, previous Snapshot, fromRoot, toRoot, fromIndexPath, toIndexPath string) (Snapshot, bool, error) {
+	if !equivalentNativeSupported() {
+		return Snapshot{}, false, nil
+	}
 	fromIndex, err := gitindex.ReadSHA1(fromIndexPath)
 	if err != nil {
 		return Snapshot{}, false, nil
@@ -114,6 +117,7 @@ func ScanGitEquivalentCheckout(ctx context.Context, options Options, previous Sn
 
 func snapshotMatchesIndex(snapshot Snapshot, root string, index gitindex.Index) bool {
 	files := 0
+	cutoff := time.Now().Add(-sourceModTimeCutoff)
 	for path, fingerprint := range snapshot.Entries {
 		if !fingerprint.Mode.IsRegular() {
 			continue
@@ -123,7 +127,7 @@ func snapshotMatchesIndex(snapshot Snapshot, root string, index gitindex.Index) 
 			return false
 		}
 		entry, found := index.Find(filepath.ToSlash(relative))
-		if !found || !entry.Matches(fingerprint.Size, fingerprint.Mode, fingerprint.Modified) {
+		if !found || !entry.Matches(fingerprint.Size, fingerprint.Mode, fingerprint.Modified) || fingerprint.Modified.After(cutoff) {
 			return false
 		}
 		files++

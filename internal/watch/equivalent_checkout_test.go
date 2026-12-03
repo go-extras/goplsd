@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-extras/goplsd/internal/gitindex"
 )
 
 func equivalentBenchmarkRoots(b *testing.B) (string, string) {
@@ -64,6 +66,9 @@ func BenchmarkEquivalentCheckoutSeed(b *testing.B) {
 }
 
 func BenchmarkGitEquivalentCheckoutSeed(b *testing.B) {
+	if !equivalentNativeSupported() {
+		b.Skip("native equivalent checkout verification is unavailable")
+	}
 	from, to := equivalentBenchmarkRoots(b)
 	baseline, err := Scan(b.Context(), equivalentBenchmarkOptions(from))
 	if err != nil {
@@ -152,11 +157,30 @@ func TestEquivalentCheckoutReusesStableContentAndRereadsYoungFile(t *testing.T) 
 	if err := os.WriteFile(youngPath, young, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	youngTime := time.Now().Add(time.Hour)
+	if err := os.Chtimes(youngPath, youngTime, youngTime); err != nil {
+		t.Fatal(err)
+	}
 	changed, err := scanEquivalentCheckout(t.Context(), options(to), baseline, from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if changed.HashedBytes != bytesPerFile || changed.Entries[youngPath].Digest != sha256.Sum256(young) {
 		t.Fatalf("young file was not reread: hashed=%d", changed.HashedBytes)
+	}
+}
+
+func TestSnapshotMatchesIndexRejectsYoungSource(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "source.go")
+	modified := time.Now().Add(time.Hour)
+	snapshot := Snapshot{Entries: map[string]Fingerprint{path: {
+		Size: 10, Mode: 0o600, Modified: modified,
+	}}}
+	index := gitindex.Index{Entries: []gitindex.Entry{{
+		Path: "source.go", Size: 10, Mode: 0o100644, Modified: modified,
+	}}}
+	if snapshotMatchesIndex(snapshot, root, index) {
+		t.Fatal("young source fingerprint was accepted")
 	}
 }

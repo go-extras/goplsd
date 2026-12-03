@@ -511,7 +511,10 @@ func (m *Manager) seedInventory(ctx context.Context, target *entry) (watch.Snaps
 		snapshot, eligible, err := watch.ScanGitEquivalentCheckout(ctx, target.watchOptions, candidate.inventory,
 			candidate.spec.Root, target.spec.Root, filepath.Join(candidate.spec.GitDirectory, "index"), filepath.Join(target.spec.GitDirectory, "index"))
 		if err != nil {
-			return watch.Snapshot{}, false, err
+			if ctx.Err() != nil {
+				return watch.Snapshot{}, false, ctx.Err()
+			}
+			continue
 		}
 		if eligible {
 			m.mu.Lock()

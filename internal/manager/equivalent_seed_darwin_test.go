@@ -103,7 +103,8 @@ func TestEquivalentLinkedWorktreeSeedsInventoryAndDirtyTreeFallsBack(t *testing.
 	c.Assert(factory.inputs[0].Entries[file].Digest, qt.Equals, sha256.Sum256([]byte("initial")))
 	c.Assert(factory.inputs[1].Entries[filepath.Join(equivalent, "data.txt")].Digest,
 		qt.Equals, factory.inputs[0].Entries[file].Digest)
-	c.Assert(factory.inputs[1].HashedBytes, qt.Equals, int64(0))
+	c.Assert(factory.inputs[1].HashedBytes, qt.Equals, factory.inputs[1].Bytes)
+	c.Assert(factory.inputs[1].ReusedBytes, qt.Equals, int64(0))
 	c.Assert(factory.inputs[2].Entries[dirtyFile].Digest, qt.Equals, sha256.Sum256([]byte("changed")))
 	c.Assert(factory.inputs[2].HashedBytes >= int64(len("changed")), qt.IsTrue)
 }

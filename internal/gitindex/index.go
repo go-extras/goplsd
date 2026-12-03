@@ -42,6 +42,7 @@ type Index struct {
 
 type fileProof struct {
 	path     string
+	identity fs.FileInfo
 	modified time.Time
 	size     int64
 }
@@ -117,7 +118,11 @@ func ReadSHA1(path string) (_ Index, resultErr error) {
 		_, _ = digest.Write(data[start+24 : start+28])
 		_, _ = digest.Write(oid)
 		offset += end + 1
-		offset = start + ((offset - start + 7) &^ 7)
+		padded := start + ((offset - start + 7) &^ 7)
+		if padded > contentEnd || !allZero(data[offset:padded]) {
+			return Index{}, fmt.Errorf("%w: entry padding", ErrUnsupported)
+		}
+		offset = padded
 	}
 	for offset < contentEnd {
 		if contentEnd-offset < 8 {
@@ -135,12 +140,13 @@ func ReadSHA1(path string) (_ Index, resultErr error) {
 		offset += size
 	}
 	return Index{Entries: entries, Content: [sha256.Size]byte(digest.Sum(nil)),
-		proof: fileProof{path: path, modified: info.ModTime(), size: info.Size()}}, nil
+		proof: fileProof{path: path, identity: info, modified: info.ModTime(), size: info.Size()}}, nil
 }
 
 func (i Index) Current() bool {
 	info, err := os.Stat(i.proof.path)
-	return err == nil && info.Size() == i.proof.size && info.ModTime().Equal(i.proof.modified)
+	return err == nil && i.proof.identity != nil && os.SameFile(i.proof.identity, info) &&
+		info.Size() == i.proof.size && info.ModTime().Equal(i.proof.modified)
 }
 
 func (i Index) Find(path string) (Entry, bool) {
@@ -167,7 +173,16 @@ func validPath(path string) bool {
 		return false
 	}
 	for component := range strings.SplitSeq(path, "/") {
-		if component == ".git" {
+		if component == "" || component == "." || component == ".." || component == ".git" {
+			return false
+		}
+	}
+	return true
+}
+
+func allZero(data []byte) bool {
+	for _, value := range data {
+		if value != 0 {
 			return false
 		}
 	}

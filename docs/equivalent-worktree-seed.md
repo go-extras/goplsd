@@ -3,13 +3,25 @@
 ## Outcome
 
 goplsd now treats a clean linked worktree as a verified view of an already
-observed content base instead of reading and hashing the same checkout again.
-In the qualified ten-agent workload, goplsd initialized all ten worktrees
-**5.18x faster** than both direct gopls controls, used **96.6% less steady
-physical footprint** than the retained shared daemon, and reduced warm p50 by
-**41.4%**.
+observed content base. It reuses the loaded package graph and semantic analysis,
+but it still reads the target checkout once and proves that every regular
+file's bytes match the source inventory. This final content proof is required
+because Git object IDs do not describe working-tree transformations such as
+clean/smudge filters, EOL conversion, or working-tree encoding.
 
-![Ten-agent content-equivalent worktree comparison](scale-figures/equivalent-worktree-seed.svg)
+The original five-run candidate initialized all ten worktrees **5.18x faster**
+than both direct gopls controls, used **96.6% less steady physical footprint**
+than the retained shared daemon, and reduced warm p50 by **41.4%**. That
+candidate borrowed digests after metadata verification and is retained below
+as historical evidence, not as the performance qualification of the hardened
+implementation.
+
+A one-observation screen of the review-hardened implementation measured
+**17.820 s** aggregate attach and **160.2 ms** warm p50. Against the historical
+control medians from the same frozen fixture, that screen was **3.36x** faster
+to attach than the retained shared daemon. It is a regression screen, not a
+replacement five-run qualification; full ranges and relative claims must be
+resampled on the final revision.
 
 This is a result for the saved-file agent task exercised by the indexed MCP
 definition-and-references tools. It does not claim that goplsd implements or
@@ -28,20 +40,28 @@ later linked worktree with the same build profile, goplsd now:
 4. enumerates the complete target tree with the APFS bulk verifier;
 5. checks target-local size, modification time, mode, membership, and Git index
    stat data; and
-6. borrows only the content digests while recording target-local identities.
+6. hashes the target regular files and requires every digest to match before
+   retaining the source digest with target-local identities.
 
-No system Git process is started by this path. One full inventory and one
-metadata job served each measured ten-context run; the other nine contexts
-used verified inventory seeds and the existing content-equivalent graph reuse.
+No system Git process is started by this path. The other nine contexts can use
+verified inventory seeds and the existing content-equivalent graph reuse, but
+each target checkout still performs its own exact membership, metadata, and
+content proof.
 
-The optimization fails closed. Files younger than two seconds, dirty or
-untracked files, aliases, merge stages, split or sparse indexes, symlinks,
-submodules, SHA-256 repositories, non-v2 indexes, filtered scopes, and
-unsupported filesystems use the existing full scan. Every latest request still
-verifies its own worktree. The accepted size-plus-modification-time freshness
-contract is unchanged.
+The optimization fails closed. Files younger than two seconds in either the
+source or target, content mismatches, dirty or untracked files, aliases, merge
+stages, split or sparse indexes, symlinks, submodules, SHA-256 repositories,
+non-v2 indexes, filtered scopes, and unsupported filesystems use the existing
+full scan. Every latest request still verifies its own worktree. The accepted
+size-plus-modification-time freshness contract is unchanged for subsequent
+request validation; attach seeding uses the stronger exact-content proof.
 
-## Five-run direct comparison
+## Historical five-run direct comparison
+
+The data in this section were recorded before exact target-content validation
+was added during review. They establish the value of graph and analysis reuse
+and remain useful direct-control evidence, but the attach measurements do not
+qualify the hardened implementation.
 
 The comparison used ten simultaneously active linked worktrees from one frozen
 large repository revision, ten agent clients, no editor, and eight concurrent
@@ -97,12 +117,13 @@ repository-policy gates passed on the implementation revision.
 
 ## Scope and next bottleneck
 
-The remaining per-sibling attach time is no longer dominated by checkout byte
-hashing. The measured service still spends substantial aggregate time proving
-the shared external-input observation and rebasing the retained semantic graph.
-Those are the next attach targets. Warm requests still enumerate and validate
-their own selected source trees by design; later work must not replace that
-proof with event trust or stale snapshots.
+The hardened implementation deliberately restores target checkout hashing to
+bind the borrowed semantic state to exact working-tree bytes. The one-run screen
+shows that graph and analysis reuse still provides a large attach advantage,
+but target hashing is again material and the final five-run comparison remains
+to be resampled. Warm requests still enumerate and validate their own selected
+source trees by design; later work must not replace that proof with event trust
+or stale snapshots.
 
 ## Evidence
 
