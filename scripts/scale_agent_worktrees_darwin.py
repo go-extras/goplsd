@@ -290,7 +290,7 @@ def evaluate(args):
             if (repeat, arm) in completed:
                 continue
             print(f"repeat {repeat + 1}/{args.repetitions} {arm}", flush=True)
-            row = run_cell(args, arm, targets, prepared)
+            row = run_cell(args, arm, targets, args.prepared)
             row["repeat"] = repeat
             result["observations"].append(row)
             pending = args.output.with_suffix(".pending")
