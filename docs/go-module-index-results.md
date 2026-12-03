@@ -6,9 +6,11 @@ The production saved-file path now leaves Go's module index enabled during
 package discovery. The previous `GODEBUG=goindex=0` override protected an older
 freshness contract that required detecting content changes with unchanged size
 and modification time. The supported contract now uses size and modification
-time, with a conservative reread for files younger than two seconds. That is
-also the contract used by Go's module index, so disabling it repeated source
-traversal without preserving a supported behavior.
+time, with a conservative reread for files younger than two seconds. Go's
+module index uses that contract for workspace package directories. Downloaded
+module-cache packages are keyed by module root and are not revalidated by file
+size or modification time. Disabling the index repeated source traversal
+without preserving a supported behavior.
 
 The change has a measurable CPU benefit but is not a latency breakthrough:
 

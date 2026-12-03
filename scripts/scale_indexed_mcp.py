@@ -53,8 +53,14 @@ class IndexedMCP:
                 arguments["snapshot"] = self.snapshot
             payload = self.call("goplsd_index_batch", arguments)
             return {operation: result["locations"] for operation, result in zip(queries, payload["results"], strict=True)}
-        return {operation: self.call(f"goplsd_index_{operation}", arguments)["locations"]
-                for operation, arguments in queries.items()}
+        answers = {}
+        operation_ms = {}
+        for operation, arguments in queries.items():
+            started = time.monotonic_ns()
+            answers[operation] = self.call(f"goplsd_index_{operation}", arguments)["locations"]
+            operation_ms[operation] = scale_worktrees.ms(started)
+        answers["operationMs"] = operation_ms
+        return answers
 
     def call(self, name, arguments):
         result = self.peer.call("tools/call", {"name": name, "arguments": arguments})

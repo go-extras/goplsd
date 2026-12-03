@@ -7,6 +7,10 @@ from pathlib import Path
 import stat
 
 
+def raise_traversal_error(error: OSError) -> None:
+    raise error
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("roots", nargs="+", type=Path)
@@ -19,7 +23,7 @@ def main() -> None:
     skipped = 0
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     for root in args.roots:
-        for directory, _, names in os.walk(root):
+        for directory, _, names in os.walk(root, onerror=raise_traversal_error):
             for name in names:
                 path = Path(directory, name)
                 metadata = path.lstat()

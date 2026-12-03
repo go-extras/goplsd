@@ -77,23 +77,11 @@ def summarize(raw):
         if len({row["repeat"] for row in passed}) != len(passed):
             raise ValueError("more than one complete observation for a repeat")
         queries = [query["ms"] for row in passed for client in row["warm"] for query in client]
-        two_call_workload = passed and all(
-            len(initial["pairs"]) == 2
-            for row in passed
-            for initial in row["initial"]
+        operation_samples = [query for row in passed for client in row["warm"] for query in client]
+        has_operation_timings = bool(operation_samples) and all(
+            set(query.get("operationMs", ())) == set(benchmark.oracle.OPERATIONS)
+            for query in operation_samples
         )
-        definitions = []
-        references = []
-        definition_reference_pairs = []
-        if two_call_workload:
-            for row in passed:
-                for client in row["warm"]:
-                    definitions.extend(query["ms"] for query in client[::2])
-                    references.extend(query["ms"] for query in client[1::2])
-                    definition_reference_pairs.extend(
-                        client[index]["ms"] + client[index + 1]["ms"]
-                        for index in range(0, len(client) - 1, 2)
-                    )
         editor = [sample for row in passed for sample in row.get("editor", {}).get("warmOverlayMs", [])]
         summary = {"scenario": scenario, "contexts": count, "arm": arm, "completeTrials": len(passed),
                      "attempts": len(trials), "failures": [row["failure"] for row in trials if "failure" in row],
@@ -111,7 +99,10 @@ def summarize(raw):
                      "warmWallSeconds": distribution(row["warmWallMs"] / 1000 for row in passed),
                      "warmCPUSeconds": distribution(row["warmCPUSeconds"] for row in passed),
                      "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])}
-        if two_call_workload:
+        if has_operation_timings:
+            definitions = [query["operationMs"]["definition"] for query in operation_samples]
+            references = [query["operationMs"]["references"] for query in operation_samples]
+            definition_reference_pairs = [sum(query["operationMs"].values()) for query in operation_samples]
             summary.update(
                 warmDefinitionMs=distribution(definitions, latency=True),
                 warmReferencesMs=distribution(references, latency=True),
