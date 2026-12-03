@@ -22,6 +22,8 @@ const (
 	indexReferences      = "goplsd_index_references"
 	indexBatch           = "goplsd_index_batch"
 	maxIndexBatchQueries = 16
+	indexedInstructions  = "The saved-file index provides scoped definitions and references. When a task needs more than one query, send all queries in one goplsd_index_batch call so the checkout is verified once. Use an individual tool only for a single query, and use a separate native MCP connection for other Go operations."
+	indexedBatchHelp     = "Send multiple definition and references queries together; the service verifies one saved-file snapshot for the whole batch."
 )
 
 type indexedClient struct {
@@ -43,7 +45,7 @@ func (c *indexedClient) available(ctx context.Context) error {
 }
 
 func (c *indexedClient) InitializeResult() *mcp.InitializeResult {
-	return &mcp.InitializeResult{Instructions: "The saved-file index provides scoped definitions and references. Use goplsd_index_batch for several queries in one verified snapshot. Use a separate native MCP connection for other Go operations."}
+	return &mcp.InitializeResult{Instructions: indexedInstructions}
 }
 
 func indexedQuerySchema(operation string, references bool) map[string]any {
@@ -63,7 +65,7 @@ func indexedQuerySchema(operation string, references bool) map[string]any {
 }
 
 func indexedBatchTool() *mcp.Tool {
-	return &mcp.Tool{Name: indexBatch, Description: "Find definitions and references together in one verified saved-file snapshot.",
+	return &mcp.Tool{Name: indexBatch, Description: indexedBatchHelp,
 		InputSchema: map[string]any{"type": "object", "required": []string{"queries"}, "additionalProperties": false,
 			"properties": map[string]any{
 				"queries": map[string]any{
@@ -84,8 +86,8 @@ func (c *indexedClient) ListTools(ctx context.Context, params *mcp.ListToolsPara
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, c.snapshot.identity, nil)
 	}
 	return &mcp.ListToolsResult{Tools: []*mcp.Tool{
-		{Name: indexDefinition, Description: "Find an indexed definition using saved Go sources.", InputSchema: indexedQuerySchema("", false)},
-		{Name: indexReferences, Description: "Find exact references in the indexed saved Go sources.", InputSchema: indexedQuerySchema("", true)},
+		{Name: indexDefinition, Description: "Find one indexed definition using saved Go sources. Use goplsd_index_batch when the task needs more than one query.", InputSchema: indexedQuerySchema("", false)},
+		{Name: indexReferences, Description: "Find exact references for one query in the indexed saved Go sources. Use goplsd_index_batch when the task needs more than one query.", InputSchema: indexedQuerySchema("", true)},
 		indexedBatchTool(),
 	}}, nil
 }

@@ -141,7 +141,9 @@ specifies `operation` as `definition` or `references`, along with its `uri`
 and `byteOffset`. Reference entries may include `includeDeclaration`.
 The response contains an ordered `results` array with `locations` for each
 entry. A failed lookup, invalidated snapshot, or exceeded result limit fails
-the call as a whole.
+the call as a whole. Agents should send every saved-file query needed for one
+task in a single batch so the checkout is verified once. The individual tools
+are intended for tasks that need only one query.
 
 Single-tool results carry `engine`, `coverage`, and `locations` in
 `structuredContent`. Batch results carry `engine`, `coverage`, and `results`.

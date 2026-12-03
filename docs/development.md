@@ -63,6 +63,12 @@ Use `--memory-settle-seconds` to record an explicit delay between the initial
 workload and steady PSS sampling. The selected value is part of the workload
 header, so the comparison reducer rejects samples taken with different settle
 intervals.
+Use `--operation definition` or `--operation references` to measure one
+semantic operation instead of a pair. In this mode, `--rounds 1` sends one
+request per agent and `--rounds 8` sends eight requests concurrently on every
+agent connection. The raw observation records the indexed inventory-scan
+counter immediately before and after the synchronized cohort. Run definition
+and references in separate files so each p95 has an unambiguous denominator.
 For a saved body edit, use `--contexts 1 --save-body` to apply the frozen edit in
 an owned clone and measure from the completed write to an answer that matches
 the post-edit oracle. The evidence keeps failed attempts and records whether

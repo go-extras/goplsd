@@ -1,7 +1,10 @@
 from contextlib import nullcontext
+import json
 from pathlib import Path
 import random
+import socket
 from tempfile import TemporaryDirectory
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -16,6 +19,39 @@ import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    def test_peer_call_many_matches_out_of_order_replies(self):
+        client, server = socket.socketpair()
+        observed = []
+
+        def serve():
+            buffer = b""
+            while len(observed) != 3:
+                buffer += server.recv(4096)
+                while b"\n" in buffer:
+                    raw, buffer = buffer.split(b"\n", 1)
+                    observed.append(json.loads(raw))
+            for request in reversed(observed):
+                payload = json.dumps({"jsonrpc": "2.0", "id": request["id"],
+                                      "result": request["params"]["value"]}).encode() + b"\n"
+                server.sendall(payload)
+
+        worker = threading.Thread(target=serve)
+        worker.start()
+        try:
+            peer = scale.Peer(client.fileno(), client.fileno(), 2, lsp=False)
+            results = peer.call_many([
+                ("probe", {"value": "first"}),
+                ("probe", {"value": "second"}),
+                ("probe", {"value": "third"}),
+            ])
+        finally:
+            worker.join(timeout=2)
+            client.close()
+            server.close()
+        self.assertFalse(worker.is_alive())
+        self.assertEqual([result for result, _ in results], ["first", "second", "third"])
+        self.assertTrue(all(elapsed >= 0 for _, elapsed in results))
+
     def test_indexed_report_uses_measured_operation_timings(self):
         raw = {
             "samples": {"warmRoundsPerContext": 4, "clientsPerWorktree": 1},
@@ -79,6 +115,37 @@ class ScaleTests(unittest.TestCase):
         self.assertNotIn("warmDefinitionMs", summary)
         self.assertNotIn("warmReferencesMs", summary)
         self.assertNotIn("warmDefinitionReferencesMs", summary)
+
+    def test_indexed_report_validates_simultaneous_operation_cohort(self):
+        warm = [{"ms": number, "operation": "definition", "probeIndex": number % 2,
+                 "operationMs": {"definition": number},
+                 "answerSHA256": ("first" if number % 2 == 0 else "second")}
+                for number in range(1, 21)]
+        raw = {
+            "samples": {"warmRoundsPerContext": 20, "clientsPerWorktree": 1,
+                        "operation": "definition", "warmSchedule": "simultaneous-per-agent"},
+            "observations": [{
+                "scenario": "saved", "contexts": 1, "arm": "indexed-mcp",
+                "complete": True, "repeat": 0,
+                "initial": [{"elapsedMs": 100, "pairs": [{"answerSHA256": "pair"}],
+                             "operationDigests": [
+                                 {"definition": "first", "references": "unused"},
+                                 {"definition": "second", "references": "unused"},
+                             ]}],
+                "warm": [warm],
+                "warmService": {"indexedInventoryScanDelta": 2},
+                "steady": [{"pssBytes": 1 << 20, "rootProcessCount": 2, "processCount": 2}],
+                "steadyPSSBytes": 1 << 20, "peakPSSBytes": 1 << 20,
+                "attachCPUSeconds": 0.1, "warmWallMs": 30, "warmCPUSeconds": 0.1,
+                "oomKills": 0,
+            }],
+        }
+
+        summary, = scale_indexed_report.summarize(raw)
+        self.assertEqual(summary["warmOperationMs"]["median"], 10.5)
+        self.assertEqual(summary["warmDefinitionMs"]["p95"], 19)
+        self.assertEqual(summary["warmInventoryScans"]["median"], 2)
+        self.assertNotIn("warmPairMs", summary)
 
     def test_indexed_comparison_has_dependency_free_svg_renderer(self):
         with TemporaryDirectory() as directory:

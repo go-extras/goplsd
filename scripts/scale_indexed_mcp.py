@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 import time
 
 import scale
@@ -39,12 +40,7 @@ class IndexedMCP:
         return self.peer.initialize(self.root)
 
     def query(self, probe):
-        queries = {}
-        for operation in oracle.OPERATIONS:
-            arguments = {"uri": (self.root / probe.query["file"]).as_uri(), "byteOffset": probe.offset}
-            if operation == "references":
-                arguments["includeDeclaration"] = probe.query["includeDeclaration"]
-            queries[operation] = arguments
+        queries = {operation: self.query_arguments(probe, operation) for operation in oracle.OPERATIONS}
         if self.arm != INDEXED:
             arguments = {"queries": [
                 {"operation": operation, **arguments} for operation, arguments in queries.items()
@@ -63,7 +59,19 @@ class IndexedMCP:
         return answers
 
     def call(self, name, arguments):
-        result = self.peer.call("tools/call", {"name": name, "arguments": arguments})
+        return self.decode_call(self.peer.call("tools/call", {"name": name, "arguments": arguments}))
+
+    def call_many(self, name, arguments):
+        requests = [("tools/call", {"name": name, "arguments": item}) for item in arguments]
+        return [(self.decode_call(result), elapsed) for result, elapsed in self.peer.call_many(requests)]
+
+    def query_arguments(self, probe, operation):
+        arguments = {"uri": (self.root / probe.query["file"]).as_uri(), "byteOffset": probe.offset}
+        if operation == "references":
+            arguments["includeDeclaration"] = probe.query["includeDeclaration"]
+        return arguments
+
+    def decode_call(self, result):
         metadata = result.get("_meta", {})
         if result.get("isError"):
             raise ValueError(f"indexed query failed: {metadata.get(ERROR_META, {}).get('code', 'unknown')}")
@@ -135,6 +143,51 @@ def observe_query(client, probe):
 
 def burst(client, probes, rounds):
     return [observe_query(client, probes[number % len(probes)]) for number in range(rounds)]
+
+
+def verified_operation(probe, operation, locations, elapsed, probe_index, excluded=0):
+    normalized = oracle.normalize(probe.root, probe.selected, locations)
+    if normalized != probe.expected[operation]:
+        raise ValueError(f"{operation} differs from the independent oracle")
+    row = {"operation": operation, "probeIndex": probe_index, "ms": elapsed,
+           "operationMs": {operation: elapsed}, "answerSHA256": scale.semantic_digest(normalized)}
+    if excluded:
+        row["excludedNativeTestReferences"] = excluded
+    return row
+
+
+def operation_burst(client, probes, operation, count, gate):
+    gate.wait()
+    selected = [probes[number % len(probes)] for number in range(count)]
+    if isinstance(client, IndexedMCP):
+        responses = client.call_many(
+            f"goplsd_index_{operation}",
+            [client.query_arguments(probe, operation) for probe in selected],
+        )
+        return [
+            verified_operation(probe, operation, payload["locations"], elapsed, number % len(probes))
+            for number, (probe, (payload, elapsed)) in enumerate(zip(selected, responses, strict=True))
+        ]
+    method = f"textDocument/{operation}"
+    requests = []
+    for probe in selected:
+        params = {"textDocument": {"uri": (client.root / probe.query["file"]).as_uri()},
+                  "position": probe.point}
+        if operation == "references":
+            params["context"] = {"includeDeclaration": probe.query["includeDeclaration"]}
+        requests.append((method, params))
+    responses = client.peer.call_many(requests)
+    rows = []
+    for number, (probe, (locations, elapsed)) in enumerate(zip(selected, responses, strict=True)):
+        excluded = 0
+        if operation == "definition" and isinstance(locations, dict):
+            locations = [locations]
+        if operation == "references":
+            locations, excluded = oracle.project_native_references(client.root, locations)
+        rows.append(verified_operation(
+            probe, operation, locations, elapsed, number % len(probes), excluded,
+        ))
+    return rows
 
 
 class Editor:
@@ -308,17 +361,30 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             handshake, ready = client.initialize()
                             initial = [observe_query(client, probe) for probe in probes]
                             clients.append(client)
-                            row["initial"].append({"elapsedMs": scale_worktrees.ms(started),
-                                                   "initializeMs": handshake, "workspaceReadyMs": ready,
-                                                   "pairs": initial})
+                            attached = {"elapsedMs": scale_worktrees.ms(started),
+                                        "initializeMs": handshake, "workspaceReadyMs": ready,
+                                        "pairs": initial}
+                            if args.operation:
+                                attached["operationDigests"] = [
+                                    {operation: scale.semantic_digest(probe.expected[operation])
+                                     for operation in oracle.OPERATIONS}
+                                    for probe in probes
+                                ]
+                            row["initial"].append(attached)
                         warm = tree.cpu_seconds()
                         row["attachCPUSeconds"] = cpu_change(attach, warm)
+                        warm_state_before = service_state(args, runtime, env) if arm in INDEXED_ARMS else None
                         started = time.monotonic_ns()
                         if args.trace_log:
                             row["warmTraceStartUnixNs"] = time.time_ns()
                         with ThreadPoolExecutor(max_workers=len(clients) + int(view is not None)) as pool:
-                            jobs = [pool.submit(burst, client, probes, args.rounds)
-                                    for client, probes in zip(clients, client_targets, strict=True)]
+                            if args.operation:
+                                gate = threading.Barrier(len(clients))
+                                jobs = [pool.submit(operation_burst, client, probes, args.operation, args.rounds, gate)
+                                        for client, probes in zip(clients, client_targets, strict=True)]
+                            else:
+                                jobs = [pool.submit(burst, client, probes, args.rounds)
+                                        for client, probes in zip(clients, client_targets, strict=True)]
                             view_job = pool.submit(lambda: [view.query() for _ in range(args.rounds)]) if view else None
                             row["warm"] = [job.result() for job in jobs]
                             if view_job:
@@ -327,6 +393,15 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             row["warmTraceEndUnixNs"] = time.time_ns()
                         row["warmWallMs"] = scale_worktrees.ms(started)
                         row["warmCPUSeconds"] = cpu_change(warm, tree.cpu_seconds())
+                        if warm_state_before is not None:
+                            warm_state_after = service_state(args, runtime, env)
+                            before_scans = warm_state_before["indexedInventoryScans"]
+                            after_scans = warm_state_after["indexedInventoryScans"]
+                            row["warmService"] = {
+                                "before": {"indexedInventoryScans": before_scans},
+                                "after": {"indexedInventoryScans": after_scans},
+                                "indexedInventoryScanDelta": after_scans - before_scans,
+                            }
                         row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)
                         if arm in INDEXED_ARMS:
                             state = service_state(args, runtime, env)
@@ -388,6 +463,8 @@ def evaluate(args):
               "oracleSHA256": scale.digest(args.oracle), "platform": {"os": os.uname().sysname, "arch": os.uname().machine},
               "samples": {"memoryIntervalSeconds": .5, "warmRoundsPerContext": args.rounds,
                           "clientsPerWorktree": args.clients_per_worktree,
+                          "operation": args.operation,
+                          "warmSchedule": ("simultaneous-per-agent" if args.operation else "sequential-per-agent"),
                           "memorySettleSeconds": (args.memory_settle_seconds if args.memory_settle_seconds is not None
                                                   else (0 if args.smoke or args.corpus == "small" else 3))},
               "cache": {"goBuild": ("shared prepared fixture cache" if args.shared_prepared_go_caches
@@ -467,6 +544,8 @@ def main():
     parser.add_argument("--variant", choices=("identical", "body", "api"), default="identical")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--operation", choices=oracle.OPERATIONS,
+                        help="measure this one operation; --rounds requests are sent concurrently per agent")
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--extended", action="store_true")
     parser.add_argument("--smoke", action="store_true")
@@ -489,6 +568,9 @@ def main():
         parser.error("memory settle seconds must be non-negative")
     if any(len(values) != len(set(values)) for values in (args.arms, args.scenarios, args.contexts)):
         parser.error("select unique arms, scenarios, and context counts")
+    if args.operation and (args.scenarios != ["saved"] or args.save_body or args.reconnect_module or args.trace_log
+                           or any(arm in (INDEXED_BATCH, INDEXED_SNAPSHOT) for arm in args.arms)):
+        parser.error("an operation cohort requires saved files, latest single-query arms, and no edit or trace workload")
     if not 1 <= args.clients_per_worktree <= 16 or (args.clients_per_worktree > 1 and
                                                    (any(arm not in INDEXED_ARMS for arm in args.arms)
                                                     or args.save_body or args.reconnect_module or args.trace_log)):

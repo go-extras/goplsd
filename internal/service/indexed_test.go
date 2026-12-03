@@ -118,8 +118,12 @@ func TestIndexedMCPWorktreeIsolation(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(tools.Tools, qt.HasLen, 3)
 	c.Assert(tools.Tools[0].Name, qt.Equals, indexDefinition)
+	c.Assert(tools.Tools[0].Description, qt.Contains, "Use goplsd_index_batch")
 	c.Assert(tools.Tools[1].Name, qt.Equals, indexReferences)
+	c.Assert(tools.Tools[1].Description, qt.Contains, "Use goplsd_index_batch")
 	c.Assert(tools.Tools[2].Name, qt.Equals, indexBatch)
+	c.Assert(tools.Tools[2].Description, qt.Equals, indexedBatchHelp)
+	c.Assert((&indexedClient{}).InitializeResult().Instructions, qt.Equals, indexedInstructions)
 
 	mainURI, childURI := watch.PathURI(filepath.Join(root, "fixture.go")), watch.PathURI(filepath.Join(child, "fixture.go"))
 	mainFile, err := filepath.EvalSymlinks(filepath.Join(root, "fixture.go"))

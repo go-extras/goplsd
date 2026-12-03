@@ -35,15 +35,27 @@ def distribution(values, *, latency=False):
 def validated(row, raw):
     count = row["contexts"]
     rounds = raw["samples"]["warmRoundsPerContext"]
+    operation = raw["samples"].get("operation")
     clients = count * raw["samples"].get("clientsPerWorktree", 1)
     mixed = row["scenario"] == "mixed-editor"
     if (len(row["initial"]) != clients or len(row["warm"]) != clients
             or (mixed and len(row["editor"]["warmOverlayMs"]) != rounds)):
         raise ValueError("complete observation has an incomplete workload")
     for initial, warm in zip(row["initial"], row["warm"], strict=True):
-        digests = [item["answerSHA256"] for item in initial["pairs"]]
-        if not digests or [item["answerSHA256"] for item in warm] != [digests[i % len(digests)] for i in range(rounds)]:
-            raise ValueError("warm answer digests differ from verified first answers")
+        if operation:
+            expected = initial.get("operationDigests") or []
+            if len(warm) != rounds or not expected:
+                raise ValueError("operation cohort lacks verified samples")
+            for item in warm:
+                probe = item.get("probeIndex")
+                if (item.get("operation") != operation or type(probe) is not int or not 0 <= probe < len(expected)
+                        or set(item.get("operationMs", ())) != {operation}
+                        or item["answerSHA256"] != expected[probe][operation]):
+                    raise ValueError("operation cohort differs from its verified oracle")
+        else:
+            digests = [item["answerSHA256"] for item in initial["pairs"]]
+            if not digests or [item["answerSHA256"] for item in warm] != [digests[i % len(digests)] for i in range(rounds)]:
+                raise ValueError("warm answer digests differ from verified first answers")
     memory = [sample["pssBytes"] for sample in row["steady"]]
     median = statistics.median(memory) if memory and None not in memory else None
     if median != row["steadyPSSBytes"] or (median is not None and row["peakPSSBytes"] < max(memory)):
@@ -68,6 +80,7 @@ def validated(row, raw):
 
 
 def summarize(raw):
+    operation = raw["samples"].get("operation")
     groups = defaultdict(list)
     for row in raw["observations"]:
         groups[row["scenario"], row["contexts"], row["arm"]].append(row)
@@ -78,7 +91,7 @@ def summarize(raw):
             raise ValueError("more than one complete observation for a repeat")
         queries = [query["ms"] for row in passed for client in row["warm"] for query in client]
         operation_samples = [query for row in passed for client in row["warm"] for query in client]
-        has_operation_timings = bool(operation_samples) and all(
+        has_pair_operation_timings = not operation and bool(operation_samples) and all(
             set(query.get("operationMs", ())) == set(benchmark.oracle.OPERATIONS)
             for query in operation_samples
         )
@@ -88,7 +101,6 @@ def summarize(raw):
                      "oomKills": sum(row.get("oomKills") or 0 for row in trials),
                      "steadyPSSMiB": distribution(row["steadyPSSBytes"] / MIB for row in passed if row["steadyPSSBytes"] is not None),
                      "peakPSSMiB": distribution(row["peakPSSBytes"] / MIB for row in passed if row["peakPSSBytes"] is not None),
-                     "warmPairMs": distribution(queries, latency=True),
                      "editorDefinitionMs": distribution(editor, latency=True),
                      "attachSeconds": distribution(item["elapsedMs"] / 1000 for row in passed for item in row["initial"]),
                      "attachTotalSeconds": distribution(
@@ -99,7 +111,20 @@ def summarize(raw):
                      "warmWallSeconds": distribution(row["warmWallMs"] / 1000 for row in passed),
                      "warmCPUSeconds": distribution(row["warmCPUSeconds"] for row in passed),
                      "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])}
-        if has_operation_timings:
+        if operation:
+            summary["warmOperationMs"] = distribution(queries, latency=True)
+            summary["warmDefinitionMs" if operation == "definition" else "warmReferencesMs"] = distribution(
+                [query["operationMs"][operation] for query in operation_samples], latency=True,
+            )
+            scans = [row["warmService"]["indexedInventoryScanDelta"] for row in passed
+                     if "warmService" in row]
+            if scans:
+                if len(scans) != len(passed):
+                    raise ValueError("only part of the operation cohort has inventory scan evidence")
+                summary["warmInventoryScans"] = distribution(scans)
+        else:
+            summary["warmPairMs"] = distribution(queries, latency=True)
+        if has_pair_operation_timings:
             definitions = [query["operationMs"]["definition"] for query in operation_samples]
             references = [query["operationMs"]["references"] for query in operation_samples]
             definition_reference_pairs = [sum(query["operationMs"].values()) for query in operation_samples]
@@ -183,8 +208,11 @@ def plot(rows, destination, *, styles=STYLE, title="Semantic query latency and p
     import matplotlib.pyplot as plt
 
     scenarios = [scenario for scenario in benchmark.SCENARIOS if any(row["scenario"] == scenario for row in rows)]
+    operation_cohort = any("warmOperationMs" in row for row in rows)
+    latency_metric = "warmOperationMs" if operation_cohort else "warmPairMs"
+    latency_label = "Single semantic operation (ms)" if operation_cohort else "Definition + references (ms)"
     columns = [("steadyPSSMiB", "Steady product PSS (MiB)", "linear"),
-               ("warmPairMs", "Definition + references (ms)", "log"),
+               (latency_metric, latency_label, "log"),
                ("warmCPUSeconds", "CPU for warm burst (s)", "linear")]
     fig, axes = plt.subplots(len(scenarios), len(columns), squeeze=False, figsize=(14, 3.4 * len(scenarios)))
     for i, scenario in enumerate(scenarios):
