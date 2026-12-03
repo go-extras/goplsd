@@ -139,6 +139,27 @@ descriptor limit was 512. The observed goplsd maxima were 215 descriptors with
 a live base and 211 after restart. The lowest sampled system-wide free
 descriptor counts were 232,516 and 232,854.
 
+The 512 limit is qualification headroom, not measured consumption and not an
+optimization applied only to goplsd. An earlier 224-limit attempt failed an MCP
+initialize request with JSON-RPC `-32803`; its private cause was `openat go.mod:
+too many open files`. The protocol code alone was not diagnostic: it is the
+generic request-failed mapping for this broker error.
+
+A follow-up on the exact PR head repeated one cold-restart cell and one
+live-base cell at 224. Both admitted all ten clients and returned every checked
+answer. The cold cell used 48.38 s aggregate attach and sampled 209 descriptors
+in the broker; the live-base cell used 32.97 s and sampled 208. A read-only
+`lsof` snapshot taken at 205 descriptors found 186 open directory descriptors,
+predominantly the module-cache roots used by overlapping exact inventory
+proofs. The five-run qualification had already sampled 208–215 descriptors.
+Thus 224 leaves only 9–16 slots for the runtime, control socket, a new
+configuration file, and transient proof work. Success at that boundary depends
+on sampling and scheduling order; it is not a suitable ceiling for comparing
+the products. The same 512 ceiling was inherited by every measured mode, while
+the report retains the actual descriptor peaks. The sanitized diagnostic is
+recorded in
+[`darwin-diverged-worktrees-fd224-diagnostic.json`](../research/performance-evidence/darwin-diverged-worktrees-fd224-diagnostic.json).
+
 The cold run was interrupted after 13 persisted cells while preparing the
 fifth independent-gopls cell. The 13 existing observations were retained
 unchanged. Disposable orphan worktrees were removed, and the same command,
@@ -166,6 +187,7 @@ the backend SHA-256 is
 - [Live-base validated summary](../research/performance-evidence/darwin-diverged-worktrees-live-base-summary.json)
 - [Cold-restart raw observations](../research/performance-evidence/darwin-diverged-worktrees-cold-restart-five.json.gz)
 - [Cold-restart validated summary](../research/performance-evidence/darwin-diverged-worktrees-cold-restart-summary.json)
+- [224-descriptor diagnostic](../research/performance-evidence/darwin-diverged-worktrees-fd224-diagnostic.json)
 - Live-base uncompressed SHA-256: `ad9974c28e472ac5bff4d48ead3edaa3818229552725f70a19b911743cf7334a`
 - Cold-restart uncompressed SHA-256: `cc1035716f258bc2ea3fa023c3816f4ea76f799b9d0f67b2b1bf1705f3e7c288`
 

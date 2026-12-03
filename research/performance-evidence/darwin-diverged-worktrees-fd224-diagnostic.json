@@ -1,0 +1,41 @@
+{
+  "backendSHA256": "7017c58561fcb352ca992d3fd3a3c477be136781e1c79868e22b6cb2986434f3",
+  "brokerSHA256": "fddf17a263627eaa1ff8e9486c06edb19b3003ae74b9661864c27cd702dc70c5",
+  "descriptorLimit": 224,
+  "exactHead": "2b7e91abea57aae125e8b696b2b9de6ea0d845ec",
+  "failedAttempt": {
+    "nestedCause": "openat go.mod: too many open files",
+    "rpcCode": -32803
+  },
+  "format": 1,
+  "observations": [
+    {
+      "agentClients": 10,
+      "aggregateAttachMs": 48383.659624,
+      "goListCommandMs": 18638.929541,
+      "maximumAttachMs": 8708.182334,
+      "peakPerProcessFDs": 209,
+      "peakProductTreeFDs": 278,
+      "scenario": "cold-restart",
+      "state": "complete",
+      "verifiedQueryPairs": 30
+    },
+    {
+      "agentClients": 10,
+      "aggregateAttachMs": 32971.422,
+      "goListCommandMs": 18843.502208,
+      "maximumAttachMs": 3535.090125,
+      "peakPerProcessFDs": 208,
+      "peakProductTreeFDs": 278,
+      "scenario": "live-clean-base",
+      "state": "complete",
+      "verifiedQueryPairs": 30
+    }
+  ],
+  "peakSnapshot": {
+    "directoryFDs": 186,
+    "dominantDirectoryClass": "module-cache inventory roots",
+    "totalFDs": 205
+  },
+  "scope": "One diagnostic observation per scenario with one warm batch per client; this establishes the descriptor failure mechanism, not five-run performance qualification."
+}
