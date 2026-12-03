@@ -375,9 +375,11 @@ and result-size check. It retains its pending-request and byte budgets but yield
 the active slot before waiting for the checkout proof. This lets simultaneous
 queries for the same worktree reach the shared observation instead of serializing
 each filesystem proof behind the global execution limit. The per-client limit
-still bounds one agent to eight pending calls. The first indexed checkout proof
-uses a 5 ms cohort window so simultaneous calls share one complete observation;
-callers that arrive during an active proof share the already queued successor.
+still bounds one agent to eight pending calls. When peers are queued for the
+same worktree, a reader waits at most 25 ms for their immutable lookups; a slow
+peer cannot block it indefinitely. The first indexed checkout proof then uses a
+5 ms scheduler cushion so the released cohort shares one complete observation.
+Callers that arrive during an active proof share the already queued successor.
 
 Tune explicit startup limits, for example:
 

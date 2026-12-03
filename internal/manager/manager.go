@@ -39,6 +39,8 @@ type entry struct {
 	watchOptions     watch.Options
 	indexedInventory *watch.Observation[watch.Snapshot]
 	indexedReaders   sync.WaitGroup
+	indexedLookups   int
+	indexedChanged   chan struct{}
 	declarations     map[string]declaration
 	fresh            bool
 	failure          error
@@ -192,7 +194,7 @@ func (m *Manager) Acquire(parent context.Context, spec Spec, clientID string, qu
 				continue
 			}
 			lifetime, stop := context.WithCancel(m.ctx)
-			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), state: "creating", leases: make(map[*Lease]struct{}), lastUsed: m.now()}
+			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", leases: make(map[*Lease]struct{}), lastUsed: m.now()}
 			m.entries[spec.Key] = e
 			m.workers.Go(func() { m.initialize(e) })
 		}

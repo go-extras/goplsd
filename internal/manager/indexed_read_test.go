@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -344,6 +345,93 @@ func TestIndexedProofDoesNotOccupyExecutionSlot(t *testing.T) {
 			t.Fatal("indexed lookup did not complete", ctx.Err())
 		}
 	}
+	c.Assert(m.Status().Active, qt.Equals, 0)
+	c.Assert(m.Status().Pending, qt.Equals, 0)
+}
+
+func TestQueuedIndexedLookupsShareOneCheckoutProof(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	firstStarted, releaseFirst := make(chan struct{}), make(chan struct{})
+	secondStarted, releaseSecond := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	f := &fakeFactory{onCall: func(ctx context.Context, session *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+		switch calls.Add(1) {
+		case 1:
+			close(firstStarted)
+			select {
+			case <-releaseFirst:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		case 2:
+			close(secondStarted)
+			select {
+			case <-releaseSecond:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return nativeResult(session.loaded), nil
+	}}
+	m := newTestManager(t, f, func(options *Options) {
+		options.MaxConcurrent = 1
+		options.MaxPending = 3
+		options.MaxPendingPerClient = 3
+	})
+	spec := fixture(t, "indexed-proof-cohort")
+	spec.Indexed = true
+	lease := acquire(t, m, spec, "reader")
+	snapshot := lease.entry.inventory
+	lease.entry.indexedInventory.Close()
+	var scans atomic.Int32
+	lease.entry.indexedInventory = watch.NewCheckoutSnapshotObservation(
+		lease.entry.watchOptions, snapshot, func(watch.Snapshot) { scans.Add(1) },
+	)
+	type outcome struct {
+		result *mcp.CallToolResult
+		err    error
+	}
+	answers := make(chan outcome, 3)
+	call := func() {
+		result, _, err := lease.CallTool(ctx, &mcp.CallToolParams{Name: "goplsd_index_definition"}, 0)
+		answers <- outcome{result: result, err: err}
+	}
+	go call()
+	select {
+	case <-firstStarted:
+	case <-ctx.Done():
+		t.Fatal("first lookup did not start")
+	}
+	go call()
+	go call()
+	for m.Status().Pending != 3 {
+		if err := ctx.Err(); err != nil {
+			t.Fatal("lookup cohort did not enter admission", err)
+		}
+		runtime.Gosched()
+	}
+	close(releaseFirst)
+	select {
+	case <-secondStarted:
+	case <-ctx.Done():
+		t.Fatal("second lookup did not start")
+	}
+	// Exceed the observation's scheduler cushion. Only the manager barrier can
+	// keep the first lookup from starting a separate checkout proof.
+	time.Sleep(20 * time.Millisecond)
+	close(releaseSecond)
+	for range 3 {
+		select {
+		case answer := <-answers:
+			c.Assert(answer.err, qt.IsNil)
+			c.Assert(resultText(t, answer.result), qt.Equals, "initial")
+		case <-ctx.Done():
+			t.Fatal("indexed proof cohort did not complete", ctx.Err())
+		}
+	}
+	c.Assert(scans.Load(), qt.Equals, int32(1))
 	c.Assert(m.Status().Active, qt.Equals, 0)
 	c.Assert(m.Status().Pending, qt.Equals, 0)
 }

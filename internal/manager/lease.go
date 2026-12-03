@@ -107,12 +107,18 @@ func (l *Lease) native(ctx context.Context) (Client, error) {
 
 // begin covers admission, refresh, native work and final validation with one
 // deadline. The caller must keep finish alive through native result handling.
-func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, usePublished bool, snapshot string) (context.Context, Client, Metadata, func(), func(), error) {
+func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, usePublished, cohort bool, snapshot string) (context.Context, Client, Metadata, func(context.Context) error, func(), error) {
 	m, e := l.manager, l.entry
 	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
 	stop := context.AfterFunc(l.ctx, cancel)
 	cleanup := func() { stop(); cancel() }
-	permit, err := m.admitLane(ctx, l.clientID, bytes, e)
+	var permit *permit
+	var err error
+	if cohort {
+		permit, err = m.admitCohortLane(ctx, l.clientID, bytes, e)
+	} else {
+		permit, err = m.admitLane(ctx, l.clientID, bytes, e)
+	}
 	if err != nil {
 		cleanup()
 		return nil, nil, Metadata{}, nil, nil, err
@@ -180,7 +186,10 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 		detached = true
 		permit.leaveLane()
 	}
-	return ctx, client, metadata, permit.leaveExecution, finish, nil
+	joinCohort := func(wait context.Context) error {
+		return permit.joinCohort(wait)
+	}
+	return ctx, client, metadata, joinCohort, finish, nil
 }
 
 func (m *Manager) refresh(ctx context.Context, e *entry) error {
@@ -394,7 +403,7 @@ type indexedRetry struct {
 
 // acceptObserved attaches each result to its checkout and external observations.
 // An incompatible or failed inventory cannot drive a rebuild.
-func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result any, retry *indexedRetry, leaveExecution func()) error {
+func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result any, retry *indexedRetry, joinCohort func(context.Context) error) error {
 	m, e := l.manager, l.entry
 	oversized, err := l.resultTooLarge(ctx, metadata, result)
 	if err != nil {
@@ -410,8 +419,10 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 	if err != nil {
 		return err
 	}
-	if leaveExecution != nil {
-		leaveExecution()
+	if joinCohort != nil {
+		if err := joinCohort(ctx); err != nil {
+			return err
+		}
 	}
 	var snapshot watch.Snapshot
 	var reconcile SnapshotReconcile
@@ -523,7 +534,7 @@ func (l *Lease) checkSessionAliveLocked(ctx context.Context) error {
 
 func (l *Lease) InitializeResult(parent context.Context) (*mcp.InitializeResult, Metadata, error) {
 	indexed := l.entry.spec.Indexed
-	ctx, client, metadata, _, finish, err := l.begin(parent, 0, 0, indexed, "")
+	ctx, client, metadata, _, finish, err := l.begin(parent, 0, 0, indexed, false, "")
 	if err != nil {
 		return nil, Metadata{}, err
 	}
@@ -564,7 +575,7 @@ func (l *Lease) ListTools(parent context.Context, params *mcp.ListToolsParams, m
 	if err != nil {
 		return nil, Metadata{}, err
 	}
-	ctx, client, metadata, _, finish, err := l.begin(parent, int64(len(data)), minSequence, false, "")
+	ctx, client, metadata, _, finish, err := l.begin(parent, int64(len(data)), minSequence, false, false, "")
 	if err != nil {
 		return nil, Metadata{}, err
 	}
@@ -586,12 +597,12 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 	}
 	e := l.entry
 	if e.spec.Indexed {
-		ctx, client, metadata, leaveExecution, finish, err := l.begin(parent, int64(len(data)), minSequence, true, "")
+		ctx, client, metadata, joinCohort, finish, err := l.begin(parent, int64(len(data)), minSequence, true, true, "")
 		if err != nil {
 			return nil, Metadata{}, err
 		}
 		defer finish()
-		return l.callIndexed(ctx, client, metadata, params, leaveExecution)
+		return l.callIndexed(ctx, client, metadata, params, joinCohort)
 	}
 	for attempt := 0; ; attempt++ {
 		result, metadata, retry, err := l.callNative(parent, params, minSequence, int64(len(data)))
@@ -606,7 +617,7 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 
 func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, minSequence uint64, bytes int64) (*mcp.CallToolResult, Metadata, bool, error) {
 	m, e := l.manager, l.entry
-	ctx, client, metadata, _, finish, err := l.begin(parent, bytes, minSequence, false, "")
+	ctx, client, metadata, _, finish, err := l.begin(parent, bytes, minSequence, false, false, "")
 	if err != nil {
 		return nil, Metadata{}, false, err
 	}
@@ -655,7 +666,7 @@ func (l *Lease) CallSnapshotTool(parent context.Context, params *mcp.CallToolPar
 	if err != nil {
 		return nil, Metadata{}, requestError(parent, contract.Identity{}, contract.CodeInvalidConfiguration, err)
 	}
-	ctx, client, metadata, _, finish, err := l.begin(parent, int64(len(data)), minSequence, true, snapshot)
+	ctx, client, metadata, _, finish, err := l.begin(parent, int64(len(data)), minSequence, true, false, snapshot)
 	if err != nil {
 		return nil, Metadata{}, err
 	}
@@ -671,12 +682,12 @@ func (l *Lease) CallSnapshotTool(parent context.Context, params *mcp.CallToolPar
 	return result, metadata, nil
 }
 
-func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadata, params *mcp.CallToolParams, leaveExecution func()) (*mcp.CallToolResult, Metadata, error) {
+func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadata, params *mcp.CallToolParams, joinCohort func(context.Context) error) (*mcp.CallToolResult, Metadata, error) {
 	// Index tools only read an immutable generation. Fence both successful and
 	// failed lookups against disk before making the result visible to the peer.
 	result, err := client.CallTool(ctx, params)
 	var retry indexedRetry
-	if checkErr := l.acceptObserved(ctx, metadata, result, &retry, leaveExecution); checkErr != nil {
+	if checkErr := l.acceptObserved(ctx, metadata, result, &retry, joinCohort); checkErr != nil {
 		if !retry.possible || ctx.Err() != nil {
 			return nil, metadata, checkErr
 		}
@@ -694,7 +705,7 @@ func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadat
 			return replay.result, metadata, replay.err
 		}
 		result, err = client.CallTool(ctx, params)
-		if checkErr := l.acceptObserved(ctx, metadata, result, &indexedRetry{}, leaveExecution); checkErr != nil {
+		if checkErr := l.acceptObserved(ctx, metadata, result, &indexedRetry{}, joinCohort); checkErr != nil {
 			return nil, metadata, checkErr
 		}
 	}
@@ -771,7 +782,7 @@ func (l *Lease) retryIndexed(ctx context.Context, previous Metadata, rejected in
 // Refresh establishes the latest stable observed disk inventory without
 // invoking a native semantic tool. It can be used to obtain a minimum sequence.
 func (l *Lease) Refresh(parent context.Context) (Metadata, error) {
-	ctx, _, metadata, _, finish, err := l.begin(parent, 0, 0, false, "")
+	ctx, _, metadata, _, finish, err := l.begin(parent, 0, 0, false, false, "")
 	if err != nil {
 		return Metadata{}, err
 	}
