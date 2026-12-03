@@ -183,7 +183,8 @@ def service_state(args, runtime, env):
     state = {"indexedContexts": sum(item.get("indexed", False) for item in contexts),
              "mcpClients": sum(item["clients"] for item in contexts), "editorSessions": len(status.get("editors") or []),
              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends),
-             "indexedInventoryScans": status["manager"].get("indexedInventoryScans")}
+             "indexedInventoryScans": status["manager"].get("indexedInventoryScans", 0),
+             "indexedInventorySeeds": status["manager"].get("indexedInventorySeeds", 0)}
     index = status.get("index") or {}
     workspace = status.get("workspace") or {}
     state.update({key: workspace[key] for key in ("profileEvidenceHits", "profileEvidenceMisses") if key in workspace})

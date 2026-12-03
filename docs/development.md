@@ -113,6 +113,15 @@ External dependencies use compiler export data where available; malformed or
 unreadable export data falls back to the observed source path without publishing
 partial type identities.
 
+On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
+from an identical live sibling. A narrow built-in reader compares sorted path,
+mode, and object-ID records without a Git subprocess. The APFS verifier then
+enumerates the complete target tree, checks each target file against its own
+index stat data, and borrows only the already computed content digests. Young
+files, dirty files, untracked files, split or sparse indexes, merge stages,
+aliases, and unsupported layouts fall back to the ordinary full scan. This is
+an attach optimization; every latest request still verifies its own checkout.
+
 The scanner retains an immutable validation manifest with numeric node links,
 stable metadata, and the prior entry table. It still enumerates directories and
 checks the complete selected source set on every latest request. On Darwin,

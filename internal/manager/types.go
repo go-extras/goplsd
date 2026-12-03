@@ -20,6 +20,8 @@ type Spec struct {
 	Key                string         `json:"key"`
 	ContextID          string         `json:"contextId"`
 	ProjectID          string         `json:"projectId"`
+	RepositoryID       string         `json:"repositoryId,omitempty"`
+	GitDirectory       string         `json:"-"`
 	Root               string         `json:"root"`
 	ReadRoots          []string       `json:"readRoots"`
 	ModuleRoots        []string       `json:"moduleRoots"`
@@ -208,4 +210,5 @@ type Status struct {
 	FreshnessFailures     uint64          `json:"freshnessFailures"`
 	WatcherFailures       uint64          `json:"watcherFailures"`
 	IndexedInventoryScans uint64          `json:"indexedInventoryScans"`
+	IndexedInventorySeeds uint64          `json:"indexedInventorySeeds"`
 }
