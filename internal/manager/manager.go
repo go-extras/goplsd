@@ -161,7 +161,18 @@ func copySpec(spec Spec) (Spec, error) {
 // Acquire lazily retains a keeper. Concurrent acquisitions deduplicate on the
 // complete supplied key; registry discovery alone never calls this method.
 func (m *Manager) Acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
-	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
+	return m.acquire(parent, spec, clientID, queuedBytes, m.options.RequestTimeout)
+}
+
+// AcquireInitialization gives a connection's initial attachment the same
+// budget as the keeper build it is waiting for. Ordinary requests continue to
+// use Acquire and the shorter request budget.
+func (m *Manager) AcquireInitialization(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
+	return m.acquire(parent, spec, clientID, queuedBytes, m.options.InitializationTimeout)
+}
+
+func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64, timeout time.Duration) (*Lease, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	permit, err := m.admit(ctx, clientID, queuedBytes)
 	if err != nil {

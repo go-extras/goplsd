@@ -63,6 +63,7 @@ func (e *SelectionError) Unwrap() error { return e.Failure }
 
 type Router interface {
 	Attach(context.Context, Selection, string) (Binding, error)
+	AttachInitialization(context.Context, Selection, string) (Binding, error)
 	Choices(context.Context) ([]Choice, error)
 }
 
@@ -228,7 +229,7 @@ func indexedInitializationError(err error) error {
 }
 
 func (c *connection) attach(ctx context.Context, selection Selection) error {
-	binding, err := c.router.Attach(ctx, selection, c.clientID)
+	binding, err := c.router.AttachInitialization(ctx, selection, c.clientID)
 	c.mu.Lock()
 	if c.changed {
 		c.mu.Unlock()

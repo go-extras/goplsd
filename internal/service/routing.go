@@ -27,6 +27,17 @@ import (
 func bytesReader(data []byte) io.Reader { return bytes.NewReader(data) }
 
 func (s *Service) Attach(ctx context.Context, selection bridge.Selection, clientID string) (bridge.Binding, error) {
+	return s.attach(ctx, selection, clientID, false)
+}
+
+// AttachInitialization applies the initialization budget while a new MCP
+// connection waits for its first keeper. Tool-time routing uses Attach and the
+// ordinary request budget.
+func (s *Service) AttachInitialization(ctx context.Context, selection bridge.Selection, clientID string) (bridge.Binding, error) {
+	return s.attach(ctx, selection, clientID, true)
+}
+
+func (s *Service) attach(ctx context.Context, selection bridge.Selection, clientID string, initializing bool) (bridge.Binding, error) {
 	finish, err := s.admitOperation(ctx)
 	if err != nil {
 		return nil, err
@@ -76,7 +87,12 @@ func (s *Service) Attach(ctx context.Context, selection bridge.Selection, client
 	if specErr != nil {
 		return nil, specErr
 	}
-	lease, err := s.manager.Acquire(ctx, spec, clientID, 0)
+	var lease *manager.Lease
+	if initializing {
+		lease, err = s.manager.AcquireInitialization(ctx, spec, clientID, 0)
+	} else {
+		lease, err = s.manager.Acquire(ctx, spec, clientID, 0)
+	}
 	if err != nil {
 		return nil, err
 	}
