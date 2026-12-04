@@ -13,13 +13,14 @@ class ColdStartTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             location = {
-                "uri": (root / "probe.go").as_uri(),
+                "uri": "file:///fixture/probe.go",
                 "range": {
                     "start": {"line": 1, "character": 2},
                     "end": {"line": 1, "character": 7},
                 },
             }
-            digest, counts = cold.answer_digest(root, [[location], [location, location]])
+            with patch.object(cold.oracle, "location_path", return_value=root / "probe.go"):
+                digest, counts = cold.answer_digest(root, [[location], [location, location]])
         self.assertEqual(len(digest), 64)
         self.assertEqual(counts, [1, 2])
 
