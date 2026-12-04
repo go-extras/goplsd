@@ -10,8 +10,8 @@ class BoundaryReportTests(unittest.TestCase):
     def test_summary_uses_only_complete_cells_and_keeps_ten_only(self):
         rows = []
         values = {
-            "indexed-mcp": {"ten-only": (1, 3), "identical": (2, 4), "body": (3, 5)},
-            "shared-gopls": {"ten-only": (2, 4), "identical": (8, 12), "body": (10, 14)},
+            "indexed-mcp": {"ten-only": (1, 3), "identical": (2, 4), "body": (3, 5), "api": (4, 6)},
+            "shared-gopls": {"ten-only": (2, 4), "identical": (8, 12), "body": (10, 14), "api": (12, 16)},
         }
         for arm, scenarios in values.items():
             for scenario, samples in scenarios.items():
@@ -38,7 +38,7 @@ class BoundaryReportTests(unittest.TestCase):
 
         self.assertEqual(summary["indexed-mcp"]["ten-only"]["medianCPUSeconds"], 2)
         self.assertEqual(summary["shared-gopls"]["ten-only"]["rangeCPUSeconds"], [2, 4])
-        self.assertEqual(summary["ratios"], {"identical": 0.3, "body": 1 / 3})
+        self.assertEqual(summary["ratios"], {"identical": 0.3, "body": 1 / 3, "api": 5 / 14})
 
     def test_initial_cpu_failure_releases_queued_work(self):
         class FailingTree:

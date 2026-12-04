@@ -13,13 +13,28 @@ from urllib.parse import unquote, urlsplit
 import scale
 import scale_worktrees
 
-MANIFEST = Path(__file__).resolve().parents[1] / "research/shared-index/experiment.json"
+BASE_MANIFEST = Path(__file__).resolve().parents[1] / "research/shared-index/experiment.json"
+MANIFEST = Path(os.environ.get("GOPLSD_QUALIFICATION_MANIFEST", BASE_MANIFEST)).resolve()
 OPERATIONS = ("definition", "references")
-LAYOUT_PROBE = MANIFEST.with_name("layout-probe.json")
+LAYOUT_PROBE = BASE_MANIFEST.with_name("layout-probe.json")
 
 
 def manifest():
-    return json.loads(MANIFEST.read_text(encoding="utf-8"))
+    protocol = json.loads(BASE_MANIFEST.read_text(encoding="utf-8"))
+    if MANIFEST == BASE_MANIFEST:
+        return protocol
+    overlay = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    if overlay.get("format") != 1 or overlay.get("baseManifestSHA256") != scale.digest(BASE_MANIFEST):
+        raise ValueError("qualification manifest does not match the frozen base manifest")
+    corpus = overlay.get("corpus")
+    if not isinstance(corpus, dict) or not isinstance(corpus.get("name"), str):
+        raise ValueError("qualification manifest has no named corpus")
+    name = corpus["name"]
+    if name in protocol["corpora"]:
+        raise ValueError("qualification corpus must not replace a frozen corpus")
+    protocol["corpora"] = {name: {key: value for key, value in corpus.items() if key != "name"}}
+    protocol["qualification"] = overlay.get("qualification", {})
+    return protocol
 
 
 def query_fixture(corpus, layout_study=False):
@@ -362,12 +377,14 @@ def main():
         return
     if not args.backend or not args.output:
         parser.error("oracle requires --backend and --output")
-    tools = validate_tools(args, exact=not args.smoke)
+    record_tools = manifest().get("qualification", {}).get("recordExecutableDigests", False)
+    tools = validate_tools(args, exact=not args.smoke and not record_tools)
     verify_prepared(args.prepared, args.corpus)
     with tempfile.TemporaryDirectory(prefix="si-oracle-") as scratch:
         result = precompute(args, Path(scratch))
     scale.dump(args.output, {"tools": tools, "corpus": args.corpus, "manifestSHA256": scale.digest(MANIFEST),
-                             "smoke": args.smoke, "variants": result,
+                             "smoke": args.smoke, "recordedToolQualification": record_tools,
+                             "variants": result,
                              "layoutProbeSHA256": scale.digest(LAYOUT_PROBE) if args.layout_study else None})
 
 

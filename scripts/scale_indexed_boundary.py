@@ -22,7 +22,7 @@ import shared_index_oracle as oracle
 
 
 ARMS = (benchmark.INDEXED, benchmark.SHARED)
-SCENARIOS = ("ten-only", "identical", "body")
+SCENARIOS = ("ten-only", "identical", "body", "api")
 
 
 class Tree:
@@ -214,7 +214,7 @@ def summarize(rows):
                 "rangeCPUSeconds": [min(selected), max(selected)] if selected else None,
             }
         result[arm] = by_scenario
-    for scenario in ("identical", "body"):
+    for scenario in ("identical", "body", "api"):
         indexed = result[benchmark.INDEXED][scenario]["medianCPUSeconds"]
         control = result[benchmark.SHARED][scenario]["medianCPUSeconds"]
         result.setdefault("ratios", {})[scenario] = indexed / control if indexed is not None and control else None
@@ -242,6 +242,7 @@ def evaluate(args):
             args.prepared / "identical", fixture, expected["variants"]["identical"]
         ),
         "body": shared.probes(args.prepared / "body", fixture, expected["variants"]["body"]),
+        "api": shared.probes(args.prepared / "api", fixture, expected["variants"]["api"]),
     }
     header = {
         "format": 1,
