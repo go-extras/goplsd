@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import ExitStack, contextmanager, nullcontext
+import faulthandler
 import json
 import os
 from pathlib import Path
@@ -230,6 +231,8 @@ def run(args):
                     state = benchmark.service_state(args, runtime, env)
                     validate_topology(state, len(first_clients), True)
                     result["lifecycle"]["firstOpen"] = {"clients": first_initial, "service": state}
+                    write_result(args.output, result)
+                    print("lifecycle=first-open", flush=True)
                 finally:
                     first_stack.close()
                 time.sleep(args.close_settle_seconds)
@@ -241,12 +244,16 @@ def run(args):
                         args, tree, "agents-closed", time.monotonic() - started_run, closed
                     ),
                 }
+                write_result(args.output, result)
+                print("lifecycle=agents-closed", flush=True)
 
                 with ExitStack() as live:
                     clients, reopened = open_clients(live, args, env, runtime, tree, probes)
                     state = benchmark.service_state(args, runtime, env)
                     validate_topology(state, len(clients), True)
                     result["lifecycle"]["reopened"] = {"clients": reopened, "service": state}
+                    write_result(args.output, result)
+                    print("lifecycle=reopened", flush=True)
                     churn_started = time.monotonic()
                     result["memory"].append(memory_phase(args, tree, "begin", 0, state))
                     cpu_before = tree.cpu_seconds()
@@ -392,6 +399,8 @@ def main():
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, interrupt)
+    if hasattr(signal, "SIGUSR1"):
+        faulthandler.register(signal.SIGUSR1, all_threads=True)
     try:
         run(args)
     except BaseException as exc:  # noqa: BLE001 -- preserve a partial long-run artifact.
