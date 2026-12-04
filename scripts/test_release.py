@@ -24,14 +24,14 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 
-    def bundle(self, target="linux/amd64"):
+    def bundle(self, target="linux/amd64", name=None):
         goos, goarch = target.split("/")
         suffix = ".exe" if goos == "windows" else ""
         backend_bytes = b"synthetic backend fixture, never executed"
         backend = {"format": 1, "variant": "v0.24.0-goplsd.test", "binarySHA256": hashlib.sha256(backend_bytes).hexdigest(), "patchSHA256": "a" * 64}
         contents = {f"bin/goplsd{suffix}": b"synthetic daemon fixture, never executed", f"bin/gopls{suffix}": backend_bytes, f"bin/gopls{suffix}.manifest.json": release.encoded(backend), "LICENSE": b"MIT\n", "THIRD_PARTY_NOTICES.md": b"notices\n", "licenses/LICENSE.upstream": b"BSD\n", "licenses/DEPENDENCIES.txt": b"dependency licenses\n", "README-install.md": b"fixture installation\n"}
         manifest = {"format": 1, "version": "v1.0.0-rc.1", "revision": "a" * 40, "sourceDate": "2026-11-29T00:00:00Z", "dirty": False, "goVersion": "go1.27.4", "goos": goos, "goarch": goarch, "backend": backend, "protocols": {"lsp": "3.17", "mcp": ["2025-11-25"], "privateBackend": "bearer-file-v1"}, "signing": {"status": "unsigned", "attestation": "none"}, "reproducible": {"goplsd": True, "backend": True}, "files": {name: {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "mode": 0o755 if name in (f"bin/goplsd{suffix}", f"bin/gopls{suffix}") else 0o644} for name, data in contents.items()}}
-        archive = self.root / ("goplsd-" + target.replace("/", "-") + ".zip")
+        archive = self.root / (name or "goplsd-" + target.replace("/", "-") + ".zip")
         release.write_archive(archive, contents, manifest, 1795910400)
         return archive, contents, manifest
 
@@ -108,8 +108,8 @@ class ReleaseTests(unittest.TestCase):
             release.extract_archive(archive, release.digest(archive), destination)
         self.assertEqual((destination / "bin/goplsd").read_bytes(), contents["bin/goplsd"])
 
-    def evidence(self, target):
-        archive, _, manifest = self.bundle(target)
+    def evidence(self, target, name=None):
+        archive, _, manifest = self.bundle(target, name)
         tag = target.replace("/", "-")
         log = self.root / f"native-{tag}.jsonl"
         events = [{"Action": "pass", "Package": package, "Test": name} for package, names in release.REQUIRED_TESTS.items() for name in names]
@@ -187,6 +187,95 @@ class ReleaseTests(unittest.TestCase):
         for key, value in (("durationSeconds", 899), ("cleanup", False), ("failures", ["stale answer"]), ("samples", []), ("seed", "random"), ("workload", {})):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 release.validate_soak(dict(original, **{key: value}))
+
+    def candidate(self):
+        """Create a complete qualified candidate with its published sidecars."""
+        for target in sorted(release.TARGETS):
+            goos, goarch = target.split("/")
+            name = f"goplsd_v1.0.0-rc.1_{goos}_{goarch}.zip"
+            self.evidence(target, name)
+            archive = self.root / name
+            checksum = release.digest(archive)
+            archive.with_suffix(".manifest.json").write_bytes(release.encoded(release.verify_archive(archive, checksum)))
+            archive.with_suffix(".sha256").write_text(f"{checksum}  {name}\n", encoding="utf-8")
+        jobs = {"native": {"result": "success"}, "quality": {"result": "success"}}
+        acceptance = self.root / "acceptance.json"
+        acceptance.write_bytes(release.encoded(release.collect_evidence(self.root, jobs, "a" * 40)))
+        changelog = self.root / "CHANGELOG.md"
+        changelog.write_text("# Changelog\n\n## v1.0.0-rc.1 - 2026-12-04\n\nFirst candidate.\n\n## v0.0.1\n\nOlder notes.\n", encoding="utf-8")
+        return acceptance, changelog
+
+    def test_stage_publishes_exactly_the_qualified_bytes(self):
+        acceptance, changelog = self.candidate()
+        output = self.root / "staged"
+        staged = release.stage_release(self.root, acceptance, "v1.0.0-rc.1", "a" * 40, changelog, output)
+        accepted = release.read_json(acceptance)
+        names = sorted(Path(path).name for path in staged["assets"])
+        expected = sorted([*accepted["artifacts"], "SHA256SUMS", "acceptance.json",
+                           *(Path(name).with_suffix(suffix).name for name in accepted["artifacts"] for suffix in (".manifest.json", ".sha256"))])
+        self.assertEqual(names, expected)
+        self.assertTrue(staged["prerelease"])
+        for name, checksum in accepted["artifacts"].items():
+            self.assertEqual(release.digest(output / "assets" / name), checksum)
+            self.assertIn(f"{checksum}  {name}\n", (output / "assets" / "SHA256SUMS").read_text(encoding="utf-8"))
+        notes = Path(staged["notes"]).read_text(encoding="utf-8")
+        self.assertIn("First candidate.", notes)
+        self.assertNotIn("Older notes.", notes)
+        for checksum in accepted["artifacts"].values():
+            self.assertIn(checksum, notes)
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            release.stage_release(self.root, acceptance, "v1.0.0-rc.1", "a" * 40, changelog, output)
+
+    def test_stage_refuses_anything_but_the_qualified_candidate(self):
+        def other_version(acceptance, changelog):
+            return {"version": "v1.0.0"}
+
+        def other_revision(acceptance, changelog):
+            return {"revision": "b" * 40}
+
+        def edited_inventory(acceptance, changelog):
+            acceptance.write_bytes(release.encoded(dict(release.read_json(acceptance), publication="performed")))
+
+        def notes_for_another_version(acceptance, changelog):
+            changelog.write_text("# Changelog\n\n## v1.0.0-rc.10\n\nAnother candidate.\n", encoding="utf-8")
+
+        def replaced_checksum_sidecar(acceptance, changelog):
+            (self.root / "goplsd_v1.0.0-rc.1_linux_amd64.sha256").write_text("0" * 64 + "  goplsd_v1.0.0-rc.1_linux_amd64.zip\n", encoding="utf-8")
+
+        def replaced_manifest_sidecar(acceptance, changelog):
+            (self.root / "goplsd_v1.0.0-rc.1_linux_amd64.manifest.json").write_bytes(b"{}\n")
+
+        def replaced_archive(acceptance, changelog):
+            (self.root / "goplsd_v1.0.0-rc.1_windows_amd64.zip").write_bytes(b"different bytes")
+
+        def missing_platform(acceptance, changelog):
+            (self.root / "qualification-darwin-arm64.json").unlink()
+
+        def failed_native_test(acceptance, changelog):
+            log = self.root / "native-linux-amd64.jsonl"
+            log.write_text(log.read_text(encoding="utf-8").replace('"pass"', '"fail"', 1), encoding="utf-8")
+
+        base = self.root
+        cases = (other_version, other_revision, edited_inventory, notes_for_another_version, replaced_checksum_sidecar,
+                 replaced_manifest_sidecar, replaced_archive, missing_platform, failed_native_test)
+        for case in cases:
+            with self.subTest(case=case.__name__):
+                self.root = base / case.__name__
+                self.root.mkdir()
+                acceptance, changelog = self.candidate()
+                arguments = {"version": "v1.0.0-rc.1", "revision": "a" * 40, **(case(acceptance, changelog) or {})}
+                output = self.root / "staged"
+                with self.assertRaises(ValueError):
+                    release.stage_release(self.root, acceptance, arguments["version"], arguments["revision"], changelog, output)
+                self.assertFalse(output.exists())
+
+    def test_changelog_section_selects_one_exact_version(self):
+        text = "# Changelog\n\n## v0.2.0 - 2027-01-10\n\nSecond.\n\n### Fixed\n\n- A defect.\n\n## v0.1.0\n\nFirst.\n"
+        self.assertEqual(release.changelog_section(text, "v0.2.0"), "Second.\n\n### Fixed\n\n- A defect.\n")
+        self.assertEqual(release.changelog_section(text, "v0.1.0"), "First.\n")
+        for version, altered in (("v0.3.0", text), ("v0.1", text), ("v0.1.0", text + "\n## v0.1.0\n\nAgain.\n"), ("v0.4.0", text + "\n## v0.4.0\n\n")):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                release.changelog_section(altered, version)
 
 
 if __name__ == "__main__":

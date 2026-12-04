@@ -1,4 +1,4 @@
-# Portable release candidates
+# Release candidates and published releases
 
 M2 adds native package construction and qualification. A successful ordinary PR
 build creates **candidate artifacts**; it does not create a release or qualify
@@ -6,8 +6,13 @@ sustained use. The separate `Release candidate qualification` workflow requires
 all native packages, their semantic/lifecycle gates, static and security checks,
 and at least 15 minutes of sustained workload per target against the same source
 revision. The acceptance collector emits `acceptance.json` only after every
-required input passes. No workflow in this repository creates a Git tag, uploads
-a public release, or receives `contents: write` permission.
+required input passes.
+
+A release is published by one more step, described in
+[Publishing a release](#publishing-a-release). The manually dispatched
+`Publish qualified release` workflow is the only workflow that creates a Git
+tag, uploads a public release, or receives `contents: write` permission. It
+publishes the archives of an already qualified candidate and builds nothing.
 
 ## Supported target policy
 
@@ -70,11 +75,15 @@ assumed by this pipeline.
 A separately obtained SHA-256 protects against a corrupted or replaced archive
 relative to that digest. It does not authenticate the publisher when an attacker
 can replace both the archive and its expected checksum. Obtain the archive,
-checksum and immutable source revision through a trusted release channel. The
-current candidate channel is a known GitHub Actions run in this repository.
+checksum and immutable source revision through a trusted release channel.
+Published versions use the [GitHub releases](https://github.com/go-extras/goplsd/releases)
+of this repository; an unpublished candidate uses a known GitHub Actions run.
 
-From the corresponding source checkout, verify and extract with Python 3.10 or
-newer (Windows uses `python` where appropriate):
+Each release lists the archive digests in its notes, in `SHA256SUMS`, and in a
+`.sha256` file per archive. The [installation guide](install.md) shows the
+short download-and-check sequence. For the complete inventory check, verify and
+extract from the corresponding source checkout with Python 3.10 or newer
+(Windows uses `python` where appropriate):
 
 ```sh
 python3 scripts/release.py verify \
@@ -198,6 +207,49 @@ then explicitly authorize any public release/tag creation. Publish the already
 qualified immutable archives and checksum inventory; rebuilding different bytes
 after qualification requires another qualification run. M3 research remains
 independent and is not silently treated as part of M2.
+
+## Publishing a release
+
+A release has the version that its archives were built and qualified with. The
+binaries report that version, so a candidate qualified as `v1.0.0-rc.90` cannot
+be published under another name.
+
+1. Add a `## <version>` section to the [changelog](../CHANGELOG.md) and merge it
+   to the default branch. The section becomes the release notes.
+2. Dispatch `Release candidate qualification` on the default branch with the
+   final version, for example `v0.1.0`. Wait for every job to succeed.
+3. Dispatch `Publish qualified release` on the default branch with the same
+   version and the run ID of that qualification.
+
+```sh
+gh workflow run release-qualification.yml --ref master -f version=v0.1.0
+gh run list --workflow release-qualification.yml --event workflow_dispatch --limit 1
+gh workflow run release.yml --ref master -f version=v0.1.0 -f qualification-run=RUN_ID
+```
+
+The publishing workflow refuses to continue unless all of these hold:
+
+- the selected run is a successful `Release candidate qualification` started
+  by a manual dispatch or the schedule on the default branch, and its revision
+  is part of the default branch (a pull request candidate is built from a merge
+  snapshot and is never publishable);
+- no tag, release, or draft with this version exists;
+- [`scripts/release.py stage`](../scripts/release.py) recomputes the acceptance
+  inventory from the retained test logs, soak reports and archives, and the
+  result equals the stored `acceptance.json` for this version and revision;
+- every archive, its `.manifest.json` and its `.sha256` file agree with the
+  qualified digests.
+
+It then uploads the four archives with their manifests and checksums,
+`SHA256SUMS` and `acceptance.json` to a draft, and publishes the draft. The tag
+is created at the qualified revision at that moment, so an interrupted upload
+leaves a draft and no tag. Delete such a draft before retrying. The final step
+downloads the published assets and compares them with the staged files.
+
+Qualification artifacts are retained for 30 days. Publish within that period or
+qualify again. The changelog is read from the default branch at dispatch time,
+so release notes can be corrected after qualification without rebuilding. A
+published version is never replaced: a defect is fixed in the next version.
 
 ## Upgrade and registry compatibility
 

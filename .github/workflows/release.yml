@@ -1,0 +1,128 @@
+name: Publish qualified release
+
+# Publishes archives that a Release candidate qualification run already built
+# and qualified. Nothing is rebuilt here: the release contains the same bytes
+# that passed the native gates and the sustained workload.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version qualified by the selected run, for example v0.1.0
+        type: string
+        required: true
+      qualification-run:
+        description: Run ID of the successful Release candidate qualification of that version
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish the qualified archives
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+      RUN_ID: ${{ inputs.qualification-run }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require an unpublished version and a successful default-branch qualification
+        id: candidate
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+
+          repository, version, run_id, branch = (os.environ[name] for name in ("GH_REPO", "VERSION", "RUN_ID", "DEFAULT_BRANCH"))
+
+          def api(path):
+              return subprocess.run(["gh", "api", f"repos/{repository}/{path}"], capture_output=True, text=True)
+
+          assert os.environ["GITHUB_REF"] == f"refs/heads/{branch}", "dispatch this workflow from the default branch"
+          assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version), "the version must look like v0.1.0"
+          assert re.fullmatch(r"[0-9]+", run_id), "qualification-run must be a numeric run ID"
+          response = api(f"actions/runs/{run_id}")
+          assert response.returncode == 0, response.stderr
+          run = json.loads(response.stdout)
+          assert run["path"] == ".github/workflows/release-qualification.yml", "the run is not a release candidate qualification"
+          assert run["status"] == "completed" and run["conclusion"] == "success", "the qualification did not succeed"
+          # Pull request candidates are built from a merge snapshot that never
+          # becomes a default-branch commit. Only a revision that is already
+          # part of the default branch can be tagged.
+          assert run["event"] in ("workflow_dispatch", "schedule") and run["head_branch"] == branch, "qualify the default branch, not a pull request"
+          revision = run["head_sha"]
+          subprocess.run(["git", "merge-base", "--is-ancestor", revision, f"origin/{branch}"], check=True)
+          # A missing tag is reported as 404. Any other answer, including a
+          # failed request, stops the publication.
+          tag = api(f"git/ref/tags/{version}")
+          assert tag.returncode != 0 and "404" in tag.stderr, f"tag {version} already exists or could not be checked"
+          releases = api("releases?per_page=100")
+          assert releases.returncode == 0, releases.stderr
+          assert all(release["tag_name"] != version for release in json.loads(releases.stdout)), f"a release or draft for {version} already exists"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"revision={revision}\n")
+          PY
+      - name: Download the qualified archives and their native evidence
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: portable-candidate-*
+          path: ${{ runner.temp }}/candidate
+          merge-multiple: true
+          run-id: ${{ inputs.qualification-run }}
+          github-token: ${{ github.token }}
+      - name: Download the acceptance inventory
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: qualified-release-inventory
+          path: ${{ runner.temp }}/inventory
+          run-id: ${{ inputs.qualification-run }}
+          github-token: ${{ github.token }}
+      - name: Verify the candidate again and stage the release files
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+        run: |
+          python3 scripts/release.py stage \
+            --directory "$RUNNER_TEMP/candidate" \
+            --acceptance "$RUNNER_TEMP/inventory/acceptance.json" \
+            --version "$VERSION" --revision "$REVISION" \
+            --output "$RUNNER_TEMP/release" >"$RUNNER_TEMP/staged.json"
+          jq . "$RUNNER_TEMP/staged.json"
+      - name: Create the tag and the release
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+        run: |
+          mapfile -t assets < <(jq -r '.assets[]' "$RUNNER_TEMP/staged.json")
+          flags=()
+          if [[ "$(jq -r '.prerelease' "$RUNNER_TEMP/staged.json")" == "true" ]]; then
+            flags+=(--prerelease)
+          fi
+          # A draft has no tag. The tag appears only when the complete asset
+          # list is uploaded and the draft is published.
+          gh release create "$VERSION" --draft --target "$REVISION" \
+            --title "goplsd $VERSION" --notes-file "$RUNNER_TEMP/release/notes.md" \
+            "${flags[@]}" "${assets[@]}"
+          gh release edit "$VERSION" --draft=false
+      - name: Require the published tag and assets to match the staged candidate
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/$VERSION" --jq .sha)" = "$REVISION"
+          mkdir "$RUNNER_TEMP/published"
+          gh release download "$VERSION" --dir "$RUNNER_TEMP/published"
+          diff -r "$RUNNER_TEMP/release/assets" "$RUNNER_TEMP/published"
+          (cd "$RUNNER_TEMP/published" && sha256sum --check SHA256SUMS)

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Build, verify, extract, and qualify immutable unsigned goplsd bundles.
+"""Build, verify, extract, qualify, and stage immutable unsigned goplsd bundles.
 
 Only the Python standard library is required. This program never downloads,
-installs a user service, creates a Git tag, or publishes a release.
+installs a user service, creates a Git tag, or publishes a release. Staging
+only verifies an already qualified candidate and copies its public files.
 """
 
 from __future__ import annotations
@@ -455,6 +456,84 @@ def collect_evidence(directory, jobs, expected_revision):
     return {"format": 1, "qualified": True, "revision": expected_revision, "version": reports[0]["version"], "targets": sorted(TARGETS), "artifacts": {report["archive"]: report["sha256"] for report in reports}, "signing": "unsigned", "publication": "not-performed"}
 
 
+def changelog_section(text, version):
+    # A release section starts at "## <version>" and ends at the next heading
+    # of the same level. Other versions' notes are never published by mistake.
+    lines = text.splitlines()
+    start = [index for index, line in enumerate(lines) if re.fullmatch(rf"## {re.escape(version)}(?: - \d{{4}}-\d{{2}}-\d{{2}})?", line)]
+    if len(start) != 1:
+        raise ValueError(f"CHANGELOG must contain exactly one '## {version}' section")
+    body = []
+    for line in lines[start[0] + 1:]:
+        if line.startswith("## "):
+            break
+        body.append(line)
+    notes = "\n".join(body).strip()
+    if not notes:
+        raise ValueError(f"CHANGELOG section for {version} is empty")
+    return notes + "\n"
+
+
+def stage_release(directory, acceptance_path, version, revision, changelog, output):
+    """Verify a qualified candidate again and copy its public files.
+
+    The staged directory is the complete asset list of one release. Nothing is
+    rebuilt: the archives are the bytes that passed native qualification.
+    """
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Release staging requires a version and a complete source revision")
+    directory = Path(directory)
+    accepted = read_json(acceptance_path)
+    # Recompute the inventory from the retained evidence instead of trusting
+    # the stored summary: logs, soak reports and archives are checked again.
+    recomputed = collect_evidence(directory, {"native": {"result": "success"}, "quality": {"result": "success"}}, revision)
+    if accepted != recomputed:
+        raise ValueError("Stored acceptance inventory differs from the retained qualification evidence")
+    if accepted["version"] != version:
+        raise ValueError(f"Qualified candidate is {accepted['version']}, not {version}")
+    notes = changelog_section(Path(changelog).read_text(encoding="utf-8"), version)
+    files = {}
+    targets = set()
+    for name, checksum in sorted(accepted["artifacts"].items()):
+        archive = directory / str(portable_name(name))
+        manifest = verify_archive(archive, checksum)
+        target = (manifest["goos"], manifest["goarch"])
+        if name != f"goplsd_{version}_{target[0]}_{target[1]}.zip":
+            raise ValueError(f"Archive name does not identify its version and target: {name}")
+        targets.add("/".join(target))
+        sidecar = archive.with_suffix(".manifest.json")
+        if sidecar.read_bytes() != encoded(manifest):
+            raise ValueError(f"Sibling manifest differs from the archived manifest: {sidecar.name}")
+        expected_line = f"{checksum}  {name}\n"
+        if archive.with_suffix(".sha256").read_text(encoding="utf-8") != expected_line:
+            raise ValueError(f"Sibling checksum differs from the qualified digest: {name}")
+        for path in (archive, sidecar, archive.with_suffix(".sha256")):
+            files[path.name] = path
+    if targets != TARGETS:
+        raise ValueError("Qualified candidate does not cover every supported target")
+    output = Path(output).absolute()
+    if output.exists() or output.is_symlink():
+        raise ValueError("Staging destination already exists; select a new directory")
+    assets = output / "assets"
+    assets.mkdir(parents=True)
+    for name, path in files.items():
+        shutil.copyfile(path, assets / name)
+    (assets / "SHA256SUMS").write_text("".join(f"{checksum}  {name}\n" for name, checksum in sorted(accepted["artifacts"].items())), encoding="utf-8")
+    (assets / "acceptance.json").write_bytes(encoded(accepted))
+    # The copy is verified once more so a concurrent change of the evidence
+    # directory cannot publish bytes that differ from the qualified digests.
+    for name, checksum in accepted["artifacts"].items():
+        verify_archive(assets / name, checksum)
+    rows = "".join(f"| `{name}` | `{checksum}` |\n" for name, checksum in sorted(accepted["artifacts"].items()))
+    (output / "notes.md").write_text(
+        notes + f"\n## Archives\n\nSource revision `{revision}`. The archives are unsigned; see the\n"
+        f"[release policy](https://github.com/go-extras/goplsd/blob/{revision}/docs/releases.md).\n\n"
+        "| Archive | SHA-256 |\n| --- | --- |\n" + rows,
+        encoding="utf-8",
+    )
+    return {"version": version, "revision": revision, "prerelease": "-" in version, "notes": str(output / "notes.md"), "assets": sorted(str(path) for path in assets.iterdir())}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -479,6 +558,13 @@ def main():
     collect.add_argument("--jobs-json", required=True)
     collect.add_argument("--revision", required=True)
     collect.add_argument("--output", required=True)
+    stage = commands.add_parser("stage")
+    stage.add_argument("--directory", required=True)
+    stage.add_argument("--acceptance", required=True)
+    stage.add_argument("--version", required=True)
+    stage.add_argument("--revision", required=True)
+    stage.add_argument("--changelog", default=str(ROOT / "CHANGELOG.md"))
+    stage.add_argument("--output", required=True)
     args = parser.parse_args()
     if args.command == "build":
         build_bundle(args)
@@ -489,6 +575,8 @@ def main():
         print(args.destination)
     elif args.command == "record":
         record_evidence(args)
+    elif args.command == "stage":
+        print(json.dumps(stage_release(args.directory, args.acceptance, args.version, args.revision, args.changelog, args.output)))
     else:
         result = collect_evidence(args.directory, json.loads(args.jobs_json), args.revision)
         Path(args.output).write_bytes(encoded(result))
