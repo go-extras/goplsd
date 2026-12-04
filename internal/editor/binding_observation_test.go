@@ -1,0 +1,119 @@
+package editor
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+func TestAttachedAgentObservesBeforeSemanticLane(t *testing.T) {
+	c := qt.New(t)
+	s := refreshingProxy(t).session
+	observed := make(chan struct{}, 1)
+	s.refreshInputs = watch.NewCheckoutSnapshotObservation(s.watchOptions, s.inventory, func(watch.Snapshot) {
+		observed <- struct{}{}
+	})
+	t.Cleanup(s.refreshInputs.Close)
+	binding, err := s.attach(t.Context(), "agent")
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(binding.Release(), qt.IsNil) })
+
+	c.Assert(s.lock(t.Context()), qt.IsNil)
+	defer s.unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, _, call, err := binding.begin(ctx, 0, 0)
+		if call != nil {
+			call.finish()
+		}
+		done <- err
+	}()
+	select {
+	case <-observed:
+		// The complete filesystem observation finished while the semantic lane
+		// remained occupied. The attached request now waits only to publish it.
+	case <-time.After(time.Second):
+		t.Fatal("attached request kept its filesystem observation behind the semantic lane")
+	}
+	cancel()
+	c.Assert(<-done, qt.ErrorIs, context.Canceled)
+}
+
+func TestEditorRefreshInputsShareConcurrentObservation(t *testing.T) {
+	c := qt.New(t)
+	s := refreshingProxy(t).session
+	var scans atomic.Int32
+	s.refreshInputs = watch.NewCheckoutSnapshotObservation(s.watchOptions, s.inventory, func(snapshot watch.Snapshot) {
+		scans.Add(1)
+		s.recordInputScan(snapshot)
+	})
+	t.Cleanup(s.refreshInputs.Close)
+
+	const callers = 8
+	start := make(chan struct{})
+	results := make(chan error, callers)
+	for range callers {
+		go func() {
+			<-start
+			_, err := s.observeInputs(t.Context(), s.inventory)
+			results <- err
+		}()
+	}
+	close(start)
+	for range callers {
+		c.Assert(<-results, qt.IsNil)
+	}
+	c.Assert(scans.Load(), qt.Equals, int32(1))
+	s.mu.Lock()
+	info := s.info
+	s.mu.Unlock()
+	c.Assert(info.DiskProofs, qt.Equals, uint64(callers))
+	c.Assert(info.DiskScans, qt.Equals, uint64(1))
+}
+
+func TestAttachedResultObservationReleasesLaneAndRejectsConcurrentMutation(t *testing.T) {
+	c := qt.New(t)
+	s := refreshingProxy(t).session
+	started := make(chan struct{})
+	releaseScan := make(chan struct{})
+	s.refreshInputs = watch.NewCheckoutSnapshotObservation(s.watchOptions, s.inventory, func(watch.Snapshot) {
+		close(started)
+		<-releaseScan
+	})
+	t.Cleanup(s.refreshInputs.Close)
+	binding, err := s.attach(t.Context(), "agent")
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(binding.Release(), qt.IsNil) })
+
+	c.Assert(s.lock(t.Context()), qt.IsNil)
+	call := &bindingCall{session: s, locked: true}
+	metadata := s.metadata("agent")
+	done := make(chan error, 1)
+	go func() { done <- binding.accept(t.Context(), call, metadata, s.inventory, nil) }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("result observation did not start")
+	}
+	// Result validation is doing filesystem I/O, but a concurrent editor
+	// mutation can enter the semantic lane. The metadata fence below must then
+	// reject the older result after validation reacquires the lane.
+	c.Assert(s.lock(t.Context()), qt.IsNil)
+	s.mu.Lock()
+	s.info.DocumentSequence++
+	s.replaceDeliveryLocked()
+	s.mu.Unlock()
+	s.unlock()
+	close(releaseScan)
+	var failure *contract.Error
+	c.Assert(<-done, qt.ErrorAs, &failure)
+	c.Assert(failure.Data().Code, qt.Equals, contract.CodeNotReady)
+	call.finish()
+}

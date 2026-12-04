@@ -411,12 +411,32 @@ func (s *session) observeRefresh(ctx context.Context) (refreshObservation, error
 		observation.observed = s.fencedDisk
 	}
 	s.mu.Unlock()
-	snapshot, err := watch.ScanReuse(ctx, s.watchOptions, observation.previous)
+	snapshot, err := s.observeInputs(ctx, observation.previous)
 	if err != nil {
 		return refreshObservation{}, err
 	}
 	observation.snapshot = snapshot
 	return observation, nil
+}
+
+func (s *session) observeInputs(ctx context.Context, previous watch.Snapshot) (watch.Snapshot, error) {
+	s.mu.Lock()
+	s.info.DiskProofs++
+	s.mu.Unlock()
+	if s.refreshInputs != nil {
+		return s.refreshInputs.Observe(ctx)
+	}
+	// Unit fixtures that bypass session startup retain the same fail-closed
+	// observation without constructing a long-lived coordinator.
+	return watch.ScanReuse(ctx, s.watchOptions, previous)
+}
+
+func (s *session) recordInputScan(snapshot watch.Snapshot) {
+	s.mu.Lock()
+	s.info.DiskScans++
+	s.info.DiskHashedBytes += snapshot.HashedBytes
+	s.info.DiskReusedBytes += snapshot.ReusedBytes
+	s.mu.Unlock()
 }
 
 func (s *session) refresh(ctx context.Context) error {

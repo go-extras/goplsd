@@ -1,0 +1,390 @@
+{
+  "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+  "brokers": {
+    "baseline": "8d6e3ae37fed45547aa37e87811263926487b44ad5031544c37df5c3fb100bcb",
+    "candidate": "fb2884bbb2763975c35abc39bc4a10cf430bdce89c67eb11a6d8d3dc369b516f"
+  },
+  "builds": {
+    "baseline": {
+      "burstMs": {
+        "max": 1924.026727,
+        "min": 1597.222941,
+        "n": 20,
+        "p50": 1673.176962,
+        "p95": 1849.914569
+      },
+      "connectMs": {
+        "max": 709.428694,
+        "min": 276.634584,
+        "n": 40,
+        "p50": 334.0157405,
+        "p95": 650.795771
+      },
+      "cpuSeconds": {
+        "max": 24.76603,
+        "min": 19.88386700000001,
+        "n": 5,
+        "p50": 21.47238799999991,
+        "p95": 24.76603
+      },
+      "diskHashedMiB": {
+        "max": 0.0,
+        "min": 0.0,
+        "n": 5,
+        "p50": 0.0,
+        "p95": 0.0
+      },
+      "diskProofs": {
+        "max": 0,
+        "min": 0,
+        "n": 5,
+        "p50": 0,
+        "p95": 0
+      },
+      "diskReusedMiB": {
+        "max": 0.0,
+        "min": 0.0,
+        "n": 5,
+        "p50": 0.0,
+        "p95": 0.0
+      },
+      "diskScans": {
+        "max": 0,
+        "min": 0,
+        "n": 5,
+        "p50": 0,
+        "p95": 0
+      },
+      "pssMiB": {
+        "max": 1245.576171875,
+        "min": 1036.626953125,
+        "n": 5,
+        "p50": 1131.4111328125,
+        "p95": 1245.576171875
+      },
+      "queryMs": {
+        "max": 1923.073213,
+        "min": 266.422037,
+        "n": 160,
+        "p50": 1021.2991205,
+        "p95": 1729.690089
+      }
+    },
+    "candidate": {
+      "burstMs": {
+        "max": 403.029186,
+        "min": 197.585153,
+        "n": 20,
+        "p50": 279.26853800000004,
+        "p95": 347.96425
+      },
+      "connectMs": {
+        "max": 406.166581,
+        "min": 144.200035,
+        "n": 40,
+        "p50": 209.0965145,
+        "p95": 388.304227
+      },
+      "cpuSeconds": {
+        "max": 12.987790000000132,
+        "min": 11.62771500000008,
+        "n": 5,
+        "p50": 12.06194900000014,
+        "p95": 12.987790000000132
+      },
+      "diskHashedMiB": {
+        "max": 899.4794340133667,
+        "min": 842.0658531188965,
+        "n": 5,
+        "p50": 899.4794340133667,
+        "p95": 899.4794340133667
+      },
+      "diskProofs": {
+        "max": 83,
+        "min": 82,
+        "n": 5,
+        "p50": 82,
+        "p95": 83
+      },
+      "diskReusedMiB": {
+        "max": 0.0,
+        "min": 0.0,
+        "n": 5,
+        "p50": 0.0,
+        "p95": 0.0
+      },
+      "diskScans": {
+        "max": 47,
+        "min": 44,
+        "n": 5,
+        "p50": 47,
+        "p95": 47
+      },
+      "pssMiB": {
+        "max": 1227.5595703125,
+        "min": 1038.6689453125,
+        "n": 5,
+        "p50": 1146.2880859375,
+        "p95": 1227.5595703125
+      },
+      "queryMs": {
+        "max": 402.731211,
+        "min": 154.215285,
+        "n": 160,
+        "p50": 249.187796,
+        "p95": 346.26358
+      }
+    }
+  },
+  "observationsSHA256": "8ebcc71ba81b992f823ebb377287f258326628201c448dfd5d2270d77f64df04",
+  "paired": [
+    {
+      "baseline": {
+        "build": "baseline",
+        "burstP50Ms": 1688.2909060000002,
+        "burstP95Ms": 1782.15178,
+        "cpuSeconds": 20.589516999999887,
+        "diskHashedMiB": 0.0,
+        "diskProofs": 0,
+        "diskReusedMiB": 0.0,
+        "diskScans": 0,
+        "position": 0,
+        "pssMiB": 1048.9228515625,
+        "queryP50Ms": 973.588318,
+        "queryP95Ms": 1729.690089,
+        "repeat": 0
+      },
+      "candidate": {
+        "build": "candidate",
+        "burstP50Ms": 272.155442,
+        "burstP95Ms": 307.516757,
+        "cpuSeconds": 12.169797000000017,
+        "diskHashedMiB": 899.4794340133667,
+        "diskProofs": 82,
+        "diskReusedMiB": 0.0,
+        "diskScans": 47,
+        "position": 1,
+        "pssMiB": 1127.6376953125,
+        "queryP50Ms": 237.9900455,
+        "queryP95Ms": 306.702922,
+        "repeat": 0
+      },
+      "candidateToBaseline": {
+        "burstP50Ms": 0.16120174611661384,
+        "burstP95Ms": 0.1725536289619507,
+        "cpuSeconds": 0.5910676292212238,
+        "pssMiB": 1.0750435016576716,
+        "queryP50Ms": 0.2444462829924794,
+        "queryP95Ms": 0.1773166904004848
+      },
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "repeat": 0
+    },
+    {
+      "baseline": {
+        "build": "baseline",
+        "burstP50Ms": 1817.648909,
+        "burstP95Ms": 1924.026727,
+        "cpuSeconds": 21.514003000000002,
+        "diskHashedMiB": 0.0,
+        "diskProofs": 0,
+        "diskReusedMiB": 0.0,
+        "diskScans": 0,
+        "position": 1,
+        "pssMiB": 1036.626953125,
+        "queryP50Ms": 1087.4990265000001,
+        "queryP95Ms": 1849.438241,
+        "repeat": 1
+      },
+      "candidate": {
+        "build": "candidate",
+        "burstP50Ms": 270.017175,
+        "burstP95Ms": 293.375821,
+        "cpuSeconds": 11.746644999999944,
+        "diskHashedMiB": 899.4794340133667,
+        "diskProofs": 82,
+        "diskReusedMiB": 0.0,
+        "diskScans": 47,
+        "position": 0,
+        "pssMiB": 1146.2880859375,
+        "queryP50Ms": 246.5891085,
+        "queryP95Ms": 292.898285,
+        "repeat": 1
+      },
+      "candidateToBaseline": {
+        "burstP50Ms": 0.14855298713795778,
+        "burstP95Ms": 0.15248011728893202,
+        "cpuSeconds": 0.5459999703448932,
+        "pssMiB": 1.1057864957899437,
+        "queryP50Ms": 0.2267488084965196,
+        "queryP95Ms": 0.15837148735587325
+      },
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "repeat": 1
+    },
+    {
+      "baseline": {
+        "build": "baseline",
+        "burstP50Ms": 1668.766377,
+        "burstP95Ms": 1776.660084,
+        "cpuSeconds": 24.76603,
+        "diskHashedMiB": 0.0,
+        "diskProofs": 0,
+        "diskReusedMiB": 0.0,
+        "diskScans": 0,
+        "position": 0,
+        "pssMiB": 1131.4111328125,
+        "queryP50Ms": 1043.169526,
+        "queryP95Ms": 1673.736858,
+        "repeat": 2
+      },
+      "candidate": {
+        "build": "candidate",
+        "burstP50Ms": 288.55677049999997,
+        "burstP95Ms": 324.6717,
+        "cpuSeconds": 12.06194900000014,
+        "diskHashedMiB": 899.4794340133667,
+        "diskProofs": 82,
+        "diskReusedMiB": 0.0,
+        "diskScans": 47,
+        "position": 1,
+        "pssMiB": 1227.5595703125,
+        "queryP50Ms": 261.5512285,
+        "queryP95Ms": 303.059002,
+        "repeat": 2
+      },
+      "candidateToBaseline": {
+        "burstP50Ms": 0.17291621791826164,
+        "burstP95Ms": 0.18274272210192796,
+        "cpuSeconds": 0.4870360328239989,
+        "pssMiB": 1.084980989413628,
+        "queryP50Ms": 0.2507274436044061,
+        "queryP95Ms": 0.18106729295675225
+      },
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "repeat": 2
+    },
+    {
+      "baseline": {
+        "build": "baseline",
+        "burstP50Ms": 1619.0848175,
+        "burstP95Ms": 1641.820254,
+        "cpuSeconds": 19.88386700000001,
+        "diskHashedMiB": 0.0,
+        "diskProofs": 0,
+        "diskReusedMiB": 0.0,
+        "diskScans": 0,
+        "position": 1,
+        "pssMiB": 1245.576171875,
+        "queryP50Ms": 929.5154415,
+        "queryP95Ms": 1632.918604,
+        "repeat": 3
+      },
+      "candidate": {
+        "build": "candidate",
+        "burstP50Ms": 331.477667,
+        "burstP95Ms": 403.029186,
+        "cpuSeconds": 12.987790000000132,
+        "diskHashedMiB": 899.4794340133667,
+        "diskProofs": 83,
+        "diskReusedMiB": 0.0,
+        "diskScans": 47,
+        "position": 0,
+        "pssMiB": 1217.828125,
+        "queryP50Ms": 316.174392,
+        "queryP95Ms": 402.324912,
+        "repeat": 3
+      },
+      "candidateToBaseline": {
+        "burstP50Ms": 0.20473150227659398,
+        "burstP95Ms": 0.24547704599093098,
+        "cpuSeconds": 0.6531823010081553,
+        "pssMiB": 0.9777227218201918,
+        "queryP50Ms": 0.34014969293008784,
+        "queryP95Ms": 0.24638393549713025
+      },
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "repeat": 3
+    },
+    {
+      "baseline": {
+        "build": "baseline",
+        "burstP50Ms": 1711.6172335,
+        "burstP95Ms": 1773.656114,
+        "cpuSeconds": 21.47238799999991,
+        "diskHashedMiB": 0.0,
+        "diskProofs": 0,
+        "diskReusedMiB": 0.0,
+        "diskScans": 0,
+        "position": 0,
+        "pssMiB": 1217.9970703125,
+        "queryP50Ms": 1025.17868,
+        "queryP95Ms": 1748.346998,
+        "repeat": 4
+      },
+      "candidate": {
+        "build": "candidate",
+        "burstP50Ms": 240.5909255,
+        "burstP95Ms": 254.72883,
+        "cpuSeconds": 11.62771500000008,
+        "diskHashedMiB": 842.0658531188965,
+        "diskProofs": 82,
+        "diskReusedMiB": 0.0,
+        "diskScans": 44,
+        "position": 1,
+        "pssMiB": 1038.6689453125,
+        "queryP50Ms": 216.7321995,
+        "queryP95Ms": 242.428885,
+        "repeat": 4
+      },
+      "candidateToBaseline": {
+        "burstP50Ms": 0.1405635096393764,
+        "burstP95Ms": 0.14361793584976756,
+        "cpuSeconds": 0.5415194155396283,
+        "pssMiB": 0.8527680161381751,
+        "queryP50Ms": 0.2114091950292997,
+        "queryP95Ms": 0.1386617675308869
+      },
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "repeat": 4
+    }
+  ],
+  "pairedMedianCandidateToBaseline": {
+    "burstP50Ms": 0.16120174611661384,
+    "burstP95Ms": 0.1725536289619507,
+    "cpuSeconds": 0.5459999703448932,
+    "pssMiB": 1.0750435016576716,
+    "queryP50Ms": 0.2444462829924794,
+    "queryP95Ms": 0.1773166904004848
+  },
+  "platform": {
+    "arch": "x86_64",
+    "logicalCPU": 6,
+    "os": "Linux"
+  },
+  "purpose": "editor-attached agents sharing one large checkout",
+  "workload": {
+    "attachedAgents": 8,
+    "checkoutRevision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+    "probePackageDirectory": "go/packages",
+    "probePackageName": "packages",
+    "repeats": 5,
+    "rounds": 4,
+    "schedule": "alternating build order; simultaneous calls from all attached agents"
+  }
+}

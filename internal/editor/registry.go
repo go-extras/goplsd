@@ -31,6 +31,10 @@ type Info struct {
 	State            string            `json:"state"`
 	DocumentSequence uint64            `json:"documentSequence"`
 	DiskSequence     uint64            `json:"diskSequence"`
+	DiskProofs       uint64            `json:"diskProofs"`
+	DiskScans        uint64            `json:"diskScans"`
+	DiskHashedBytes  int64             `json:"diskHashedBytes"`
+	DiskReusedBytes  int64             `json:"diskReusedBytes"`
 	Clients          int               `json:"clients"`
 }
 
@@ -107,6 +111,9 @@ func (r *Registry) Open(parent context.Context, spec manager.Spec, clientName st
 	r.mu.Unlock()
 	defer func() {
 		cancel()
+		if s.refreshInputs != nil {
+			s.refreshInputs.Close()
+		}
 		resultErr = errors.Join(resultErr, s.closeTransports())
 		if s.changeSource != nil {
 			resultErr = errors.Join(resultErr, s.changeSource.Close())

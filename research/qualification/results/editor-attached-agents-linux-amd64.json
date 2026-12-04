@@ -1,0 +1,3681 @@
+{
+  "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+  "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+  "brokers": {
+    "baseline": "8d6e3ae37fed45547aa37e87811263926487b44ad5031544c37df5c3fb100bcb",
+    "candidate": "fb2884bbb2763975c35abc39bc4a10cf430bdce89c67eb11a6d8d3dc369b516f"
+  },
+  "format": 1,
+  "goSDKExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+  "observations": [
+    {
+      "brokerSHA256": "8d6e3ae37fed45547aa37e87811263926487b44ad5031544c37df5c3fb100bcb",
+      "build": "baseline",
+      "phase": {
+        "connect": [
+          {
+            "ms": 434.98227
+          },
+          {
+            "ms": 428.818554
+          },
+          {
+            "ms": 418.251207
+          },
+          {
+            "ms": 317.560632
+          },
+          {
+            "ms": 338.214068
+          },
+          {
+            "ms": 294.989038
+          },
+          {
+            "ms": 286.397068
+          },
+          {
+            "ms": 339.597161
+          }
+        ],
+        "cpuSeconds": 20.589516999999887,
+        "diskProofCounters": [
+          {
+            "diskHashedBytes": 0,
+            "diskProofs": 0,
+            "diskReusedBytes": 0,
+            "diskScans": 0
+          }
+        ],
+        "editor": {
+          "initializeMs": 470.00028,
+          "loadMs": 1034.027177,
+          "validatedMs": 1078.5086
+        },
+        "phase": "attached_editor_agents",
+        "requestedAgents": 8,
+        "resources": {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 1290.540018,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 1,
+          "inventoryBytes": 20067501,
+          "inventoryFiles": 3786,
+          "mcpClients": 1,
+          "nativeSessions": 2,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 45,
+              "logicalReadBytes": 3113343632,
+              "pssBytes": 38680576,
+              "readBytes": 16384,
+              "role": "goplsd",
+              "rssBytes": 48984064
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 12985,
+              "pssBytes": 4098048,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14327808
+            },
+            {
+              "Threads": 12,
+              "descriptors": 32,
+              "logicalReadBytes": 188011183,
+              "pssBytes": 1002438656,
+              "readBytes": 450560,
+              "role": "gopls",
+              "rssBytes": 1014140928
+            },
+            {
+              "Threads": 9,
+              "descriptors": 8,
+              "logicalReadBytes": 10043,
+              "pssBytes": 19691520,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 31342592
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 11214,
+              "pssBytes": 3868672,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13959168
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 4098048,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14401536
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3868672,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13955072
+            },
+            {
+              "Threads": 10,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3819520,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13963264
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3787776,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14077952
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 4126720,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14217216
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3719168,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13758464
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3747840,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14028800
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10754,
+              "pssBytes": 3930112,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14032896
+            }
+          ]
+        },
+        "rounds": [
+          {
+            "burstMs": 1619.936714,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 1227.062149,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 488.833186,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 858.729709,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1042.94824,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 671.197071,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 287.403512,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1618.495335,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1420.188728,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1646.457079,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 502.106778,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 299.62436,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 878.623198,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1269.544829,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1450.237018,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1081.544643,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1645.008238,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 698.49725,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1730.124733,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 1525.113375,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1109.447555,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 703.05791,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 277.937982,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 904.228396,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1729.690089,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1296.268149,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 485.279335,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1782.15178,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 1070.281529,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 486.572837,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1297.697798,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1546.539503,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 281.605258,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1781.287612,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 683.933822,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 879.157065,
+                "sequence": 1
+              }
+            ]
+          }
+        ],
+        "startMs": 8937.007068,
+        "wallMs": 10796.163842
+      },
+      "position": 0,
+      "repeat": 0
+    },
+    {
+      "brokerSHA256": "fb2884bbb2763975c35abc39bc4a10cf430bdce89c67eb11a6d8d3dc369b516f",
+      "build": "candidate",
+      "phase": {
+        "connect": [
+          {
+            "ms": 250.861755
+          },
+          {
+            "ms": 179.594761
+          },
+          {
+            "ms": 240.834544
+          },
+          {
+            "ms": 390.362589
+          },
+          {
+            "ms": 171.82913
+          },
+          {
+            "ms": 162.84935
+          },
+          {
+            "ms": 166.895488
+          },
+          {
+            "ms": 177.574668
+          }
+        ],
+        "cpuSeconds": 12.169797000000017,
+        "diskProofCounters": [
+          {
+            "diskHashedBytes": 943172547,
+            "diskProofs": 82,
+            "diskReusedBytes": 0,
+            "diskScans": 47
+          }
+        ],
+        "editor": {
+          "initializeMs": 488.567882,
+          "loadMs": 1095.134581,
+          "validatedMs": 1135.308149
+        },
+        "phase": "attached_editor_agents",
+        "requestedAgents": 8,
+        "resources": {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 1339.66351,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 1,
+          "inventoryBytes": 20067501,
+          "inventoryFiles": 3786,
+          "mcpClients": 1,
+          "nativeSessions": 2,
+          "processes": [
+            {
+              "Threads": 20,
+              "descriptors": 45,
+              "logicalReadBytes": 2230173445,
+              "pssBytes": 38358016,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 49414144
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 12999,
+              "pssBytes": 3660800,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14503936
+            },
+            {
+              "Threads": 15,
+              "descriptors": 33,
+              "logicalReadBytes": 188011604,
+              "pssBytes": 986812416,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 998416384
+            },
+            {
+              "Threads": 10,
+              "descriptors": 8,
+              "logicalReadBytes": 10047,
+              "pssBytes": 118755328,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 130355200
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 11214,
+              "pssBytes": 3910656,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14606336
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3970048,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14598144
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3994624,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14671872
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3829760,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14467072
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3764224,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14389248
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3630080,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14258176
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3869696,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14450688
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3899392,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14663680
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10730,
+              "pssBytes": 3958784,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14880768
+            }
+          ]
+        },
+        "rounds": [
+          {
+            "burstMs": 256.325109,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 229.239801,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 238.244003,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 229.182738,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 228.893866,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 237.736088,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 228.299737,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 228.303689,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 254.367882,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 275.58701,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 234.65038,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 234.352863,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 252.367205,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 234.145411,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 234.260291,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 252.126022,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 234.171872,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 274.926547,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 307.516757,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 260.509635,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 278.676384,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 278.732482,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 306.702922,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 307.184801,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 282.28955,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 281.889326,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 278.775147,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 268.723874,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 220.558462,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 235.111527,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 247.310693,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 268.360766,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 235.205991,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 247.218809,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 235.02396,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 234.996015,
+                "sequence": 1
+              }
+            ]
+          }
+        ],
+        "startMs": 9966.196341,
+        "wallMs": 4057.407954
+      },
+      "position": 1,
+      "repeat": 0
+    },
+    {
+      "brokerSHA256": "fb2884bbb2763975c35abc39bc4a10cf430bdce89c67eb11a6d8d3dc369b516f",
+      "build": "candidate",
+      "phase": {
+        "connect": [
+          {
+            "ms": 227.173109
+          },
+          {
+            "ms": 228.250491
+          },
+          {
+            "ms": 202.593058
+          },
+          {
+            "ms": 388.304227
+          },
+          {
+            "ms": 173.27275
+          },
+          {
+            "ms": 168.584248
+          },
+          {
+            "ms": 174.358428
+          },
+          {
+            "ms": 156.028076
+          }
+        ],
+        "cpuSeconds": 11.746644999999944,
+        "diskProofCounters": [
+          {
+            "diskHashedBytes": 943172547,
+            "diskProofs": 82,
+            "diskReusedBytes": 0,
+            "diskScans": 47
+          }
+        ],
+        "editor": {
+          "initializeMs": 494.313883,
+          "loadMs": 1032.044688,
+          "validatedMs": 1096.010463
+        },
+        "phase": "attached_editor_agents",
+        "requestedAgents": 8,
+        "resources": {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 1394.239628,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 1,
+          "inventoryBytes": 20067501,
+          "inventoryFiles": 3786,
+          "mcpClients": 1,
+          "nativeSessions": 2,
+          "processes": [
+            {
+              "Threads": 16,
+              "descriptors": 45,
+              "logicalReadBytes": 2228754881,
+              "pssBytes": 40130560,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 51003392
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 12985,
+              "pssBytes": 3788800,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14426112
+            },
+            {
+              "Threads": 13,
+              "descriptors": 33,
+              "logicalReadBytes": 186831659,
+              "pssBytes": 1103494144,
+              "readBytes": 139264,
+              "role": "gopls",
+              "rssBytes": 1115160576
+            },
+            {
+              "Threads": 9,
+              "descriptors": 8,
+              "logicalReadBytes": 10043,
+              "pssBytes": 19396608,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30998528
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 11214,
+              "pssBytes": 4007936,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14704640
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3941376,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14524416
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3719168,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14528512
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3933184,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14561280
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 4032512,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14753792
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 4119552,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14893056
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3716096,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14290944
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3973120,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14888960
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3717120,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14303232
+            }
+          ]
+        },
+        "rounds": [
+          {
+            "burstMs": 292.961388,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 272.693392,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 265.407636,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 265.282794,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 273.540205,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 235.631606,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 291.421138,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 291.327894,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 264.499489,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 247.072962,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 219.692655,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 219.567429,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 246.880575,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 224.603773,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 224.434172,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 245.971516,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 189.170994,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 218.932863,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 293.375821,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 248.442345,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 263.434792,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 270.348683,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 293.134443,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 270.314705,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 263.021535,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 292.898285,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 263.063201,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 246.99735,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 222.075647,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 222.655372,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 222.085526,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 246.297642,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 245.791087,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 220.947618,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 220.643073,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 221.027999,
+                "sequence": 1
+              }
+            ]
+          }
+        ],
+        "startMs": 10236.257743,
+        "wallMs": 3972.69702
+      },
+      "position": 0,
+      "repeat": 1
+    },
+    {
+      "brokerSHA256": "8d6e3ae37fed45547aa37e87811263926487b44ad5031544c37df5c3fb100bcb",
+      "build": "baseline",
+      "phase": {
+        "connect": [
+          {
+            "ms": 489.266445
+          },
+          {
+            "ms": 518.352637
+          },
+          {
+            "ms": 505.176974
+          },
+          {
+            "ms": 313.064342
+          },
+          {
+            "ms": 299.866011
+          },
+          {
+            "ms": 286.425233
+          },
+          {
+            "ms": 296.695567
+          },
+          {
+            "ms": 289.88393
+          }
+        ],
+        "cpuSeconds": 21.514003000000002,
+        "diskProofCounters": [
+          {
+            "diskHashedBytes": 0,
+            "diskProofs": 0,
+            "diskReusedBytes": 0,
+            "diskScans": 0
+          }
+        ],
+        "editor": {
+          "initializeMs": 508.570503,
+          "loadMs": 1238.282192,
+          "validatedMs": 1285.728167
+        },
+        "phase": "attached_editor_agents",
+        "requestedAgents": 8,
+        "resources": {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 1453.124926,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 1,
+          "inventoryBytes": 20067501,
+          "inventoryFiles": 3786,
+          "mcpClients": 1,
+          "nativeSessions": 2,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 52,
+              "logicalReadBytes": 3191107179,
+              "pssBytes": 37497856,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 47804416
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 13013,
+              "pssBytes": 3808256,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13967360
+            },
+            {
+              "Threads": 18,
+              "descriptors": 32,
+              "logicalReadBytes": 185719288,
+              "pssBytes": 991674368,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 1003245568
+            },
+            {
+              "Threads": 9,
+              "descriptors": 8,
+              "logicalReadBytes": 10043,
+              "pssBytes": 19459072,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 31039488
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 11214,
+              "pssBytes": 3800064,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14094336
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3844096,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14102528
+            },
+            {
+              "Threads": 10,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3961856,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14102528
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3772416,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13926400
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3721216,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13996032
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3881984,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13918208
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3722240,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13828096
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3799040,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13897728
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 4039680,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14073856
+            }
+          ]
+        },
+        "rounds": [
+          {
+            "burstMs": 1849.914569,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 921.126804,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1849.438241,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1347.015631,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1562.21404,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 704.040263,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1123.367122,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 299.985901,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 485.564254,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1924.026727,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 1051.630931,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 567.435905,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1272.435758,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 370.028857,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1479.738813,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1923.073213,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 834.012513,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1684.70291,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1781.009141,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 1579.397279,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1163.214124,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 950.847525,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 745.659852,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1779.921365,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 322.065752,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1362.301326,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 520.88028,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1785.383249,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 944.328181,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1390.90856,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 348.025626,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 540.735635,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1587.691714,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1784.657783,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 726.506668,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1192.888203,
+                "sequence": 1
+              }
+            ]
+          }
+        ],
+        "startMs": 13759.297957,
+        "wallMs": 11715.775521
+      },
+      "position": 1,
+      "repeat": 1
+    },
+    {
+      "brokerSHA256": "8d6e3ae37fed45547aa37e87811263926487b44ad5031544c37df5c3fb100bcb",
+      "build": "baseline",
+      "phase": {
+        "connect": [
+          {
+            "ms": 659.790219
+          },
+          {
+            "ms": 650.795771
+          },
+          {
+            "ms": 709.428694
+          },
+          {
+            "ms": 331.925042
+          },
+          {
+            "ms": 393.087392
+          },
+          {
+            "ms": 427.562002
+          },
+          {
+            "ms": 429.43103
+          },
+          {
+            "ms": 435.970926
+          }
+        ],
+        "cpuSeconds": 24.76603,
+        "diskProofCounters": [
+          {
+            "diskHashedBytes": 0,
+            "diskProofs": 0,
+            "diskReusedBytes": 0,
+            "diskScans": 0
+          }
+        ],
+        "editor": {
+          "initializeMs": 677.926366,
+          "loadMs": 1594.149858,
+          "validatedMs": 1645.944208
+        },
+        "phase": "attached_editor_agents",
+        "requestedAgents": 8,
+        "resources": {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 1519.101292,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 1,
+          "inventoryBytes": 20067501,
+          "inventoryFiles": 3786,
+          "mcpClients": 1,
+          "nativeSessions": 2,
+          "processes": [
+            {
+              "Threads": 19,
+              "descriptors": 44,
+              "logicalReadBytes": 3193632053,
+              "pssBytes": 36979712,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 47464448
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 13021,
+              "pssBytes": 3726336,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14172160
+            },
+            {
+              "Threads": 19,
+              "descriptors": 32,
+              "logicalReadBytes": 188012726,
+              "pssBytes": 1091644416,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 1103314944
+            },
+            {
+              "Threads": 9,
+              "descriptors": 8,
+              "logicalReadBytes": 10043,
+              "pssBytes": 19153920,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30814208
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 11214,
+              "pssBytes": 3841024,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14028800
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3776512,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14147584
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3973120,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14077952
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3887104,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13987840
+            },
+            {
+              "Threads": 10,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3873792,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13996032
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10786,
+              "pssBytes": 3956736,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14262272
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10786,
+              "pssBytes": 3828736,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13955072
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 4067328,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14270464
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3661824,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13750272
+            }
+          ]
+        },
+        "rounds": [
+          {
+            "burstMs": 1776.660084,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 343.894985,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 834.226205,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1582.839539,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 605.287392,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1027.760351,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1400.521444,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1773.947375,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1217.515486,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1662.956877,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 291.18665,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 662.717571,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1058.578701,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 472.623338,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1244.565739,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1466.27299,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 867.461439,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1662.243543,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1655.697563,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 1073.039042,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1655.484751,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 472.283049,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 288.817603,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1284.406235,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 659.245897,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1471.204659,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 874.858946,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1674.575877,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 694.525685,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 906.265697,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 274.730221,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 468.312778,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1673.736858,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1480.141304,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1289.66273,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1104.091181,
+                "sequence": 1
+              }
+            ]
+          }
+        ],
+        "startMs": 12346.814609,
+        "wallMs": 12542.759351
+      },
+      "position": 0,
+      "repeat": 2
+    },
+    {
+      "brokerSHA256": "fb2884bbb2763975c35abc39bc4a10cf430bdce89c67eb11a6d8d3dc369b516f",
+      "build": "candidate",
+      "phase": {
+        "connect": [
+          {
+            "ms": 294.999588
+          },
+          {
+            "ms": 167.66847
+          },
+          {
+            "ms": 266.724862
+          },
+          {
+            "ms": 248.952342
+          },
+          {
+            "ms": 219.190634
+          },
+          {
+            "ms": 146.752392
+          },
+          {
+            "ms": 158.19513
+          },
+          {
+            "ms": 149.721232
+          }
+        ],
+        "cpuSeconds": 12.06194900000014,
+        "diskProofCounters": [
+          {
+            "diskHashedBytes": 943172547,
+            "diskProofs": 82,
+            "diskReusedBytes": 0,
+            "diskScans": 47
+          }
+        ],
+        "editor": {
+          "initializeMs": 479.102733,
+          "loadMs": 1066.902129,
+          "validatedMs": 1118.253998
+        },
+        "phase": "attached_editor_agents",
+        "requestedAgents": 8,
+        "resources": {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 1568.903536,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 1,
+          "inventoryBytes": 20067501,
+          "inventoryFiles": 3786,
+          "mcpClients": 1,
+          "nativeSessions": 2,
+          "processes": [
+            {
+              "Threads": 17,
+              "descriptors": 45,
+              "logicalReadBytes": 2230173458,
+              "pssBytes": 37606400,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 48558080
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 12999,
+              "pssBytes": 3820544,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14483456
+            },
+            {
+              "Threads": 14,
+              "descriptors": 33,
+              "logicalReadBytes": 188010842,
+              "pssBytes": 1091566592,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 1103216640
+            },
+            {
+              "Threads": 9,
+              "descriptors": 8,
+              "logicalReadBytes": 10043,
+              "pssBytes": 119123968,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 130818048
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 11214,
+              "pssBytes": 3648512,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14295040
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 10744,
+              "pssBytes": 4036608,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14950400
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3807232,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14438400
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3781632,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14524416
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3950592,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14647296
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3872768,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14508032
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 4014080,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14737408
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3989504,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14618624
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3971072,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14528512
+            }
+          ]
+        },
+        "rounds": [
+          {
+            "burstMs": 251.672449,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 202.172733,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 218.604846,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 218.516388,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 250.749912,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 218.043358,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 232.119433,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 249.168564,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 229.30215,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 282.950066,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 249.207028,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 262.114631,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 248.397595,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 261.472823,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 281.965712,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 247.962099,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 248.037005,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 247.934844,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 324.6717,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 280.123813,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 324.45698,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 303.059002,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 280.344601,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 281.666776,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 302.91669,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 279.66017,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 280.010607,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 294.163475,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 293.950081,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 241.756054,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 261.847147,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 261.84886,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 261.629634,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 268.856508,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 293.661942,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 261.351025,
+                "sequence": 1
+              }
+            ]
+          }
+        ],
+        "startMs": 9868.026669,
+        "wallMs": 4007.472418
+      },
+      "position": 1,
+      "repeat": 2
+    },
+    {
+      "brokerSHA256": "fb2884bbb2763975c35abc39bc4a10cf430bdce89c67eb11a6d8d3dc369b516f",
+      "build": "candidate",
+      "phase": {
+        "connect": [
+          {
+            "ms": 406.166581
+          },
+          {
+            "ms": 292.774234
+          },
+          {
+            "ms": 343.855795
+          },
+          {
+            "ms": 357.059521
+          },
+          {
+            "ms": 248.093297
+          },
+          {
+            "ms": 216.678425
+          },
+          {
+            "ms": 237.620343
+          },
+          {
+            "ms": 191.276319
+          }
+        ],
+        "cpuSeconds": 12.987790000000132,
+        "diskProofCounters": [
+          {
+            "diskHashedBytes": 943172547,
+            "diskProofs": 83,
+            "diskReusedBytes": 0,
+            "diskScans": 47
+          }
+        ],
+        "editor": {
+          "initializeMs": 560.343393,
+          "loadMs": 1422.453481,
+          "validatedMs": 1474.421137
+        },
+        "phase": "attached_editor_agents",
+        "requestedAgents": 8,
+        "resources": {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 1619.436871,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 1,
+          "inventoryBytes": 20067501,
+          "inventoryFiles": 3786,
+          "mcpClients": 1,
+          "nativeSessions": 2,
+          "processes": [
+            {
+              "Threads": 21,
+              "descriptors": 59,
+              "logicalReadBytes": 2219153589,
+              "pssBytes": 39376896,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 50401280
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 12999,
+              "pssBytes": 3718144,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14782464
+            },
+            {
+              "Threads": 16,
+              "descriptors": 32,
+              "logicalReadBytes": 188010659,
+              "pssBytes": 1179486208,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 1191059456
+            },
+            {
+              "Threads": 9,
+              "descriptors": 8,
+              "logicalReadBytes": 10043,
+              "pssBytes": 19765248,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 31281152
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 11214,
+              "pssBytes": 3948544,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14868480
+            },
+            {
+              "Threads": 10,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3823616,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14528512
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3982336,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14643200
+            },
+            {
+              "Threads": 10,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3758080,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14422016
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3978240,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14893056
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10740,
+              "pssBytes": 3670016,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14295040
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3785728,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14409728
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10730,
+              "pssBytes": 3823616,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14454784
+            },
+            {
+              "Threads": 10,
+              "descriptors": 9,
+              "logicalReadBytes": 10734,
+              "pssBytes": 3868672,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14635008
+            }
+          ]
+        },
+        "rounds": [
+          {
+            "burstMs": 347.96425,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 322.867745,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 322.266649,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 346.26358,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 328.53945,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 319.660234,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 343.577937,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 341.635307,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 319.776882,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 403.029186,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 378.403672,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 402.731211,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 402.324912,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 376.182267,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 374.682251,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 374.27178,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 374.160505,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 373.973719,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 313.174481,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 271.115784,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 270.863343,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 286.586162,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 287.249155,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 271.013229,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 273.900962,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 270.743582,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 312.68855,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 314.991084,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 274.900489,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 272.594866,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 272.461965,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 255.751173,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 295.070115,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 270.186976,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 312.199491,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 292.606239,
+                "sequence": 1
+              }
+            ]
+          }
+        ],
+        "startMs": 10393.981427,
+        "wallMs": 5238.111895
+      },
+      "position": 0,
+      "repeat": 3
+    },
+    {
+      "brokerSHA256": "8d6e3ae37fed45547aa37e87811263926487b44ad5031544c37df5c3fb100bcb",
+      "build": "baseline",
+      "phase": {
+        "connect": [
+          {
+            "ms": 336.106439
+          },
+          {
+            "ms": 385.519675
+          },
+          {
+            "ms": 329.747928
+          },
+          {
+            "ms": 279.126473
+          },
+          {
+            "ms": 276.634584
+          },
+          {
+            "ms": 295.761273
+          },
+          {
+            "ms": 300.494887
+          },
+          {
+            "ms": 277.790087
+          }
+        ],
+        "cpuSeconds": 19.88386700000001,
+        "diskProofCounters": [
+          {
+            "diskHashedBytes": 0,
+            "diskProofs": 0,
+            "diskReusedBytes": 0,
+            "diskScans": 0
+          }
+        ],
+        "editor": {
+          "initializeMs": 461.258605,
+          "loadMs": 977.778238,
+          "validatedMs": 1014.680072
+        },
+        "phase": "attached_editor_agents",
+        "requestedAgents": 8,
+        "resources": {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 1676.767912,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 1,
+          "inventoryBytes": 20067501,
+          "inventoryFiles": 3786,
+          "mcpClients": 1,
+          "nativeSessions": 2,
+          "processes": [
+            {
+              "Threads": 19,
+              "descriptors": 51,
+              "logicalReadBytes": 3093271608,
+              "pssBytes": 39041024,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 49520640
+            },
+            {
+              "Threads": 10,
+              "descriptors": 9,
+              "logicalReadBytes": 12985,
+              "pssBytes": 3693568,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13791232
+            },
+            {
+              "Threads": 13,
+              "descriptors": 32,
+              "logicalReadBytes": 188010839,
+              "pssBytes": 1110120448,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 1121775616
+            },
+            {
+              "Threads": 9,
+              "descriptors": 8,
+              "logicalReadBytes": 10043,
+              "pssBytes": 118720512,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 130387968
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 11200,
+              "pssBytes": 3864576,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14229504
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3793920,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14163968
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3695616,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13848576
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 4084736,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14557184
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 4091904,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14295040
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10786,
+              "pssBytes": 3643392,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14077952
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3747840,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13901824
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3732480,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13799424
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10754,
+              "pssBytes": 3851264,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14151680
+            }
+          ]
+        },
+        "rounds": [
+          {
+            "burstMs": 1597.222941,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 811.680542,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 631.393166,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 273.87922,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1596.329904,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 452.557666,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 989.97015,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1203.359875,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1401.217223,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1603.750924,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 455.912781,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 266.436301,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 649.370579,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 829.445298,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1014.83789,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1396.673493,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1203.8512,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1603.040021,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1634.418711,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 485.108691,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1067.311005,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 868.648401,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 292.141263,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1441.315113,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 681.197339,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1252.058988,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1632.918604,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1641.820254,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 684.607166,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1641.571136,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 496.820156,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 295.591819,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1247.713124,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1054.007647,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1446.842073,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 869.060733,
+                "sequence": 1
+              }
+            ]
+          }
+        ],
+        "startMs": 8842.792501,
+        "wallMs": 10053.245636
+      },
+      "position": 1,
+      "repeat": 3
+    },
+    {
+      "brokerSHA256": "8d6e3ae37fed45547aa37e87811263926487b44ad5031544c37df5c3fb100bcb",
+      "build": "baseline",
+      "phase": {
+        "connect": [
+          {
+            "ms": 457.087587
+          },
+          {
+            "ms": 363.614706
+          },
+          {
+            "ms": 440.656659
+          },
+          {
+            "ms": 309.151469
+          },
+          {
+            "ms": 286.134947
+          },
+          {
+            "ms": 283.041222
+          },
+          {
+            "ms": 309.0269
+          },
+          {
+            "ms": 311.526813
+          }
+        ],
+        "cpuSeconds": 21.47238799999991,
+        "diskProofCounters": [
+          {
+            "diskHashedBytes": 0,
+            "diskProofs": 0,
+            "diskReusedBytes": 0,
+            "diskScans": 0
+          }
+        ],
+        "editor": {
+          "initializeMs": 544.520969,
+          "loadMs": 1177.735337,
+          "validatedMs": 1225.021225
+        },
+        "phase": "attached_editor_agents",
+        "requestedAgents": 8,
+        "resources": {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 1734.826276,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 1,
+          "inventoryBytes": 20067501,
+          "inventoryFiles": 3786,
+          "mcpClients": 1,
+          "nativeSessions": 2,
+          "processes": [
+            {
+              "Threads": 21,
+              "descriptors": 44,
+              "logicalReadBytes": 3133415693,
+              "pssBytes": 38541312,
+              "readBytes": 4096,
+              "role": "goplsd",
+              "rssBytes": 48906240
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 12985,
+              "pssBytes": 3860480,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14090240
+            },
+            {
+              "Threads": 12,
+              "descriptors": 32,
+              "logicalReadBytes": 188012445,
+              "pssBytes": 1179436032,
+              "readBytes": 8192,
+              "role": "gopls",
+              "rssBytes": 1191559168
+            },
+            {
+              "Threads": 9,
+              "descriptors": 8,
+              "logicalReadBytes": 10043,
+              "pssBytes": 20016128,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 32186368
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 11214,
+              "pssBytes": 3716096,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13795328
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3883008,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14106624
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 4059136,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14303232
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 4046848,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14295040
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10782,
+              "pssBytes": 3793920,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 13807616
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3816448,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14102528
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3964928,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14274560
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10768,
+              "pssBytes": 3864576,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14163968
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10754,
+              "pssBytes": 4163584,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14319616
+            }
+          ]
+        },
+        "rounds": [
+          {
+            "burstMs": 1751.45642,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 782.655495,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1167.150654,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 555.550748,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 335.563286,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 975.812259,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1362.765475,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1555.412078,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1748.346998,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1654.102072,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 266.422037,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 669.951811,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1449.42121,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 460.552783,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1653.140396,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 877.440431,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1074.545101,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1256.892498,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1671.778047,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 318.296153,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 700.152896,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1671.541231,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1120.269902,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1303.56265,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 908.204602,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 510.350634,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1484.404181,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 1773.656114,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 1298.264429,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1516.956796,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1773.383669,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 881.971018,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 499.550207,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 1077.584903,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 302.940173,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 684.815092,
+                "sequence": 1
+              }
+            ]
+          }
+        ],
+        "startMs": 9153.912173,
+        "wallMs": 10924.258371
+      },
+      "position": 0,
+      "repeat": 4
+    },
+    {
+      "brokerSHA256": "fb2884bbb2763975c35abc39bc4a10cf430bdce89c67eb11a6d8d3dc369b516f",
+      "build": "candidate",
+      "phase": {
+        "connect": [
+          {
+            "ms": 266.553892
+          },
+          {
+            "ms": 191.468848
+          },
+          {
+            "ms": 255.880287
+          },
+          {
+            "ms": 215.599971
+          },
+          {
+            "ms": 157.323478
+          },
+          {
+            "ms": 146.133309
+          },
+          {
+            "ms": 145.440047
+          },
+          {
+            "ms": 144.200035
+          }
+        ],
+        "cpuSeconds": 11.62771500000008,
+        "diskProofCounters": [
+          {
+            "diskHashedBytes": 882970044,
+            "diskProofs": 82,
+            "diskReusedBytes": 0,
+            "diskScans": 44
+          }
+        ],
+        "editor": {
+          "initializeMs": 482.612134,
+          "loadMs": 1010.850929,
+          "validatedMs": 1053.112995
+        },
+        "phase": "attached_editor_agents",
+        "requestedAgents": 8,
+        "resources": {
+          "backendProcesses": 1,
+          "cgroupCPUSeconds": 1783.35077,
+          "contextStates": {
+            "ready": 1
+          },
+          "editorSessions": 1,
+          "inventoryBytes": 20067501,
+          "inventoryFiles": 3786,
+          "mcpClients": 1,
+          "nativeSessions": 2,
+          "processes": [
+            {
+              "Threads": 18,
+              "descriptors": 45,
+              "logicalReadBytes": 2169957219,
+              "pssBytes": 40376320,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 51388416
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 12989,
+              "pssBytes": 3876864,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14589952
+            },
+            {
+              "Threads": 14,
+              "descriptors": 33,
+              "logicalReadBytes": 188012749,
+              "pssBytes": 990244864,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 1001824256
+            },
+            {
+              "Threads": 9,
+              "descriptors": 8,
+              "logicalReadBytes": 10043,
+              "pssBytes": 19142656,
+              "readBytes": 0,
+              "role": "gopls",
+              "rssBytes": 30695424
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 11200,
+              "pssBytes": 3678208,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14544896
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10730,
+              "pssBytes": 3816448,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14708736
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3883008,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14581760
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3987456,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14876672
+            },
+            {
+              "Threads": 10,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 3704832,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14503936
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 4097024,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14807040
+            },
+            {
+              "Threads": 12,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 4195328,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14823424
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 4063232,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14680064
+            },
+            {
+              "Threads": 11,
+              "descriptors": 9,
+              "logicalReadBytes": 10726,
+              "pssBytes": 4057088,
+              "readBytes": 0,
+              "role": "goplsd",
+              "rssBytes": 14598144
+            }
+          ]
+        },
+        "rounds": [
+          {
+            "burstMs": 254.72883,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 254.42054,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 217.893859,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 217.027677,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 219.717142,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 217.121596,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 219.855456,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 234.800378,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 234.673186,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 238.433361,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 216.021093,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 238.224189,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 215.793231,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 219.307796,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 215.616975,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 215.411305,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 219.197507,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 237.723472,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 242.74849,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 216.844445,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 242.369091,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 216.619954,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 242.428885,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 223.249341,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 201.018492,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 215.845748,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 215.835228,
+                "sequence": 1
+              }
+            ]
+          },
+          {
+            "burstMs": 197.585153,
+            "queries": [
+              {
+                "generation": 1,
+                "ms": 179.849186,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 154.215285,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 197.168719,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 197.129387,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 179.009746,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 179.385932,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 178.835505,
+                "sequence": 1
+              },
+              {
+                "generation": 1,
+                "ms": 177.435865,
+                "sequence": 1
+              }
+            ]
+          }
+        ],
+        "startMs": 8866.616309,
+        "wallMs": 3583.896651
+      },
+      "position": 1,
+      "repeat": 4
+    }
+  ],
+  "platform": {
+    "arch": "x86_64",
+    "logicalCPU": 6,
+    "os": "Linux"
+  },
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "ca75f790d99c351f8b9287e181084bf3134da5203d2c387d7baa265a408d7cea"
+  },
+  "purpose": "editor-attached agents sharing one large checkout",
+  "workload": {
+    "attachedAgents": 8,
+    "checkoutRevision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+    "probePackageDirectory": "go/packages",
+    "probePackageName": "packages",
+    "repeats": 5,
+    "rounds": 4,
+    "schedule": "alternating build order; simultaneous calls from all attached agents"
+  }
+}

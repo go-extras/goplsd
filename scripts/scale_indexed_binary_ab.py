@@ -17,6 +17,8 @@ import shared_index_oracle as oracle
 
 
 def filesystem_type(path):
+    if os.uname().sysname == "Linux":
+        return benchmark.linux_filesystem_type(path) or "unknown"
     selected = None
     output = subprocess.check_output(["/sbin/mount"], text=True, timeout=30)
     for line in output.splitlines():
@@ -34,6 +36,11 @@ def filesystem_type(path):
 
 
 def descriptor_headroom():
+    if os.uname().sysname == "Linux":
+        allocated, _unused, maximum = (
+            int(value) for value in Path("/proc/sys/fs/file-nr").read_text(encoding="utf-8").split()
+        )
+        return maximum - allocated
     maximum, used = subprocess.check_output(
         ["/usr/sbin/sysctl", "-n", "kern.maxfiles", "kern.num_files"],
         text=True,
@@ -49,6 +56,7 @@ def run_cell(args, binary, label, repeat, position):
     load_before = os.getloadavg()
     with tempfile.TemporaryDirectory(prefix="indexed-ab-") as directory:
         output = Path(directory) / "raw.json"
+        arm = benchmark.INDEXED_BATCH if args.operation == "batch" else benchmark.INDEXED
         command = [
             sys.executable,
             str(Path(benchmark.__file__).resolve()),
@@ -60,10 +68,9 @@ def run_cell(args, binary, label, repeat, position):
             "--backend", str(args.backend),
             "--manifest", str(args.manifest),
             "--go", str(args.go),
-            "--arms", benchmark.INDEXED,
+            "--arms", arm,
             "--scenarios", "saved",
             "--contexts", str(args.contexts),
-            "--operation", args.operation,
             "--rounds", str(args.requests_per_agent),
             "--repeats", "1",
             "--timeout", str(args.timeout),
@@ -72,6 +79,8 @@ def run_cell(args, binary, label, repeat, position):
             "--shared-prepared-go-caches",
             "--memory-settle-seconds", "3",
         ]
+        if args.operation != "batch":
+            command.extend(("--operation", args.operation))
         subprocess.run(command, check=True, timeout=args.timeout)
         raw = json.loads(output.read_text(encoding="utf-8"))
     load_after = os.getloadavg()
@@ -98,7 +107,7 @@ def evaluate(args):
     prepared = oracle.verify_prepared(args.prepared, args.corpus)
     header = {
         "format": 1,
-        "purpose": "same-host indexed definition regression A/B",
+        "purpose": f"same-host indexed {args.operation} regression A/B",
         "platform": {
             "os": os.uname().sysname,
             "arch": os.uname().machine,
@@ -196,7 +205,7 @@ def main():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--go", default="go")
-    parser.add_argument("--operation", choices=oracle.OPERATIONS, default="definition")
+    parser.add_argument("--operation", choices=(*oracle.OPERATIONS, "batch"), default="definition")
     parser.add_argument("--contexts", type=int, default=10)
     parser.add_argument("--requests-per-agent", type=int, default=8)
     parser.add_argument("--repeats", type=int, default=5)

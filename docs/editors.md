@@ -96,10 +96,19 @@ sequence in `go-extras.github.io/goplsd/context` metadata. This describes the
 observed state; it is not an atomic snapshot against an arbitrary concurrent
 writer. A change detected during a call invalidates successful publication.
 
-The inventory reconciler recovers missed filesystem events, including changes
-that preserve size and modification time. It sends disk changes to the selected
-editor session without closing/reopening its unsaved documents. Rebuilding a
+Each attached request reconciles the tracked source scope before publishing a
+result. Stable files reuse their modification time and size; files younger than
+two seconds are read again. Restoring both an old modification time and size is
+outside the supported contract. On eligible Linux filesystems, the accepted
+event journal may prove that the tracked snapshot is unchanged instead of
+repeating the traversal. Detected disk changes are sent to the selected editor
+session without closing or reopening its unsaved documents. Rebuilding a
 saved-file keeper never replays, saves or replaces another client's overlays.
+Concurrent attached requests may share the physical observation only when they
+enroll before that observation starts. Filesystem I/O does not occupy the
+editor's semantic lane. Each result reacquires that lane and checks the current
+disk and document sequences before publication, so an intervening disk or
+overlay change rejects the older result instead of returning it as current.
 Automatic process recycling respects live editor pins; exhausting the retained
 native-session budget can require explicit reconnect rather than unbounded
 growth or silent loss of unsaved state. The process-lifetime budget counts both

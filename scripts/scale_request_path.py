@@ -164,16 +164,20 @@ def measured_semantic(peer, expected):
         return {"failure": type(exc).__name__}
 
 
-def launch_editor(args, env, runtime, root, marker):
+def launch_editor(args, env, runtime, root, marker, relative=Path("probe.go"), text=None):
     @contextmanager
     def opened():
         start = time.monotonic_ns()
         with scale.lsp(args, env, root, "broker", runtime, None) as editor:
             init, ready = editor.initialize(root)
+            if text is None:
+                content = f"package fixture\nfunc {marker}() int {{ return 1 }}\n"
+            else:
+                content = text
             editor.send(method="textDocument/didOpen", params={"textDocument": {
-                "uri": (root / "probe.go").as_uri(), "languageId": "go", "version": 1,
-                "text": f"package fixture\nfunc {marker}() int {{ return 1 }}\n"}})
-            scale.prove(scale.search(editor, root, marker), [marker, "probe.go"])
+                "uri": (root / relative).as_uri(), "languageId": "go", "version": 1,
+                "text": content}})
+            scale.prove(scale.search(editor, root, marker), [marker, relative.name])
             infos = control(args, runtime, env, "editor", "list")
             if isinstance(infos, dict):
                 infos = infos.get("editors", [])
@@ -212,7 +216,8 @@ def request_suite(args, runtime, env, roots, record):
         record("warm_request", lambda: {"queries": [semantic(peer, "DiskProbe") for _ in range(args.rounds * 5)]})
         file = main / "probe.go"
         record("ordinary_save", lambda: save_probe(peer, file, "SaveProbe", False))
-        record("same_size_mtime_save", lambda: save_probe(peer, file, "DiskProbe", True))
+        if args.include_same_stat:
+            record("same_size_mtime_save", lambda: save_probe(peer, file, "DiskProbe", True))
 
     def reconnect():
         rows = []
@@ -311,10 +316,13 @@ def residency_suite(args, runtime, env, main, record):
 
 
 def large_suite(args, runtime, env, root, record):
-    file = root / "atlascompat" / "zz_goplsd_perf_probe.go"
+    package_dir = root / args.probe_package_dir
+    if not package_dir.is_dir():
+        raise ValueError("probe package directory is absent")
+    file = package_dir / "zz_goplsd_perf_probe.go"
     query = "GoplsdPerfProbe"
     marker = query + "0000"
-    file.write_text(f"package atlascompat\nfunc {marker}() int {{ return 1 }}\n", encoding="utf-8")
+    file.write_text(f"package {args.probe_package_name}\nfunc {marker}() int {{ return 1 }}\n", encoding="utf-8")
     with ExitStack() as clients:
         peers = []
 
@@ -330,13 +338,50 @@ def large_suite(args, runtime, env, root, record):
         peer = peers[0]
         record("warm_large_checkout", lambda: {"queries": [semantic(peer, marker, query=query) for _ in range(20)],
                                                "resources": snapshot(args, runtime, env)})
+
+        def attached_agents():
+            resources_before = snapshot(args, runtime, env)
+            overlay = query + "EditorOverlay"
+            relative = file.relative_to(root)
+            content = f"package {args.probe_package_name}\nfunc {overlay}() int {{ return 1 }}\n"
+            with launch_editor(args, env, runtime, root, overlay, relative=relative, text=content) as (_, handle, editor):
+                with ExitStack() as attached:
+                    peers = []
+                    connects = []
+                    for _ in range(args.attached_agents):
+                        attached_peer, elapsed = attached.enter_context(connect(args, runtime, env, handle=handle))
+                        peers.append(attached_peer)
+                        connects.append({"ms": elapsed})
+                    rows = []
+                    with ThreadPoolExecutor(max_workers=len(peers)) as pool:
+                        for _ in range(args.rounds):
+                            started = time.monotonic_ns()
+                            calls = [pool.submit(semantic, item, overlay, (), query) for item in peers]
+                            answers = [call.result() for call in calls]
+                            rows.append({"burstMs": millis(started), "queries": answers})
+                    infos = control(args, runtime, env, "editor", "list")
+                    if isinstance(infos, dict):
+                        infos = infos.get("editors", [])
+                    counters = [{key: info.get(key, 0) for key in (
+                        "diskProofs", "diskScans", "diskHashedBytes", "diskReusedBytes"
+                    )} for info in infos]
+                    resources = snapshot(args, runtime, env)
+                    return {"editor": editor, "requestedAgents": args.attached_agents, "connect": connects,
+                            "rounds": rows, "diskProofCounters": counters,
+                            "cpuSeconds": resources["cgroupCPUSeconds"] - resources_before["cgroupCPUSeconds"],
+                            "resources": resources}
+
+        record("attached_editor_agents", attached_agents)
         generator = random.Random(args.seed)
         for cycle in range(args.rounds):
-            cases = [("ordinary_save", False), ("same_size_mtime_save", True)]
+            cases = [("ordinary_save", False)]
+            if args.include_same_stat:
+                cases.append(("same_size_mtime_save", True))
             generator.shuffle(cases)
             for order, (kind, preserve) in enumerate(cases, start=1):
                 marker = f"{query}{cycle * 2 + order:04}"
-                record(kind, lambda: save_probe(peer, file, marker, preserve, package="atlascompat", query=query))
+                record(kind, lambda: save_probe(peer, file, marker, preserve,
+                                                package=args.probe_package_name, query=query))
         def independent_oracle():
             with scale.lsp(args, env, root, "independent", runtime, None) as reference:
                 reference.initialize(root, scale.profile(root))
@@ -346,9 +391,9 @@ def large_suite(args, runtime, env, root, record):
 
 
 @contextmanager
-def disposable_checkout(repository, runtime, env):
+def disposable_checkout(repository, revision, runtime, env):
     root = runtime / "ptah"
-    scale.git(repository, "worktree", "add", "--quiet", "--detach", str(root), scale_worktrees.REVISION, env=env)
+    scale.git(repository, "worktree", "add", "--quiet", "--detach", str(root), revision, env=env)
     try:
         yield root
     finally:
@@ -408,7 +453,8 @@ def run(args):
         with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as log:
             with ExitStack() as stack:
                 if args.checkout_repository:
-                    roots = [stack.enter_context(disposable_checkout(args.checkout_repository, runtime, env))]
+                    roots = [stack.enter_context(disposable_checkout(
+                        args.checkout_repository, args.checkout_revision, runtime, env))]
                 else:
                     roots = [create_module(runtime / "disk", "Disk")]
                     roots += [create_module(runtime / f"other{index:02}", f"Other{index:02}")
@@ -458,6 +504,9 @@ def main():
     parser.add_argument("--mode", choices=("control", "trace", "profile", "syscalls", "idle", "capacity", "residency", "large", "large-trace"),
                         required=True)
     parser.add_argument("--checkout-repository", type=Path)
+    parser.add_argument("--checkout-revision", default=scale_worktrees.REVISION)
+    parser.add_argument("--probe-package-dir", type=Path, default=Path("atlascompat"))
+    parser.add_argument("--probe-package-name", default="atlascompat")
     parser.add_argument("--prepared", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--broker", type=scale.absolute_program, required=True)
@@ -468,10 +517,17 @@ def main():
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--idle-seconds", type=int, default=720)
+    parser.add_argument("--attached-agents", type=int, default=8)
+    parser.add_argument("--include-same-stat", action="store_true",
+                        help="reproduce the superseded equal-size/equal-mtime research control")
     parser.add_argument("--extended", action="store_true")
     args = parser.parse_args()
-    if args.output.exists() or not 4 <= args.rounds <= 20 or not 30 <= args.idle_seconds <= 900:
+    if args.output.exists() or not 4 <= args.rounds <= 20 or not 30 <= args.idle_seconds <= 900 or not 1 <= args.attached_agents <= 16:
         parser.error("select a new output file with bounded rounds and idle duration")
+    if args.probe_package_dir.is_absolute() or ".." in args.probe_package_dir.parts:
+        parser.error("probe package directory must stay below the checkout")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", args.probe_package_name):
+        parser.error("probe package name must be a Go identifier")
     if bool(args.checkout_repository) != args.mode.startswith("large"):
         parser.error("select a fixture repository for the large-checkout workload")
     args.go = scale.resolve_go(args.go)
