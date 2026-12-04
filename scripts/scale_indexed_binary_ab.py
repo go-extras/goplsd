@@ -73,7 +73,7 @@ def run_cell(args, binary, label, repeat, position):
 
 def evaluate(args):
     prepared = oracle.verify_prepared(args.prepared, args.corpus)
-    result = {
+    header = {
         "format": 1,
         "purpose": "same-host indexed definition regression A/B",
         "platform": {
@@ -102,9 +102,15 @@ def evaluate(args):
             "goplsDisk": "empty per observation",
             "os": "uncontrolled",
         },
-        "observations": [],
     }
-    stable = None
+    if args.resume:
+        result = json.loads(args.output.read_text(encoding="utf-8"))
+        if {key: result.get(key) for key in header} != header:
+            raise ValueError("resume output does not match this A/B")
+    else:
+        result = dict(header, observations=[])
+    stable = result.get("driverInputs")
+    completed = {(row["repeat"], row["build"]) for row in result["observations"]}
     for repeat in range(args.repeats):
         order = (
             (("baseline", args.baseline), ("candidate", args.candidate))
@@ -112,6 +118,8 @@ def evaluate(args):
             else (("candidate", args.candidate), ("baseline", args.baseline))
         )
         for position, (label, binary) in enumerate(order):
+            if (repeat, label) in completed:
+                continue
             print(f"round {repeat + 1}/{args.repeats} {label}", flush=True)
             row, raw = run_cell(args, binary, label, repeat, position)
             common = {
@@ -157,9 +165,10 @@ def main():
     parser.add_argument("--requests-per-agent", type=int, default=8)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--timeout", type=int, default=1800)
+    parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
-    if args.output.exists():
-        parser.error("select a new output file")
+    if args.output.exists() != args.resume:
+        parser.error("select a new output file or use --resume")
     if min(args.contexts, args.requests_per_agent, args.repeats, args.timeout) < 1:
         parser.error("workload dimensions and timeout must be positive")
     if args.contexts > oracle.manifest()["comparison"]["initialWorktrees"]:
