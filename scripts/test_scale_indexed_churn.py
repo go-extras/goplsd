@@ -1,6 +1,7 @@
 """Focused tests for sustained indexed-churn evidence."""
 
 from contextlib import contextmanager
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -13,17 +14,32 @@ class ChurnTests(unittest.TestCase):
         order = []
 
         @contextmanager
-        def product(*_args):
+        def serve(*_args):
+            class Daemon:
+                pid = 123
+
+                def wait(self, *, timeout):
+                    order.append(("wait", timeout))
+
             order.append("start")
-            yield
+            yield Daemon()
             order.append("exit")
 
-        with patch.object(churn.benchmark, "product", product), patch.object(
-            churn.scale_request_path, "control", side_effect=lambda *_args: order.append("shutdown")
-        ):
-            with churn.graceful_product(object(), {}, object(), object(), object()):
+        class Tree:
+            def add(self, *_args):
+                order.append("add")
+
+            def exited(self, *_args):
+                order.append("removed")
+
+        args = type("Args", (), {"trace_log": None})()
+        with patch.object(churn.scale_request_path, "serve", serve), patch.object(
+            churn.scale_request_path, "control", side_effect=lambda *_args: order.append(_args[3])
+        ), patch.object(churn.scale, "dump", side_effect=lambda *_args: order.append("config")):
+            with churn.graceful_product(args, {}, Path("/runtime"), Tree(), Path("/repository")):
                 order.append("body")
-        self.assertEqual(order, ["start", "body", "shutdown", "exit"])
+        self.assertEqual(order, ["start", "add", "config", "project", "body", "shutdown",
+                                 ("wait", 30), "removed", "exit"])
 
     def test_edit_bytes_alternates_without_accumulating_markers(self):
         original = b"package sample\n"

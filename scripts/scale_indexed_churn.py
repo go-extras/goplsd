@@ -54,14 +54,19 @@ class ProductTree:
         return self.tree.cpu_seconds()
 
     def memory(self):
-        if self.darwin:
-            raw = self.tree.read(True)
-            value = raw["physicalFootprintBytes"]
-            metric = "physicalFootprintBytes"
-        else:
-            raw = self.tree.sample(memory=True)
-            value = raw["pssBytes"]
-            metric = "pssBytes"
+        for attempt in range(5):
+            if self.darwin:
+                raw = self.tree.read(True)
+                value = raw["physicalFootprintBytes"]
+                metric = "physicalFootprintBytes"
+            else:
+                raw = self.tree.sample(memory=True)
+                value = raw["pssBytes"]
+                metric = "pssBytes"
+            if value is not None:
+                return {"metric": metric, "bytes": value, "raw": raw}
+            if attempt != 4:
+                time.sleep(.05)
         return {"metric": metric, "bytes": value, "raw": raw}
 
 
@@ -93,14 +98,22 @@ def disposable_worktrees(args, runtime, env):
 @contextmanager
 def graceful_product(args, env, runtime, tree, registration_root):
     """Stop the benchmark broker through its public drain path before reaping it."""
-    with benchmark.product(args, env, runtime, ARM, tree, registration_root):
+    output = args.trace_log.open("xb") if args.trace_log else tempfile.TemporaryFile()
+    with output as log, scale_request_path.serve(args, runtime, env, log) as daemon:
+        tree.add(daemon.pid, "broker")
         try:
+            config = runtime / "project.json"
+            scale.dump(config, {"root": str(registration_root), "discovery": "git", "profiles": {
+                "default": {"goos": "linux", "goarch": "amd64", "cgo": "0", "gowork": "off"},
+            }})
+            scale_request_path.control(args, runtime, env, "project", "add", "--config", config)
             yield
         finally:
             try:
                 scale_request_path.control(args, runtime, env, "shutdown")
-            except scale.MEASUREMENT_ERRORS:
-                pass
+                daemon.wait(timeout=30)
+            finally:
+                tree.exited(daemon.pid, "broker")
 
 
 def open_clients(stack, args, env, runtime, tree, probes):
