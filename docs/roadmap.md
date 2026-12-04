@@ -14,7 +14,7 @@ and milestone completion follow the consolidated M1 PR and its CI/review results
 | [M0 — Evidence and foundations](https://github.com/go-extras/goplsd/milestone/1) | 3 | Repository/tooling foundation, executed same-module-path worktree feasibility, and shared readiness/error contracts |
 | [M1 — Usable shared service](https://github.com/go-extras/goplsd/milestone/2) | 19 | Project/worktree registry, build profiles, retained keepers, native MCP, freshness, scoped edits, resource limits, recovery, and observability |
 | [M2 — Portable v1 release](https://github.com/go-extras/goplsd/milestone/3) | 8 | Editor integration, isolation/fault gates, macOS/Linux/Windows lifecycle, packaging, executable documentation, and v1 qualification |
-| [M3 — Measured scale and extensions](https://github.com/go-extras/goplsd/milestone/4) | 4 | Reproducible measurements, warm-load and cross-worktree cache research, and explicit cross-project search |
+| [M3 — Measured scale and extensions](https://github.com/go-extras/goplsd/milestone/4) | 4 | Reproducible measurements, an opt-in shared saved-file index, and explicit cross-project search |
 
 ## Priorities and dependencies
 
@@ -87,6 +87,26 @@ immutable evidence; completing M1 alone does not qualify unsaved editor state.
 | [S32 · #33](https://github.com/go-extras/goplsd/issues/33) | P0 | Qualify v1 with portable release acceptance, migration, and sustained-use checks | [S19 · #20](https://github.com/go-extras/goplsd/issues/20), [S20 · #21](https://github.com/go-extras/goplsd/issues/21), [S21 · #22](https://github.com/go-extras/goplsd/issues/22), [S25 · #26](https://github.com/go-extras/goplsd/issues/26), [S26 · #27](https://github.com/go-extras/goplsd/issues/27), [S27 · #28](https://github.com/go-extras/goplsd/issues/28), [S28 · #29](https://github.com/go-extras/goplsd/issues/29), [S29 · #30](https://github.com/go-extras/goplsd/issues/30), [S30 · #31](https://github.com/go-extras/goplsd/issues/31), [S31 · #32](https://github.com/go-extras/goplsd/issues/32) |
 
 ## M3 — Measured scale and extensions
+
+The original cache experiments produced a narrower production result:
+`goplsd mcp --indexed` shares immutable semantic package artifacts across
+related agent worktrees while retaining a verified delta for each checkout.
+It is not native gopls feature parity. The public readiness boundary is the
+[indexed acceptance report](indexed-agent-acceptance.md): ten saved-file agents,
+one module, the declared build profile, definition/references, explicit refusal
+outside supported coverage, and ordinary native gopls as the fallback. Issues
+[#44](https://github.com/go-extras/goplsd/issues/44),
+[#51](https://github.com/go-extras/goplsd/issues/51),
+[#53](https://github.com/go-extras/goplsd/issues/53), and
+[#55](https://github.com/go-extras/goplsd/issues/55) retain the performance,
+snapshot, qualification, and in-memory completion evidence. Persistent index
+storage is outside this delivery and remains unstarted. The
+[in-memory completion report](in-memory-optimization-completion.md) records the
+explicit PASS/BLOCKED gate without authorizing storage work. The first indexed
+attach rebuilds the in-memory index. The qualified configuration uses
+`--request-timeout 120s` to match the fixed 120-second initialization envelope
+and exposes a retryable timeout so the client can continue on the same daemon;
+this release does not hide that cold-start cost behind persistence.
 
 | Story | Priority | Scope | Prerequisites |
 | --- | --- | --- | --- |

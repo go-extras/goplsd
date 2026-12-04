@@ -433,6 +433,8 @@ func TestQueuedIndexedLookupsShareOneCheckoutProof(t *testing.T) {
 		}
 	}
 	c.Assert(scans.Load(), qt.Equals, int32(1))
+	c.Assert(m.Status().IndexedProofAttempts, qt.Equals, uint64(3))
+	c.Assert(m.Status().Contexts[0].IndexedProofAttempts, qt.Equals, uint64(3))
 	c.Assert(m.Status().Active, qt.Equals, 0)
 	c.Assert(m.Status().Pending, qt.Equals, 0)
 }

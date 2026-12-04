@@ -338,6 +338,15 @@ func (s *session) pollRefresh(ctx context.Context, observe func(context.Context)
 	if err == nil {
 		return nil
 	}
+	// Filesystem events and the bounded poll only schedule eager reconciliation.
+	// A slow observation must not terminate the editor session: the next event
+	// or poll retries it, while semantic requests retain their own freshness
+	// checks. Preserve cancellation of the session lifetime itself.
+	if errors.Is(err, context.DeadlineExceeded) && s.ctx.Err() == nil {
+		identity := s.identity()
+		s.registry.logger.Warn("editor_reconciliation_timeout", "contextId", identity.ContextID, "generation", identity.Generation, "timeoutMillis", s.registry.limits.RequestTimeout.Milliseconds())
+		return nil
+	}
 	var failure *contract.Error
 	if errors.As(err, &failure) && failure.Data().Code == contract.CodeNotReady {
 		// An interrupted observation is retried by a queued OS signal or the

@@ -178,6 +178,7 @@ type ContextStatus struct {
 	ObservedUpdates       uint64            `json:"observedUpdates,omitempty"`
 	Indexed               bool              `json:"indexed,omitempty"`
 	IndexedInventoryScans uint64            `json:"indexedInventoryScans,omitempty"`
+	IndexedProofAttempts  uint64            `json:"indexedProofAttempts,omitempty"`
 	IndexedCohortWaits    uint64            `json:"indexedCohortWaits,omitempty"`
 	IndexedCohortJoins    uint64            `json:"indexedCohortJoins,omitempty"`
 	IndexedCohortTimeouts uint64            `json:"indexedCohortTimeouts,omitempty"`
@@ -215,6 +216,7 @@ type Status struct {
 	WatcherFailures       uint64          `json:"watcherFailures"`
 	IndexedInventoryScans uint64          `json:"indexedInventoryScans"`
 	IndexedInventorySeeds uint64          `json:"indexedInventorySeeds"`
+	IndexedProofAttempts  uint64          `json:"indexedProofAttempts"`
 	IndexedCohortWaits    uint64          `json:"indexedCohortWaits"`
 	IndexedCohortJoins    uint64          `json:"indexedCohortJoins"`
 	IndexedCohortTimeouts uint64          `json:"indexedCohortTimeouts"`

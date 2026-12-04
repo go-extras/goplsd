@@ -1,7 +1,9 @@
 """Focused regressions for the shared-index evidence path."""
 
 from contextlib import ExitStack
+import json
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -15,6 +17,35 @@ import shared_index_report as report
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_qualification_manifest_adds_one_corpus_without_mutating_the_frozen_manifest(self):
+        base_digest = scale.digest(oracle.BASE_MANIFEST)
+        overlay = {
+            "format": 1,
+            "baseManifestSHA256": base_digest,
+            "qualification": {"recordExecutableDigests": True},
+            "corpus": {
+                "name": "public",
+                "repository": "https://example.invalid/repository.git",
+                "revision": "f" * 40,
+                "queries": [],
+                "variants": {"identical": [], "body": [], "api": []},
+            },
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "overlay.json"
+            path.write_text(json.dumps(overlay), encoding="utf-8")
+            with patch.object(oracle, "MANIFEST", path):
+                protocol = oracle.manifest()
+                self.assertEqual(list(protocol["corpora"]), ["public"])
+                self.assertEqual(protocol["corpora"]["public"]["revision"], "f" * 40)
+                self.assertTrue(protocol["qualification"]["recordExecutableDigests"])
+            overlay["baseManifestSHA256"] = "0" * 64
+            path.write_text(json.dumps(overlay), encoding="utf-8")
+            with patch.object(oracle, "MANIFEST", path), self.assertRaisesRegex(
+                ValueError, "does not match the frozen base manifest"
+            ):
+                oracle.manifest()
+
     def test_exact_replay_validates_platform_tools_from_oracle(self):
         args = SimpleNamespace(go=Path("/tools/go"), backend=Path("/tools/gopls"))
         expected = {

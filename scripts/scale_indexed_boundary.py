@@ -22,7 +22,7 @@ import shared_index_oracle as oracle
 
 
 ARMS = (benchmark.INDEXED, benchmark.SHARED)
-SCENARIOS = ("ten-only", "identical", "body")
+SCENARIOS = ("ten-only", "identical", "body", "api")
 
 
 class Tree:
@@ -78,9 +78,12 @@ def begin_boundary(begin, tree):
 
 
 def tool_record(go, executable):
+    build = scale.run(go, "version", "-m", executable).splitlines()
     return {
         "sha256": scale.digest(executable),
-        "build": scale.run(go, "version", "-m", executable),
+        # The first line is the caller's local executable path. The remaining
+        # module and build records identify the binary without publishing it.
+        "build": "\n".join(build[1:]),
     }
 
 
@@ -201,23 +204,47 @@ def summarize(rows):
     result = {}
     for arm in ARMS:
         by_scenario = {}
+        baselines = {
+            row["repeat"]: row["boundary"]["cpuSeconds"]
+            for row in rows
+            if row.get("complete") and valid_cpu_seconds(row["boundary"].get("cpuSeconds"))
+            and row["arm"] == arm and row["scenario"] == "ten-only"
+        }
         for scenario in SCENARIOS:
-            selected = [
-                row["boundary"]["cpuSeconds"]
+            observations = [
+                row
                 for row in rows
                 if row.get("complete") and valid_cpu_seconds(row["boundary"].get("cpuSeconds"))
                 and row["arm"] == arm and row["scenario"] == scenario
             ]
+            selected = [row["boundary"]["cpuSeconds"] for row in observations]
             by_scenario[scenario] = {
                 "n": len(selected),
                 "medianCPUSeconds": statistics.median(selected) if selected else None,
                 "rangeCPUSeconds": [min(selected), max(selected)] if selected else None,
             }
+            if scenario != "ten-only":
+                incremental = [
+                    row["boundary"]["cpuSeconds"] - baselines[row["repeat"]]
+                    for row in observations if row["repeat"] in baselines
+                ]
+                by_scenario[scenario]["incrementalCPUSeconds"] = {
+                    "n": len(incremental),
+                    "median": statistics.median(incremental) if incremental else None,
+                    "range": [min(incremental), max(incremental)] if incremental else None,
+                }
         result[arm] = by_scenario
-    for scenario in ("identical", "body"):
+    for scenario in ("identical", "body", "api"):
         indexed = result[benchmark.INDEXED][scenario]["medianCPUSeconds"]
         control = result[benchmark.SHARED][scenario]["medianCPUSeconds"]
         result.setdefault("ratios", {})[scenario] = indexed / control if indexed is not None and control else None
+        indexed_delta = result[benchmark.INDEXED][scenario]["incrementalCPUSeconds"]["median"]
+        control_delta = result[benchmark.SHARED][scenario]["incrementalCPUSeconds"]["median"]
+        result.setdefault("incrementalRatios", {})[scenario] = (
+            indexed_delta / control_delta
+            if indexed_delta is not None and indexed_delta >= 0 and control_delta is not None and control_delta > 0
+            else None
+        )
     return result
 
 
@@ -242,6 +269,7 @@ def evaluate(args):
             args.prepared / "identical", fixture, expected["variants"]["identical"]
         ),
         "body": shared.probes(args.prepared / "body", fixture, expected["variants"]["body"]),
+        "api": shared.probes(args.prepared / "api", fixture, expected["variants"]["api"]),
     }
     header = {
         "format": 1,

@@ -40,6 +40,7 @@ type entry struct {
 	indexedInventory *watch.Observation[watch.Snapshot]
 	indexedReaders   sync.WaitGroup
 	indexedScans     uint64
+	indexedProofs    uint64
 	indexedLookups   int
 	indexedWaits     uint64
 	indexedJoins     uint64
@@ -93,6 +94,7 @@ type Manager struct {
 	watcherFailures       uint64
 	indexedInventoryScans uint64
 	indexedInventorySeeds uint64
+	indexedProofAttempts  uint64
 	indexedCohortWaits    uint64
 	indexedCohortJoins    uint64
 	indexedCohortTimeouts uint64
@@ -1112,7 +1114,7 @@ func (m *Manager) Close(ctx context.Context) error {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	status := Status{Limits: m.options, Pending: m.pending, Active: m.active, Queued: m.pending - m.active, Closing: m.closing, Deliveries: m.deliveries, QueuedBytes: m.queuedBytes, Initializations: len(m.initializing), LastEviction: m.lastEviction, LastDrain: m.lastDrain, Restarts: m.restarts, FreshnessFailures: m.freshnessFailures, WatcherFailures: m.watcherFailures, IndexedInventoryScans: m.indexedInventoryScans, IndexedInventorySeeds: m.indexedInventorySeeds, IndexedCohortWaits: m.indexedCohortWaits, IndexedCohortJoins: m.indexedCohortJoins, IndexedCohortTimeouts: m.indexedCohortTimeouts}
+	status := Status{Limits: m.options, Pending: m.pending, Active: m.active, Queued: m.pending - m.active, Closing: m.closing, Deliveries: m.deliveries, QueuedBytes: m.queuedBytes, Initializations: len(m.initializing), LastEviction: m.lastEviction, LastDrain: m.lastDrain, Restarts: m.restarts, FreshnessFailures: m.freshnessFailures, WatcherFailures: m.watcherFailures, IndexedInventoryScans: m.indexedInventoryScans, IndexedInventorySeeds: m.indexedInventorySeeds, IndexedProofAttempts: m.indexedProofAttempts, IndexedCohortWaits: m.indexedCohortWaits, IndexedCohortJoins: m.indexedCohortJoins, IndexedCohortTimeouts: m.indexedCohortTimeouts}
 	entries := make([]*entry, 0, len(m.entries)+len(m.retiring))
 	for _, e := range m.entries {
 		entries = append(entries, e)
@@ -1121,7 +1123,7 @@ func (m *Manager) Status() Status {
 		entries = append(entries, e)
 	}
 	for _, e := range entries {
-		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, IndexedInventoryScans: e.indexedScans, IndexedCohortWaits: e.indexedWaits, IndexedCohortJoins: e.indexedJoins, IndexedCohortTimeouts: e.indexedTimeouts, ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
+		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, IndexedInventoryScans: e.indexedScans, IndexedProofAttempts: e.indexedProofs, IndexedCohortWaits: e.indexedWaits, IndexedCohortJoins: e.indexedJoins, IndexedCohortTimeouts: e.indexedTimeouts, ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
 		if _, retiring := m.retiring[e]; retiring {
 			s.State = "closing"
 		}

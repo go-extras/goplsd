@@ -87,6 +87,14 @@ func NewError(code Code, identity Identity, cause error) *Error {
 	return &Error{failure: failure, cause: cause}
 }
 
+// NewInitializationTimeout keeps the stable timeout code while giving an MCP
+// client the only useful recovery action for an indexed first run.
+func NewInitializationTimeout(identity Identity, cause error) *Error {
+	err := NewError(CodeTimeout, identity, cause)
+	err.failure.Message = "initial indexing exceeded the initialization time limit; retry the initialize call to continue"
+	return err
+}
+
 func description(code Code) (string, bool) {
 	switch code {
 	case CodeInvalidConfiguration:

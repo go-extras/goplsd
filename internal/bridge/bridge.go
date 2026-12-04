@@ -194,6 +194,9 @@ func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, req
 		return initialized, nil
 	}
 	if err := c.attach(ctx, c.selection); err != nil {
+		if c.selection.Indexed {
+			err = indexedInitializationError(err)
+		}
 		return nil, rpcError(err)
 	}
 	c.mu.Lock()
@@ -208,6 +211,20 @@ func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, req
 	}
 	initialized.Instructions = native.Instructions
 	return initialized, nil
+}
+
+func indexedInitializationError(err error) error {
+	if failure, ok := errors.AsType[*contract.Error](err); ok {
+		data := failure.Data()
+		if data.Code == contract.CodeTimeout {
+			return contract.NewInitializationTimeout(data.Identity, err)
+		}
+		return err
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return contract.NewInitializationTimeout(contract.Identity{}, err)
+	}
+	return err
 }
 
 func (c *connection) attach(ctx context.Context, selection Selection) error {

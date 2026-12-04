@@ -223,7 +223,8 @@ class Editor:
 def editor(args, env, runtime, arm, tree, probe):
     mode = "broker" if arm in INDEXED_ARMS else {SHARED: "retained", shared.INDEPENDENT: "independent"}[arm]
     started = time.monotonic_ns()
-    with scale.lsp(args, env, probe.root, mode, runtime, tree) as peer:
+    with scale.lsp(args, env, probe.root, mode, runtime, tree,
+                   stderr_path=getattr(args, "editor_log", None)) as peer:
         handshake, ready = peer.initialize(probe.root)
         overlay = Editor(peer, probe)
         latency = overlay.query()
@@ -244,12 +245,14 @@ def service_state(args, runtime, env):
              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends),
              "indexedInventoryScans": status["manager"].get("indexedInventoryScans", 0),
              "indexedInventorySeeds": status["manager"].get("indexedInventorySeeds", 0),
+             "indexedProofAttempts": status["manager"].get("indexedProofAttempts", 0),
              "indexedCohortWaits": status["manager"].get("indexedCohortWaits", 0),
              "indexedCohortJoins": status["manager"].get("indexedCohortJoins", 0),
              "indexedCohortTimeouts": status["manager"].get("indexedCohortTimeouts", 0)}
     state["indexedContextProofs"] = {
         item["contextId"]: {key: item.get(key, 0) for key in (
-            "indexedInventoryScans", "indexedCohortWaits", "indexedCohortJoins", "indexedCohortTimeouts"
+            "indexedInventoryScans", "indexedProofAttempts", "indexedCohortWaits", "indexedCohortJoins",
+            "indexedCohortTimeouts"
         )}
         for item in contexts if item.get("indexed")
     }
@@ -404,7 +407,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                         row["warmCPUSeconds"] = cpu_change(warm, tree.cpu_seconds())
                         if warm_state_before is not None:
                             warm_state_after = service_state(args, runtime, env)
-                            counters = ("indexedInventoryScans", "indexedCohortWaits",
+                            counters = ("indexedInventoryScans", "indexedProofAttempts", "indexedCohortWaits",
                                         "indexedCohortJoins", "indexedCohortTimeouts")
                             deltas = {key + "Delta": warm_state_after[key] - warm_state_before[key]
                                       for key in counters}
@@ -497,7 +500,8 @@ def evaluate(args):
                                      else "copied offline cache"),
                         "goplsDisk": "empty per cell", "os": "uncontrolled"},
               "requestedContexts": args.contexts, "scenarios": args.scenarios, "arms": args.arms, "repeats": args.repeats,
-              "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default"}
+              "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default",
+              "serviceRequestTimeoutSeconds": args.service_request_timeout}
     if args.trace_log:
         header["trace"] = {"profiles": bool(args.profiles)}
     if args.pss_by_role:
@@ -571,6 +575,8 @@ def main():
     parser.add_argument("--operation", choices=oracle.OPERATIONS,
                         help="measure this one operation; --rounds requests are sent concurrently per agent")
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--service-request-timeout", type=int,
+                        help="override the measured service's end-to-end request budget in seconds")
     parser.add_argument("--extended", action="store_true")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--resume", action="store_true")
@@ -588,6 +594,8 @@ def main():
     maximum = oracle.manifest()["comparison"]["initialWorktrees"]
     if any(not 1 <= count <= maximum for count in args.contexts) or min(args.repeats, args.rounds, args.timeout) <= 0:
         parser.error(f"context counts must be between 1 and {maximum}; repeats, rounds, and timeout must be positive")
+    if args.service_request_timeout is not None and args.service_request_timeout <= 0:
+        parser.error("service request timeout must be positive")
     if args.memory_settle_seconds is not None and args.memory_settle_seconds < 0:
         parser.error("memory settle seconds must be non-negative")
     if any(len(values) != len(set(values)) for values in (args.arms, args.scenarios, args.contexts)):

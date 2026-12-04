@@ -1,12 +1,16 @@
-# M2 portable v1 candidate notes
+# Portable v1 and indexed agent candidate notes
 
-These notes describe the M2 implementation candidate. They do not announce a
-published or qualified v1 release. The exact qualified version, source revision,
-platforms and artifact digests belong to that candidate's `acceptance.json` and
-native workflow evidence.
+These notes describe the portable v1 implementation candidate and the opt-in
+indexed saved-file agent candidate. They do not announce a published release.
+The exact qualified version, source revision, platforms and artifact digests
+belong to that candidate's `acceptance.json` and native workflow evidence.
 
 ## User-visible changes
 
+- `goplsd mcp --indexed` provides a saved-file definition/reference path for
+  related agent worktrees. It shares immutable package artifacts, retains a
+  delta per checkout generation, and offers `goplsd_index_batch` so several
+  related lookups use one source validation and one snapshot.
 - An editor can use the shipped LSP forwarding command. Each editor owns a
   separate native LSP session, document versions and unsaved buffers.
 - An MCP agent can explicitly select an editor session. Ordinary agents retain
@@ -43,6 +47,59 @@ checksum and reproducibility policy is described in [releases](releases.md).
 Installation never silently falls back to an incompatible stock gopls.
 
 ## Behavior limits
+
+The indexed agent path is an explicit opt-in, not a replacement for native
+gopls. Its qualified profile is one module with `GOWORK=off`, `CGO_ENABLED=0`,
+the declared target, supported build tags, read-only module resolution, and
+saved files. It supports definition and complete references only for the
+documented symbol slice. Unsupported generic method references, source mappings,
+profiles, or changing/over-budget graphs fail explicitly. Diagnostics,
+refactoring, unsaved overlays, and other native tools require ordinary
+`goplsd mcp` or explicit editor attachment. Direct gopls remains the lower
+latency choice for some single warm lookups; indexed batching and shared
+residency are the intended resource-saving use case. See the
+[indexed acceptance report](indexed-agent-acceptance.md) for measured trade-offs
+and the [in-memory completion report](in-memory-optimization-completion.md) for
+the optimization stop decision.
+
+An indexed latest-generation request compares the modification time and size of
+its complete saved source scope. Files younger than two seconds are read again.
+Restoring both an old modification time and size is unsupported. Filesystem
+events only schedule eager indexing; every request establishes freshness
+independently. Dependencies and the SDK are checked on attach and after a
+`go.mod`, `go.sum`, or `go.work` change. Historical snapshot tokens are immutable
+but do not claim current disk freshness.
+
+The semantic index is in memory only. A complete daemon restart rebuilds it
+from the accepted source and profile inputs; this candidate does not ship a
+persistent semantic cache or an on-disk index migration path.
+
+That rebuild is visible on the first indexed attach. With an empty isolated Go
+build cache, a prepared module cache, and a fast Linux arm64 host, the measured
+first correct attach times were:
+
+| Pinned corpus | 4 CPU | 6 CPU | 8 CPU |
+| --- | ---: | ---: | ---: |
+| Large application | 40.33 s | 29.88 s | 25.81 s |
+| `golang/tools` | 7.75 s | 5.95 s | 5.14 s |
+
+CPU count alone does not predict another host's wall time; storage, per-core
+performance, and contention also matter.
+
+The qualified cold-start configuration launches `goplsd serve` with
+`--request-timeout 120s`, matching its fixed 120-second initialization
+envelope. The default service request budget is 30 seconds and can end a cold
+attach earlier. If first-run indexing exceeds the effective limit, the MCP
+response uses error code `-32803`, reports a retryable `timeout`, and says to
+retry `initialize`. Keep the daemon alive and repeat the same call: indexing
+continues after the first client deadline and the retry can consume the
+completed work. In the retained 120-second timeout probe the first attempt
+ended at 120.01 seconds, the same-daemon retry initialized in 20.85 seconds,
+and its first verified batch took 99.84 milliseconds. Restarting the daemon
+would discard the in-memory progress. The controlled 4-CPU host completed
+within the limit; the timeout path was forced with a 1-CPU quota on the same
+host, so the retry result proves recovery behavior rather than a universal
+4-CPU duration.
 
 Saved-file freshness is a bounded observation contract, not an atomic snapshot
 against arbitrary concurrent writers. Explicit editor attachments report the

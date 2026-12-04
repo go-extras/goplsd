@@ -317,7 +317,7 @@ def profile(root):
 
 
 @contextmanager
-def lsp(args, env, root, mode, runtime, sampler):
+def lsp(args, env, root, mode, runtime, sampler, stderr_path=None):
     env = dict(env, **profile(root))
     if mode in ("transient", "retained"):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
@@ -332,7 +332,7 @@ def lsp(args, env, root, mode, runtime, sampler):
     if mode == "broker":
         argv = [str(args.broker), "lsp", "--root", str(root), "--runtime-dir", str(runtime)]
         role = "client"
-    with process(argv, env, root, role, sampler) as proc:
+    with process(argv, env, root, role, sampler, stderr_path=stderr_path) as proc:
         peer = Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout)
         yield peer
         peer.close()

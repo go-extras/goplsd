@@ -166,6 +166,42 @@ func connectClientTestWithServerTransport(t *testing.T, router *testRouter, sele
 	return session, closeSession
 }
 
+func TestIndexedInitializeTimeoutTellsAgentToRetry(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	router := &testRouter{attachError: contract.NewError(contract.CodeTimeout, contract.Identity{}, context.DeadlineExceeded)}
+	left, right := net.Pipe()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	done := make(chan error, 1)
+	go func() {
+		done <- RunWithLimits(ctx, NewTransport(left, nil), router,
+			Selection{Root: "/indexed", Indexed: true}, nil, 30*time.Second, 2*time.Minute)
+	}()
+
+	peer := NewTransport(right, nil)
+	initialize, err := jsonrpc.DecodeMessage([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}`))
+	c.Assert(err, qt.IsNil)
+	c.Assert(peer.Write(ctx, initialize), qt.IsNil)
+	message, err := peer.Read(ctx)
+	c.Assert(err, qt.IsNil)
+	response, ok := message.(*jsonrpc.Response)
+	c.Assert(ok, qt.IsTrue)
+	rpc, ok := errors.AsType[*jsonrpc.Error](response.Error)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(rpc.Code, qt.Equals, int64(-32803))
+	c.Assert(rpc.Message, qt.Equals, "initial indexing exceeded the initialization time limit; retry the initialize call to continue")
+	c.Assert(rpc.Data, qt.IsNotNil)
+	var failure contract.Failure
+	c.Assert(json.Unmarshal(rpc.Data, &failure), qt.IsNil)
+	c.Assert(failure.Code, qt.Equals, contract.CodeTimeout)
+	c.Assert(failure.Message, qt.Equals, rpc.Message)
+	c.Assert(failure.Retryable, qt.IsTrue)
+
+	c.Assert(right.Close(), qt.IsNil)
+	cancel()
+	c.Assert(<-done, qt.IsNil)
+}
+
 func TestBridgeNativeSemantics(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)

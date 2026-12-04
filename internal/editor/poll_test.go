@@ -1,7 +1,9 @@
 package editor
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -171,6 +173,36 @@ func TestEditorRefreshInvalidatesIntermediateNativeStateAfterDiskReverts(t *test
 	release()
 }
 
+func TestEditorRefreshRetriesReversionAfterFenceCancellation(t *testing.T) {
+	c := qt.New(t)
+	f := refreshingProxy(t)
+	s := f.session
+	path := filepath.Join(s.spec.Root, "source.go")
+	stat, err := os.Stat(path)
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(os.WriteFile(path, []byte("package intermediate\n"), 0o600), qt.IsNil)
+	ctx, cancel := context.WithCancel(t.Context())
+	refreshed := make(chan error, 1)
+	go func() { refreshed <- s.refresh(ctx) }()
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "gopls/sessions")
+	cancel()
+	c.Assert(<-refreshed, qt.ErrorIs, context.Canceled)
+
+	// Native received the intermediate notification before the fence was
+	// canceled. Reverting to the last published bytes must therefore produce
+	// another notification instead of comparing the published snapshot with
+	// itself and leaving native on the intermediate contents.
+	c.Assert(os.WriteFile(path, []byte("package fixture\n"), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(path, stat.ModTime(), stat.ModTime()), qt.IsNil)
+	refreshed = make(chan error, 1)
+	go func() { refreshed <- s.refresh(t.Context()) }()
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
+	answerFence(t, f, receive(t, f.backend, f.backendReader))
+	c.Assert(<-refreshed, qt.IsNil)
+}
+
 func TestEditorPollKeepsPermanentFailuresTerminal(t *testing.T) {
 	for _, test := range []struct {
 		name        string
@@ -225,4 +257,29 @@ func TestEditorPollRetriesFirstObservationWithoutLosingOverlay(t *testing.T) {
 	c.Check(after.Documents[uri], qt.Equals, int32(7))
 	c.Check(string(s.documents[uri].Content), qt.Equals, "package unsaved\n")
 	c.Check(s.ctx.Err(), qt.IsNil)
+}
+
+func TestEditorPollRetriesTimedOutObservationWithoutLosingOverlay(t *testing.T) {
+	c := qt.New(t)
+	s := refreshingProxy(t).session
+	var logs bytes.Buffer
+	s.registry.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	uri := watch.PathURI(filepath.Join(s.spec.Root, "source.go"))
+	c.Assert(change(t, s, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
+		"uri": uri, "version": 7, "text": "package unsaved\n",
+	}}), qt.IsNil)
+	before := s.metadata("agent")
+	observe := func(context.Context) (refreshObservation, error) {
+		return refreshObservation{}, context.DeadlineExceeded
+	}
+	c.Assert(s.pollRefresh(t.Context(), observe), qt.IsNil)
+	after := s.metadata("agent")
+	c.Check(after.Sequence, qt.Equals, before.Sequence)
+	c.Check(after.Documents[uri], qt.Equals, int32(7))
+	c.Check(string(s.documents[uri].Content), qt.Equals, "package unsaved\n")
+	c.Check(s.ctx.Err(), qt.IsNil)
+	c.Check(logs.String(), qt.Contains, `"msg":"editor_reconciliation_timeout"`)
+	c.Check(logs.String(), qt.Contains, `"contextId":"context"`)
+	s.cancel()
+	c.Check(s.pollRefresh(t.Context(), observe), qt.ErrorIs, context.DeadlineExceeded)
 }

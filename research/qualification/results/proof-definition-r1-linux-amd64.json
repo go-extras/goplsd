@@ -1,0 +1,1728 @@
+{
+  "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+  "backendVCS": {},
+  "brokerSHA256": "d4677d88f5f74b244ca824bb5310e88c04b74d82d542b1eb166bd49e3bfe49bb",
+  "brokerVCS": {
+    "vcs.modified": "false",
+    "vcs.revision": "5c9f70a5bfeea7ca2f7eaf8d844c7913234df6ae",
+    "vcs.time": "2026-12-04T10:20:52Z"
+  },
+  "cache": {
+    "goBuild": "shared prepared fixture cache",
+    "goModule": "shared prepared offline cache",
+    "os": "uncontrolled",
+    "semantic": "fresh daemon per repeat, warmed before counter snapshot"
+  },
+  "cgroup": {
+    "cpu.max": "max 100000",
+    "memory.max": "max",
+    "memory.swap.max": "max"
+  },
+  "fixture": {
+    "corpus": "ptah",
+    "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "format": 1,
+  "harnessSHA256": "688a7c1df74e14ce24503cd212a59a12d02f8ce4bd572cb69448ebd66bea3df8",
+  "observations": [
+    {
+      "after": {
+        "contexts": {
+          "c-19f079e028579d0fd25afefe5cdb9c554f97f8e8": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-3bba6e6501007a78db886f006920cd6eb09edab3": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-4019d7eacc8441f28dc97ce00fec5eaef8c3efa0": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-45291ce352b96924d6e0424494e8f4bfab4d160b": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-5ca6796fbab8fcd7321e3441e8560e5a04258c68": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-7a6832dd82951eea0681d4b0e264e0cd03b3f553": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-9367dcb43e205d077a453255376802fa0df4db42": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-95c814ea0becedb429126b1d639e46001d147615": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-b6c0711750b9ea8044773030bb22bb68da4642ed": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-c84390754cf0cc70164ff9037288f13e810e0dd3": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 10,
+        "indexedProofAttempts": 30
+      },
+      "answers": [
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 81.725465,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 81.725465
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 91.844393,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 91.844393
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 49.143206,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 49.143206
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 103.562179,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 103.562179
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 17.132105,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 17.132105
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 38.709709,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 38.709709
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 58.200847,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 58.200847
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 69.369282,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 69.369282
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 27.282212,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 27.282212
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 17.493375,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 17.493375
+          },
+          "probeIndex": 0
+        }
+      ],
+      "before": {
+        "contexts": {
+          "c-19f079e028579d0fd25afefe5cdb9c554f97f8e8": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-3bba6e6501007a78db886f006920cd6eb09edab3": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-4019d7eacc8441f28dc97ce00fec5eaef8c3efa0": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-45291ce352b96924d6e0424494e8f4bfab4d160b": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-5ca6796fbab8fcd7321e3441e8560e5a04258c68": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-7a6832dd82951eea0681d4b0e264e0cd03b3f553": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-9367dcb43e205d077a453255376802fa0df4db42": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-95c814ea0becedb429126b1d639e46001d147615": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-b6c0711750b9ea8044773030bb22bb68da4642ed": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-c84390754cf0cc70164ff9037288f13e810e0dd3": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 10,
+        "indexedProofAttempts": 20
+      },
+      "complete": true,
+      "delta": {
+        "contexts": {
+          "c-19f079e028579d0fd25afefe5cdb9c554f97f8e8": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-3bba6e6501007a78db886f006920cd6eb09edab3": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-4019d7eacc8441f28dc97ce00fec5eaef8c3efa0": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-45291ce352b96924d6e0424494e8f4bfab4d160b": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-5ca6796fbab8fcd7321e3441e8560e5a04258c68": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-7a6832dd82951eea0681d4b0e264e0cd03b3f553": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-9367dcb43e205d077a453255376802fa0df4db42": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-95c814ea0becedb429126b1d639e46001d147615": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-b6c0711750b9ea8044773030bb22bb68da4642ed": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-c84390754cf0cc70164ff9037288f13e810e0dd3": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 0,
+        "indexedProofAttempts": 10
+      },
+      "operation": "definition",
+      "repeat": 0,
+      "requests": 10
+    },
+    {
+      "after": {
+        "contexts": {
+          "c-25e4c327b55d6e095b4a9e9f39fd51cd8a098318": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-2de1b6bf01b4f2e4e89f9a334f307681bcdf80fe": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-3012237932cb7448c91421eb6d5741d6a927700a": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-524ea5abb4dc8f11e566fbf3228ff3dd272e032f": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-55db0e9fa626c74578646fa41cd8066bff13bef7": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-6e046c288e01b1ecade671495a21b0a08c4ab628": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-76d0f821b76f91cf4387fca71f0e5415db5a9cef": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-899e54e3ca3f4eae8b207c75a2a4da5ea6e0a414": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-fcdc08f02351682a4f9891e87984c4f24f563ccb": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-fea986c42f2e95c8e00729bf5743367b2acbbd7a": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 10,
+        "indexedProofAttempts": 30
+      },
+      "answers": [
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 18.950847,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 18.950847
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 28.938816,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 28.938816
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 27.753628,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 27.753628
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 20.079299,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 20.079299
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 17.964513,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 17.964513
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 21.707021,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 21.707021
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 38.655084,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 38.655084
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 19.520919,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 19.520919
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 27.13434,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 27.13434
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 18.313509,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 18.313509
+          },
+          "probeIndex": 0
+        }
+      ],
+      "before": {
+        "contexts": {
+          "c-25e4c327b55d6e095b4a9e9f39fd51cd8a098318": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-2de1b6bf01b4f2e4e89f9a334f307681bcdf80fe": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-3012237932cb7448c91421eb6d5741d6a927700a": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-524ea5abb4dc8f11e566fbf3228ff3dd272e032f": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-55db0e9fa626c74578646fa41cd8066bff13bef7": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-6e046c288e01b1ecade671495a21b0a08c4ab628": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-76d0f821b76f91cf4387fca71f0e5415db5a9cef": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-899e54e3ca3f4eae8b207c75a2a4da5ea6e0a414": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-fcdc08f02351682a4f9891e87984c4f24f563ccb": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-fea986c42f2e95c8e00729bf5743367b2acbbd7a": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 10,
+        "indexedProofAttempts": 20
+      },
+      "complete": true,
+      "delta": {
+        "contexts": {
+          "c-25e4c327b55d6e095b4a9e9f39fd51cd8a098318": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-2de1b6bf01b4f2e4e89f9a334f307681bcdf80fe": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-3012237932cb7448c91421eb6d5741d6a927700a": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-524ea5abb4dc8f11e566fbf3228ff3dd272e032f": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-55db0e9fa626c74578646fa41cd8066bff13bef7": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-6e046c288e01b1ecade671495a21b0a08c4ab628": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-76d0f821b76f91cf4387fca71f0e5415db5a9cef": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-899e54e3ca3f4eae8b207c75a2a4da5ea6e0a414": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-fcdc08f02351682a4f9891e87984c4f24f563ccb": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-fea986c42f2e95c8e00729bf5743367b2acbbd7a": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 0,
+        "indexedProofAttempts": 10
+      },
+      "operation": "definition",
+      "repeat": 1,
+      "requests": 10
+    },
+    {
+      "after": {
+        "contexts": {
+          "c-1e85a1ea6b827b595d26de8f4b60fdbd83b1b8b4": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-2d497e11a6c7889e6d9c89287d58ce40e931bb4e": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-6c71d2c5831ea8059ac995c1729348b2e0aaea1f": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-8b60c109b817b7da44035cfebae4abd62fc57c89": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-9f7683ea3331a17f037d01316f2aaf452d648123": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-b3b9ce23536162594c57fb2401a3d547cfd37c5e": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-b718d78d552be40e0313147e715eb8098ead6e0c": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-bde48c074204057ea0f9dda3237fcfdcd93bf11b": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-e71ffd01499a3600dbbb65c9f146581990ac9d73": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-f97b2d9920b45e828de71899cc1b7a729641778e": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 10,
+        "indexedProofAttempts": 30
+      },
+      "answers": [
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 40.084246,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 40.084246
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 29.45256,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 29.45256
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 23.254753,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 23.254753
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 23.751784,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 23.751784
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 23.599604,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 23.599604
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 22.169425,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 22.169425
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 22.609499,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 22.609499
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 18.678622,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 18.678622
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 24.224616,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 24.224616
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 29.391654,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 29.391654
+          },
+          "probeIndex": 0
+        }
+      ],
+      "before": {
+        "contexts": {
+          "c-1e85a1ea6b827b595d26de8f4b60fdbd83b1b8b4": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-2d497e11a6c7889e6d9c89287d58ce40e931bb4e": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-6c71d2c5831ea8059ac995c1729348b2e0aaea1f": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-8b60c109b817b7da44035cfebae4abd62fc57c89": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-9f7683ea3331a17f037d01316f2aaf452d648123": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-b3b9ce23536162594c57fb2401a3d547cfd37c5e": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-b718d78d552be40e0313147e715eb8098ead6e0c": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-bde48c074204057ea0f9dda3237fcfdcd93bf11b": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-e71ffd01499a3600dbbb65c9f146581990ac9d73": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-f97b2d9920b45e828de71899cc1b7a729641778e": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 10,
+        "indexedProofAttempts": 20
+      },
+      "complete": true,
+      "delta": {
+        "contexts": {
+          "c-1e85a1ea6b827b595d26de8f4b60fdbd83b1b8b4": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-2d497e11a6c7889e6d9c89287d58ce40e931bb4e": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-6c71d2c5831ea8059ac995c1729348b2e0aaea1f": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-8b60c109b817b7da44035cfebae4abd62fc57c89": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-9f7683ea3331a17f037d01316f2aaf452d648123": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-b3b9ce23536162594c57fb2401a3d547cfd37c5e": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-b718d78d552be40e0313147e715eb8098ead6e0c": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-bde48c074204057ea0f9dda3237fcfdcd93bf11b": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-e71ffd01499a3600dbbb65c9f146581990ac9d73": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-f97b2d9920b45e828de71899cc1b7a729641778e": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 0,
+        "indexedProofAttempts": 10
+      },
+      "operation": "definition",
+      "repeat": 2,
+      "requests": 10
+    },
+    {
+      "after": {
+        "contexts": {
+          "c-173fb798ae72e5205b81437a7dcebf541a2adc40": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-83e8d98beb33c889c0e6902bb5ff375bbda1f577": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-87ee896243c0bbc616f7c345edb58c32ced4c300": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-8b09faa3f30891fe417a4d332467213231170217": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-91b64b674a484e2486840606be5a304633b2698b": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-9487f352e76302a5394f082517dd28033bd21228": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-9d732d9109cfb4ff1f729d973697566551383925": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-a12165b1e90c0f855d49d2100564a9a363187ebc": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-c999487d046ed0c03934b61a6c6e8ce1d02c69fa": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-ff3c5227113e05c6ff648871bbd8f18a38507bf9": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 10,
+        "indexedProofAttempts": 30
+      },
+      "answers": [
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 39.142546,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 39.142546
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 21.262387,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 21.262387
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 19.949311,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 19.949311
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 32.232342,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 32.232342
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 33.816665,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 33.816665
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 19.246058,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 19.246058
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 24.791968,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 24.791968
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 32.967604,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 32.967604
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 26.912499,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 26.912499
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 50.27201,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 50.27201
+          },
+          "probeIndex": 0
+        }
+      ],
+      "before": {
+        "contexts": {
+          "c-173fb798ae72e5205b81437a7dcebf541a2adc40": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-83e8d98beb33c889c0e6902bb5ff375bbda1f577": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-87ee896243c0bbc616f7c345edb58c32ced4c300": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-8b09faa3f30891fe417a4d332467213231170217": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-91b64b674a484e2486840606be5a304633b2698b": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-9487f352e76302a5394f082517dd28033bd21228": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-9d732d9109cfb4ff1f729d973697566551383925": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-a12165b1e90c0f855d49d2100564a9a363187ebc": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-c999487d046ed0c03934b61a6c6e8ce1d02c69fa": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-ff3c5227113e05c6ff648871bbd8f18a38507bf9": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 10,
+        "indexedProofAttempts": 20
+      },
+      "complete": true,
+      "delta": {
+        "contexts": {
+          "c-173fb798ae72e5205b81437a7dcebf541a2adc40": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-83e8d98beb33c889c0e6902bb5ff375bbda1f577": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-87ee896243c0bbc616f7c345edb58c32ced4c300": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-8b09faa3f30891fe417a4d332467213231170217": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-91b64b674a484e2486840606be5a304633b2698b": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-9487f352e76302a5394f082517dd28033bd21228": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-9d732d9109cfb4ff1f729d973697566551383925": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-a12165b1e90c0f855d49d2100564a9a363187ebc": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-c999487d046ed0c03934b61a6c6e8ce1d02c69fa": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-ff3c5227113e05c6ff648871bbd8f18a38507bf9": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 0,
+        "indexedProofAttempts": 10
+      },
+      "operation": "definition",
+      "repeat": 3,
+      "requests": 10
+    },
+    {
+      "after": {
+        "contexts": {
+          "c-007b108ac7c8fb18763c1eb4f4eeba6526add5d4": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-2df4d3b36f2012fcd7fd0f420a9b27c97c7ccca0": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-2edf6c46f4da91ec142f1dbfc99a1925eef3e940": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-50473a2b8525eea181bc4d17e6a3e317b5dfc43a": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-82baba1024db750ffa3fc7ea3e6f38678f7a9ce0": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-bb6fbee4a8cc4fee903758a2da9639dc63be4f5c": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-bf0821537f65a21eb5554ec36587e94947fdb6ae": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-d53c6ff3d5ac1e0151dc55b624d2209485348033": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-dcd661832f2eb124fc9565389fe82e9b791b3a61": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          },
+          "c-eff1de1cbf4523de545d8de3b29fe9b1cb6dbc96": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 3
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 10,
+        "indexedProofAttempts": 30
+      },
+      "answers": [
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 17.930179,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 17.930179
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 19.204326,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 19.204326
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 19.624264,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 19.624264
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 18.239757,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 18.239757
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 49.015964,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 49.015964
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 19.046873,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 19.046873
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 27.429033,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 27.429033
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 27.280886,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 27.280886
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 37.978444,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 37.978444
+          },
+          "probeIndex": 0
+        },
+        {
+          "answerSHA256": "da3759615385ffa1c13e6a8e581a466166a376c685c7a7c6f340bec8d7dad5b8",
+          "ms": 28.328504,
+          "operation": "definition",
+          "operationMs": {
+            "definition": 28.328504
+          },
+          "probeIndex": 0
+        }
+      ],
+      "before": {
+        "contexts": {
+          "c-007b108ac7c8fb18763c1eb4f4eeba6526add5d4": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-2df4d3b36f2012fcd7fd0f420a9b27c97c7ccca0": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-2edf6c46f4da91ec142f1dbfc99a1925eef3e940": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-50473a2b8525eea181bc4d17e6a3e317b5dfc43a": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-82baba1024db750ffa3fc7ea3e6f38678f7a9ce0": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-bb6fbee4a8cc4fee903758a2da9639dc63be4f5c": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-bf0821537f65a21eb5554ec36587e94947fdb6ae": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-d53c6ff3d5ac1e0151dc55b624d2209485348033": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-dcd661832f2eb124fc9565389fe82e9b791b3a61": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          },
+          "c-eff1de1cbf4523de545d8de3b29fe9b1cb6dbc96": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 1,
+            "indexedProofAttempts": 2
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 10,
+        "indexedProofAttempts": 20
+      },
+      "complete": true,
+      "delta": {
+        "contexts": {
+          "c-007b108ac7c8fb18763c1eb4f4eeba6526add5d4": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-2df4d3b36f2012fcd7fd0f420a9b27c97c7ccca0": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-2edf6c46f4da91ec142f1dbfc99a1925eef3e940": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-50473a2b8525eea181bc4d17e6a3e317b5dfc43a": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-82baba1024db750ffa3fc7ea3e6f38678f7a9ce0": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-bb6fbee4a8cc4fee903758a2da9639dc63be4f5c": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-bf0821537f65a21eb5554ec36587e94947fdb6ae": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-d53c6ff3d5ac1e0151dc55b624d2209485348033": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-dcd661832f2eb124fc9565389fe82e9b791b3a61": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          },
+          "c-eff1de1cbf4523de545d8de3b29fe9b1cb6dbc96": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 0,
+            "indexedProofAttempts": 1
+          }
+        },
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedInventoryScans": 0,
+        "indexedProofAttempts": 10
+      },
+      "operation": "definition",
+      "repeat": 4,
+      "requests": 10
+    }
+  ],
+  "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+  "platform": {
+    "arch": "x86_64",
+    "logicalCPU": 6,
+    "os": "Linux"
+  },
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "db14cf9adaee24a8dd2757eb84c0f90c677ad24719ca298fe924f2fe56742696"
+  },
+  "purpose": "per-request indexed checkout-proof counter",
+  "tools": {
+    "backendExecutableSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+    "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "goVersion": "go1.27.4"
+  },
+  "workload": {
+    "contexts": 10,
+    "operation": "definition",
+    "repeats": 5,
+    "requestsPerAgent": 1,
+    "schedule": "one simultaneous request per worktree agent"
+  }
+}

@@ -35,6 +35,8 @@ def control(args, runtime, env, *words):
 def serve(args, runtime, env, log):
     command = [args.broker, "serve", "--runtime-dir", runtime, "--config-dir", runtime / "config",
                "--backend", args.backend, "--backend-manifest", args.manifest, "--go", args.go]
+    if timeout := getattr(args, "service_request_timeout", None):
+        command.extend(("--request-timeout", f"{timeout}s"))
     if args.extended:
         command.extend(("--max-contexts", "24", "--max-initializing", "6"))
     if args.mode == "syscalls":
