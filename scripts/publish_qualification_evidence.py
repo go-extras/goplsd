@@ -34,7 +34,11 @@ def sanitize(value, path=(), redacted=None):
             folded = str(key).replace("-", "").replace("_", "").lower()
             if folded in PRIVATE_KEYS:
                 raise ValueError(f"private machine field at {'.'.join(child_path)}")
-            if path and path[-1] in {"platform", "system"} and key == "release":
+            if (
+                path
+                and path[-1] in {"platform", "system"}
+                and folded in {"release", "osrelease"}
+            ):
                 redacted.append(".".join(child_path))
                 continue
             if child_path in PUBLICATION_ONLY_FIELDS:

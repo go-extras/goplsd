@@ -15,14 +15,19 @@ class PublicationTests(unittest.TestCase):
             source = Path(directory) / "raw.json"
             source.write_text(json.dumps({
                 "platform": {"os": "Linux", "arch": "arm64", "release": "vendor kernel"},
+                "system": {"osRelease": "vendor Darwin kernel", "logicalCPU": 11},
                 "samples": [{"latencyMs": 12.5}],
             }), encoding="utf-8")
             source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
             result = publication.publish(source)
 
         self.assertEqual(result["platform"], {"os": "Linux", "arch": "arm64"})
+        self.assertEqual(result["system"], {"logicalCPU": 11})
         self.assertEqual(result["samples"], [{"latencyMs": 12.5}])
-        self.assertEqual(result["publication"]["redactedFields"], ["platform.release"])
+        self.assertEqual(
+            result["publication"]["redactedFields"],
+            ["platform.release", "system.osRelease"],
+        )
         self.assertEqual(
             result["publication"]["sourceSHA256"],
             source_digest,
