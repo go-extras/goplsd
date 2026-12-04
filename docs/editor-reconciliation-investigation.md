@@ -112,4 +112,3 @@ change. It verifies that the warning names both `stage=native_fence` and
 unsaved overlay retains its version and bytes. The existing slow-observation
 regression separately verifies `stage=worktree_observation` and retry after a
 timed-out scan.
-
