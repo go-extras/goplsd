@@ -71,6 +71,17 @@ def summarize(raw):
         "workload": raw["workload"],
         "platform": raw["platform"],
         "filesystem": raw["filesystem"],
+        "environment": {
+            "loadOneMinuteRange": [
+                min(item["hostLoadBefore"][0] for item in raw["observations"]),
+                max(item["hostLoadAfter"][0] for item in raw["observations"]),
+            ],
+            "minimumFreeSystemDescriptors": min(
+                min(item["freeSystemDescriptorsBefore"], item["freeSystemDescriptorsAfter"])
+                for item in raw["observations"]
+            ),
+            "descriptorGuard": raw["descriptorGuard"],
+        },
         "builds": builds,
         "paired": paired,
         "pairedMedianCandidateToBaselineP50": statistics.median(

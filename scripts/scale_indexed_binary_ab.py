@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import subprocess
 import sys
 import tempfile
@@ -32,7 +33,20 @@ def filesystem_type(path):
     return selected[1] if selected else "unknown"
 
 
+def descriptor_headroom():
+    maximum, used = subprocess.check_output(
+        ["/usr/sbin/sysctl", "-n", "kern.maxfiles", "kern.num_files"],
+        text=True,
+        timeout=30,
+    ).split()
+    return int(maximum) - int(used)
+
+
 def run_cell(args, binary, label, repeat, position):
+    free_before = descriptor_headroom()
+    if free_before < args.start_fd_floor:
+        raise RuntimeError("insufficient system descriptor headroom for A/B cell")
+    load_before = os.getloadavg()
     with tempfile.TemporaryDirectory(prefix="indexed-ab-") as directory:
         output = Path(directory) / "raw.json"
         command = [
@@ -59,6 +73,10 @@ def run_cell(args, binary, label, repeat, position):
         ]
         subprocess.run(command, check=True, timeout=args.timeout)
         raw = json.loads(output.read_text(encoding="utf-8"))
+    load_after = os.getloadavg()
+    free_after = descriptor_headroom()
+    if free_after < args.stop_fd_floor:
+        raise RuntimeError("A/B cell crossed the system descriptor stop floor")
     if len(raw["observations"]) != 1 or not raw["observations"][0].get("complete"):
         raise ValueError(f"{label} round {repeat + 1} did not complete")
     return {
@@ -67,6 +85,10 @@ def run_cell(args, binary, label, repeat, position):
         "build": label,
         "brokerSHA256": raw["brokerSHA256"],
         "brokerVCS": raw["brokerVCS"],
+        "hostLoadBefore": load_before,
+        "hostLoadAfter": load_after,
+        "freeSystemDescriptorsBefore": free_before,
+        "freeSystemDescriptorsAfter": free_after,
         "observation": raw["observations"][0],
     }, raw
 
@@ -101,6 +123,11 @@ def evaluate(args):
             "goModule": "shared prepared offline cache",
             "goplsDisk": "empty per observation",
             "os": "uncontrolled",
+        },
+        "descriptorGuard": {
+            "softProcessLimit": resource.getrlimit(resource.RLIMIT_NOFILE)[0],
+            "startFloor": args.start_fd_floor,
+            "stopFloor": args.stop_fd_floor,
         },
     }
     if args.resume:
@@ -165,12 +192,17 @@ def main():
     parser.add_argument("--requests-per-agent", type=int, default=8)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--timeout", type=int, default=1800)
+    parser.add_argument("--start-fd-floor", type=int, default=30000)
+    parser.add_argument("--stop-fd-floor", type=int, default=20000)
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
-    if min(args.contexts, args.requests_per_agent, args.repeats, args.timeout) < 1:
+    if min(args.contexts, args.requests_per_agent, args.repeats, args.timeout,
+           args.start_fd_floor, args.stop_fd_floor) < 1:
         parser.error("workload dimensions and timeout must be positive")
+    if args.stop_fd_floor >= args.start_fd_floor:
+        parser.error("descriptor stop floor must be below the start floor")
     if args.contexts > oracle.manifest()["comparison"]["initialWorktrees"]:
         parser.error("contexts exceed the prepared qualification fixture")
     args.prepared = args.prepared.resolve()
