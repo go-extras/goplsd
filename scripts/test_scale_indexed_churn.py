@@ -1,12 +1,30 @@
 """Focused tests for sustained indexed-churn evidence."""
 
+from contextlib import contextmanager
 import unittest
+from unittest.mock import patch
 
 import scale_indexed_churn as churn
 import scale_indexed_churn_report as report
 
 
 class ChurnTests(unittest.TestCase):
+    def test_product_uses_public_shutdown_before_context_exit(self):
+        order = []
+
+        @contextmanager
+        def product(*_args):
+            order.append("start")
+            yield
+            order.append("exit")
+
+        with patch.object(churn.benchmark, "product", product), patch.object(
+            churn.scale_request_path, "control", side_effect=lambda *_args: order.append("shutdown")
+        ):
+            with churn.graceful_product(object(), {}, object(), object(), object()):
+                order.append("body")
+        self.assertEqual(order, ["start", "body", "shutdown", "exit"])
+
     def test_edit_bytes_alternates_without_accumulating_markers(self):
         original = b"package sample\n"
         changed = churn.edit_bytes(original, "// marker", 7, True)

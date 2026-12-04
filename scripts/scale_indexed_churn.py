@@ -17,6 +17,7 @@ import time
 import scale
 import scale_agent_worktrees_darwin as darwin
 import scale_indexed_mcp as benchmark
+import scale_request_path
 import scale_shared_index as shared
 import scale_worktrees
 import shared_index_oracle as oracle
@@ -87,6 +88,19 @@ def disposable_worktrees(args, runtime, env):
             ["git", "-C", str(repository), "worktree", "prune"], env=env,
             timeout=args.timeout, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
+
+
+@contextmanager
+def graceful_product(args, env, runtime, tree, registration_root):
+    """Stop the benchmark broker through its public drain path before reaping it."""
+    with benchmark.product(args, env, runtime, ARM, tree, registration_root):
+        try:
+            yield
+        finally:
+            try:
+                scale_request_path.control(args, runtime, env, "shutdown")
+            except scale.MEASUREMENT_ERRORS:
+                pass
 
 
 def open_clients(stack, args, env, runtime, tree, probes):
@@ -219,8 +233,8 @@ def run(args):
             probes = [shared.probes(root, fixture, expected["variants"]["identical"]) for root in roots]
             originals = [(root / churn["file"]).read_bytes() for root in roots]
             active = [False] * CONTEXTS
-            with ProductTree(args.backend) as tree, benchmark.product(
-                args, env, runtime, ARM, tree, args.prepared / "repository"
+            with ProductTree(args.backend) as tree, graceful_product(
+                args, env, runtime, tree, args.prepared / "repository"
             ), benchmark.editor(args, env, runtime, ARM, tree, probes[0][0]) as (editor, editor_start):
                 result["editor"] = editor_start
                 first_stack = ExitStack()
@@ -234,7 +248,16 @@ def run(args):
                     write_result(args.output, result)
                     print("lifecycle=first-open", flush=True)
                 finally:
-                    first_stack.close()
+                    try:
+                        first_stack.close()
+                    except BaseException as exc:  # noqa: BLE001 -- preserve the failed lifecycle phase.
+                        result["failures"].append({
+                            "phase": "close-first-agents",
+                            "type": type(exc).__name__,
+                            "message": str(exc),
+                        })
+                        write_result(args.output, result)
+                        raise
                 time.sleep(args.close_settle_seconds)
                 closed = benchmark.service_state(args, runtime, env)
                 validate_topology(closed, 0, True)
