@@ -31,6 +31,7 @@ type testRouter struct {
 	releases     chan string
 	started      chan string
 	calls        atomic.Int32
+	initializing atomic.Int32
 	onCall       func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error)
 	bindingCheck func(context.Context) error
 	pinError     error
@@ -39,6 +40,13 @@ type testRouter struct {
 }
 
 func (r *testRouter) Attach(_ context.Context, selection Selection, clientID string) (Binding, error) {
+	return r.attach(selection, clientID)
+}
+func (r *testRouter) AttachInitialization(_ context.Context, selection Selection, clientID string) (Binding, error) {
+	r.initializing.Add(1)
+	return r.attach(selection, clientID)
+}
+func (r *testRouter) attach(selection Selection, clientID string) (Binding, error) {
 	r.mu.Lock()
 	r.selections = append(r.selections, selection)
 	r.clients = append(r.clients, clientID)
@@ -207,6 +215,7 @@ func TestBridgeNativeSemantics(t *testing.T) {
 	c := qt.New(t)
 	router := &testRouter{}
 	session, _ := connectTest(t, router, Selection{Root: "/selected"}, nil)
+	c.Assert(router.initializing.Load(), qt.Equals, int32(1))
 	c.Assert(session.InitializeResult().Instructions, qt.Equals, "Exact native instruction text.\n")
 	listed, err := session.ListTools(t.Context(), &mcp.ListToolsParams{})
 	c.Assert(err, qt.IsNil)

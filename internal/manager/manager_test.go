@@ -206,6 +206,41 @@ func acquire(t *testing.T, m *Manager, s Spec, id string) *Lease {
 	t.Cleanup(func() { qt.New(t).Assert(l.Release(), qt.IsNil) })
 	return l
 }
+
+func TestAcquireInitializationUsesInitializationBudget(t *testing.T) {
+	c := qt.New(t)
+	allow := make(chan struct{})
+	f := &fakeFactory{onOpen: func(ctx context.Context) error {
+		select {
+		case <-allow:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	requestTimeout := 20 * time.Millisecond
+	m := newTestManager(t, f, func(options *Options) {
+		options.RequestTimeout = requestTimeout
+		options.InitializationTimeout = time.Second
+	})
+	spec := fixture(t, "initialization-budget")
+	_, err := m.Acquire(t.Context(), spec, "ordinary", 0)
+	code(t, err, contract.CodeTimeout)
+
+	leaseResult := make(chan *Lease, 1)
+	errorResult := make(chan error, 1)
+	go func() {
+		lease, acquireErr := m.AcquireInitialization(t.Context(), spec, "initialize", 0)
+		leaseResult <- lease
+		errorResult <- acquireErr
+	}()
+	time.Sleep(3 * requestTimeout)
+	close(allow)
+	lease := <-leaseResult
+	c.Assert(<-errorResult, qt.IsNil)
+	c.Assert(lease, qt.IsNotNil)
+	c.Assert(lease.Release(), qt.IsNil)
+}
 func search(t *testing.T, l *Lease) (*mcp.CallToolResult, Metadata, error) {
 	t.Helper()
 	return l.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_search", Arguments: map[string]any{"query": "x"}}, 0)

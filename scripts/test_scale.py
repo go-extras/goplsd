@@ -15,11 +15,45 @@ import compare_indexed_observations
 import scale
 import scale_artifact
 import scale_indexed_report
+import scale_request_path
 import scale_scenario
 import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    def test_service_cleanup_uses_control_shutdown_before_signals(self):
+        class Process:
+            pid = 42
+            returncode = None
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                self.assert_shutdown(timeout)
+                return self.returncode
+
+            def assert_shutdown(self, _timeout):
+                if self.returncode is None:
+                    raise AssertionError("waited before control shutdown")
+
+        process = Process()
+        args = SimpleNamespace(
+            broker=Path("/broker"), backend=Path("/backend"), manifest=Path("/manifest"),
+            go=Path("/go"), extended=False, mode="control", timeout=1,
+            service_request_timeout=None,
+        )
+
+        def shutdown(*_args):
+            process.returncode = 0
+
+        with patch.object(scale_request_path.subprocess, "Popen", return_value=process), patch.object(
+            scale_request_path.scale, "wait_for_socket"
+        ), patch.object(scale_request_path, "control", side_effect=shutdown) as control:
+            with scale_request_path.serve(args, Path("/runtime"), {}, object()):
+                pass
+        control.assert_called_once_with(args, Path("/runtime"), {}, "shutdown")
+
     @unittest.skipIf(os.name == "nt", "the scale harness uses POSIX descriptors")
     def test_peer_call_many_matches_out_of_order_replies(self):
         client, server = socket.socketpair()
