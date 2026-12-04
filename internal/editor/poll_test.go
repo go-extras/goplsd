@@ -226,3 +226,24 @@ func TestEditorPollRetriesFirstObservationWithoutLosingOverlay(t *testing.T) {
 	c.Check(string(s.documents[uri].Content), qt.Equals, "package unsaved\n")
 	c.Check(s.ctx.Err(), qt.IsNil)
 }
+
+func TestEditorPollRetriesTimedOutObservationWithoutLosingOverlay(t *testing.T) {
+	c := qt.New(t)
+	s := refreshingProxy(t).session
+	uri := watch.PathURI(filepath.Join(s.spec.Root, "source.go"))
+	c.Assert(change(t, s, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
+		"uri": uri, "version": 7, "text": "package unsaved\n",
+	}}), qt.IsNil)
+	before := s.metadata("agent")
+	observe := func(context.Context) (refreshObservation, error) {
+		return refreshObservation{}, context.DeadlineExceeded
+	}
+	c.Assert(s.pollRefresh(t.Context(), observe), qt.IsNil)
+	after := s.metadata("agent")
+	c.Check(after.Sequence, qt.Equals, before.Sequence)
+	c.Check(after.Documents[uri], qt.Equals, int32(7))
+	c.Check(string(s.documents[uri].Content), qt.Equals, "package unsaved\n")
+	c.Check(s.ctx.Err(), qt.IsNil)
+	s.cancel()
+	c.Check(s.pollRefresh(t.Context(), observe), qt.ErrorIs, context.DeadlineExceeded)
+}
