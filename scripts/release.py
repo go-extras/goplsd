@@ -505,14 +505,17 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
         sidecar = archive.with_suffix(".manifest.json")
         if sidecar.read_bytes() != encoded(manifest):
             raise ValueError(f"Sibling manifest differs from the archived manifest: {sidecar.name}")
-        expected_line = f"{checksum}  {name}\n".encode()
-        if archive.with_suffix(".sha256").read_bytes() != expected_line:
+        # A checksum file written on Windows ends its line with CRLF, which
+        # `sha256sum --check` reads as part of the file name. Compare the text
+        # and publish one canonical LF form for every target.
+        expected_line = f"{checksum}  {name}\n"
+        if archive.with_suffix(".sha256").read_text(encoding="utf-8") != expected_line:
             raise ValueError(f"Sibling checksum differs from the qualified digest: {name}")
-        # Keep the bytes that were compared. A sidecar replaced after this
+        # Keep the content that was compared. A sidecar replaced after this
         # point cannot reach the release; the archive copy is hashed below.
         archives[name] = archive
         sidecars[sidecar.name] = encoded(manifest)
-        sidecars[archive.with_suffix(".sha256").name] = expected_line
+        sidecars[archive.with_suffix(".sha256").name] = expected_line.encode()
     if targets != TARGETS:
         raise ValueError("Qualified candidate does not cover every supported target")
     output = Path(output).absolute()
@@ -524,19 +527,18 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
         shutil.copyfile(path, assets / name)
     for name, data in sidecars.items():
         (assets / name).write_bytes(data)
-    (assets / "SHA256SUMS").write_text("".join(f"{checksum}  {name}\n" for name, checksum in sorted(accepted["artifacts"].items())), encoding="utf-8")
+    (assets / "SHA256SUMS").write_bytes("".join(f"{checksum}  {name}\n" for name, checksum in sorted(accepted["artifacts"].items())).encode())
     (assets / "acceptance.json").write_bytes(encoded(accepted))
     # The copy is verified once more so a concurrent change of the evidence
     # directory cannot publish bytes that differ from the qualified digests.
     for name, checksum in accepted["artifacts"].items():
         verify_archive(assets / name, checksum)
     rows = "".join(f"| `{name}` | `{checksum}` |\n" for name, checksum in sorted(accepted["artifacts"].items()))
-    (output / "notes.md").write_text(
+    (output / "notes.md").write_bytes((
         notes + f"\n## Archives\n\nSource revision `{revision}`. The archives are unsigned; see the\n"
         f"[release policy](https://github.com/go-extras/goplsd/blob/{revision}/docs/releases.md).\n\n"
-        "| Archive | SHA-256 |\n| --- | --- |\n" + rows,
-        encoding="utf-8",
-    )
+        "| Archive | SHA-256 |\n| --- | --- |\n" + rows
+    ).encode())
     return {"version": version, "revision": revision, "prerelease": "-" in version, "notes": str(output / "notes.md"), "assets": sorted(str(path) for path in assets.iterdir())}
 
 

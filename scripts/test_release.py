@@ -198,7 +198,8 @@ class ReleaseTests(unittest.TestCase):
             archive = self.root / name
             checksum = release.digest(archive)
             archive.with_suffix(".manifest.json").write_bytes(release.encoded(release.verify_archive(archive, checksum)))
-            archive.with_suffix(".sha256").write_text(f"{checksum}  {name}\n", encoding="utf-8")
+            ending = "\r\n" if goos == "windows" else "\n"
+            archive.with_suffix(".sha256").write_bytes(f"{checksum}  {name}{ending}".encode())
         jobs = {"native": {"result": "success"}, "quality": {"result": "success"}}
         acceptance = self.root / "acceptance.json"
         acceptance.write_bytes(release.encoded(release.collect_evidence(self.root, jobs, "a" * 40)))
@@ -218,7 +219,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(staged["prerelease"])
         for name, checksum in accepted["artifacts"].items():
             self.assertEqual(release.digest(output / "assets" / name), checksum)
-            self.assertIn(f"{checksum}  {name}\n", (output / "assets" / "SHA256SUMS").read_text(encoding="utf-8"))
+            self.assertIn(f"{checksum}  {name}\n".encode(), (output / "assets" / "SHA256SUMS").read_bytes())
+            # Every published checksum file uses LF, including the Windows one.
+            self.assertEqual((output / "assets" / name).with_suffix(".sha256").read_bytes(), f"{checksum}  {name}\n".encode())
         notes = Path(staged["notes"]).read_text(encoding="utf-8")
         self.assertIn("First candidate.", notes)
         self.assertNotIn("Older notes.", notes)
@@ -234,7 +237,7 @@ class ReleaseTests(unittest.TestCase):
         for name, checksum in accepted["artifacts"].items():
             archive = self.root / name
             expected[archive.with_suffix(".manifest.json").name] = archive.with_suffix(".manifest.json").read_bytes()
-            expected[archive.with_suffix(".sha256").name] = archive.with_suffix(".sha256").read_bytes()
+            expected[archive.with_suffix(".sha256").name] = f"{checksum}  {name}\n".encode()
         original = shutil.copyfile
 
         def replace_sidecars_then_copy(source, destination):
