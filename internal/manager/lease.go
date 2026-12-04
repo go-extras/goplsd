@@ -435,6 +435,10 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 	var reconcile SnapshotReconcile
 	current := false
 	if retry != nil {
+		m.mu.Lock()
+		m.indexedProofAttempts++
+		e.indexedProofs++
+		m.mu.Unlock()
 		snapshot, current, reconcile, err = observeIndexedInputs(ctx, e.indexedInventory, session, metadata.Revision)
 	} else {
 		snapshot, err = m.scan(ctx, e)

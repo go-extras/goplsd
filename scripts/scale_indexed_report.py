@@ -118,10 +118,16 @@ def summarize(raw):
             )
             scans = [row["warmService"]["indexedInventoryScanDelta"] for row in passed
                      if "warmService" in row]
+            proofs = [row["warmService"]["indexedProofAttemptsDelta"] for row in passed
+                      if "warmService" in row and "indexedProofAttemptsDelta" in row["warmService"]]
             if scans:
                 if len(scans) != len(passed):
                     raise ValueError("only part of the operation cohort has inventory scan evidence")
                 summary["warmInventoryScans"] = distribution(scans)
+            if proofs:
+                if len(proofs) != len(passed):
+                    raise ValueError("only part of the operation cohort has checkout-proof attempt evidence")
+                summary["warmProofAttempts"] = distribution(proofs)
         else:
             summary["warmPairMs"] = distribution(queries, latency=True)
         if has_pair_operation_timings:

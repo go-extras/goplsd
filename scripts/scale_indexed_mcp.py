@@ -245,12 +245,14 @@ def service_state(args, runtime, env):
              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends),
              "indexedInventoryScans": status["manager"].get("indexedInventoryScans", 0),
              "indexedInventorySeeds": status["manager"].get("indexedInventorySeeds", 0),
+             "indexedProofAttempts": status["manager"].get("indexedProofAttempts", 0),
              "indexedCohortWaits": status["manager"].get("indexedCohortWaits", 0),
              "indexedCohortJoins": status["manager"].get("indexedCohortJoins", 0),
              "indexedCohortTimeouts": status["manager"].get("indexedCohortTimeouts", 0)}
     state["indexedContextProofs"] = {
         item["contextId"]: {key: item.get(key, 0) for key in (
-            "indexedInventoryScans", "indexedCohortWaits", "indexedCohortJoins", "indexedCohortTimeouts"
+            "indexedInventoryScans", "indexedProofAttempts", "indexedCohortWaits", "indexedCohortJoins",
+            "indexedCohortTimeouts"
         )}
         for item in contexts if item.get("indexed")
     }
@@ -405,7 +407,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                         row["warmCPUSeconds"] = cpu_change(warm, tree.cpu_seconds())
                         if warm_state_before is not None:
                             warm_state_after = service_state(args, runtime, env)
-                            counters = ("indexedInventoryScans", "indexedCohortWaits",
+                            counters = ("indexedInventoryScans", "indexedProofAttempts", "indexedCohortWaits",
                                         "indexedCohortJoins", "indexedCohortTimeouts")
                             deltas = {key + "Delta": warm_state_after[key] - warm_state_before[key]
                                       for key in counters}
