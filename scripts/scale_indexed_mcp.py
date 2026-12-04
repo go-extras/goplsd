@@ -26,6 +26,34 @@ ARMS = (shared.INDEPENDENT, SHARED, INDEXED)
 SCENARIOS = ("saved", "mixed-editor")
 CONTEXT_META = "go-extras.github.io/goplsd/context"
 ERROR_META = "go-extras.github.io/goplsd/error"
+SNAPSHOT_JOURNAL_FILESYSTEMS = frozenset(("ext4", "xfs", "btrfs", "tmpfs"))
+
+
+def linux_filesystem_type(path, mountinfo=Path("/proc/self/mountinfo")):
+    if os.uname().sysname != "Linux" or not mountinfo.exists():
+        return None
+    selected = None
+    for line in mountinfo.read_text(encoding="utf-8").splitlines():
+        left, right = line.split(" - ", 1)
+        fields = left.split()
+        mount = Path(fields[4].replace("\\040", " ").replace("\\134", "\\"))
+        try:
+            path.relative_to(mount)
+        except ValueError:
+            continue
+        if selected is None or len(mount.parts) > len(selected[0].parts):
+            selected = mount, right.split()[0]
+    return selected[1] if selected else "unknown"
+
+
+def filesystem_evidence(path):
+    filesystem = linux_filesystem_type(path)
+    if filesystem is None:
+        return {"prepared": "not recorded", "snapshotJournal": "not applicable"}
+    return {
+        "prepared": filesystem,
+        "snapshotJournal": ("eligible" if filesystem in SNAPSHOT_JOURNAL_FILESYSTEMS else "unsupported"),
+    }
 
 
 class IndexedMCP:
@@ -488,6 +516,7 @@ def evaluate(args):
               "brokerVCS": broker_vcs, "backendVCS": backend_vcs,
               "backendManifestSHA256": scale.digest(args.manifest), "harnessSHA256": scale.digest(Path(__file__)),
               "oracleSHA256": scale.digest(args.oracle), "platform": {"os": os.uname().sysname, "arch": os.uname().machine},
+              "filesystem": filesystem_evidence(args.prepared),
               "samples": {"memoryIntervalSeconds": .5, "warmRoundsPerContext": args.rounds,
                           "clientsPerWorktree": args.clients_per_worktree,
                           "operation": args.operation,

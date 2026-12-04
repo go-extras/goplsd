@@ -142,8 +142,11 @@ The indexed result is current under this explicit product contract:
 - edits that preserve both an old modification time and size are unsupported;
 - each latest request validates its own complete worktree source scope and
   relevant directory membership;
-- filesystem notifications only trigger early rebuilding and never prove
-  freshness;
+- macOS and Windows notifications only trigger early rebuilding;
+- on ext4, XFS, Btrfs, and tmpfs, a fail-closed Linux `SnapshotJournal` may
+  retain the proof from a complete scan and establish that no selected change
+  has occurred; unsupported or invalidated journals fall back to a complete
+  traversal;
 - dependencies and the SDK are checked on attach and after `go.mod`, `go.sum`,
   or `go.work` changes.
 

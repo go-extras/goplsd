@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 import compare_indexed_observations
 import scale
 import scale_artifact
+import scale_indexed_mcp
 import scale_indexed_report
 import scale_request_path
 import scale_scenario
@@ -21,6 +22,19 @@ import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "uname") and os.uname().sysname == "Linux",
+                         "mountinfo format is Linux-specific")
+    def test_indexed_harness_records_deepest_linux_filesystem(self):
+        with TemporaryDirectory() as directory:
+            mountinfo = Path(directory) / "mountinfo"
+            mountinfo.write_text(
+                "10 1 0:1 / / rw - overlay overlay rw\n"
+                "11 10 0:2 / /work rw - tmpfs tmpfs rw\n",
+                encoding="utf-8",
+            )
+            filesystem = scale_indexed_mcp.linux_filesystem_type(Path("/work/fixture"), mountinfo)
+        self.assertEqual(filesystem, "tmpfs")
+
     def test_service_cleanup_uses_control_shutdown_before_signals(self):
         class Process:
             pid = 42
@@ -111,6 +125,7 @@ class ScaleTests(unittest.TestCase):
                     {"ms": 56, "answerSHA256": "references",
                      "operationMs": {"definition": 28, "references": 42}},
                 ]],
+                "warmService": {"indexedInventoryScanDelta": 4},
                 "steady": [{"pssBytes": 1 << 20, "rootProcessCount": 2, "processCount": 2}],
                 "steadyPSSBytes": 1 << 20,
                 "peakPSSBytes": 1 << 20,
@@ -126,6 +141,7 @@ class ScaleTests(unittest.TestCase):
         self.assertEqual(summary["warmDefinitionMs"]["median"], 20)
         self.assertEqual(summary["warmReferencesMs"]["median"], 30)
         self.assertEqual(summary["warmDefinitionReferencesMs"]["median"], 50)
+        self.assertEqual(summary["warmInventoryScans"]["median"], 4)
 
     def test_indexed_report_does_not_infer_operations_from_probe_slots(self):
         raw = {
