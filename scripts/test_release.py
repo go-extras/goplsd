@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -225,6 +226,27 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn(checksum, notes)
         with self.assertRaisesRegex(ValueError, "already exists"):
             release.stage_release(self.root, acceptance, "v1.0.0-rc.1", "a" * 40, changelog, output)
+
+    def test_sidecar_replacement_after_validation_cannot_be_staged(self):
+        acceptance, changelog = self.candidate()
+        accepted = release.read_json(acceptance)
+        expected = {}
+        for name, checksum in accepted["artifacts"].items():
+            archive = self.root / name
+            expected[archive.with_suffix(".manifest.json").name] = archive.with_suffix(".manifest.json").read_bytes()
+            expected[archive.with_suffix(".sha256").name] = archive.with_suffix(".sha256").read_bytes()
+        original = shutil.copyfile
+
+        def replace_sidecars_then_copy(source, destination):
+            for name in expected:
+                (self.root / name).write_bytes(b"replaced after validation\n")
+            return original(source, destination)
+
+        output = self.root / "staged"
+        with mock.patch.object(release.shutil, "copyfile", side_effect=replace_sidecars_then_copy):
+            release.stage_release(self.root, acceptance, "v1.0.0-rc.1", "a" * 40, changelog, output)
+        for name, data in expected.items():
+            self.assertEqual((output / "assets" / name).read_bytes(), data)
 
     def test_stage_refuses_anything_but_the_qualified_candidate(self):
         def other_version(acceptance, changelog):

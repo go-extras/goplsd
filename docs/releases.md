@@ -233,6 +233,10 @@ The publishing workflow refuses to continue unless all of these hold:
   by a manual dispatch or the schedule on the default branch, and its revision
   is part of the default branch (a pull request candidate is built from a merge
   snapshot and is never publishable);
+- the workflow files of that revision equal those of the default branch. The
+  built-in workflow token cannot create a tag at a revision with different
+  workflow files, so a workflow change after qualification requires another
+  qualification;
 - no tag, release, or draft with this version exists;
 - [`scripts/release.py stage`](../scripts/release.py) recomputes the acceptance
   inventory from the retained test logs, soak reports and archives, and the

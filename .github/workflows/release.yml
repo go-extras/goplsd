@@ -67,6 +67,10 @@ jobs:
           assert run["event"] in ("workflow_dispatch", "schedule") and run["head_branch"] == branch, "qualify the default branch, not a pull request"
           revision = run["head_sha"]
           subprocess.run(["git", "merge-base", "--is-ancestor", revision, f"origin/{branch}"], check=True)
+          # The workflow token cannot create a tag at a revision whose workflow
+          # files differ from the default branch. Stop before anything is staged.
+          workflows = subprocess.run(["git", "diff", "--quiet", revision, f"origin/{branch}", "--", ".github/workflows"])
+          assert workflows.returncode == 0, "workflow files changed after this qualification; qualify the default branch again"
           # A missing tag is reported as 404. Any other answer, including a
           # failed request, stops the publication.
           tag = api(f"git/ref/tags/{version}")

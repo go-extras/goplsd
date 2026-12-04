@@ -492,7 +492,8 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
     if accepted["version"] != version:
         raise ValueError(f"Qualified candidate is {accepted['version']}, not {version}")
     notes = changelog_section(Path(changelog).read_text(encoding="utf-8"), version)
-    files = {}
+    archives = {}
+    sidecars = {}
     targets = set()
     for name, checksum in sorted(accepted["artifacts"].items()):
         archive = directory / str(portable_name(name))
@@ -504,11 +505,14 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
         sidecar = archive.with_suffix(".manifest.json")
         if sidecar.read_bytes() != encoded(manifest):
             raise ValueError(f"Sibling manifest differs from the archived manifest: {sidecar.name}")
-        expected_line = f"{checksum}  {name}\n"
-        if archive.with_suffix(".sha256").read_text(encoding="utf-8") != expected_line:
+        expected_line = f"{checksum}  {name}\n".encode()
+        if archive.with_suffix(".sha256").read_bytes() != expected_line:
             raise ValueError(f"Sibling checksum differs from the qualified digest: {name}")
-        for path in (archive, sidecar, archive.with_suffix(".sha256")):
-            files[path.name] = path
+        # Keep the bytes that were compared. A sidecar replaced after this
+        # point cannot reach the release; the archive copy is hashed below.
+        archives[name] = archive
+        sidecars[sidecar.name] = encoded(manifest)
+        sidecars[archive.with_suffix(".sha256").name] = expected_line
     if targets != TARGETS:
         raise ValueError("Qualified candidate does not cover every supported target")
     output = Path(output).absolute()
@@ -516,8 +520,10 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
         raise ValueError("Staging destination already exists; select a new directory")
     assets = output / "assets"
     assets.mkdir(parents=True)
-    for name, path in files.items():
+    for name, path in archives.items():
         shutil.copyfile(path, assets / name)
+    for name, data in sidecars.items():
+        (assets / name).write_bytes(data)
     (assets / "SHA256SUMS").write_text("".join(f"{checksum}  {name}\n" for name, checksum in sorted(accepted["artifacts"].items())), encoding="utf-8")
     (assets / "acceptance.json").write_bytes(encoded(accepted))
     # The copy is verified once more so a concurrent change of the evidence
