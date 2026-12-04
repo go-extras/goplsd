@@ -199,6 +199,17 @@ def save_probe(peer, path, marker, preserve_mtime, package="fixture", query="Pro
     return dict(row, saveToCorrectMs=millis(start), preservedSizeAndMtime=preserve_mtime)
 
 
+def measure_saves(args, peer, path, record):
+    record("ordinary_save", lambda: save_probe(peer, path, "SaveProbe", False))
+    if args.include_same_stat:
+        record("same_size_mtime_save", lambda: save_probe(peer, path, "DiskProbe", True))
+        return
+    # The optional same-stat control used to restore the baseline fixture as a
+    # side effect. Keep later reconnect/editor phases independent of that
+    # research-only flag and wait until the ordinary supported save is visible.
+    save_probe(peer, path, "DiskProbe", False)
+
+
 def request_suite(args, runtime, env, roots, record):
     main = roots[0]
     generator = random.Random(args.seed)
@@ -214,10 +225,7 @@ def request_suite(args, runtime, env, roots, record):
         record("independent_projects", lambda: attach_cell(args, runtime, env, targets, args.rounds, generator))
     with connect(args, runtime, env, root=main) as (peer, _):
         record("warm_request", lambda: {"queries": [semantic(peer, "DiskProbe") for _ in range(args.rounds * 5)]})
-        file = main / "probe.go"
-        record("ordinary_save", lambda: save_probe(peer, file, "SaveProbe", False))
-        if args.include_same_stat:
-            record("same_size_mtime_save", lambda: save_probe(peer, file, "DiskProbe", True))
+        measure_saves(args, peer, main / "probe.go", record)
 
     def reconnect():
         rows = []

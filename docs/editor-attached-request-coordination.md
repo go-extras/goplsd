@@ -2,12 +2,13 @@
 
 ## Outcome
 
-Editor-attached MCP requests no longer hold the editor semantic lane while they
-traverse the checkout before dispatch or validate it after the native result.
-Concurrent callers share the physical freshness observation that starts after
-they enroll. Result publication still reacquires the lane and compares the
-current editor and disk sequences, so a save or overlay mutation rejects an
-older result.
+Editor-attached MCP requests no longer hold the editor semantic lane while the
+coordinated observation traverses the checkout before dispatch or after the
+native result. Concurrent callers share the physical freshness observation that
+starts after they enroll. A detected disk change is still synchronized with the
+native session and verified by a final scan while the lane is held. Result
+publication compares the current editor and disk sequences, so a save or
+overlay mutation rejects an older result.
 
 On the pinned `golang/tools` corpus, five order-balanced Linux pairs reduced
 the per-query p50 by **75.6%**, p95 by **82.3%**, concurrent-burst p50 by
@@ -39,8 +40,9 @@ The retained path now uses one session-owned
    after a scan starts waits for the next scan instead of borrowing earlier
    evidence.
 2. The request enters the lane and commits the observation only if the captured
-   disk sequence and inventory still match. One bounded retry handles a race
-   with a concurrent publication.
+   disk sequence and inventory still match. When disk state changed, this
+   commit performs native synchronization and its final verification scan in
+   the lane. One bounded retry handles a race with a concurrent publication.
 3. After the native result, the request releases the lane, takes a new
    observation, and then reacquires the lane.
 4. The existing metadata fence compares context, backend generation, native

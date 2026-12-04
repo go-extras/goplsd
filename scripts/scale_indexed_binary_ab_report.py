@@ -32,6 +32,9 @@ def summarize(raw):
         values = [sample["ms"] for client in row["warm"] for sample in client]
         if len(values) != raw["workload"]["contexts"] * raw["workload"]["requestsPerAgent"]:
             raise ValueError("A/B cell has an incomplete request cohort")
+        steady_pss = row.get("steadyPSSBytes")
+        if steady_pss is None:
+            raise ValueError("A/B cell has no steady PSS measurement")
         cell = {
             "repeat": item["repeat"],
             "position": item["position"],
@@ -42,7 +45,7 @@ def summarize(raw):
             "attachCPUSeconds": row["attachCPUSeconds"],
             "warmWallSeconds": row["warmWallMs"] / 1000,
             "warmCPUSeconds": row["warmCPUSeconds"],
-            "steadyPSSMiB": row["steadyPSSBytes"] / (1 << 20),
+            "steadyPSSMiB": steady_pss / (1 << 20),
         }
         if "warmService" in row:
             cell["inventoryScans"] = row["warmService"]["indexedInventoryScanDelta"]

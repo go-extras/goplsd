@@ -105,10 +105,12 @@ repeating the traversal. Detected disk changes are sent to the selected editor
 session without closing or reopening its unsaved documents. Rebuilding a
 saved-file keeper never replays, saves or replaces another client's overlays.
 Concurrent attached requests may share the physical observation only when they
-enroll before that observation starts. Filesystem I/O does not occupy the
-editor's semantic lane. Each result reacquires that lane and checks the current
-disk and document sequences before publication, so an intervening disk or
-overlay change rejects the older result instead of returning it as current.
+enroll before that observation starts. The coordinated pre-request and
+post-result observations do not occupy the editor's semantic lane. If an
+observation detects a disk change, native synchronization and the final
+verification scan still run in the lane. Each result checks the current disk
+and document sequences before publication, so an intervening disk or overlay
+change rejects the older result instead of returning it as current.
 Automatic process recycling respects live editor pins; exhausting the retained
 native-session budget can require explicit reconnect rather than unbounded
 growth or silent loss of unsaved state. The process-lifetime budget counts both

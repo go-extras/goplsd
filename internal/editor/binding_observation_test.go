@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -47,35 +48,41 @@ func TestAttachedAgentObservesBeforeSemanticLane(t *testing.T) {
 }
 
 func TestEditorRefreshInputsShareConcurrentObservation(t *testing.T) {
-	c := qt.New(t)
-	s := refreshingProxy(t).session
-	var scans atomic.Int32
-	s.refreshInputs = watch.NewCheckoutSnapshotObservation(s.watchOptions, s.inventory, func(snapshot watch.Snapshot) {
-		scans.Add(1)
-		s.recordInputScan(snapshot)
-	})
-	t.Cleanup(s.refreshInputs.Close)
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		s := refreshingProxy(t).session
+		var scans atomic.Int32
+		s.refreshInputs = watch.NewCheckoutSnapshotObservation(s.watchOptions, s.inventory, func(snapshot watch.Snapshot) {
+			scans.Add(1)
+			s.recordInputScan(snapshot)
+		})
+		defer s.refreshInputs.Close()
 
-	const callers = 8
-	start := make(chan struct{})
-	results := make(chan error, callers)
-	for range callers {
-		go func() {
-			<-start
-			_, err := s.observeInputs(t.Context(), s.inventory)
-			results <- err
-		}()
-	}
-	close(start)
-	for range callers {
-		c.Assert(<-results, qt.IsNil)
-	}
-	c.Assert(scans.Load(), qt.Equals, int32(1))
-	s.mu.Lock()
-	info := s.info
-	s.mu.Unlock()
-	c.Assert(info.DiskProofs, qt.Equals, uint64(callers))
-	c.Assert(info.DiskScans, qt.Equals, uint64(1))
+		const callers = 8
+		start := make(chan struct{})
+		results := make(chan error, callers)
+		for range callers {
+			go func() {
+				<-start
+				_, err := s.observeInputs(t.Context(), s.inventory)
+				results <- err
+			}()
+		}
+		close(start)
+		// Fake time cannot advance to the observation cohort timer until every
+		// runnable caller has enrolled or blocked. The exact-one-scan assertion
+		// therefore tests a controlled cohort rather than scheduler timing.
+		synctest.Wait()
+		for range callers {
+			c.Assert(<-results, qt.IsNil)
+		}
+		c.Assert(scans.Load(), qt.Equals, int32(1))
+		s.mu.Lock()
+		info := s.info
+		s.mu.Unlock()
+		c.Assert(info.DiskProofs, qt.Equals, uint64(callers))
+		c.Assert(info.DiskScans, qt.Equals, uint64(1))
+	})
 }
 
 func TestAttachedResultObservationReleasesLaneAndRejectsConcurrentMutation(t *testing.T) {

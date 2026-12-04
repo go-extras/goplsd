@@ -65,6 +65,19 @@ class BinaryABReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate repeat/build"):
             report.summarize(raw)
 
+    @patch.object(report.report, "validated")
+    def test_rejects_completed_cell_without_steady_pss(self, validated):
+        validated.return_value = {
+            "warm": [[{"ms": 1}]],
+            "initial": [{"elapsedMs": 1}],
+            "attachCPUSeconds": 1,
+            "warmWallMs": 1,
+            "warmCPUSeconds": 1,
+            "steadyPSSBytes": None,
+        }
+        with self.assertRaisesRegex(ValueError, "no steady PSS measurement"):
+            report.summarize(self.raw())
+
 
 if __name__ == "__main__":
     unittest.main()
