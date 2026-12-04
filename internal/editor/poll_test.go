@@ -186,6 +186,7 @@ func TestEditorRefreshRetriesReversionAfterFenceCancellation(t *testing.T) {
 	refreshed := make(chan error, 1)
 	go func() { refreshed <- s.refresh(ctx) }()
 	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "gopls/sessions")
 	cancel()
 	c.Assert(<-refreshed, qt.ErrorIs, context.Canceled)
 
