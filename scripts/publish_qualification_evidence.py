@@ -13,6 +13,7 @@ PRIVATE_PATH = re.compile(
     r"|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/])"
 )
 PRIVATE_KEYS = {"dockercontext", "hostname", "host_name", "sshhost"}
+PUBLICATION_ONLY_FIELDS = {("broker", "build")}
 
 
 def digest(path):
@@ -23,19 +24,26 @@ def digest(path):
     return value.hexdigest()
 
 
-def sanitize(value, path=()):
+def sanitize(value, path=(), redacted=None):
+    if redacted is None:
+        redacted = []
     if isinstance(value, dict):
         clean = {}
         for key, child in value.items():
+            child_path = (*path, str(key))
             folded = str(key).replace("-", "").replace("_", "").lower()
             if folded in PRIVATE_KEYS:
-                raise ValueError(f"private machine field at {'.'.join((*path, str(key)))}")
+                raise ValueError(f"private machine field at {'.'.join(child_path)}")
             if path and path[-1] in {"platform", "system"} and key == "release":
+                redacted.append(".".join(child_path))
                 continue
-            clean[key] = sanitize(child, (*path, str(key)))
+            if child_path in PUBLICATION_ONLY_FIELDS:
+                redacted.append(".".join(child_path))
+                continue
+            clean[key] = sanitize(child, child_path, redacted)
         return clean
     if isinstance(value, list):
-        return [sanitize(child, (*path, str(index))) for index, child in enumerate(value)]
+        return [sanitize(child, (*path, str(index)), redacted) for index, child in enumerate(value)]
     if isinstance(value, str):
         if PRIVATE_PATH.search(value) or "ssh://" in value or "file://" in value:
             raise ValueError(f"private machine value at {'.'.join(path)}")
@@ -44,12 +52,13 @@ def sanitize(value, path=()):
 
 def publish(source):
     raw = json.loads(source.read_text(encoding="utf-8"))
-    clean = sanitize(raw)
+    redacted = []
+    clean = sanitize(raw, redacted=redacted)
     if not isinstance(clean, dict):
         raise ValueError("qualification evidence must be a JSON object")
     clean["publication"] = {
         "sourceSHA256": digest(source),
-        "redactedFields": ["platform.release", "system.release"],
+        "redactedFields": sorted(redacted),
     }
     return clean
 

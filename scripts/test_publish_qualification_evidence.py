@@ -22,6 +22,7 @@ class PublicationTests(unittest.TestCase):
 
         self.assertEqual(result["platform"], {"os": "Linux", "arch": "arm64"})
         self.assertEqual(result["samples"], [{"latencyMs": 12.5}])
+        self.assertEqual(result["publication"]["redactedFields"], ["platform.release"])
         self.assertEqual(
             result["publication"]["sourceSHA256"],
             source_digest,
@@ -41,6 +42,17 @@ class PublicationTests(unittest.TestCase):
                 source.write_text(json.dumps(raw), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "private machine"):
                     publication.publish(source)
+
+    def test_removes_redundant_broker_build_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "raw.json"
+            source.write_text(json.dumps({
+                "broker": {"build": "/workspace/goplsd", "sha256": "abc"},
+            }), encoding="utf-8")
+            result = publication.publish(source)
+
+        self.assertEqual(result["broker"], {"sha256": "abc"})
+        self.assertEqual(result["publication"]["redactedFields"], ["broker.build"])
 
 
 if __name__ == "__main__":
