@@ -3,10 +3,11 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 
@@ -24,6 +25,53 @@ def build_vcs(go, binary):
         for line in info.splitlines()
         if line.startswith("\tbuild\tvcs.") and "=" in line
     )
+
+
+@contextmanager
+def service(args, runtime, env, log):
+    """Run an owned broker and bound teardown independently of product shutdown."""
+    command = [
+        args.broker,
+        "serve",
+        "--runtime-dir", runtime,
+        "--config-dir", runtime / "config",
+        "--backend", args.backend,
+        "--backend-manifest", args.manifest,
+        "--go", args.go,
+        "--max-contexts", "24",
+        "--max-initializing", "6",
+    ]
+    process = subprocess.Popen(
+        command,
+        cwd=runtime,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=log,
+        start_new_session=True,
+    )
+    try:
+        scale.wait_for_socket(runtime / "broker.sock", process, args.timeout)
+        yield
+    finally:
+        if process.poll() is None:
+            try:
+                subprocess.run(
+                    [args.broker, "shutdown", "--runtime-dir", runtime],
+                    cwd=runtime,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=log,
+                    check=False,
+                    timeout=30,
+                )
+            except subprocess.TimeoutExpired:
+                pass
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError("owned qualification broker did not terminate") from error
 
 
 def counter_state(args, runtime, env):
@@ -62,7 +110,7 @@ def run_repeat(args, fixture, expected, repeat):
         runtime = Path(scratch).resolve()
         env = oracle.environment(runtime, args.go, args.prepared)
         env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
-        with tempfile.TemporaryFile() as log, scale_request_path.serve(args, runtime, env, log):
+        with tempfile.TemporaryFile() as log, service(args, runtime, env, log):
             config = runtime / "project.json"
             scale.dump(config, {
                 "root": str(args.prepared / "repository"),
@@ -86,6 +134,8 @@ def run_repeat(args, fixture, expected, repeat):
                     benchmark.observe_query(client, probes[0])
                     clients.append(client)
 
+                print(f"attached={len(clients)}", flush=True)
+
                 before = counter_state(args, runtime, env)
                 gate = threading.Barrier(len(clients))
                 with ThreadPoolExecutor(max_workers=len(clients)) as pool:
@@ -95,6 +145,11 @@ def run_repeat(args, fixture, expected, repeat):
                     ]
                     answers = [job.result()[0] for job in jobs]
                 after = counter_state(args, runtime, env)
+
+                print(
+                    f"requests={len(answers)} proof-attempts={after['indexedProofAttempts'] - before['indexedProofAttempts']}",
+                    flush=True,
+                )
 
         changes = delta(before, after)
         correct = len(answers) == args.contexts and all(answer.get("answerSHA256") for answer in answers)
