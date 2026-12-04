@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">Persistent semantic-cache storage comparison</title>
+<desc id="desc">Four logarithmic bar charts compare durable write latency, warm verified-answer latency, process memory, and disk size across eight storage engines on Linux and macOS.</desc>
+<rect width="100%" height="100%" fill="#0d1117"/>
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;fill:#c9d1d9}.title{font-size:30px;font-weight:700;fill:#f0f6fc}.subtitle{font-size:15px;fill:#8b949e}.panel{font-size:19px;font-weight:650;fill:#f0f6fc}.engine{font-size:12px}.value{font-size:11px;font-weight:600;fill:#f0f6fc}.axis{stroke:#30363d;stroke-width:1}.note{font-size:12px;fill:#8b949e}</style>
+<text x="56" y="54" class="title">Persistent semantic-cache storage study</text>
+<text x="56" y="82" class="subtitle">Five runs per platform · lower is better · logarithmic bar length · Linux memory is PSS; macOS memory is RSS</text>
+<rect x="56" y="122" width="660" height="350" rx="12" fill="#161b22" stroke="#30363d"/>
+<text x="78" y="156" class="panel">Initial durable write (ms)</text>
+<line x1="78" y1="407" x2="694" y2="407" class="axis"/>
+<rect x="92.0" y="295.4" width="23.0" height="111.6" rx="3" fill="#2f6feb" opacity="0.58"/>
+<text x="103.5" y="290.4" text-anchor="middle" class="value">625</text>
+<rect x="118.0" y="282.5" width="23.0" height="124.5" rx="3" fill="#2f6feb" opacity="1"/>
+<text x="129.5" y="266.5" text-anchor="middle" class="value">1,318</text>
+<text x="116.5" y="425" text-anchor="end" transform="rotate(-35 116.5 425)" class="engine">sql-inline</text>
+<rect x="169.0" y="279.9" width="23.0" height="127.1" rx="3" fill="#58a6ff" opacity="0.58"/>
+<text x="180.5" y="274.9" text-anchor="middle" class="value">1,526</text>
+<rect x="195.0" y="279.2" width="23.0" height="127.8" rx="3" fill="#58a6ff" opacity="1"/>
+<text x="206.5" y="263.2" text-anchor="middle" class="value">1,593</text>
+<text x="193.5" y="425" text-anchor="end" transform="rotate(-35 193.5 425)" class="engine">sql-cas</text>
+<rect x="246.0" y="281.4" width="23.0" height="125.6" rx="3" fill="#3fb950" opacity="0.58"/>
+<text x="257.5" y="276.4" text-anchor="middle" class="value">1,403</text>
+<rect x="272.0" y="262.7" width="23.0" height="144.3" rx="3" fill="#3fb950" opacity="1"/>
+<text x="283.5" y="246.7" text-anchor="middle" class="value">4,127</text>
+<text x="270.5" y="425" text-anchor="end" transform="rotate(-35 270.5 425)" class="engine">bbolt</text>
+<rect x="323.0" y="324.2" width="23.0" height="82.8" rx="3" fill="#a371f7" opacity="0.58"/>
+<text x="334.5" y="319.2" text-anchor="middle" class="value">118</text>
+<rect x="349.0" y="304.6" width="23.0" height="102.4" rx="3" fill="#a371f7" opacity="1"/>
+<text x="360.5" y="288.6" text-anchor="middle" class="value">366</text>
+<text x="347.5" y="425" text-anchor="end" transform="rotate(-35 347.5 425)" class="engine">pebble</text>
+<rect x="400.0" y="314.0" width="23.0" height="93.0" rx="3" fill="#d29922" opacity="0.58"/>
+<text x="411.5" y="309.0" text-anchor="middle" class="value">213</text>
+<rect x="426.0" y="297.3" width="23.0" height="109.7" rx="3" fill="#d29922" opacity="1"/>
+<text x="437.5" y="281.3" text-anchor="middle" class="value">560</text>
+<text x="424.5" y="425" text-anchor="end" transform="rotate(-35 424.5 425)" class="engine">badger</text>
+<rect x="477.0" y="203.4" width="23.0" height="203.6" rx="3" fill="#8b949e" opacity="0.58"/>
+<text x="488.5" y="198.4" text-anchor="middle" class="value">126,279</text>
+<rect x="503.0" y="202.0" width="23.0" height="205.0" rx="3" fill="#8b949e" opacity="1"/>
+<text x="514.5" y="186.0" text-anchor="middle" class="value">136,692</text>
+<text x="501.5" y="425" text-anchor="end" transform="rotate(-35 501.5 425)" class="engine">filesystem</text>
+<rect x="554.0" y="304.9" width="23.0" height="102.1" rx="3" fill="#f778ba" opacity="0.58"/>
+<text x="565.5" y="299.9" text-anchor="middle" class="value">360</text>
+<rect x="580.0" y="288.6" width="23.0" height="118.4" rx="3" fill="#f778ba" opacity="1"/>
+<text x="591.5" y="272.6" text-anchor="middle" class="value">923</text>
+<text x="578.5" y="425" text-anchor="end" transform="rotate(-35 578.5 425)" class="engine">duck-structured</text>
+<rect x="631.0" y="313.2" width="23.0" height="93.8" rx="3" fill="#f85149" opacity="0.58"/>
+<text x="642.5" y="308.2" text-anchor="middle" class="value">223</text>
+<rect x="657.0" y="296.7" width="23.0" height="110.3" rx="3" fill="#f85149" opacity="1"/>
+<text x="668.5" y="280.7" text-anchor="middle" class="value">578</text>
+<text x="655.5" y="425" text-anchor="end" transform="rotate(-35 655.5 425)" class="engine">duck-artifact</text>
+<rect x="78" y="445" width="16" height="10" fill="#58a6ff" opacity="0.58"/>
+<text x="100" y="455" class="note">darwin/arm64</text>
+<rect x="233" y="445" width="16" height="10" fill="#58a6ff" opacity="1"/>
+<text x="255" y="455" class="note">linux/x86_64</text>
+<rect x="760" y="122" width="660" height="350" rx="12" fill="#161b22" stroke="#30363d"/>
+<text x="782" y="156" class="panel">Warm first verified answers (ms)</text>
+<line x1="782" y1="407" x2="1398" y2="407" class="axis"/>
+<rect x="796.0" y="324.7" width="23.0" height="82.3" rx="3" fill="#2f6feb" opacity="0.58"/>
+<text x="807.5" y="319.7" text-anchor="middle" class="value">9.13</text>
+<rect x="822.0" y="294.4" width="23.0" height="112.6" rx="3" fill="#2f6feb" opacity="1"/>
+<text x="833.5" y="278.4" text-anchor="middle" class="value">22.8</text>
+<text x="820.5" y="425" text-anchor="end" transform="rotate(-35 820.5 425)" class="engine">sql-inline</text>
+<rect x="873.0" y="318.7" width="23.0" height="88.3" rx="3" fill="#58a6ff" opacity="0.58"/>
+<text x="884.5" y="313.7" text-anchor="middle" class="value">11.0</text>
+<rect x="899.0" y="292.6" width="23.0" height="114.4" rx="3" fill="#58a6ff" opacity="1"/>
+<text x="910.5" y="276.6" text-anchor="middle" class="value">24.1</text>
+<text x="897.5" y="425" text-anchor="end" transform="rotate(-35 897.5 425)" class="engine">sql-cas</text>
+<rect x="950.0" y="330.0" width="23.0" height="77.0" rx="3" fill="#3fb950" opacity="0.58"/>
+<text x="961.5" y="325.0" text-anchor="middle" class="value">7.75</text>
+<rect x="976.0" y="289.9" width="23.0" height="117.1" rx="3" fill="#3fb950" opacity="1"/>
+<text x="987.5" y="273.9" text-anchor="middle" class="value">26.0</text>
+<text x="974.5" y="425" text-anchor="end" transform="rotate(-35 974.5 425)" class="engine">bbolt</text>
+<rect x="1027.0" y="321.5" width="23.0" height="85.5" rx="3" fill="#a371f7" opacity="0.58"/>
+<text x="1038.5" y="316.5" text-anchor="middle" class="value">10.1</text>
+<rect x="1053.0" y="286.3" width="23.0" height="120.7" rx="3" fill="#a371f7" opacity="1"/>
+<text x="1064.5" y="270.3" text-anchor="middle" class="value">28.9</text>
+<text x="1051.5" y="425" text-anchor="end" transform="rotate(-35 1051.5 425)" class="engine">pebble</text>
+<rect x="1104.0" y="322.5" width="23.0" height="84.5" rx="3" fill="#d29922" opacity="0.58"/>
+<text x="1115.5" y="317.5" text-anchor="middle" class="value">9.78</text>
+<rect x="1130.0" y="290.8" width="23.0" height="116.2" rx="3" fill="#d29922" opacity="1"/>
+<text x="1141.5" y="274.8" text-anchor="middle" class="value">25.3</text>
+<text x="1128.5" y="425" text-anchor="end" transform="rotate(-35 1128.5 425)" class="engine">badger</text>
+<rect x="1181.0" y="318.3" width="23.0" height="88.7" rx="3" fill="#8b949e" opacity="0.58"/>
+<text x="1192.5" y="313.3" text-anchor="middle" class="value">11.1</text>
+<rect x="1207.0" y="283.8" width="23.0" height="123.2" rx="3" fill="#8b949e" opacity="1"/>
+<text x="1218.5" y="267.8" text-anchor="middle" class="value">31.1</text>
+<text x="1205.5" y="425" text-anchor="end" transform="rotate(-35 1205.5 425)" class="engine">filesystem</text>
+<rect x="1258.0" y="226.5" width="23.0" height="180.5" rx="3" fill="#f778ba" opacity="0.58"/>
+<text x="1269.5" y="221.5" text-anchor="middle" class="value">160</text>
+<rect x="1284.0" y="219.5" width="23.0" height="187.5" rx="3" fill="#f778ba" opacity="1"/>
+<text x="1295.5" y="203.5" text-anchor="middle" class="value">195</text>
+<text x="1282.5" y="425" text-anchor="end" transform="rotate(-35 1282.5 425)" class="engine">duck-structured</text>
+<rect x="1335.0" y="211.7" width="23.0" height="195.3" rx="3" fill="#f85149" opacity="0.58"/>
+<text x="1346.5" y="206.7" text-anchor="middle" class="value">243</text>
+<rect x="1361.0" y="202.0" width="23.0" height="205.0" rx="3" fill="#f85149" opacity="1"/>
+<text x="1372.5" y="186.0" text-anchor="middle" class="value">320</text>
+<text x="1359.5" y="425" text-anchor="end" transform="rotate(-35 1359.5 425)" class="engine">duck-artifact</text>
+<rect x="782" y="445" width="16" height="10" fill="#58a6ff" opacity="0.58"/>
+<text x="804" y="455" class="note">darwin/arm64</text>
+<rect x="937" y="445" width="16" height="10" fill="#58a6ff" opacity="1"/>
+<text x="959" y="455" class="note">linux/x86_64</text>
+<rect x="56" y="508" width="660" height="350" rx="12" fill="#161b22" stroke="#30363d"/>
+<text x="78" y="542" class="panel">Steady process memory (MiB)</text>
+<line x1="78" y1="793" x2="694" y2="793" class="axis"/>
+<rect x="92.0" y="639.9" width="23.0" height="153.1" rx="3" fill="#2f6feb" opacity="0.58"/>
+<text x="103.5" y="634.9" text-anchor="middle" class="value">38.4</text>
+<rect x="118.0" y="635.2" width="23.0" height="157.8" rx="3" fill="#2f6feb" opacity="1"/>
+<text x="129.5" y="619.2" text-anchor="middle" class="value">43.2</text>
+<text x="116.5" y="811" text-anchor="end" transform="rotate(-35 116.5 811)" class="engine">sql-inline</text>
+<rect x="169.0" y="642.2" width="23.0" height="150.8" rx="3" fill="#58a6ff" opacity="0.58"/>
+<text x="180.5" y="637.2" text-anchor="middle" class="value">36.3</text>
+<rect x="195.0" y="634.5" width="23.0" height="158.5" rx="3" fill="#58a6ff" opacity="1"/>
+<text x="206.5" y="618.5" text-anchor="middle" class="value">43.9</text>
+<text x="193.5" y="811" text-anchor="end" transform="rotate(-35 193.5 811)" class="engine">sql-cas</text>
+<rect x="246.0" y="648.6" width="23.0" height="144.4" rx="3" fill="#3fb950" opacity="0.58"/>
+<text x="257.5" y="643.6" text-anchor="middle" class="value">31.0</text>
+<rect x="272.0" y="640.5" width="23.0" height="152.5" rx="3" fill="#3fb950" opacity="1"/>
+<text x="283.5" y="624.5" text-anchor="middle" class="value">37.9</text>
+<text x="270.5" y="811" text-anchor="end" transform="rotate(-35 270.5 811)" class="engine">bbolt</text>
+<rect x="323.0" y="628.9" width="23.0" height="164.1" rx="3" fill="#a371f7" opacity="0.58"/>
+<text x="334.5" y="623.9" text-anchor="middle" class="value">50.3</text>
+<rect x="349.0" y="628.2" width="23.0" height="164.8" rx="3" fill="#a371f7" opacity="1"/>
+<text x="360.5" y="612.2" text-anchor="middle" class="value">51.2</text>
+<text x="347.5" y="811" text-anchor="end" transform="rotate(-35 347.5 811)" class="engine">pebble</text>
+<rect x="400.0" y="589.5" width="23.0" height="203.5" rx="3" fill="#d29922" opacity="0.58"/>
+<text x="411.5" y="584.5" text-anchor="middle" class="value">131</text>
+<rect x="426.0" y="588.0" width="23.0" height="205.0" rx="3" fill="#d29922" opacity="1"/>
+<text x="437.5" y="572.0" text-anchor="middle" class="value">136</text>
+<text x="424.5" y="811" text-anchor="end" transform="rotate(-35 424.5 811)" class="engine">badger</text>
+<rect x="477.0" y="648.0" width="23.0" height="145.0" rx="3" fill="#8b949e" opacity="0.58"/>
+<text x="488.5" y="643.0" text-anchor="middle" class="value">31.5</text>
+<rect x="503.0" y="639.4" width="23.0" height="153.6" rx="3" fill="#8b949e" opacity="1"/>
+<text x="514.5" y="623.4" text-anchor="middle" class="value">38.9</text>
+<text x="501.5" y="811" text-anchor="end" transform="rotate(-35 501.5 811)" class="engine">filesystem</text>
+<rect x="554.0" y="602.9" width="23.0" height="190.1" rx="3" fill="#f778ba" opacity="0.58"/>
+<text x="565.5" y="597.9" text-anchor="middle" class="value">94.9</text>
+<rect x="580.0" y="598.0" width="23.0" height="195.0" rx="3" fill="#f778ba" opacity="1"/>
+<text x="591.5" y="582.0" text-anchor="middle" class="value">107</text>
+<text x="578.5" y="811" text-anchor="end" transform="rotate(-35 578.5 811)" class="engine">duck-structured</text>
+<rect x="631.0" y="600.2" width="23.0" height="192.8" rx="3" fill="#f85149" opacity="0.58"/>
+<text x="642.5" y="595.2" text-anchor="middle" class="value">101</text>
+<rect x="657.0" y="593.1" width="23.0" height="199.9" rx="3" fill="#f85149" opacity="1"/>
+<text x="668.5" y="577.1" text-anchor="middle" class="value">120</text>
+<text x="655.5" y="811" text-anchor="end" transform="rotate(-35 655.5 811)" class="engine">duck-artifact</text>
+<rect x="78" y="831" width="16" height="10" fill="#58a6ff" opacity="0.58"/>
+<text x="100" y="841" class="note">darwin/arm64</text>
+<rect x="233" y="831" width="16" height="10" fill="#58a6ff" opacity="1"/>
+<text x="255" y="841" class="note">linux/x86_64</text>
+<rect x="760" y="508" width="660" height="350" rx="12" fill="#161b22" stroke="#30363d"/>
+<text x="782" y="542" class="panel">Store size (MiB)</text>
+<line x1="782" y1="793" x2="1398" y2="793" class="axis"/>
+<rect x="796.0" y="612.5" width="23.0" height="180.5" rx="3" fill="#2f6feb" opacity="0.58"/>
+<text x="807.5" y="607.5" text-anchor="middle" class="value">44.6</text>
+<rect x="822.0" y="612.5" width="23.0" height="180.5" rx="3" fill="#2f6feb" opacity="1"/>
+<text x="833.5" y="596.5" text-anchor="middle" class="value">44.6</text>
+<text x="820.5" y="811" text-anchor="end" transform="rotate(-35 820.5 811)" class="engine">sql-inline</text>
+<rect x="873.0" y="612.7" width="23.0" height="180.3" rx="3" fill="#58a6ff" opacity="0.58"/>
+<text x="884.5" y="607.7" text-anchor="middle" class="value">44.5</text>
+<rect x="899.0" y="612.7" width="23.0" height="180.3" rx="3" fill="#58a6ff" opacity="1"/>
+<text x="910.5" y="596.7" text-anchor="middle" class="value">44.4</text>
+<text x="897.5" y="811" text-anchor="end" transform="rotate(-35 897.5 811)" class="engine">sql-cas</text>
+<rect x="950.0" y="589.9" width="23.0" height="203.1" rx="3" fill="#3fb950" opacity="0.58"/>
+<text x="961.5" y="584.9" text-anchor="middle" class="value">72.6</text>
+<rect x="976.0" y="588.0" width="23.0" height="205.0" rx="3" fill="#3fb950" opacity="1"/>
+<text x="987.5" y="572.0" text-anchor="middle" class="value">75.6</text>
+<text x="974.5" y="811" text-anchor="end" transform="rotate(-35 974.5 811)" class="engine">bbolt</text>
+<rect x="1027.0" y="600.8" width="23.0" height="192.2" rx="3" fill="#a371f7" opacity="0.58"/>
+<text x="1038.5" y="595.8" text-anchor="middle" class="value">57.4</text>
+<rect x="1053.0" y="600.8" width="23.0" height="192.2" rx="3" fill="#a371f7" opacity="1"/>
+<text x="1064.5" y="584.8" text-anchor="middle" class="value">57.4</text>
+<text x="1051.5" y="811" text-anchor="end" transform="rotate(-35 1051.5 811)" class="engine">pebble</text>
+<rect x="1104.0" y="638.9" width="23.0" height="154.1" rx="3" fill="#d29922" opacity="0.58"/>
+<text x="1115.5" y="633.9" text-anchor="middle" class="value">25.1</text>
+<rect x="1130.0" y="639.7" width="23.0" height="153.3" rx="3" fill="#d29922" opacity="1"/>
+<text x="1141.5" y="623.7" text-anchor="middle" class="value">24.7</text>
+<text x="1128.5" y="811" text-anchor="end" transform="rotate(-35 1128.5 811)" class="engine">badger</text>
+<rect x="1181.0" y="633.4" width="23.0" height="159.6" rx="3" fill="#8b949e" opacity="0.58"/>
+<text x="1192.5" y="628.4" text-anchor="middle" class="value">28.3</text>
+<rect x="1207.0" y="633.4" width="23.0" height="159.6" rx="3" fill="#8b949e" opacity="1"/>
+<text x="1218.5" y="617.4" text-anchor="middle" class="value">28.3</text>
+<text x="1205.5" y="811" text-anchor="end" transform="rotate(-35 1205.5 811)" class="engine">filesystem</text>
+<rect x="1258.0" y="665.8" width="23.0" height="127.2" rx="3" fill="#f778ba" opacity="0.58"/>
+<text x="1269.5" y="660.8" text-anchor="middle" class="value">13.8</text>
+<rect x="1284.0" y="665.8" width="23.0" height="127.2" rx="3" fill="#f778ba" opacity="1"/>
+<text x="1295.5" y="649.8" text-anchor="middle" class="value">13.8</text>
+<text x="1282.5" y="811" text-anchor="end" transform="rotate(-35 1282.5 811)" class="engine">duck-structured</text>
+<rect x="1335.0" y="674.6" width="23.0" height="118.4" rx="3" fill="#f85149" opacity="0.58"/>
+<text x="1346.5" y="669.6" text-anchor="middle" class="value">11.3</text>
+<rect x="1361.0" y="674.6" width="23.0" height="118.4" rx="3" fill="#f85149" opacity="1"/>
+<text x="1372.5" y="658.6" text-anchor="middle" class="value">11.3</text>
+<text x="1359.5" y="811" text-anchor="end" transform="rotate(-35 1359.5 811)" class="engine">duck-artifact</text>
+<rect x="782" y="831" width="16" height="10" fill="#58a6ff" opacity="0.58"/>
+<text x="804" y="841" class="note">darwin/arm64</text>
+<rect x="937" y="831" width="16" height="10" fill="#58a6ff" opacity="1"/>
+<text x="959" y="841" class="note">linux/x86_64</text>
+<text x="56" y="928" class="note">Bars compare isolated research backends, not end-to-end goplsd. Warm latency includes checksum validation and complete-answer verification.</text>
+</svg>
