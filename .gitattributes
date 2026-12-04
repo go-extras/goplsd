@@ -5,3 +5,4 @@ research/gopls-patches/*.patch whitespace=-blank-at-eol,-space-before-tab
 research/goplsd-patches/*.patch whitespace=-blank-at-eol,-space-before-tab
 research/performance-evidence/*.json linguist-generated=true
 docs/scale-figures/*.svg linguist-generated=true
+docs/readme/*.svg linguist-generated=true
