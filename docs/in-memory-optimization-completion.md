@@ -19,9 +19,12 @@ unbounded memory growth, or regresses one of those six criteria.
 The original issue #55 text predates the accepted freshness contract. A stable
 file is unchanged when its modification time and size match; files younger than
 two seconds are read again; restoring both old values is unsupported. Every
-latest request reconciles its own worktree. Filesystem events only start eager
-work. Dependencies and the SDK are observed on attach and after a `go.mod`,
-`go.sum`, or `go.work` change. This report does not reopen those decisions.
+latest request reconciles its own worktree. macOS and Windows filesystem events
+only start eager work. On supported Linux filesystems, the fail-closed
+`SnapshotJournal` may retain the proof established by a complete scan; any
+coverage loss or invalidation falls back to another complete traversal.
+Dependencies and the SDK are observed on attach and after a `go.mod`, `go.sum`,
+or `go.work` change. This report does not reopen those decisions.
 The corresponding owner-policy wording has been proposed in
 [#51](https://github.com/go-extras/goplsd/issues/51#issuecomment-7399717871)
 and
@@ -80,10 +83,9 @@ CPU. `golang/tools` initialized in 7.75, 5.95, and 5.14 seconds. A separate
 weak 4-CPU observation of 164.9 seconds establishes that core count alone does
 not predict the result.
 
-The qualified daemon used `--request-timeout 120s`, matching the fixed outer
-initialization envelope; the default service request budget is 30 seconds and
-can end a cold attach earlier. The real 120-second limit was crossed under a
-1-CPU quota on the measured host.
+Current initial attachment uses the fixed 120-second initialization envelope
+independently of the default 30-second budget for ordinary requests. The real
+120-second limit was crossed under a 1-CPU quota on the measured host.
 The first request returned a structured retryable timeout at 120.01 seconds;
 the same-daemon retry initialized in 20.85 seconds and returned its first
 verified batch in another 99.84 milliseconds. The controlled 4-CPU cell itself
@@ -156,8 +158,10 @@ fixed.
 
 ## Freshness recovery, cache format, and rollback
 
-The saved-file request remains the recovery boundary when filesystem events are
-missing. The [indexed polling tests](../internal/manager/indexed_poll_test.go)
+The saved-file request remains the recovery boundary when eager filesystem
+notifications are missing. A Linux journal that loses coverage, overflows, or
+observes an invalidation fails closed to a complete scan rather than accepting
+the retained proof. The [indexed polling tests](../internal/manager/indexed_poll_test.go)
 change a file without publishing an idle-poll update, confirm that status still
 exposes the last accepted generation, and then prove that the next indexed
 request discovers the bytes and advances the generation. The companion

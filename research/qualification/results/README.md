@@ -20,6 +20,8 @@ the raw file.
 | --- | --- | --- | --- |
 | Ptah, ten clean worktrees, indexed batch versus shared and independent gopls | macOS arm64 | [JSON](ptah-direct-darwin-arm64.json) | [JSON](ptah-direct-darwin-arm64-summary.json), [SVG](ptah-direct-darwin-arm64.svg) |
 | Ptah, ten clean worktrees, indexed batch versus shared gopls | Linux arm64 | [JSON](ptah-main-linux-arm64.json) | [JSON](ptah-main-linux-arm64-summary.json) |
+| `golang/tools`, ten clean worktrees, full-traversal overlayfs | Linux amd64 | [JSON](x-tools-main-overlay-linux-amd64.json) | [JSON](x-tools-main-overlay-linux-amd64-summary.json) |
+| `golang/tools`, ten clean worktrees, retained-journal tmpfs | Linux amd64 | [JSON](x-tools-main-tmpfs-linux-amd64.json) | [JSON](x-tools-main-tmpfs-linux-amd64-summary.json) |
 | Ptah, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-ptah-darwin-arm64.json) | [JSON](boundary-ptah-darwin-arm64-summary.json) |
 | Ptah, 10-to-11 incremental CPU | Linux arm64 | [JSON](boundary-ptah-linux-arm64.json) | [JSON](boundary-ptah-linux-arm64-summary.json) |
 | `golang/tools`, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-x-tools-darwin-arm64.json) | [JSON](boundary-x-tools-darwin-arm64-summary.json) |
@@ -37,6 +39,7 @@ the raw file.
 | Cold first attach, large application, 4/6/8 CPU | Linux arm64 | [4 CPU](cold-start-ptah-4cpu-linux-arm64.json), [6 CPU](cold-start-ptah-6cpu-linux-arm64.json), [8 CPU](cold-start-ptah-8cpu-linux-arm64.json) | self-validating raw: ready state and semantic digest |
 | Cold first attach, `golang/tools`, 4/6/8 CPU | Linux arm64 | [4 CPU](cold-start-x-tools-4cpu-linux-arm64.json), [6 CPU](cold-start-x-tools-6cpu-linux-arm64.json), [8 CPU](cold-start-x-tools-8cpu-linux-arm64.json) | self-validating raw: ready state and semantic digest |
 | Initialization timeout and same-daemon retry | Linux arm64 | [JSON](cold-start-ptah-timeout-probe-linux-arm64.json) | self-validating raw: retryable error and correct retry |
+| Default request budget with a cold 4-CPU initialization | Linux amd64 | [JSON](cold-start-ptah-default-4cpu-linux-amd64.json) | self-validating raw: 30-second request budget, 120-second initialization budget, and correct first batch |
 | `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | macOS arm64 | [JSON](churn-darwin-arm64.json) | [JSON](churn-darwin-arm64-summary.json) |
 | `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | Linux arm64 | [JSON](churn-linux-arm64.json) | [JSON](churn-linux-arm64-summary.json) |
 
@@ -75,6 +78,16 @@ python3 scripts/publish_qualification_evidence.py "$private_raw" \
   --output "$public_raw"
 python3 scripts/scale_indexed_report.py "$public_raw" --summary "$summary"
 ```
+
+The second-corpus Linux rows use this same command with `x-tools`. Prepare the
+fixture separately on each target filesystem; copying a prepared linked
+worktree is invalid because its Git administrative files bind absolute physical
+paths. The overlayfs row records `snapshotJournal: unsupported` and 80 complete
+warm inventory scans per trial. The tmpfs row records
+`snapshotJournal: eligible` and zero complete warm scans in every trial, which
+is the retained-journal proof. Apply `CAP_SYS_PTRACE` (and the container
+runtime's narrowly required process-inspection policy) when PSS is collected;
+the reducer rejects missing steady-memory samples.
 
 The 10-to-11 workload records a ten-context-only control and identical,
 function-body, and API-edit additions for both arms:
@@ -168,13 +181,17 @@ python3 scripts/publish_qualification_evidence.py "$private_raw" \
 
 Cold-start cells use a fresh daemon and an empty isolated Go build cache while
 reusing only the prepared offline module cache. Apply the requested CPU quota
-outside the process, then run one cell for each corpus and quota:
+outside the process, then run one cell for each corpus and quota. Omit
+`--default-service-request-timeout` for the older explicit 120-second cells;
+include it to prove that the ordinary 30-second request default does not shorten
+the separate initialization budget:
 
 ```sh
 python3 scripts/scale_indexed_cold_start.py "$corpus" \
   --prepared "$fixture" --oracle "$oracle" --go "$go" \
   --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
-  --go-build-cache empty --output "$private_raw"
+  --go-build-cache empty --default-service-request-timeout \
+  --output "$private_raw"
 python3 scripts/publish_qualification_evidence.py "$private_raw" \
   --output "$public_raw"
 ```

@@ -52,11 +52,10 @@ first correct attach times were:
 | `golang/tools` | 7.75 s | 5.95 s | 5.14 s |
 
 These are environment-specific measurements, not minimum hardware guarantees.
-The qualified first-run window starts `goplsd serve` with
-`--request-timeout 120s`, matching the fixed 120-second initialization
-envelope. The default service request budget is 30 seconds and can end a cold
-attach earlier. In either case the error is retryable: leave the daemon running
-and repeat the same `initialize` call so it can use the work already completed.
+An initial indexed attachment has a fixed 120-second initialization budget;
+the ordinary 30-second request budget does not shorten it. If indexing still
+crosses 120 seconds, the error is retryable: leave the daemon running and
+repeat the same `initialize` call so it can use the work already completed.
 Do not restart the daemon between attempts. The [acceptance
 report](docs/indexed-agent-acceptance.md#cold-first-start-and-retry) records the
 cache state, raw observations, and same-daemon retry proof.

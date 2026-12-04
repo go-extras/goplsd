@@ -1,0 +1,104 @@
+{
+  "attempts": [
+    {
+      "elapsedMs": 105516.274081,
+      "firstCorrect": {
+        "answerSHA256": "f2c015fcf9edd8b9c831f26d2baf6f56df3937a007a52122c3de5723bcc9a57c",
+        "locationCounts": [
+          1,
+          2
+        ],
+        "milliseconds": 59.836897
+      },
+      "initializeMs": 105453.528777,
+      "ordinal": 1,
+      "service": {
+        "contexts": [
+          {
+            "fresh": true,
+            "state": "idle"
+          }
+        ],
+        "initializationFailures": 0,
+        "initializations": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "count": 1,
+          "totalMillis": 104772
+        },
+        "metadataJobs": 1,
+        "stageNanos": {
+          "compiler-export-load": 153526765,
+          "discovery": 98425207142,
+          "export-serialization": 619229417,
+          "external-inventory": 1729178731,
+          "fact-index": 1556017553,
+          "go-list-command": 98408830089,
+          "layout-encoding": 257609163,
+          "metadata-decode": 16346937,
+          "metadata-fingerprint": 45440090,
+          "metadata-load": 98425186301,
+          "parse": 467143289,
+          "retain-metadata": 11315458,
+          "sha256-and-encoding": 53244564,
+          "type-check": 1287827455,
+          "verified-input-hashing": 67852125,
+          "verified-input-read": 218908165
+        },
+        "typeChecks": 828
+      },
+      "state": "ready"
+    }
+  ],
+  "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+  "brokerSHA256": "5a4d8bc115005e293be1afb38c2388c4743bfe0ab3ecd9d2cba8cf45d1c795bf",
+  "cache": {
+    "goBuild": "empty isolated cache",
+    "goModule": "prepared offline cache",
+    "os": "uncontrolled",
+    "semantic": "empty broker runtime"
+  },
+  "cgroup": {
+    "cpu.max": "400000 100000",
+    "memory.max": "15032385536",
+    "memory.swap.max": "0"
+  },
+  "corpus": "ptah",
+  "filesystem": {
+    "prepared": "overlay"
+  },
+  "fixture": {
+    "corpus": "ptah",
+    "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "format": 1,
+  "goVersion": "go1.27.4",
+  "harnessSHA256": "384fb8db701c754d56e474640a53bbb60f5479140fea1f898f84740d3abbbe03",
+  "limits": {
+    "clientWaitSeconds": 240,
+    "initializationSeconds": 120,
+    "requestSeconds": 30,
+    "requestSource": "default"
+  },
+  "manifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+  "oracleSHA256": "7ccccc2798ad9d814e3483b5af75235b4885f9ff6aecfa3ab5254a01c7e1f010",
+  "platform": {
+    "arch": "x86_64",
+    "logicalCPU": 6,
+    "os": "Linux"
+  },
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "a204045a2d29a3333a0f5f83c5163a7c36922d133ef5b25e8eb139dce853ab7b"
+  }
+}
