@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,9 +16,20 @@ import shared_index_oracle as oracle
 
 
 def filesystem_type(path):
-    return subprocess.check_output(
-        ["/usr/bin/stat", "-f", "%T", path], text=True, timeout=30
-    ).strip()
+    selected = None
+    output = subprocess.check_output(["/sbin/mount"], text=True, timeout=30)
+    for line in output.splitlines():
+        match = re.match(r".+ on (.+) \(([^,]+)", line)
+        if not match:
+            continue
+        mount = Path(match.group(1))
+        try:
+            path.relative_to(mount)
+        except ValueError:
+            continue
+        if selected is None or len(mount.parts) > len(selected[0].parts):
+            selected = mount, match.group(2)
+    return selected[1] if selected else "unknown"
 
 
 def run_cell(args, binary, label, repeat, position):
