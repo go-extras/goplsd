@@ -1,0 +1,160 @@
+{
+  "attempts": [
+    {
+      "elapsedMs": 7803.212513,
+      "firstCorrect": {
+        "answerSHA256": "f8c161df5f7e04cac2f18dc360e2a59ecf76f0f8bf0bffe03b8ca90ddcadab8a",
+        "locationCounts": [
+          1,
+          17
+        ],
+        "milliseconds": 47.015905
+      },
+      "initializeMs": 7750.628009,
+      "ordinal": 1,
+      "service": {
+        "contexts": [
+          {
+            "fresh": true,
+            "state": "idle"
+          }
+        ],
+        "initializationFailures": 0,
+        "initializations": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0
+          ],
+          "count": 1,
+          "totalMillis": 7679
+        },
+        "metadataJobs": 1,
+        "stageNanos": {
+          "compiler-export-load": 13923972,
+          "discovery": 7202250157,
+          "export-serialization": 67378644,
+          "external-inventory": 51355801,
+          "fact-index": 143328375,
+          "go-list-command": 7200752289,
+          "layout-encoding": 27643746,
+          "metadata-decode": 1491785,
+          "metadata-fingerprint": 4867977,
+          "metadata-load": 7202249698,
+          "parse": 47259569,
+          "retain-metadata": 1387743,
+          "sha256-and-encoding": 1713797,
+          "type-check": 114772509,
+          "verified-input-hashing": 4723908,
+          "verified-input-read": 7293080
+        },
+        "typeChecks": 215
+      },
+      "state": "ready"
+    },
+    {
+      "elapsedMs": 26.114253,
+      "firstCorrect": {
+        "answerSHA256": "f8c161df5f7e04cac2f18dc360e2a59ecf76f0f8bf0bffe03b8ca90ddcadab8a",
+        "locationCounts": [
+          1,
+          17
+        ],
+        "milliseconds": 15.52451
+      },
+      "initializeMs": 9.089666,
+      "ordinal": 2,
+      "service": {
+        "contexts": [
+          {
+            "fresh": true,
+            "state": "idle"
+          }
+        ],
+        "initializationFailures": 0,
+        "initializations": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0
+          ],
+          "count": 1,
+          "totalMillis": 7679
+        },
+        "metadataJobs": 1,
+        "stageNanos": {
+          "compiler-export-load": 13923972,
+          "discovery": 7202250157,
+          "export-serialization": 67378644,
+          "external-inventory": 51355801,
+          "fact-index": 143328375,
+          "go-list-command": 7200752289,
+          "layout-encoding": 27643746,
+          "metadata-decode": 1491785,
+          "metadata-fingerprint": 4867977,
+          "metadata-load": 7202249698,
+          "parse": 47259569,
+          "retain-metadata": 1387743,
+          "sha256-and-encoding": 1713797,
+          "type-check": 114772509,
+          "verified-input-hashing": 4723908,
+          "verified-input-read": 7293080
+        },
+        "typeChecks": 215
+      },
+      "state": "ready"
+    }
+  ],
+  "backendSHA256": "c84f4733a5d20b78df77d1b6a71dec3307c3c3348bb109203f6c1ed069bd8034",
+  "brokerSHA256": "6ffce14d36abe5ce62d80f2a9e9e478088a82bddeb317c4d9fe4a140de8a6e84",
+  "cache": {
+    "goBuild": "empty isolated cache",
+    "goModule": "prepared offline cache",
+    "os": "uncontrolled",
+    "semantic": "empty broker runtime"
+  },
+  "cgroup": {
+    "cpu.max": "400000 100000",
+    "memory.max": "17179869184",
+    "memory.swap.max": "0"
+  },
+  "corpus": "x-tools",
+  "filesystem": {
+    "prepared": "btrfs"
+  },
+  "fixture": {
+    "corpus": "x-tools",
+    "manifestSHA256": "e841fecd319372d3c91243a4409438fad63b3814cd604806e35a6a3833540c44",
+    "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
+  },
+  "format": 1,
+  "goVersion": "go1.27.4",
+  "harnessSHA256": "95dcfd0997dc02eebfe7d85fb7f4675fd11c4dae9bf88a3c9006e329cdfd19f2",
+  "limits": {
+    "clientWaitSeconds": 300,
+    "initializationSeconds": 120,
+    "requestSeconds": 120
+  },
+  "manifestSHA256": "d311df56d0b81d7d320a2364c9e0541a5c4eae6e56bbba2fdba76c99ab3b07d3",
+  "platform": {
+    "arch": "aarch64",
+    "logicalCPU": 18,
+    "os": "Linux"
+  },
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "0471b7360065b10b5ca7a11489a050fb7de131fb83e4f16f88000dab1c3a6158"
+  }
+}

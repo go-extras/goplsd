@@ -1,0 +1,145 @@
+{
+  "attempts": [
+    {
+      "elapsedMs": 120019.930131,
+      "error": {
+        "code": -32803,
+        "data": {
+          "code": "timeout",
+          "identity": {},
+          "message": "initial indexing exceeded the initialization time limit; retry the initialize call to continue",
+          "retryable": true
+        },
+        "message": "initial indexing exceeded the initialization time limit; retry the initialize call to continue"
+      },
+      "initializeMs": 120014.666942,
+      "ordinal": 1,
+      "service": {
+        "contexts": [
+          {
+            "fresh": false,
+            "state": "initializing"
+          }
+        ],
+        "initializationFailures": 0,
+        "initializations": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "count": 0,
+          "totalMillis": 0
+        },
+        "metadataJobs": 0,
+        "stageNanos": null,
+        "typeChecks": 0
+      },
+      "state": "error"
+    },
+    {
+      "elapsedMs": 20957.446509,
+      "firstCorrect": {
+        "answerSHA256": "f2c015fcf9edd8b9c831f26d2baf6f56df3937a007a52122c3de5723bcc9a57c",
+        "locationCounts": [
+          1,
+          2
+        ],
+        "milliseconds": 99.844791
+      },
+      "initializeMs": 20850.061694,
+      "ordinal": 2,
+      "service": {
+        "contexts": [
+          {
+            "fresh": true,
+            "state": "idle"
+          }
+        ],
+        "initializationFailures": 1,
+        "initializations": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            1
+          ],
+          "count": 2,
+          "totalMillis": 140116
+        },
+        "metadataJobs": 1,
+        "stageNanos": {
+          "compiler-export-load": 69049125,
+          "discovery": 17624894615,
+          "export-serialization": 367326534,
+          "external-inventory": 353945418,
+          "fact-index": 972764516,
+          "go-list-command": 17599738783,
+          "layout-encoding": 176551727,
+          "metadata-decode": 25149081,
+          "metadata-fingerprint": 12659674,
+          "metadata-load": 17624894157,
+          "parse": 276681280,
+          "retain-metadata": 6399782,
+          "sha256-and-encoding": 8069038,
+          "type-check": 684020808,
+          "verified-input-hashing": 26452168,
+          "verified-input-read": 44995281
+        },
+        "typeChecks": 828
+      },
+      "state": "ready"
+    }
+  ],
+  "backendSHA256": "c84f4733a5d20b78df77d1b6a71dec3307c3c3348bb109203f6c1ed069bd8034",
+  "brokerSHA256": "44112fc424029ca616f3cf7ddd715ed0d2e48a9af754bef94a40aefecd4643c0",
+  "cache": {
+    "goBuild": "empty isolated cache",
+    "goModule": "prepared offline cache",
+    "os": "uncontrolled",
+    "semantic": "empty broker runtime"
+  },
+  "cgroup": {
+    "cpu.max": "100000 100000",
+    "memory.max": "17179869184",
+    "memory.swap.max": "0"
+  },
+  "corpus": "ptah",
+  "filesystem": {
+    "prepared": "btrfs"
+  },
+  "fixture": {
+    "corpus": "ptah",
+    "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "format": 1,
+  "goVersion": "go1.27.4",
+  "harnessSHA256": "95dcfd0997dc02eebfe7d85fb7f4675fd11c4dae9bf88a3c9006e329cdfd19f2",
+  "limits": {
+    "clientWaitSeconds": 300,
+    "initializationSeconds": 120,
+    "requestSeconds": 120
+  },
+  "manifestSHA256": "d311df56d0b81d7d320a2364c9e0541a5c4eae6e56bbba2fdba76c99ab3b07d3",
+  "platform": {
+    "arch": "aarch64",
+    "logicalCPU": 18,
+    "os": "Linux"
+  },
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "2d5b24ebbc10ca03b0cf2b84dffab4f79fd56d2e8f8e90de383633c81a490bc3"
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "corpus": "x-tools",
+  "edits": {
+    "churnCPUSeconds": 2412.1019349999997,
+    "perWorktree": {
+      "0": 636,
+      "1": 636,
+      "2": 636,
+      "3": 636,
+      "4": 636,
+      "5": 636,
+      "6": 636,
+      "7": 636,
+      "8": 636,
+      "9": 635
+    },
+    "sameIndexEpoch": 6359,
+    "total": 6359
+  },
+  "interpretation": "This finite observation reports growth and recovery; it does not by itself prove a mathematical absence of unbounded growth.",
+  "lifecycle": {
+    "agentsClosed": {
+      "editorSessions": 1,
+      "indexedContexts": 10,
+      "mcpClients": 0,
+      "nativeBackends": 1,
+      "nativeSessions": 1
+    },
+    "firstOpen": {
+      "editorSessions": 1,
+      "indexedContexts": 10,
+      "mcpClients": 10,
+      "nativeBackends": 1,
+      "nativeSessions": 1
+    },
+    "reopened": {
+      "editorSessions": 1,
+      "indexedContexts": 10,
+      "mcpClients": 10,
+      "nativeBackends": 1,
+      "nativeSessions": 1
+    }
+  },
+  "memory": {
+    "afterIdleDeltaMiB": -338.31233978271484,
+    "afterIdleMiB": 749.1049423217773,
+    "beginMiB": 1087.4172821044922,
+    "endDeltaMiB": -256.40608978271484,
+    "endMiB": 831.0111923217773,
+    "idleSamples": 15,
+    "lateWindowSlopeMiBPerHour": 56.57664438610224,
+    "metric": "physicalFootprintBytes",
+    "peakObservedMiB": 1165.2299194335938,
+    "periodicSamples": 118,
+    "retainedGraphBeginBytes": 655360,
+    "retainedGraphEndBytes": 655360,
+    "wholeWindowSlopeMiBPerHour": -2.369989993756581
+  },
+  "observationSHA256": "7cddd2d99a7055553bc161e2dc3d95d4c1ee04172f1c20627f565d6a7888f94c",
+  "observed": {
+    "churnSeconds": 7201.084497957956,
+    "idleSeconds": 900.0057576659601
+  },
+  "platform": {
+    "arch": "arm64",
+    "logicalCPU": 11,
+    "os": "Darwin"
+  },
+  "postIdle": {
+    "overlayQueryMs": 249.643542,
+    "topology": {
+      "editorSessions": 1,
+      "indexedContexts": 10,
+      "mcpClients": 10,
+      "nativeBackends": 1,
+      "nativeSessions": 1
+    },
+    "verifiedAgents": 10
+  },
+  "qualified": true,
+  "workload": {
+    "agents": 10,
+    "contexts": 10,
+    "durationSeconds": 7200.0,
+    "editIntervalSeconds": 1.0,
+    "editors": 1,
+    "freshness": "latest saved source; notifications are scheduling hints only",
+    "idleSeconds": 900.0,
+    "memorySampleIntervalSeconds": 60.0
+  }
+}

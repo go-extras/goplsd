@@ -1,0 +1,169 @@
+# Indexed agent qualification evidence
+
+This directory contains the public raw observations and reducer outputs used by
+the indexed-agent acceptance and in-memory completion reports. The raw files
+were produced by the production CLI, copied through
+`scripts/publish_qualification_evidence.py`, and reduced again from that public
+copy. The publication step records a source digest, removes redundant local
+build paths and kernel-release fields, and rejects local paths, endpoints, and
+machine identifiers.
+
+The JSON records pin the broker, backend, Go executable, harness, oracle,
+manifest, corpus revision, cache policy, workload, and platform identities.
+Filesystem caches and host load are explicitly uncontrolled. A summary is not
+a substitute for its raw input; incomplete and failed observations remain in
+the raw file.
+
+## Evidence map
+
+| Workload | Platform | Raw observations | Validated reducer output |
+| --- | --- | --- | --- |
+| Ptah, ten clean worktrees, indexed batch versus shared and independent gopls | macOS arm64 | [JSON](ptah-direct-darwin-arm64.json) | [JSON](ptah-direct-darwin-arm64-summary.json), [SVG](ptah-direct-darwin-arm64.svg) |
+| Ptah, ten clean worktrees, indexed batch versus shared gopls | Linux arm64 | [JSON](ptah-main-linux-arm64.json) | [JSON](ptah-main-linux-arm64-summary.json) |
+| Ptah, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-ptah-darwin-arm64.json) | [JSON](boundary-ptah-darwin-arm64-summary.json) |
+| Ptah, 10-to-11 incremental CPU | Linux arm64 | [JSON](boundary-ptah-linux-arm64.json) | [JSON](boundary-ptah-linux-arm64-summary.json) |
+| `golang/tools`, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-x-tools-darwin-arm64.json) | [JSON](boundary-x-tools-darwin-arm64-summary.json) |
+| `golang/tools`, 10-to-11 incremental CPU | Linux arm64 | [JSON](boundary-x-tools-linux-arm64.json) | [JSON](boundary-x-tools-linux-arm64-summary.json) |
+| Definition, one request per agent | macOS arm64 | [JSON](operation-definition-r1-darwin-arm64.json) | [JSON](operation-definition-r1-darwin-arm64-summary.json) |
+| Definition, one request per agent | Linux arm64 | [JSON](operation-definition-r1-linux-arm64.json) | [JSON](operation-definition-r1-linux-arm64-summary.json) |
+| Definition, eight simultaneous requests per agent | macOS arm64 | [JSON](operation-definition-r8-darwin-arm64.json) | [JSON](operation-definition-r8-darwin-arm64-summary.json) |
+| Definition, eight simultaneous requests per agent | Linux arm64 | [JSON](operation-definition-r8-linux-arm64.json) | [JSON](operation-definition-r8-linux-arm64-summary.json) |
+| References, one request per agent | macOS arm64 | [JSON](operation-references-r1-darwin-arm64.json) | [JSON](operation-references-r1-darwin-arm64-summary.json) |
+| References, one request per agent | Linux arm64 | [JSON](operation-references-r1-linux-arm64.json) | [JSON](operation-references-r1-linux-arm64-summary.json) |
+| References, eight simultaneous requests per agent | Linux arm64 | [JSON](operation-references-r8-linux-arm64.json) | [JSON](operation-references-r8-linux-arm64-summary.json) |
+| Definition, one request per agent, checkout-proof counter | Linux amd64 | [JSON](proof-definition-r1-linux-amd64.json) | self-validating raw: five complete rows, ten proofs each |
+| Cold first attach, large application, 4/6/8 CPU | Linux arm64 | [4 CPU](cold-start-ptah-4cpu-linux-arm64.json), [6 CPU](cold-start-ptah-6cpu-linux-arm64.json), [8 CPU](cold-start-ptah-8cpu-linux-arm64.json) | self-validating raw: ready state and semantic digest |
+| Cold first attach, `golang/tools`, 4/6/8 CPU | Linux arm64 | [4 CPU](cold-start-x-tools-4cpu-linux-arm64.json), [6 CPU](cold-start-x-tools-6cpu-linux-arm64.json), [8 CPU](cold-start-x-tools-8cpu-linux-arm64.json) | self-validating raw: ready state and semantic digest |
+| Initialization timeout and same-daemon retry | Linux arm64 | [JSON](cold-start-ptah-timeout-probe-linux-arm64.json) | self-validating raw: retryable error and correct retry |
+| `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | macOS arm64 | [JSON](churn-darwin-arm64.json) | [JSON](churn-darwin-arm64-summary.json) |
+| `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | Linux arm64 | [JSON](churn-linux-arm64.json) | [JSON](churn-linux-arm64-summary.json) |
+
+## Reproduction
+
+First prepare the selected corpus and independent oracle as described in
+[`docs/development.md`](../../../docs/development.md). Use fresh private raw
+paths outside the repository. The placeholders below name the prepared fixture,
+oracle, candidate broker, matched backend, backend sidecar, and Go executable.
+
+The Darwin direct comparison is:
+
+```sh
+python3 scripts/scale_agent_worktrees_darwin.py ptah \
+  --prepared "$fixture" --oracle "$oracle" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --arms indexed-batch shared-gopls independent-gopls \
+  --repetitions 5 --rounds 8 --output "$private_raw"
+python3 scripts/publish_qualification_evidence.py "$private_raw" \
+  --output "$public_raw"
+python3 scripts/scale_agent_worktrees_report.py "$public_raw" \
+  --summary "$summary" --figure "$figure"
+```
+
+The Linux direct comparison uses the cross-platform driver and natural PSS:
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah \
+  --prepared "$fixture" --oracle "$oracle" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --arms indexed-batch shared-gopls --scenarios saved --contexts 10 \
+  --repeats 5 --rounds 8 --extended --pss-by-role \
+  --memory-settle-seconds 3 --shared-prepared-go-caches \
+  --output "$private_raw"
+python3 scripts/publish_qualification_evidence.py "$private_raw" \
+  --output "$public_raw"
+python3 scripts/scale_indexed_report.py "$public_raw" --summary "$summary"
+```
+
+The 10-to-11 workload records a ten-context-only control and identical,
+function-body, and API-edit additions for both arms:
+
+```sh
+python3 scripts/scale_indexed_boundary.py "$corpus" \
+  --prepared "$fixture" --oracle "$oracle" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --repeats 5 --output "$private_raw"
+python3 scripts/publish_qualification_evidence.py "$private_raw" \
+  --output "$public_raw"
+python3 scripts/scale_indexed_boundary_report.py "$public_raw" \
+  --output "$summary"
+```
+
+For `golang/tools`, set the frozen overlay before preparation and every driver
+invocation:
+
+```sh
+export GOPLSD_QUALIFICATION_MANIFEST=research/qualification/open-corpus.json
+```
+
+The sustained workload opens ten agents and one editor, closes and reopens all
+agents, edits every worktree for at least two hours, idles for 15 minutes, and
+then verifies every agent and the editor overlay:
+
+```sh
+python3 scripts/scale_indexed_churn.py "$corpus" \
+  --prepared "$fixture" --oracle "$oracle" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --duration-seconds 7200 --idle-seconds 900 --output "$private_raw"
+python3 scripts/publish_qualification_evidence.py "$private_raw" \
+  --output "$public_raw"
+python3 scripts/scale_indexed_churn_report.py "$public_raw" \
+  --output "$summary"
+```
+
+Individual operations use one file per operation and concurrency level so each
+p95 has an unambiguous denominator:
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah \
+  --prepared "$fixture" --oracle "$oracle" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --arms indexed-mcp shared-gopls --scenarios saved --contexts 10 \
+  --operation "$operation" --rounds "$requests_per_agent" \
+  --repeats 5 --extended --shared-prepared-go-caches \
+  --output "$private_raw"
+python3 scripts/publish_qualification_evidence.py "$private_raw" \
+  --output "$public_raw"
+python3 scripts/scale_indexed_report.py "$public_raw" --summary "$summary"
+```
+
+Run the command separately for `definition` and `references`, with
+`requests_per_agent` set first to `1` and then to `8`. The indexed arm and
+shared-gopls arm use the same frozen oracle and saved source state.
+
+The focused counter control omits product-tree memory sampling. It warms ten
+production indexed clients, snapshots service counters, sends exactly one
+simultaneous definition request per worktree, and requires ten oracle-matching
+answers plus ten checkout-proof attempts in every repeat:
+
+```sh
+python3 scripts/scale_indexed_proof_attempts.py ptah \
+  --prepared "$fixture" --oracle "$oracle" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --operation definition --contexts 10 --repeats 5 \
+  --output "$private_raw"
+python3 scripts/publish_qualification_evidence.py "$private_raw" \
+  --output "$public_raw"
+```
+
+Cold-start cells use a fresh daemon and an empty isolated Go build cache while
+reusing only the prepared offline module cache. Apply the requested CPU quota
+outside the process, then run one cell for each corpus and quota:
+
+```sh
+python3 scripts/scale_indexed_cold_start.py "$corpus" \
+  --prepared "$fixture" --oracle "$oracle" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --go-build-cache empty --output "$private_raw"
+python3 scripts/publish_qualification_evidence.py "$private_raw" \
+  --output "$public_raw"
+```
+
+The timeout recovery probe uses the product's actual 120-second limit and a
+client wait longer than that limit. Add `--retry`; use a CPU quota slow enough
+for the first attach to cross 120 seconds. Do not restart the daemon between
+attempts. The retained raw result records the first JSON-RPC error and the
+verified second attempt.
+
+Darwin reports complete product-tree physical footprint. Linux reports PSS.
+These metrics are not interchangeable, so the reports compare candidates only
+within a platform and workload.
