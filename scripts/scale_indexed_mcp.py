@@ -223,7 +223,8 @@ class Editor:
 def editor(args, env, runtime, arm, tree, probe):
     mode = "broker" if arm in INDEXED_ARMS else {SHARED: "retained", shared.INDEPENDENT: "independent"}[arm]
     started = time.monotonic_ns()
-    with scale.lsp(args, env, probe.root, mode, runtime, tree) as peer:
+    with scale.lsp(args, env, probe.root, mode, runtime, tree,
+                   stderr_path=getattr(args, "editor_log", None)) as peer:
         handshake, ready = peer.initialize(probe.root)
         overlay = Editor(peer, probe)
         latency = overlay.query()

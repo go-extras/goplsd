@@ -404,6 +404,8 @@ def main():
     parser.add_argument("--memory-sample-spacing", type=float, default=1)
     parser.add_argument("--close-settle-seconds", type=float, default=3)
     parser.add_argument("--runtime-parent", type=Path, default=Path(tempfile.gettempdir()))
+    parser.add_argument("--trace-log", type=Path)
+    parser.add_argument("--editor-log", type=Path)
     parser.add_argument("--smoke", action="store_true")
     args = parser.parse_args()
     if args.output.exists():
@@ -423,10 +425,13 @@ def main():
     args.output = args.output.resolve()
     args.manifest = args.manifest.resolve()
     args.runtime_parent = args.runtime_parent.resolve()
+    if args.trace_log:
+        args.trace_log = args.trace_log.resolve()
+    if args.editor_log:
+        args.editor_log = args.editor_log.resolve()
     args.go = scale.resolve_go(args.go)
     args.revision = oracle.verify_prepared(args.prepared, args.corpus)["revision"]
     args.timeout = 600
-    args.trace_log = None
     args.profiles = None
     args.mode = "ordinary"
     args.extended = True
