@@ -96,6 +96,8 @@ windows, absent worktrees, inconsistent generations, and missing natural memory
 samples. Darwin reports total process-tree physical footprint; Linux reports
 PSS. Keep private service logs outside the repository. Publish only the raw JSON
 and reducer output after auditing them for local paths and infrastructure names.
+The public current-candidate inputs, summaries, and exact workload commands are
+indexed in [`research/qualification/results`](../research/qualification/results/README.md).
 The publication command drops the kernel-release field, records the source
 SHA-256, and refuses machine paths or endpoint identifiers. Run the reducer on
 the public copy so its observation digest names the committed bytes.

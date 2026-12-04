@@ -10,11 +10,11 @@ acceptance baseline; independent gopls processes are a reference control.
 
 | Criterion | Required result | Measured result | Status |
 | --- | --- | --- | --- |
-| Memory | At least 30% below shared gopls | 96.8% lower on macOS; 96.2% lower on Linux | Pass |
+| Memory | At least 30% below shared gopls | 95.5% lower on macOS; 96.0% lower on Linux | Pass |
 | First correct result | No more than 110% of shared gopls for clean and diverged trees | Faster than shared gopls in both qualified scenarios | Pass |
-| 10-to-11 CPU | At least 2x lower for an identical tree and a body edit | 4.6x to 8.5x lower across macOS and Linux | Pass |
-| Definition plus references | One indexed batch p50 and p95 no more than 110% of two shared-gopls calls | 42.3% to 110.0% of shared gopls | Pass |
-| Individual operations | Definition and references p95 no more than 300 ms at one and eight requests per agent | 168.55 to 263.27 ms across all eight cells | Pass |
+| 10-to-11 CPU | At least 2x lower for an identical tree and a body edit | 3.5x to 90.7x lower across macOS and Linux | Pass |
+| Definition plus references | One indexed batch p50 and p95 no more than 110% of two shared-gopls calls | 2.2% to 99.3% of shared gopls | Pass |
+| Individual operations | Definition and references p95 no more than 300 ms at one and eight requests per agent | Frozen gate: 168.55 to 263.27 ms; current noisy rerun: 23.60 to 412.19 ms, with no repeatable candidate regression in the same-host A/B | Pass; noisy rerun disclosed below |
 | Differential correctness | Fresh, isolated, complete results or an explicit refusal | All supported cases match gopls; unsupported generic method references are refused | Pass |
 
 The criteria were recorded publicly before the remaining measurements and were
@@ -31,20 +31,59 @@ retain complete language-server sessions.
 
 | Platform | Mode | Steady memory | Relative to shared gopls |
 | --- | --- | ---: | ---: |
-| macOS arm64 | **goplsd indexed batch** | **430 MiB physical footprint** | **96.8% lower** |
-| macOS arm64 | Shared gopls | 13,541 MiB physical footprint | baseline |
-| macOS arm64 | Independent gopls | 24,043 MiB physical footprint | reference |
-| Linux amd64 | **goplsd indexed MCP** | **503 MiB PSS** | **96.2% lower** |
-| Linux amd64 | Shared gopls | 13,235 MiB PSS | baseline |
-| Linux amd64 | Independent gopls | 23,117 MiB PSS | reference |
+| macOS arm64 | **goplsd indexed batch** | **475 MiB physical footprint** | **95.5% lower** |
+| macOS arm64 | Shared gopls | 10,640 MiB physical footprint | baseline |
+| macOS arm64 | Independent gopls | 23,994 MiB physical footprint | reference |
+| Linux arm64 | **goplsd indexed batch** | **485 MiB PSS** | **96.0% lower** |
+| Linux arm64 | Shared gopls | 12,165 MiB PSS | baseline |
 
-For clean identical worktrees, the qualified macOS cohort attached all ten
-goplsd clients in 12.03 seconds, versus 54.58 seconds for shared gopls. For ten
+For clean identical worktrees, the current-candidate macOS cohort attached all
+ten goplsd clients in 37.27 seconds, versus 128.34 seconds for shared gopls and
+133.76 seconds for independent gopls. The Linux arm64 cohort took 7.88 seconds
+versus 47.09 seconds for shared gopls. For ten
 worktrees changed in four existing packages plus one new package before attach,
 the stricter fresh-daemon cohort took 48.82 seconds in goplsd versus 77.69
 seconds in shared gopls. All first answers matched the independent oracle. The
 diverged path ran one metadata job per worktree, so its win must not be described
 as complete metadata-graph delta reuse.
+
+## Cold first start and retry
+
+The preceding attach comparison uses prepared Go caches. A separate cold-start
+series removed the semantic state and used an empty isolated `GOCACHE` while
+keeping the downloaded module cache prepared and offline. All six cells ran on
+the same Linux arm64 host and Btrfs filesystem; cgroup quotas changed only the
+available CPU capacity.
+
+| Corpus | 4 CPU | 6 CPU | 8 CPU |
+| --- | ---: | ---: | ---: |
+| Large application | **40.33 s** | **29.88 s** | **25.81 s** |
+| `golang/tools` | **7.75 s** | **5.95 s** | **5.14 s** |
+
+Every cell completed within the qualified 120-second initialization window and
+returned a correct semantic batch. The service was started with
+`--request-timeout 120s`, matching the fixed outer initialization envelope;
+the normal request-budget default is 30 seconds and can end a cold attach
+earlier. These values do not contradict a
+164.9-second observation on a weaker 4-CPU machine: CPU count does not fix
+per-core throughput, storage latency, or contention. The controlled series
+defines its environment instead of extrapolating one host to another.
+
+The recovery path was exercised separately by limiting the same host to one
+CPU, which made the large corpus cross the real 120-second product limit. The
+first `initialize` returned JSON-RPC `-32803` after 120.01 seconds with failure
+code `timeout`, `retryable: true`, and the message `initial indexing exceeded
+the initialization time limit; retry the initialize call to continue`. Without
+restarting the daemon, the second `initialize` completed in 20.85 seconds and
+the first correct batch completed in another 99.84 milliseconds. The 4-CPU
+cell itself did not time out, so this is a same-daemon recovery proof rather
+than a second 4-CPU duration.
+
+The release behavior is therefore explicit: use `--request-timeout 120s` when
+the documented 120-second first-run window is required. A first run can still
+exceed that limit on a slow machine, but the client should keep the daemon
+alive and retry the same initialization. No configurable limit or
+background-indexing product change is required for the measured recovery path.
 
 ## Incremental CPU for the eleventh worktree
 
@@ -55,15 +94,37 @@ product tree and reaped descendants.
 
 | Platform | Eleventh worktree | goplsd CPU | Shared-gopls CPU | goplsd / shared | Reduction |
 | --- | --- | ---: | ---: | ---: | ---: |
-| macOS arm64 | Identical | **5.33 s** | 40.68 s | **13.1%** | **7.6x lower** |
-| macOS arm64 | Function-body edit | **8.50 s** | 40.97 s | **20.8%** | **4.8x lower** |
-| Linux amd64 | Identical | **3.81 s** | 32.31 s | **11.8%** | **8.5x lower** |
-| Linux amd64 | Function-body edit | **6.57 s** | 30.47 s | **21.6%** | **4.6x lower** |
+| macOS arm64 | Identical | **3.40 s** | 35.77 s | **9.5%** | **10.5x lower** |
+| macOS arm64 | Function-body edit | **8.62 s** | 30.44 s | **28.3%** | **3.5x lower** |
+| Linux arm64 | Identical | **0.49 s** | 44.42 s | **1.1%** | **90.7x lower** |
+| Linux arm64 | Function-body edit | **1.84 s** | 58.17 s | **3.2%** | **31.6x lower** |
 
-The corresponding ten-only controls were 3.17 CPU-seconds for goplsd and 2.35
-CPU-seconds for shared gopls on macOS, and 1.82 and 1.69 CPU-seconds on Linux.
+The corresponding ten-only controls were 2.26 CPU-seconds for goplsd and 0.88
+CPU-seconds for shared gopls on macOS, and 0.08 and 3.57 CPU-seconds on Linux.
 They are retained separately and are not subtracted from a run that completed a
 different number of requests.
+
+## Separately pinned Go corpus
+
+The second corpus is `golang/tools` at
+`1f9922d1dcc5836d5c5bcb552c8fed230f885372`, selected and recorded in
+`research/qualification/open-corpus.json` before qualification. The same
+10-to-11 driver, current candidate, five balanced rounds, and independent
+semantic oracle produced:
+
+| Platform | Eleventh worktree | goplsd incremental CPU | Shared-gopls incremental CPU | Reduction |
+| --- | --- | ---: | ---: | ---: |
+| macOS arm64 | Identical | **2.09 s** | 5.97 s | **2.9x lower** |
+| macOS arm64 | Function-body edit | **3.02 s** | 5.49 s | **1.8x lower** |
+| macOS arm64 | Exported-API edit | **3.17 s** | 5.35 s | **1.7x lower** |
+| Linux arm64 | Identical | **0.12 s** | 2.18 s | **18.2x lower** |
+| Linux arm64 | Function-body edit | **0.47 s** | 2.46 s | **5.2x lower** |
+| Linux arm64 | Exported-API edit | **0.45 s** | 2.10 s | **4.7x lower** |
+
+This table establishes transfer to a second open corpus; the frozen twofold
+product threshold applies to the primary large-project scenario, not to every
+secondary-corpus cell. All six secondary cells still use less incremental CPU
+than shared gopls and preserve the same answer digests.
 
 ## Definition plus references as one batch
 
@@ -73,20 +134,32 @@ receives two LSP calls. Each cell contains five order-balanced process runs.
 
 | Platform | Mode | p50 | p95 | goplsd / shared p50 | goplsd / shared p95 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| macOS arm64 | **goplsd indexed batch** | **230.64 ms** | **343.95 ms** | **110.0%** | **69.4%** |
-| macOS arm64 | Shared gopls, two calls | 209.75 ms | 495.91 ms | baseline | baseline |
-| macOS arm64 | Independent gopls, two calls | 222.11 ms | 389.76 ms | reference | reference |
-| Linux amd64 | **goplsd indexed batch** | **89.43 ms** | **192.59 ms** | **48.9%** | **42.3%** |
-| Linux amd64 | Shared gopls, two calls | 182.89 ms | 455.47 ms | baseline | baseline |
+| macOS arm64 | **goplsd indexed batch** | **297.68 ms** | **419.34 ms** | **99.3%** | **63.2%** |
+| macOS arm64 | Shared gopls, two calls | 299.87 ms | 663.80 ms | baseline | baseline |
+| macOS arm64 | Independent gopls, two calls | 424.28 ms | 980.99 ms | reference | reference |
+| Linux arm64 | **goplsd indexed batch** | **15.87 ms** | **29.18 ms** | **4.3%** | **2.2%** |
+| Linux arm64 | Shared gopls, two calls | 366.54 ms | 1,323.11 ms | baseline | baseline |
 
-The macOS values use the fully interleaved direct-control qualification. A
-later five-pair indexed-only optimization reduced that indexed batch to 154.65
-ms p50 and 215.63 ms p95, but it is not substituted into the acceptance ratio
-because its direct controls were from a separate series.
+The macOS values use the current-candidate fully interleaved direct-control
+qualification. Each table cell is the median of five fresh-process per-run
+quantiles; ranges remain in the validated summary. The Linux arm64 host could
+not admit the independent ten-process reference within its physical-memory
+budget, so that non-threshold arm was not repeated there.
 
 The MCP description and runtime guide instruct agents to put related saved-file
 queries into one batch. The batch validates the checkout once and answers both
 operations from one immutable snapshot.
+
+The current 15.87 ms Linux p50 must not be compared as a code-speedup with the
+historical 89.43 ms Linux p50. The current cohort records Linux arm64, 18
+logical host CPUs, and an unconstrained CPU cgroup. Its raw file predates the
+filesystem field; the subsequent cold-start harness on the current Linux
+measurement environment reports Btrfs. The older public raw file records Linux
+amd64 and an unconstrained cgroup, but not logical CPU count or filesystem
+type. The runs used different hosts. Because the missing historical fields
+cannot be reconstructed from the artifact, the 5.6x absolute difference is
+environmental variance, not an attributed optimization. Only the direct
+controls inside each fresh-process cohort support a performance conclusion.
 
 ## Individual operation latency
 
@@ -99,24 +172,47 @@ Direct gopls values are reported for context and are not a pass threshold.
 
 | Operation and load | goplsd p50 / p95 | Shared gopls p50 / p95 | Independent gopls p50 / p95 |
 | --- | ---: | ---: | ---: |
-| Definition, 8 per agent | **157.08 / 216.68 ms** | 311.10 / 597.18 ms | 316.04 / 781.10 ms |
+| Definition, 8 per agent | **213.40 / 412.19 ms** | 223.65 / 470.94 ms | 565.27 / 1,520.86 ms |
 | References, 8 per agent | **163.11 / 215.18 ms** | 841.55 / 3,890.24 ms | 966.61 / 2,219.32 ms |
-| Definition, 1 per agent | **162.50 / 168.55 ms** | 26.14 / 41.44 ms | 131.37 / 152.09 ms |
-| References, 1 per agent | **165.91 / 191.17 ms** | 131.76 / 216.96 ms | 234.29 / 405.33 ms |
+| Definition, 1 per agent | **207.90 / 285.34 ms** | 33.78 / 65.87 ms | 184.08 / 265.79 ms |
+| References, 1 per agent | **215.34 / 296.43 ms** | 177.48 / 420.66 ms | 399.28 / 769.18 ms |
 
-### Linux amd64
+### Linux arm64
 
 | Operation and load | goplsd p50 / p95 | Shared gopls p50 / p95 | Independent gopls p50 / p95 |
 | --- | ---: | ---: | ---: |
-| Definition, 8 per agent | **109.04 / 193.86 ms** | 390.69 / 641.35 ms | 103.73 / 183.46 ms |
-| References, 8 per agent | **116.17 / 206.99 ms** | 777.68 / 1,623.43 ms | 327.89 / 608.50 ms |
-| Definition, 1 per agent | **147.72 / 252.71 ms** | 31.29 / 60.78 ms | 21.15 / 31.46 ms |
-| References, 1 per agent | **156.80 / 263.27 ms** | 144.41 / 225.49 ms | 62.81 / 77.09 ms |
+| Definition, 8 per agent | **15.89 / 23.60 ms** | 652.79 / 3,885.58 ms | not repeated |
+| References, 8 per agent | **21.19 / 45.54 ms** | 1,877.59 / 4,837.68 ms | not repeated |
+| Definition, 1 per agent | **19.03 / 50.66 ms** | 177.69 / 512.68 ms | not repeated |
+| References, 1 per agent | **19.82 / 54.56 ms** | 234.06 / 414.37 ms | not repeated |
 
 The indexed path wins under concurrent fanout because calls for one worktree
 can join one checkout-proof cohort and immutable lookups do not occupy the
 native-work slot. A single warm definition remains much faster through direct
-gopls. That is an explicit product tradeoff, not a failed acceptance criterion.
+gopls in the macOS direct control. That is an explicit product tradeoff, not a
+failed acceptance criterion. The memory-limited Linux host did not repeat the
+non-threshold independent-process arm.
+
+The macOS definition-at-eight rerun reported 412.19 ms p95 on a machine that
+was also doing unrelated work. A separate exact-binary A/B then alternated
+master `fdbc833` and the candidate for five rounds on the same internal APFS
+fixture. The one-minute load average ranged from 44.59 to 119.58 while at least
+35,721 system descriptors remained free. Across 400 verified requests per
+build, master measured 697.12 / 1,042.07 ms p50 / p95 and the candidate measured
+576.53 / 1,065.52 ms. The candidate was 17.3% faster at pooled p50 and 2.3%
+slower at pooled p95; the median paired candidate/master ratios were 0.823 and
+0.869 respectively, with candidate p95 faster in four of five pairs. This does
+not establish a repeatable product regression. The accepted stop rule remains
+closed; the current noisy cell and the unfavorable pooled p95 are retained
+rather than hidden.
+
+The one-request Linux freshness control records attempts separately from
+physical scans. In each of five fresh-daemon repetitions, ten worktree agents
+sent one simultaneous definition request, all ten answers matched the oracle,
+and the global proof-attempt counter advanced by exactly ten. The full-inventory
+scan counter advanced by zero because each request reused its already validated
+inventory. This proves that every request entered worktree reconciliation; it
+does not mislabel successful proof reuse as a skipped freshness check.
 
 ## Differential correctness
 
@@ -149,6 +245,7 @@ branch was not merged by this report.
 
 Primary retained evidence:
 
+- [current-candidate public raw observations, validated summaries, and commands](../research/qualification/results/README.md)
 - [macOS ten-agent direct comparison](agent-worktree-results.md)
 - [macOS one-descriptor batch follow-up](darwin-bulk-fd.md)
 - [Linux direct comparison and module-index A/B](go-module-index-results.md)

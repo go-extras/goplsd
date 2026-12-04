@@ -2,11 +2,13 @@
 
 A local service for sharing Go code intelligence across projects, Git worktrees and AI agents.
 
-**Status: M2 portable release candidate.** Register projects, discover worktrees,
-attach native MCP clients, and forward independent editor LSP sessions. Agents
-can explicitly select one editor's unsaved state. Optional per-user services and
-verifiable native packages are implemented; portable v1 requires the separate
-[release acceptance](docs/m2-acceptance.md) workflow. Start with the
+**Status: portable v1 and indexed saved-file agent release candidates.**
+Register projects, discover worktrees, attach native MCP clients, and forward
+independent editor LSP sessions. Agents can explicitly select one editor's
+unsaved state. Optional per-user services and verifiable native packages are
+implemented; portable v1 requires the separate [release
+acceptance](docs/m2-acceptance.md) workflow, while the indexed profile is
+bounded by the reports linked below. Start with the
 [runtime guide](docs/runtime.md), [editor setup](docs/editors.md) and
 [installation guide](docs/install.md). The service uses a
 [pinned private gopls variant](docs/backend-patch.md); the stock adapter and
@@ -27,6 +29,8 @@ of those operations. Put the related lookups for one task in
 `goplsd_index_batch`; the checkout is validated once and every result comes from
 one generation. The [indexed acceptance report](docs/indexed-agent-acceptance.md)
 records the ten-agent resource, latency, correctness, and sustained-use limits.
+The [in-memory completion report](docs/in-memory-optimization-completion.md)
+records the optimization stop rule, retained costs, and sustained-memory gate.
 
 The indexed profile is deliberately narrower than gopls: one module,
 `GOWORK=off`, `CGO_ENABLED=0`, the declared target, supported build tags, and
@@ -37,6 +41,25 @@ gopls than through the indexed path. Use ordinary `goplsd mcp` for one-off
 native-tool latency, broader language-server features, unsupported indexed
 queries, or explicit editor attachment. The [runtime guide](docs/runtime.md#indexed-saved-file-queries)
 contains the exact profile and fallback rules.
+
+The first indexed attach builds an in-memory semantic index. With an empty Go
+build cache, a prepared module cache, and a fast Linux arm64 host, the measured
+first correct attach times were:
+
+| Pinned corpus | 4 CPU | 6 CPU | 8 CPU |
+| --- | ---: | ---: | ---: |
+| Large application | 40.33 s | 29.88 s | 25.81 s |
+| `golang/tools` | 7.75 s | 5.95 s | 5.14 s |
+
+These are environment-specific measurements, not minimum hardware guarantees.
+The qualified first-run window starts `goplsd serve` with
+`--request-timeout 120s`, matching the fixed 120-second initialization
+envelope. The default service request budget is 30 seconds and can end a cold
+attach earlier. In either case the error is retryable: leave the daemon running
+and repeat the same `initialize` call so it can use the work already completed.
+Do not restart the daemon between attempts. The [acceptance
+report](docs/indexed-agent-acceptance.md#cold-first-start-and-retry) records the
+cache state, raw observations, and same-daemon retry proof.
 
 ## Behavior and boundaries
 

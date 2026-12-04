@@ -164,6 +164,17 @@ checkout and source-mapped positions can also return
 return a readiness, load, or resource error. Save edits to include them in an
 indexed generation.
 
+The first indexed attach builds the in-memory semantic index and can be much
+slower than a warm attach. Start `goplsd serve` with `--request-timeout 120s`
+when using the qualified 120-second initialization window. The default request
+budget is 30 seconds and can end a cold attach earlier. If the agent receives
+JSON-RPC `-32803` with `retryable: true` and the message that initial indexing
+exceeded the time limit, keep the daemon running and retry `initialize` through
+a new `goplsd mcp --indexed` invocation. The daemon keeps the in-progress build
+after the first client deadline; restarting it discards that work. Measured
+first-run costs and the same-daemon retry result are in the [indexed acceptance
+report](indexed-agent-acceptance.md#cold-first-start-and-retry).
+
 Ordinary saved-file changes can replace an indexed generation within the same
 session. Unchanged package artifacts stay available while the broker builds and
 validates the successor. The broker waits for prior result deliveries before

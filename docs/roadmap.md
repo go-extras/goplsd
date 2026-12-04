@@ -100,7 +100,13 @@ outside supported coverage, and ordinary native gopls as the fallback. Issues
 [#53](https://github.com/go-extras/goplsd/issues/53), and
 [#55](https://github.com/go-extras/goplsd/issues/55) retain the performance,
 snapshot, qualification, and in-memory completion evidence. Persistent index
-storage is outside this delivery and remains unstarted.
+storage is outside this delivery and remains unstarted. The
+[in-memory completion report](in-memory-optimization-completion.md) records the
+explicit PASS/BLOCKED gate without authorizing storage work. The first indexed
+attach rebuilds the in-memory index. The qualified configuration uses
+`--request-timeout 120s` to match the fixed 120-second initialization envelope
+and exposes a retryable timeout so the client can continue on the same daemon;
+this release does not hide that cold-start cost behind persistence.
 
 | Story | Priority | Scope | Prerequisites |
 | --- | --- | --- | --- |

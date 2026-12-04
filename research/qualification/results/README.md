@@ -31,6 +31,7 @@ the raw file.
 | Definition, eight simultaneous requests per agent | Linux arm64 | [JSON](operation-definition-r8-linux-arm64.json) | [JSON](operation-definition-r8-linux-arm64-summary.json) |
 | References, one request per agent | macOS arm64 | [JSON](operation-references-r1-darwin-arm64.json) | [JSON](operation-references-r1-darwin-arm64-summary.json) |
 | References, one request per agent | Linux arm64 | [JSON](operation-references-r1-linux-arm64.json) | [JSON](operation-references-r1-linux-arm64-summary.json) |
+| References, eight simultaneous requests per agent | macOS arm64 | [JSON](operation-references-r8-darwin-arm64.json) | [JSON](operation-references-r8-darwin-arm64-summary.json) |
 | References, eight simultaneous requests per agent | Linux arm64 | [JSON](operation-references-r8-linux-arm64.json) | [JSON](operation-references-r8-linux-arm64-summary.json) |
 | Definition, one request per agent, checkout-proof counter | Linux amd64 | [JSON](proof-definition-r1-linux-amd64.json) | self-validating raw: five complete rows, ten proofs each |
 | Cold first attach, large application, 4/6/8 CPU | Linux arm64 | [4 CPU](cold-start-ptah-4cpu-linux-arm64.json), [6 CPU](cold-start-ptah-6cpu-linux-arm64.json), [8 CPU](cold-start-ptah-8cpu-linux-arm64.json) | self-validating raw: ready state and semantic digest |
