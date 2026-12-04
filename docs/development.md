@@ -96,6 +96,16 @@ windows, absent worktrees, inconsistent generations, and missing natural memory
 samples. Darwin reports total process-tree physical footprint; Linux reports
 PSS. Keep private service logs outside the repository. Publish only the raw JSON
 and reducer output after auditing them for local paths and infrastructure names.
+The publication command drops the kernel-release field, records the source
+SHA-256, and refuses machine paths or endpoint identifiers. Run the reducer on
+the public copy so its observation digest names the committed bytes.
+
+```sh
+python3 scripts/publish_qualification_evidence.py "$private_raw" \
+  --output "$public_raw"
+python3 scripts/scale_indexed_churn_report.py "$public_raw" \
+  --output "$public_summary"
+```
 
 The report verifies the raw PSS samples and query counts before computing
 medians and ranges. Matplotlib is required only for rendering the figure.

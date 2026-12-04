@@ -30,6 +30,8 @@ class PublicationTests(unittest.TestCase):
     def test_rejects_local_path_and_machine_fields(self):
         for raw in (
             {"build": "/Users/example/bin/goplsd"},
+            {"build": r"C:\Users\example\bin\goplsd.exe"},
+            {"build": "file:///tmp/goplsd"},
             {"endpoint": "ssh://example.invalid"},
             {"dockerContext": "private-context"},
         ):

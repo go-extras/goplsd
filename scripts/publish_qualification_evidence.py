@@ -8,7 +8,10 @@ from pathlib import Path
 import re
 
 
-PRIVATE_PATH = re.compile(r"(?:^|[\s='\"])/(?:Users|Volumes|private|home|tmp|var/folders)/")
+PRIVATE_PATH = re.compile(
+    r"(?:^|[\s='\"])(?:/(?:Users|Volumes|private|home|tmp|var/folders)/"
+    r"|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/])"
+)
 PRIVATE_KEYS = {"dockercontext", "hostname", "host_name", "sshhost"}
 
 
@@ -34,7 +37,7 @@ def sanitize(value, path=()):
     if isinstance(value, list):
         return [sanitize(child, (*path, str(index))) for index, child in enumerate(value)]
     if isinstance(value, str):
-        if PRIVATE_PATH.search(value) or "ssh://" in value:
+        if PRIVATE_PATH.search(value) or "ssh://" in value or "file://" in value:
             raise ValueError(f"private machine value at {'.'.join(path)}")
     return value
 
