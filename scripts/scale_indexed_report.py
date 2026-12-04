@@ -117,20 +117,20 @@ def summarize(raw):
             summary["warmDefinitionMs" if operation == "definition" else "warmReferencesMs"] = distribution(
                 [query["operationMs"][operation] for query in operation_samples], latency=True,
             )
-            scans = [row["warmService"]["indexedInventoryScanDelta"] for row in passed
-                     if "warmService" in row]
             proofs = [row["warmService"]["indexedProofAttemptsDelta"] for row in passed
                       if "warmService" in row and "indexedProofAttemptsDelta" in row["warmService"]]
-            if scans:
-                if len(scans) != len(passed):
-                    raise ValueError("only part of the operation cohort has inventory scan evidence")
-                summary["warmInventoryScans"] = distribution(scans)
             if proofs:
                 if len(proofs) != len(passed):
                     raise ValueError("only part of the operation cohort has checkout-proof attempt evidence")
                 summary["warmProofAttempts"] = distribution(proofs)
         else:
             summary["warmPairMs"] = distribution(queries, latency=True)
+        scans = [row["warmService"]["indexedInventoryScanDelta"] for row in passed
+                 if "warmService" in row]
+        if scans:
+            if len(scans) != len(passed):
+                raise ValueError("only part of the indexed cohort has inventory scan evidence")
+            summary["warmInventoryScans"] = distribution(scans)
         if has_pair_operation_timings:
             definitions = [query["operationMs"]["definition"] for query in operation_samples]
             references = [query["operationMs"]["references"] for query in operation_samples]
@@ -256,7 +256,7 @@ def main():
     args = parser.parse_args()
     data = json.loads(args.input.read_text(encoding="utf-8"))
     rows = summarize(data)
-    result = {"observationsSHA256": scale.digest(args.input), "rows": rows}
+    result = {"observationsSHA256": scale.digest(args.input), "filesystem": data.get("filesystem"), "rows": rows}
     if args.trace_log:
         result["traceAttribution"] = trace_attribution(data, args.trace_log)
     scale.dump(args.summary, result)

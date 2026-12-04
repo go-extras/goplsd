@@ -145,8 +145,11 @@ regression.
 Every latest indexed request validates the complete saved source scope of its
 own worktree. That scope includes selected checkout packages, `go.work` modules,
 local replacements, explicit files, and directory membership where Git does not
-define the file list. Notifications never establish freshness; they only start
-the same validated rebuild before a request arrives.
+define the file list. Ordinary macOS and Windows notifications only start the
+same validated rebuild before a request arrives. On supported Linux filesystems,
+the fail-closed `SnapshotJournal` may retain the proof from a complete scan and
+establish that no selected change has occurred since it; unsupported or
+invalidated journals fall back to another complete traversal.
 
 A stable file is unchanged when its modification time and size match the prior
 observation. Files less than two seconds old are read again, following the

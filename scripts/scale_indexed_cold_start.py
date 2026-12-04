@@ -83,8 +83,7 @@ def initialize(peer):
 
 def answer_digest(root, results):
     normalized = []
-    for result in results:
-        locations = result.get("locations")
+    for locations in results:
         if not isinstance(locations, list) or not locations:
             raise ValueError("cold query returned no locations")
         spans = []
@@ -155,10 +154,25 @@ def attempt(args, env, runtime, root, expected, ordinal):
         with scale.process(command, env, root, "mcp-launcher", None) as process:
             peer = scale.Peer(process.stdout.fileno(), process.stdin.fileno(), args.timeout, lsp=False)
             row.update(initialize(peer))
+            print(json.dumps({
+                "attempt": ordinal,
+                "state": row["state"],
+                "initializeMs": row.get("initializeMs"),
+                "error": row.get("error"),
+            }, sort_keys=True), flush=True)
             if row["state"] == "ready":
                 row["firstCorrect"] = query(peer, root, args.corpus, expected)
+                print(json.dumps({
+                    "attempt": ordinal,
+                    "firstCorrect": row["firstCorrect"],
+                }, sort_keys=True), flush=True)
     except scale.MEASUREMENT_ERRORS as error:
         row.update(state="harness_failure", failure=type(error).__name__)
+        print(json.dumps({
+            "attempt": ordinal,
+            "state": row["state"],
+            "failure": row["failure"],
+        }, sort_keys=True), flush=True)
     row["elapsedMs"] = milliseconds(started)
     row["service"] = service_state(args, runtime, env)
     return row

@@ -37,6 +37,11 @@ retain complete language-server sessions.
 | Linux arm64 | **goplsd indexed batch** | **485 MiB PSS** | **96.0% lower** |
 | Linux arm64 | Shared gopls | 12,165 MiB PSS | baseline |
 
+The Linux arm64 main cohort ran on Btrfs with a retained
+`SnapshotJournal`. Its indexed rows recorded zero additional complete inventory
+scans during the 400 warm batches, so the journal was active rather than merely
+filesystem-eligible.
+
 For clean identical worktrees, the current-candidate macOS cohort attached all
 ten goplsd clients in 37.27 seconds, versus 128.34 seconds for shared gopls and
 133.76 seconds for independent gopls. The Linux arm64 cohort took 7.88 seconds
@@ -60,11 +65,17 @@ available CPU capacity.
 | Large application | **40.33 s** | **29.88 s** | **25.81 s** |
 | `golang/tools` | **7.75 s** | **5.95 s** | **5.14 s** |
 
+These cold cells ran on Btrfs, which is journal-eligible, but this early cold
+harness did not retain the inventory-scan counter needed to prove that a
+journal remained active after its baseline scan. The exact-candidate default
+budget proof below ran on overlayfs, where the journal is unsupported and the
+request used the complete-traversal path.
+
 Every cell completed within the qualified 120-second initialization window and
-returned a correct semantic batch. The service was started with
-`--request-timeout 120s`, matching the fixed outer initialization envelope;
-the normal request-budget default is 30 seconds and can end a cold attach
-earlier. These values do not contradict a
+returned a correct semantic batch. These controlled cells used an explicit
+120-second request setting; current initialization behavior uses the same fixed
+120-second envelope independently of the shorter ordinary-request budget.
+These values do not contradict a
 164.9-second observation on a weaker 4-CPU machine: CPU count does not fix
 per-core throughput, storage latency, or contention. The controlled series
 defines its environment instead of extrapolating one host to another.
@@ -79,11 +90,19 @@ the first correct batch completed in another 99.84 milliseconds. The 4-CPU
 cell itself did not time out, so this is a same-daemon recovery proof rather
 than a second 4-CPU duration.
 
-The release behavior is therefore explicit: use `--request-timeout 120s` when
-the documented 120-second first-run window is required. A first run can still
-exceed that limit on a slow machine, but the client should keep the daemon
-alive and retry the same initialization. No configurable limit or
-background-indexing product change is required for the measured recovery path.
+The default behavior was also measured on a separate Linux amd64 host at the
+exact candidate revision with a 4-CPU cgroup, an empty isolated Go build cache,
+and the service's ordinary 30-second request default. Initialization completed
+in **105.45 seconds**, then the first correct batch completed in **59.84 ms**.
+The raw record identifies `requestSource: default`, `requestSeconds: 30`, and
+`initializationSeconds: 120`; it therefore proves that the ordinary request
+budget no longer truncates first attachment.
+
+The release behavior is explicit: initial attachment always receives the
+documented 120-second initialization budget. A first run can still exceed that
+limit on a slow machine, but the client should keep the daemon alive and retry
+the same initialization. No configurable limit or background-indexing product
+change is required for the measured recovery path.
 
 ## Incremental CPU for the eleventh worktree
 
@@ -103,6 +122,11 @@ The corresponding ten-only controls were 2.26 CPU-seconds for goplsd and 0.88
 CPU-seconds for shared gopls on macOS, and 0.08 and 3.57 CPU-seconds on Linux.
 They are retained separately and are not subtracted from a run that completed a
 different number of requests.
+
+Both Linux incremental-CPU cohorts ran on Btrfs. The warmed ten-worktree state
+retained its journal without another complete scan; each admitted eleventh
+worktree recorded exactly one new baseline inventory scan before it could use a
+retained proof.
 
 ## Separately pinned Go corpus
 
@@ -125,6 +149,37 @@ This table establishes transfer to a second open corpus; the frozen twofold
 product threshold applies to the primary large-project scenario, not to every
 secondary-corpus cell. All six secondary cells still use less incremental CPU
 than shared gopls and preserve the same answer digests.
+
+The Linux `golang/tools` boundary cohort used the same Btrfs journal mode as the
+primary boundary cohort: no repeat scan for the warmed ten-worktree control and
+one baseline scan for each newly admitted eleventh worktree.
+
+### Second-corpus main comparison and Linux freshness modes
+
+The second corpus also ran the complete ten-worktree main workload, not only
+the 10-to-11 boundary. Both rows used the same Linux amd64 container, 4-CPU
+quota, 15 GiB memory limit, exact candidate `c5aefef`, frozen oracle, and five
+alternating process rounds. PSS covers the measured product tree. The fixture
+was prepared independently on each filesystem so linked-worktree metadata
+named the correct physical root.
+
+| Filesystem and mode | Product | Steady PSS p50 | Ten attaches p50 | Batch p50 / p95 | Complete inventory scans per 80 warm batches |
+| --- | --- | ---: | ---: | ---: | ---: |
+| overlayfs, journal unsupported | **goplsd indexed batch** | **155.03 MiB** | **12.22 s** | **368.63 / 758.97 ms** | **80** |
+| overlayfs | Shared gopls | 2,691.04 MiB | 15.08 s | 473.42 / 1,567.83 ms | not applicable |
+| tmpfs, journal active | **goplsd indexed batch** | **182.36 MiB** | **6.85 s** | **24.44 / 55.34 ms** | **0** |
+| tmpfs | Shared gopls | 2,688.02 MiB | 15.64 s | 447.61 / 1,428.73 ms | not applicable |
+
+All 20 cells completed, and all 800 indexed batches (1,600 operation results)
+matched the independent oracle. On overlayfs, every warm batch took the
+portable complete-traversal path. On tmpfs, all five indexed rows retained the
+`SnapshotJournal` and
+recorded zero complete scans during the warm workload. The sequential
+filesystem cohorts do not establish an isolated filesystem speedup; their
+purpose is to disclose the two production freshness modes. Each indexed row is
+compared only with its same-filesystem, same-cohort shared-gopls control. In
+both modes goplsd used less than 7% of shared-gopls PSS and had lower attach,
+batch p50, and batch p95 medians.
 
 ## Definition plus references as one batch
 
@@ -160,6 +215,8 @@ type. The runs used different hosts. Because the missing historical fields
 cannot be reconstructed from the artifact, the 5.6x absolute difference is
 environmental variance, not an attributed optimization. Only the direct
 controls inside each fresh-process cohort support a performance conclusion.
+The current Linux main cohort used an active Btrfs journal: every indexed row
+recorded zero complete inventory scans during its warm batch.
 
 ## Individual operation latency
 
@@ -192,6 +249,11 @@ native-work slot. A single warm definition remains much faster through direct
 gopls in the macOS direct control. That is an explicit product tradeoff, not a
 failed acceptance criterion. The memory-limited Linux host did not repeat the
 non-threshold independent-process arm.
+
+All four Linux individual-operation cells used the active Btrfs journal. Their
+five indexed repetitions each recorded zero complete inventory scans during the
+warm requests; the separate proof-attempt counter below shows that this was
+retained proof reuse, not a skipped per-request freshness check.
 
 The macOS definition-at-eight rerun reported 412.19 ms p95 on a machine that
 was also doing unrelated work. A separate exact-binary A/B then alternated

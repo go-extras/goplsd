@@ -14,12 +14,96 @@ import xml.etree.ElementTree as ET
 import compare_indexed_observations
 import scale
 import scale_artifact
+import scale_indexed_mcp
 import scale_indexed_report
+import scale_request_path
 import scale_scenario
 import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "uname") and os.uname().sysname == "Linux",
+                         "mountinfo format is Linux-specific")
+    def test_indexed_harness_records_deepest_linux_filesystem(self):
+        with TemporaryDirectory() as directory:
+            mountinfo = Path(directory) / "mountinfo"
+            mountinfo.write_text(
+                "10 1 0:1 / / rw - overlay overlay rw\n"
+                "11 10 0:2 / /work rw - tmpfs tmpfs rw\n",
+                encoding="utf-8",
+            )
+            filesystem = scale_indexed_mcp.linux_filesystem_type(Path("/work/fixture"), mountinfo)
+        self.assertEqual(filesystem, "tmpfs")
+
+    def test_service_cleanup_uses_control_shutdown_before_signals(self):
+        class Process:
+            pid = 42
+            returncode = None
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                self.assert_shutdown(timeout)
+                return self.returncode
+
+            def assert_shutdown(self, _timeout):
+                if self.returncode is None:
+                    raise AssertionError("waited before control shutdown")
+
+        process = Process()
+        args = SimpleNamespace(
+            broker=Path("/broker"), backend=Path("/backend"), manifest=Path("/manifest"),
+            go=Path("/go"), extended=False, mode="control", timeout=1,
+            service_request_timeout=None,
+        )
+
+        def shutdown(*_args):
+            process.returncode = 0
+
+        with patch.object(scale_request_path.subprocess, "Popen", return_value=process), patch.object(
+            scale_request_path.scale, "wait_for_socket"
+        ), patch.object(scale_request_path, "control", side_effect=shutdown) as control:
+            with scale_request_path.serve(args, Path("/runtime"), {}, object()):
+                pass
+        control.assert_called_once_with(args, Path("/runtime"), {}, "shutdown")
+
+    def test_service_cleanup_reaps_when_control_shutdown_is_interrupted(self):
+        class Process:
+            pid = 42
+
+            def __init__(self):
+                self.returncode = None
+                self.waits = []
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                self.waits.append(timeout)
+                if self.returncode is None:
+                    raise scale_request_path.subprocess.TimeoutExpired("broker", timeout)
+                return self.returncode
+
+            def kill(self):
+                self.returncode = -9
+
+        process = Process()
+        args = SimpleNamespace(
+            broker=Path("/broker"), backend=Path("/backend"), manifest=Path("/manifest"),
+            go=Path("/go"), extended=False, mode="control", timeout=1,
+            service_request_timeout=None,
+        )
+
+        with patch.object(scale_request_path.subprocess, "Popen", return_value=process), patch.object(
+            scale_request_path.scale, "wait_for_socket"
+        ), patch.object(scale_request_path, "control", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                with scale_request_path.serve(args, Path("/runtime"), {}, object()):
+                    pass
+        self.assertEqual(process.waits, [30, 5])
+        self.assertEqual(process.returncode, -9)
+
     @unittest.skipIf(os.name == "nt", "the scale harness uses POSIX descriptors")
     def test_peer_call_many_matches_out_of_order_replies(self):
         client, server = socket.socketpair()
@@ -77,6 +161,7 @@ class ScaleTests(unittest.TestCase):
                     {"ms": 56, "answerSHA256": "references",
                      "operationMs": {"definition": 28, "references": 42}},
                 ]],
+                "warmService": {"indexedInventoryScanDelta": 4},
                 "steady": [{"pssBytes": 1 << 20, "rootProcessCount": 2, "processCount": 2}],
                 "steadyPSSBytes": 1 << 20,
                 "peakPSSBytes": 1 << 20,
@@ -92,6 +177,7 @@ class ScaleTests(unittest.TestCase):
         self.assertEqual(summary["warmDefinitionMs"]["median"], 20)
         self.assertEqual(summary["warmReferencesMs"]["median"], 30)
         self.assertEqual(summary["warmDefinitionReferencesMs"]["median"], 50)
+        self.assertEqual(summary["warmInventoryScans"]["median"], 4)
 
     def test_indexed_report_does_not_infer_operations_from_probe_slots(self):
         raw = {

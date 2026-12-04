@@ -63,6 +63,7 @@ func (e *SelectionError) Unwrap() error { return e.Failure }
 
 type Router interface {
 	Attach(context.Context, Selection, string) (Binding, error)
+	AttachInitialization(context.Context, Selection, string) (Binding, error)
 	Choices(context.Context) ([]Choice, error)
 }
 
@@ -124,7 +125,7 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 				}
 			}
 			budget := requestTimeout
-			if method == "initialize" {
+			if method == "initialize" || method == "notifications/initialized" {
 				budget = initializationTimeout
 			}
 			callCtx, stop := context.WithDeadline(callCtx, arrived.Add(budget))
@@ -228,7 +229,7 @@ func indexedInitializationError(err error) error {
 }
 
 func (c *connection) attach(ctx context.Context, selection Selection) error {
-	binding, err := c.router.Attach(ctx, selection, c.clientID)
+	binding, err := c.router.AttachInitialization(ctx, selection, c.clientID)
 	c.mu.Lock()
 	if c.changed {
 		c.mu.Unlock()
@@ -251,9 +252,9 @@ func (c *connection) initialized(ctx context.Context, request *mcp.InitializedRe
 	if !deferred {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	roots, err := request.Session.ListRoots(ctx, &mcp.ListRootsParams{}) //nolint:staticcheck // Query roots after initialized as required by the pinned MCP 2025-11-25 lifecycle.
+	rootsContext, cancelRoots := context.WithTimeout(ctx, 30*time.Second)
+	roots, err := request.Session.ListRoots(rootsContext, &mcp.ListRootsParams{}) //nolint:staticcheck // Query roots after initialized as required by the pinned MCP 2025-11-25 lifecycle.
+	cancelRoots()
 	selection := c.selection
 	if err == nil {
 		for _, root := range roots.Roots {

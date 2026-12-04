@@ -41,27 +41,33 @@ def serve(args, runtime, env, log):
         command.extend(("--max-contexts", "24", "--max-initializing", "6"))
     if args.mode == "syscalls":
         command = ["strace", "-f", "-ttt", "-qq", "-e", "trace=execve", "-o", runtime / "exec.log", "--", *command]
-    with subprocess.Popen(command, env=env, cwd=runtime, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                          stderr=log, start_new_session=True) as service:
+    service = subprocess.Popen(command, env=env, cwd=runtime, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=log, start_new_session=True)
+    try:
+        scale.wait_for_socket(runtime / "broker.sock", service, args.timeout)
+        yield service
+    finally:
         try:
-            scale.wait_for_socket(runtime / "broker.sock", service, args.timeout)
-            yield service
-        finally:
-            if args.mode == "syscalls" and service.poll() is None:
+            if service.poll() is None:
                 try:
                     control(args, runtime, env, "shutdown")
                 except scale.MEASUREMENT_ERRORS:
                     try:
                         os.killpg(service.pid, signal.SIGTERM)
-                    except ProcessLookupError:
+                    except (PermissionError, ProcessLookupError):
                         pass
-            elif service.poll() is None:
-                service.terminate()
+        finally:
             try:
                 service.wait(timeout=30)
             except subprocess.TimeoutExpired:
-                service.kill()
-                service.wait()
+                try:
+                    service.kill()
+                except PermissionError:
+                    raise RuntimeError("broker shutdown was denied") from None
+                try:
+                    service.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError("broker did not exit after SIGKILL") from None
 
 
 @contextmanager

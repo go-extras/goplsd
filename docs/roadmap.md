@@ -103,10 +103,11 @@ snapshot, qualification, and in-memory completion evidence. Persistent index
 storage is outside this delivery and remains unstarted. The
 [in-memory completion report](in-memory-optimization-completion.md) records the
 explicit PASS/BLOCKED gate without authorizing storage work. The first indexed
-attach rebuilds the in-memory index. The qualified configuration uses
-`--request-timeout 120s` to match the fixed 120-second initialization envelope
-and exposes a retryable timeout so the client can continue on the same daemon;
-this release does not hide that cold-start cost behind persistence.
+attach rebuilds the in-memory index. Initial attachment uses the fixed
+120-second initialization envelope independently of the shorter ordinary
+request budget and exposes a retryable timeout so the client can continue on
+the same daemon; this release does not hide that cold-start cost behind
+persistence.
 
 | Story | Priority | Scope | Prerequisites |
 | --- | --- | --- | --- |

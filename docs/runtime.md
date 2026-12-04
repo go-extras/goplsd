@@ -165,9 +165,9 @@ return a readiness, load, or resource error. Save edits to include them in an
 indexed generation.
 
 The first indexed attach builds the in-memory semantic index and can be much
-slower than a warm attach. Start `goplsd serve` with `--request-timeout 120s`
-when using the qualified 120-second initialization window. The default request
-budget is 30 seconds and can end a cold attach earlier. If the agent receives
+slower than a warm attach. Initial attachment uses a fixed 120-second
+initialization budget even when ordinary requests use the default 30-second
+budget. If the agent receives
 JSON-RPC `-32803` with `retryable: true` and the message that initial indexing
 exceeded the time limit, keep the daemon running and retry `initialize` through
 a new `goplsd mcp --indexed` invocation. The daemon keeps the in-progress build
@@ -194,7 +194,19 @@ once using the same request deadline.
 For an active indexed checkout, native filesystem notifications can start a
 verified rebuild while the client is idle. On macOS the broker registers one
 recursive FSEvents stream for related siblings. On Windows it uses a recursive
-directory watch. Notifications only schedule work; they never prove freshness.
+directory watch. Those notification streams only schedule work.
+
+Linux has one fail-closed exception. On ext4, XFS, Btrfs, and tmpfs, a
+`SnapshotJournal` can retain the proof established by a complete scan. A later
+request checks that journal and may reuse the prior snapshot only while its
+directory and file coverage remains complete and it has observed no selected
+change, queue overflow, watch loss, mount change, alias, or binding change. The
+journal proves only the absence of a selected change since the baseline scan;
+it never reconstructs changed content. Unsupported filesystems and every
+coverage or validation failure fall back to a complete worktree traversal.
+Thus every request still checks its own worktree, but a supported Linux check
+need not repeat the traversal when the retained kernel proof remains current.
+
 During a save burst the broker coalesces pending wakeups. A foreground request
 can preempt an uncommitted background scan. Status reports `watchingCheckout`
 for an armed listener and

@@ -65,10 +65,12 @@ the optimization stop decision.
 An indexed latest-generation request compares the modification time and size of
 its complete saved source scope. Files younger than two seconds are read again.
 Restoring both an old modification time and size is unsupported. Filesystem
-events only schedule eager indexing; every request establishes freshness
-independently. Dependencies and the SDK are checked on attach and after a
-`go.mod`, `go.sum`, or `go.work` change. Historical snapshot tokens are immutable
-but do not claim current disk freshness.
+events on macOS and Windows only schedule eager indexing. Every request checks
+its own worktree. On supported Linux filesystems, that check may reuse a
+fail-closed kernel proof retained from a complete scan; unsupported or
+invalidated journals repeat the traversal. Dependencies and the SDK are checked
+on attach and after a `go.mod`, `go.sum`, or `go.work` change. Historical
+snapshot tokens are immutable but do not claim current disk freshness.
 
 The semantic index is in memory only. A complete daemon restart rebuilds it
 from the accepted source and profile inputs; this candidate does not ship a
@@ -86,10 +88,9 @@ first correct attach times were:
 CPU count alone does not predict another host's wall time; storage, per-core
 performance, and contention also matter.
 
-The qualified cold-start configuration launches `goplsd serve` with
-`--request-timeout 120s`, matching its fixed 120-second initialization
-envelope. The default service request budget is 30 seconds and can end a cold
-attach earlier. If first-run indexing exceeds the effective limit, the MCP
+Initial indexed attachment uses a fixed 120-second initialization budget even
+when ordinary requests use the default 30-second budget. If first-run indexing
+exceeds that limit, the MCP
 response uses error code `-32803`, reports a retryable `timeout`, and says to
 retry `initialize`. Keep the daemon alive and repeat the same call: indexing
 continues after the first client deadline and the retry can consume the
