@@ -4,6 +4,7 @@ import threading
 import unittest
 
 import scale_indexed_boundary as boundary
+import scale_indexed_boundary_report as report
 
 
 class BoundaryReportTests(unittest.TestCase):
@@ -15,14 +16,17 @@ class BoundaryReportTests(unittest.TestCase):
         }
         for arm, scenarios in values.items():
             for scenario, samples in scenarios.items():
-                rows.extend(
-                    {"arm": arm, "scenario": scenario, "complete": True,
-                     "boundary": {"cpuSeconds": sample}}
-                    for sample in samples
-                )
+                rows.extend({
+                    "arm": arm,
+                    "scenario": scenario,
+                    "repeat": repeat,
+                    "complete": True,
+                    "boundary": {"cpuSeconds": sample},
+                } for repeat, sample in enumerate(samples))
                 rows.append({
                     "arm": arm,
                     "scenario": scenario,
+                    "repeat": 3,
                     "complete": False,
                     "boundary": {"cpuSeconds": 0},
                 })
@@ -30,6 +34,7 @@ class BoundaryReportTests(unittest.TestCase):
         rows.append({
             "arm": "indexed-mcp",
             "scenario": "identical",
+            "repeat": 4,
             "complete": True,
             "boundary": {"cpuSeconds": None},
         })
@@ -39,6 +44,22 @@ class BoundaryReportTests(unittest.TestCase):
         self.assertEqual(summary["indexed-mcp"]["ten-only"]["medianCPUSeconds"], 2)
         self.assertEqual(summary["shared-gopls"]["ten-only"]["rangeCPUSeconds"], [2, 4])
         self.assertEqual(summary["ratios"], {"identical": 0.3, "body": 1 / 3, "api": 5 / 14})
+        self.assertEqual(summary["indexed-mcp"]["identical"]["incrementalCPUSeconds"], {
+            "n": 2, "median": 1, "range": [1, 1],
+        })
+        self.assertEqual(summary["incrementalRatios"], {
+            "identical": 1 / 7, "body": 2 / 9, "api": 3 / 11,
+        })
+
+    def test_report_rejects_an_incomplete_cohort(self):
+        raw = {
+            "repeats": 1,
+            "arms": ["indexed-mcp"],
+            "scenarios": ["ten-only"],
+            "observations": [],
+        }
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            report.summarize(raw)
 
     def test_initial_cpu_failure_releases_queued_work(self):
         class FailingTree:
