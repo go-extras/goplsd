@@ -1,0 +1,44 @@
+"""Tests for the public qualification-evidence boundary."""
+
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import publish_qualification_evidence as publication
+
+
+class PublicationTests(unittest.TestCase):
+    def test_removes_kernel_release_and_records_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "raw.json"
+            source.write_text(json.dumps({
+                "platform": {"os": "Linux", "arch": "arm64", "release": "vendor kernel"},
+                "samples": [{"latencyMs": 12.5}],
+            }), encoding="utf-8")
+            source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            result = publication.publish(source)
+
+        self.assertEqual(result["platform"], {"os": "Linux", "arch": "arm64"})
+        self.assertEqual(result["samples"], [{"latencyMs": 12.5}])
+        self.assertEqual(
+            result["publication"]["sourceSHA256"],
+            source_digest,
+        )
+
+    def test_rejects_local_path_and_machine_fields(self):
+        for raw in (
+            {"build": "/Users/example/bin/goplsd"},
+            {"endpoint": "ssh://example.invalid"},
+            {"dockerContext": "private-context"},
+        ):
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "raw.json"
+                source.write_text(json.dumps(raw), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "private machine"):
+                    publication.publish(source)
+
+
+if __name__ == "__main__":
+    unittest.main()
