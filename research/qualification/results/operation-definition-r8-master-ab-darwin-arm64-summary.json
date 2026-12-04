@@ -1,0 +1,170 @@
+{
+  "builds": {
+    "baseline": {
+      "maxMs": 1063.462875,
+      "minMs": 366.135208,
+      "n": 400,
+      "p50Ms": 697.1208755,
+      "p95Ms": 1042.065833
+    },
+    "candidate": {
+      "maxMs": 1133.55625,
+      "minMs": 207.138042,
+      "n": 400,
+      "p50Ms": 576.530375,
+      "p95Ms": 1065.521167,
+      "toBaselineP50": 0.8270163686986017,
+      "toBaselineP95": 1.0225084953917687
+    }
+  },
+  "environment": {
+    "descriptorGuard": {
+      "softProcessLimit": 224,
+      "startFloor": 30000,
+      "stopFloor": 20000
+    },
+    "loadOneMinuteRange": [
+      44.59375,
+      119.5849609375
+    ],
+    "minimumFreeSystemDescriptors": 35721
+  },
+  "filesystem": {
+    "class": "internal acceptance volume",
+    "prepared": "apfs"
+  },
+  "observationsSHA256": "0967bdd27e09aece47e7d3f0acc78ddd8b8026d8b30bc900645069cb3b9c1b4b",
+  "paired": [
+    {
+      "baseline": {
+        "n": 80,
+        "p50Ms": 729.373292,
+        "p95Ms": 834.231375,
+        "position": 0,
+        "repeat": 0
+      },
+      "candidate": {
+        "n": 80,
+        "p50Ms": 493.96391700000004,
+        "p95Ms": 541.212166,
+        "position": 1,
+        "repeat": 0
+      },
+      "candidateToBaselineP50": 0.6772443170293656,
+      "candidateToBaselineP95": 0.6487554678700499,
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "repeat": 0
+    },
+    {
+      "baseline": {
+        "n": 80,
+        "p50Ms": 666.804459,
+        "p95Ms": 995.9455,
+        "position": 1,
+        "repeat": 1
+      },
+      "candidate": {
+        "n": 80,
+        "p50Ms": 670.417833,
+        "p95Ms": 930.933709,
+        "position": 0,
+        "repeat": 1
+      },
+      "candidateToBaselineP50": 1.0054189409672198,
+      "candidateToBaselineP95": 0.9347235456156988,
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "repeat": 1
+    },
+    {
+      "baseline": {
+        "n": 80,
+        "p50Ms": 449.1483125,
+        "p95Ms": 646.660042,
+        "position": 0,
+        "repeat": 2
+      },
+      "candidate": {
+        "n": 80,
+        "p50Ms": 904.4191665000001,
+        "p95Ms": 1133.086583,
+        "position": 1,
+        "repeat": 2
+      },
+      "candidateToBaselineP50": 2.013631447184832,
+      "candidateToBaselineP95": 1.7522136971623803,
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "repeat": 2
+    },
+    {
+      "baseline": {
+        "n": 80,
+        "p50Ms": 591.8546665,
+        "p95Ms": 884.426875,
+        "position": 1,
+        "repeat": 3
+      },
+      "candidate": {
+        "n": 80,
+        "p50Ms": 453.97177050000005,
+        "p95Ms": 643.153083,
+        "position": 0,
+        "repeat": 3
+      },
+      "candidateToBaselineP50": 0.7670325101677644,
+      "candidateToBaselineP95": 0.7271975797886061,
+      "order": [
+        "candidate",
+        "baseline"
+      ],
+      "repeat": 3
+    },
+    {
+      "baseline": {
+        "n": 80,
+        "p50Ms": 740.7262499999999,
+        "p95Ms": 1063.270208,
+        "position": 0,
+        "repeat": 4
+      },
+      "candidate": {
+        "n": 80,
+        "p50Ms": 609.3332295,
+        "p95Ms": 923.628291,
+        "position": 1,
+        "repeat": 4
+      },
+      "candidateToBaselineP50": 0.822615952249566,
+      "candidateToBaselineP95": 0.8686675165453334,
+      "order": [
+        "baseline",
+        "candidate"
+      ],
+      "repeat": 4
+    }
+  ],
+  "pairedMedianCandidateToBaselineP50": 0.822615952249566,
+  "pairedMedianCandidateToBaselineP95": 0.8686675165453334,
+  "platform": {
+    "arch": "arm64",
+    "logicalCPU": 11,
+    "os": "Darwin"
+  },
+  "workload": {
+    "contexts": 10,
+    "corpus": "ptah",
+    "operation": "definition",
+    "repeats": 5,
+    "requestsPerAgent": 8,
+    "schedule": "simultaneous requests per agent; alternating build order",
+    "serviceRequestTimeoutSeconds": 120
+  }
+}

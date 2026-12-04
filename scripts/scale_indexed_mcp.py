@@ -500,7 +500,8 @@ def evaluate(args):
                                      else "copied offline cache"),
                         "goplsDisk": "empty per cell", "os": "uncontrolled"},
               "requestedContexts": args.contexts, "scenarios": args.scenarios, "arms": args.arms, "repeats": args.repeats,
-              "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default"}
+              "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default",
+              "serviceRequestTimeoutSeconds": args.service_request_timeout}
     if args.trace_log:
         header["trace"] = {"profiles": bool(args.profiles)}
     if args.pss_by_role:
@@ -574,6 +575,8 @@ def main():
     parser.add_argument("--operation", choices=oracle.OPERATIONS,
                         help="measure this one operation; --rounds requests are sent concurrently per agent")
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--service-request-timeout", type=int,
+                        help="override the measured service's end-to-end request budget in seconds")
     parser.add_argument("--extended", action="store_true")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--resume", action="store_true")
@@ -591,6 +594,8 @@ def main():
     maximum = oracle.manifest()["comparison"]["initialWorktrees"]
     if any(not 1 <= count <= maximum for count in args.contexts) or min(args.repeats, args.rounds, args.timeout) <= 0:
         parser.error(f"context counts must be between 1 and {maximum}; repeats, rounds, and timeout must be positive")
+    if args.service_request_timeout is not None and args.service_request_timeout <= 0:
+        parser.error("service request timeout must be positive")
     if args.memory_settle_seconds is not None and args.memory_settle_seconds < 0:
         parser.error("memory settle seconds must be non-negative")
     if any(len(values) != len(set(values)) for values in (args.arms, args.scenarios, args.contexts)):

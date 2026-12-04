@@ -67,6 +67,7 @@ def run_cell(args, binary, label, repeat, position):
             "--rounds", str(args.requests_per_agent),
             "--repeats", "1",
             "--timeout", str(args.timeout),
+            "--service-request-timeout", str(args.service_request_timeout),
             "--extended",
             "--shared-prepared-go-caches",
             "--memory-settle-seconds", "3",
@@ -116,6 +117,7 @@ def evaluate(args):
             "operation": args.operation,
             "requestsPerAgent": args.requests_per_agent,
             "repeats": args.repeats,
+            "serviceRequestTimeoutSeconds": args.service_request_timeout,
             "schedule": "simultaneous requests per agent; alternating build order",
         },
         "cache": {
@@ -162,6 +164,7 @@ def evaluate(args):
                     "scenarios",
                     "variant",
                     "limits",
+                    "serviceRequestTimeoutSeconds",
                 )
             }
             if stable is None:
@@ -192,13 +195,14 @@ def main():
     parser.add_argument("--requests-per-agent", type=int, default=8)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--timeout", type=int, default=1800)
+    parser.add_argument("--service-request-timeout", type=int, default=120)
     parser.add_argument("--start-fd-floor", type=int, default=30000)
     parser.add_argument("--stop-fd-floor", type=int, default=20000)
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
-    if min(args.contexts, args.requests_per_agent, args.repeats, args.timeout,
+    if min(args.contexts, args.requests_per_agent, args.repeats, args.timeout, args.service_request_timeout,
            args.start_fd_floor, args.stop_fd_floor) < 1:
         parser.error("workload dimensions and timeout must be positive")
     if args.stop_fd_floor >= args.start_fd_floor:

@@ -27,6 +27,7 @@ the raw file.
 | Definition, one request per agent | macOS arm64 | [JSON](operation-definition-r1-darwin-arm64.json) | [JSON](operation-definition-r1-darwin-arm64-summary.json) |
 | Definition, one request per agent | Linux arm64 | [JSON](operation-definition-r1-linux-arm64.json) | [JSON](operation-definition-r1-linux-arm64-summary.json) |
 | Definition, eight simultaneous requests per agent | macOS arm64 | [JSON](operation-definition-r8-darwin-arm64.json) | [JSON](operation-definition-r8-darwin-arm64-summary.json) |
+| Definition, eight simultaneous requests per agent, exact master-to-candidate A/B | macOS arm64 | [JSON](operation-definition-r8-master-ab-darwin-arm64.json) | [JSON](operation-definition-r8-master-ab-darwin-arm64-summary.json) |
 | Definition, eight simultaneous requests per agent | Linux arm64 | [JSON](operation-definition-r8-linux-arm64.json) | [JSON](operation-definition-r8-linux-arm64-summary.json) |
 | References, one request per agent | macOS arm64 | [JSON](operation-references-r1-darwin-arm64.json) | [JSON](operation-references-r1-darwin-arm64-summary.json) |
 | References, one request per agent | Linux arm64 | [JSON](operation-references-r1-linux-arm64.json) | [JSON](operation-references-r1-linux-arm64-summary.json) |
@@ -129,6 +130,25 @@ python3 scripts/scale_indexed_report.py "$public_raw" --summary "$summary"
 Run the command separately for `definition` and `references`, with
 `requests_per_agent` set first to `1` and then to `8`. The indexed arm and
 shared-gopls arm use the same frozen oracle and saved source state.
+
+The macOS regression control runs exact broker binaries sequentially on the
+same internal APFS fixture. It alternates their order for five rounds, applies
+the same 120-second service request budget to both builds, and stops before a
+cell if system-wide descriptor headroom is too low:
+
+```sh
+ulimit -n 224
+python3 scripts/scale_indexed_binary_ab.py ptah \
+  --prepared "$fixture" --oracle "$oracle" --go "$go" \
+  --baseline "$master_broker" --candidate "$candidate_broker" \
+  --backend "$backend" --manifest "$backend_manifest" \
+  --operation definition --contexts 10 --requests-per-agent 8 \
+  --repeats 5 --service-request-timeout 120 --output "$private_raw"
+python3 scripts/publish_qualification_evidence.py "$private_raw" \
+  --output "$public_raw"
+python3 scripts/scale_indexed_binary_ab_report.py "$public_raw" \
+  --output "$summary"
+```
 
 The focused counter control omits product-tree memory sampling. It warms ten
 production indexed clients, snapshots service counters, sends exactly one
