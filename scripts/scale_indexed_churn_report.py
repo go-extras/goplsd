@@ -118,9 +118,8 @@ def summarize(raw, *, smoke=False):
     points = [(phase["elapsedSeconds"], phase["medianBytes"])
               for phase in phases if phase["phase"] in {"begin", "churn", "end"}]
     halfway = len(points) // 2
-    all_values = [value for _, value in points]
-    all_values.extend(sample["memory"]["bytes"] for sample in idle)
-    all_values.append(after)
+    observed_peaks = [phase["rangeBytes"][1] for phase in phases]
+    observed_peaks.extend(sample["memory"]["bytes"] for sample in idle)
     retained = [phase["service"].get("retainedGraphBytes") for phase in phases]
     retained = [value for value in retained if value is not None]
     return {
@@ -149,7 +148,7 @@ def summarize(raw, *, smoke=False):
             "beginMiB": begin / MIB,
             "endMiB": end / MIB,
             "afterIdleMiB": after / MIB,
-            "peakObservedMiB": max(all_values) / MIB,
+            "peakObservedMiB": max(observed_peaks) / MIB,
             "endDeltaMiB": (end - begin) / MIB,
             "afterIdleDeltaMiB": (after - begin) / MIB,
             "wholeWindowSlopeMiBPerHour": slope(points) * 3600 / MIB if slope(points) is not None else None,

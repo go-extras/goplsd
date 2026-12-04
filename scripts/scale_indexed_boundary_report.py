@@ -17,6 +17,14 @@ def summarize(raw):
     keys = {(row["repeat"], row["arm"], row["scenario"]) for row in observations}
     if len(keys) != expected:
         raise ValueError("boundary cohort contains duplicate cells")
+    declared = {
+        (repeat, arm, scenario)
+        for repeat in range(raw["repeats"])
+        for arm in raw["arms"]
+        for scenario in raw["scenarios"]
+    }
+    if keys != declared:
+        raise ValueError("boundary cohort does not match the declared cells")
     summary = boundary.summarize(observations)
     return {
         "format": 1,

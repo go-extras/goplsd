@@ -12,6 +12,7 @@ import time
 
 import scale
 import scale_indexed_mcp as benchmark
+import scale_shared_index as shared
 import scale_request_path
 import shared_index_oracle as oracle
 
@@ -102,25 +103,15 @@ def answer_digest(root, results):
     return hashlib.sha256(encoded).hexdigest(), [len(spans) for spans in normalized]
 
 
-def query(peer, root, corpus):
-    query = oracle.query_fixture(corpus)["queries"][0]
-    offset, _ = oracle.query_point(root, query)
-    uri = (root / query["file"]).as_uri()
-    arguments = {
-        "queries": [
-            {"operation": "definition", "uri": uri, "byteOffset": offset},
-            {
-                "operation": "references",
-                "uri": uri,
-                "byteOffset": offset,
-                "includeDeclaration": query["includeDeclaration"],
-            },
-        ]
-    }
+def query(peer, root, corpus, expected):
+    fixture = oracle.query_fixture(corpus)
+    probe = shared.probes(root, fixture, expected)[0]
     client = benchmark.IndexedMCP(peer, root, benchmark.INDEXED_BATCH)
     started = time.monotonic_ns()
-    payload = client.call("goplsd_index_batch", arguments)
-    digest, counts = answer_digest(root, payload["results"])
+    answer = client.query(probe)
+    probe.verify(answer)
+    results = [answer[operation] for operation in oracle.OPERATIONS]
+    digest, counts = answer_digest(root, results)
     return {"milliseconds": milliseconds(started), "answerSHA256": digest, "locationCounts": counts}
 
 
@@ -148,7 +139,7 @@ def service_state(args, runtime, env):
     }
 
 
-def attempt(args, env, runtime, root, ordinal):
+def attempt(args, env, runtime, root, expected, ordinal):
     command = [
         args.broker,
         "mcp",
@@ -165,7 +156,7 @@ def attempt(args, env, runtime, root, ordinal):
             peer = scale.Peer(process.stdout.fileno(), process.stdin.fileno(), args.timeout, lsp=False)
             row.update(initialize(peer))
             if row["state"] == "ready":
-                row["firstCorrect"] = query(peer, root, args.corpus)
+                row["firstCorrect"] = query(peer, root, args.corpus, expected)
     except scale.MEASUREMENT_ERRORS as error:
         row.update(state="harness_failure", failure=type(error).__name__)
     row["elapsedMs"] = milliseconds(started)
@@ -175,6 +166,11 @@ def attempt(args, env, runtime, root, ordinal):
 
 def measure(args):
     fixture = oracle.verify_prepared(args.prepared, args.corpus)
+    expected = json.loads(args.oracle.read_text(encoding="utf-8"))
+    tools = oracle.validate_tools(args, exact=True, expected=expected["tools"])
+    if (expected["tools"] != tools or expected["corpus"] != args.corpus
+            or expected["manifestSHA256"] != fixture["manifestSHA256"]):
+        raise ValueError("fixture, oracle, and measured tools must match")
     root = args.prepared / "w01"
     with tempfile.TemporaryDirectory(prefix="cold-index-") as scratch:
         runtime = Path(scratch).resolve()
@@ -191,9 +187,10 @@ def measure(args):
                 "default": {"goos": "linux", "goarch": "amd64", "cgo": "0", "gowork": "off"},
             }})
             scale_request_path.control(args, runtime, env, "project", "add", "--config", config)
-            attempts = [attempt(args, env, runtime, root, 1)]
+            answers = expected["variants"]["identical"]
+            attempts = [attempt(args, env, runtime, root, answers, 1)]
             if args.retry:
-                attempts.append(attempt(args, env, runtime, root, 2))
+                attempts.append(attempt(args, env, runtime, root, answers, 2))
     return {
         "format": 1,
         "corpus": args.corpus,
@@ -201,12 +198,14 @@ def measure(args):
         "brokerSHA256": scale.digest(args.broker),
         "backendSHA256": scale.digest(args.backend),
         "manifestSHA256": scale.digest(args.manifest),
+        "oracleSHA256": scale.digest(args.oracle),
         "harnessSHA256": scale.digest(Path(__file__)),
         "goVersion": scale.run(args.go, "version").split()[2],
         "platform": {"os": os.uname().sysname, "arch": os.uname().machine, "logicalCPU": os.cpu_count()},
         "limits": {
             "initializationSeconds": 120,
-            "requestSeconds": args.service_request_timeout,
+            "requestSeconds": args.service_request_timeout or 30,
+            "requestSource": "default" if args.service_request_timeout is None else "explicit",
             "clientWaitSeconds": args.timeout,
         },
         "cgroup": {
@@ -237,9 +236,12 @@ def main():
     parser.add_argument("--broker", required=True, type=scale.absolute_program)
     parser.add_argument("--backend", required=True, type=scale.absolute_program)
     parser.add_argument("--manifest", required=True, type=Path)
+    parser.add_argument("--oracle", required=True, type=Path)
     parser.add_argument("--go", default="go")
     parser.add_argument("--timeout", type=int, default=240)
     parser.add_argument("--retry", action="store_true")
+    parser.add_argument("--default-service-request-timeout", action="store_true",
+                        help="use the service's default request budget instead of the qualified 120-second override")
     parser.add_argument("--go-build-cache", choices=("empty", "prepared-copy"), default="empty")
     args = parser.parse_args()
     if args.timeout <= 120:
@@ -248,10 +250,11 @@ def main():
         parser.error("select a new output file")
     args.prepared = args.prepared.resolve()
     args.manifest = args.manifest.resolve()
+    args.oracle = args.oracle.resolve()
     args.go = scale.resolve_go(scale.absolute_program(args.go))
     args.mode = "control"
     args.extended = False
-    args.service_request_timeout = 120
+    args.service_request_timeout = None if args.default_service_request_timeout else 120
     result = measure(args)
     scale.dump(args.output, result)
     print(json.dumps({

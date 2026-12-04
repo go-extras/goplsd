@@ -96,9 +96,10 @@ def summarize(raw):
             for query in operation_samples
         )
         editor = [sample for row in passed for sample in row.get("editor", {}).get("warmOverlayMs", [])]
+        oom_kills = [row.get("oomKills") for row in trials if row.get("oomKills") is not None]
         summary = {"scenario": scenario, "contexts": count, "arm": arm, "completeTrials": len(passed),
                      "attempts": len(trials), "failures": [row["failure"] for row in trials if "failure" in row],
-                     "oomKills": sum(row.get("oomKills") or 0 for row in trials),
+                     "oomKills": sum(oom_kills) if oom_kills else None,
                      "steadyPSSMiB": distribution(row["steadyPSSBytes"] / MIB for row in passed if row["steadyPSSBytes"] is not None),
                      "peakPSSMiB": distribution(row["peakPSSBytes"] / MIB for row in passed if row["peakPSSBytes"] is not None),
                      "editorDefinitionMs": distribution(editor, latency=True),

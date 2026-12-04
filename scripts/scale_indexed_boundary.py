@@ -228,8 +228,6 @@ def summarize(rows):
                     row["boundary"]["cpuSeconds"] - baselines[row["repeat"]]
                     for row in observations if row["repeat"] in baselines
                 ]
-                if any(value < 0 for value in incremental):
-                    raise ValueError("a 10-to-11 CPU delta is negative")
                 by_scenario[scenario]["incrementalCPUSeconds"] = {
                     "n": len(incremental),
                     "median": statistics.median(incremental) if incremental else None,
@@ -243,7 +241,9 @@ def summarize(rows):
         indexed_delta = result[benchmark.INDEXED][scenario]["incrementalCPUSeconds"]["median"]
         control_delta = result[benchmark.SHARED][scenario]["incrementalCPUSeconds"]["median"]
         result.setdefault("incrementalRatios", {})[scenario] = (
-            indexed_delta / control_delta if indexed_delta is not None and control_delta else None
+            indexed_delta / control_delta
+            if indexed_delta is not None and indexed_delta >= 0 and control_delta is not None and control_delta > 0
+            else None
         )
     return result
 

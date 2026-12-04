@@ -71,6 +71,12 @@ def service(args, runtime, env, log):
         try:
             process.wait(timeout=30)
         except subprocess.TimeoutExpired as error:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
             raise RuntimeError("owned qualification broker did not terminate") from error
 
 

@@ -9,7 +9,7 @@ import re
 
 
 PRIVATE_PATH = re.compile(
-    r"(?:^|[\s='\"])(?:/"
+    r"(?:^|[\s='\"(\[{,;])(?:/"
     r"|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/])"
 )
 PRIVATE_KEYS = {"dockercontext", "hostname", "host_name", "sshhost"}
@@ -24,6 +24,10 @@ def digest(path):
     return value.hexdigest()
 
 
+def private_machine_string(value):
+    return PRIVATE_PATH.search(value) or "ssh://" in value or "file://" in value
+
+
 def sanitize(value, path=(), redacted=None):
     if redacted is None:
         redacted = []
@@ -31,6 +35,8 @@ def sanitize(value, path=(), redacted=None):
         clean = {}
         for key, child in value.items():
             child_path = (*path, str(key))
+            if isinstance(key, str) and private_machine_string(key):
+                raise ValueError(f"private machine key at {'.'.join(path)}")
             folded = str(key).replace("-", "").replace("_", "").lower()
             if folded in PRIVATE_KEYS:
                 raise ValueError(f"private machine field at {'.'.join(child_path)}")
@@ -49,7 +55,7 @@ def sanitize(value, path=(), redacted=None):
     if isinstance(value, list):
         return [sanitize(child, (*path, str(index)), redacted) for index, child in enumerate(value)]
     if isinstance(value, str):
-        if PRIVATE_PATH.search(value) or "ssh://" in value or "file://" in value:
+        if private_machine_string(value):
             raise ValueError(f"private machine value at {'.'.join(path)}")
     return value
 

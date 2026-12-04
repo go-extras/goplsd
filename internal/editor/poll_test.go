@@ -173,6 +173,35 @@ func TestEditorRefreshInvalidatesIntermediateNativeStateAfterDiskReverts(t *test
 	release()
 }
 
+func TestEditorRefreshRetriesReversionAfterFenceCancellation(t *testing.T) {
+	c := qt.New(t)
+	f := refreshingProxy(t)
+	s := f.session
+	path := filepath.Join(s.spec.Root, "source.go")
+	stat, err := os.Stat(path)
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(os.WriteFile(path, []byte("package intermediate\n"), 0o600), qt.IsNil)
+	ctx, cancel := context.WithCancel(t.Context())
+	refreshed := make(chan error, 1)
+	go func() { refreshed <- s.refresh(ctx) }()
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
+	cancel()
+	c.Assert(<-refreshed, qt.ErrorIs, context.Canceled)
+
+	// Native received the intermediate notification before the fence was
+	// canceled. Reverting to the last published bytes must therefore produce
+	// another notification instead of comparing the published snapshot with
+	// itself and leaving native on the intermediate contents.
+	c.Assert(os.WriteFile(path, []byte("package fixture\n"), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(path, stat.ModTime(), stat.ModTime()), qt.IsNil)
+	refreshed = make(chan error, 1)
+	go func() { refreshed <- s.refresh(t.Context()) }()
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
+	answerFence(t, f, receive(t, f.backend, f.backendReader))
+	c.Assert(<-refreshed, qt.IsNil)
+}
+
 func TestEditorPollKeepsPermanentFailuresTerminal(t *testing.T) {
 	for _, test := range []struct {
 		name        string

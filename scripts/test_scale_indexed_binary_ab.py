@@ -1,0 +1,55 @@
+"""Focused regressions for the broker-binary A/B reducer."""
+
+import copy
+import unittest
+from unittest.mock import patch
+
+import scale_indexed_binary_ab_report as report
+
+
+def observation(repeat, build, value):
+    return {
+        "repeat": repeat,
+        "position": 0 if build == "baseline" else 1,
+        "build": build,
+        "hostLoadBefore": [1, 1, 1],
+        "hostLoadAfter": [1, 1, 1],
+        "freeSystemDescriptorsBefore": 100,
+        "freeSystemDescriptorsAfter": 100,
+        "observation": {"value": value},
+    }
+
+
+class BinaryABReportTests(unittest.TestCase):
+    def raw(self, repeats=2):
+        rows = [
+            observation(repeat, build, repeat + (0 if build == "baseline" else 1))
+            for repeat in range(repeats)
+            for build in ("baseline", "candidate")
+        ]
+        return {
+            "driverInputs": {"samples": {}},
+            "workload": {"repeats": repeats, "contexts": 1, "requestsPerAgent": 1},
+            "observations": rows,
+            "platform": {},
+            "filesystem": {},
+            "descriptorGuard": {},
+        }
+
+    @patch.object(report.report, "validated")
+    def test_accepts_the_recorded_repeat_count(self, validated):
+        validated.side_effect = lambda value, _pseudo: {"warm": [[{"ms": value["value"] + 1}]]}
+        summary = report.summarize(self.raw())
+        self.assertEqual(len(summary["paired"]), 2)
+
+    @patch.object(report.report, "validated")
+    def test_rejects_duplicate_repeat_build_cells(self, validated):
+        validated.side_effect = lambda value, _pseudo: {"warm": [[{"ms": value["value"] + 1}]]}
+        raw = self.raw()
+        raw["observations"][-1] = copy.deepcopy(raw["observations"][-2])
+        with self.assertRaisesRegex(ValueError, "duplicate repeat/build"):
+            report.summarize(raw)
+
+
+if __name__ == "__main__":
+    unittest.main()

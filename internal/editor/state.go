@@ -466,6 +466,13 @@ func (s *session) commitRefresh(ctx context.Context, observation refreshObservat
 			}
 			events = events[n:]
 		}
+		// Notifications are ordered on the native connection. Once every batch
+		// has been written, snapshot is the state native will incorporate even
+		// if the following fence times out. Preserve that baseline so a later
+		// reversion is sent instead of being mistaken for no change.
+		s.mu.Lock()
+		s.fencedDisk = snapshot
+		s.mu.Unlock()
 	}
 	// gopls v0.24.0's AsyncHandler serializes didModifyFiles before the next
 	// request. This fence confirms that the session incorporated preceding disk

@@ -27,7 +27,7 @@
         "n": 0
       },
       "failures": [],
-      "oomKills": 0,
+      "oomKills": null,
       "peakPSSMiB": {
         "median": null,
         "n": 0
@@ -92,7 +92,7 @@
         "n": 0
       },
       "failures": [],
-      "oomKills": 0,
+      "oomKills": null,
       "peakPSSMiB": {
         "median": null,
         "n": 0
@@ -163,7 +163,7 @@
         "n": 0
       },
       "failures": [],
-      "oomKills": 0,
+      "oomKills": null,
       "peakPSSMiB": {
         "median": null,
         "n": 0

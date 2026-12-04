@@ -15,12 +15,16 @@ import tempfile
 import time
 
 import scale
-import scale_agent_worktrees_darwin as darwin
 import scale_indexed_mcp as benchmark
 import scale_request_path
 import scale_shared_index as shared
 import scale_worktrees
 import shared_index_oracle as oracle
+
+if platform.system() == "Darwin":
+    import scale_agent_worktrees_darwin as darwin
+else:
+    darwin = None
 
 
 CONTEXTS = 10
@@ -237,6 +241,7 @@ def run(args):
         "idle": [],
         "failures": [],
     }
+    write_result(args.output, result)
     started_run = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="goplsd-churn-", dir=args.runtime_parent) as scratch:
         runtime = Path(scratch).resolve()

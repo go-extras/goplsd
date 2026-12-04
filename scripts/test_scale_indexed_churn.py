@@ -98,6 +98,7 @@ class ChurnTests(unittest.TestCase):
         self.assertFalse(summary["qualified"])
         self.assertEqual(summary["edits"]["total"], 10)
         self.assertEqual(summary["memory"]["endDeltaMiB"], 20 / report.MIB)
+        self.assertEqual(summary["memory"]["peakObservedMiB"], 121 / report.MIB)
         self.assertEqual(summary["postIdle"]["verifiedAgents"], 10)
 
         raw["edits"] = raw["edits"][:-1]

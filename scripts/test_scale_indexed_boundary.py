@@ -70,6 +70,44 @@ class BoundaryReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             report.summarize(raw)
 
+    def test_report_rejects_cells_outside_the_declared_matrix(self):
+        raw = {
+            "repeats": 1,
+            "arms": ["indexed-mcp"],
+            "scenarios": ["ten-only"],
+            "observations": [{
+                "repeat": 1,
+                "arm": "indexed-mcp",
+                "scenario": "ten-only",
+                "complete": True,
+            }],
+        }
+        with self.assertRaisesRegex(ValueError, "declared cells"):
+            report.summarize(raw)
+
+    def test_summary_retains_negative_paired_cpu_without_emitting_a_ratio(self):
+        rows = []
+        for arm, baseline, added in (
+            ("indexed-mcp", 2.0, 1.5),
+            ("shared-gopls", 2.0, 3.0),
+        ):
+            for scenario, value in (("ten-only", baseline), ("identical", added)):
+                rows.append({
+                    "arm": arm,
+                    "scenario": scenario,
+                    "repeat": 0,
+                    "complete": True,
+                    "boundary": {"cpuSeconds": value},
+                })
+
+        summary = boundary.summarize(rows)
+
+        self.assertEqual(
+            summary["indexed-mcp"]["identical"]["incrementalCPUSeconds"]["median"],
+            -0.5,
+        )
+        self.assertIsNone(summary["incrementalRatios"]["identical"])
+
     def test_initial_cpu_failure_releases_queued_work(self):
         class FailingTree:
             @staticmethod

@@ -111,6 +111,10 @@ def evaluate(args):
         "fixture": prepared,
         "wrapperSHA256": scale.digest(Path(__file__)),
         "driverSHA256": scale.digest(Path(benchmark.__file__)),
+        "brokers": {
+            "baseline": scale.digest(args.baseline),
+            "candidate": scale.digest(args.candidate),
+        },
         "workload": {
             "corpus": args.corpus,
             "contexts": args.contexts,
@@ -151,6 +155,8 @@ def evaluate(args):
                 continue
             print(f"round {repeat + 1}/{args.repeats} {label}", flush=True)
             row, raw = run_cell(args, binary, label, repeat, position)
+            if row["brokerSHA256"] != header["brokers"][label]:
+                raise ValueError(f"{label} cell used a different broker binary")
             common = {
                 key: raw[key]
                 for key in (

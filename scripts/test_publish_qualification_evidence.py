@@ -41,12 +41,26 @@ class PublicationTests(unittest.TestCase):
             {"build": "file:///tmp/goplsd"},
             {"endpoint": "ssh://example.invalid"},
             {"dockerContext": "private-context"},
+            {"error": "open(/Users/example/private-project/main.go): failed"},
+            {"files": {"/Users/example/private-project/main.go": 1}},
         ):
             with self.subTest(raw=raw), tempfile.TemporaryDirectory() as directory:
                 source = Path(directory) / "raw.json"
                 source.write_text(json.dumps(raw), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "private machine"):
                     publication.publish(source)
+
+    def test_accepts_public_urls_and_logical_relative_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "raw.json"
+            source.write_text(json.dumps({
+                "source": "https://example.invalid/public/result.json",
+                "files": {"internal/package/file.go": 1},
+            }), encoding="utf-8")
+            result = publication.publish(source)
+
+        self.assertEqual(result["source"], "https://example.invalid/public/result.json")
+        self.assertEqual(result["files"], {"internal/package/file.go": 1})
 
     def test_removes_redundant_broker_build_path(self):
         with tempfile.TemporaryDirectory() as directory:

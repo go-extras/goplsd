@@ -19,8 +19,9 @@ def percentile(values, fraction):
 
 def summarize(raw):
     inputs = raw["driverInputs"]
-    if raw["workload"]["repeats"] != 5 or len(raw["observations"]) != 10:
-        raise ValueError("A/B requires five complete pairs")
+    repeats = raw["workload"]["repeats"]
+    if type(repeats) is not int or repeats < 1 or len(raw["observations"]) != repeats * 2:
+        raise ValueError("A/B does not contain its recorded number of complete pairs")
     groups = {"baseline": [], "candidate": []}
     rounds = {}
     pseudo = {
@@ -39,8 +40,12 @@ def summarize(raw):
             "p95Ms": percentile(values, .95),
         }
         groups[item["build"]].extend(values)
-        rounds.setdefault(item["repeat"], {})[item["build"]] = cell
-    if any(set(pair) != {"baseline", "candidate"} for pair in rounds.values()):
+        pair = rounds.setdefault(item["repeat"], {})
+        if item["build"] in pair:
+            raise ValueError("A/B contains a duplicate repeat/build observation")
+        pair[item["build"]] = cell
+    if set(rounds) != set(range(repeats)) or any(
+            set(pair) != {"baseline", "candidate"} for pair in rounds.values()):
         raise ValueError("A/B round is incomplete")
     paired = []
     for repeat in sorted(rounds):
