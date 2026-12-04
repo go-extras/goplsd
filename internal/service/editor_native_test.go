@@ -60,7 +60,7 @@ func newEditorFixtureWithProfiles(t *testing.T, ctx context.Context, limits mana
 	c.Assert(err, qt.IsNil)
 	s, err := New(Config{RuntimeDir: runtimeDir, ConfigDir: filepath.Join(t.TempDir(), "config"), Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}, &poolFactory{pool: pool})
 	c.Assert(err, qt.IsNil)
-	s.editors, err = editor.New(pool, limits)
+	s.editors, err = editor.New(pool, limits, s.config.Logger)
 	c.Assert(err, qt.IsNil)
 	s.backendStatus = func() any { return pool.Status() }
 	s.backendIdentity = pool.Identity

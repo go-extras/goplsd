@@ -1,7 +1,9 @@
 package editor
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -230,6 +232,8 @@ func TestEditorPollRetriesFirstObservationWithoutLosingOverlay(t *testing.T) {
 func TestEditorPollRetriesTimedOutObservationWithoutLosingOverlay(t *testing.T) {
 	c := qt.New(t)
 	s := refreshingProxy(t).session
+	var logs bytes.Buffer
+	s.registry.logger = slog.New(slog.NewJSONHandler(&logs, nil))
 	uri := watch.PathURI(filepath.Join(s.spec.Root, "source.go"))
 	c.Assert(change(t, s, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
 		"uri": uri, "version": 7, "text": "package unsaved\n",
@@ -244,6 +248,8 @@ func TestEditorPollRetriesTimedOutObservationWithoutLosingOverlay(t *testing.T) 
 	c.Check(after.Documents[uri], qt.Equals, int32(7))
 	c.Check(string(s.documents[uri].Content), qt.Equals, "package unsaved\n")
 	c.Check(s.ctx.Err(), qt.IsNil)
+	c.Check(logs.String(), qt.Contains, `"msg":"editor_reconciliation_timeout"`)
+	c.Check(logs.String(), qt.Contains, `"contextId":"context"`)
 	s.cancel()
 	c.Check(s.pollRefresh(t.Context(), observe), qt.ErrorIs, context.DeadlineExceeded)
 }

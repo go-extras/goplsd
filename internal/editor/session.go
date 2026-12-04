@@ -343,6 +343,8 @@ func (s *session) pollRefresh(ctx context.Context, observe func(context.Context)
 	// or poll retries it, while semantic requests retain their own freshness
 	// checks. Preserve cancellation of the session lifetime itself.
 	if errors.Is(err, context.DeadlineExceeded) && s.ctx.Err() == nil {
+		identity := s.identity()
+		s.registry.logger.Warn("editor_reconciliation_timeout", "contextId", identity.ContextID, "generation", identity.Generation, "timeoutMillis", s.registry.limits.RequestTimeout.Milliseconds())
 		return nil
 	}
 	var failure *contract.Error

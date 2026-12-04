@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"sort"
 	"sync"
@@ -38,6 +39,7 @@ type Info struct {
 type Registry struct {
 	mu           sync.Mutex
 	pool         *supervisor.Pool
+	logger       *slog.Logger
 	limits       manager.Options
 	sessions     map[string]*session
 	closed       bool
@@ -45,11 +47,14 @@ type Registry struct {
 	initializing chan struct{}
 }
 
-func New(pool *supervisor.Pool, limits manager.Options) (*Registry, error) {
+func New(pool *supervisor.Pool, limits manager.Options, logger *slog.Logger) (*Registry, error) {
 	if pool == nil || limits.MaxContexts < 1 || limits.MaxInitializations < 1 || limits.MaxPending < 1 || limits.MaxPendingPerClient < 1 || limits.MaxQueuedBytes < 1 || limits.MaxResultBytes < 1 || limits.RequestTimeout <= 0 || limits.InitializationTimeout <= 0 || limits.CloseTimeout <= 0 || limits.PollInterval <= 0 {
 		return nil, fail(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
-	return &Registry{pool: pool, limits: limits, sessions: make(map[string]*session), initializing: make(chan struct{}, limits.MaxInitializations)}, nil
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &Registry{pool: pool, logger: logger, limits: limits, sessions: make(map[string]*session), initializing: make(chan struct{}, limits.MaxInitializations)}, nil
 }
 
 func fail(code contract.Code, identity contract.Identity, err error) error {
