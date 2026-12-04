@@ -9,7 +9,7 @@ import re
 
 
 PRIVATE_PATH = re.compile(
-    r"(?:^|[\s='\"])(?:/(?:Users|Volumes|private|home|tmp|var/folders)/"
+    r"(?:^|[\s='\"])(?:/"
     r"|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/])"
 )
 PRIVATE_KEYS = {"dockercontext", "hostname", "host_name", "sshhost"}
