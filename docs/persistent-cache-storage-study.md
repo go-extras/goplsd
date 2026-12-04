@@ -73,7 +73,8 @@ last.
 ### Measurements and ranking
 
 Raw observations retain wall time, process CPU, Go allocations, steady process
-memory, disk bytes, logical bytes returned, correctness counts, and errors.
+memory, disk bytes, logical bytes returned, and correctness counts. A failed
+command stops collection instead of being reduced into a successful sample.
 Linux records PSS from `/proc`; macOS records resident memory and labels it as
 non-PSS. Initial write and restart processes are separate so a loaded corpus
 cannot masquerade as cache-engine memory.
@@ -93,9 +94,12 @@ is authorized by a favorable result.
 
 All candidates receive the same application-level contract. Package artifacts
 are immutable values addressed by the semantic compute key; checkout manifests
-are the only mutable roots; every value has a versioned envelope and SHA-256
-checksum; and readers validate the envelope before decoding it. The benchmark
-therefore compares storage behavior, not eight different correctness policies.
+are the only mutable roots; and encoded artifacts, postings, and manifests have
+a versioned envelope and SHA-256 checksum that readers validate before decoding.
+Normalized coordinate rows in DuckDB structured storage have a separate
+count-and-digest answer boundary and are not covered by the artifact-corruption
+injection. The benchmark therefore compares storage behavior without pretending
+that two genuinely different representations have identical validation mechanics.
 
 | Candidate | Measured representation | Concurrency and durability boundary | Dependency and portability notes |
 | --- | --- | --- | --- |
@@ -147,7 +151,7 @@ variants.
 
 | Environment | Store filesystem | Corpus | Samples | Memory metric |
 | --- | --- | --- | ---: | --- |
-| Linux x86-64, Debian 12, 6 CPU quota | ext-family named volume | 19,381,221 bytes; SHA-256 `38a8a58f869b11aef0012be23e16584847f6fcd1cd692dab5a42586131a371b8` | 200 | PSS from `/proc/self/smaps_rollup` |
+| Linux x86-64, Debian 12, 6 CPU / 14 GiB quota | ext-family named volume | 19,381,221 bytes; SHA-256 `38a8a58f869b11aef0012be23e16584847f6fcd1cd692dab5a42586131a371b8` | 200 | PSS from `/proc/self/smaps_rollup` |
 | macOS 27.2.1 arm64, 11 logical CPUs | APFS | 19,385,516 bytes; SHA-256 `61fba2ae25e97b843945f9f3e3ea3a086af23637efc991c88c10e34d2f7ad28e` | 200 | Current process RSS from `ps` |
 
 Each environment ran five order-alternated rounds. Each engine contributed a
@@ -174,37 +178,37 @@ All durations are milliseconds; lower is better.
 
 | Engine | Durable write | Warm verified | Warm total | Warm CPU | PSS MiB | Disk MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **SQLite inline** | 1,318.0 [870.9–3,263.7] | **22.8 [20.3–59.8]** | **473.5 [451.0–1,525.4]** | 443.3 [420.6–875.7] | 43.2 [42.6–47.1] | 44.6 |
-| SQLite + CAS | 1,592.8 [1,302.8–3,774.2] | 24.1 [17.5–54.4] | 633.1 [445.8–1,170.5] | 424.2 [405.8–647.8] | 43.9 [41.7–44.8] | 44.4–44.5 |
-| BadgerDB | 560.3 [388.0–936.4] | 25.3 [18.6–44.7] | 540.9 [402.8–932.0] | 398.7 [356.3–611.8] | 136.1 [129.2–138.9] | 24.7 |
-| Pebble | **366.1 [329.7–686.4]** | 28.9 [23.7–52.7] | 625.1 [480.9–1,593.5] | 627.6 [513.2–850.3] | 51.2 [49.9–54.4] | 57.4 |
-| bbolt | 4,127.1 [3,385.9–5,291.3] | 26.0 [16.6–48.7] | 729.5 [376.7–1,118.6] | 511.0 [321.5–720.3] | **37.9 [35.7–39.4]** | 75.6 |
-| Filesystem CAS | 136,692.4 [65,649.4–159,906.4] | 31.1 [17.0–38.8] | 1,016.1 [553.6–1,708.1] | 613.4 [413.2–673.2] | 38.9 [36.5–39.3] | 28.3 |
-| DuckDB structured | 922.7 [716.8–1,824.5] | 194.8 [174.5–444.9] | 5,835.1 [5,653.6–15,810.5] | 6,199.4 [6,080.6–11,978.2] | 106.9 [101.1–111.7] | 13.8 |
-| DuckDB artifact | 577.5 [486.8–1,160.0] | 320.0 [292.2–1,494.3] | 25,260.5 [20,519.5–73,856.4] | 44,196.5 [35,417.0–72,569.0] | 120.2 [112.0–123.1] | **11.3** |
+| **SQLite inline** | 785.7 [718.4–830.1] | 21.1 [19.4–22.3] | 460.1 [454.2–498.8] | 435.7 [420.9–455.4] | 46.1 [44.4–46.6] | 44.6 |
+| SQLite + CAS | 1,423.0 [1,314.7–1,507.6] | 18.1 [17.5–24.1] | 456.3 [414.6–495.5] | 380.3 [368.5–433.5] | 44.8 [42.2–45.0] | 44.4 |
+| BadgerDB | 386.5 [367.7–401.0] | 19.2 [17.3–19.7] | 402.6 [393.3–414.3] | 349.3 [341.9–366.0] | 137.9 [136.5–138.2] | 24.7 |
+| Pebble | **313.1 [290.5–340.5]** | 22.3 [20.5–27.7] | 508.7 [476.1–541.7] | 508.2 [503.5–559.4] | 57.3 [56.5–58.3] | 57.4 |
+| bbolt | 3,431.5 [3,408.9–3,441.0] | **16.3 [16.0–20.8]** | **385.3 [359.8–434.1]** | **340.7 [306.0–374.6]** | 42.8 [40.8–43.2] | 75.6 |
+| Filesystem CAS | 78,630.3 [76,822.5–80,931.2] | 17.4 [17.2–23.9] | 578.2 [504.0–598.2] | 388.4 [382.1–461.4] | **39.1 [37.2–40.0]** | 28.3 |
+| DuckDB structured | 688.2 [682.6–764.8] | 171.4 [163.2–202.0] | 5,701.8 [5,457.1–6,611.1] | 6,215.3 [5,836.9–7,051.0] | 153.2 [146.8–158.3] | 13.8 |
+| DuckDB artifact | 550.3 [501.5–699.6] | 291.7 [286.8–296.8] | 20,296.8 [19,388.9–20,534.3] | 35,331.5 [33,987.0–36,528.0] | 163.4 [156.6–164.0] | **11.3** |
 
-Warm allocations were 183.7 MiB for SQLite inline, 139.4 MiB for SQLite +
-CAS, 288.1 MiB for BadgerDB, 139.2 MiB for Pebble, 117.9 MiB for bbolt,
-137.3 MiB for filesystem CAS, 176.0 MiB for structured DuckDB, and
-1,351.9 MiB for artifact DuckDB. These include the common verifier and decoder.
+Warm allocations were 184.0 MiB for SQLite inline, 139.6 MiB for SQLite +
+CAS, 288.3 MiB for BadgerDB, 139.5 MiB for Pebble, 117.5 MiB for bbolt,
+137.2 MiB for filesystem CAS, 176.7 MiB for structured DuckDB, and
+1,352.3 MiB for artifact DuckDB. These include the common verifier and decoder.
 
 #### macOS arm64
 
 | Engine | Durable write | Warm verified | Warm total | Warm CPU | RSS MiB | Disk MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **SQLite inline** | 624.7 [445.1–826.8] | 9.1 [8.9–22.9] | 221.3 [134.6–245.0] | 251.5 [175.0–268.3] | 38.4 [37.3–40.0] | 44.6 |
-| SQLite + CAS | 1,526.0 [1,186.6–2,303.6] | 11.0 [8.5–15.1] | 156.3 [138.3–222.7] | 192.5 [179.8–248.6] | 36.3 [35.2–37.2] | 44.4–44.5 |
-| BadgerDB | 212.6 [150.6–279.1] | 9.8 [7.7–12.6] | **154.6 [117.7–164.9]** | **145.2 [121.2–167.2]** | 131.3 [121.1–137.9] | 25.1 |
-| Pebble | **117.9 [91.6–202.7]** | 10.1 [9.8–18.8] | 455.1 [400.8–505.1] | 287.4 [272.5–388.5] | 50.3 [49.8–51.6] | 57.4 |
-| bbolt | 1,403.3 [1,053.6–1,823.0] | **7.7 [7.3–10.1]** | 580.9 [522.9–765.6] | 180.7 [150.9–237.5] | **31.0 [31.0–32.1]** | 72.6 |
-| Filesystem CAS | 126,279.5 [114,228.3–207,054.9] | 11.1 [9.5–15.2] | 558.1 [505.0–589.4] | 313.2 [282.7–358.7] | 31.5 [30.7–31.8] | 28.3 |
-| DuckDB structured | 359.6 [282.7–455.8] | 159.9 [123.7–185.9] | 5,775.6 [3,872.3–6,830.9] | 5,557.7 [4,128.9–6,076.5] | 94.9 [88.0–96.2] | 13.8 |
-| DuckDB artifact | 223.1 [195.5–429.3] | 243.3 [205.2–390.6] | 16,214.5 [12,862.4–23,746.8] | 27,542.9 [21,950.5–33,333.2] | 101.2 [92.2–103.1] | **11.3** |
+| **SQLite inline** | 512.0 [404.5–606.0] | 8.3 [8.2–14.9] | 146.8 [127.6–304.6] | 187.8 [158.0–284.4] | 38.5 [37.6–39.8] | 44.6 |
+| SQLite + CAS | 2,205.6 [1,852.7–2,839.8] | 8.0 [7.7–13.6] | 156.3 [123.1–262.7] | 178.7 [151.1–249.5] | 36.9 [36.4–38.4] | 44.5 |
+| BadgerDB | 148.6 [131.2–216.7] | 7.9 [7.4–11.7] | **143.0 [137.2–199.8]** | **142.0 [118.0–156.0]** | 131.1 [129.7–211.7] | 25.1 |
+| Pebble | **103.0 [90.1–161.7]** | 9.0 [8.4–17.3] | 479.3 [467.3–576.9] | 280.2 [245.3–379.0] | 48.2 [47.0–51.6] | 57.5 |
+| bbolt | 1,127.6 [996.2–1,638.5] | **7.1 [6.6–15.7]** | 826.6 [666.4–987.5] | 255.3 [154.9–331.2] | 34.8 [33.5–37.3] | 72.7 |
+| Filesystem CAS | 185,687.7 [162,397.9–343,448.5] | 8.3 [7.5–13.1] | 650.1 [561.2–809.0] | 283.4 [208.4–409.9] | **31.0 [30.2–31.5]** | 28.3 |
+| DuckDB structured | 283.6 [261.8–630.4] | 138.9 [132.5–235.9] | 4,277.4 [4,106.5–7,586.4] | 4,519.1 [4,364.5–6,710.5] | 94.8 [94.0–98.3] | 13.8 |
+| DuckDB artifact | 198.4 [176.2–630.6] | 261.7 [209.6–672.9] | 15,048.0 [13,408.2–25,271.9] | 26,032.7 [23,317.9–31,414.1] | 100.6 [89.4–102.5] | **11.3** |
 
-Warm allocations had the same ordering as Linux: 183.3 MiB for SQLite inline,
-139.2 MiB for SQLite + CAS, 287.6 MiB for BadgerDB, 140.9 MiB for Pebble,
-122.3 MiB for bbolt, 137.3 MiB for filesystem CAS, 176.0 MiB for structured
-DuckDB, and 1,352.0 MiB for artifact DuckDB.
+Warm allocations were 183.8 MiB for SQLite inline, 139.4 MiB for SQLite +
+CAS, 288.6 MiB for BadgerDB, 140.6 MiB for Pebble, 122.2 MiB for bbolt,
+137.8 MiB for filesystem CAS, 175.6 MiB for structured DuckDB, and
+1,351.3 MiB for artifact DuckDB.
 
 ### Cache state, concurrency, and lifecycle
 
@@ -214,57 +218,65 @@ first-answer medians after that scoped eviction were:
 
 | Engine | Scoped-eviction verified answer, ms |
 | --- | ---: |
-| SQLite inline | 29.0 [25.5–97.3] |
-| SQLite + CAS | **25.4 [23.4–77.2]** |
-| BadgerDB | 32.9 [22.6–48.0] |
-| Pebble | 25.9 [24.7–45.8] |
-| bbolt | 50.7 [40.5–89.6] |
-| Filesystem CAS | 39.0 [21.9–50.9] |
-| DuckDB structured | 191.0 [187.7–687.5] |
-| DuckDB artifact | 517.1 [324.6–1,074.8] |
+| SQLite inline | 26.8 [24.3–28.9] |
+| SQLite + CAS | 23.4 [22.8–25.0] |
+| BadgerDB | **22.2 [20.8–24.0]** |
+| Pebble | 25.1 [23.1–26.4] |
+| bbolt | 38.5 [34.2–46.8] |
+| Filesystem CAS | 23.5 [22.8–24.2] |
+| DuckDB structured | 182.0 [167.2–257.0] |
+| DuckDB artifact | 308.4 [305.5–319.4] |
 
 macOS has no corresponding cold-cache claim. Its second restart is retained as
 another warm observation with `coldCacheEvicted=false`; it is not used as a
 cold result.
 
 The write-heavy stages explain several otherwise attractive point results. On
-macOS bbolt had the fastest verified answer and lowest RSS, but 50 concurrent
-manifest publications took 133.4 ms and 100-generation churn took 361.6 ms.
-SQLite inline took 18.1 and 38.3 ms respectively. On Linux the corresponding
-SQLite inline medians were 57.6 and 151.5 ms, versus 81.6 and 219.5 ms for
-bbolt. Pebble's very fast initial build likewise did not translate to the best
-mixed workload: its macOS concurrent and churn stages were 69.8 and 180.0 ms.
+macOS bbolt had the fastest verified answer, but 50 concurrent manifest
+publications took 162.1 ms and 100-generation churn took 544.4 ms. SQLite
+inline took 14.9 and 34.7 ms respectively. On Linux bbolt instead won the warm
+total and concurrent-publication stages at 385.3 and 38.9 ms, versus 460.1 and
+59.6 ms for SQLite inline; its churn was slightly slower at 137.6 versus 125.6
+ms. That platform reversal counts against selecting bbolt as the default.
+Pebble's fastest initial build likewise did not translate to the best mixed
+workload: its macOS concurrent and churn stages were 80.1 and 259.3 ms.
 
 All **400/400 recorded observations were correct**. Across both platforms all
-80 forced exits before manifest commit recovered without publishing the
-uncommitted root, and all 80 injected corruptions were rejected by the
-application checksum. This proves the exercised publication protocol and
-application envelope. It is not a substitute for future power-loss, disk-full,
+80 forced exits after successfully staging but before committing a manifest
+recovered without publishing the uncommitted root, and all 80 injected artifact
+corruptions were rejected by the application checksum. Structured DuckDB
+coordinate rows were verified by expected answer count and digest, not injected
+corruption. This proves the exercised publication protocol and artifact envelope.
+It is not a substitute for future power-loss, disk-full,
 filesystem-corruption, or cross-version migration qualification.
 
 ### Candidate assessment
 
-1. **SQLite inline — recommended for the bounded PoC.** It won both Linux warm
-   primary latencies, stayed close to the macOS winners, held 38–43 MiB of
-   measured process memory, and uses one transactional durability domain. Its
-   WAL writer limit matches the intended single-daemon ownership model.
+1. **SQLite inline — recommended for the bounded PoC.** It did not win every
+   cell: bbolt and BadgerDB were faster on Linux, and BadgerDB was 3.8 ms faster
+   on the macOS warm total. SQLite stayed within 19.4% of the best complete warm
+   workload on Linux and 2.7% on macOS, held 38.5–46.1 MiB of measured process
+   memory, built in 0.5–0.8 seconds, and uses one transactional durability
+   domain. Its WAL writer limit matches the intended single-daemon model.
 2. **SQLite + CAS — reject as the default.** It saved only 0.1–0.2 MiB of disk,
-   made durable load slower on both platforms, and made Linux warm total slower.
-   Its macOS total was better, but not enough to justify orphan cleanup and
-   atomicity across database and filesystem domains.
-3. **BadgerDB — reject for this resource-saving objective.** It matched the best
-   macOS total and wrote quickly, but steady memory was about three times SQLite
-   inline on both platforms and warm allocations were materially higher.
+   made durable load 1.8–4.3 times slower, and did not improve the complete
+   warm workload consistently. The small memory difference does not justify
+   orphan cleanup and atomicity across database and filesystem domains.
+3. **BadgerDB — reject for this resource-saving objective.** It won the macOS
+   total and stayed within 4.5% of the Linux winner while writing quickly, but
+   steady memory was about three times SQLite inline on both platforms and warm
+   allocations were materially higher.
 4. **Pebble — keep only as a write-throughput alternative.** It had the fastest
    durable build, but used more memory and disk and lost the complete warm
    workload. Its compaction/cache tuning is operational cost without a measured
    user-path win here.
-5. **bbolt — reject as the balanced default.** Its point-read and memory result
-   is excellent, but durable build, space amplification, serialized publication,
-   and churn were worse. It remains a useful lower-bound check for a read-mostly
+5. **bbolt — reject as the balanced default.** It won the Linux warm workload
+   and point reads, but its macOS warm total was 5.6 times SQLite inline, its
+   durable build and space amplification were worse, and macOS publication and
+   churn were costly. It remains a useful lower-bound check for a read-mostly
    store.
 6. **Filesystem CAS — reject the one-file-per-value layout.** Correct point reads
-   do not compensate for 126–137 seconds median initial publication. Batched
+   do not compensate for 78.6–185.7 seconds median initial publication. Batched
    pack files would be a different design and need a new experiment.
 7. **DuckDB structured and artifact — reject for the hot semantic cache.** They
    achieved the smallest disk image, but point hydration, verified answer, CPU,

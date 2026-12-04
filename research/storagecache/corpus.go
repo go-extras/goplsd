@@ -70,15 +70,21 @@ type refPlan struct {
 	Digest string `json:"digest"`
 }
 
+type manifestPlan struct {
+	Name   string `json:"name"`
+	Count  int    `json:"count"`
+	Digest string `json:"digest"`
+}
+
 type plan struct {
-	Format       string   `json:"format"`
-	Corpus       string   `json:"corpus"`
-	Revision     string   `json:"revision"`
-	CorpusSHA256 string   `json:"corpusSHA256"`
-	Artifacts    []string `json:"artifacts"`
-	Ordinary     refPlan  `json:"ordinary"`
-	Large        refPlan  `json:"large"`
-	Manifests    []string `json:"manifests"`
+	Format       string         `json:"format"`
+	Corpus       string         `json:"corpus"`
+	Revision     string         `json:"revision"`
+	CorpusSHA256 string         `json:"corpusSHA256"`
+	Artifacts    []string       `json:"artifacts"`
+	Ordinary     refPlan        `json:"ordinary"`
+	Large        refPlan        `json:"large"`
+	Manifests    []manifestPlan `json:"manifests"`
 }
 
 func readCorpus(path string) (dataset, error) {
@@ -233,16 +239,27 @@ func makePlan(data dataset) (plan, error) {
 		}
 	}
 	large := values[len(values)-1]
-	names := make([]string, 0, len(data.Manifests))
-	for _, manifest := range data.Manifests {
-		names = append(names, manifest.Name)
+	manifests := make([]manifestPlan, 0, len(data.Manifests))
+	for _, value := range data.Manifests {
+		manifests = append(manifests, manifestPlan{value.Name, len(value.Keys), manifestDigest(value.Keys)})
 	}
 	return plan{
 		Format: "goplsd-storage-plan-v1", Corpus: data.Corpus, Revision: data.Revision,
 		CorpusSHA256: data.SHA256, Artifacts: selected,
 		Ordinary: refPlan{ordinary.symbol, len(ordinary.refs), refsDigest(ordinary.refs)},
-		Large:    refPlan{large.symbol, len(large.refs), refsDigest(large.refs)}, Manifests: names,
+		Large:    refPlan{large.symbol, len(large.refs), refsDigest(large.refs)}, Manifests: manifests,
 	}, nil
+}
+
+func manifestDigest(keys []string) string {
+	values := slices.Clone(keys)
+	slices.Sort(values)
+	hash := sha256.New()
+	for _, value := range values {
+		hash.Write([]byte(value))
+		hash.Write([]byte{0})
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 func refsDigest(refs []span) string {

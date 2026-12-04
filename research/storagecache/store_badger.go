@@ -134,8 +134,13 @@ func (s *badgerStore) CorruptArtifact(key string) error {
 
 func (s *badgerStore) CrashUncommitted(name string, keys []string) {
 	tx := s.db.NewTransaction(true)
-	raw, _ := manifestRecord(name, keys)
-	_ = tx.Set(kvManifestKey(name), raw)
+	raw, err := manifestRecord(name, keys)
+	if err != nil {
+		crashStageFailure(err)
+	}
+	if err := tx.Set(kvManifestKey(name), raw); err != nil {
+		crashStageFailure(err)
+	}
 	os.Exit(91)
 }
 

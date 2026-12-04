@@ -145,9 +145,15 @@ func (s *boltStore) CorruptArtifact(key string) error {
 
 func (s *boltStore) CrashUncommitted(name string, keys []string) {
 	tx, err := s.db.Begin(true)
-	if err == nil {
-		raw, _ := manifestRecord(name, keys)
-		_ = tx.Bucket(boltManifests).Put([]byte(name), raw)
+	if err != nil {
+		crashStageFailure(err)
+	}
+	raw, err := manifestRecord(name, keys)
+	if err != nil {
+		crashStageFailure(err)
+	}
+	if err := tx.Bucket(boltManifests).Put([]byte(name), raw); err != nil {
+		crashStageFailure(err)
 	}
 	os.Exit(91)
 }

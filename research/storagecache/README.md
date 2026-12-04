@@ -15,7 +15,7 @@ docker --context "$GOPLSD_DOCKER_CONTEXT" build \
   --tag goplsd-issue55-storage:local .
 docker --context "$GOPLSD_DOCKER_CONTEXT" volume create goplsd-issue55-storage-data
 docker --context "$GOPLSD_DOCKER_CONTEXT" run --name goplsd-issue55-storage-study \
-  --cpus 8 --memory 16g \
+  --cpus 6 --memory 14g \
   --mount type=volume,source=goplsd-issue55-storage-data,target=/work \
   goplsd-issue55-storage:local --work /work --rounds 5
 docker --context "$GOPLSD_DOCKER_CONTEXT" cp \

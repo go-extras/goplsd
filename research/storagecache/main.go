@@ -55,9 +55,11 @@ func finishObservation(result *observation, start time.Time, before usage, memor
 	result.SystemNanos = after.SystemNanos - before.SystemNanos
 	result.AllocBytes = memoryAfter.TotalAlloc - memoryBefore.TotalAlloc
 	result.HeapBytes = memoryAfter.HeapAlloc
-	result.Memory, err = memorySample()
-	if err != nil {
-		return err
+	if result.Memory == nil {
+		result.Memory, err = memorySample()
+		if err != nil {
+			return err
+		}
 	}
 	if root != "" {
 		result.DiskBytes, err = directoryBytes(root)
@@ -133,10 +135,24 @@ func verify(backend store, benchmarkPlan plan, includeAllManifests bool) error {
 		}
 	}
 	if includeAllManifests {
-		for _, name := range append(slices.Clone(benchmarkPlan.Manifests), "restore-00", "restore-09", "eleventh-identical") {
-			keys, err := backend.Manifest(name)
-			if err != nil || len(keys) == 0 {
-				return errors.Join(err, fmt.Errorf("empty manifest %s", name))
+		expected := slices.Clone(benchmarkPlan.Manifests)
+		var base manifestPlan
+		for _, value := range benchmarkPlan.Manifests {
+			if value.Name == "base" {
+				base = value
+				break
+			}
+		}
+		if base.Name == "" {
+			return errors.New("plan has no base manifest")
+		}
+		for _, name := range []string{"restore-00", "restore-09", "eleventh-identical"} {
+			expected = append(expected, manifestPlan{Name: name, Count: base.Count, Digest: base.Digest})
+		}
+		for _, value := range expected {
+			keys, err := backend.Manifest(value.Name)
+			if err != nil || len(keys) != value.Count || manifestDigest(keys) != value.Digest {
+				return errors.Join(err, fmt.Errorf("manifest %s content mismatch", value.Name))
 			}
 		}
 	}
@@ -298,6 +314,10 @@ func bench(engine, root, planPath string, cold bool) (observation, error) {
 		return result, err
 	}
 	result.Correct = true
+	result.Memory, err = memorySample()
+	if err != nil {
+		return result, err
+	}
 	if err := backend.Close(); err != nil {
 		return result, err
 	}

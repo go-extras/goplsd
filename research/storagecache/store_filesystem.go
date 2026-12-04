@@ -15,7 +15,7 @@ func openFilesystem(root string, create bool) (store, error) {
 			return nil, fmt.Errorf("filesystem store path already exists: %s", root)
 		}
 		for _, child := range []string{"blobs", "manifests", "refs"} {
-			if err := os.MkdirAll(filepath.Join(root, child), 0o700); err != nil {
+			if err := durableMkdirAll(filepath.Join(root, child), 0o700); err != nil {
 				return nil, err
 			}
 		}
@@ -40,7 +40,7 @@ func (s *filesystemStore) refPath(symbol, artifact string) string {
 }
 
 func durableFile(path string, value []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := durableMkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	temporary, err := os.CreateTemp(filepath.Dir(path), ".goplsd-storage-*")
@@ -63,11 +63,39 @@ func durableFile(path string, value []byte) error {
 	if err := os.Rename(temporaryName, path); err != nil {
 		return err
 	}
-	directory, err := os.Open(filepath.Dir(path))
+	return syncDirectory(filepath.Dir(path))
+}
+
+func syncDirectory(path string) error {
+	directory, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	return errors.Join(directory.Sync(), directory.Close())
+}
+
+func durableMkdirAll(path string, mode os.FileMode) error {
+	var missing []string
+	for current := filepath.Clean(path); ; current = filepath.Dir(current) {
+		if _, err := os.Stat(current); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		missing = append(missing, current)
+		if filepath.Dir(current) == current {
+			return errors.New("no existing parent directory")
+		}
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		if err := os.Mkdir(missing[i], mode); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if err := syncDirectory(filepath.Dir(missing[i])); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *filesystemStore) PutCorpus(data dataset) error {
@@ -153,7 +181,10 @@ func (s *filesystemStore) DeleteManifest(name string) error {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return syncDirectory(filepath.Dir(s.manifestPath(name)))
 }
 
 func (s *filesystemStore) CorruptArtifact(key string) error {
@@ -161,11 +192,19 @@ func (s *filesystemStore) CorruptArtifact(key string) error {
 }
 
 func (s *filesystemStore) CrashUncommitted(name string, keys []string) {
-	raw, _ := manifestRecord(name, keys)
+	raw, err := manifestRecord(name, keys)
+	if err != nil {
+		crashStageFailure(err)
+	}
 	file, err := os.CreateTemp(filepath.Join(s.root, "manifests"), ".uncommitted-*")
-	if err == nil {
-		_, _ = file.Write(raw)
-		_ = file.Sync()
+	if err != nil {
+		crashStageFailure(err)
+	}
+	if _, err := file.Write(raw); err != nil {
+		crashStageFailure(err)
+	}
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
+		crashStageFailure(err)
 	}
 	os.Exit(91)
 }

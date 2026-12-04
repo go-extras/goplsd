@@ -52,6 +52,11 @@ func openStore(name, directory string, create bool) (store, error) {
 	}
 }
 
+func crashStageFailure(err error) {
+	fmt.Fprintln(os.Stderr, "crash staging failed:", err)
+	os.Exit(92)
+}
+
 var engineNames = []string{"sqlite-inline", "sqlite-cas", "duckdb-structured", "duckdb-artifact", "pebble", "bbolt", "badger", "filesystem"}
 
 func encodeEnvelope(payload []byte) []byte {

@@ -35,7 +35,11 @@ func testDataset(t *testing.T) (dataset, plan) {
 	return data, plan{
 		Format: "goplsd-storage-plan-v1", Corpus: data.Corpus, Revision: data.Revision,
 		CorpusSHA256: data.SHA256, Artifacts: []string{"artifact-a"}, Ordinary: query, Large: query,
-		Manifests: []string{"base", "body", "api"},
+		Manifests: []manifestPlan{
+			{Name: "base", Count: 1, Digest: manifestDigest([]string{"artifact-a"})},
+			{Name: "body", Count: 1, Digest: manifestDigest([]string{"artifact-a"})},
+			{Name: "api", Count: 1, Digest: manifestDigest([]string{"artifact-a"})},
+		},
 	}
 }
 
@@ -53,6 +57,18 @@ func TestStoresPreserveCorpusContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := verify(backend, benchmarkPlan, true); err != nil {
+				backend.Close()
+				t.Fatal(err)
+			}
+			if err := backend.PutManifest("base", nil); err != nil {
+				backend.Close()
+				t.Fatal(err)
+			}
+			if err := verify(backend, benchmarkPlan, true); err == nil {
+				backend.Close()
+				t.Fatal("truncated manifest was accepted")
+			}
+			if err := backend.PutManifest("base", []string{"artifact-a"}); err != nil {
 				backend.Close()
 				t.Fatal(err)
 			}

@@ -24,7 +24,7 @@ func openSQLStore(driver, mode, directory string, create bool) (store, error) {
 		if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("%s store path already exists", driver)
 		}
-		if err := os.MkdirAll(directory, 0o700); err != nil {
+		if err := durableMkdirAll(directory, 0o700); err != nil {
 			return nil, err
 		}
 	}
@@ -74,7 +74,7 @@ func (s *sqlStore) createSchema(ctx context.Context) error {
 		}
 	}
 	if s.mode == "cas" {
-		return os.MkdirAll(filepath.Join(s.root, "blobs"), 0o700)
+		return durableMkdirAll(filepath.Join(s.root, "blobs"), 0o700)
 	}
 	return nil
 }
@@ -405,10 +405,18 @@ func (s *sqlStore) CorruptArtifact(key string) error {
 
 func (s *sqlStore) CrashUncommitted(name string, keys []string) {
 	tx, err := s.db.Begin()
-	if err == nil {
-		raw, _ := manifestRecord(name, keys)
-		_, _ = tx.Exec("DELETE FROM manifests WHERE name = ?", name)
-		_, _ = tx.Exec("INSERT INTO manifests(name, payload) VALUES (?, ?)", name, raw)
+	if err != nil {
+		crashStageFailure(err)
+	}
+	raw, err := manifestRecord(name, keys)
+	if err != nil {
+		crashStageFailure(err)
+	}
+	if _, err := tx.Exec("DELETE FROM manifests WHERE name = ?", name); err != nil {
+		crashStageFailure(err)
+	}
+	if _, err := tx.Exec("INSERT INTO manifests(name, payload) VALUES (?, ?)", name, raw); err != nil {
+		crashStageFailure(err)
 	}
 	os.Exit(91)
 }

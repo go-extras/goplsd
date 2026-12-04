@@ -124,8 +124,13 @@ func (s *pebbleStore) CorruptArtifact(key string) error {
 
 func (s *pebbleStore) CrashUncommitted(name string, keys []string) {
 	batch := s.db.NewBatch()
-	raw, _ := manifestRecord(name, keys)
-	_ = batch.Set(kvManifestKey(name), raw, nil)
+	raw, err := manifestRecord(name, keys)
+	if err != nil {
+		crashStageFailure(err)
+	}
+	if err := batch.Set(kvManifestKey(name), raw, nil); err != nil {
+		crashStageFailure(err)
+	}
 	os.Exit(91)
 }
 

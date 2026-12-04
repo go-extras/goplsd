@@ -40,14 +40,14 @@ def milliseconds(rows, stage):
     return metric(rows, lambda row: row["stageNanos"][stage] / 1_000_000)
 
 
-def summarize_engine(rows):
+def summarize_engine(rows, rounds):
     load = [row for row in rows if row["command"] == "load"]
     warm = [row for row in rows if row["command"] == "bench" and row.get("cache") == "warm"]
     cold = [row for row in rows if row["command"] == "bench" and row.get("cache") == "scoped-eviction"]
     recover = [row for row in rows if row["command"] == "recover"]
     corrupt = [row for row in rows if row["command"] == "corrupt"]
     result = {
-        "complete": all(len(group) == 5 for group in (load, warm, cold, recover, corrupt)),
+        "complete": all(len(group) == rounds for group in (load, warm, cold, recover, corrupt)),
         "correct": all(row.get("correct") is True for row in rows),
         "load": {
             "totalMs": milliseconds(load, "total"),
@@ -96,7 +96,7 @@ def main():
         "corpus": raw["corpus"],
         "rounds": raw["rounds"],
         "observationCount": len(raw["observations"]),
-        "engines": {name: summarize_engine(rows) for name, rows in sorted(by_engine.items())},
+        "engines": {name: summarize_engine(rows, raw["rounds"]) for name, rows in sorted(by_engine.items())},
     }
     args.output.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
