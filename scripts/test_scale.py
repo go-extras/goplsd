@@ -68,6 +68,42 @@ class ScaleTests(unittest.TestCase):
                 pass
         control.assert_called_once_with(args, Path("/runtime"), {}, "shutdown")
 
+    def test_service_cleanup_reaps_when_control_shutdown_is_interrupted(self):
+        class Process:
+            pid = 42
+
+            def __init__(self):
+                self.returncode = None
+                self.waits = []
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                self.waits.append(timeout)
+                if self.returncode is None:
+                    raise scale_request_path.subprocess.TimeoutExpired("broker", timeout)
+                return self.returncode
+
+            def kill(self):
+                self.returncode = -9
+
+        process = Process()
+        args = SimpleNamespace(
+            broker=Path("/broker"), backend=Path("/backend"), manifest=Path("/manifest"),
+            go=Path("/go"), extended=False, mode="control", timeout=1,
+            service_request_timeout=None,
+        )
+
+        with patch.object(scale_request_path.subprocess, "Popen", return_value=process), patch.object(
+            scale_request_path.scale, "wait_for_socket"
+        ), patch.object(scale_request_path, "control", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                with scale_request_path.serve(args, Path("/runtime"), {}, object()):
+                    pass
+        self.assertEqual(process.waits, [30, 5])
+        self.assertEqual(process.returncode, -9)
+
     @unittest.skipIf(os.name == "nt", "the scale harness uses POSIX descriptors")
     def test_peer_call_many_matches_out_of_order_replies(self):
         client, server = socket.socketpair()

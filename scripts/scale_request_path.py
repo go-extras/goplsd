@@ -47,25 +47,27 @@ def serve(args, runtime, env, log):
         scale.wait_for_socket(runtime / "broker.sock", service, args.timeout)
         yield service
     finally:
-        if service.poll() is None:
-            try:
-                control(args, runtime, env, "shutdown")
-            except scale.MEASUREMENT_ERRORS:
-                try:
-                    os.killpg(service.pid, signal.SIGTERM)
-                except (PermissionError, ProcessLookupError):
-                    pass
         try:
-            service.wait(timeout=30)
-        except subprocess.TimeoutExpired:
+            if service.poll() is None:
+                try:
+                    control(args, runtime, env, "shutdown")
+                except scale.MEASUREMENT_ERRORS:
+                    try:
+                        os.killpg(service.pid, signal.SIGTERM)
+                    except (PermissionError, ProcessLookupError):
+                        pass
+        finally:
             try:
-                service.kill()
-            except PermissionError:
-                raise RuntimeError("broker shutdown was denied") from None
-            try:
-                service.wait(timeout=5)
+                service.wait(timeout=30)
             except subprocess.TimeoutExpired:
-                raise RuntimeError("broker did not exit after SIGKILL") from None
+                try:
+                    service.kill()
+                except PermissionError:
+                    raise RuntimeError("broker shutdown was denied") from None
+                try:
+                    service.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError("broker did not exit after SIGKILL") from None
 
 
 @contextmanager

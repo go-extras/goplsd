@@ -125,7 +125,7 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 				}
 			}
 			budget := requestTimeout
-			if method == "initialize" {
+			if method == "initialize" || method == "notifications/initialized" {
 				budget = initializationTimeout
 			}
 			callCtx, stop := context.WithDeadline(callCtx, arrived.Add(budget))
@@ -252,9 +252,9 @@ func (c *connection) initialized(ctx context.Context, request *mcp.InitializedRe
 	if !deferred {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	roots, err := request.Session.ListRoots(ctx, &mcp.ListRootsParams{}) //nolint:staticcheck // Query roots after initialized as required by the pinned MCP 2025-11-25 lifecycle.
+	rootsContext, cancelRoots := context.WithTimeout(ctx, 30*time.Second)
+	roots, err := request.Session.ListRoots(rootsContext, &mcp.ListRootsParams{}) //nolint:staticcheck // Query roots after initialized as required by the pinned MCP 2025-11-25 lifecycle.
+	cancelRoots()
 	selection := c.selection
 	if err == nil {
 		for _, root := range roots.Roots {

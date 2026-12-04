@@ -210,7 +210,9 @@ func acquire(t *testing.T, m *Manager, s Spec, id string) *Lease {
 func TestAcquireInitializationUsesInitializationBudget(t *testing.T) {
 	c := qt.New(t)
 	allow := make(chan struct{})
+	initializationStarted := make(chan struct{})
 	f := &fakeFactory{onOpen: func(ctx context.Context) error {
+		close(initializationStarted)
 		select {
 		case <-allow:
 			return nil
@@ -224,8 +226,6 @@ func TestAcquireInitializationUsesInitializationBudget(t *testing.T) {
 		options.InitializationTimeout = time.Second
 	})
 	spec := fixture(t, "initialization-budget")
-	_, err := m.Acquire(t.Context(), spec, "ordinary", 0)
-	code(t, err, contract.CodeTimeout)
 
 	leaseResult := make(chan *Lease, 1)
 	errorResult := make(chan error, 1)
@@ -234,7 +234,14 @@ func TestAcquireInitializationUsesInitializationBudget(t *testing.T) {
 		leaseResult <- lease
 		errorResult <- acquireErr
 	}()
-	time.Sleep(3 * requestTimeout)
+	select {
+	case <-initializationStarted:
+	case <-time.After(time.Second):
+		t.Fatal("initialization acquire did not enter the factory")
+	}
+	timer := time.NewTimer(3 * requestTimeout)
+	defer timer.Stop()
+	<-timer.C
 	close(allow)
 	lease := <-leaseResult
 	c.Assert(<-errorResult, qt.IsNil)

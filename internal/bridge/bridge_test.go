@@ -32,6 +32,7 @@ type testRouter struct {
 	started      chan string
 	calls        atomic.Int32
 	initializing atomic.Int32
+	onInitialize func(context.Context) error
 	onCall       func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error)
 	bindingCheck func(context.Context) error
 	pinError     error
@@ -42,8 +43,13 @@ type testRouter struct {
 func (r *testRouter) Attach(_ context.Context, selection Selection, clientID string) (Binding, error) {
 	return r.attach(selection, clientID)
 }
-func (r *testRouter) AttachInitialization(_ context.Context, selection Selection, clientID string) (Binding, error) {
+func (r *testRouter) AttachInitialization(ctx context.Context, selection Selection, clientID string) (Binding, error) {
 	r.initializing.Add(1)
+	if r.onInitialize != nil {
+		if err := r.onInitialize(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return r.attach(selection, clientID)
 }
 func (r *testRouter) attach(selection Selection, clientID string) (Binding, error) {
@@ -143,6 +149,12 @@ func connectClientTest(t *testing.T, router *testRouter, selection Selection, cl
 func connectClientTestWithServerTransport(t *testing.T, router *testRouter, selection Selection, client *mcp.Client,
 	prepare func(*Transport),
 ) (*mcp.ClientSession, func()) {
+	return connectClientTestWithLimits(t, router, selection, client, prepare, 30*time.Second, 2*time.Minute)
+}
+
+func connectClientTestWithLimits(t *testing.T, router *testRouter, selection Selection, client *mcp.Client,
+	prepare func(*Transport), requestTimeout, initializationTimeout time.Duration,
+) (*mcp.ClientSession, func()) {
 	t.Helper()
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -152,7 +164,9 @@ func connectClientTestWithServerTransport(t *testing.T, router *testRouter, sele
 		prepare(serverTransport)
 	}
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, serverTransport, router, selection, nil) }()
+	go func() {
+		done <- RunWithLimits(ctx, serverTransport, router, selection, nil, requestTimeout, initializationTimeout)
+	}()
 	session, err := client.Connect(ctx, NewTransport(right, nil), &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	c.Assert(err, qt.IsNil)
 	var once sync.Once
@@ -172,6 +186,47 @@ func connectClientTestWithServerTransport(t *testing.T, router *testRouter, sele
 	}
 	t.Cleanup(closeSession)
 	return session, closeSession
+}
+
+func TestDeferredAttachUsesInitializationBudget(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	requestTimeout := 20 * time.Millisecond
+	initializationTimeout := time.Second
+	started := make(chan struct{})
+	allow := make(chan struct{})
+	router := &testRouter{onInitialize: func(ctx context.Context) error {
+		deadline, ok := ctx.Deadline()
+		c.Assert(ok, qt.IsTrue)
+		c.Assert(time.Until(deadline) > 10*requestTimeout, qt.IsTrue)
+		close(started)
+		select {
+		case <-allow:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, &mcp.ClientOptions{
+		Capabilities: &mcp.ClientCapabilities{
+			RootsV2: &mcp.RootCapabilities{}, //nolint:staticcheck // Exercise the pinned MCP 2025-11-25 deferred-roots contract.
+		},
+	})
+	client.AddRoots(&mcp.Root{URI: "file:///deferred"}) //nolint:staticcheck // Exercise the pinned MCP 2025-11-25 deferred-roots contract.
+	session, _ := connectClientTestWithLimits(t, router, Selection{Indexed: true}, client, nil,
+		requestTimeout, initializationTimeout)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("deferred attachment did not start")
+	}
+	timer := time.NewTimer(3 * requestTimeout)
+	defer timer.Stop()
+	<-timer.C
+	close(allow)
+	listed, err := session.ListTools(t.Context(), &mcp.ListToolsParams{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(listed.Tools, qt.HasLen, 1)
 }
 
 func TestIndexedInitializeTimeoutTellsAgentToRetry(t *testing.T) {
