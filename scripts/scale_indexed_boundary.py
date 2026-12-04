@@ -78,9 +78,12 @@ def begin_boundary(begin, tree):
 
 
 def tool_record(go, executable):
+    build = scale.run(go, "version", "-m", executable).splitlines()
     return {
         "sha256": scale.digest(executable),
-        "build": scale.run(go, "version", "-m", executable),
+        # The first line is the caller's local executable path. The remaining
+        # module and build records identify the binary without publishing it.
+        "build": "\n".join(build[1:]),
     }
 
 

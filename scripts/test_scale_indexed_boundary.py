@@ -2,12 +2,21 @@
 
 import threading
 import unittest
+from unittest.mock import patch
 
 import scale_indexed_boundary as boundary
 import scale_indexed_boundary_report as report
 
 
 class BoundaryReportTests(unittest.TestCase):
+    @patch.object(boundary.scale, "digest", return_value="digest")
+    @patch.object(boundary.scale, "run", return_value="/private/build/goplsd: go1.27.4\n\tpath\tgithub.com/go-extras/goplsd/cmd/goplsd\n\tbuild\tvcs.revision=abc")
+    def test_tool_record_omits_local_executable_path(self, _run, _digest):
+        record = boundary.tool_record("go", "/private/build/goplsd")
+        self.assertEqual(record["sha256"], "digest")
+        self.assertNotIn("/private/build", record["build"])
+        self.assertIn("vcs.revision=abc", record["build"])
+
     def test_summary_uses_only_complete_cells_and_keeps_ten_only(self):
         rows = []
         values = {
