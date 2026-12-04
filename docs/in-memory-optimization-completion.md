@@ -151,8 +151,10 @@ During sustained edits, one eager editor filesystem reconciliation exceeded
 the normal 30-second request budget. The editor session and unsaved overlay
 survived, the subsequent checks remained correct, and the retry is now visible
 as an `editor_reconciliation_timeout` warning instead of being silent. The
-production-stage attribution is deliberately deferred to
-[#99](https://github.com/go-extras/goplsd/issues/99); this qualification does
+production-stage attribution is reported in
+[Editor reconciliation stage attribution](editor-reconciliation-investigation.md):
+the native synchronization fence after `workspace/didChangeWatchedFiles`
+dominates every observed timeout on macOS and Linux. This qualification does
 not weaken per-request freshness or claim that the slow advisory poll was
 fixed.
 

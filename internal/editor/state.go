@@ -428,9 +428,16 @@ func (s *session) refresh(ctx context.Context) error {
 }
 
 func (s *session) commitRefresh(ctx context.Context, observation refreshObservation) error {
+	return s.commitRefreshTraced(ctx, observation, nil)
+}
+
+func (s *session) commitRefreshTraced(ctx context.Context, observation refreshObservation, trace *refreshTrace) error {
 	previous := observation.previous
 	observed := observation.observed
 	snapshot := observation.snapshot
+	if trace != nil {
+		trace.stage = refreshStageCommit
+	}
 	s.mu.Lock()
 	currentObserved := s.inventory
 	if s.diskUnstable {
@@ -459,13 +466,19 @@ func (s *session) commitRefresh(ctx context.Context, observation refreshObservat
 		s.invalidateDiskLocked(observed)
 		s.mu.Unlock()
 		events := s.diskEvents(observed, snapshot)
+		if trace != nil {
+			trace.events = len(events)
+		}
+		finished := trace.begin(refreshStageNotify)
 		for len(events) > 0 {
 			n := min(len(events), 1024)
 			if err := s.notify(ctx, "workspace/didChangeWatchedFiles", map[string]any{"changes": events[:n]}); err != nil {
+				finished()
 				return err
 			}
 			events = events[n:]
 		}
+		finished()
 		// Notifications are ordered on the native connection. Once every batch
 		// has been written, snapshot is the state native will incorporate even
 		// if the following fence times out. Preserve that baseline so a later
@@ -477,10 +490,15 @@ func (s *session) commitRefresh(ctx context.Context, observation refreshObservat
 	// gopls v0.24.0's AsyncHandler serializes didModifyFiles before the next
 	// request. This fence confirms that the session incorporated preceding disk
 	// and overlay notifications; it does not wait for background diagnostics.
+	finished := trace.begin(refreshStageFence)
 	if err := s.fence(ctx); err != nil {
+		finished()
 		return err
 	}
+	finished()
+	finished = trace.begin(refreshStageVerify)
 	after, err := watch.ScanReuse(ctx, s.watchOptions, snapshot)
+	finished()
 	if err != nil {
 		return err
 	}

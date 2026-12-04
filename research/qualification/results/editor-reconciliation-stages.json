@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "sourceBaseRevision": "b361d7d",
+  "corpus": {
+    "name": "x-tools",
+    "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
+  },
+  "backend": {
+    "variant": "v0.24.0-goplsd.2",
+    "upstreamVersion": "v0.24.0"
+  },
+  "goVersion": "go1.27.4",
+  "workload": {
+    "contexts": 10,
+    "agents": 10,
+    "editors": 1,
+    "durationSeconds": 300,
+    "idleSeconds": 5,
+    "editIntervalSeconds": 0,
+    "requestTimeoutMillis": 30000,
+    "freshness": "latest saved source; notifications are scheduling hints only"
+  },
+  "platforms": [
+    {
+      "os": "Darwin",
+      "arch": "arm64",
+      "logicalCPU": 11,
+      "filesystem": "APFS",
+      "brokerSHA256": "b98a5577d559ab8193229779ad868ec18b91c5fe1c438e48150d6309fb56337b",
+      "backendSHA256": "7017c58561fcb352ca992d3fd3a3c477be136781e1c79868e22b6cb2986434f3",
+      "status": "complete",
+      "verifiedAgentEdits": 1870,
+      "changedEditorReconciliations": 9,
+      "timeouts": 7,
+      "afterIdleOverlayMillis": 23.004583,
+      "timeoutSamples": [
+        {"stage": "final_observation", "dominantStage": "native_fence", "elapsedMillis": 30003, "observationMillis": 72, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 29852, "verificationMillis": 77},
+        {"stage": "final_observation", "dominantStage": "native_fence", "elapsedMillis": 30001, "observationMillis": 119, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 29803, "verificationMillis": 77},
+        {"stage": "native_fence", "dominantStage": "native_fence", "elapsedMillis": 30000, "observationMillis": 72, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 29926, "verificationMillis": 0},
+        {"stage": "native_fence", "dominantStage": "native_fence", "elapsedMillis": 30000, "observationMillis": 75, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 29923, "verificationMillis": 0},
+        {"stage": "final_observation", "dominantStage": "native_fence", "elapsedMillis": 30001, "observationMillis": 89, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 29886, "verificationMillis": 25},
+        {"stage": "native_fence", "dominantStage": "native_fence", "elapsedMillis": 30000, "observationMillis": 198, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 29800, "verificationMillis": 0},
+        {"stage": "native_fence", "dominantStage": "native_fence", "elapsedMillis": 30000, "observationMillis": 115, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 29884, "verificationMillis": 0}
+      ],
+      "completedSamples": [
+        {"dominantStage": "worktree_observation", "elapsedMillis": 163, "observationMillis": 87, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 56, "verificationMillis": 18},
+        {"dominantStage": "native_fence", "elapsedMillis": 8250, "observationMillis": 99, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 8132, "verificationMillis": 17}
+      ]
+    },
+    {
+      "os": "Linux",
+      "arch": "x86_64",
+      "logicalCPU": 6,
+      "filesystem": "overlayfs",
+      "brokerSHA256": "a0c1691ab71dabcd160d7fb6634abf9a3937a7342abf401b208fd1d6259d69a2",
+      "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+      "status": "complete",
+      "verifiedAgentEdits": 711,
+      "changedEditorReconciliations": 11,
+      "timeouts": 8,
+      "afterIdleOverlayMillis": 455.308868,
+      "timeoutSamples": [
+        {"stage": "final_observation", "dominantStage": "native_fence", "elapsedMillis": 30001, "observationMillis": 228, "laneWaitMillis": 0, "notificationMillis": 2, "fenceMillis": 29638, "verificationMillis": 130},
+        {"stage": "native_fence", "dominantStage": "native_fence", "elapsedMillis": 30000, "observationMillis": 205, "laneWaitMillis": 0, "notificationMillis": 2, "fenceMillis": 29790, "verificationMillis": 0},
+        {"stage": "final_observation", "dominantStage": "native_fence", "elapsedMillis": 30000, "observationMillis": 254, "laneWaitMillis": 0, "notificationMillis": 1, "fenceMillis": 29656, "verificationMillis": 86},
+        {"stage": "final_observation", "dominantStage": "native_fence", "elapsedMillis": 30005, "observationMillis": 193, "laneWaitMillis": 0, "notificationMillis": 1, "fenceMillis": 29753, "verificationMillis": 54},
+        {"stage": "native_fence", "dominantStage": "native_fence", "elapsedMillis": 30000, "observationMillis": 363, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 29634, "verificationMillis": 0},
+        {"stage": "native_fence", "dominantStage": "native_fence", "elapsedMillis": 30001, "observationMillis": 311, "laneWaitMillis": 0, "notificationMillis": 3, "fenceMillis": 29677, "verificationMillis": 0},
+        {"stage": "native_fence", "dominantStage": "native_fence", "elapsedMillis": 30000, "observationMillis": 309, "laneWaitMillis": 0, "notificationMillis": 4, "fenceMillis": 29682, "verificationMillis": 0},
+        {"stage": "native_fence", "dominantStage": "native_fence", "elapsedMillis": 30000, "observationMillis": 157, "laneWaitMillis": 0, "notificationMillis": 1, "fenceMillis": 29840, "verificationMillis": 0}
+      ],
+      "completedSamples": [
+        {"dominantStage": "worktree_observation", "elapsedMillis": 750, "observationMillis": 364, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 129, "verificationMillis": 245},
+        {"dominantStage": "worktree_observation", "elapsedMillis": 487, "observationMillis": 285, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 130, "verificationMillis": 68},
+        {"dominantStage": "native_fence", "elapsedMillis": 9689, "observationMillis": 142, "laneWaitMillis": 0, "notificationMillis": 0, "fenceMillis": 9251, "verificationMillis": 289}
+      ]
+    }
+  ],
+  "interpretation": "In every timeout on both platforms, native_fence consumed the dominant share of the 30-second budget. The editor session and unsaved overlay survived. This bounded diagnostic does not replace the two-hour retention qualification."
+}
