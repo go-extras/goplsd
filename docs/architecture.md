@@ -21,6 +21,16 @@ For each loaded native headless context, the broker maintains an initialized LSP
 
 An explicitly [indexed MCP connection](runtime.md#indexed-saved-file-queries) uses the same registry, admission, context and delivery checks. Its saved-file index shares immutable package artifacts for matching verified package inputs and retains a package delta for each checkout snapshot. Every latest request validates its own worktree source scope. External package directories, the SDK, and dependency configuration are pinned at attach and checked again after workspace configuration changes. Editor LSP and editor attachment use native sessions, which own their overlays independently.
 
+For indexed latest-generation reads, equal modification time and size prove a
+stable file unchanged; files younger than two seconds are read again. Restoring
+both old values is outside the supported contract. Filesystem events can start
+a successor build early but do not establish freshness, so each request still
+reconciles its selected worktree. A historical snapshot token selects an
+immutable published generation and therefore reports that it is not fresh
+against disk. Agent disconnect/reopen does not transfer editor overlays, and
+the in-memory package artifacts remain subject to the service's ownership and
+retention budgets. No persistent semantic-index format is part of this design.
+
 This construction follows the inspected [serve](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/cmd/serve.go), [LSP](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/lsprpc/lsprpc.go), and [MCP](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/mcp/mcp.go) code. The [S02 experiment](feasibility.md) preserves stock feasibility evidence. The M1 private-runtime matrix adds production supervision, routing, disk freshness and endpoint access checks.
 
 ## Context identity and routing

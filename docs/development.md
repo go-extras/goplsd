@@ -57,6 +57,46 @@ python3 scripts/scale_indexed_mcp.py ptah --prepared "$fixture" --oracle "$oracl
 python3 scripts/scale_indexed_report.py "$output" --summary "$summary" --figure "$chart"
 ```
 
+The second public qualification corpus is `golang/tools` at the revision in
+`research/qualification/open-corpus.json`. The overlay manifest fixes its
+license, query, edit variants, Go version, and private-backend revision without
+changing the original Ptah manifest. Prepare it and its independent gopls oracle
+with:
+
+```sh
+export GOPLSD_QUALIFICATION_MANIFEST=research/qualification/open-corpus.json
+python3 scripts/shared_index_oracle.py prepare x-tools --prepared "$fixture" --go "$go"
+python3 scripts/shared_index_oracle.py oracle x-tools --prepared "$fixture" \
+  --backend "$backend" --go "$go" --output "$oracle"
+```
+
+The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
+the identical, function-body, and API-edit variants. The sustained driver opens
+ten indexed agents and one editor, closes and reopens every agent, then applies
+verified edits across all ten worktrees for at least two hours and samples a
+final idle interval of at least ten minutes.
+
+```sh
+python3 scripts/scale_indexed_boundary.py x-tools --prepared "$fixture" \
+  --oracle "$oracle" --broker "$broker" --backend "$backend" \
+  --manifest "$backend_manifest" --go "$go" --repeats 5 --output "$boundary_raw"
+python3 scripts/scale_indexed_boundary_report.py "$boundary_raw" \
+  --output "$boundary_summary"
+
+python3 scripts/scale_indexed_churn.py x-tools --prepared "$fixture" \
+  --oracle "$oracle" --broker "$broker" --backend "$backend" \
+  --manifest "$backend_manifest" --go "$go" --duration-seconds 7200 \
+  --idle-seconds 900 --output "$churn_raw"
+python3 scripts/scale_indexed_churn_report.py "$churn_raw" \
+  --output "$churn_summary"
+```
+
+Both reducers reject incomplete topology, missing semantic digests, shortened
+windows, absent worktrees, inconsistent generations, and missing natural memory
+samples. Darwin reports total process-tree physical footprint; Linux reports
+PSS. Keep private service logs outside the repository. Publish only the raw JSON
+and reducer output after auditing them for local paths and infrastructure names.
+
 The report verifies the raw PSS samples and query counts before computing
 medians and ranges. Matplotlib is required only for rendering the figure.
 Use `--memory-settle-seconds` to record an explicit delay between the initial

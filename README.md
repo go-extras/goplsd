@@ -18,11 +18,33 @@ A developer may have several Go projects, multiple checkouts of the same module,
 
 Gopls already provides a shared LSP daemon and native attached MCP endpoints. The problem is broader lifecycle and workspace management; it should not be described as universal lack of Git worktree support. The [upstream evidence](docs/upstream-evidence.md) separates existing capabilities from missing integration.
 
+## Choosing an agent path
+
+`goplsd mcp --indexed` is the resource-saving path for several agents working
+from saved files in related worktrees. It shares immutable package artifacts,
+keeps checkout-local deltas, and supports definition, references, and a batch
+of those operations. Put the related lookups for one task in
+`goplsd_index_batch`; the checkout is validated once and every result comes from
+one generation. The [indexed acceptance report](docs/indexed-agent-acceptance.md)
+records the ten-agent resource, latency, correctness, and sustained-use limits.
+
+The indexed profile is deliberately narrower than gopls: one module,
+`GOWORK=off`, `CGO_ENABLED=0`, the declared target, supported build tags, and
+saved files only. It does not expose diagnostics, refactoring, arbitrary gopls
+settings, complete generic-method reference search, or an editor's unsaved
+buffers. A single warm definition can also be materially faster through direct
+gopls than through the indexed path. Use ordinary `goplsd mcp` for one-off
+native-tool latency, broader language-server features, unsupported indexed
+queries, or explicit editor attachment. The [runtime guide](docs/runtime.md#indexed-saved-file-queries)
+contains the exact profile and fallback rules.
+
 ## Behavior and boundaries
 
 - Register projects and discover their worktrees without eagerly loading all of them.
 - Keep each checkout and build profile independent, including checkouts with identical module paths.
 - Share a warm disk-based analysis context among agents using the same checkout and profile.
+- Share immutable in-memory package artifacts and checkout-local deltas among
+  related saved-file agents that explicitly select `mcp --indexed`.
 - Preserve native gopls MCP tools through a standard stdio bridge.
 - Keep saved-file analysis separate from each editor’s unsaved buffers and attach agents only through an explicit session handle.
 - Track external changes, expose readiness and freshness, and unload idle contexts under a resource policy.

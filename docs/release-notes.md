@@ -7,6 +7,10 @@ native workflow evidence.
 
 ## User-visible changes
 
+- `goplsd mcp --indexed` provides a saved-file definition/reference path for
+  related agent worktrees. It shares immutable package artifacts, retains a
+  delta per checkout generation, and offers `goplsd_index_batch` so several
+  related lookups use one source validation and one snapshot.
 - An editor can use the shipped LSP forwarding command. Each editor owns a
   separate native LSP session, document versions and unsaved buffers.
 - An MCP agent can explicitly select an editor session. Ordinary agents retain
@@ -43,6 +47,26 @@ checksum and reproducibility policy is described in [releases](releases.md).
 Installation never silently falls back to an incompatible stock gopls.
 
 ## Behavior limits
+
+The indexed agent path is an explicit opt-in, not a replacement for native
+gopls. Its qualified profile is one module with `GOWORK=off`, `CGO_ENABLED=0`,
+the declared target, supported build tags, read-only module resolution, and
+saved files. It supports definition and complete references only for the
+documented symbol slice. Unsupported generic method references, source mappings,
+profiles, or changing/over-budget graphs fail explicitly. Diagnostics,
+refactoring, unsaved overlays, and other native tools require ordinary
+`goplsd mcp` or explicit editor attachment. Direct gopls remains the lower
+latency choice for some single warm lookups; indexed batching and shared
+residency are the intended resource-saving use case. See the
+[indexed acceptance report](indexed-agent-acceptance.md) for measured trade-offs.
+
+An indexed latest-generation request compares the modification time and size of
+its complete saved source scope. Files younger than two seconds are read again.
+Restoring both an old modification time and size is unsupported. Filesystem
+events only schedule eager indexing; every request establishes freshness
+independently. Dependencies and the SDK are checked on attach and after a
+`go.mod`, `go.sum`, or `go.work` change. Historical snapshot tokens are immutable
+but do not claim current disk freshness.
 
 Saved-file freshness is a bounded observation contract, not an atomic snapshot
 against arbitrary concurrent writers. Explicit editor attachments report the
