@@ -1,0 +1,100 @@
+{
+  "fixture": {
+    "corpus": "ptah",
+    "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "measurements": [
+    {
+      "buildFlags": [],
+      "checkoutPath": "prepared-path",
+      "compileCommands": 0,
+      "cpuSeconds": 1.569637,
+      "exitCode": 0,
+      "mode": "metadata",
+      "wallSeconds": 0.966159775009146
+    },
+    {
+      "buildFlags": [
+        "-export"
+      ],
+      "checkoutPath": "prepared-path",
+      "compileCommands": 0,
+      "cpuSeconds": 2.346431,
+      "exitCode": 0,
+      "mode": "first-export",
+      "wallSeconds": 0.9657451520033646
+    },
+    {
+      "buildFlags": [
+        "-export"
+      ],
+      "checkoutPath": "prepared-path",
+      "compileCommands": 0,
+      "cpuSeconds": 2.328437,
+      "exitCode": 0,
+      "mode": "repeated-export",
+      "wallSeconds": 0.9658049079880584
+    },
+    {
+      "buildFlags": [
+        "-export",
+        "-trimpath"
+      ],
+      "checkoutPath": "prepared-path",
+      "compileCommands": 2036,
+      "cpuSeconds": 444.76776300000006,
+      "exitCode": 0,
+      "mode": "trimpath-export",
+      "wallSeconds": 39.7784598779981
+    },
+    {
+      "buildFlags": [],
+      "checkoutPath": "new-path",
+      "compileCommands": 0,
+      "cpuSeconds": 1.6580709999999925,
+      "exitCode": 0,
+      "mode": "metadata",
+      "wallSeconds": 1.0155857170175295
+    },
+    {
+      "buildFlags": [
+        "-export"
+      ],
+      "checkoutPath": "new-path",
+      "compileCommands": 820,
+      "cpuSeconds": 141.06181300000003,
+      "exitCode": 0,
+      "mode": "first-export",
+      "wallSeconds": 13.571347302000504
+    },
+    {
+      "buildFlags": [
+        "-export"
+      ],
+      "checkoutPath": "new-path",
+      "compileCommands": 0,
+      "cpuSeconds": 2.3507649999999245,
+      "exitCode": 0,
+      "mode": "repeated-export",
+      "wallSeconds": 0.9657436519919429
+    },
+    {
+      "buildFlags": [
+        "-export",
+        "-trimpath"
+      ],
+      "checkoutPath": "new-path",
+      "compileCommands": 0,
+      "cpuSeconds": 2.4341790000000287,
+      "exitCode": 0,
+      "mode": "trimpath-export",
+      "wallSeconds": 1.0157999189978
+    }
+  ],
+  "packagePattern": "./...",
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "e5e8518b00349cc8a33e157724933e51373af11a0829881c8cf9db5cf8f46ead"
+  }
+}

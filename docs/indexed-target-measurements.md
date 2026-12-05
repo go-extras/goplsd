@@ -116,7 +116,7 @@ median uses four cells. All five indexed cells had steady measurements.
 The checkout filesystem was tmpfs. For each indexed cell, 80 proof attempts
 covered the 80 warm batches. Five contexts reused their snapshot journal with
 zero complete scans, and the other five each performed eight complete scans.
-The resource and latency results therefore include both proof modes. The 10-to-11 and single-operation checks remain pending.
+The resource and latency results therefore include both proof modes. The single-operation checks remain pending.
 
 [Raw direct observations](../research/qualification/results/index-target-primary-direct-linux-amd64.json)
 retain every cell and its process-tree samples. The [validated summary](../research/qualification/results/index-target-primary-direct-linux-amd64-summary.json)
@@ -175,6 +175,69 @@ of their eight warm batches. All 80 batches recorded freshness proof attempts.
 retain the first-round cost and every later cell. The [validated summary](../research/qualification/results/index-target-primary-diverged-linux-amd64-summary.json)
 reports the pooled latency, resource ranges and proof counters. The [master control](../research/qualification/results/index-target-primary-diverged-master-linux-amd64.json)
 records the two warmed repeats separately.
+
+### Go export work after a checkout path changes
+
+A separate Go 1.27.4 control moved one diverged worktree to a fresh absolute
+path with the same source bytes and prepared module cache. It measured Go
+commands outside the product. The package metadata query took about one second
+at both paths and started no compilers.
+
+| Export command | Checkout path | Wall time, s | CPU time, s | Compiler commands |
+| --- | --- | ---: | ---: | ---: |
+| `go list -deps -export` | Prepared path | 0.97 | 2.35 | 0 |
+| `go list -deps -export` | New path, first call | 13.57 | 141.06 | 820 |
+| `go list -deps -export` | New path, repeat | 0.97 | 2.35 | 0 |
+| `go list -deps -export -trimpath` | Prepared path, first use of this flag | 39.78 | 444.77 | 2,036 |
+| `go list -deps -export -trimpath` | New path, after the preceding preparation | 1.02 | 2.43 | 0 |
+
+The Go compile action key includes the absolute package directory for ordinary
+non-GOROOT packages. The new-path export cost is on the scale of the additional
+CPU and wall time seen on each worktree during the first diverged indexed cell.
+With `-trimpath`, Go uses module identity in the origin portion of the action
+key and rewrites recorded source locations. The control demonstrates reuse for
+identical source at different paths after priming that flag's cache namespace.
+Worktrees with genuinely different inputs and navigation that uses imported
+source locations need separate correctness and performance checks. The measured
+product binaries use their ordinary flags.
+
+To reproduce, use the same prepared Go build and module caches for the two
+paths. Apply the fixed diverged edits to one owned worktree and run `go list`
+with `-x -deps -tags= ./...`, then with `-export` twice. Prime `-export -trimpath`
+at the original path before moving the worktree with `git worktree move` and
+running the same command sequence at the fresh path. Count compiler commands
+from Go's `-x` trace. The [command observations](../research/qualification/results/index-target-export-path-control-linux-amd64.json)
+record the metadata, export and `-trimpath` samples and their exit statuses.
+
+### CPU for the eleventh worktree
+
+All 30 cells completed on the same Linux amd64 host, with 12 CPUs of quota,
+44 GiB of memory, and no swap. Each of five rounds used separate fresh processes to measure ten background
+query pairs alone and ten background pairs with an eleventh worktree being
+attached and queried. The two additions used identical source and a
+function-body edit. Both arms matched the independent oracle in every cell.
+The incremental figures are medians of the per-round CPU differences from
+the same arm's ten-only control.
+
+| Scenario | Indexed MCP CPU, s | Shared gopls CPU, s | Indexed share |
+| --- | ---: | ---: | ---: |
+| Ten-only background control | 1.39 | 2.23 | 62.3% |
+| Incremental CPU for an identical eleventh worktree | 1.66 | 26.21 | **6.3%** |
+| Incremental CPU for the eleventh worktree with a body edit | 4.33 | 25.49 | **17.0%** |
+
+Both additions meet the #44 limit of half the incremental CPU of shared gopls.
+The [raw boundary observations](../research/qualification/results/index-target-primary-boundary-linux-amd64.json)
+and [validated summary](../research/qualification/results/index-target-primary-boundary-linux-amd64-summary.json)
+retain the total CPU, the paired baseline subtraction and all ranges.
+
+```sh
+ulimit -n 4096
+python3 scripts/scale_indexed_boundary.py ptah \
+  --prepared "$prepared" --oracle "$oracle" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --arms indexed-mcp shared-gopls --scenarios ten-only identical body \
+  --repeats 5 --output "$raw_boundary"
+```
 
 ### Reproduce the master/candidate control
 

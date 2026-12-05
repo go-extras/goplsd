@@ -1,0 +1,139 @@
+{
+  "broker": {
+    "sha256": "6ea552e24f0cac7e218c55b5fa4675e6a62a5bfe14101749605efb8766f63aa2"
+  },
+  "fixture": {
+    "corpus": "ptah",
+    "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "format": 1,
+  "harnessSHA256": "657e3067d3d7bc1a40f56c77ded5c38b2d15d41b82827667726978395d8e5d97",
+  "observationSHA256": "1ab777a872b5bbfec23a9d3119e2cb7cf15f3876c1ac39bddbd282afc302d1bf",
+  "platform": {
+    "arch": "x86_64",
+    "os": "Linux"
+  },
+  "repeats": 5,
+  "summary": {
+    "incrementalRatios": {
+      "api": null,
+      "body": 0.16987053746567268,
+      "identical": 0.06333460511255251
+    },
+    "indexed-mcp": {
+      "api": {
+        "incrementalCPUSeconds": {
+          "median": null,
+          "n": 0,
+          "range": null
+        },
+        "medianCPUSeconds": null,
+        "n": 0,
+        "rangeCPUSeconds": null
+      },
+      "body": {
+        "incrementalCPUSeconds": {
+          "median": 4.329999999999998,
+          "n": 5,
+          "range": [
+            4.229999999999997,
+            4.419999999999998
+          ]
+        },
+        "medianCPUSeconds": 5.670000000000002,
+        "n": 5,
+        "rangeCPUSeconds": [
+          5.629999999999999,
+          5.799999999999997
+        ]
+      },
+      "identical": {
+        "incrementalCPUSeconds": {
+          "median": 1.6600000000000037,
+          "n": 5,
+          "range": [
+            1.4399999999999977,
+            2.0299999999999976
+          ]
+        },
+        "medianCPUSeconds": 3.039999999999999,
+        "n": 5,
+        "rangeCPUSeconds": [
+          2.8599999999999994,
+          3.3299999999999983
+        ]
+      },
+      "ten-only": {
+        "medianCPUSeconds": 1.389999999999997,
+        "n": 5,
+        "rangeCPUSeconds": [
+          1.3000000000000007,
+          1.4200000000000017
+        ]
+      }
+    },
+    "ratios": {
+      "api": null,
+      "body": 0.21101600297729814,
+      "identical": 0.10633088492479874
+    },
+    "shared-gopls": {
+      "api": {
+        "incrementalCPUSeconds": {
+          "median": null,
+          "n": 0,
+          "range": null
+        },
+        "medianCPUSeconds": null,
+        "n": 0,
+        "rangeCPUSeconds": null
+      },
+      "body": {
+        "incrementalCPUSeconds": {
+          "median": 25.49000000000001,
+          "n": 5,
+          "range": [
+            20.680000000000064,
+            26.350000000000023
+          ]
+        },
+        "medianCPUSeconds": 26.870000000000005,
+        "n": 5,
+        "rangeCPUSeconds": [
+          21.58000000000004,
+          28.579999999999984
+        ]
+      },
+      "identical": {
+        "incrementalCPUSeconds": {
+          "median": 26.210000000000036,
+          "n": 5,
+          "range": [
+            22.529999999999973,
+            28.650000000000034
+          ]
+        },
+        "medianCPUSeconds": 28.590000000000032,
+        "n": 5,
+        "rangeCPUSeconds": [
+          23.42999999999995,
+          31.44999999999999
+        ]
+      },
+      "ten-only": {
+        "medianCPUSeconds": 2.2299999999999613,
+        "n": 5,
+        "rangeCPUSeconds": [
+          0.8999999999999773,
+          2.7999999999999545
+        ]
+      }
+    }
+  },
+  "tools": {
+    "backendExecutableSHA256": "cd70474a525ac1cd6e994f1fc6bf32b8648611daaf38b391088d9ae5db94cc11",
+    "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "goVersion": "go1.27.4"
+  }
+}
