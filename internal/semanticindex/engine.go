@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -32,8 +33,19 @@ var ErrInputBudget = errors.New("indexed input exceeds its byte budget")
 var ErrInputsChanged = errors.New("indexed inputs changed during loading")
 
 type binding struct {
-	artifact  *artifact
-	workspace bool
+	artifact    *artifact
+	workspace   bool
+	packagePath string
+}
+
+func (b binding) canonicalPath(name string) string {
+	if b.packagePath != "" {
+		return b.packagePath
+	}
+	if path, _, variant := strings.Cut(name, " ["); variant {
+		return path
+	}
+	return name
 }
 
 type packageSet map[string]binding
@@ -43,13 +55,17 @@ type packageSnapshot struct {
 }
 
 func (s packageSnapshot) each(visit func(binding) bool) {
+	s.eachPackage(func(_ string, pkg binding) bool { return visit(pkg) })
+}
+
+func (s packageSnapshot) eachPackage(visit func(string, binding) bool) {
 	for name, pkg := range s.base {
-		if _, replaced := s.delta[name]; !replaced && !visit(pkg) {
+		if _, replaced := s.delta[name]; !replaced && !visit(name, pkg) {
 			return
 		}
 	}
-	for _, pkg := range s.delta {
-		if pkg.artifact != nil && !visit(pkg) {
+	for name, pkg := range s.delta {
+		if pkg.artifact != nil && !visit(name, pkg) {
 			return
 		}
 	}
@@ -495,7 +511,8 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		}
 		keys[input.ImportPath] = payload.importerKey
 		batch.artifacts[input.ImportPath] = payload
-		set[input.ImportPath] = binding{payload, !input.DepOnly}
+		set[input.ImportPath] = binding{artifact: payload, workspace: !input.DepOnly,
+			packagePath: batch.packagePaths[input.ImportPath]}
 	}
 	return set, nil
 }
@@ -579,13 +596,17 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		return Result{}, errors.New("invalid query source")
 	}
 	var selected selectedOccurrence
+	var selectedPackage string
 	var found bool
-	s.each(func(pkg binding) bool {
+	s.eachPackage(func(name string, pkg binding) bool {
 		if ctx.Err() != nil {
 			return false
 		}
 		if pkg.workspace && pkg.artifact.facts != nil {
 			selected, found = pkg.artifact.facts.lookup(p.File, p.Offset)
+			if found {
+				selectedPackage = pkg.canonicalPath(name)
+			}
 		}
 		return !found
 	})
@@ -600,6 +621,7 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		definitionSymbol = selected.definition
 	}
 	targets := map[string]struct{}{selected.symbol: {}}
+	originOnlyPackage := ""
 	if references {
 		var method methodFact
 		var isMethod bool
@@ -610,21 +632,48 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 			return !isMethod
 		})
 		if isMethod {
-			if method.descriptor.tricky || method.receiver.tricky {
+			if selected.instantiated {
+				declaringPackage, _, ok := strings.Cut(selected.symbol, "\x00")
+				if ok && selectedPackage != declaringPackage {
+					// Native gopls resolves direct and corresponding local uses
+					// from the declaration, but skips its cross-package search
+					// when the imported instance has no object path.
+					originOnlyPackage = declaringPackage
+				}
+			}
+			if reason := firstMethodRefusal(method.descriptor.refusal, method.receiver.refusal); reason != methodSupported {
 				if err := ctx.Err(); err != nil {
 					return Result{}, err
 				}
-				return Result{}, fmt.Errorf("%w: method correspondence requires structural unification", ErrUnsupported)
+				return Result{}, fmt.Errorf("%w: method correspondence cannot prove %s", ErrUnsupported, reason)
 			}
-			uncertain := false
+			refusal := methodSupported
+			var acceptCorrespondence func(string) bool
+			if originOnlyPackage != "" {
+				var originFacts []factIndex
+				s.eachPackage(func(name string, pkg binding) bool {
+					if pkg.workspace && pkg.artifact.facts != nil && pkg.canonicalPath(name) == originOnlyPackage {
+						originFacts = append(originFacts, pkg.artifact.facts)
+					}
+					return ctx.Err() == nil
+				})
+				acceptCorrespondence = func(symbol string) bool {
+					for _, facts := range originFacts {
+						if len(facts.references(symbol)) != 0 || facts.hasMappedLocation(symbol) {
+							return true
+						}
+					}
+					return false
+				}
+			}
 			s.each(func(pkg binding) bool {
 				if ctx.Err() != nil {
 					return false
 				}
 				if pkg.workspace && pkg.artifact.facts != nil {
-					corresponding, unknown := pkg.artifact.facts.correspondingMethods(method)
-					if unknown {
-						uncertain = true
+					corresponding, reason := pkg.artifact.facts.correspondingMethods(method, acceptCorrespondence)
+					if reason != methodSupported {
+						refusal = reason
 						return false
 					}
 					for _, symbol := range corresponding {
@@ -636,15 +685,15 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 			if err := ctx.Err(); err != nil {
 				return Result{}, err
 			}
-			if uncertain {
-				return Result{}, fmt.Errorf("%w: method correspondence requires structural unification", ErrUnsupported)
+			if refusal != methodSupported {
+				return Result{}, fmt.Errorf("%w: method correspondence cannot prove %s", ErrUnsupported, refusal)
 			}
 		}
 	}
 	var matches []Span
 	var def *Span
 	mapped := false
-	s.each(func(pkg binding) bool {
+	s.eachPackage(func(name string, pkg binding) bool {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -658,7 +707,7 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		if loc, ok := pkg.artifact.facts.definition(definitionSymbol); ok {
 			def = &loc
 		}
-		if references && pkg.workspace {
+		if references && pkg.workspace && (originOnlyPackage == "" || pkg.canonicalPath(name) == originOnlyPackage) {
 			for symbol := range targets {
 				if pkg.artifact.facts.hasMappedLocation(symbol) {
 					mapped = true

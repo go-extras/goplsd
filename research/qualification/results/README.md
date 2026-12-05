@@ -28,6 +28,8 @@ the raw file.
 | `golang/tools`, ten clean worktrees, native saved-file keeper master/candidate A/B | Linux amd64 | [JSON](issue52-native-keeper-ab-linux-amd64.json) | [JSON](issue52-native-keeper-ab-linux-amd64-summary.json) |
 | `golang/tools`, ten clean worktrees, test-inclusive indexed batch versus ten direct gopls processes | Linux amd64 | [JSON](indexed-test-scope-linux-amd64.json) | [JSON](indexed-test-scope-linux-amd64-summary.json) |
 | `golang/tools`, observable test-file edit, test-inclusive indexed batch versus direct gopls | Linux amd64 | [JSON](indexed-test-edit-linux-amd64.json) | [JSON](indexed-test-edit-linux-amd64-summary.json) |
+| Fixed exact method-reference corpus, five paired representation/query/update rounds | macOS arm64 | [Corpus](../method-reference-corpus.json) | [JSON](method-reference-study-darwin-arm64.json), [report](../../../docs/indexed-method-reference-results.md) |
+| `golang/tools`, ten clean worktrees, exact method-reference candidate versus shared gopls | Linux amd64 | [JSON](method-reference-main-linux-amd64.json) | [JSON](method-reference-main-linux-amd64-summary.json), [report](../../../docs/indexed-method-reference-results.md) |
 | Ptah, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-ptah-darwin-arm64.json) | [JSON](boundary-ptah-darwin-arm64-summary.json) |
 | Ptah, 10-to-11 incremental CPU | Linux arm64 | [JSON](boundary-ptah-linux-arm64.json) | [JSON](boundary-ptah-linux-arm64-summary.json) |
 | `golang/tools`, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-x-tools-darwin-arm64.json) | [JSON](boundary-x-tools-darwin-arm64-summary.json) |

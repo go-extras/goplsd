@@ -1,0 +1,157 @@
+{
+  "format": 1,
+  "name": "exact-method-references-v1",
+  "module": "example.test/methodcorpus",
+  "goVersion": "1.26.11",
+  "sources": {
+    "fixture/fixture.go": "package fixture\n\ntype NamedMethods interface{ Write(int) }\ntype NamedItem struct{}\nfunc (NamedItem) Write(int) {}\n\ntype Box[T any] struct{ Value T }\nfunc (Box[T]) Get() T { var zero T; return zero }\ntype IntGetter interface{ Get() int }\n\ntype StructuralReader interface{ Apply(interface{ Read() int }) }\ntype StructuralItem struct{}\nfunc (StructuralItem) Apply(interface{ Read() int }) {}\n\ntype AliasPinger = interface{ Ping() }\ntype Pinger struct{}\nfunc (Pinger) Ping() {}\n\ntype Item struct{}\nfunc (Item) Method() {}\ntype Embedded struct{ Item }\n\ntype Toucher interface{ Touch() }\ntype PointerItem struct{}\nfunc (*PointerItem) Touch() {}\n\ntype privateContract interface{ seal() }\ntype privateItem struct{}\nfunc (privateItem) seal() {}\n\ntype IntegerReader interface {\n\t~int\n\tRead() int\n}\n\nfunc Use(named NamedMethods, item NamedItem, box Box[int], ints IntGetter,\n\tread StructuralReader, reader StructuralItem, alias AliasPinger, pinger Pinger,\n\tembedded Embedded, pointer *PointerItem, toucher Toucher,\n\tprivateInterface privateContract, privateConcrete privateItem) {\n\tnamed.Write(1)\n\titem.Write(1)\n\t_ = box.Get()\n\t_ = ints.Get()\n\tread.Apply(nil)\n\treader.Apply(nil)\n\talias.Ping()\n\tpinger.Ping()\n\tembedded.Method()\n\tpointer.Touch()\n\ttoucher.Touch()\n\tprivateInterface.seal()\n\tprivateConcrete.seal()\n\n\ttype LocalArg int\n\ttype LocalWriter interface{ Put(LocalArg) }\n\tvar local LocalWriter\n\tlocal.Put(0)\n}\n",
+    "foreign/foreign.go": "package foreign\n\ntype contract interface{ seal() }\ntype item struct{}\nfunc (item) seal() {}\n\nfunc Use(value contract, concrete item) {\n\tvalue.seal()\n\tconcrete.seal()\n}\n"
+  },
+  "queries": [
+    {
+      "name": "named concrete",
+      "category": "supported baseline",
+      "file": "fixture/fixture.go",
+      "anchor": "item.Write(1)",
+      "token": "Write",
+      "baseline": "complete",
+      "candidate": "complete",
+      "expectedLocations": 3
+    },
+    {
+      "name": "generic concrete instantiation",
+      "category": "generic instantiation",
+      "file": "fixture/fixture.go",
+      "anchor": "box.Get()",
+      "token": "Get",
+      "baseline": "refused",
+      "candidate": "complete",
+      "expectedLocations": 3
+    },
+    {
+      "name": "generic interface correspondence",
+      "category": "generic instantiation",
+      "file": "fixture/fixture.go",
+      "anchor": "ints.Get()",
+      "token": "Get",
+      "baseline": "refused",
+      "candidate": "complete",
+      "expectedLocations": 3
+    },
+    {
+      "name": "structural interface signature",
+      "category": "structural interface",
+      "file": "fixture/fixture.go",
+      "anchor": "read.Apply(nil)",
+      "token": "Apply",
+      "baseline": "refused",
+      "candidate": "complete",
+      "expectedLocations": 3
+    },
+    {
+      "name": "structural concrete signature",
+      "category": "structural interface",
+      "file": "fixture/fixture.go",
+      "anchor": "reader.Apply(nil)",
+      "token": "Apply",
+      "baseline": "refused",
+      "candidate": "complete",
+      "expectedLocations": 3
+    },
+    {
+      "name": "alias interface",
+      "category": "alias",
+      "file": "fixture/fixture.go",
+      "anchor": "alias.Ping()",
+      "token": "Ping",
+      "baseline": "complete",
+      "candidate": "complete",
+      "expectedLocations": 3
+    },
+    {
+      "name": "alias concrete asymmetry",
+      "category": "alias",
+      "file": "fixture/fixture.go",
+      "anchor": "pinger.Ping()",
+      "token": "Ping",
+      "baseline": "refused",
+      "candidate": "complete",
+      "expectedLocations": 2
+    },
+    {
+      "name": "promoted method",
+      "category": "promoted method",
+      "file": "fixture/fixture.go",
+      "anchor": "embedded.Method()",
+      "token": "Method",
+      "baseline": "complete",
+      "candidate": "complete",
+      "expectedLocations": 2
+    },
+    {
+      "name": "pointer receiver",
+      "category": "pointer and value receiver sets",
+      "file": "fixture/fixture.go",
+      "anchor": "pointer.Touch()",
+      "token": "Touch",
+      "baseline": "complete",
+      "candidate": "complete",
+      "expectedLocations": 3
+    },
+    {
+      "name": "interface to pointer receiver",
+      "category": "pointer and value receiver sets",
+      "file": "fixture/fixture.go",
+      "anchor": "toucher.Touch()",
+      "token": "Touch",
+      "baseline": "complete",
+      "candidate": "complete",
+      "expectedLocations": 3
+    },
+    {
+      "name": "package-private method",
+      "category": "package-qualified unexported name",
+      "file": "fixture/fixture.go",
+      "anchor": "privateInterface.seal()",
+      "token": "seal",
+      "baseline": "complete",
+      "candidate": "complete",
+      "expectedLocations": 3
+    },
+    {
+      "name": "same-spelled foreign private method",
+      "category": "package-qualified unexported name",
+      "file": "foreign/foreign.go",
+      "anchor": "value.seal()",
+      "token": "seal",
+      "baseline": "complete",
+      "candidate": "complete",
+      "expectedLocations": 3
+    },
+    {
+      "name": "constraint interface",
+      "category": "conservative refusal",
+      "file": "fixture/fixture.go",
+      "anchor": "~int\n\tRead() int",
+      "token": "Read",
+      "baseline": "refused",
+      "candidate": "refused",
+      "refusalReason": "constraint interface identity"
+    },
+    {
+      "name": "function-local named argument",
+      "category": "conservative refusal",
+      "file": "fixture/fixture.go",
+      "anchor": "local.Put(0)",
+      "token": "Put",
+      "baseline": "refused",
+      "candidate": "refused",
+      "refusalReason": "function-local named type identity"
+    }
+  ],
+  "edit": {
+    "file": "fixture/fixture.go",
+    "old": "func (NamedItem) Write(int) {}",
+    "new": "func (NamedItem) Write(value int) { _ = value }"
+  }
+}

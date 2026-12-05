@@ -182,11 +182,12 @@ Field lookups distinguish an embedded field from the type named by the same
 token: definition follows the embedded type, while references follow the field.
 Method references include corresponding concrete and interface methods when
 their method sets can be compared exactly, including implementations assembled
-from promoted methods on several embedded types. Definitions remain supported
-for generic receivers and method signatures that depend on aliases, type
-parameters, or anonymous structural interfaces, but their complete reference
-search returns `unsupported_index_query`. Definitions outside the selected
-checkout and source-mapped positions can also return
+from promoted methods on several embedded types. Exact reference search also
+supports aliases, generic receiver instantiations, and anonymous structural
+interfaces whose complete method sets can be serialized. Constraint interfaces
+and signatures that depend on function-local named types remain
+`unsupported_index_query`; the index does not substitute printed type names for
+semantic identity. Definitions outside the selected checkout and source-mapped positions can also return
 `unsupported_index_query`. Unsupported profiles return
 `unsupported_index_profile`. A changing, unreadable, or over-budget graph can
 return a readiness, load, or resource error. Save edits to include them in an

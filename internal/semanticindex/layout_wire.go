@@ -11,8 +11,9 @@ import (
 )
 
 type wireOccurrence struct {
-	Symbol     string
-	Start, End int
+	Symbol       string
+	Start, End   int
+	Instantiated bool
 }
 
 type plainWire struct {
@@ -27,7 +28,7 @@ type plainWire struct {
 type denseWire struct {
 	Files, Symbols      []string
 	FileRows            [][2]uint32
-	Sites               [][3]uint32
+	Sites               [][4]uint32
 	DefinitionOverrides map[uint32]uint32
 	Defs                map[uint32]coordinate
 	ReferenceRows       [][2]uint32
@@ -38,20 +39,23 @@ type denseWire struct {
 }
 
 type wireDescriptor struct {
-	ID, Signature string
-	Tricky        bool
+	ID, Fingerprint string
+	Tricky          bool
+	Refusal         string
 }
 
 type wireReceiver struct {
-	Methods     []wireDescriptor
-	IsInterface bool
-	Tricky      bool
+	Methods         []wireDescriptor
+	IsInterface     bool
+	SearchCandidate bool
+	Refusal         string
 }
 
 type wireMethod struct {
-	Symbol, ID, Signature string
-	Tricky                bool
-	Receiver              int
+	Symbol, ID, Fingerprint string
+	Tricky                  bool
+	Refusal                 string
+	Receiver                int
 }
 
 type methodWire struct {
@@ -66,7 +70,10 @@ func wireMethods(methods methodIndex) methodWire {
 	encodeDescriptors := func(methods []*methodDescriptor) []wireDescriptor {
 		result := make([]wireDescriptor, len(methods))
 		for i, method := range methods {
-			result[i] = wireDescriptor{ID: method.id, Signature: method.signature, Tricky: method.tricky}
+			result[i] = wireDescriptor{
+				ID: method.id, Fingerprint: method.fingerprint,
+				Tricky: method.tricky, Refusal: method.refusal.String(),
+			}
 		}
 		return result
 	}
@@ -76,13 +83,13 @@ func wireMethods(methods methodIndex) methodWire {
 			id = len(result.Receivers)
 			receiverIDs[fact.receiver] = id
 			result.Receivers = append(result.Receivers, wireReceiver{
-				Methods:     encodeDescriptors(fact.receiver.methods),
-				IsInterface: fact.receiver.isInterface, Tricky: fact.receiver.tricky,
+				Methods: encodeDescriptors(fact.receiver.methods), IsInterface: fact.receiver.isInterface,
+				SearchCandidate: fact.receiver.searchCandidate, Refusal: fact.receiver.refusal.String(),
 			})
 		}
 		return wireMethod{
-			Symbol: fact.symbol, ID: fact.descriptor.id, Signature: fact.descriptor.signature,
-			Tricky: fact.descriptor.tricky, Receiver: id,
+			Symbol: fact.symbol, ID: fact.descriptor.id, Fingerprint: fact.descriptor.fingerprint,
+			Tricky: fact.descriptor.tricky, Refusal: fact.descriptor.refusal.String(), Receiver: id,
 		}
 	}
 	for _, fact := range methods.facts {
@@ -110,7 +117,7 @@ func wireFacts(facts factIndex) any {
 		for file, sites := range facts.byFile {
 			values := make([]wireOccurrence, len(sites))
 			for i, site := range sites {
-				values[i] = wireOccurrence{site.symbol, site.start, site.end}
+				values[i] = wireOccurrence{site.symbol, site.start, site.end, site.instantiated}
 			}
 			record.Sites[file] = values
 		}
@@ -119,12 +126,16 @@ func wireFacts(facts factIndex) any {
 		record := denseWire{
 			Files: facts.files, Symbols: facts.symbols, Defs: facts.defs,
 			FileRows: wireRows(facts.fileRows), ReferenceRows: wireRows(facts.refRows),
-			References: facts.refs, Postings: facts.postings, Sites: make([][3]uint32, len(facts.sites)),
+			References: facts.refs, Postings: facts.postings, Sites: make([][4]uint32, len(facts.sites)),
 			DefinitionOverrides: facts.definitionOverrides,
 			Mapped:              slices.Sorted(maps.Keys(facts.mapped)), Methods: wireMethods(facts.methods),
 		}
 		for i, site := range facts.sites {
-			record.Sites[i] = [3]uint32{site.symbol, site.start, site.end}
+			var instantiated uint32
+			if site.instantiated {
+				instantiated = 1
+			}
+			record.Sites[i] = [4]uint32{site.symbol, site.start, site.end, instantiated}
 		}
 		return record
 	default:

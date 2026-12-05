@@ -1,0 +1,190 @@
+# Exact indexed method-reference coverage
+
+Status: candidate qualification for issue #112. This report separates semantic
+coverage, correctness, and representation cost. A query is counted as complete
+only when the index returns the whole result set for its declared scope. Every
+other case returns `unsupported_index_query`; there is no partial-success state.
+
+## Result
+
+The fixed 14-query corpus increased from 7 complete queries on master
+`a782348fafc6491d7335bbd9a3274bc7d05403de` to 12 complete queries on candidate
+`fd89534f675d80f61df569ac8915c71b278c2dc5`. The five newly admitted cases are
+generic concrete instantiation, generic interface correspondence, structural
+interface and concrete signatures, and the concrete side of an alias
+correspondence. Constraint interfaces and function-local named argument types
+remain conservative refusals.
+
+| Outcome | Master | Candidate | Change |
+| --- | ---: | ---: | ---: |
+| Complete queries | 7 / 14 | 12 / 14 | +5 queries, +35.7 percentage points |
+| Explicit refusals | 7 / 14 | 2 / 14 | -5 queries |
+| Generic refusal | 7 | 0 | -7 |
+| Constraint-interface refusal | 0 | 1 | +1 classified refusal |
+| Function-local-identity refusal | 0 | 1 | +1 classified refusal |
+
+This is coverage of a fixed representative corpus, not a population-wide
+success rate. Its source and expected location counts are pinned in
+[`method-reference-corpus.json`](../research/qualification/method-reference-corpus.json).
+The corpus SHA-256 is
+`c9afdbefc8449f033746e0aae1490a91692f8a3267b79c80024b94b50eb26271`.
+
+## Semantic scope
+
+| Category | Candidate outcome | Exactness evidence |
+| --- | --- | --- |
+| Named concrete/interface | Complete | Native gopls differential |
+| Generic instantiations | Complete | Native gopls differential; external instantiated uses retain declaring-package scope |
+| Structural interface signatures | Complete | Native differential for representative signatures plus an independent collision regression |
+| Aliases | Complete | Native differential, including the native concrete-query asymmetry |
+| Promoted methods | Complete | Multiple embedded receiver paths in the native differential |
+| Pointer and value receiver sets | Complete | Concrete/interface and pointer-only receiver cases |
+| Package-private methods | Complete | Package-qualified identity distinguishes equal spellings in different packages |
+| Constraint interfaces | Refused | Identity proof intentionally not serialized |
+| Function-local named types | Refused | Package artifacts cannot provide a stable local declaration identity |
+
+Method signatures are serialized as structural fingerprints. Package-scope
+named types use package path plus object name, aliases are resolved
+structurally, type parameters use stable binder indexes, and anonymous
+interfaces include their complete package-qualified method set. Printed Go type
+names are not used as semantic identities. The fingerprint and refusal state
+survive package-artifact serialization, compiler-export rehydration, package
+reuse, and a dependent-package edit. Profiles that include Go test variants
+apply the same canonical source-package mapping inside method fingerprints as
+they do to symbol keys, so synthetic package paths do not split identities.
+
+The pinned native gopls v0.24.0 oracle is used for exact locations across
+dependent-package edits, dependency API edits, source-position shifts, and
+divergent linked worktrees. One adversarial structural-interface case needs a
+stronger independent regression: the pinned gopls fingerprint collapses every
+nonempty anonymous interface to the same marker, so distinct `Read` and `Write`
+interface signatures can be over-associated. The goplsd fingerprint includes
+the complete interface method set and the unit test requires those signatures
+to remain distinct. The native oracle is therefore evidence for representative
+admitted categories, not authority for this known lossy collision.
+
+## Measured representation and hot-path cost
+
+Five alternating paired rounds ran on macOS arm64 with Go 1.27.4. Each round
+performed 10,000 iterations over the seven queries already supported by the
+baseline, for 70,000 warm lookups per arm. The edit changed a method body and
+the study rechecked all coverage after `Engine.Update`.
+
+| Metric | Master median | Candidate median | Paired candidate/master median (range) |
+| --- | ---: | ---: | ---: |
+| Serialized artifact file bytes | 18,058 B | 21,012 B | 1.1636 (fixed) |
+| Warm lookup p50 | 1,750 ns | 958 ns | 1.0011 (0.5226–1.5420) |
+| Warm lookup p95 | 2,333 ns | 2,084 ns | 0.9791 (0.8753–1.2003) |
+| All warm lookup calls | 126.70 ms | 90.18 ms | 0.9338 (0.6427–1.2358) |
+| Initial attach wall | 94.98 ms | 88.68 ms | 0.9230 (0.8100–25.6961) |
+| Update wall | 91.63 ms | 94.87 ms | 0.9836 (0.7309–1.6283) |
+| Fact-index stage | 231.7 μs | 157.1 μs | 0.8998 (0.4729–1.0953) |
+
+The serialized artifact grew by 2,954 bytes in this deliberately small
+two-package fixture. Query
+offsets are prepared outside the timed interval. The paired median was within
+0.2% of parity for p50, 2.1% lower for p95, and 6.6% lower for all 70,000 calls;
+every range crosses parity, so the study establishes no lookup regression or
+improvement. Update wall was within 1.7% of parity at the paired median. One
+candidate attach took 2.240 seconds while the other nine arm observations were
+75–100 milliseconds, producing the 25.7 upper ratio; the uncontrolled host
+load is retained rather than censored. These costs are reported rather than
+hidden; the product-level qualification below decides whether they affect the
+agent workload. The compact paired observations are
+[`method-reference-study-darwin-arm64.json`](../research/qualification/results/method-reference-study-darwin-arm64.json).
+
+## Qualified workload preservation
+
+Five alternating paired trials exercised the original qualified indexed batch
+workload. Each trial used ten saved-file agents in ten linked clean worktrees of
+`golang/tools` at `1f9922d1dcc5836d5c5bcb552c8fed230f885372`, Go 1.27.4,
+and the same private backend for both arms. The host exposed six logical CPUs;
+it ran Ubuntu 24.04 with 15.0 GiB of memory. The prepared fixture used
+overlayfs, for which the retained snapshot journal was unavailable. Go build
+and module caches were prepared before timing, every cell started with an empty
+gopls disk cache, and the OS file cache and unrelated host load were
+uncontrolled.
+
+Each agent issued eight sequential definition-plus-references batches, giving
+400 verified warm samples per arm. All answers had the same semantic digest.
+The indexed service recorded exactly 80 checkout proof attempts and 80 complete
+inventory scans in every trial: eight for each of the ten contexts. The result
+therefore includes a full worktree traversal on every indexed request rather
+than a journal shortcut.
+
+| Metric | Indexed candidate | Shared gopls | Candidate/shared |
+| --- | ---: | ---: | ---: |
+| Complete trials | 5 / 5 | 5 / 5 | PASS |
+| Median attachment plus initial verification | 0.867 s | 4.653 s | 18.6% |
+| Median total attachment wall time | 12.638 s | 47.756 s | 26.5% |
+| Median attachment CPU | 9.64 CPU-s | 66.60 CPU-s | 14.5% |
+| Median steady PSS | 162.6 MiB | 2,682.3 MiB | 6.1% |
+| Median peak PSS | 164.4 MiB | 2,682.3 MiB | 6.1% |
+| Warm batch p50 | 414.1 ms | 760.8 ms | 54.4% |
+| Warm batch p95 | 685.5 ms | 2,191.3 ms | 31.3% |
+| Median warm CPU | 5.82 CPU-s | 13.44 CPU-s | 43.3% |
+| Median warm wall time | 3.673 s | 6.663 s | 55.1% |
+
+The candidate remains below the frozen #44 limits that this workload measures:
+memory is below 70% of shared gopls, the conservative attachment-plus-initial-
+verification bound is below 110%, and
+both batch p50 and p95 are below 110%. This table does not replace the accepted
+10-to-11 incremental-CPU or single-operation evidence; it is the product-level
+regression check for the qualified ten-agent batch path affected by the larger
+method artifacts and lookup descriptors.
+
+The public [raw observations](../research/qualification/results/method-reference-main-linux-amd64.json)
+and [validated summary](../research/qualification/results/method-reference-main-linux-amd64-summary.json)
+pin the fixture, executables, cache policy, workload, platform, process-tree
+memory, failures, and counters. The measured product implementation is
+`a193e70461db06f6cbbae98ec4281ab372b9d751`; the later API-edit differential is
+test-only and does not change the measured binary.
+
+## Reproduction
+
+Run the study from both revisions with the same Go executable and isolated
+caches, alternating the order for five rounds. The driver and corpus do not
+exist at the frozen baseline. Copy them from the candidate as untracked
+measurement inputs; the copied driver then imports the baseline checkout's own
+semantic-index implementation:
+
+```sh
+git -C "$candidate_checkout" archive "$candidate_revision" -- \
+  research/method-reference-study \
+  research/qualification/method-reference-corpus.json | \
+  tar -x -C "$baseline_checkout"
+```
+
+```sh
+go run ./research/method-reference-study \
+  -corpus research/qualification/method-reference-corpus.json \
+  -output "$observation" -label "$arm" -expect "$arm" \
+  -revision "$revision" -iterations 10000
+
+python3 research/method-reference-study/reduce.py \
+  "$private_observations"/*.json \
+  --output "$private_summary"
+```
+
+The reducer requires exactly five observations for each arm, identical corpus
+and environment identities, stable per-arm coverage, validated expectations,
+matching query workloads, and matching pre-edit and post-edit coverage. Both
+output paths must be new; exclusive creation protects existing evidence.
+
+The product-level workload uses the ordinary `goplsd mcp --indexed` CLI and the
+pinned `golang/tools` corpus. Its exact command and public evidence are linked
+from the qualification evidence map.
+
+## Limitations
+
+- The fixed corpus is a regression and decision corpus, not a statistical
+  sample of Go code.
+- Constraint interfaces and function-local named argument types remain
+  unsupported for complete cross-receiver reference search.
+- External occurrences of instantiated generic methods preserve the pinned
+  native gopls declaring-package boundary.
+- Definitions can have a wider supported slice than complete method-reference
+  correspondence. The transport still reports unsupported reference queries
+  explicitly.
+- The paired micro-study controls code, corpus, Go version, and order, but not
+  all operating-system scheduling or filesystem-cache effects.

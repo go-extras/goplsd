@@ -535,7 +535,12 @@ func use(named NamedMethods, item NamedItem, alias AliasPinger, pinger Pinger, w
 				}
 			}
 
-			for _, anchor := range []string{"pinger.Ping()", "local.Put(0)", "writer.Put(0)"} {
+			pinger := fixtureQuery(text, "pinger.Ping()", len("pinger."))
+			pingerReferences, err := index.Lookup(t.Context(), pinger, true)
+			if err != nil || len(pingerReferences.Locations) != 2 {
+				t.Fatalf("concrete alias references = %+v, %v; want concrete declaration and call", pingerReferences, err)
+			}
+			for _, anchor := range []string{"local.Put(0)", "writer.Put(0)"} {
 				query := fixtureQuery(text, anchor, strings.Index(anchor, ".")+1)
 				if _, err := index.Lookup(t.Context(), query, true); !errors.Is(err, ErrUnsupported) {
 					t.Fatalf("%s references returned %v, want unsupported", anchor, err)
@@ -546,21 +551,21 @@ func use(named NamedMethods, item NamedItem, alias AliasPinger, pinger Pinger, w
 }
 
 func TestMethodSetDefiniteMismatchOverridesEarlierUncertainty(t *testing.T) {
-	apply := &methodDescriptor{id: "Apply", tricky: true}
-	read := &methodDescriptor{id: "Read", signature: "func()"}
-	stop := &methodDescriptor{id: "Stop", signature: "func()"}
+	apply := &methodDescriptor{id: "Apply", refusal: methodLocalNamedType}
+	read := &methodDescriptor{id: "Read", fingerprint: "func()"}
+	stop := &methodDescriptor{id: "Stop", fingerprint: "func()"}
 	concrete := &receiverMethodSet{methods: []*methodDescriptor{apply, read}}
 	contract := &receiverMethodSet{isInterface: true, methods: []*methodDescriptor{apply, read, stop}}
-	if match, uncertain := methodSetImplements(concrete, contract); match || uncertain {
-		t.Fatalf("missing method after a tricky pair = (%v, %v), want definite mismatch", match, uncertain)
+	if match, refusal := methodSetImplements(concrete, contract); match || refusal != methodSupported {
+		t.Fatalf("missing method after a tricky pair = (%v, %v), want definite mismatch", match, refusal)
 	}
 	contract.methods = contract.methods[:2]
-	if match, uncertain := methodSetImplements(concrete, contract); match || !uncertain {
-		t.Fatalf("otherwise complete tricky method set = (%v, %v), want uncertainty", match, uncertain)
+	if match, refusal := methodSetImplements(concrete, contract); match || refusal != methodLocalNamedType {
+		t.Fatalf("otherwise complete tricky method set = (%v, %v), want local-type refusal", match, refusal)
 	}
 }
 
-func TestGenericReceiverMethodReferencesAreExplicitlyUnsupported(t *testing.T) {
+func TestGenericAndStructuralMethodReferences(t *testing.T) {
 	const text = `package fixture
 
 type Box[T any] struct{ Value T }
@@ -603,8 +608,9 @@ func use() {
 			if err != nil || len(definition.Locations) != 1 || definition.Locations[0].StartLine != 4 {
 				t.Fatalf("generic method definition = %+v, %v", definition, err)
 			}
-			if _, err := index.Lookup(t.Context(), method, true); !errors.Is(err, ErrUnsupported) {
-				t.Fatalf("generic method references returned %v", err)
+			references, err := index.Lookup(t.Context(), method, true)
+			if err != nil || len(references.Locations) != 2 {
+				t.Fatalf("generic method references = %+v, %v", references, err)
 			}
 			constraint := fixtureQuery(text, "Read() int", 0)
 			if _, err := index.Lookup(t.Context(), constraint, true); !errors.Is(err, ErrUnsupported) {
@@ -615,11 +621,12 @@ func use() {
 			if err != nil || len(definition.Locations) != 1 {
 				t.Fatalf("structural method definition = %+v, %v", definition, err)
 			}
-			if _, err := index.Lookup(t.Context(), structural, true); !errors.Is(err, ErrUnsupported) {
-				t.Fatalf("structural method references returned %v", err)
+			references, err = index.Lookup(t.Context(), structural, true)
+			if err != nil || len(references.Locations) != 2 {
+				t.Fatalf("structural method references = %+v, %v", references, err)
 			}
 			simple := fixtureQuery(text, "mixed.Simple()", len("mixed."))
-			references, err := index.Lookup(t.Context(), simple, true)
+			references, err = index.Lookup(t.Context(), simple, true)
 			if err != nil || len(references.Locations) != 2 {
 				t.Fatalf("simple method on mixed receiver = %+v, %v", references, err)
 			}
@@ -627,6 +634,141 @@ func use() {
 			references, err = index.Lookup(t.Context(), field, true)
 			if err != nil || len(references.Locations) != 4 {
 				t.Fatalf("generic field references = %+v, %v", references, err)
+			}
+		})
+	}
+}
+
+func TestMethodFingerprintCoverage(t *testing.T) {
+	const text = `package fixture
+
+type Box[T any] struct{}
+func (Box[T]) Get() T { var zero T; return zero }
+type IntGetter interface{ Get() int }
+type StringGetter interface{ Get() string }
+
+type ApplyReader interface{ Apply(interface{ Read() int }) }
+type ApplyWriter interface{ Apply(interface{ Write() int }) }
+type ReaderItem struct{}
+type WriterItem struct{}
+func (ReaderItem) Apply(interface{ Read() int }) {}
+func (WriterItem) Apply(interface{ Write() int }) {}
+
+type AliasPinger = interface{ Ping() }
+type Pinger struct{}
+func (Pinger) Ping() {}
+
+func use(box Box[int], strings Box[string], ints IntGetter, texts StringGetter,
+	read ApplyReader, write ApplyWriter, reader ReaderItem, writer WriterItem,
+	alias AliasPinger, pinger Pinger) {
+	_ = box.Get()
+	_ = strings.Get()
+	_ = ints.Get()
+	_ = texts.Get()
+	read.Apply(nil)
+	write.Apply(nil)
+	reader.Apply(nil)
+	writer.Apply(nil)
+	alias.Ping()
+	pinger.Ping()
+}
+
+`
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			check := func(anchor string, want int) {
+				t.Helper()
+				query := fixtureQuery(text, anchor, strings.Index(anchor, ".")+1)
+				result, err := index.Lookup(t.Context(), query, true)
+				if err != nil || len(result.Locations) != want {
+					t.Fatalf("%s references = %+v, %v; want %d locations", anchor, result, err, want)
+				}
+			}
+			check("box.Get()", 5)
+			check("strings.Get()", 5)
+			check("ints.Get()", 4)
+			check("texts.Get()", 4)
+			check("read.Apply(nil)", 3)
+			check("write.Apply(nil)", 3)
+			check("reader.Apply(nil)", 3)
+			check("writer.Apply(nil)", 3)
+			check("alias.Ping()", 3)
+			check("pinger.Ping()", 2)
+		})
+	}
+}
+
+func TestMethodCorrespondenceUsesOneGenericInstantiation(t *testing.T) {
+	const text = `package fixture
+
+type Container[T any] struct{}
+func (Container[T]) A(T) {}
+func (Container[T]) B(T) {}
+
+type Mixed interface { A(int); B(string) }
+type Consistent interface { A(int); B(int) }
+
+func use(container Container[int], mixed Mixed, consistent Consistent) {
+	container.A(0)
+	mixed.A(0)
+	consistent.A(0)
+}
+`
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			for _, anchor := range []string{"container.A(0)", "consistent.A(0)"} {
+				query := fixtureQuery(text, anchor, strings.Index(anchor, ".")+1)
+				result, err := index.Lookup(t.Context(), query, true)
+				if err != nil || len(result.Locations) != 3 {
+					t.Fatalf("%s references = %+v, %v; want matching concrete and consistent interface", anchor, result, err)
+				}
+			}
+			query := fixtureQuery(text, "mixed.A(0)", len("mixed."))
+			result, err := index.Lookup(t.Context(), query, true)
+			if err != nil || len(result.Locations) != 2 {
+				t.Fatalf("mixed interface references = %+v, %v; want only its declaration and call", result, err)
+			}
+		})
+	}
+}
+
+func TestMethodCorrespondenceRefusesUnsupportedNestedIdentities(t *testing.T) {
+	const text = `package fixture
+
+type Closer interface { Close() error }
+type File struct{}
+func (File) Close() error { return nil }
+
+type Constrained[T ~string] struct{}
+func (Constrained[T]) Get() T { var zero T; return zero }
+type IntGetter interface { Get() int }
+
+func use(closer Closer, file File, constrained Constrained[string], getter IntGetter) {
+	_ = closer.Close()
+	_ = file.Close()
+	_ = constrained.Get()
+	_ = getter.Get()
+	type Local int
+	type LocalApplier interface { Apply(interface{ Use(Local) }) }
+	var local LocalApplier
+	local.Apply(nil)
+}
+`
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			closer := fixtureQuery(text, "closer.Close()", len("closer."))
+			result, err := index.Lookup(t.Context(), closer, true)
+			if err != nil || len(result.Locations) != 3 {
+				t.Fatalf("predeclared error method references = %+v, %v", result, err)
+			}
+			for _, anchor := range []string{"constrained.Get()", "getter.Get()", "local.Apply(nil)"} {
+				query := fixtureQuery(text, anchor, strings.Index(anchor, ".")+1)
+				if _, err := index.Lookup(t.Context(), query, true); !errors.Is(err, ErrUnsupported) {
+					t.Fatalf("%s references returned %v, want unsupported", anchor, err)
+				}
 			}
 		})
 	}
