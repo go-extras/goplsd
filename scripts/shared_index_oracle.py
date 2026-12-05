@@ -8,7 +8,8 @@ from pathlib import Path, PurePosixPath
 import subprocess
 import tempfile
 import time
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import scale
 import scale_worktrees
@@ -112,6 +113,9 @@ def prepare(args):
     pattern = protocol["profile"]["workspacePatterns"]
     scale.run(args.go, "mod", "download", cwd=repository, env=env, timeout=args.timeout)
     scale.run(args.go, "list", "-deps", "-export", *pattern, cwd=repository, env=env, timeout=args.timeout)
+    if args.index_tests:
+        scale.run(args.go, "list", "-deps", "-test", "-export", *pattern,
+                  cwd=repository, env=env, timeout=args.timeout)
     for number in range(1, protocol["comparison"]["initialWorktrees"] + 1):
         add_worktree(repository, prepared / f"w{number:02}", revision, env)
     for name, mutations in fixture["variants"].items():
@@ -120,6 +124,9 @@ def prepare(args):
         for mutation in mutations:
             replace(root, mutation)
         scale.run(args.go, "list", "-deps", "-export", *pattern, cwd=root, env=env, timeout=args.timeout)
+        if args.index_tests:
+            scale.run(args.go, "list", "-deps", "-test", "-export", *pattern,
+                      cwd=root, env=env, timeout=args.timeout)
     scale.dump(prepared / "fixture.json", {"corpus": args.corpus, "revision": revision,
                                           "manifestSHA256": scale.digest(MANIFEST)})
 
@@ -153,16 +160,18 @@ def verify_prepared(prepared, corpus):
     return info
 
 
-def source_files(go, root, env, tags, timeout):
+def source_files(go, root, env, tags, timeout, tests=False):
     # Discovery is oracle setup. It does not warm a measured arm's build cache.
-    output = scale.run(go, "list", "-json=Dir,GoFiles", "-tags=" + ",".join(tags),
+    output = scale.run(go, "list", "-json=Dir,GoFiles,TestGoFiles,XTestGoFiles", "-tags=" + ",".join(tags),
                        *manifest()["profile"]["workspacePatterns"], cwd=root, env=env, timeout=timeout)
     decoder = json.JSONDecoder()
     files = set()
     while output:
         package, consumed = decoder.raw_decode(output)
         directory = Path(package["Dir"]).relative_to(root)
-        files.update((directory / name).as_posix() for name in package.get("GoFiles", []))
+        fields = ("GoFiles", "TestGoFiles", "XTestGoFiles") if tests else ("GoFiles",)
+        for field in fields:
+            files.update((directory / name).as_posix() for name in package.get(field, []))
         output = output[consumed:].lstrip()
     if not files:
         raise ValueError("empty workspace scope")
@@ -194,20 +203,21 @@ def location_path(item):
     uri = urlsplit(item.get("targetUri") or item["uri"])
     if uri.scheme != "file" or uri.netloc or uri.query or uri.fragment:
         raise ValueError("nonlocal semantic location")
-    path = Path(unquote(uri.path))
+    path = Path(url2pathname(uri.path))
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError("noncanonical semantic location")
     return path
 
 
-def project_native_references(root, items):
+def project_native_references(root, items, include_tests=False):
     # Native gopls can include workspace tests even in the saved-file profile.
     # Only known physical test files in this checkout are outside our scope.
     kept = []
     excluded = 0
     for item in items or ():
         path = location_path(item)
-        if path.is_relative_to(root) and path.name.endswith("_test.go") and path.resolve(strict=True) == path:
+        if (not include_tests and path.is_relative_to(root) and path.name.endswith("_test.go")
+                and path.resolve(strict=True) == path):
             excluded += 1
         else:
             kept.append(item)
@@ -238,10 +248,11 @@ def normalize(root, selected, items):
 
 
 class Native:
-    def __init__(self, peer, root, tags):
+    def __init__(self, peer, root, tags, include_tests=False):
         self.peer = peer
         self.root = root
         self.tags = tags
+        self.include_tests = include_tests
 
     def initialize(self):
         return self.peer.initialize(self.root, options={"buildFlags": ["-tags=" + ",".join(self.tags)]})
@@ -258,13 +269,14 @@ class Native:
         references = self.peer.call("textDocument/references", dict(
             params, context={"includeDeclaration": query["includeDeclaration"]}))
         return {"definition": definition, "references": references, "native": True,
+                "includeTests": self.include_tests,
                 "operationMs": {"definition": definition_ms, "references": scale_worktrees.ms(started)}}
 
 
 def project_answer(root, answer):
     if not answer.get("native"):
         return answer
-    references, excluded = project_native_references(root, answer["references"])
+    references, excluded = project_native_references(root, answer["references"], answer.get("includeTests", False))
     projected = {"definition": answer["definition"], "references": references,
                  "excludedNativeReferences": excluded}
     if "operationMs" in answer:
@@ -297,13 +309,13 @@ def as_location(root, span):
 @contextmanager
 def oracle(args, env, root, tags):
     with scale.lsp(args, env, root, "independent", root, None) as peer:
-        native = Native(peer, root, tags)
+        native = Native(peer, root, tags, args.index_tests)
         native.initialize()
         yield native
 
 
 def oracle_answers(args, env, root, queries, tags, extra_files=()):
-    selected = source_files(args.go, root, env, tags, args.timeout) | set(extra_files)
+    selected = source_files(args.go, root, env, tags, args.timeout, args.index_tests) | set(extra_files)
     with oracle(args, env, root, tags) as native:
         answers = [comparable(root, selected, native.query(query, query_point(root, query)[1])) for query in queries]
     return selected, answers
@@ -368,6 +380,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--smoke", action="store_true", help="allow an unpinned backend binary for methodology checks")
     parser.add_argument("--layout-study", action="store_true", help="add the fixed frequent-reference probe")
+    parser.add_argument("--index-tests", action="store_true",
+                        help="retain selected test files and native references in the independent oracle")
     args = parser.parse_args()
     args.prepared = args.prepared.resolve()
     args.go = scale.resolve_go(scale.absolute_program(args.go))
@@ -383,6 +397,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="si-oracle-") as scratch:
         result = precompute(args, Path(scratch))
     scale.dump(args.output, {"tools": tools, "corpus": args.corpus, "manifestSHA256": scale.digest(MANIFEST),
+                             "indexTests": args.index_tests,
                              "smoke": args.smoke, "recordedToolQualification": record_tools,
                              "variants": result,
                              "layoutProbeSHA256": scale.digest(LAYOUT_PROBE) if args.layout_study else None})

@@ -52,7 +52,9 @@ Installation never silently falls back to an incompatible stock gopls.
 The indexed agent path is an explicit opt-in, not a replacement for native
 gopls. Its qualified profile is one module with `GOWORK=off`, `CGO_ENABLED=0`,
 the declared target, supported build tags, read-only module resolution, and
-saved files. It supports definition and complete references only for the
+saved files. Go test variants are excluded by default. A separate profile with
+`"indexTests": true` includes internal and external test packages and declares
+that scope in every result. It supports definition and complete references only for the
 documented symbol slice. Unsupported generic method references, source mappings,
 profiles, or changing/over-budget graphs fail explicitly. Diagnostics,
 refactoring, unsaved overlays, and other native tools require ordinary
