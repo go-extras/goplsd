@@ -236,10 +236,17 @@ func evaluate(ctx context.Context, engine *semanticindex.Engine, checkout string
 }
 
 func measureQueries(ctx context.Context, engine *semanticindex.Engine, checkout string, generation uint64, corpus corpusSpec, iterations int) latencyResult {
-	var queries []querySpec
+	type preparedQuery struct {
+		name, file string
+		offset     int
+		locations  int
+	}
+	var queries []preparedQuery
 	for _, query := range corpus.Queries {
 		if query.Baseline == "complete" {
-			queries = append(queries, query)
+			queries = append(queries, preparedQuery{
+				name: query.Name, file: query.File, offset: queryOffset(corpus, query), locations: query.ExpectedLocations,
+			})
 		}
 	}
 	samples := make([]int64, 0, iterations*len(queries))
@@ -248,11 +255,11 @@ func measureQueries(ctx context.Context, engine *semanticindex.Engine, checkout 
 		for _, query := range queries {
 			started := time.Now()
 			answer, err := engine.Lookup(ctx, semanticindex.Query{
-				Checkout: checkout, Generation: generation, File: query.File,
-				Offset: queryOffset(corpus, query), IncludeDeclaration: true,
+				Checkout: checkout, Generation: generation, File: query.file,
+				Offset: query.offset, IncludeDeclaration: true,
 			}, true)
-			if err != nil || len(answer.Locations) != query.ExpectedLocations {
-				fatalf("warm query %q: locations=%d err=%v", query.Name, len(answer.Locations), err)
+			if err != nil || len(answer.Locations) != query.locations {
+				fatalf("warm query %q: locations=%d err=%v", query.name, len(answer.Locations), err)
 			}
 			samples = append(samples, time.Since(started).Nanoseconds())
 		}

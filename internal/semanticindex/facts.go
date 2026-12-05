@@ -522,6 +522,9 @@ func unsupportedMethodType(value types.Type) methodRefusal {
 			return visit(value.Elem())
 		case *types.Named:
 			object := value.Obj()
+			if object == types.Universe.Lookup("error") {
+				return methodSupported
+			}
 			if object == nil || object.Pkg() == nil || object.Parent() != object.Pkg().Scope() {
 				return methodLocalNamedType
 			}
@@ -551,6 +554,11 @@ func unsupportedMethodType(value types.Type) methodRefusal {
 			value.Complete()
 			if !value.IsMethodSet() {
 				return methodConstraintInterface
+			}
+			for method := range value.Methods() {
+				if reason := visit(method.Signature()); reason != methodSupported {
+					return reason
+				}
 			}
 		}
 		return methodSupported
@@ -666,8 +674,19 @@ func (b *methodBuilder) newReceiverMethodSet(receiver types.Type) *receiverMetho
 	if _, alias := base.(*types.Alias); alias {
 		result.searchCandidate = false
 	}
+	if named, ok := types.Unalias(base).(*types.Named); ok {
+		parameters := named.TypeParams()
+		for index := 0; index < parameters.Len(); index++ {
+			parameter := parameters.At(index)
+			constraint, ok := parameter.Constraint().Underlying().(*types.Interface)
+			if !ok || !constraint.Empty() {
+				result.refusal = methodConstraintInterface
+				break
+			}
+		}
+	}
 	if iface, ok := types.Unalias(base).Underlying().(*types.Interface); ok && !iface.IsMethodSet() {
-		result.refusal = methodConstraintInterface
+		result.refusal = firstMethodRefusal(result.refusal, methodConstraintInterface)
 	}
 	b.addReceiverMethods(result, receiver)
 	slices.SortFunc(result.methods, func(left, right *methodDescriptor) int { return cmp.Compare(left.id, right.id) })
@@ -735,13 +754,18 @@ func (m *methodIndex) finish() {
 }
 
 func methodDescriptorsMatch(left, right *methodDescriptor) bool {
-	if left.fingerprint == right.fingerprint {
+	var matcher methodfingerprint.Matcher
+	return methodDescriptorsMatchWith(&matcher, left, right)
+}
+
+func methodDescriptorsMatchWith(matcher *methodfingerprint.Matcher, left, right *methodDescriptor) bool {
+	if left.fingerprint == right.fingerprint && !left.tricky && !right.tricky {
 		return true
 	}
 	if !left.tricky && !right.tricky {
 		return false
 	}
-	return methodfingerprint.Matches(left.parsed(), right.parsed())
+	return matcher.Match(left.parsed(), right.parsed())
 }
 
 func (d *methodDescriptor) parsed() methodfingerprint.Tree {
@@ -784,10 +808,7 @@ func (m methodIndex) corresponding(selected methodFact) ([]string, methodRefusal
 			refusal = firstMethodRefusal(refusal, reason)
 			continue
 		}
-		if !methodDescriptorsMatch(candidate.descriptor, selected.descriptor) {
-			continue
-		}
-		corresponding, reason := methodSetsCorrespond(selected.receiver, candidate.receiver)
+		corresponding, reason := selectedMethodsCorrespond(selected, candidate)
 		refusal = firstMethodRefusal(refusal, reason)
 		if corresponding {
 			symbols[candidate.symbol] = struct{}{}
@@ -814,8 +835,16 @@ func (m methodIndex) counts() (facts, memberships, receivers, entries int64) {
 }
 
 func methodSetsCorrespond(left, right *receiverMethodSet) (bool, methodRefusal) {
-	leftMatch, leftRefusal := methodSetImplements(left, right)
-	rightMatch, rightRefusal := methodSetImplements(right, left)
+	return methodSetsCorrespondWithSelection(left, right, nil, nil)
+}
+
+func selectedMethodsCorrespond(left, right methodFact) (bool, methodRefusal) {
+	return methodSetsCorrespondWithSelection(left.receiver, right.receiver, left.descriptor, right.descriptor)
+}
+
+func methodSetsCorrespondWithSelection(left, right *receiverMethodSet, leftSelected, rightSelected *methodDescriptor) (bool, methodRefusal) {
+	leftMatch, leftRefusal := methodSetImplementsWithSelection(left, right, leftSelected, rightSelected)
+	rightMatch, rightRefusal := methodSetImplementsWithSelection(right, left, rightSelected, leftSelected)
 	if leftMatch || rightMatch {
 		return true, methodSupported
 	}
@@ -823,11 +852,20 @@ func methodSetsCorrespond(left, right *receiverMethodSet) (bool, methodRefusal) 
 }
 
 func methodSetImplements(concrete, contract *receiverMethodSet) (bool, methodRefusal) {
+	return methodSetImplementsWithSelection(concrete, contract, nil, nil)
+}
+
+func methodSetImplementsWithSelection(concrete, contract *receiverMethodSet, concreteSelected, contractSelected *methodDescriptor) (bool, methodRefusal) {
 	if concrete == nil || contract == nil || !contract.isInterface {
 		return false, methodSupported
 	}
 	if reason := firstMethodRefusal(concrete.refusal, contract.refusal); reason != methodSupported {
 		return false, reason
+	}
+	var matcher methodfingerprint.Matcher
+	if concreteSelected != nil && contractSelected != nil &&
+		!methodDescriptorsMatchWith(&matcher, concreteSelected, contractSelected) {
+		return false, methodSupported
 	}
 	concreteAt := 0
 	refusal := methodSupported
@@ -843,7 +881,7 @@ func methodSetImplements(concrete, contract *receiverMethodSet) (bool, methodRef
 			refusal = firstMethodRefusal(refusal, reason)
 			continue
 		}
-		if !methodDescriptorsMatch(available, required) {
+		if !methodDescriptorsMatchWith(&matcher, available, required) {
 			return false, methodSupported
 		}
 	}

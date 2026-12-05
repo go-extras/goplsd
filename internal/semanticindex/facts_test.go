@@ -672,6 +672,7 @@ func use(box Box[int], strings Box[string], ints IntGetter, texts StringGetter,
 	alias.Ping()
 	pinger.Ping()
 }
+
 `
 	for _, layout := range []string{"plain", "dense", "postings"} {
 		t.Run(layout, func(t *testing.T) {
@@ -694,6 +695,81 @@ func use(box Box[int], strings Box[string], ints IntGetter, texts StringGetter,
 			check("writer.Apply(nil)", 3)
 			check("alias.Ping()", 3)
 			check("pinger.Ping()", 2)
+		})
+	}
+}
+
+func TestMethodCorrespondenceUsesOneGenericInstantiation(t *testing.T) {
+	const text = `package fixture
+
+type Container[T any] struct{}
+func (Container[T]) A(T) {}
+func (Container[T]) B(T) {}
+
+type Mixed interface { A(int); B(string) }
+type Consistent interface { A(int); B(int) }
+
+func use(container Container[int], mixed Mixed, consistent Consistent) {
+	container.A(0)
+	mixed.A(0)
+	consistent.A(0)
+}
+`
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			for _, anchor := range []string{"container.A(0)", "consistent.A(0)"} {
+				query := fixtureQuery(text, anchor, strings.Index(anchor, ".")+1)
+				result, err := index.Lookup(t.Context(), query, true)
+				if err != nil || len(result.Locations) != 3 {
+					t.Fatalf("%s references = %+v, %v; want matching concrete and consistent interface", anchor, result, err)
+				}
+			}
+			query := fixtureQuery(text, "mixed.A(0)", len("mixed."))
+			result, err := index.Lookup(t.Context(), query, true)
+			if err != nil || len(result.Locations) != 2 {
+				t.Fatalf("mixed interface references = %+v, %v; want only its declaration and call", result, err)
+			}
+		})
+	}
+}
+
+func TestMethodCorrespondenceRefusesUnsupportedNestedIdentities(t *testing.T) {
+	const text = `package fixture
+
+type Closer interface { Close() error }
+type File struct{}
+func (File) Close() error { return nil }
+
+type Constrained[T ~string] struct{}
+func (Constrained[T]) Get() T { var zero T; return zero }
+type IntGetter interface { Get() int }
+
+func use(closer Closer, file File, constrained Constrained[string], getter IntGetter) {
+	_ = closer.Close()
+	_ = file.Close()
+	_ = constrained.Get()
+	_ = getter.Get()
+	type Local int
+	type LocalApplier interface { Apply(interface{ Use(Local) }) }
+	var local LocalApplier
+	local.Apply(nil)
+}
+`
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			closer := fixtureQuery(text, "closer.Close()", len("closer."))
+			result, err := index.Lookup(t.Context(), closer, true)
+			if err != nil || len(result.Locations) != 3 {
+				t.Fatalf("predeclared error method references = %+v, %v", result, err)
+			}
+			for _, anchor := range []string{"constrained.Get()", "getter.Get()", "local.Apply(nil)"} {
+				query := fixtureQuery(text, anchor, strings.Index(anchor, ".")+1)
+				if _, err := index.Lookup(t.Context(), query, true); !errors.Is(err, ErrUnsupported) {
+					t.Fatalf("%s references returned %v, want unsupported", anchor, err)
+				}
+			}
 		})
 	}
 }

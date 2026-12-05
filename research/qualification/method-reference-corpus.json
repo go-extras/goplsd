@@ -132,7 +132,7 @@
       "name": "constraint interface",
       "category": "conservative refusal",
       "file": "fixture/fixture.go",
-      "anchor": "Read() int",
+      "anchor": "~int\n\tRead() int",
       "token": "Read",
       "baseline": "refused",
       "candidate": "refused",

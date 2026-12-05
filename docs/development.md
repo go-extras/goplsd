@@ -339,6 +339,18 @@ Exact method-reference coverage uses the fixed public corpus in
 The focused study validates every expected result before recording coverage,
 artifact bytes, warm lookup latency, attach cost, and update cost:
 
+The study driver and fixed corpus were introduced after the frozen baseline.
+Copy those two paths from the candidate into the baseline checkout as untracked
+measurement inputs; the copied driver imports and measures the baseline
+checkout's own `internal/semanticindex` implementation:
+
+```sh
+git -C "$candidate_checkout" archive "$candidate_revision" -- \
+  research/method-reference-study \
+  research/qualification/method-reference-corpus.json | \
+  tar -x -C "$baseline_checkout"
+```
+
 ```sh
 go run ./research/method-reference-study \
   -corpus research/qualification/method-reference-corpus.json \
@@ -347,11 +359,13 @@ go run ./research/method-reference-study \
 
 python3 research/method-reference-study/reduce.py \
   "$private_observations"/*.json \
-  --output research/qualification/results/method-reference-study-darwin-arm64.json
+  --output "$private_summary"
 ```
 
 Run five alternating rounds on the baseline and candidate with the same Go
-executable and isolated caches. The reducer rejects incomplete pairs, changed
+executable and isolated caches. Both `$observation` and `$private_summary` must
+name paths that do not yet exist; exclusive creation protects recorded
+evidence. The reducer rejects incomplete pairs, changed
 corpus or environment identities, unstable coverage, and any observation whose
 expected results were not validated. The
 [method-reference report](indexed-method-reference-results.md) records the

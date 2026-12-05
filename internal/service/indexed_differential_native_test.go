@@ -358,6 +358,7 @@ func writeIndexedTestVariantSources(t *testing.T, root string) {
 var testVariantProbes = []differentialProbe{
 	{name: "production references in tests", file: "library/library.go", anchor: "func Production", identifier: "Production"},
 	{name: "internal test function", file: "library/internal_test.go", anchor: "func TestInternal", identifier: "TestInternal"},
+	{name: "internal generic method", file: "library/internal_test.go", anchor: "box.Get()", identifier: "Get"},
 	{name: "external production reference", file: "library/external_test.go", anchor: "library.Production()", identifier: "Production"},
 	{name: "test-only import", file: "library/external_test.go", anchor: "testonly.Helper()", identifier: "Helper"},
 	{name: "tagged test", file: "library/tagged_test.go", anchor: "func TaggedHelper", identifier: "TaggedHelper"},
@@ -369,13 +370,20 @@ var testVariantProbes = []differentialProbe{
 const testVariantProduction = `package library
 
 func Production() int { return 1 }
+
+type Box[T any] struct{ Value T }
+func (box Box[T]) Get() T { return box.Value }
 `
 
 const testVariantInternal = `package library
 
 import "testing"
 
-func TestInternal(t *testing.T) { _ = Production() }
+func TestInternal(t *testing.T) {
+	_ = Production()
+	box := Box[int]{Value: 1}
+	_ = box.Get()
+}
 func InternalHelper() int { return Production() }
 `
 

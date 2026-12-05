@@ -75,10 +75,20 @@ def main():
     first_baseline = full[("baseline", 1)]
     first_candidate = full[("candidate", 1)]
     invariant = ("corpus", "environment")
+    expected_query_workload = {
+        field: first_baseline["query"][field]
+        for field in ("scope", "iterations", "calls")
+    }
     for value in full.values():
         for field in invariant:
             if value[field] != first_baseline[field]:
                 raise ValueError(f"mismatched {field}")
+        query_workload = {
+            field: value["query"][field]
+            for field in ("scope", "iterations", "calls")
+        }
+        if query_workload != expected_query_workload:
+            raise ValueError("mismatched query workload")
     for label, rows in groups.items():
         expected_coverage = coverage(full[(label, 1)])
         for round_number in rows:

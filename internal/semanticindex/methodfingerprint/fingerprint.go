@@ -12,7 +12,6 @@ package methodfingerprint
 import (
 	"fmt"
 	"go/types"
-	"reflect"
 	"strconv"
 	"strings"
 	"text/scanner"
@@ -68,7 +67,26 @@ func Parse(fp string) Tree {
 // under some conditions (for example, particular instantiations of
 // type parameters) the two types may be identical.
 func Matches(x, y Tree) bool {
-	return unify(x.tree, y.tree)
+	var matcher Matcher
+	return matcher.Match(x, y)
+}
+
+// A Matcher compares multiple pairs of method fingerprints while preserving
+// type-parameter bindings between calls. Its zero value is ready for use.
+// Reusing one matcher across a receiver's method set proves that every method
+// is satisfied by the same receiver instantiation.
+type Matcher struct {
+	bindings map[typeVariable]scopedExpr
+}
+
+// Match reports whether x and y can describe identical types under the
+// matcher's existing type-parameter bindings.
+func (m *Matcher) Match(x, y Tree) bool {
+	if m.bindings == nil {
+		m.bindings = make(map[typeVariable]scopedExpr)
+	}
+	return m.unify(scopedExpr{side: leftFingerprint, value: x.tree},
+		scopedExpr{side: rightFingerprint, value: y.tree})
 }
 
 // Fingerprint syntax
@@ -366,120 +384,124 @@ func writeSexpr(out *strings.Builder, x sexpr) {
 	}
 }
 
-// unify reports whether x and y match, in the presence of type parameters.
-// The constraints on type parameters are ignored, but each type parameter must
-// have a consistent binding.
-func unify(x, y sexpr) bool {
-	// maxTypeParam returns the maximum type parameter index in x.
-	var maxTypeParam func(x sexpr) int
-	maxTypeParam = func(x sexpr) int {
-		if i := typeParamIndex(x); i >= 0 {
-			return i
-		}
-		if c, ok := x.(*cons); ok {
-			return max(maxTypeParam(c.car), maxTypeParam(c.cdr))
-		}
-		return -1
-	}
+type fingerprintSide uint8
 
-	// xBindings[i] is the binding for type parameter #i in x, and similarly for y.
-	// Although type parameters are nominally bound to sexprs, each bindings[i]
-	// is a *sexpr, so unbound variables can share a binding.
-	xBindings := make([]*sexpr, maxTypeParam(x)+1)
-	for i := range len(xBindings) {
-		xBindings[i] = new(sexpr)
-	}
-	yBindings := make([]*sexpr, maxTypeParam(y)+1)
-	for i := range len(yBindings) {
-		yBindings[i] = new(sexpr)
-	}
+const (
+	leftFingerprint fingerprintSide = iota
+	rightFingerprint
+)
 
-	// bind sets binding b to s from bindings if it does not occur in s.
-	bind := func(b *sexpr, s sexpr, bindings []*sexpr) bool {
-		// occurs reports whether b is present in s.
-		var occurs func(s sexpr) bool
-		occurs = func(s sexpr) bool {
-			if j := typeParamIndex(s); j >= 0 {
-				return b == bindings[j]
-			}
-			if c, ok := s.(*cons); ok {
-				return occurs(c.car) || occurs(c.cdr)
-			}
-			return false
-		}
+type typeVariable struct {
+	side  fingerprintSide
+	index int
+}
 
-		if occurs(s) {
-			return false
+// scopedExpr keeps the fingerprint whose type-parameter numbering applies to
+// value. Bindings may point across fingerprints, so the side must travel with
+// every stored subtree.
+type scopedExpr struct {
+	side  fingerprintSide
+	value sexpr
+}
+
+func (m *Matcher) variable(value scopedExpr) (typeVariable, bool) {
+	index := typeParamIndex(value.value)
+	return typeVariable{side: value.side, index: index}, index >= 0
+}
+
+func (m *Matcher) resolve(value scopedExpr) (scopedExpr, bool) {
+	seen := make(map[typeVariable]struct{})
+	for {
+		variable, ok := m.variable(value)
+		if !ok {
+			return value, true
 		}
-		*b = s
+		if _, duplicate := seen[variable]; duplicate {
+			return scopedExpr{}, false
+		}
+		seen[variable] = struct{}{}
+		binding, bound := m.bindings[variable]
+		if !bound {
+			return value, true
+		}
+		value = binding
+	}
+}
+
+func (m *Matcher) occurs(variable typeVariable, value scopedExpr) bool {
+	resolved, ok := m.resolve(value)
+	if !ok {
 		return true
 	}
-
-	var uni func(x, y sexpr) bool
-	uni = func(x, y sexpr) bool {
-		var bx, by *sexpr
-		ix := typeParamIndex(x)
-		if ix >= 0 {
-			bx = xBindings[ix]
-		}
-		iy := typeParamIndex(y)
-		if iy >= 0 {
-			by = yBindings[iy]
-		}
-
-		if bx != nil || by != nil {
-			// If both args are type params and neither is bound, have them share a binding.
-			if bx != nil && by != nil && *bx == nil && *by == nil {
-				xBindings[ix] = yBindings[iy]
-				return true
-			}
-			// Treat param bindings like original args in what follows.
-			if bx != nil && *bx != nil {
-				x = *bx
-			}
-			if by != nil && *by != nil {
-				y = *by
-			}
-			// If the x param is unbound, bind it to y.
-			if bx != nil && *bx == nil {
-				return bind(bx, y, yBindings)
-			}
-			// If the y param is unbound, bind it to x.
-			if by != nil && *by == nil {
-				return bind(by, x, xBindings)
-			}
-			// Unify the binding of a bound parameter.
-			return uni(x, y)
-		}
-
-		// Neither arg is a type param.
-		if reflect.TypeOf(x) != reflect.TypeOf(y) {
-			return false // type mismatch
-		}
-		switch x := x.(type) {
-		case nil, string, int, symbol:
-			return x == y
-		case *cons:
-			y, ok := y.(*cons)
-			if !ok {
-				return false
-			}
-			if !uni(x.car, y.car) {
-				return false
-			}
-			if x.cdr == nil {
-				return y.cdr == nil
-			}
-			if y.cdr == nil {
-				return false
-			}
-			return uni(x.cdr, y.cdr)
-		default:
-			panic(fmt.Sprintf("unify %T %T", x, y))
-		}
+	if candidate, isVariable := m.variable(resolved); isVariable {
+		return candidate == variable
 	}
-	// At least one param is bound. Unify its binding with the other.
-	return uni(x, y)
+	cell, ok := resolved.value.(*cons)
+	if !ok {
+		return false
+	}
+	return m.occurs(variable, scopedExpr{side: resolved.side, value: cell.car}) ||
+		m.occurs(variable, scopedExpr{side: resolved.side, value: cell.cdr})
+}
+
+func (m *Matcher) bind(variable typeVariable, value scopedExpr) bool {
+	resolved, ok := m.resolve(value)
+	if !ok {
+		return false
+	}
+	if other, isVariable := m.variable(resolved); isVariable && other == variable {
+		return true
+	}
+	if m.occurs(variable, resolved) {
+		return false
+	}
+	m.bindings[variable] = resolved
+	return true
+}
+
+func (m *Matcher) unify(left, right scopedExpr) bool {
+	var ok bool
+	left, ok = m.resolve(left)
+	if !ok {
+		return false
+	}
+	right, ok = m.resolve(right)
+	if !ok {
+		return false
+	}
+	leftVariable, leftIsVariable := m.variable(left)
+	rightVariable, rightIsVariable := m.variable(right)
+	if leftIsVariable {
+		return m.bind(leftVariable, right)
+	}
+	if rightIsVariable {
+		return m.bind(rightVariable, left)
+	}
+
+	switch leftValue := left.value.(type) {
+	case nil:
+		return right.value == nil
+	case string:
+		rightValue, sameType := right.value.(string)
+		return sameType && leftValue == rightValue
+	case int:
+		rightValue, sameType := right.value.(int)
+		return sameType && leftValue == rightValue
+	case symbol:
+		rightValue, sameType := right.value.(symbol)
+		return sameType && leftValue == rightValue
+	case *cons:
+		rightValue, sameType := right.value.(*cons)
+		if !sameType {
+			return false
+		}
+		return m.unify(scopedExpr{side: left.side, value: leftValue.car},
+			scopedExpr{side: right.side, value: rightValue.car}) &&
+			m.unify(scopedExpr{side: left.side, value: leftValue.cdr},
+				scopedExpr{side: right.side, value: rightValue.cdr})
+	default:
+		panic(fmt.Sprintf("unify %T %T", left.value, right.value))
+	}
 }
 
 // typeParamIndex returns the index of the type parameter,

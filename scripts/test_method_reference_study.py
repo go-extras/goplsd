@@ -88,6 +88,16 @@ class MethodReferenceStudyReducerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unvalidated expectation", result.stderr)
 
+    def test_rejects_mismatched_query_workload(self):
+        path = self.root / "candidate-3.json"
+        value = json.loads(path.read_text(encoding="utf-8"))
+        value["query"]["iterations"] = 2
+        value["query"]["calls"] = 14
+        path.write_text(json.dumps(value), encoding="utf-8")
+        result = self.run_reducer(self.root / "summary.json")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mismatched query workload", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

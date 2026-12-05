@@ -9,10 +9,10 @@ import (
 )
 
 func TestReleasePrunesObsoleteBaseAndRebasesAfterFullTurnover(t *testing.T) {
-	originalA := binding{&artifact{key: "a"}, true}
-	originalB := binding{&artifact{key: "b"}, true}
-	editedA := binding{&artifact{key: "new-a"}, true}
-	editedB := binding{&artifact{key: "new-b"}, true}
+	originalA := binding{artifact: &artifact{key: "a"}, workspace: true}
+	originalB := binding{artifact: &artifact{key: "b"}, workspace: true}
+	editedA := binding{artifact: &artifact{key: "new-a"}, workspace: true}
+	editedB := binding{artifact: &artifact{key: "new-b"}, workspace: true}
 	base := packageSet{"a": originalA, "b": originalB}
 	owner := &snapshot{packageSnapshot: packageSnapshot{base: base}, number: 1}
 	pinned := &snapshot{packageSnapshot: packageSnapshot{base, packageSet{"a": editedA}}, number: 2}
@@ -44,8 +44,8 @@ func TestReleasePrunesObsoleteBaseAndRebasesAfterFullTurnover(t *testing.T) {
 }
 
 func TestReleaseKeepsRemovalInOlderReaderView(t *testing.T) {
-	a := binding{&artifact{key: "a"}, true}
-	b := binding{&artifact{key: "b"}, true}
+	a := binding{artifact: &artifact{key: "a"}, workspace: true}
+	b := binding{artifact: &artifact{key: "b"}, workspace: true}
 	base := packageSet{"a": a, "b": b}
 	removal := &snapshot{packageSnapshot: packageSnapshot{base, packageSet{"a": {}}}, number: 2}
 	e := &Engine{buildSlot: make(chan struct{}, 1), base: base, checkouts: map[string]*checkout{

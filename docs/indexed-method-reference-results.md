@@ -114,7 +114,7 @@ than a journal shortcut.
 | Metric | Indexed candidate | Shared gopls | Candidate/shared |
 | --- | ---: | ---: | ---: |
 | Complete trials | 5 / 5 | 5 / 5 | PASS |
-| Median time to first correct answer per attachment | 0.867 s | 4.653 s | 18.6% |
+| Median attachment plus initial verification | 0.867 s | 4.653 s | 18.6% |
 | Median total attachment wall time | 12.638 s | 47.756 s | 26.5% |
 | Median attachment CPU | 9.64 CPU-s | 66.60 CPU-s | 14.5% |
 | Median steady PSS | 162.6 MiB | 2,682.3 MiB | 6.1% |
@@ -125,7 +125,8 @@ than a journal shortcut.
 | Median warm wall time | 3.673 s | 6.663 s | 55.1% |
 
 The candidate remains below the frozen #44 limits that this workload measures:
-memory is below 70% of shared gopls, first correct attachment is below 110%, and
+memory is below 70% of shared gopls, the conservative attachment-plus-initial-
+verification bound is below 110%, and
 both batch p50 and p95 are below 110%. This table does not replace the accepted
 10-to-11 incremental-CPU or single-operation evidence; it is the product-level
 regression check for the qualified ten-agent batch path affected by the larger
@@ -141,7 +142,17 @@ test-only and does not change the measured binary.
 ## Reproduction
 
 Run the study from both revisions with the same Go executable and isolated
-caches, alternating the order for five rounds:
+caches, alternating the order for five rounds. The driver and corpus do not
+exist at the frozen baseline. Copy them from the candidate as untracked
+measurement inputs; the copied driver then imports the baseline checkout's own
+semantic-index implementation:
+
+```sh
+git -C "$candidate_checkout" archive "$candidate_revision" -- \
+  research/method-reference-study \
+  research/qualification/method-reference-corpus.json | \
+  tar -x -C "$baseline_checkout"
+```
 
 ```sh
 go run ./research/method-reference-study \
@@ -151,13 +162,13 @@ go run ./research/method-reference-study \
 
 python3 research/method-reference-study/reduce.py \
   "$private_observations"/*.json \
-  --output research/qualification/results/method-reference-study-darwin-arm64.json
+  --output "$private_summary"
 ```
 
 The reducer requires exactly five observations for each arm, identical corpus
 and environment identities, stable per-arm coverage, validated expectations,
-and matching pre-edit and post-edit coverage. It refuses to overwrite an
-existing result.
+matching query workloads, and matching pre-edit and post-edit coverage. Both
+output paths must be new; exclusive creation protects existing evidence.
 
 The product-level workload uses the ordinary `goplsd mcp --indexed` CLI and the
 pinned `golang/tools` corpus. Its exact command and public evidence are linked

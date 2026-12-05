@@ -105,6 +105,39 @@ type WriterApplier interface{ Apply(interface{ Write() int }) }
 	}
 }
 
+func TestMatchesKeepsTypeParameterScopes(t *testing.T) {
+	left := Parse(`(func (tuple (typeparam 0) (typeparam 0)) (tuple))`)
+	right := Parse(`(func (tuple (slice (typeparam 1)) (slice int)) (tuple))`)
+	if !Matches(left, right) || !Matches(right, left) {
+		t.Fatal("valid cross-scope type parameter substitution did not match")
+	}
+}
+
+func TestMatchesRejectsRecursiveBindings(t *testing.T) {
+	generic := Parse(`(func (tuple (typeparam 0) (slice (typeparam 0))) (tuple))`)
+	cyclic := Parse(`(func (tuple (slice (typeparam 0)) (typeparam 0)) (tuple))`)
+	if Matches(generic, cyclic) || Matches(cyclic, generic) {
+		t.Fatal("recursive type-parameter bindings matched")
+	}
+	finite := Parse(`(func (tuple int (slice int)) (tuple))`)
+	if !Matches(generic, finite) || !Matches(finite, generic) {
+		t.Fatal("finite type-parameter binding did not match")
+	}
+}
+
+func TestMatcherPreservesBindingsAcrossMethodSet(t *testing.T) {
+	generic := Parse(`(func (tuple (typeparam 0)) (tuple))`)
+	integer := Parse(`(func (tuple int) (tuple))`)
+	text := Parse(`(func (tuple string) (tuple))`)
+	var matcher Matcher
+	if !matcher.Match(generic, integer) {
+		t.Fatal("initial receiver binding did not match")
+	}
+	if matcher.Match(generic, text) {
+		t.Fatal("receiver type parameter was rebound for another method")
+	}
+}
+
 func lookupType(t testing.TB, pkg *types.Package, name string) types.Type {
 	t.Helper()
 	object := pkg.Scope().Lookup(name)

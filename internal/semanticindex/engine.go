@@ -33,8 +33,19 @@ var ErrInputBudget = errors.New("indexed input exceeds its byte budget")
 var ErrInputsChanged = errors.New("indexed inputs changed during loading")
 
 type binding struct {
-	artifact  *artifact
-	workspace bool
+	artifact    *artifact
+	workspace   bool
+	packagePath string
+}
+
+func (b binding) canonicalPath(name string) string {
+	if b.packagePath != "" {
+		return b.packagePath
+	}
+	if path, _, variant := strings.Cut(name, " ["); variant {
+		return path
+	}
+	return name
 }
 
 type packageSet map[string]binding
@@ -500,7 +511,8 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		}
 		keys[input.ImportPath] = payload.importerKey
 		batch.artifacts[input.ImportPath] = payload
-		set[input.ImportPath] = binding{payload, !input.DepOnly}
+		set[input.ImportPath] = binding{artifact: payload, workspace: !input.DepOnly,
+			packagePath: batch.packagePaths[input.ImportPath]}
 	}
 	return set, nil
 }
@@ -593,7 +605,7 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		if pkg.workspace && pkg.artifact.facts != nil {
 			selected, found = pkg.artifact.facts.lookup(p.File, p.Offset)
 			if found {
-				selectedPackage = name
+				selectedPackage = pkg.canonicalPath(name)
 			}
 		}
 		return !found
@@ -680,7 +692,7 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		if loc, ok := pkg.artifact.facts.definition(definitionSymbol); ok {
 			def = &loc
 		}
-		if references && pkg.workspace && (originOnlyPackage == "" || name == originOnlyPackage) {
+		if references && pkg.workspace && (originOnlyPackage == "" || pkg.canonicalPath(name) == originOnlyPackage) {
 			for symbol := range targets {
 				if pkg.artifact.facts.hasMappedLocation(symbol) {
 					mapped = true
