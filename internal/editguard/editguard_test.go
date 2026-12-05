@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -145,6 +146,16 @@ func TestWorkspaceEditsVersionsRangesAndResourceBoundaries(t *testing.T) {
 	proposal, err := ValidateWorkspaceEdit(t.Context(), policy, json.RawMessage(versioned), map[string]Document{uri: {Version: 4, Content: []byte("package overlay\n// 😀\n")}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(*proposal.Preconditions[0].Version, qt.Equals, int32(4))
+	// Version 0 is how gopls marks a file without an editor buffer: the
+	// edit is checked against disk content and records its digest.
+	disk := strings.Replace(versioned, `"version":4`, `"version":0`, 1)
+	proposal, err = ValidateWorkspaceEdit(t.Context(), policy, json.RawMessage(disk), nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(proposal.Preconditions, qt.HasLen, 1)
+	c.Assert(proposal.Preconditions[0].Version, qt.IsNil)
+	c.Assert(proposal.Preconditions[0].SHA256, qt.Not(qt.Equals), "")
+	_, err = ValidateWorkspaceEdit(t.Context(), policy, json.RawMessage(disk), map[string]Document{uri: {Version: 4, Content: []byte("package overlay\n// 😀\n")}})
+	assertCode(t, err, contract.CodeConflict)
 	invalidRange := fmt.Sprintf(`{"changes":{%q:[{"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":5}},"newText":"bad"}]}}`, uri)
 	_, err = ValidateWorkspaceEdit(t.Context(), policy, json.RawMessage(invalidRange), nil)
 	assertCode(t, err, contract.CodeInvalidConfiguration)

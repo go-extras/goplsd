@@ -13,7 +13,7 @@ AF_UNIX and peer-process identity support and are not separately qualified by
 that run. Release qualification records the actual runner versions;
 cross-compiled artifacts without native evidence are not
 declared supported. A local Go SDK and Git must be available. The backend is the
-pinned private `v0.24.0-goplsd.3` variant; an arbitrary stock `gopls` installation
+pinned private `v0.24.0-goplsd.4` variant; an arbitrary stock `gopls` installation
 cannot replace it because the service requires authenticated backend endpoints.
 
 The archive contains `bin/goplsd` and `bin/gopls` (`.exe` on Windows), the backend

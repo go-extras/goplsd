@@ -13,7 +13,7 @@ func resultEditKind(message envelope) string {
 		return "workspace"
 	case "workspace/executeCommand":
 		var command commandInvocation
-		if json.Unmarshal(message.Params, &command) == nil && command.Command == "gopls.apply_fix" {
+		if json.Unmarshal(message.Params, &command) == nil && (command.Command == "gopls.apply_fix" || command.Command == "gopls.change_signature") {
 			return "workspace"
 		}
 	case "codeAction/resolve":

@@ -11,10 +11,14 @@ import (
 // inspect managed snapshot state or propose WorkspaceEdits through the guarded
 // response/callback paths. They start no independent listeners, external
 // programs, or direct writes. Other commands require a separate effect audit.
+// change_signature, and the unusedparams fix that calls it, format the
+// declaring file with imports resolved from the type-checked package. That step
+// is patch P6 of the private backend; stock gopls starts its own Go command.
 func safeCommand(command string) bool {
 	switch command {
 	case "gopls.views", "gopls.mem_stats", "gopls.workspace_stats", "gopls.list_imports",
-		"gopls.add_import", "gopls.modify_tags", "gopls.implement_interface", "gopls.add_test", "gopls.apply_fix":
+		"gopls.add_import", "gopls.modify_tags", "gopls.implement_interface", "gopls.add_test", "gopls.apply_fix",
+		"gopls.change_signature":
 		return true
 	default:
 		return false
@@ -30,22 +34,25 @@ func safeInvocation(command commandInvocation) bool {
 	if !safeCommand(command.Command) {
 		return false
 	}
-	if command.Command != "gopls.apply_fix" {
+	if command.Command != "gopls.apply_fix" && command.Command != "gopls.change_signature" {
 		return true
 	}
 	if len(command.Arguments) != 1 {
 		return false
 	}
+	if command.Command == "gopls.change_signature" {
+		return true
+	}
 	var args struct{ Fix string }
 	if json.Unmarshal(command.Arguments[0], &args) != nil {
 		return false
 	}
-	// Exact finite dispatch in internal/golang/fix.go. unusedparams takes a
-	// separate change-signature path with an unmanaged go-command environment.
+	// Exact finite dispatch in internal/golang/fix.go. unusedparams takes the
+	// change-signature path described above.
 	switch args.Fix {
 	case "fillstruct", "extract_function", "extract_method", "extract_variable", "extract_variable_all",
 		"inline_call", "inline_variable", "invert_if_condition", "split_lines", "join_lines",
-		"create_undeclared", "stub_missing_interface_method", "stub_missing_called_function":
+		"create_undeclared", "stub_missing_interface_method", "stub_missing_called_function", "unusedparams":
 		return true
 	default:
 		return false

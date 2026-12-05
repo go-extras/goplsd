@@ -13,8 +13,8 @@ import tempfile
 VERSION = "v0.24.0"
 REVISION = "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
 MODULE_SUM = "h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g="
-VARIANT = "v0.24.0-goplsd.3"
-PATCH_SUM = "4f232877f2f801f7c9cee560f0911706ff74d518a264da2fc9f30215a10fb1d1"
+VARIANT = "v0.24.0-goplsd.4"
+PATCH_SUM = "8c96a272be5739d29cf0b841008bc779777c71b04d525f30e5e62f4dede6b8d9"
 
 
 def main():
@@ -44,7 +44,8 @@ def main():
             elif path.is_dir():
                 path.chmod(0o700)
         if not args.skip_tests:
-            for package, name in (("mcp", "mcp_lifecycle"), ("server", "server_lifecycle"), ("cache", "cache_freshness"), ("cache", "worksum_readonly")):
+            for package, name in (("mcp", "mcp_lifecycle"), ("server", "server_lifecycle"), ("cache", "cache_freshness"), ("cache", "worksum_readonly"),
+                                  ("server", "signature_imports")):
                 shutil.copyfile(root / ("patches/testdata/" + name + "_test.go"), source / ("internal/" + package + "/goplsd_" + name + "_test.go"))
             subprocess.run([go, "test", "-tags=goplsd_backend_qualification", "-count=1", "-timeout=60s", "-v",
                             "./internal/mcp", "./internal/server", "-run", "^TestGoplsdNative"], cwd=source, env=env, check=True)
@@ -66,6 +67,12 @@ def main():
             if baseline.returncode == 0 or "workspace checksum mutation" not in baseline.stdout:
                 raise SystemExit("Stock checksum regression did not fail for its intended cause:\n" + baseline.stdout)
             print("Stock regression: confirmed workspace checksum mutation before patch", flush=True)
+            baseline = subprocess.run([go, "test", "-tags=goplsd_backend_qualification", "-count=1", "-timeout=60s",
+                                       "./internal/server", "-run", "^TestGoplsdChangeSignatureUsesManagedImports$"], cwd=source, env=env,
+                                      text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if baseline.returncode == 0 or "started an unmanaged go command" not in baseline.stdout:
+                raise SystemExit("Stock change-signature regression did not fail for its intended cause:\n" + baseline.stdout)
+            print("Stock regression: confirmed unmanaged go command in change_signature before patch", flush=True)
         subprocess.run(["git", "apply", "--check", str(patch)], cwd=source, check=True)
         subprocess.run(["git", "apply", str(patch)], cwd=source, check=True)
         if not args.skip_tests:

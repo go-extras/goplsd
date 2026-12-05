@@ -13,8 +13,8 @@ comparison path.
 | Upstream module | `golang.org/x/tools/gopls@v0.24.0` |
 | Upstream commit | `1f9922d1dcc5836d5c5bcb552c8fed230f885372` |
 | Upstream module sum | `h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=` |
-| Private variant | `v0.24.0-goplsd.3` |
-| Patch SHA-256 | `4f232877f2f801f7c9cee560f0911706ff74d518a264da2fc9f30215a10fb1d1` |
+| Private variant | `v0.24.0-goplsd.4` |
+| Patch SHA-256 | `8c96a272be5739d29cf0b841008bc779777c71b04d525f30e5e62f4dede6b8d9` |
 | Build | Go 1.27 or newer; preferred compiler from `go.mod` |
 | Authentication | `bearer-file-v1` |
 | Discovery record | `GOPLSD_PRIVATE_MCP_V1` |
@@ -110,8 +110,9 @@ and inode-aware socket cleanup prevent stale files from becoming authority.
 
 Maintenance owner for all entries is the `go-extras/goplsd` maintainers, tracked by
 [S25](https://github.com/go-extras/goplsd/issues/26). The patch is intentionally
-limited to transport/lifetime ownership and the freshness boundary required by a
-saved-file or independently retained editor session.
+limited to transport/lifetime ownership, the freshness boundary required by a
+saved-file or independently retained editor session, and one import step that
+would otherwise run Go outside the managed invocation policy.
 
 | Entry | Problem and scope | Reproducer / regression | Removal condition |
 | --- | --- | --- | --- |
@@ -120,6 +121,21 @@ saved-file or independently retained editor session.
 | P3: filesystem epoch | The shared inode/mtime cache can return pre-edit content to a newly created keeper when an edit preserves timestamps | `TestGoplsdCacheSameTimestamp` fails on stock with the exact stale-content cause and passes on the patch; `TestGoplsdCacheInflightReadDoesNotRepopulate` blocks an old read across reset | A qualified upstream freshness mechanism passes both regressions without this patch |
 | P4: workspace checksum guard | Go workspace mode can create or update `go.work.sum` even with `-mod=readonly` | `TestGoplsdWorkspaceChecksumReadOnly` proves stock creates the file and the patched snapshot refuses the write; `TestWorkspaceChecksumGuard` covers the direct supervisor query and preservation of existing checksum bytes | Qualified Go/gopls provide a read-only workspace loading mode that passes the same mutation regression |
 | P5: watched-file progress | A managed editor's progress acknowledgment can block native disk invalidation and its LSP fence | `TestGoplsdWatchProgressDoesNotBlockDiskUpdates` resolves the updated disk declaration through an unsaved overlay while the editor holds the callback. `TestGoplsdWatchProgressStopsOnShutdown` checks cleanup with an unanswered callback. | Qualified upstream incorporates saved changes independently of optional progress callbacks and passes both regressions |
+| P6: signature import step | Changing a signature formats the declaring file through `imports.Process`, which starts `go env` and `go list -m` with the process environment and working directory instead of the session's managed settings | `TestGoplsdChangeSignatureUsesManagedImports` puts a recording `go` first on `PATH` and drives `gopls.change_signature`, the `unusedparams` fix, the lazy `removeUnusedParam` action and a signature rename through an unsaved buffer. Stock starts `go env -json …`, `go env GOWORK` and `go list -m -e -json …`; the patch starts none and keeps a renamed import. | Qualified upstream formats the rewritten declaration without its own Go runner, or with the session's runner and environment, and passes the same regression |
+
+P6 replaces the call to the public `imports.Process` in
+`rewriteSignature`. The private path runs the same import fixer and formatter
+with an import source built from the type-checked declaring package: package
+names come from its dependency metadata, and no candidate is offered for a
+missing reference. Removing or reordering parameters can only leave an import
+unused, so the step deletes imports and never resolves new ones. It starts no
+Go command, reads no module cache and makes no network request. The names are
+needed: an import whose package name differs from its last path element
+(`renamed "example.test/signature/other"`) would otherwise be dropped. The
+upstream entries that reach this step are the `gopls.change_signature` command,
+the `unusedparams` fix, the lazy `refactor.rewrite.removeUnusedParam`,
+`moveParamLeft` and `moveParamRight` actions, and a rename at the `func`
+keyword whose new name is a function type. Stock mode keeps the upstream call.
 
 P5 keeps one watched-file progress report in flight per managed native session.
 The report starts in a goroutine and ends after the change handler and its
