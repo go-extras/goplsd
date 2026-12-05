@@ -149,7 +149,10 @@ never overwritten.
 ## Qualification and evidence
 
 Ordinary PR CI invokes the same [native workflow](../.github/workflows/release-native.yml)
-as release qualification, without the costly soak. Each native job builds and
+as release qualification, with a one-minute run of the sustained workload in
+place of the full soak. That short run is not release evidence: it exists so
+that a change that breaks the release gate fails its own pull request. Each
+native job builds and
 reproduces its archive, verifies/extracts it into a path with spaces and Unicode,
 then uses the **packaged executables** for CLI and user-service lifecycle checks.
 The service integration suite uses the packaged backend and manager production
@@ -185,8 +188,8 @@ the repository owner can explicitly opt in by adding the `release-candidate`
 label. The label event and subsequent commits/reopening run the qualification
 against that PR's immutable merge snapshot; unlabelled PRs skip these jobs. A
 labelled candidate receives a run-specific `v1.0.0-rc.<run-number>` version. This
-provides reviewable native evidence before merge without running a soak for
-every ordinary PR.
+provides reviewable native evidence before merge without running the full soak
+for every ordinary PR.
 It also runs weekly on the default branch with the run ID as a changing recorded
 seed. The workload uses that seed for reproducible randomized interleavings. Its separate
 quality job requires repository policy, formatting, static analysis, tidy

@@ -25,6 +25,7 @@ the raw file.
 | `golang/tools`, eight agents attached to one editor, issue #52 master/candidate A/B | Linux amd64 | [JSON](editor-attached-agents-linux-amd64.json) | [JSON](editor-attached-agents-linux-amd64-summary.json) |
 | `golang/tools`, ten clean worktrees, issue #52 master/candidate batch A/B | Linux amd64 | [JSON](issue52-main-ab-linux-amd64.json) | [JSON](issue52-main-ab-linux-amd64-summary.json) |
 | `golang/tools`, issue #52 candidate batch versus shared gopls | Linux amd64 | [JSON](issue52-main-direct-linux-amd64.json) | [JSON](issue52-main-direct-linux-amd64-summary.json) |
+| `golang/tools`, ten clean worktrees, native saved-file keeper master/candidate A/B | Linux amd64 | [JSON](issue52-native-keeper-ab-linux-amd64.json) | [JSON](issue52-native-keeper-ab-linux-amd64-summary.json) |
 | Ptah, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-ptah-darwin-arm64.json) | [JSON](boundary-ptah-darwin-arm64-summary.json) |
 | Ptah, 10-to-11 incremental CPU | Linux arm64 | [JSON](boundary-ptah-linux-arm64.json) | [JSON](boundary-ptah-linux-arm64-summary.json) |
 | `golang/tools`, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-x-tools-darwin-arm64.json) | [JSON](boundary-x-tools-darwin-arm64-summary.json) |

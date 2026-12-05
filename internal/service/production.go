@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -91,7 +92,7 @@ func (f *poolFactory) Open(ctx context.Context, spec manager.Spec, generation ui
 	if err != nil {
 		return nil, err
 	}
-	return &poolSession{Session: session}, nil
+	return newPoolSession(session), nil
 }
 func (f *poolFactory) DrainShard(ctx context.Context, key string) error {
 	return f.pool.DrainShard(ctx, key)
@@ -100,7 +101,21 @@ func (f *poolFactory) TryDrainIdleShard(ctx context.Context, key string) (bool, 
 	return f.pool.TryDrainIdleShard(ctx, key)
 }
 
-type poolSession struct{ *supervisor.Session }
+type poolSession struct {
+	*supervisor.Session
+	mu       sync.Mutex
+	identity contract.Identity
+}
+
+func newPoolSession(session *supervisor.Session) *poolSession {
+	return &poolSession{Session: session, identity: session.Identity()}
+}
+
+func (s *poolSession) Identity() contract.Identity {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.identity
+}
 
 func (s *poolSession) Connect(ctx context.Context) (manager.Client, error) { return s.OpenMCP(ctx) }
 func (s *poolSession) NotifyChanges(ctx context.Context, events []watch.Event) error {
@@ -109,4 +124,29 @@ func (s *poolSession) NotifyChanges(ctx context.Context, events []watch.Event) e
 		converted[i] = keeper.FileEvent{URI: event.URI, Type: event.Type}
 	}
 	return s.Session.NotifyChanges(ctx, converted)
+}
+
+func (s *poolSession) ReconcileSnapshot(ctx context.Context, generation uint64, _, _ watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+	previous := s.Identity()
+	if inspect != nil || generation <= previous.Generation {
+		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
+	}
+	if err := s.FenceChanges(ctx); err != nil {
+		return contract.NewError(contract.CodeBackendFailure, previous, err)
+	}
+	if err := validate(ctx); err != nil {
+		return err
+	}
+	select {
+	case <-s.Done():
+		return contract.NewError(contract.CodeBackendFailure, previous, s.Err())
+	default:
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.identity != previous {
+		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
+	}
+	s.identity.Generation = generation
+	return nil
 }

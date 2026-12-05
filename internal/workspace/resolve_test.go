@@ -136,6 +136,9 @@ func TestAncestorWorkspaceAndExternalReplacementsHaveExplicitAuthority(t *testin
 	c.Assert(resolved.EditRoots, qt.DeepEquals, []string{a})
 	c.Assert(resolved.ConfigurationFiles, qt.Contains, workFile)
 	c.Assert(resolved.ConfigurationFiles, qt.Contains, workFile+".sum")
+	c.Assert(resolved.ConfigurationFiles, qt.Contains, filepath.Join(a, "go.sum"))
+	c.Assert(resolved.ConfigurationFiles, qt.Contains, filepath.Join(b, "go.sum"))
+	c.Assert(resolved.ConfigurationFiles, qt.Contains, filepath.Join(dependency, "go.sum"))
 	c.Assert(resolved.ConfigurationFiles, qt.Contains, filepath.Join(parent, "vendor"))
 	p.PermittedEditRoots = []string{dependency}
 	authorized, err := r.Resolve(t.Context(), p, "", "", "backend")

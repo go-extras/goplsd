@@ -185,7 +185,8 @@ directory membership outside Git. A stable file is unchanged when its
 modification time and size match. Files younger than two seconds are read again.
 An edit that restores both an old modification time and size is unsupported.
 Dependencies and the Go SDK are checked when the context attaches and after a
-`go.mod`, `go.sum`, or `go.work` change, rather than on every request.
+`go.mod`, `go.sum`, `go.work`, `go.work.sum`, selected vendor-tree, or local
+replacement configuration change, rather than on every request.
 
 For a ready generation the indexed tool can perform its semantic read before
 the source scan and validate the result before delivery. If the scan detects a
@@ -312,8 +313,14 @@ a child remains independently selectable despite the parent's filters.
 Every admitted native semantic operation reconciles a bounded source inventory
 before dispatch and checks it again before accepting the result. Stable files
 reuse their modification time and size; files younger than two seconds are read
-again. A detected source change rebuilds the keeper, waits for initial load,
-validates package metadata, and reconnects that client's native MCP transport.
+again. For a source-only change, the broker sends the negotiated watched-file
+events to the existing keeper and follows them with a `gopls/sessions` request
+on the same LSP connection. Its reply is both an ordering fence and a check that
+the acknowledgement came from that keeper. The broker then repeats its final
+inventory validation, publishes the next generation, and reconnects the
+client's native MCP transport without rebuilding the keeper. A change to
+`go.mod`, `go.sum`, `go.work`, `go.work.sum`, a selected vendor tree, or local
+replacement configuration keeps the full rebuild and initial-load path.
 Polling also discovers package additions, atomic file replacement, embedded
 resources, local dependencies and bulk Git changes. If eager observation
 publishes a compatible successor while a native read-only tool is in flight,

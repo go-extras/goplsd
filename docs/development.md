@@ -30,7 +30,10 @@ force a new binding. Run them with
 selected through `GOPLSD_TEST_PRIVATE_GOPLS`, the
 `TestNativeEditorAndIndexedMCPIsolation` test compares exact definition and
 reference locations against native LSP and exercises an unsaved editor buffer
-alongside the saved-file index.
+alongside the saved-file index. `TestNativeSharedWorktrees` also requires an
+ordinary source-only save to retain the same native keeper while advancing its
+published generation, and requires a subsequent dependency-configuration
+change to take the full keeper rebuild path.
 
 The [indexed MCP service pilot](indexed-mcp-pilot.md) records matched native
 controls, product process-tree measurements, and request-stage attribution.

@@ -217,7 +217,8 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	m.mu.Lock()
 	session, subscriptions := e.session, e.subscriptions
 	healthy := session != nil && subscriptions != nil && session.Identity() == e.identity
-	previous := e.inventory.Revision
+	previousInputs := e.inventory
+	previous := previousInputs.Revision
 	m.mu.Unlock()
 	if healthy {
 		_, _, degraded := subscriptions.Status()
@@ -248,6 +249,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 			return nil
 		}
 	}
+	sourceOnly := configurationMatches(e.spec.ConfigurationFiles, previousInputs, snapshot)
 	m.mu.Lock()
 	e.fresh = false
 	e.state = "loading"
@@ -281,7 +283,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 			failures = append(failures, err)
 		}
 	}
-	if healthy && len(failures) == 0 {
+	if healthy && sourceOnly && len(failures) == 0 {
 		if observed != nil {
 			return m.reconcileSnapshot(ctx, e, session, observed, snapshot, inspect)
 		}
