@@ -1,0 +1,6418 @@
+{
+  "corpus": {
+    "bytes": 19385516,
+    "sha256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd"
+  },
+  "elapsedSeconds": 1459.0093531670282,
+  "environment": {
+    "architecture": "arm64",
+    "cpuCount": 11,
+    "os": "darwin",
+    "python": "3.15.2"
+  },
+  "format": "goplsd-storage-study-v1",
+  "observations": [
+    {
+      "allocBytes": 170499064,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 46759936,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 46166624,
+      "memoryBytes": {
+        "rssBytes": 107724800
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 1547875,
+        "durableWrite": 535087083,
+        "open": 22512458,
+        "readCorpus": 161471208,
+        "total": 745201583,
+        "verify": 8611834
+      },
+      "systemNanos": 431945000,
+      "userNanos": 501873000
+    },
+    {
+      "allocBytes": 192268056,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46862336,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 6192248,
+      "memoryBytes": {
+        "rssBytes": 41680896
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 24697875,
+        "attachEleventhVariants": 524083,
+        "concurrentReadersWriter": 14947083,
+        "firstVerifiedAnswers": 8298208,
+        "generationChurn": 34721542,
+        "largeReferences": 31808875,
+        "lazyHydrateTen": 13003833,
+        "open": 1013417,
+        "ordinaryReferences": 1730500,
+        "restoreTenManifests": 1163167,
+        "total": 146830750
+      },
+      "systemNanos": 62146000,
+      "userNanos": 125668000
+    },
+    {
+      "allocBytes": 192734536,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46895104,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3157560,
+      "memoryBytes": {
+        "rssBytes": 41975808
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 28451291,
+        "attachEleventhVariants": 242709,
+        "concurrentReadersWriter": 15954416,
+        "firstVerifiedAnswers": 8652708,
+        "generationChurn": 31468458,
+        "largeReferences": 32839500,
+        "lazyHydrateTen": 14437834,
+        "open": 776334,
+        "ordinaryReferences": 1600625,
+        "restoreTenManifests": 1075708,
+        "total": 151260125
+      },
+      "systemNanos": 67850000,
+      "userNanos": 138466000
+    },
+    {
+      "allocBytes": 8602688,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 46895104,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3097312,
+      "memoryBytes": {
+        "rssBytes": 34586624
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 10337667
+      },
+      "systemNanos": 2838000,
+      "userNanos": 9643000
+    },
+    {
+      "allocBytes": 9344,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 46895104,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1145288,
+      "memoryBytes": {
+        "rssBytes": 25018368
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 1203209
+      },
+      "systemNanos": 875000,
+      "userNanos": 335000
+    },
+    {
+      "allocBytes": 189876928,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 46650285,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 6366496,
+      "memoryBytes": {
+        "rssBytes": 107364352
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 1619458,
+        "durableWrite": 2839770750,
+        "open": 36933041,
+        "readCorpus": 163089125,
+        "total": 3074383917,
+        "verify": 14889250
+      },
+      "systemNanos": 672635000,
+      "userNanos": 599188000
+    },
+    {
+      "allocBytes": 146692008,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46752685,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3127816,
+      "memoryBytes": {
+        "rssBytes": 38682624
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 43919292,
+        "attachEleventhVariants": 445250,
+        "concurrentReadersWriter": 41596416,
+        "firstVerifiedAnswers": 13632917,
+        "generationChurn": 59888834,
+        "largeReferences": 54248083,
+        "lazyHydrateTen": 17351708,
+        "open": 1244667,
+        "ordinaryReferences": 3700333,
+        "restoreTenManifests": 2358333,
+        "total": 262677000
+      },
+      "systemNanos": 100677000,
+      "userNanos": 148773000
+    },
+    {
+      "allocBytes": 146071664,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46785453,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 6168128,
+      "memoryBytes": {
+        "rssBytes": 39698432
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 38063875,
+        "attachEleventhVariants": 577792,
+        "concurrentReadersWriter": 18089917,
+        "firstVerifiedAnswers": 14313417,
+        "generationChurn": 34095250,
+        "largeReferences": 61365792,
+        "lazyHydrateTen": 18286000,
+        "open": 1313291,
+        "ordinaryReferences": 3432333,
+        "restoreTenManifests": 2877125,
+        "total": 216900542
+      },
+      "systemNanos": 73057000,
+      "userNanos": 142294000
+    },
+    {
+      "allocBytes": 7139192,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 46785453,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3084696,
+      "memoryBytes": {
+        "rssBytes": 30687232
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 20016708
+      },
+      "systemNanos": 3259000,
+      "userNanos": 14132000
+    },
+    {
+      "allocBytes": 10728,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 46785304,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1146720,
+      "memoryBytes": {
+        "rssBytes": 24920064
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 5748375
+      },
+      "systemNanos": 1742000,
+      "userNanos": 597000
+    },
+    {
+      "allocBytes": 124952416,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 58426848,
+      "memoryBytes": {
+        "rssBytes": 260063232
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 5190750,
+        "durableWrite": 630391417,
+        "open": 55596500,
+        "readCorpus": 280025875,
+        "total": 1239397916,
+        "verify": 233464834
+      },
+      "systemNanos": 127598000,
+      "userNanos": 956159000
+    },
+    {
+      "allocBytes": 185494920,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 14954496,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1148184,
+      "memoryBytes": {
+        "rssBytes": 103088128
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 4370347500,
+        "attachEleventhVariants": 3460042,
+        "concurrentReadersWriter": 85805958,
+        "firstVerifiedAnswers": 235949000,
+        "generationChurn": 162230792,
+        "largeReferences": 121961875,
+        "lazyHydrateTen": 2191148041,
+        "open": 21666375,
+        "ordinaryReferences": 96838667,
+        "restoreTenManifests": 13653416,
+        "total": 7586436333
+      },
+      "systemNanos": 306499000,
+      "userNanos": 6404005000
+    },
+    {
+      "allocBytes": 184858080,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2420536,
+      "memoryBytes": {
+        "rssBytes": 88473600
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 4274833500,
+        "attachEleventhVariants": 3331792,
+        "concurrentReadersWriter": 96622875,
+        "firstVerifiedAnswers": 238134458,
+        "generationChurn": 251082625,
+        "largeReferences": 86347000,
+        "lazyHydrateTen": 2268325083,
+        "open": 13529292,
+        "ordinaryReferences": 45130834,
+        "restoreTenManifests": 6094208,
+        "total": 7670278959
+      },
+      "systemNanos": 298400000,
+      "userNanos": 6298511000
+    },
+    {
+      "allocBytes": 8211648,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2606320,
+      "memoryBytes": {
+        "rssBytes": 78479360
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 219316208
+      },
+      "systemNanos": 12830000,
+      "userNanos": 188716000
+    },
+    {
+      "allocBytes": 6056,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 20983808,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1142144,
+      "memoryBytes": {
+        "rssBytes": 84754432
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 389181042
+      },
+      "systemNanos": 14544000,
+      "userNanos": 241434000
+    },
+    {
+      "allocBytes": 128782920,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 62067512,
+      "memoryBytes": {
+        "rssBytes": 233750528
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 8668208,
+        "durableWrite": 630629167,
+        "open": 33860500,
+        "readCorpus": 236134459,
+        "total": 1341509958,
+        "verify": 412584875
+      },
+      "systemNanos": 95630000,
+      "userNanos": 872800000
+    },
+    {
+      "allocBytes": 1417665296,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 12333056,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1190176,
+      "memoryBytes": {
+        "rssBytes": 93782016
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 4309417584,
+        "attachEleventhVariants": 5600208,
+        "concurrentReadersWriter": 3860559041,
+        "firstVerifiedAnswers": 672863667,
+        "generationChurn": 104383917,
+        "largeReferences": 1419866042,
+        "lazyHydrateTen": 2283105167,
+        "open": 26068833,
+        "ordinaryReferences": 12316495000,
+        "restoreTenManifests": 32335417,
+        "total": 25271930000
+      },
+      "systemNanos": 988460000,
+      "userNanos": 30425671000
+    },
+    {
+      "allocBytes": 1415872248,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1624400,
+      "memoryBytes": {
+        "rssBytes": 106070016
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2533202958,
+        "attachEleventhVariants": 1595500,
+        "concurrentReadersWriter": 3431648667,
+        "firstVerifiedAnswers": 258456166,
+        "generationChurn": 104225292,
+        "largeReferences": 821928375,
+        "lazyHydrateTen": 1396823459,
+        "open": 17116167,
+        "ordinaryReferences": 6248312375,
+        "restoreTenManifests": 4359542,
+        "total": 15057422292
+      },
+      "systemNanos": 776871000,
+      "userNanos": 25044107000
+    },
+    {
+      "allocBytes": 17981704,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2858496,
+      "memoryBytes": {
+        "rssBytes": 75268096
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 233385958
+      },
+      "systemNanos": 9108000,
+      "userNanos": 232307000
+    },
+    {
+      "allocBytes": 6040,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 18362368,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1142104,
+      "memoryBytes": {
+        "rssBytes": 83836928
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 137972167
+      },
+      "systemNanos": 6772000,
+      "userNanos": 129756000
+    },
+    {
+      "allocBytes": 340956976,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 60263878,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 191372616,
+      "memoryBytes": {
+        "rssBytes": 191447040
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 223760750,
+        "durableWrite": 116960292,
+        "open": 65415458,
+        "readCorpus": 156940125,
+        "total": 585452458,
+        "verify": 7076583
+      },
+      "systemNanos": 68055000,
+      "userNanos": 324533000
+    },
+    {
+      "allocBytes": 147005440,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 27924201,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 11489856,
+      "memoryBytes": {
+        "rssBytes": 50528256
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 15764292,
+        "attachEleventhVariants": 310208,
+        "concurrentReadersWriter": 73516708,
+        "firstVerifiedAnswers": 8995917,
+        "generationChurn": 270058541,
+        "largeReferences": 28693417,
+        "lazyHydrateTen": 8384500,
+        "open": 8640500,
+        "ordinaryReferences": 793459,
+        "restoreTenManifests": 722084,
+        "total": 479263958
+      },
+      "systemNanos": 78094000,
+      "userNanos": 186482000
+    },
+    {
+      "allocBytes": 143898792,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 27956862,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5898432,
+      "memoryBytes": {
+        "rssBytes": 47185920
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 15911500,
+        "attachEleventhVariants": 532833,
+        "concurrentReadersWriter": 86301833,
+        "firstVerifiedAnswers": 9038042,
+        "generationChurn": 276890875,
+        "largeReferences": 29456625,
+        "lazyHydrateTen": 9591958,
+        "open": 14163000,
+        "ordinaryReferences": 791292,
+        "restoreTenManifests": 753250,
+        "total": 463451917
+      },
+      "systemNanos": 56798000,
+      "userNanos": 133542000
+    },
+    {
+      "allocBytes": 7119240,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 23037070,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3339608,
+      "memoryBytes": {
+        "rssBytes": 36175872
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 21151333
+      },
+      "systemNanos": 4465000,
+      "userNanos": 12822000
+    },
+    {
+      "allocBytes": 537064,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 23037169,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1673768,
+      "memoryBytes": {
+        "rssBytes": 27000832
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 8851875
+      },
+      "systemNanos": 2403000,
+      "userNanos": 858000
+    },
+    {
+      "allocBytes": 951228744,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 140853184,
+      "memoryBytes": {
+        "rssBytes": 169541632
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 90667,
+        "durableWrite": 1024079666,
+        "open": 6635250,
+        "readCorpus": 158183167,
+        "total": 1211818333,
+        "verify": 7283583
+      },
+      "systemNanos": 45399000,
+      "userNanos": 1141040000
+    },
+    {
+      "allocBytes": 128163656,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2474960,
+      "memoryBytes": {
+        "rssBytes": 36536320
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 12689958,
+        "attachEleventhVariants": 189041,
+        "concurrentReadersWriter": 147084542,
+        "firstVerifiedAnswers": 7009250,
+        "generationChurn": 448163834,
+        "largeReferences": 28291500,
+        "lazyHydrateTen": 6494958,
+        "open": 63375,
+        "ordinaryReferences": 567834,
+        "restoreTenManifests": 681042,
+        "total": 666424333
+      },
+      "systemNanos": 65732000,
+      "userNanos": 111271000
+    },
+    {
+      "allocBytes": 121838664,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5373504,
+      "memoryBytes": {
+        "rssBytes": 37322752
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 13351792,
+        "attachEleventhVariants": 213667,
+        "concurrentReadersWriter": 124742500,
+        "firstVerifiedAnswers": 8593792,
+        "generationChurn": 629890334,
+        "largeReferences": 28923583,
+        "lazyHydrateTen": 7552625,
+        "open": 73583,
+        "ordinaryReferences": 568666,
+        "restoreTenManifests": 780917,
+        "total": 834961459
+      },
+      "systemNanos": 126562000,
+      "userNanos": 132293000
+    },
+    {
+      "allocBytes": 4835952,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5243320,
+      "memoryBytes": {
+        "rssBytes": 28704768
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 7846416
+      },
+      "systemNanos": 884000,
+      "userNanos": 7731000
+    },
+    {
+      "allocBytes": 117904,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1253304,
+      "memoryBytes": {
+        "rssBytes": 23707648
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 3535750
+      },
+      "systemNanos": 349000,
+      "userNanos": 72000
+    },
+    {
+      "allocBytes": 433856360,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 26307874,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 228882728,
+      "memoryBytes": {
+        "rssBytes": 322519040
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 46094375,
+        "durableWrite": 134863833,
+        "open": 8226084,
+        "readCorpus": 159030666,
+        "total": 371511208,
+        "verify": 7764625
+      },
+      "systemNanos": 62680000,
+      "userNanos": 363995000
+    },
+    {
+      "allocBytes": 302668432,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 31271230,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 132821544,
+      "memoryBytes": {
+        "rssBytes": 136806400
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 17183000,
+        "attachEleventhVariants": 377958,
+        "concurrentReadersWriter": 7585917,
+        "firstVerifiedAnswers": 7777791,
+        "generationChurn": 23003625,
+        "largeReferences": 32360792,
+        "lazyHydrateTen": 9089958,
+        "open": 3114041,
+        "ordinaryReferences": 2792917,
+        "restoreTenManifests": 952000,
+        "total": 137483584
+      },
+      "systemNanos": 43410000,
+      "userNanos": 98596000
+    },
+    {
+      "allocBytes": 299014016,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 36235383,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 128106864,
+      "memoryBytes": {
+        "rssBytes": 137297920
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 18029333,
+        "attachEleventhVariants": 411125,
+        "concurrentReadersWriter": 9873916,
+        "firstVerifiedAnswers": 7884875,
+        "generationChurn": 28578208,
+        "largeReferences": 35500125,
+        "lazyHydrateTen": 10702333,
+        "open": 2726459,
+        "ordinaryReferences": 2195292,
+        "restoreTenManifests": 986250,
+        "total": 164522667
+      },
+      "systemNanos": 44889000,
+      "userNanos": 105506000
+    },
+    {
+      "allocBytes": 187462672,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 36235383,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 100973352,
+      "memoryBytes": {
+        "rssBytes": 39043072
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 15819417
+      },
+      "systemNanos": 6175000,
+      "userNanos": 12466000
+    },
+    {
+      "allocBytes": 97379520,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 36235704,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 98193952,
+      "memoryBytes": {
+        "rssBytes": 28803072
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 8372125
+      },
+      "systemNanos": 4202000,
+      "userNanos": 2192000
+    },
+    {
+      "allocBytes": 319759120,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 29687855,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 41673160,
+      "memoryBytes": {
+        "rssBytes": 79560704
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 209,
+        "durableWrite": 176260161375,
+        "open": 6259416,
+        "readCorpus": 166102959,
+        "total": 176479272708,
+        "verify": 29645333
+      },
+      "systemNanos": 41680357000,
+      "userNanos": 3525670000
+    },
+    {
+      "allocBytes": 144017824,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 29753723,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5704096,
+      "memoryBytes": {
+        "rssBytes": 32325632
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 18640958,
+        "attachEleventhVariants": 293125,
+        "concurrentReadersWriter": 153903333,
+        "firstVerifiedAnswers": 8291958,
+        "generationChurn": 309692500,
+        "largeReferences": 30664000,
+        "lazyHydrateTen": 9409459,
+        "open": 1666,
+        "ordinaryReferences": 11400583,
+        "restoreTenManifests": 908875,
+        "total": 561157791
+      },
+      "systemNanos": 142357000,
+      "userNanos": 113523000
+    },
+    {
+      "allocBytes": 144789672,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 29753723,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1048256,
+      "memoryBytes": {
+        "rssBytes": 32669696
+      },
+      "repeat": 1,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 20781667,
+        "attachEleventhVariants": 273625,
+        "concurrentReadersWriter": 168191042,
+        "firstVerifiedAnswers": 8750583,
+        "generationChurn": 269756375,
+        "largeReferences": 31791041,
+        "lazyHydrateTen": 10039334,
+        "open": 1458,
+        "ordinaryReferences": 13271917,
+        "restoreTenManifests": 1450333,
+        "total": 536985208
+      },
+      "systemNanos": 149893000,
+      "userNanos": 116551000
+    },
+    {
+      "allocBytes": 6731496,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 29754564,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2759416,
+      "memoryBytes": {
+        "rssBytes": 28278784
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 8595250
+      },
+      "systemNanos": 1896000,
+      "userNanos": 8699000
+    },
+    {
+      "allocBytes": 1744,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 29754415,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1137192,
+      "memoryBytes": {
+        "rssBytes": 23412736
+      },
+      "repeat": 1,
+      "stageNanos": {
+        "total": 494958
+      },
+      "systemNanos": 271000,
+      "userNanos": 54000
+    },
+    {
+      "allocBytes": 320210616,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 29687855,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 45555528,
+      "memoryBytes": {
+        "rssBytes": 73596928
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 250,
+        "durableWrite": 185687676042,
+        "open": 40719458,
+        "readCorpus": 164866042,
+        "total": 185924661958,
+        "verify": 12126875
+      },
+      "systemNanos": 45791824000,
+      "userNanos": 3849385000
+    },
+    {
+      "allocBytes": 144483464,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 29753723,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2726304,
+      "memoryBytes": {
+        "rssBytes": 33062912
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 40368042,
+        "attachEleventhVariants": 878209,
+        "concurrentReadersWriter": 183693500,
+        "firstVerifiedAnswers": 13081792,
+        "generationChurn": 296583416,
+        "largeReferences": 55371625,
+        "lazyHydrateTen": 22738958,
+        "open": 1791,
+        "ordinaryReferences": 16567250,
+        "restoreTenManifests": 928334,
+        "total": 650091333
+      },
+      "systemNanos": 174280000,
+      "userNanos": 154481000
+    },
+    {
+      "allocBytes": 144666096,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 29753723,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5700544,
+      "memoryBytes": {
+        "rssBytes": 33587200
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 56522333,
+        "attachEleventhVariants": 688417,
+        "concurrentReadersWriter": 184684250,
+        "firstVerifiedAnswers": 15825584,
+        "generationChurn": 365178709,
+        "largeReferences": 50094708,
+        "lazyHydrateTen": 23398625,
+        "open": 3833,
+        "ordinaryReferences": 20434625,
+        "restoreTenManifests": 948750,
+        "total": 736616625
+      },
+      "systemNanos": 193237000,
+      "userNanos": 154287000
+    },
+    {
+      "allocBytes": 6725760,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 29754564,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2753008,
+      "memoryBytes": {
+        "rssBytes": 28426240
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 8712292
+      },
+      "systemNanos": 1852000,
+      "userNanos": 8488000
+    },
+    {
+      "allocBytes": 1744,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 29754415,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1137568,
+      "memoryBytes": {
+        "rssBytes": 23216128
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 621375
+      },
+      "systemNanos": 296000,
+      "userNanos": 40000
+    },
+    {
+      "allocBytes": 433667736,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 26307974,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 228876040,
+      "memoryBytes": {
+        "rssBytes": 317423616
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 84613125,
+        "durableWrite": 216692042,
+        "open": 31126000,
+        "readCorpus": 237331083,
+        "total": 599149625,
+        "verify": 8526459
+      },
+      "systemNanos": 70726000,
+      "userNanos": 534100000
+    },
+    {
+      "allocBytes": 302586200,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 31271330,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 128552400,
+      "memoryBytes": {
+        "rssBytes": 221937664
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 23187584,
+        "attachEleventhVariants": 680208,
+        "concurrentReadersWriter": 8207375,
+        "firstVerifiedAnswers": 11719208,
+        "generationChurn": 19675542,
+        "largeReferences": 40656917,
+        "lazyHydrateTen": 14014958,
+        "open": 15131958,
+        "ordinaryReferences": 2618833,
+        "restoreTenManifests": 963875,
+        "total": 199843458
+      },
+      "systemNanos": 40952000,
+      "userNanos": 114998000
+    },
+    {
+      "allocBytes": 299360880,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 36235483,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 127352704,
+      "memoryBytes": {
+        "rssBytes": 136986624
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 25357084,
+        "attachEleventhVariants": 393167,
+        "concurrentReadersWriter": 9742958,
+        "firstVerifiedAnswers": 14951334,
+        "generationChurn": 27992250,
+        "largeReferences": 55025041,
+        "lazyHydrateTen": 12146292,
+        "open": 11909292,
+        "ordinaryReferences": 2412375,
+        "restoreTenManifests": 1446000,
+        "total": 233020334
+      },
+      "systemNanos": 36100000,
+      "userNanos": 132199000
+    },
+    {
+      "allocBytes": 187430096,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 36235483,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 100942368,
+      "memoryBytes": {
+        "rssBytes": 38305792
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 48676875
+      },
+      "systemNanos": 5594000,
+      "userNanos": 13931000
+    },
+    {
+      "allocBytes": 97374752,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 36235804,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 98137688,
+      "memoryBytes": {
+        "rssBytes": 28557312
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 35485958
+      },
+      "systemNanos": 4104000,
+      "userNanos": 3333000
+    },
+    {
+      "allocBytes": 676136128,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 108652808,
+      "memoryBytes": {
+        "rssBytes": 182468608
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 214708,
+        "durableWrite": 1638539500,
+        "open": 31870333,
+        "readCorpus": 275470500,
+        "total": 1982941416,
+        "verify": 9992750
+      },
+      "systemNanos": 78134000,
+      "userNanos": 1713945000
+    },
+    {
+      "allocBytes": 128797440,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5305080,
+      "memoryBytes": {
+        "rssBytes": 39059456
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 26861166,
+        "attachEleventhVariants": 1021291,
+        "concurrentReadersWriter": 215216208,
+        "firstVerifiedAnswers": 15668416,
+        "generationChurn": 638465125,
+        "largeReferences": 57928541,
+        "lazyHydrateTen": 12808459,
+        "open": 151125,
+        "ordinaryReferences": 581708,
+        "restoreTenManifests": 1460625,
+        "total": 987503125
+      },
+      "systemNanos": 82298000,
+      "userNanos": 173006000
+    },
+    {
+      "allocBytes": 121848760,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2712288,
+      "memoryBytes": {
+        "rssBytes": 35536896
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 34903083,
+        "attachEleventhVariants": 448042,
+        "concurrentReadersWriter": 174117542,
+        "firstVerifiedAnswers": 9623875,
+        "generationChurn": 646851041,
+        "largeReferences": 69450250,
+        "lazyHydrateTen": 12818458,
+        "open": 172208,
+        "ordinaryReferences": 2435959,
+        "restoreTenManifests": 704709,
+        "total": 968081000
+      },
+      "systemNanos": 69634000,
+      "userNanos": 151017000
+    },
+    {
+      "allocBytes": 4830304,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5243136,
+      "memoryBytes": {
+        "rssBytes": 28901376
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 16211625
+      },
+      "systemNanos": 1825000,
+      "userNanos": 15075000
+    },
+    {
+      "allocBytes": 117904,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1254168,
+      "memoryBytes": {
+        "rssBytes": 23461888
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 11675542
+      },
+      "systemNanos": 420000,
+      "userNanos": 120000
+    },
+    {
+      "allocBytes": 343214080,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 60259782,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 192890736,
+      "memoryBytes": {
+        "rssBytes": 192331776
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 203080417,
+        "durableWrite": 161707125,
+        "open": 26942042,
+        "readCorpus": 300798667,
+        "total": 723334583,
+        "verify": 9296750
+      },
+      "systemNanos": 99101000,
+      "userNanos": 509259000
+    },
+    {
+      "allocBytes": 147316400,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 27924201,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 11450984,
+      "memoryBytes": {
+        "rssBytes": 52363264
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 27049583,
+        "attachEleventhVariants": 723250,
+        "concurrentReadersWriter": 95379250,
+        "firstVerifiedAnswers": 17288583,
+        "generationChurn": 259281583,
+        "largeReferences": 57930500,
+        "lazyHydrateTen": 13704167,
+        "open": 16013125,
+        "ordinaryReferences": 1554458,
+        "restoreTenManifests": 836625,
+        "total": 576894666
+      },
+      "systemNanos": 109981000,
+      "userNanos": 268990000
+    },
+    {
+      "allocBytes": 143844800,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 27956862,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5960936,
+      "memoryBytes": {
+        "rssBytes": 45563904
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 16819750,
+        "attachEleventhVariants": 413375,
+        "concurrentReadersWriter": 79889042,
+        "firstVerifiedAnswers": 9452292,
+        "generationChurn": 190894166,
+        "largeReferences": 30416958,
+        "lazyHydrateTen": 10836750,
+        "open": 16886250,
+        "ordinaryReferences": 942833,
+        "restoreTenManifests": 765250,
+        "total": 371213833
+      },
+      "systemNanos": 58424000,
+      "userNanos": 140159000
+    },
+    {
+      "allocBytes": 7127640,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 23037070,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3340872,
+      "memoryBytes": {
+        "rssBytes": 35717120
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 18661333
+      },
+      "systemNanos": 3205000,
+      "userNanos": 10728000
+    },
+    {
+      "allocBytes": 531792,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 23037169,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1673144,
+      "memoryBytes": {
+        "rssBytes": 26902528
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 8989500
+      },
+      "systemNanos": 2249000,
+      "userNanos": 737000
+    },
+    {
+      "allocBytes": 128900560,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3463736,
+      "memoryBytes": {
+        "rssBytes": 220561408
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 5284333,
+        "durableWrite": 198408542,
+        "open": 16934917,
+        "readCorpus": 159860542,
+        "total": 629250292,
+        "verify": 232141084
+      },
+      "systemNanos": 63922000,
+      "userNanos": 608232000
+    },
+    {
+      "allocBytes": 1416306944,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 12333056,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1643248,
+      "memoryBytes": {
+        "rssBytes": 107528192
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2582825875,
+        "attachEleventhVariants": 2428875,
+        "concurrentReadersWriter": 3387434375,
+        "firstVerifiedAnswers": 261699500,
+        "generationChurn": 99072042,
+        "largeReferences": 808166958,
+        "lazyHydrateTen": 1300988167,
+        "open": 20858125,
+        "ordinaryReferences": 6346195667,
+        "restoreTenManifests": 4268834,
+        "total": 15047955625
+      },
+      "systemNanos": 680019000,
+      "userNanos": 25352655000
+    },
+    {
+      "allocBytes": 1417898680,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1789848,
+      "memoryBytes": {
+        "rssBytes": 106299392
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2327582875,
+        "attachEleventhVariants": 1354208,
+        "concurrentReadersWriter": 3279854167,
+        "firstVerifiedAnswers": 226985416,
+        "generationChurn": 107544000,
+        "largeReferences": 784198042,
+        "lazyHydrateTen": 1168061042,
+        "open": 12407458,
+        "ordinaryReferences": 5933605917,
+        "restoreTenManifests": 4050625,
+        "total": 14089323500
+      },
+      "systemNanos": 680291000,
+      "userNanos": 24276828000
+    },
+    {
+      "allocBytes": 18004272,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2149768,
+      "memoryBytes": {
+        "rssBytes": 75464704
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 243724625
+      },
+      "systemNanos": 10354000,
+      "userNanos": 242238000
+    },
+    {
+      "allocBytes": 6152,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 18362368,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1141072,
+      "memoryBytes": {
+        "rssBytes": 84459520
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 143466917
+      },
+      "systemNanos": 8664000,
+      "userNanos": 134112000
+    },
+    {
+      "allocBytes": 124415968,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 61074672,
+      "memoryBytes": {
+        "rssBytes": 263077888
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 4527291,
+        "durableWrite": 263285708,
+        "open": 16186334,
+        "readCorpus": 157883250,
+        "total": 591373917,
+        "verify": 133123209
+      },
+      "systemNanos": 60361000,
+      "userNanos": 598349000
+    },
+    {
+      "allocBytes": 183797568,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 14954496,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2446464,
+      "memoryBytes": {
+        "rssBytes": 99352576
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2372467833,
+        "attachEleventhVariants": 1496500,
+        "concurrentReadersWriter": 51850416,
+        "firstVerifiedAnswers": 132461167,
+        "generationChurn": 98263417,
+        "largeReferences": 62261625,
+        "lazyHydrateTen": 1195325750,
+        "open": 12383417,
+        "ordinaryReferences": 33930959,
+        "restoreTenManifests": 4056250,
+        "total": 4106469583
+      },
+      "systemNanos": 136368000,
+      "userNanos": 4228100000
+    },
+    {
+      "allocBytes": 183969104,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2846144,
+      "memoryBytes": {
+        "rssBytes": 97353728
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2395773584,
+        "attachEleventhVariants": 1462834,
+        "concurrentReadersWriter": 50592667,
+        "firstVerifiedAnswers": 133593458,
+        "generationChurn": 98073375,
+        "largeReferences": 62755333,
+        "lazyHydrateTen": 1186719459,
+        "open": 12314083,
+        "ordinaryReferences": 35245041,
+        "restoreTenManifests": 3986000,
+        "total": 4117815083
+      },
+      "systemNanos": 141539000,
+      "userNanos": 4229063000
+    },
+    {
+      "allocBytes": 8200848,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2462520,
+      "memoryBytes": {
+        "rssBytes": 77971456
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 148395333
+      },
+      "systemNanos": 8619000,
+      "userNanos": 145129000
+    },
+    {
+      "allocBytes": 5944,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 20983808,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1141736,
+      "memoryBytes": {
+        "rssBytes": 84672512
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 143211542
+      },
+      "systemNanos": 7685000,
+      "userNanos": 135048000
+    },
+    {
+      "allocBytes": 190311584,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 46642093,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3327656,
+      "memoryBytes": {
+        "rssBytes": 104169472
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 921750,
+        "durableWrite": 1866043084,
+        "open": 11515541,
+        "readCorpus": 157163416,
+        "total": 2060228291,
+        "verify": 8315917
+      },
+      "systemNanos": 613117000,
+      "userNanos": 477052000
+    },
+    {
+      "allocBytes": 145909848,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46744493,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3164256,
+      "memoryBytes": {
+        "rssBytes": 38125568
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 20730834,
+        "attachEleventhVariants": 255375,
+        "concurrentReadersWriter": 12526084,
+        "firstVerifiedAnswers": 7986166,
+        "generationChurn": 26949834,
+        "largeReferences": 30953250,
+        "lazyHydrateTen": 10914417,
+        "open": 2735834,
+        "ordinaryReferences": 1557250,
+        "restoreTenManifests": 873792,
+        "total": 128571083
+      },
+      "systemNanos": 45582000,
+      "userNanos": 110303000
+    },
+    {
+      "allocBytes": 146341888,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46777261,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 6159024,
+      "memoryBytes": {
+        "rssBytes": 38961152
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 19468458,
+        "attachEleventhVariants": 242875,
+        "concurrentReadersWriter": 16295375,
+        "firstVerifiedAnswers": 7732000,
+        "generationChurn": 30291375,
+        "largeReferences": 31061959,
+        "lazyHydrateTen": 10145583,
+        "open": 641208,
+        "ordinaryReferences": 1517083,
+        "restoreTenManifests": 1002375,
+        "total": 133886500
+      },
+      "systemNanos": 52341000,
+      "userNanos": 116939000
+    },
+    {
+      "allocBytes": 7156160,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 46777261,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3096160,
+      "memoryBytes": {
+        "rssBytes": 31260672
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 9976459
+      },
+      "systemNanos": 2429000,
+      "userNanos": 9396000
+    },
+    {
+      "allocBytes": 10728,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 46777112,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1146304,
+      "memoryBytes": {
+        "rssBytes": 25116672
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 1019958
+      },
+      "systemNanos": 710000,
+      "userNanos": 334000
+    },
+    {
+      "allocBytes": 170583264,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 46714880,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 46490320,
+      "memoryBytes": {
+        "rssBytes": 107839488
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 1174458,
+        "durableWrite": 407581833,
+        "open": 6525125,
+        "readCorpus": 158198084,
+        "total": 598641917,
+        "verify": 8092250
+      },
+      "systemNanos": 300944000,
+      "userNanos": 443558000
+    },
+    {
+      "allocBytes": 192688232,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46817280,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 6177848,
+      "memoryBytes": {
+        "rssBytes": 40386560
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 24100167,
+        "attachEleventhVariants": 250583,
+        "concurrentReadersWriter": 12261792,
+        "firstVerifiedAnswers": 8250917,
+        "generationChurn": 27553042,
+        "largeReferences": 30637458,
+        "lazyHydrateTen": 12863833,
+        "open": 580042,
+        "ordinaryReferences": 1717167,
+        "restoreTenManifests": 982459,
+        "total": 132908584
+      },
+      "systemNanos": 51707000,
+      "userNanos": 122458000
+    },
+    {
+      "allocBytes": 193011232,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46850048,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3140920,
+      "memoryBytes": {
+        "rssBytes": 40796160
+      },
+      "repeat": 2,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 23569916,
+        "attachEleventhVariants": 418417,
+        "concurrentReadersWriter": 13229792,
+        "firstVerifiedAnswers": 8327167,
+        "generationChurn": 25554500,
+        "largeReferences": 30502000,
+        "lazyHydrateTen": 12667750,
+        "open": 652417,
+        "ordinaryReferences": 1572917,
+        "restoreTenManifests": 1108542,
+        "total": 130843500
+      },
+      "systemNanos": 49136000,
+      "userNanos": 125128000
+    },
+    {
+      "allocBytes": 8602512,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 46850048,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 6036408,
+      "memoryBytes": {
+        "rssBytes": 34062336
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 9595958
+      },
+      "systemNanos": 2224000,
+      "userNanos": 9229000
+    },
+    {
+      "allocBytes": 9504,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 46850048,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1145616,
+      "memoryBytes": {
+        "rssBytes": 24985600
+      },
+      "repeat": 2,
+      "stageNanos": {
+        "total": 1040542
+      },
+      "systemNanos": 697000,
+      "userNanos": 331000
+    },
+    {
+      "allocBytes": 170680624,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 46731264,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 46652104,
+      "memoryBytes": {
+        "rssBytes": 108118016
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 1091375,
+        "durableWrite": 404514708,
+        "open": 4410042,
+        "readCorpus": 159599542,
+        "total": 593835000,
+        "verify": 7949000
+      },
+      "systemNanos": 297803000,
+      "userNanos": 444993000
+    },
+    {
+      "allocBytes": 192811616,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46833664,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 6154944,
+      "memoryBytes": {
+        "rssBytes": 40419328
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 22214333,
+        "attachEleventhVariants": 231958,
+        "concurrentReadersWriter": 11860583,
+        "firstVerifiedAnswers": 8248625,
+        "generationChurn": 27311791,
+        "largeReferences": 29934459,
+        "lazyHydrateTen": 11814667,
+        "open": 586667,
+        "ordinaryReferences": 1701125,
+        "restoreTenManifests": 867584,
+        "total": 127569583
+      },
+      "systemNanos": 42301000,
+      "userNanos": 115675000
+    },
+    {
+      "allocBytes": 192664104,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46866432,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3140896,
+      "memoryBytes": {
+        "rssBytes": 39682048
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 22730709,
+        "attachEleventhVariants": 317584,
+        "concurrentReadersWriter": 11957625,
+        "firstVerifiedAnswers": 8067166,
+        "generationChurn": 25558000,
+        "largeReferences": 29695041,
+        "lazyHydrateTen": 11925042,
+        "open": 611250,
+        "ordinaryReferences": 1693583,
+        "restoreTenManifests": 1030083,
+        "total": 127274750
+      },
+      "systemNanos": 42499000,
+      "userNanos": 114739000
+    },
+    {
+      "allocBytes": 8598184,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 46866432,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3091640,
+      "memoryBytes": {
+        "rssBytes": 34504704
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 9493875
+      },
+      "systemNanos": 2077000,
+      "userNanos": 8865000
+    },
+    {
+      "allocBytes": 9504,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 46866432,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1144656,
+      "memoryBytes": {
+        "rssBytes": 25067520
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 958208
+      },
+      "systemNanos": 621000,
+      "userNanos": 322000
+    },
+    {
+      "allocBytes": 190344536,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 46658477,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1726168,
+      "memoryBytes": {
+        "rssBytes": 102547456
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 827625,
+        "durableWrite": 1852699000,
+        "open": 5810792,
+        "readCorpus": 158152042,
+        "total": 2042240875,
+        "verify": 8500084
+      },
+      "systemNanos": 565340000,
+      "userNanos": 456527000
+    },
+    {
+      "allocBytes": 146208736,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46760877,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 973280,
+      "memoryBytes": {
+        "rssBytes": 40255488
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 20437083,
+        "attachEleventhVariants": 244917,
+        "concurrentReadersWriter": 11413792,
+        "firstVerifiedAnswers": 7726917,
+        "generationChurn": 26860292,
+        "largeReferences": 30023208,
+        "lazyHydrateTen": 10015458,
+        "open": 596083,
+        "ordinaryReferences": 1684500,
+        "restoreTenManifests": 1177042,
+        "total": 123093542
+      },
+      "systemNanos": 43210000,
+      "userNanos": 107843000
+    },
+    {
+      "allocBytes": 146516272,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46793645,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3129872,
+      "memoryBytes": {
+        "rssBytes": 39239680
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 20347792,
+        "attachEleventhVariants": 258916,
+        "concurrentReadersWriter": 12690458,
+        "firstVerifiedAnswers": 7795959,
+        "generationChurn": 25411041,
+        "largeReferences": 29827208,
+        "lazyHydrateTen": 10315167,
+        "open": 604500,
+        "ordinaryReferences": 1575750,
+        "restoreTenManifests": 1129708,
+        "total": 122727792
+      },
+      "systemNanos": 42165000,
+      "userNanos": 106745000
+    },
+    {
+      "allocBytes": 7165040,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 46793645,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1715456,
+      "memoryBytes": {
+        "rssBytes": 33374208
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 9730209
+      },
+      "systemNanos": 2226000,
+      "userNanos": 8960000
+    },
+    {
+      "allocBytes": 10568,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 46793496,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1147272,
+      "memoryBytes": {
+        "rssBytes": 25198592
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 879125
+      },
+      "systemNanos": 638000,
+      "userNanos": 294000
+    },
+    {
+      "allocBytes": 124520592,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1824680,
+      "memoryBytes": {
+        "rssBytes": 264159232
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 4610084,
+        "durableWrite": 261832875,
+        "open": 20937083,
+        "readCorpus": 157213042,
+        "total": 586870542,
+        "verify": 126095667
+      },
+      "systemNanos": 60990000,
+      "userNanos": 590918000
+    },
+    {
+      "allocBytes": 183938296,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 14954496,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2431136,
+      "memoryBytes": {
+        "rssBytes": 98533376
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2397360834,
+        "attachEleventhVariants": 1358541,
+        "concurrentReadersWriter": 49089916,
+        "firstVerifiedAnswers": 132562334,
+        "generationChurn": 100439292,
+        "largeReferences": 61920625,
+        "lazyHydrateTen": 1193821958,
+        "open": 12280416,
+        "ordinaryReferences": 34448250,
+        "restoreTenManifests": 3865959,
+        "total": 4130444334
+      },
+      "systemNanos": 136272000,
+      "userNanos": 4247789000
+    },
+    {
+      "allocBytes": 184117968,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2449528,
+      "memoryBytes": {
+        "rssBytes": 98369536
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2323925500,
+        "attachEleventhVariants": 1355500,
+        "concurrentReadersWriter": 46101167,
+        "firstVerifiedAnswers": 134682792,
+        "generationChurn": 91291041,
+        "largeReferences": 62674250,
+        "lazyHydrateTen": 1179410875,
+        "open": 12420041,
+        "ordinaryReferences": 37580792,
+        "restoreTenManifests": 4192625,
+        "total": 4030412334
+      },
+      "systemNanos": 130199000,
+      "userNanos": 4143203000
+    },
+    {
+      "allocBytes": 8211792,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2467368,
+      "memoryBytes": {
+        "rssBytes": 77299712
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 147512458
+      },
+      "systemNanos": 7842000,
+      "userNanos": 144175000
+    },
+    {
+      "allocBytes": 6648,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 20983808,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1142528,
+      "memoryBytes": {
+        "rssBytes": 84328448
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 142239167
+      },
+      "systemNanos": 7668000,
+      "userNanos": 133782000
+    },
+    {
+      "allocBytes": 128672280,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1810272,
+      "memoryBytes": {
+        "rssBytes": 217628672
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 4289833,
+        "durableWrite": 189415625,
+        "open": 21051250,
+        "readCorpus": 157387625,
+        "total": 613488375,
+        "verify": 225932334
+      },
+      "systemNanos": 57869000,
+      "userNanos": 592526000
+    },
+    {
+      "allocBytes": 1416974984,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 12333056,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1333368,
+      "memoryBytes": {
+        "rssBytes": 107233280
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2361901334,
+        "attachEleventhVariants": 1385916,
+        "concurrentReadersWriter": 3106528625,
+        "firstVerifiedAnswers": 225079666,
+        "generationChurn": 97270583,
+        "largeReferences": 781982917,
+        "lazyHydrateTen": 1221063833,
+        "open": 12320625,
+        "ordinaryReferences": 5870229792,
+        "restoreTenManifests": 3730500,
+        "total": 13911645250
+      },
+      "systemNanos": 613837000,
+      "userNanos": 23619442000
+    },
+    {
+      "allocBytes": 1416764776,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2507600,
+      "memoryBytes": {
+        "rssBytes": 108380160
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2394542542,
+        "attachEleventhVariants": 1661750,
+        "concurrentReadersWriter": 4810733708,
+        "firstVerifiedAnswers": 225097125,
+        "generationChurn": 185354041,
+        "largeReferences": 1441959208,
+        "lazyHydrateTen": 1191247583,
+        "open": 13487792,
+        "ordinaryReferences": 6623572209,
+        "restoreTenManifests": 4021542,
+        "total": 17183248500
+      },
+      "systemNanos": 764972000,
+      "userNanos": 29053705000
+    },
+    {
+      "allocBytes": 17998176,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2059784,
+      "memoryBytes": {
+        "rssBytes": 76709888
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 284925167
+      },
+      "systemNanos": 16908000,
+      "userNanos": 274531000
+    },
+    {
+      "allocBytes": 6632,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 18362368,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1142832,
+      "memoryBytes": {
+        "rssBytes": 84934656
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 179756459
+      },
+      "systemNanos": 11647000,
+      "userNanos": 159890000
+    },
+    {
+      "allocBytes": 331546136,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 60263598,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 181117960,
+      "memoryBytes": {
+        "rssBytes": 193495040
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 188625875,
+        "durableWrite": 103005083,
+        "open": 29769958,
+        "readCorpus": 188605084,
+        "total": 540691542,
+        "verify": 7639125
+      },
+      "systemNanos": 76943000,
+      "userNanos": 365084000
+    },
+    {
+      "allocBytes": 149285600,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 27924201,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 12975400,
+      "memoryBytes": {
+        "rssBytes": 54067200
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 23805625,
+        "attachEleventhVariants": 1053583,
+        "concurrentReadersWriter": 68711458,
+        "firstVerifiedAnswers": 14776750,
+        "generationChurn": 239414000,
+        "largeReferences": 33498333,
+        "lazyHydrateTen": 13889875,
+        "open": 9391792,
+        "ordinaryReferences": 711833,
+        "restoreTenManifests": 802000,
+        "total": 471141208
+      },
+      "systemNanos": 108843000,
+      "userNanos": 240410000
+    },
+    {
+      "allocBytes": 144601344,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 27956862,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2319920,
+      "memoryBytes": {
+        "rssBytes": 46923776
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 21125791,
+        "attachEleventhVariants": 511333,
+        "concurrentReadersWriter": 64553500,
+        "firstVerifiedAnswers": 10440750,
+        "generationChurn": 220757125,
+        "largeReferences": 36884083,
+        "lazyHydrateTen": 15161875,
+        "open": 11330166,
+        "ordinaryReferences": 1087542,
+        "restoreTenManifests": 800833,
+        "total": 399395458
+      },
+      "systemNanos": 73809000,
+      "userNanos": 170599000
+    },
+    {
+      "allocBytes": 7130120,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 23037070,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3336008,
+      "memoryBytes": {
+        "rssBytes": 36847616
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 22669084
+      },
+      "systemNanos": 6383000,
+      "userNanos": 14917000
+    },
+    {
+      "allocBytes": 537464,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 23037169,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1672880,
+      "memoryBytes": {
+        "rssBytes": 26820608
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 9447667
+      },
+      "systemNanos": 3178000,
+      "userNanos": 1227000
+    },
+    {
+      "allocBytes": 675946640,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 146728600,
+      "memoryBytes": {
+        "rssBytes": 176013312
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 146708,
+        "durableWrite": 1368365250,
+        "open": 5395375,
+        "readCorpus": 169059542,
+        "total": 1572248750,
+        "verify": 10337792
+      },
+      "systemNanos": 80270000,
+      "userNanos": 1378542000
+    },
+    {
+      "allocBytes": 128387872,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1986056,
+      "memoryBytes": {
+        "rssBytes": 36536320
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 29310958,
+        "attachEleventhVariants": 514500,
+        "concurrentReadersWriter": 159386584,
+        "firstVerifiedAnswers": 15628000,
+        "generationChurn": 544361750,
+        "largeReferences": 48536709,
+        "lazyHydrateTen": 11665291,
+        "open": 188334,
+        "ordinaryReferences": 579208,
+        "restoreTenManifests": 1474750,
+        "total": 826599583
+      },
+      "systemNanos": 99107000,
+      "userNanos": 161720000
+    },
+    {
+      "allocBytes": 121881096,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5368824,
+      "memoryBytes": {
+        "rssBytes": 35635200
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 19748375,
+        "attachEleventhVariants": 212208,
+        "concurrentReadersWriter": 132057708,
+        "firstVerifiedAnswers": 7929833,
+        "generationChurn": 446042416,
+        "largeReferences": 33530833,
+        "lazyHydrateTen": 10849125,
+        "open": 73666,
+        "ordinaryReferences": 1417208,
+        "restoreTenManifests": 710750,
+        "total": 670345917
+      },
+      "systemNanos": 80062000,
+      "userNanos": 133842000
+    },
+    {
+      "allocBytes": 4835208,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5241744,
+      "memoryBytes": {
+        "rssBytes": 28819456
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 9223833
+      },
+      "systemNanos": 1414000,
+      "userNanos": 8978000
+    },
+    {
+      "allocBytes": 117280,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1253528,
+      "memoryBytes": {
+        "rssBytes": 23494656
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 2622291
+      },
+      "systemNanos": 498000,
+      "userNanos": 123000
+    },
+    {
+      "allocBytes": 434015768,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 26308057,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 228876368,
+      "memoryBytes": {
+        "rssBytes": 299827200
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 64532583,
+        "durableWrite": 202526209,
+        "open": 7178041,
+        "readCorpus": 189707667,
+        "total": 494271750,
+        "verify": 10330792
+      },
+      "systemNanos": 90772000,
+      "userNanos": 475754000
+    },
+    {
+      "allocBytes": 302236184,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 31271413,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 125517096,
+      "memoryBytes": {
+        "rssBytes": 139378688
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 27194875,
+        "attachEleventhVariants": 439875,
+        "concurrentReadersWriter": 17831666,
+        "firstVerifiedAnswers": 10573208,
+        "generationChurn": 21138958,
+        "largeReferences": 53772542,
+        "lazyHydrateTen": 13511125,
+        "open": 3975166,
+        "ordinaryReferences": 5441250,
+        "restoreTenManifests": 1662500,
+        "total": 198636917
+      },
+      "systemNanos": 34813000,
+      "userNanos": 113978000
+    },
+    {
+      "allocBytes": 299057128,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 36235566,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 128817408,
+      "memoryBytes": {
+        "rssBytes": 135675904
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 21065625,
+        "attachEleventhVariants": 998500,
+        "concurrentReadersWriter": 7545667,
+        "firstVerifiedAnswers": 12584458,
+        "generationChurn": 21236959,
+        "largeReferences": 30724042,
+        "lazyHydrateTen": 12945042,
+        "open": 5387334,
+        "ordinaryReferences": 2254542,
+        "restoreTenManifests": 2579833,
+        "total": 151568500
+      },
+      "systemNanos": 52629000,
+      "userNanos": 108948000
+    },
+    {
+      "allocBytes": 187448576,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 36235566,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 100958968,
+      "memoryBytes": {
+        "rssBytes": 38961152
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 17019458
+      },
+      "systemNanos": 6148000,
+      "userNanos": 13351000
+    },
+    {
+      "allocBytes": 97387640,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 36235887,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 98151368,
+      "memoryBytes": {
+        "rssBytes": 28868608
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 8414167
+      },
+      "systemNanos": 5219000,
+      "userNanos": 3717000
+    },
+    {
+      "allocBytes": 319620304,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 29687855,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5664520,
+      "memoryBytes": {
+        "rssBytes": 83853312
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 167,
+        "durableWrite": 162397861375,
+        "open": 8361208,
+        "readCorpus": 219488708,
+        "total": 162659191458,
+        "verify": 11063583
+      },
+      "systemNanos": 27509858000,
+      "userNanos": 2443364000
+    },
+    {
+      "allocBytes": 144667536,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 29753723,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5709384,
+      "memoryBytes": {
+        "rssBytes": 32473088
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 17719291,
+        "attachEleventhVariants": 264333,
+        "concurrentReadersWriter": 202827500,
+        "firstVerifiedAnswers": 7702084,
+        "generationChurn": 391508458,
+        "largeReferences": 30660458,
+        "lazyHydrateTen": 8688792,
+        "open": 1667,
+        "ordinaryReferences": 12681875,
+        "restoreTenManifests": 831208,
+        "total": 693691875
+      },
+      "systemNanos": 169577000,
+      "userNanos": 113817000
+    },
+    {
+      "allocBytes": 144187240,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 29753723,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2830392,
+      "memoryBytes": {
+        "rssBytes": 31686656
+      },
+      "repeat": 3,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 16751667,
+        "attachEleventhVariants": 266041,
+        "concurrentReadersWriter": 191436875,
+        "firstVerifiedAnswers": 7746000,
+        "generationChurn": 283430208,
+        "largeReferences": 30523375,
+        "lazyHydrateTen": 8873750,
+        "open": 2041,
+        "ordinaryReferences": 12221125,
+        "restoreTenManifests": 906959,
+        "total": 568291208
+      },
+      "systemNanos": 123853000,
+      "userNanos": 100983000
+    },
+    {
+      "allocBytes": 6730488,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 29754564,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1316792,
+      "memoryBytes": {
+        "rssBytes": 30572544
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 8645166
+      },
+      "systemNanos": 1621000,
+      "userNanos": 8288000
+    },
+    {
+      "allocBytes": 1744,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 29754415,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1144176,
+      "memoryBytes": {
+        "rssBytes": 23396352
+      },
+      "repeat": 3,
+      "stageNanos": {
+        "total": 191334
+      },
+      "systemNanos": 234000,
+      "userNanos": 27000
+    },
+    {
+      "allocBytes": 319765040,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 29687855,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 41809760,
+      "memoryBytes": {
+        "rssBytes": 95846400
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 42,
+        "durableWrite": 343448455000,
+        "open": 42748333,
+        "readCorpus": 174768209,
+        "total": 343692950291,
+        "verify": 10122750
+      },
+      "systemNanos": 78624850000,
+      "userNanos": 5868389000
+    },
+    {
+      "allocBytes": 144790400,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 29753723,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5706376,
+      "memoryBytes": {
+        "rssBytes": 31670272
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 16885417,
+        "attachEleventhVariants": 231167,
+        "concurrentReadersWriter": 135759584,
+        "firstVerifiedAnswers": 7520583,
+        "generationChurn": 382593667,
+        "largeReferences": 29759875,
+        "lazyHydrateTen": 8881084,
+        "open": 2084,
+        "ordinaryReferences": 11171458,
+        "restoreTenManifests": 1011916,
+        "total": 605874583
+      },
+      "systemNanos": 110175000,
+      "userNanos": 98251000
+    },
+    {
+      "allocBytes": 144657792,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 29753723,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5705872,
+      "memoryBytes": {
+        "rssBytes": 34062336
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 38790292,
+        "attachEleventhVariants": 745209,
+        "concurrentReadersWriter": 197738166,
+        "firstVerifiedAnswers": 14494916,
+        "generationChurn": 429459917,
+        "largeReferences": 49470834,
+        "lazyHydrateTen": 18767291,
+        "open": 6750,
+        "ordinaryReferences": 25288750,
+        "restoreTenManifests": 2364291,
+        "total": 789595334
+      },
+      "systemNanos": 197480000,
+      "userNanos": 153498000
+    },
+    {
+      "allocBytes": 6720504,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 29754564,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1306536,
+      "memoryBytes": {
+        "rssBytes": 30113792
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 7860291
+      },
+      "systemNanos": 1505000,
+      "userNanos": 7614000
+    },
+    {
+      "allocBytes": 1744,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 29754415,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1137008,
+      "memoryBytes": {
+        "rssBytes": 23347200
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 779375
+      },
+      "systemNanos": 290000,
+      "userNanos": 28000
+    },
+    {
+      "allocBytes": 433350112,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 26307914,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 228580000,
+      "memoryBytes": {
+        "rssBytes": 294551552
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 57233875,
+        "durableWrite": 131220875,
+        "open": 27892875,
+        "readCorpus": 152095833,
+        "total": 390638458,
+        "verify": 7745041
+      },
+      "systemNanos": 58682000,
+      "userNanos": 347204000
+    },
+    {
+      "allocBytes": 302490600,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 31271270,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 131555056,
+      "memoryBytes": {
+        "rssBytes": 137428992
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 17288125,
+        "attachEleventhVariants": 318500,
+        "concurrentReadersWriter": 6965750,
+        "firstVerifiedAnswers": 7395500,
+        "generationChurn": 17442875,
+        "largeReferences": 28578208,
+        "lazyHydrateTen": 8686750,
+        "open": 6033250,
+        "ordinaryReferences": 1515459,
+        "restoreTenManifests": 955709,
+        "total": 137241875
+      },
+      "systemNanos": 31627000,
+      "userNanos": 86361000
+    },
+    {
+      "allocBytes": 298826472,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 36235423,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 127050488,
+      "memoryBytes": {
+        "rssBytes": 136921088
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 15439250,
+        "attachEleventhVariants": 396875,
+        "concurrentReadersWriter": 6763334,
+        "firstVerifiedAnswers": 7266625,
+        "generationChurn": 18058584,
+        "largeReferences": 28153417,
+        "lazyHydrateTen": 8317334,
+        "open": 14421583,
+        "ordinaryReferences": 1510375,
+        "restoreTenManifests": 964209,
+        "total": 143157959
+      },
+      "systemNanos": 30091000,
+      "userNanos": 84130000
+    },
+    {
+      "allocBytes": 187453992,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 36235423,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 100964176,
+      "memoryBytes": {
+        "rssBytes": 38879232
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 25426208
+      },
+      "systemNanos": 3496000,
+      "userNanos": 10414000
+    },
+    {
+      "allocBytes": 97383616,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 36235744,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 98147680,
+      "memoryBytes": {
+        "rssBytes": 28622848
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 38429583
+      },
+      "systemNanos": 3057000,
+      "userNanos": 2108000
+    },
+    {
+      "allocBytes": 675868408,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 121631488,
+      "memoryBytes": {
+        "rssBytes": 172703744
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 74584,
+        "durableWrite": 996195708,
+        "open": 39695584,
+        "readCorpus": 149581916,
+        "total": 1212022917,
+        "verify": 7019958
+      },
+      "systemNanos": 42912000,
+      "userNanos": 1065389000
+    },
+    {
+      "allocBytes": 127575864,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5342320,
+      "memoryBytes": {
+        "rssBytes": 35160064
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 11625833,
+        "attachEleventhVariants": 166292,
+        "concurrentReadersWriter": 181156583,
+        "firstVerifiedAnswers": 6611166,
+        "generationChurn": 675558000,
+        "largeReferences": 27363709,
+        "lazyHydrateTen": 6010958,
+        "open": 65959,
+        "ordinaryReferences": 489083,
+        "restoreTenManifests": 590000,
+        "total": 947996083
+      },
+      "systemNanos": 170103000,
+      "userNanos": 161129000
+    },
+    {
+      "allocBytes": 121880336,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1833400,
+      "memoryBytes": {
+        "rssBytes": 35389440
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 13403333,
+        "attachEleventhVariants": 234750,
+        "concurrentReadersWriter": 156255167,
+        "firstVerifiedAnswers": 9874666,
+        "generationChurn": 683784458,
+        "largeReferences": 27272834,
+        "lazyHydrateTen": 8184833,
+        "open": 118583,
+        "ordinaryReferences": 528625,
+        "restoreTenManifests": 878250,
+        "total": 941171625
+      },
+      "systemNanos": 166998000,
+      "userNanos": 163692000
+    },
+    {
+      "allocBytes": 4829824,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5237560,
+      "memoryBytes": {
+        "rssBytes": 28835840
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 8381958
+      },
+      "systemNanos": 1066000,
+      "userNanos": 8191000
+    },
+    {
+      "allocBytes": 117904,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1254320,
+      "memoryBytes": {
+        "rssBytes": 23494656
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 4422917
+      },
+      "systemNanos": 452000,
+      "userNanos": 93000
+    },
+    {
+      "allocBytes": 330507312,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 60264135,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 179950416,
+      "memoryBytes": {
+        "rssBytes": 192610304
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 110583167,
+        "durableWrite": 90123625,
+        "open": 14216125,
+        "readCorpus": 150722292,
+        "total": 387810417,
+        "verify": 7103833
+      },
+      "systemNanos": 52550000,
+      "userNanos": 311367000
+    },
+    {
+      "allocBytes": 147465000,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 27924201,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 12866248,
+      "memoryBytes": {
+        "rssBytes": 49299456
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 14710792,
+        "attachEleventhVariants": 339334,
+        "concurrentReadersWriter": 83519875,
+        "firstVerifiedAnswers": 8382083,
+        "generationChurn": 279186000,
+        "largeReferences": 27289042,
+        "lazyHydrateTen": 7795750,
+        "open": 12691916,
+        "ordinaryReferences": 774917,
+        "restoreTenManifests": 698209,
+        "total": 508553958
+      },
+      "systemNanos": 76698000,
+      "userNanos": 203520000
+    },
+    {
+      "allocBytes": 143979680,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 27956862,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5947304,
+      "memoryBytes": {
+        "rssBytes": 45957120
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 14192625,
+        "attachEleventhVariants": 321834,
+        "concurrentReadersWriter": 87527500,
+        "firstVerifiedAnswers": 8544542,
+        "generationChurn": 234182667,
+        "largeReferences": 27570000,
+        "lazyHydrateTen": 8518209,
+        "open": 17438750,
+        "ordinaryReferences": 762750,
+        "restoreTenManifests": 810208,
+        "total": 423628041
+      },
+      "systemNanos": 48368000,
+      "userNanos": 128134000
+    },
+    {
+      "allocBytes": 7126816,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 23037070,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3334792,
+      "memoryBytes": {
+        "rssBytes": 35373056
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 24604000
+      },
+      "systemNanos": 3374000,
+      "userNanos": 10514000
+    },
+    {
+      "allocBytes": 536984,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 23037169,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1672400,
+      "memoryBytes": {
+        "rssBytes": 26836992
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 12909042
+      },
+      "systemNanos": 2154000,
+      "userNanos": 806000
+    },
+    {
+      "allocBytes": 128771864,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2876832,
+      "memoryBytes": {
+        "rssBytes": 218152960
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 4134000,
+        "durableWrite": 176244708,
+        "open": 18980334,
+        "readCorpus": 149322625,
+        "total": 580443708,
+        "verify": 217378792
+      },
+      "systemNanos": 50179000,
+      "userNanos": 567948000
+    },
+    {
+      "allocBytes": 1415501920,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 12333056,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3040336,
+      "memoryBytes": {
+        "rssBytes": 103694336
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2194193750,
+        "attachEleventhVariants": 1022459,
+        "concurrentReadersWriter": 3011142750,
+        "firstVerifiedAnswers": 209610292,
+        "generationChurn": 94189667,
+        "largeReferences": 752810125,
+        "lazyHydrateTen": 1092312417,
+        "open": 11479542,
+        "ordinaryReferences": 5817216833,
+        "restoreTenManifests": 3561167,
+        "total": 13408201250
+      },
+      "systemNanos": 530242000,
+      "userNanos": 22787620000
+    },
+    {
+      "allocBytes": 1416228928,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2802096,
+      "memoryBytes": {
+        "rssBytes": 104497152
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2228238583,
+        "attachEleventhVariants": 1077666,
+        "concurrentReadersWriter": 3641947542,
+        "firstVerifiedAnswers": 210192333,
+        "generationChurn": 97773292,
+        "largeReferences": 784119583,
+        "lazyHydrateTen": 1106035625,
+        "open": 13122958,
+        "ordinaryReferences": 5752144542,
+        "restoreTenManifests": 3555500,
+        "total": 14066711041
+      },
+      "systemNanos": 575008000,
+      "userNanos": 25248535000
+    },
+    {
+      "allocBytes": 18000032,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1618008,
+      "memoryBytes": {
+        "rssBytes": 75546624
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 238410375
+      },
+      "systemNanos": 10268000,
+      "userNanos": 237893000
+    },
+    {
+      "allocBytes": 6632,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 18362368,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1142792,
+      "memoryBytes": {
+        "rssBytes": 83918848
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 140704375
+      },
+      "systemNanos": 7343000,
+      "userNanos": 131895000
+    },
+    {
+      "allocBytes": 124603312,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 61111040,
+      "memoryBytes": {
+        "rssBytes": 266469376
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 8522875,
+        "durableWrite": 391839792,
+        "open": 21975792,
+        "readCorpus": 158749875,
+        "total": 814037959,
+        "verify": 216401416
+      },
+      "systemNanos": 68239000,
+      "userNanos": 745820000
+    },
+    {
+      "allocBytes": 184262888,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 14954496,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2638944,
+      "memoryBytes": {
+        "rssBytes": 101105664
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2743261125,
+        "attachEleventhVariants": 1920459,
+        "concurrentReadersWriter": 66324959,
+        "firstVerifiedAnswers": 206586333,
+        "generationChurn": 110899125,
+        "largeReferences": 64796541,
+        "lazyHydrateTen": 1664412708,
+        "open": 17872209,
+        "ordinaryReferences": 33389084,
+        "restoreTenManifests": 10850750,
+        "total": 5070014292
+      },
+      "systemNanos": 232338000,
+      "userNanos": 5059425000
+    },
+    {
+      "allocBytes": 185927672,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2420496,
+      "memoryBytes": {
+        "rssBytes": 87605248
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 3303424459,
+        "attachEleventhVariants": 4695875,
+        "concurrentReadersWriter": 141686333,
+        "firstVerifiedAnswers": 162240041,
+        "generationChurn": 330494625,
+        "largeReferences": 139874375,
+        "lazyHydrateTen": 1549187083,
+        "open": 14256667,
+        "ordinaryReferences": 111668291,
+        "restoreTenManifests": 11769000,
+        "total": 5985598416
+      },
+      "systemNanos": 328390000,
+      "userNanos": 5809177000
+    },
+    {
+      "allocBytes": 8200416,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2456168,
+      "memoryBytes": {
+        "rssBytes": 78643200
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 217443375
+      },
+      "systemNanos": 18059000,
+      "userNanos": 200234000
+    },
+    {
+      "allocBytes": 11744,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 20983808,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1147216,
+      "memoryBytes": {
+        "rssBytes": 84557824
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 243247417
+      },
+      "systemNanos": 17867000,
+      "userNanos": 211347000
+    },
+    {
+      "allocBytes": 190821440,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 46621613,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 42978968,
+      "memoryBytes": {
+        "rssBytes": 104284160
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 912333,
+        "durableWrite": 2807135333,
+        "open": 26258250,
+        "readCorpus": 214972834,
+        "total": 3080960500,
+        "verify": 8260583
+      },
+      "systemNanos": 772491000,
+      "userNanos": 618809000
+    },
+    {
+      "allocBytes": 145946960,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46724013,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3142800,
+      "memoryBytes": {
+        "rssBytes": 38535168
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 26328167,
+        "attachEleventhVariants": 329041,
+        "concurrentReadersWriter": 12251958,
+        "firstVerifiedAnswers": 8291958,
+        "generationChurn": 28079958,
+        "largeReferences": 31157833,
+        "lazyHydrateTen": 13213208,
+        "open": 692709,
+        "ordinaryReferences": 1631833,
+        "restoreTenManifests": 1417875,
+        "total": 160988375
+      },
+      "systemNanos": 57258000,
+      "userNanos": 121412000
+    },
+    {
+      "allocBytes": 146981672,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46756781,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 6150848,
+      "memoryBytes": {
+        "rssBytes": 38240256
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 24735167,
+        "attachEleventhVariants": 265833,
+        "concurrentReadersWriter": 20097708,
+        "firstVerifiedAnswers": 9366041,
+        "generationChurn": 42061584,
+        "largeReferences": 68424708,
+        "lazyHydrateTen": 11567250,
+        "open": 635666,
+        "ordinaryReferences": 1592834,
+        "restoreTenManifests": 1558041,
+        "total": 197326750
+      },
+      "systemNanos": 61538000,
+      "userNanos": 138485000
+    },
+    {
+      "allocBytes": 7149496,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 46756781,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2973656,
+      "memoryBytes": {
+        "rssBytes": 33325056
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 16109750
+      },
+      "systemNanos": 3711000,
+      "userNanos": 13084000
+    },
+    {
+      "allocBytes": 10456,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 46756632,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1146000,
+      "memoryBytes": {
+        "rssBytes": 25247744
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 4837583
+      },
+      "systemNanos": 1937000,
+      "userNanos": 673000
+    },
+    {
+      "allocBytes": 170228736,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 46804992,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 48115944,
+      "memoryBytes": {
+        "rssBytes": 109264896
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 1481750,
+        "durableWrite": 511999667,
+        "open": 11174625,
+        "readCorpus": 164157167,
+        "total": 722162792,
+        "verify": 13477166
+      },
+      "systemNanos": 354948000,
+      "userNanos": 551402000
+    },
+    {
+      "allocBytes": 193096744,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46907392,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 6090184,
+      "memoryBytes": {
+        "rssBytes": 39436288
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 55266417,
+        "attachEleventhVariants": 838958,
+        "concurrentReadersWriter": 30019916,
+        "firstVerifiedAnswers": 14861333,
+        "generationChurn": 67646083,
+        "largeReferences": 55712792,
+        "lazyHydrateTen": 23692833,
+        "open": 717500,
+        "ordinaryReferences": 2804833,
+        "restoreTenManifests": 2474625,
+        "total": 304578042
+      },
+      "systemNanos": 90317000,
+      "userNanos": 179953000
+    },
+    {
+      "allocBytes": 193587224,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46940160,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3209720,
+      "memoryBytes": {
+        "rssBytes": 41877504
+      },
+      "repeat": 4,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 35771583,
+        "attachEleventhVariants": 271792,
+        "concurrentReadersWriter": 36887375,
+        "firstVerifiedAnswers": 14578541,
+        "generationChurn": 53423875,
+        "largeReferences": 52462042,
+        "lazyHydrateTen": 18682542,
+        "open": 823917,
+        "ordinaryReferences": 1789458,
+        "restoreTenManifests": 1234875,
+        "total": 243013334
+      },
+      "systemNanos": 81102000,
+      "userNanos": 166744000
+    },
+    {
+      "allocBytes": 8597592,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 46940160,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3090952,
+      "memoryBytes": {
+        "rssBytes": 35143680
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 11978583
+      },
+      "systemNanos": 3283000,
+      "userNanos": 10667000
+    },
+    {
+      "allocBytes": 9344,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 46940160,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1150480,
+      "memoryBytes": {
+        "rssBytes": 25067520
+      },
+      "repeat": 4,
+      "stageNanos": {
+        "total": 1572208
+      },
+      "systemNanos": 1147000,
+      "userNanos": 543000
+    },
+    {
+      "allocBytes": 171837960,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 46817280,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 46924408,
+      "memoryBytes": {
+        "rssBytes": 116129792
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 1655792,
+        "durableWrite": 606000500,
+        "open": 16114083,
+        "readCorpus": 183933167,
+        "total": 834815875,
+        "verify": 9021000
+      },
+      "systemNanos": 397386000,
+      "userNanos": 586112000
+    },
+    {
+      "allocBytes": 192340712,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46919680,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3129352,
+      "memoryBytes": {
+        "rssBytes": 41271296
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 74501458,
+        "attachEleventhVariants": 946625,
+        "concurrentReadersWriter": 26893375,
+        "firstVerifiedAnswers": 13699875,
+        "generationChurn": 64388834,
+        "largeReferences": 49537000,
+        "lazyHydrateTen": 36029750,
+        "open": 1743917,
+        "ordinaryReferences": 4433459,
+        "restoreTenManifests": 1939708,
+        "total": 300004834
+      },
+      "systemNanos": 98825000,
+      "userNanos": 185594000
+    },
+    {
+      "allocBytes": 192619760,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46952448,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3351048,
+      "memoryBytes": {
+        "rssBytes": 40435712
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 49682000,
+        "attachEleventhVariants": 759041,
+        "concurrentReadersWriter": 21614875,
+        "firstVerifiedAnswers": 13729417,
+        "generationChurn": 31492625,
+        "largeReferences": 56905000,
+        "lazyHydrateTen": 30473916,
+        "open": 4015292,
+        "ordinaryReferences": 4028417,
+        "restoreTenManifests": 3647500,
+        "total": 239087583
+      },
+      "systemNanos": 76947000,
+      "userNanos": 190626000
+    },
+    {
+      "allocBytes": 8591872,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 46952448,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 6025784,
+      "memoryBytes": {
+        "rssBytes": 33488896
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 19235792
+      },
+      "systemNanos": 3850000,
+      "userNanos": 16878000
+    },
+    {
+      "allocBytes": 9344,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 46952448,
+      "engine": "sqlite-inline",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1145288,
+      "memoryBytes": {
+        "rssBytes": 25051136
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 1328750
+      },
+      "systemNanos": 810000,
+      "userNanos": 376000
+    },
+    {
+      "allocBytes": 190021080,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 46597037,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3149944,
+      "memoryBytes": {
+        "rssBytes": 105119744
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 819875,
+        "durableWrite": 2205588750,
+        "open": 23408584,
+        "readCorpus": 200451666,
+        "total": 2457727209,
+        "verify": 9116500
+      },
+      "systemNanos": 601784000,
+      "userNanos": 563425000
+    },
+    {
+      "allocBytes": 146834784,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46699437,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3209832,
+      "memoryBytes": {
+        "rssBytes": 38813696
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 22155542,
+        "attachEleventhVariants": 260416,
+        "concurrentReadersWriter": 16650584,
+        "firstVerifiedAnswers": 7954333,
+        "generationChurn": 34300709,
+        "largeReferences": 45224000,
+        "lazyHydrateTen": 11313292,
+        "open": 675250,
+        "ordinaryReferences": 2311542,
+        "restoreTenManifests": 845875,
+        "total": 156296667
+      },
+      "systemNanos": 63624000,
+      "userNanos": 144388000
+    },
+    {
+      "allocBytes": 146673168,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 46732205,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 6154096,
+      "memoryBytes": {
+        "rssBytes": 38551552
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 31755459,
+        "attachEleventhVariants": 251959,
+        "concurrentReadersWriter": 16551417,
+        "firstVerifiedAnswers": 8517375,
+        "generationChurn": 30849208,
+        "largeReferences": 38063833,
+        "lazyHydrateTen": 11850542,
+        "open": 681959,
+        "ordinaryReferences": 1601584,
+        "restoreTenManifests": 867125,
+        "total": 156920375
+      },
+      "systemNanos": 67149000,
+      "userNanos": 142175000
+    },
+    {
+      "allocBytes": 7144832,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 46732205,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1732840,
+      "memoryBytes": {
+        "rssBytes": 32555008
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 11902500
+      },
+      "systemNanos": 2889000,
+      "userNanos": 10690000
+    },
+    {
+      "allocBytes": 10728,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 46732056,
+      "engine": "sqlite-cas",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1147000,
+      "memoryBytes": {
+        "rssBytes": 24887296
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 2318833
+      },
+      "systemNanos": 1812000,
+      "userNanos": 603000
+    },
+    {
+      "allocBytes": 124599352,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 57037368,
+      "memoryBytes": {
+        "rssBytes": 270106624
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 4526875,
+        "durableWrite": 283618417,
+        "open": 26903208,
+        "readCorpus": 169528750,
+        "total": 644705292,
+        "verify": 142859083
+      },
+      "systemNanos": 83441000,
+      "userNanos": 640812000
+    },
+    {
+      "allocBytes": 184122640,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 14954496,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2642528,
+      "memoryBytes": {
+        "rssBytes": 99123200
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2466939708,
+        "attachEleventhVariants": 1401500,
+        "concurrentReadersWriter": 47881708,
+        "firstVerifiedAnswers": 138852625,
+        "generationChurn": 93554000,
+        "largeReferences": 67794125,
+        "lazyHydrateTen": 1272129375,
+        "open": 12673500,
+        "ordinaryReferences": 33715458,
+        "restoreTenManifests": 3988083,
+        "total": 4277447542
+      },
+      "systemNanos": 152415000,
+      "userNanos": 4366696000
+    },
+    {
+      "allocBytes": 184574464,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2976520,
+      "memoryBytes": {
+        "rssBytes": 100466688
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 3103219583,
+        "attachEleventhVariants": 1593209,
+        "concurrentReadersWriter": 74212708,
+        "firstVerifiedAnswers": 125495333,
+        "generationChurn": 249947084,
+        "largeReferences": 66345416,
+        "lazyHydrateTen": 1199019958,
+        "open": 12194542,
+        "ordinaryReferences": 35366250,
+        "restoreTenManifests": 3703292,
+        "total": 5043695291
+      },
+      "systemNanos": 254037000,
+      "userNanos": 5072640000
+    },
+    {
+      "allocBytes": 8217376,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 14430208,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2467288,
+      "memoryBytes": {
+        "rssBytes": 81133568
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 191986125
+      },
+      "systemNanos": 15321000,
+      "userNanos": 186000000
+    },
+    {
+      "allocBytes": 6536,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 20983808,
+      "engine": "duckdb-structured",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1142832,
+      "memoryBytes": {
+        "rssBytes": 84262912
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 169266625
+      },
+      "systemNanos": 10172000,
+      "userNanos": 158753000
+    },
+    {
+      "allocBytes": 128806704,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1451568,
+      "memoryBytes": {
+        "rssBytes": 229523456
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 4119250,
+        "durableWrite": 294292500,
+        "open": 20635083,
+        "readCorpus": 182479000,
+        "total": 775333500,
+        "verify": 258313291
+      },
+      "systemNanos": 92708000,
+      "userNanos": 761163000
+    },
+    {
+      "allocBytes": 1417261936,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 12333056,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2484176,
+      "memoryBytes": {
+        "rssBytes": 105529344
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2563340916,
+        "attachEleventhVariants": 3546542,
+        "concurrentReadersWriter": 4422413250,
+        "firstVerifiedAnswers": 277543250,
+        "generationChurn": 217211833,
+        "largeReferences": 1171415583,
+        "lazyHydrateTen": 1408252125,
+        "open": 17187209,
+        "ordinaryReferences": 6175895583,
+        "restoreTenManifests": 5165000,
+        "total": 16525282833
+      },
+      "systemNanos": 696728000,
+      "userNanos": 28554511000
+    },
+    {
+      "allocBytes": 1416473320,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3290208,
+      "memoryBytes": {
+        "rssBytes": 105283584
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 2314759333,
+        "attachEleventhVariants": 1284375,
+        "concurrentReadersWriter": 3841962583,
+        "firstVerifiedAnswers": 227800833,
+        "generationChurn": 95549458,
+        "largeReferences": 1208860333,
+        "lazyHydrateTen": 1262969625,
+        "open": 13952792,
+        "ordinaryReferences": 6264624167,
+        "restoreTenManifests": 4015916,
+        "total": 15474908375
+      },
+      "systemNanos": 591127000,
+      "userNanos": 26590755000
+    },
+    {
+      "allocBytes": 17987400,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 11808768,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 978992,
+      "memoryBytes": {
+        "rssBytes": 75366400
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 232815958
+      },
+      "systemNanos": 10363000,
+      "userNanos": 231276000
+    },
+    {
+      "allocBytes": 6520,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 18362368,
+      "engine": "duckdb-artifact",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1142400,
+      "memoryBytes": {
+        "rssBytes": 84148224
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 142556792
+      },
+      "systemNanos": 9236000,
+      "userNanos": 129566000
+    },
+    {
+      "allocBytes": 329863088,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 60264198,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 179678032,
+      "memoryBytes": {
+        "rssBytes": 192774144
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 154699833,
+        "durableWrite": 91387417,
+        "open": 15616167,
+        "readCorpus": 154408875,
+        "total": 438183458,
+        "verify": 7205375
+      },
+      "systemNanos": 55221000,
+      "userNanos": 320021000
+    },
+    {
+      "allocBytes": 147733264,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 27924201,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 13226440,
+      "memoryBytes": {
+        "rssBytes": 49971200
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 15067750,
+        "attachEleventhVariants": 321958,
+        "concurrentReadersWriter": 80104459,
+        "firstVerifiedAnswers": 8937042,
+        "generationChurn": 251780125,
+        "largeReferences": 28641959,
+        "lazyHydrateTen": 8137625,
+        "open": 13317875,
+        "ordinaryReferences": 789375,
+        "restoreTenManifests": 727458,
+        "total": 467329208
+      },
+      "systemNanos": 66184000,
+      "userNanos": 179113000
+    },
+    {
+      "allocBytes": 144240664,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 27956862,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2373368,
+      "memoryBytes": {
+        "rssBytes": 45514752
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 19912459,
+        "attachEleventhVariants": 478417,
+        "concurrentReadersWriter": 106532208,
+        "firstVerifiedAnswers": 9610834,
+        "generationChurn": 264020625,
+        "largeReferences": 36611750,
+        "lazyHydrateTen": 10883625,
+        "open": 13095417,
+        "ordinaryReferences": 1013000,
+        "restoreTenManifests": 790500,
+        "total": 479564042
+      },
+      "systemNanos": 63535000,
+      "userNanos": 152744000
+    },
+    {
+      "allocBytes": 7125496,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 23037070,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 3333824,
+      "memoryBytes": {
+        "rssBytes": 36159488
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 20787250
+      },
+      "systemNanos": 4606000,
+      "userNanos": 11687000
+    },
+    {
+      "allocBytes": 537480,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 23037169,
+      "engine": "pebble",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1673776,
+      "memoryBytes": {
+        "rssBytes": 26886144
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 10313000
+      },
+      "systemNanos": 2613000,
+      "userNanos": 1018000
+    },
+    {
+      "allocBytes": 676049752,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 40680576,
+      "memoryBytes": {
+        "rssBytes": 175259648
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 99834,
+        "durableWrite": 1127608625,
+        "open": 9165958,
+        "readCorpus": 183709500,
+        "total": 1348168292,
+        "verify": 7642333
+      },
+      "systemNanos": 55363000,
+      "userNanos": 1233784000
+    },
+    {
+      "allocBytes": 127876144,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5324584,
+      "memoryBytes": {
+        "rssBytes": 35700736
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 13930250,
+        "attachEleventhVariants": 192792,
+        "concurrentReadersWriter": 162108709,
+        "firstVerifiedAnswers": 7085458,
+        "generationChurn": 495932209,
+        "largeReferences": 37427291,
+        "lazyHydrateTen": 6864500,
+        "open": 77834,
+        "ordinaryReferences": 583708,
+        "restoreTenManifests": 683916,
+        "total": 736267541
+      },
+      "systemNanos": 50031000,
+      "userNanos": 104845000
+    },
+    {
+      "allocBytes": 121437304,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 2000408,
+      "memoryBytes": {
+        "rssBytes": 35487744
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 12872792,
+        "attachEleventhVariants": 203917,
+        "concurrentReadersWriter": 136783209,
+        "firstVerifiedAnswers": 6989459,
+        "generationChurn": 478173000,
+        "largeReferences": 28496875,
+        "lazyHydrateTen": 6526708,
+        "open": 77500,
+        "ordinaryReferences": 541917,
+        "restoreTenManifests": 662416,
+        "total": 683223042
+      },
+      "systemNanos": 43960000,
+      "userNanos": 94141000
+    },
+    {
+      "allocBytes": 4830144,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5238328,
+      "memoryBytes": {
+        "rssBytes": 28753920
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 7889625
+      },
+      "systemNanos": 923000,
+      "userNanos": 7722000
+    },
+    {
+      "allocBytes": 117904,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 76201984,
+      "engine": "bbolt",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1254056,
+      "memoryBytes": {
+        "rssBytes": 23707648
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 3252958
+      },
+      "systemNanos": 338000,
+      "userNanos": 67000
+    },
+    {
+      "allocBytes": 434197288,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 26307929,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 228878752,
+      "memoryBytes": {
+        "rssBytes": 309100544
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 59200167,
+        "durableWrite": 148613209,
+        "open": 6802500,
+        "readCorpus": 155442125,
+        "total": 394692625,
+        "verify": 8131208
+      },
+      "systemNanos": 75877000,
+      "userNanos": 375096000
+    },
+    {
+      "allocBytes": 302645480,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 31271285,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 132811416,
+      "memoryBytes": {
+        "rssBytes": 135954432
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 16359125,
+        "attachEleventhVariants": 296916,
+        "concurrentReadersWriter": 6678250,
+        "firstVerifiedAnswers": 7916417,
+        "generationChurn": 17471334,
+        "largeReferences": 29148333,
+        "lazyHydrateTen": 8634166,
+        "open": 4292709,
+        "ordinaryReferences": 1392541,
+        "restoreTenManifests": 938792,
+        "total": 143028000
+      },
+      "systemNanos": 38194000,
+      "userNanos": 92636000
+    },
+    {
+      "allocBytes": 299038800,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 36235438,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 128128824,
+      "memoryBytes": {
+        "rssBytes": 137134080
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 16404917,
+        "attachEleventhVariants": 418792,
+        "concurrentReadersWriter": 7854250,
+        "firstVerifiedAnswers": 7883042,
+        "generationChurn": 19050083,
+        "largeReferences": 30147125,
+        "lazyHydrateTen": 8756750,
+        "open": 2990542,
+        "ordinaryReferences": 1504541,
+        "restoreTenManifests": 971125,
+        "total": 124006708
+      },
+      "systemNanos": 42300000,
+      "userNanos": 98217000
+    },
+    {
+      "allocBytes": 187446208,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 36235438,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 100956632,
+      "memoryBytes": {
+        "rssBytes": 38731776
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 23101167
+      },
+      "systemNanos": 7866000,
+      "userNanos": 17280000
+    },
+    {
+      "allocBytes": 97371792,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 36235759,
+      "engine": "badger",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 98141384,
+      "memoryBytes": {
+        "rssBytes": 28688384
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 10309417
+      },
+      "systemNanos": 6415000,
+      "userNanos": 3820000
+    },
+    {
+      "allocBytes": 319747080,
+      "command": "load",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifacts": 561,
+        "manifests": 3
+      },
+      "diskBytes": 29687855,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 41984400,
+      "memoryBytes": {
+        "rssBytes": 76431360
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "close": 125,
+        "durableWrite": 210085348458,
+        "open": 6433167,
+        "readCorpus": 192526791,
+        "total": 210318296208,
+        "verify": 11916042
+      },
+      "systemNanos": 41005009000,
+      "userNanos": 3275955000
+    },
+    {
+      "allocBytes": 144356824,
+      "cache": "warm",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 29753723,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5699888,
+      "memoryBytes": {
+        "rssBytes": 32522240
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 33399125,
+        "attachEleventhVariants": 651375,
+        "concurrentReadersWriter": 162450333,
+        "firstVerifiedAnswers": 12852125,
+        "generationChurn": 472015708,
+        "largeReferences": 53107625,
+        "lazyHydrateTen": 16886208,
+        "open": 2334,
+        "ordinaryReferences": 31192916,
+        "restoreTenManifests": 2837417,
+        "total": 808974500
+      },
+      "systemNanos": 242195000,
+      "userNanos": 167752000
+    },
+    {
+      "allocBytes": 144330296,
+      "cache": "scoped-eviction",
+      "command": "bench",
+      "corpus": "golang-tools",
+      "corpusSHA256": "75091aca934db66026c01d836afe50294b079c84e77a94f93a22800afa808fdd",
+      "correct": true,
+      "counters": {
+        "artifactReadBytes": 28875000,
+        "largeReferenceRows": 149160,
+        "lazyBytes": 14437500,
+        "ordinaryReferenceRows": 800,
+        "restoredPackages": 4910
+      },
+      "diskBytes": 29753723,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 5699176,
+      "memoryBytes": {
+        "rssBytes": 33112064
+      },
+      "repeat": 5,
+      "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "stageNanos": {
+        "artifactPointReads": 38469125,
+        "attachEleventhVariants": 796834,
+        "concurrentReadersWriter": 156358500,
+        "firstVerifiedAnswers": 14144583,
+        "generationChurn": 441844625,
+        "largeReferences": 58731375,
+        "lazyHydrateTen": 18718750,
+        "open": 2958,
+        "ordinaryReferences": 20783834,
+        "restoreTenManifests": 1584416,
+        "total": 776108458
+      },
+      "systemNanos": 238439000,
+      "userNanos": 175436000
+    },
+    {
+      "allocBytes": 6726080,
+      "command": "recover",
+      "correct": true,
+      "counters": {
+        "rejectedUncommittedRoots": 1
+      },
+      "diskBytes": 29754564,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1300208,
+      "memoryBytes": {
+        "rssBytes": 30556160
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 14403375
+      },
+      "systemNanos": 3075000,
+      "userNanos": 13654000
+    },
+    {
+      "allocBytes": 1744,
+      "command": "corrupt",
+      "correct": true,
+      "counters": {
+        "detectedCorruptArtifacts": 1
+      },
+      "diskBytes": 29754415,
+      "engine": "filesystem",
+      "format": "goplsd-storage-observation-v1",
+      "goarch": "arm64",
+      "goos": "darwin",
+      "heapBytes": 1137384,
+      "memoryBytes": {
+        "rssBytes": 23117824
+      },
+      "repeat": 5,
+      "stageNanos": {
+        "total": 925333
+      },
+      "systemNanos": 319000,
+      "userNanos": 35000
+    }
+  ],
+  "protocolRevision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+  "rounds": 5
+}
