@@ -96,8 +96,9 @@ type SnapshotObserver interface {
 type SnapshotReconcile func(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
 
 // SnapshotReconciler transitions a live session to a validated successor after
-// the manager has fenced all deliveries. Failure leaves the exact predecessor
-// owned by the session and available for a future reconciliation.
+// the manager has fenced all deliveries. Failure leaves the predecessor as the
+// only published identity; a backend that already consumed notifications must
+// not serve another read until a later reconciliation or retirement succeeds.
 type SnapshotReconciler interface {
 	ReconcileSnapshot(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
 }
