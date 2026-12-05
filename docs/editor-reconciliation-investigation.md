@@ -77,6 +77,48 @@ The full macOS pair was stopped before the broker launched because the
 machine had fewer than 2,500 available system file descriptors. Its
 before-and-after latency, CPU, and memory results remain pending.
 
+### Linux proportional memory, reverse order
+
+A second five-minute pair ran the candidate first. It used the qualified
+[master package](https://github.com/go-extras/goplsd/actions/runs/47538922711/artifacts/15940273335)
+at `d791310` and the qualified [PR package](https://github.com/go-extras/goplsd/actions/runs/47550752623/artifacts/15945778341)
+at merge candidate `f11b569`. The latter's tree matched PR head `eede465`.
+The Go executable, corpus, six-CPU quota, 8 GiB limit, 512-descriptor per-process
+limit, and overlayfs configuration matched across the pair. The journal was
+inactive. The container allowed its UID-0 sampler to read PSS for processes in
+its isolated PID namespace. It had no host mounts. The harness recorded the
+peak of complete samples at 0.5-second intervals and excluded its own processes.
+
+| Observation | `.2` baseline | `.3` candidate |
+| --- | ---: | ---: |
+| Reconciliation timeouts | 6 | 0 |
+| Successful reconciliations recorded at or above 1 s | 2 | 4 |
+| Native-fence time in timed-out reconciliations | 29,126–29,727 ms | — |
+| Native-fence time in slow successful reconciliations | 188–2,671 ms | 5–37 ms |
+| Interactive editor lookup, median (range), 9 observations | 474.54 ms (88.11–1,542.71) | 49.22 ms (5.42–388.81) |
+| Editor lookup after idle | 144.27 ms | 67.97 ms |
+| Verified source edits | 436 | 434 |
+| Product process-tree CPU during churn | 186.17 CPU-s | 347.50 CPU-s |
+| PSS at start | 949.3 MiB | 965.1 MiB |
+| PSS at end | 550.3 MiB | 718.1 MiB |
+| PSS after 5 s idle | 478.6 MiB | 713.6 MiB |
+| Peak sampled PSS | 1,172.8 MiB | 1,084.1 MiB |
+| Maximum sampled open descriptors | 183 | 174 |
+
+All ten worktrees advanced their accepted generations, all post-idle
+indexed responses matched the oracle, and both editors resolved the unsaved
+overlay. Candidate CPU increased 86.7% at essentially the same edit count.
+PSS after idle increased 49.1%, concentrated in broker descendants
+(308.1 to 545.7 MiB). Peak sampled PSS fell 7.6%. Both cells reported zero
+cgroup CPU-throttling periods and zero OOM kills. All four candidate
+slow reconciliations spent most of their time in worktree observation.
+
+The two pairs reproduce timeout removal and faster editor answers under
+the retained workload. They also show a CPU cost. The PSS pair demonstrates
+higher residency after a short idle at comparable edit counts. CPU attribution
+by process and longer-idle residency remain open. The [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json)
+retain the per-role PSS samples, cgroup counter deltas, and per-edit timings.
+
 ### Indexed-only control on Linux
 
 Five pairs alternated the order of the same builds using
