@@ -46,7 +46,7 @@ func (e *Engine) prepareTypeSizes(ctx context.Context, root string) error {
 	}
 	sizes := types.SizesFor("gc", arch)
 	if sizes == nil {
-		return errors.New("Go target architecture has no supported type layout")
+		return errors.New("unsupported Go type layout for the target architecture")
 	}
 	if implicit {
 		e.environment = append(e.environment, "GOARCH="+arch)
