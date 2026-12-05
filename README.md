@@ -202,6 +202,11 @@ that did not work.
   decide interface correspondence exactly. In this repository's own source, a
   references query was refused for 54 of 80 sampled methods and for none of 80
   sampled functions. The refusal is explicit.
+- **A saved edit rebuilds the native session of that checkout.** With
+  `goplsd mcp`, the first query after a saved change waits for gopls to load
+  the workspace again: 0.5 to 1.2 seconds in this repository against 0.1 to
+  0.4 seconds warm, and longer in a large one. The indexed path rebuilds only
+  the affected packages.
 - **The index is in memory.** The first indexed attach after the service
   starts builds it: 5 to 8 seconds for `golang/tools` and 26 to 40 seconds for
   a large repository on 4 to 8 fast cores. It has a 120-second budget, and a
