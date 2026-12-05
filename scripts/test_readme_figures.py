@@ -23,7 +23,7 @@ class ReadmeFigureTests(unittest.TestCase):
 
     def test_stated_factors_follow_from_the_plotted_values(self):
         rows = [row for panels in readme_figures.PANELS.values() for row in panels]
-        rows += [(label, unit, control, measured, factor) for label, control, measured, unit, factor in readme_animation.FINAL]
+        self.assertIs(readme_animation.FINAL, readme_figures.PANELS["macOS arm64"])
         for label, _, control, measured, factor in rows:
             with self.subTest(label=label, factor=factor):
                 stated = re.match(r"[0-9.]+", factor).group()
@@ -36,9 +36,9 @@ class ReadmeFigureTests(unittest.TestCase):
             self.assertIn(f"{value:,} MiB", readme)
 
     def test_every_animation_frame_is_well_formed(self):
-        frames = int(readme_animation.DURATION * readme_animation.FPS)
-        for index in range(0, frames, 5):
-            ET.fromstring(readme_animation.frame(index / readme_animation.FPS))
+        for build, duration in readme_animation.ANIMATIONS.values():
+            for index in range(0, int(duration * readme_animation.FPS), 5):
+                ET.fromstring(build(index / readme_animation.FPS))
 
 
 if __name__ == "__main__":
