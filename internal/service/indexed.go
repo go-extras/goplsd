@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -36,8 +38,17 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 	if profile.CGO != "0" {
 		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires CGO_ENABLED=0")
 	}
-	if profile.GOWORK != "off" || resolved.WorkspaceFile != "" || len(resolved.Modules) != 1 || resolved.Modules[0].Directory != resolved.Root {
-		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires one main module at the checkout root and GOWORK=off")
+	if resolved.WorkspaceFile == "" {
+		if profile.GOWORK != "off" || len(resolved.Modules) != 1 || resolved.Modules[0].Directory != resolved.Root {
+			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires one main module at the checkout root when GOWORK=off")
+		}
+	} else {
+		if !slices.ContainsFunc(resolved.Modules, func(module workspace.Module) bool {
+			return workspace.Contains(resolved.Checkout.Root, module.Directory)
+		}) {
+			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires a main module in the selected checkout")
+		}
+		spec.IndexWorkspaceFile = profile.GOWORK
 	}
 	if profile.ModuleMode != "readonly" || len(profile.Settings) != 0 || len(resolved.ExcludedRoots) != 0 {
 		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires read-only modules and has no profile settings or directory exclusions")
@@ -77,6 +88,23 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 	spec.Key = indexedKey(spec.Key)
 	spec.ShardKey = indexedPrefix + spec.ProfileKey
 	spec.IndexGOOS, spec.IndexGOARCH = profile.GOOS, profile.GOARCH
+	if spec.IndexWorkspaceFile != "" {
+		// The absolute GOWORK belongs to the checkout. The index group owns
+		// artifacts keyed by the other build inputs and each selected graph.
+		env := slices.DeleteFunc(slices.Clone(profile.Environment), func(input string) bool {
+			return strings.HasPrefix(input, "GOWORK=")
+		})
+		profileInputs, err := json.Marshal(struct {
+			NativeShard string
+			Environment []string
+			BuildFlags  []string
+			Tests       bool
+		}{profile.ShardKey, env, profile.BuildFlags, profile.IndexTests})
+		if err != nil {
+			return manager.Spec{}, failure(contract.CodeInvalidConfiguration, err)
+		}
+		spec.ShardKey = fmt.Sprintf("%sworkspace-%x", indexedPrefix, sha256.Sum256(profileInputs))
+	}
 	spec.Indexed, spec.IndexTags, spec.IndexTests = true, tags, profile.IndexTests
 	spec.IndexGoHeaders = resolved.HasDirectGoSDK() && (profile.GoVersion == "go1.26.11" || profile.GoVersion == "go1.27.4")
 	return spec, nil
@@ -161,7 +189,7 @@ func (p *indexPool) acquire(spec manager.Spec) *indexGroup {
 	if group == nil {
 		p.epoch++
 		group = &indexGroup{epoch: p.epoch, engine: semanticindex.New(semanticindex.Config{
-			GoExecutable: spec.GoExecutable, BuildKey: spec.ProfileKey,
+			GoExecutable: spec.GoExecutable, BuildKey: strings.TrimPrefix(spec.ShardKey, indexedPrefix),
 			Environment: append(append([]string{}, spec.Environment...), "GOFLAGS=-mod=readonly", "GOPACKAGESDRIVER=off"),
 			Reuse:       true, Layout: "postings", Tests: spec.IndexTests, MaxInputBytes: p.maxBytes, MaxInputFiles: p.maxFiles,
 		}), sessions: make(map[string]*indexedSession)}
@@ -222,13 +250,18 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 	group := p.acquire(spec)
 	identity := contract.Identity{ContextID: spec.ContextID, BackendEpoch: group.epoch, Generation: generation}
 	checkout := fmt.Sprintf("%s/%d", spec.Key, generation)
-	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs, spec.IndexGoHeaders)
+	var workspace semanticindex.Workspace
+	if spec.IndexWorkspaceFile != "" {
+		workspace = semanticindex.Workspace{File: spec.IndexWorkspaceFile, ModuleRoots: spec.ModuleRoots}
+	}
+	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs, spec.IndexGoHeaders, workspace)
 	if err != nil {
 		p.release(spec.ShardKey, group)
 		return nil, indexLoadError(identity, err)
 	}
 	session := &indexedSession{pool: p, group: group, shard: spec.ShardKey, root: spec.Root, checkout: publication.Checkout,
 		goos: spec.IndexGOOS, goarch: spec.IndexGOARCH, tags: slices.Clone(spec.IndexTags), tests: spec.IndexTests,
+		mainModules: len(spec.ModuleRoots), selection: workspace,
 		done: make(chan struct{}), closing: make(chan struct{}, 1)}
 	session.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
 	p.mu.Lock()
@@ -264,18 +297,20 @@ type indexedSnapshot struct {
 }
 
 type indexedSession struct {
-	pool     *indexPool
-	group    *indexGroup
-	shard    string
-	root     string
-	checkout string
-	goos     string
-	goarch   string
-	tags     []string
-	tests    bool
-	snapshot atomic.Pointer[indexedSnapshot]
-	done     chan struct{}
-	closing  chan struct{}
+	pool        *indexPool
+	group       *indexGroup
+	shard       string
+	root        string
+	checkout    string
+	goos        string
+	goarch      string
+	tags        []string
+	tests       bool
+	mainModules int
+	selection   semanticindex.Workspace
+	snapshot    atomic.Pointer[indexedSnapshot]
+	done        chan struct{}
+	closing     chan struct{}
 }
 
 func (s *indexedSession) Identity() contract.Identity { return s.snapshot.Load().identity }

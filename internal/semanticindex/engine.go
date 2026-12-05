@@ -110,6 +110,7 @@ type snapshot struct {
 	packageSnapshot
 	checkout      string
 	root          string
+	selection     Workspace
 	tags          []string
 	number        uint64
 	content       [sha256.Size]byte
@@ -156,6 +157,7 @@ type Engine struct {
 type publishRequest struct {
 	Checkout      string
 	Root          string
+	selection     Workspace
 	Tags          []string
 	Generation    uint64
 	inputs        map[string]watch.Fingerprint
@@ -208,14 +210,41 @@ func (e *Engine) Attach(ctx context.Context, checkout, root string, tags []strin
 	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags}, false)
 }
 
+// Workspace identifies the Go workspace and main module directories selected
+// by the resolver. An empty File selects the ordinary single-module path.
+type Workspace struct {
+	File        string
+	ModuleRoots []string
+}
+
+// ContainsModuleSource checks an absolute source path against the selected
+// main module directories. The caller supplies a canonical path.
+func (w Workspace) ContainsModuleSource(path string) bool {
+	return w.File != "" && slices.ContainsFunc(w.ModuleRoots, func(root string) bool {
+		return watch.Within(root, path) && !watch.Within(path, root)
+	})
+}
+
+// SourceLocation resolves a file name stored in indexed facts. An external
+// name requires an explicitly selected main module and an absolute path.
+func (w Workspace) SourceLocation(root, name string) (string, bool) {
+	if external, ok := strings.CutPrefix(name, "external:"); ok {
+		path := filepath.FromSlash(external)
+		return path, filepath.IsAbs(path) && filepath.Clean(path) == path && w.ContainsModuleSource(path)
+	}
+	path := filepath.FromSlash(name)
+	return filepath.Join(root, path), path != "." && filepath.IsLocal(path) && filepath.Clean(path) == path
+}
+
 // AttachObserved builds from the manager's immutable checkout inventory. The
 // manager must validate the checkout and the external witness before serving
 // the generation. Cache misses verify source bytes before parsing.
-func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags []string, inputs watch.Snapshot, goHeaders bool) (Publication, error) {
+func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags []string, inputs watch.Snapshot, goHeaders bool, workspace Workspace) (Publication, error) {
 	if inputs.Entries == nil {
 		return Publication{}, errors.New("observed attach requires checkout inputs")
 	}
-	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, inputs: inputs.Entries,
+	workspace.ModuleRoots = slices.Clone(workspace.ModuleRoots)
+	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, selection: workspace, inputs: inputs.Entries,
 		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, goHeaders: goHeaders}, false)
 }
 
@@ -269,7 +298,8 @@ func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint
 // The bound checkout and generation are supplied by the engine.
 type SnapshotLookup func(context.Context, Query, bool) (Result, error)
 
-// Query identifies a source position by checkout-relative filename and UTF-8 byte offset.
+// Query identifies a source position by file name and UTF-8 byte offset.
+// It accepts checkout-relative names and absolute paths in selected main modules.
 type Query struct {
 	Checkout           string `json:"checkout"`
 	Generation         uint64 `json:"generation"`
@@ -321,6 +351,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		}
 		prior = live.versions[live.current]
 		p.Root = prior.root
+		p.selection = prior.selection
 		p.goHeaders = prior.goHeaders && p.inputs != nil
 		if p.Tags == nil {
 			p.Tags = prior.tags
@@ -377,7 +408,8 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		return Publication{}, err
 	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
-	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
+	builder := keyBuilder{ctx: ctx, root: p.Root, workspaceFile: p.selection.File, moduleRoots: p.selection.ModuleRoots,
+		maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs}
 	if !e.reuse {
 		builder.namespace = p.Checkout
@@ -405,7 +437,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		base = built
 	}
 	next := &snapshot{packageSnapshot: packageSnapshot{base: base, delta: deltaFrom(base, built)}, checkout: p.Checkout,
-		root: p.Root, tags: p.Tags, number: generation, content: content, contentKnown: contentKnown,
+		root: p.Root, selection: p.selection, tags: p.Tags, number: generation, content: content, contentKnown: contentKnown,
 		external: discovery.external, graph: discovery.graph,
 		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision}
 	if p.inspect != nil {
@@ -451,10 +483,14 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 }
 
 func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder, goHeaders bool) (packageSet, error) {
-	if err := builder.verifyDeclaration(filepath.Join(builder.root, "go.mod"), false); err != nil {
+	declaration, sum := filepath.Join(builder.root, "go.mod"), filepath.Join(builder.root, "go.sum")
+	if builder.workspaceFile != "" {
+		declaration, sum = builder.workspaceFile, builder.workspaceFile+".sum"
+	}
+	if err := builder.verifyDeclaration(declaration, false); err != nil {
 		return nil, err
 	}
-	if err := builder.verifyDeclaration(filepath.Join(builder.root, "go.sum"), true); err != nil {
+	if err := builder.verifyDeclaration(sum, true); err != nil {
 		return nil, err
 	}
 	stats := builder.stats
@@ -601,7 +637,14 @@ func (e *Engine) Lookup(ctx context.Context, p Query, references bool) (Result, 
 }
 
 func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result, error) {
-	if !filepath.IsLocal(p.File) || filepath.ToSlash(filepath.Clean(p.File)) != p.File || p.Offset < 0 {
+	if filepath.IsAbs(p.File) {
+		path := filepath.Clean(p.File)
+		if !s.selection.ContainsModuleSource(path) {
+			return Result{}, ErrUnsupported
+		}
+		p.File = logical(s.root, path)
+	}
+	if _, ok := s.selection.SourceLocation(s.root, p.File); !ok || p.Offset < 0 {
 		return Result{}, errors.New("invalid query source")
 	}
 	var selected selectedOccurrence

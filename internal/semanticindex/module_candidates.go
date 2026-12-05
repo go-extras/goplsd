@@ -128,11 +128,13 @@ func moduleLocations(b *keyBuilder, cache string) (map[string][]moduleLocation, 
 			locations[prefix] = append(locations[prefix], source)
 		}
 	}
-	sum := filepath.Join(b.root, "go.sum")
-	if _, present := b.workspace[sum]; present && filepath.IsAbs(cache) {
+	readSums := func(sum string) error {
+		if _, present := b.workspace[sum]; !present || !filepath.IsAbs(cache) {
+			return nil
+		}
 		data, err := b.read(sum)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		b.checked[sum] = struct{}{}
 		for line := range bytes.Lines(data) {
@@ -142,27 +144,72 @@ func moduleLocations(b *keyBuilder, cache string) (map[string][]moduleLocation, 
 				addDownloaded(name, name, string(fields[1]))
 			}
 		}
+		return nil
 	}
-	mod := filepath.Join(b.root, "go.mod")
-	data, err := b.read(mod)
-	if err != nil {
-		return nil, err
-	}
-	b.checked[mod] = struct{}{}
-	declaration, err := modfile.Parse(mod, data, nil)
-	if err != nil {
-		return nil, err
-	}
-	for _, replacement := range declaration.Replace {
-		if replacement.New.Version != "" {
-			addDownloaded(replacement.Old.Path, replacement.New.Path, replacement.New.Version)
-			continue
+	addReplacements := func(dir string, replacements []*modfile.Replace) {
+		for _, replacement := range replacements {
+			if replacement.New.Version != "" {
+				addDownloaded(replacement.Old.Path, replacement.New.Path, replacement.New.Version)
+				continue
+			}
+			root := filepath.FromSlash(replacement.New.Path)
+			if !filepath.IsAbs(root) {
+				root = filepath.Join(dir, root)
+			}
+			locations[replacement.Old.Path] = append(locations[replacement.Old.Path], moduleLocation{root: filepath.Clean(root)})
 		}
-		root := filepath.FromSlash(replacement.New.Path)
-		if !filepath.IsAbs(root) {
-			root = filepath.Join(b.root, root)
+	}
+	roots := []string{b.root}
+	if b.workspaceFile != "" {
+		roots = b.moduleRoots
+		data, err := b.read(b.workspaceFile)
+		if err != nil {
+			return nil, err
 		}
-		locations[replacement.Old.Path] = append(locations[replacement.Old.Path], moduleLocation{root: filepath.Clean(root)})
+		b.checked[b.workspaceFile] = struct{}{}
+		declaration, err := modfile.ParseWork(b.workspaceFile, data, nil)
+		if err != nil {
+			return nil, err
+		}
+		if len(declaration.Use) != len(roots) {
+			return nil, ErrInputsChanged
+		}
+		matched := make([]bool, len(roots))
+		for _, use := range declaration.Use {
+			dir := filepath.FromSlash(use.Path)
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(filepath.Dir(b.workspaceFile), dir)
+			}
+			physical, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				return nil, ErrInputsChanged
+			}
+			position := slices.IndexFunc(roots, func(root string) bool { return sameModuleDirectory(root, physical) })
+			if position < 0 || matched[position] {
+				return nil, ErrInputsChanged
+			}
+			matched[position] = true
+		}
+		addReplacements(filepath.Dir(b.workspaceFile), declaration.Replace)
+		if err := readSums(b.workspaceFile + ".sum"); err != nil {
+			return nil, err
+		}
+	}
+	for _, root := range roots {
+		if err := readSums(filepath.Join(root, "go.sum")); err != nil {
+			return nil, err
+		}
+		mod := filepath.Join(root, "go.mod")
+		data, err := b.read(mod)
+		if err != nil {
+			return nil, err
+		}
+		b.checked[mod] = struct{}{}
+		declaration, err := modfile.Parse(mod, data, nil)
+		if err != nil {
+			return nil, err
+		}
+		addReplacements(root, declaration.Replace)
 	}
 	return locations, nil
 }

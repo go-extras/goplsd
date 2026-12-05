@@ -144,7 +144,7 @@ func (w *limitedOutput) Write(data []byte) (int, error) {
 	return w.buffer.Write(data)
 }
 
-func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, tests bool, maxBytes int64, stats *Work) ([]packageInput, error) {
+func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, tests bool, maxBytes int64, stats *Work, workspace Workspace) (_ []packageInput, resultErr error) {
 	start := time.Now()
 	defer stats.elapsed("metadata-load", start)
 	stats.MetadataJobs++
@@ -153,7 +153,24 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	if tests {
 		arguments = append(arguments, "-test")
 	}
-	arguments = append(arguments, "-tags="+strings.Join(tags, ","), "./...")
+	arguments = append(arguments, "-tags="+strings.Join(tags, ","))
+	if workspace.File == "" {
+		arguments = append(arguments, "./...")
+	} else {
+		environment = append(slices.Clone(environment), "GOWORK="+workspace.File)
+		overlay, cleanup, err := gocommandguard.WorkspaceChecksumOverlay(ctx, "", environment)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
+		arguments = append(arguments, "-overlay="+overlay)
+		for _, dir := range workspace.ModuleRoots {
+			if !filepath.IsAbs(dir) || strings.Contains(dir, "...") {
+				return nil, errors.New("workspace module directory cannot be selected exactly")
+			}
+			arguments = append(arguments, filepath.Join(dir, "..."))
+		}
+	}
 	command := exec.CommandContext(ctx, goPath, arguments...)
 	command.Dir = root
 	command.Env = environment
@@ -187,14 +204,29 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 		order = navigationPackageOrder(order)
 	}
 	for i := range order {
+		pkg := &order[i]
+		if workspace.File != "" {
+			if !pkg.DepOnly && (pkg.Module == nil || !pkg.Module.Main) {
+				return nil, ErrInputsChanged
+			}
+			if pkg.Module != nil && pkg.Module.Main && !slices.ContainsFunc(workspace.ModuleRoots, func(dir string) bool {
+				return sameModuleDirectory(dir, pkg.Module.Dir)
+			}) {
+				return nil, ErrInputsChanged
+			}
+		}
 		// Export files are an implementation input only for dependency-only
 		// packages outside the indexed workspace. Keeping workspace export paths
 		// would make an ordinary body edit look like a package-graph change.
-		if !order[i].DepOnly || watch.Within(root, order[i].Dir) {
-			order[i].Export = ""
+		if !pkg.DepOnly || watch.Within(root, pkg.Dir) {
+			pkg.Export = ""
 		}
 	}
 	return order, nil
+}
+
+func sameModuleDirectory(left, right string) bool {
+	return watch.Within(left, right) && watch.Within(right, left)
 }
 
 // navigationPackageOrder drops only the generated test-main packages. The
@@ -262,6 +294,8 @@ type keyBuilder struct {
 	maxBytes        int64
 	inputBytes      int64
 	root            string
+	workspaceFile   string
+	moduleRoots     []string
 	stats           *Work
 	checked         map[string]struct{}
 	verifiedSources map[string][]byte
@@ -276,12 +310,17 @@ type keyBuilder struct {
 // checkout. Whole-line ASCII comments and blank lines after the last go.mod
 // directive have no metadata effect. File keys still use their actual bytes.
 func (b *keyBuilder) workspaceMetadataDigest() ([sha256.Size]byte, error) {
-	mod := filepath.Join(b.root, "go.mod")
-	data, err := b.read(mod)
-	if err != nil {
-		return [sha256.Size]byte{}, err
+	var mod string
+	var data []byte
+	if b.workspaceFile == "" {
+		mod = filepath.Join(b.root, "go.mod")
+		var err error
+		data, err = b.read(mod)
+		if err != nil {
+			return [sha256.Size]byte{}, err
+		}
+		b.checked[mod] = struct{}{}
 	}
-	b.checked[mod] = struct{}{}
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
 	for _, path := range slices.Sorted(maps.Keys(b.workspace)) {
@@ -318,7 +357,8 @@ func trimModuleTrailer(data []byte) []byte {
 }
 
 func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
-	if watch.Within(b.root, path) {
+	if watch.Within(b.root, path) || b.workspaceFile != "" && (path == b.workspaceFile || path == b.workspaceFile+".sum" ||
+		slices.ContainsFunc(b.moduleRoots, func(root string) bool { return watch.Within(root, path) })) {
 		return b.workspace
 	}
 	return b.external

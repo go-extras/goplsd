@@ -7,7 +7,6 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -144,7 +143,7 @@ type indexResult struct {
 }
 
 func (s *indexedSession) indexScope() indexScope {
-	return indexScope{SavedFiles: true, MainModules: 1, Tests: s.tests,
+	return indexScope{SavedFiles: true, MainModules: s.mainModules, Tests: s.tests,
 		GOOS: s.goos, GOARCH: s.goarch, BuildTags: slices.Clone(s.tags)}
 }
 
@@ -265,10 +264,16 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 		}
 	}
 	relative, err := filepath.Rel(s.root, path)
-	if err != nil || relative == "." || !filepath.IsLocal(relative) {
+	name := filepath.ToSlash(relative)
+	if err != nil || !filepath.IsLocal(relative) {
+		if !s.selection.ContainsModuleSource(path) {
+			return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
+		}
+		name = path
+	} else if relative == "." {
 		return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
 	}
-	result, err := lookup(ctx, semanticindex.Query{File: filepath.ToSlash(relative), Offset: *args.ByteOffset,
+	result, err := lookup(ctx, semanticindex.Query{File: name, Offset: *args.ByteOffset,
 		IncludeDeclaration: args.IncludeDeclaration == nil || *args.IncludeDeclaration}, references)
 	switch {
 	case errors.Is(err, semanticindex.ErrUnsupported):
@@ -280,11 +285,11 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 	}
 	locations := make([]indexLocation, 0, len(result.Locations))
 	for _, span := range result.Locations {
-		logical := filepath.FromSlash(span.File)
-		if !filepath.IsLocal(logical) || strings.HasPrefix(logical, "external:") {
+		path, ok := s.selection.SourceLocation(s.root, span.File)
+		if !ok {
 			return nil, contract.NewError(contract.CodeIndexQuery, identity, nil)
 		}
-		locations = append(locations, indexLocation{URI: watch.PathURI(filepath.Join(s.root, logical)),
+		locations = append(locations, indexLocation{URI: watch.PathURI(path),
 			Range: indexRange{Start: indexPoint{Line: span.StartLine, Character: span.StartColumn},
 				End: indexPoint{Line: span.EndLine, Character: span.EndColumn}}})
 	}

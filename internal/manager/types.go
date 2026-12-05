@@ -34,6 +34,7 @@ type Spec struct {
 	Indexed            bool           `json:"indexed,omitempty"`
 	IndexGOOS          string         `json:"-"`
 	IndexGOARCH        string         `json:"-"`
+	IndexWorkspaceFile string         `json:"-"`
 	IndexTags          []string       `json:"-"`
 	IndexTests         bool           `json:"-"`
 	IndexGoHeaders     bool           `json:"-"`
