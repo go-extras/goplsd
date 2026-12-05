@@ -28,17 +28,17 @@ type module struct {
 }
 
 type packageInput struct {
-	Name, ImportPath, Dir string
-	Export                string
-	DepOnly, Incomplete   bool
-	GoFiles, CgoFiles     []string
-	EmbedFiles, SFiles    []string
-	EmbedPatterns         []string
-	SysoFiles, Imports    []string
-	ImportMap             map[string]string
-	Module                *module
-	Error                 *struct{ Err string }
-	DepsErrors            []struct{ Err string }
+	Name, ImportPath, ForTest, Dir string
+	Export                         string
+	DepOnly, Incomplete            bool
+	GoFiles, CgoFiles              []string
+	EmbedFiles, SFiles             []string
+	EmbedPatterns                  []string
+	SysoFiles, Imports             []string
+	ImportMap                      map[string]string
+	Module                         *module
+	Error                          *struct{ Err string }
+	DepsErrors                     []struct{ Err string }
 }
 
 type source struct {
@@ -53,12 +53,12 @@ type inputKey struct {
 }
 
 type packageKeyInputs struct {
-	Toolchain, Namespace, Name, ImportPath, Directory string
-	DependencyOnly                                    bool
-	Module                                            *moduleKey
-	Tags                                              []string
-	Files                                             []inputKey
-	ImportMap                                         map[string]string
+	Toolchain, Namespace, Name, ImportPath, PackagePath, ForTest, Directory string
+	DependencyOnly                                                          bool
+	Module                                                                  *moduleKey
+	Tags                                                                    []string
+	Files                                                                   []inputKey
+	ImportMap                                                               map[string]string
 }
 
 type packageVersion struct {
@@ -143,12 +143,17 @@ func (w *limitedOutput) Write(data []byte) (int, error) {
 	return w.buffer.Write(data)
 }
 
-func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, maxBytes int64, stats *Work) ([]packageInput, error) {
+func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, tests bool, maxBytes int64, stats *Work) ([]packageInput, error) {
 	start := time.Now()
 	defer stats.elapsed("metadata-load", start)
 	stats.MetadataJobs++
 	// #nosec G204 -- Callers verify the Go SDK executable; package metadata is queried with explicit arguments and no shell.
-	command := exec.CommandContext(ctx, goPath, "list", "-deps", "-export", "-json=Name,ImportPath,Dir,Export,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors", "-tags="+strings.Join(tags, ","), "./...")
+	arguments := []string{"list", "-deps", "-export", "-json=Name,ImportPath,ForTest,Dir,Export,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors"}
+	if tests {
+		arguments = append(arguments, "-test")
+	}
+	arguments = append(arguments, "-tags="+strings.Join(tags, ","), "./...")
+	command := exec.CommandContext(ctx, goPath, arguments...)
 	command.Dir = root
 	command.Env = environment
 	commandStart := time.Now()
@@ -176,6 +181,9 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	if err != nil {
 		return nil, err
 	}
+	if tests {
+		order = navigationPackageOrder(order)
+	}
 	for i := range order {
 		// Export files are an implementation input only for dependency-only
 		// packages outside the indexed workspace. Keeping workspace export paths
@@ -185,6 +193,41 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 		}
 	}
 	return order, nil
+}
+
+// navigationPackageOrder drops only the generated test-main packages. The
+// ordinary package plus its augmented internal-test and external-test variants
+// retain distinct ImportPath identities. Test-main source lives in GOCACHE and
+// has no user navigation locations of its own.
+func navigationPackageOrder(order []packageInput) []packageInput {
+	testMains := make(map[string]struct{})
+	for _, pkg := range order {
+		if pkg.ForTest != "" {
+			testMains[pkg.ForTest+".test"] = struct{}{}
+		}
+	}
+	result := order[:0]
+	for _, pkg := range order {
+		if _, generated := testMains[pkg.ImportPath]; generated && pkg.ForTest == "" {
+			continue
+		}
+		result = append(result, pkg)
+	}
+	return result
+}
+
+func packagePath(pkg packageInput) (string, error) {
+	if pkg.ForTest == "" {
+		return pkg.ImportPath, nil
+	}
+	path, suffix, ok := strings.Cut(pkg.ImportPath, " [")
+	if !ok || path == "" || suffix != pkg.ForTest+".test]" {
+		return "", fmt.Errorf("unsupported test variant identity %q", pkg.ImportPath)
+	}
+	if path == pkg.ForTest {
+		return pkg.ForTest, nil
+	}
+	return path, nil
 }
 
 func decodePackageOrder(input io.Reader) ([]packageInput, error) {
@@ -433,6 +476,10 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 	if err != nil {
 		return packageVersion{}, err
 	}
+	canonicalPath, err := packagePath(pkg)
+	if err != nil {
+		return packageVersion{}, err
+	}
 	var files []inputKey
 	var sources []source
 	for fileSet, names := range [][]string{pkg.GoFiles, pkg.EmbedFiles, pkg.SFiles, pkg.SysoFiles} {
@@ -468,8 +515,10 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 	// The artifact depends on the selected Go graph and bytes, including
 	// language version and source positions. Declaration text is verified
 	// separately and may differ between equivalent builds.
-	value := packageKeyInputs{b.toolchain, b.namespace, pkg.Name, pkg.ImportPath, logical(b.root, pkg.Dir), pkg.DepOnly,
-		config, b.tags, files, pkg.ImportMap}
+	value := packageKeyInputs{Toolchain: b.toolchain, Namespace: b.namespace, Name: pkg.Name,
+		ImportPath: pkg.ImportPath, PackagePath: canonicalPath, ForTest: pkg.ForTest,
+		Directory: logical(b.root, pkg.Dir), DependencyOnly: pkg.DepOnly,
+		Module: config, Tags: b.tags, Files: files, ImportMap: pkg.ImportMap}
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return packageVersion{}, err

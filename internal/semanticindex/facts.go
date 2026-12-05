@@ -66,9 +66,10 @@ type methodIndex struct {
 }
 
 type methodBuilder struct {
-	descriptors map[*types.Func]*methodDescriptor
-	receivers   map[types.Object]*receiverMethodSet
-	members     map[*receiverMethodSet][]*types.Func
+	descriptors  map[*types.Func]*methodDescriptor
+	receivers    map[types.Object]*receiverMethodSet
+	members      map[*receiverMethodSet][]*types.Func
+	packagePaths map[string]string
 }
 
 type artifact struct {
@@ -184,6 +185,7 @@ type plainFacts struct {
 
 type packageBatch struct {
 	sourceImports map[string]packageVersion
+	packagePaths  map[string]string
 	readSources   func([]source) error
 	fset          *token.FileSet
 	packages      map[string]*types.Package
@@ -310,7 +312,7 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 	if info != nil {
 		start = time.Now()
 		plain := &plainFacts{}
-		plain.index(b.fset, version.sources, info)
+		plain.index(b.fset, version.sources, info, b.packagePaths)
 		b.stats.elapsed("fact-index", start)
 		result.facts = plain
 		if b.layout != "plain" {
@@ -367,27 +369,42 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 	if err != nil {
 		return nil, nil, err
 	}
-	b.packages[pkg.Path()] = pkg
+	b.packages[version.input.ImportPath] = pkg
 	return pkg, info, nil
 }
 
+func canonicalPackagePath(paths map[string]string, pkg *types.Package) string {
+	if pkg == nil {
+		return ""
+	}
+	if canonical := paths[pkg.Path()]; canonical != "" {
+		return canonical
+	}
+	return pkg.Path()
+}
+
 func symbol(fset *token.FileSet, encoder *objectpath.Encoder, obj types.Object) string {
+	return symbolWithPackagePaths(fset, encoder, obj, nil)
+}
+
+func symbolWithPackagePaths(fset *token.FileSet, encoder *objectpath.Encoder, obj types.Object, packagePaths map[string]string) string {
 	obj = originObject(obj)
 	if obj == nil || obj.Pkg() == nil || !obj.Pos().IsValid() {
 		return ""
 	}
+	packagePath := canonicalPackagePath(packagePaths, obj.Pkg())
 	if obj.Parent() == obj.Pkg().Scope() {
-		return obj.Pkg().Path() + "\x00package\x00" + obj.Name()
+		return packagePath + "\x00package\x00" + obj.Name()
 	}
 	// Methods and fields must survive export-data round trips. Export data does
 	// not preserve their source columns, and multiple fields may share one line.
 	if path, err := encoder.For(obj); err == nil {
-		return obj.Pkg().Path() + "\x00object\x00" + string(path)
+		return packagePath + "\x00object\x00" + string(path)
 	}
 	// Object paths intentionally exclude local bindings. Their logical source
 	// position is stable across independently checked copies of the same content.
 	pos := fset.PositionFor(obj.Pos(), false)
-	return obj.Pkg().Path() + "\x00local\x00" + pos.String()
+	return packagePath + "\x00local\x00" + pos.String()
 }
 
 func originObject(obj types.Object) types.Object {
@@ -417,11 +434,11 @@ func supported(obj types.Object) bool {
 	}
 }
 
-func methodSignature(fn *types.Func) (string, bool) {
+func methodSignature(fn *types.Func, packagePaths map[string]string) (string, bool) {
 	signature := fn.Signature()
 	withoutReceiver := types.NewSignatureType(nil, nil, nil,
 		unnamedMethodTuple(signature.Params()), unnamedMethodTuple(signature.Results()), signature.Variadic())
-	return types.TypeString(withoutReceiver, func(pkg *types.Package) string { return pkg.Path() }),
+	return types.TypeString(withoutReceiver, func(pkg *types.Package) string { return canonicalPackagePath(packagePaths, pkg) }),
 		signature.RecvTypeParams().Len() != 0 || signature.TypeParams().Len() != 0 ||
 			trickyMethodType(signature.Params()) || trickyMethodType(signature.Results())
 }
@@ -530,8 +547,13 @@ func trickyMethodType(value types.Type) bool {
 	return visit(value)
 }
 
-func methodID(fn *types.Func) string {
-	return types.Id(fn.Pkg(), fn.Name())
+func methodID(fn *types.Func, packagePaths map[string]string) string {
+	pkg := fn.Pkg()
+	if pkg == nil {
+		return fn.Name()
+	}
+	canonical := types.NewPackage(canonicalPackagePath(packagePaths, pkg), pkg.Name())
+	return types.Id(canonical, fn.Name())
 }
 
 func effectiveReceiver(receiver types.Type) types.Type {
@@ -567,8 +589,8 @@ func (b *methodBuilder) describe(fn *types.Func) *methodDescriptor {
 	if descriptor := b.descriptors[fn]; descriptor != nil {
 		return descriptor
 	}
-	signature, tricky := methodSignature(fn)
-	descriptor := &methodDescriptor{id: methodID(fn), signature: signature, tricky: tricky}
+	signature, tricky := methodSignature(fn, b.packagePaths)
+	descriptor := &methodDescriptor{id: methodID(fn, b.packagePaths), signature: signature, tricky: tricky}
 	b.descriptors[fn] = descriptor
 	return descriptor
 }
@@ -823,7 +845,7 @@ func recordSwitchDeclarations(info *types.Info) {
 	}
 }
 
-func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.Info) {
+func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.Info, packagePaths map[string]string) {
 	recordSwitchDeclarations(info)
 	data := make(map[string][]byte, len(sources))
 	for _, src := range sources {
@@ -836,9 +858,10 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 	keys := make(map[types.Object]string)
 	var encoder objectpath.Encoder
 	methods := methodBuilder{
-		descriptors: make(map[*types.Func]*methodDescriptor),
-		receivers:   make(map[types.Object]*receiverMethodSet),
-		members:     make(map[*receiverMethodSet][]*types.Func),
+		descriptors:  make(map[*types.Func]*methodDescriptor),
+		receivers:    make(map[types.Object]*receiverMethodSet),
+		members:      make(map[*receiverMethodSet][]*types.Func),
+		packagePaths: packagePaths,
 	}
 	keyFor := func(obj types.Object) string {
 		obj = originObject(obj)
@@ -847,7 +870,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 		}
 		key, cached := keys[obj]
 		if !cached {
-			key = symbol(fset, &encoder, obj)
+			key = symbolWithPackagePaths(fset, &encoder, obj, packagePaths)
 			keys[obj] = key
 		}
 		return key
