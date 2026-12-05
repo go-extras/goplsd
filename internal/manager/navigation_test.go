@@ -5,9 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -90,68 +90,67 @@ func TestAcquireForRequestCancelsAbandonedStartup(t *testing.T) {
 }
 
 func TestAcquireForRequestRetriesAfterAbandonedStartup(t *testing.T) {
-	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	started, abandoned, finishCleanup := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	finish := sync.OnceFunc(func() { close(finishCleanup) })
-	defer finish()
-	factory := &fakeFactory{onOpen: func(ctx context.Context) error {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		started, abandoned, finishCleanup := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		finish := sync.OnceFunc(func() { close(finishCleanup) })
+		defer finish()
+		factory := &fakeFactory{onOpen: func(ctx context.Context) error {
+			select {
+			case <-started:
+				return nil
+			default:
+				close(started)
+			}
+			<-ctx.Done()
+			close(abandoned)
+			<-finishCleanup
+			return ctx.Err()
+		}}
+		m := newTestManager(t, factory, nil)
+		spec := fixture(t, "retry-abandoned-startup")
+		firstCtx, cancelFirst := context.WithCancel(ctx)
+		defer cancelFirst()
+		borrow := func(ctx context.Context, id string) <-chan error {
+			result := make(chan error, 1)
+			go func() {
+				lease, err := m.AcquireForRequest(ctx, spec, id, 0)
+				if lease != nil {
+					err = errors.Join(err, lease.Release())
+				}
+				result <- err
+			}()
+			return result
+		}
+		first := borrow(firstCtx, "previous")
 		select {
 		case <-started:
-			return nil
+		case <-ctx.Done():
+			t.Fatal("first startup did not reach the backend")
+		}
+		cancelFirst()
+		select {
+		case <-abandoned:
+		case <-ctx.Done():
+			t.Fatal("backend did not observe startup cancellation")
+		}
+		c.Assert(<-first, qt.ErrorIs, context.Canceled)
+		second := borrow(ctx, "replacement")
+		// With admission available, the replacement can only block waiting for
+		// startup. Keep cleanup blocked until it reaches that wait.
+		synctest.Wait()
+		select {
+		case err := <-second:
+			t.Fatalf("replacement returned before startup cleanup: %v", err)
 		default:
-			close(started)
 		}
-		<-ctx.Done()
-		close(abandoned)
-		<-finishCleanup
-		return ctx.Err()
-	}}
-	m := newTestManager(t, factory, nil)
-	spec := fixture(t, "retry-abandoned-startup")
-	firstCtx, cancelFirst := context.WithCancel(ctx)
-	defer cancelFirst()
-	borrow := func(ctx context.Context, id string) <-chan error {
-		result := make(chan error, 1)
-		go func() {
-			lease, err := m.AcquireForRequest(ctx, spec, id, 0)
-			if lease != nil {
-				err = errors.Join(err, lease.Release())
-			}
-			result <- err
-		}()
-		return result
-	}
-	first := borrow(firstCtx, "previous")
-	select {
-	case <-started:
-	case <-ctx.Done():
-		t.Fatal("first startup did not reach the backend")
-	}
-	cancelFirst()
-	select {
-	case <-abandoned:
-	case <-ctx.Done():
-		t.Fatal("backend did not observe startup cancellation")
-	}
-	c.Assert(<-first, qt.ErrorIs, context.Canceled)
-	second := borrow(ctx, "replacement")
-	for {
-		m.mu.Lock()
-		entry := m.entries[spec.Key]
-		waiting := m.clientPending["replacement"] == 1 && (entry.startupAbandoned || entry.startupWaiters != 0)
-		m.mu.Unlock()
-		if waiting {
-			break
-		}
-		c.Assert(ctx.Err(), qt.IsNil, qt.Commentf("replacement request did not reach the abandoned startup"))
-		runtime.Gosched()
-	}
-	c.Assert(factory.snapshot().opens, qt.Equals, 1)
-	finish()
-	c.Assert(<-second, qt.IsNil)
-	c.Assert(factory.snapshot().opens, qt.Equals, 2)
+		c.Assert(factory.snapshot().opens, qt.Equals, 1)
+		finish()
+		c.Assert(<-second, qt.IsNil)
+		c.Assert(factory.snapshot().opens, qt.Equals, 2)
+	})
 }
 
 func TestNavigateSavedPreservesBackendFailureAndCancellation(t *testing.T) {
