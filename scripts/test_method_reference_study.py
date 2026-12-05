@@ -98,6 +98,15 @@ class MethodReferenceStudyReducerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("mismatched query workload", result.stderr)
 
+    def test_rejects_mixed_revisions_within_an_arm(self):
+        path = self.root / "baseline-5.json"
+        value = json.loads(path.read_text(encoding="utf-8"))
+        value["revision"] = "unexpected-baseline-revision"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        result = self.run_reducer(self.root / "summary.json")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mismatched baseline revision", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

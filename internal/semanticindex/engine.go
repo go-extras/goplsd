@@ -635,10 +635,9 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 			if selected.instantiated {
 				declaringPackage, _, ok := strings.Cut(selected.symbol, "\x00")
 				if ok && selectedPackage != declaringPackage {
-					// Match native gopls: a query on an imported generic method
-					// instantiation resolves direct references in the declaring
-					// package. Broader correspondence is available from the
-					// declaration or an interface-method query.
+					// Native gopls resolves direct and corresponding local uses
+					// from the declaration, but skips its cross-package search
+					// when the imported instance has no object path.
 					originOnlyPackage = declaringPackage
 				}
 			}
@@ -649,24 +648,40 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 				return Result{}, fmt.Errorf("%w: method correspondence cannot prove %s", ErrUnsupported, reason)
 			}
 			refusal := methodSupported
-			if originOnlyPackage == "" {
-				s.each(func(pkg binding) bool {
-					if ctx.Err() != nil {
+			var acceptCorrespondence func(string) bool
+			if originOnlyPackage != "" {
+				var originFacts []factIndex
+				s.eachPackage(func(name string, pkg binding) bool {
+					if pkg.workspace && pkg.artifact.facts != nil && pkg.canonicalPath(name) == originOnlyPackage {
+						originFacts = append(originFacts, pkg.artifact.facts)
+					}
+					return ctx.Err() == nil
+				})
+				acceptCorrespondence = func(symbol string) bool {
+					for _, facts := range originFacts {
+						if len(facts.references(symbol)) != 0 || facts.hasMappedLocation(symbol) {
+							return true
+						}
+					}
+					return false
+				}
+			}
+			s.each(func(pkg binding) bool {
+				if ctx.Err() != nil {
+					return false
+				}
+				if pkg.workspace && pkg.artifact.facts != nil {
+					corresponding, reason := pkg.artifact.facts.correspondingMethods(method, acceptCorrespondence)
+					if reason != methodSupported {
+						refusal = reason
 						return false
 					}
-					if pkg.workspace && pkg.artifact.facts != nil {
-						corresponding, reason := pkg.artifact.facts.correspondingMethods(method)
-						if reason != methodSupported {
-							refusal = reason
-							return false
-						}
-						for _, symbol := range corresponding {
-							targets[symbol] = struct{}{}
-						}
+					for _, symbol := range corresponding {
+						targets[symbol] = struct{}{}
 					}
-					return true
-				})
-			}
+				}
+				return true
+			})
 			if err := ctx.Err(); err != nil {
 				return Result{}, err
 			}

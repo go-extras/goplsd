@@ -26,6 +26,8 @@ import (
 
 const differentialDependency = `package dependency
 
+import "example.test/differential/foreign"
+
 const ExportedConst = 7
 var ExportedVar = 8
 
@@ -50,6 +52,12 @@ func UseGeneric() int { return Box[int]{Value: 1}.Get() }
 
 type IntGetter interface{ Get() int }
 type StringGetter interface{ Get() string }
+
+func LocalGetterCalls(integer IntGetter, text StringGetter, imported foreign.Getter) {
+	_ = integer.Get()
+	_ = text.Get()
+	_ = imported.Get()
+}
 
 var _ IntGetter = Box[int]{}
 var _ StringGetter = Box[string]{}
@@ -122,6 +130,8 @@ func MethodCoverage(box dependency.Box[int], text dependency.Box[string],
 `
 
 const differentialForeign = `package foreign
+
+type Getter interface{ Get() int }
 
 type contract interface{ seal() }
 type item struct{}

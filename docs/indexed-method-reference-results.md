@@ -80,8 +80,8 @@ the study rechecked all coverage after `Engine.Update`.
 | Update wall | 91.63 ms | 94.87 ms | 0.9836 (0.7309–1.6283) |
 | Fact-index stage | 231.7 μs | 157.1 μs | 0.8998 (0.4729–1.0953) |
 
-The measured residency cost is 2,954 bytes in this deliberately small
-two-package fixture. It is not a projection for a large repository. Query
+The serialized artifact grew by 2,954 bytes in this deliberately small
+two-package fixture. Query
 offsets are prepared outside the timed interval. The paired median was within
 0.2% of parity for p50, 2.1% lower for p95, and 6.6% lower for all 70,000 calls;
 every range crosses parity, so the study establishes no lookup regression or

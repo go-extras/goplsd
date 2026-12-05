@@ -91,7 +91,10 @@ def main():
             raise ValueError("mismatched query workload")
     for label, rows in groups.items():
         expected_coverage = coverage(full[(label, 1)])
-        for round_number in rows:
+        expected_revision = rows[1]["revision"]
+        for round_number, row in rows.items():
+            if row["revision"] != expected_revision:
+                raise ValueError(f"mismatched {label} revision")
             if coverage(full[(label, round_number)]) != expected_coverage:
                 raise ValueError(f"unstable {label} coverage")
 

@@ -225,6 +225,6 @@ func (d *denseFacts) method(symbol string) (methodFact, bool) {
 	return d.methods.method(symbol)
 }
 
-func (d *denseFacts) correspondingMethods(selected methodFact) ([]string, methodRefusal) {
-	return d.methods.corresponding(selected)
+func (d *denseFacts) correspondingMethods(selected methodFact, accepts func(string) bool) ([]string, methodRefusal) {
+	return d.methods.corresponding(selected, accepts)
 }

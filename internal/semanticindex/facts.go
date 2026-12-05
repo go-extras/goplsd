@@ -210,7 +210,7 @@ type factIndex interface {
 	references(symbol string) []Span
 	hasMappedLocation(symbol string) bool
 	method(symbol string) (methodFact, bool)
-	correspondingMethods(methodFact) ([]string, methodRefusal)
+	correspondingMethods(methodFact, func(string) bool) ([]string, methodRefusal)
 }
 
 type plainFacts struct {
@@ -780,7 +780,7 @@ func (m methodIndex) method(symbol string) (methodFact, bool) {
 	return m.facts[index], true
 }
 
-func (m methodIndex) corresponding(selected methodFact) ([]string, methodRefusal) {
+func (m methodIndex) corresponding(selected methodFact, accepts func(string) bool) ([]string, methodRefusal) {
 	at, found := slices.BinarySearchFunc(m.memberships, selected.descriptor.id, func(fact methodFact, id string) int {
 		return cmp.Compare(fact.descriptor.id, id)
 	})
@@ -791,7 +791,7 @@ func (m methodIndex) corresponding(selected methodFact) ([]string, methodRefusal
 	refusal := methodSupported
 	for ; at < len(m.memberships) && m.memberships[at].descriptor.id == selected.descriptor.id; at++ {
 		candidate := m.memberships[at]
-		if candidate.symbol == selected.symbol {
+		if candidate.symbol == selected.symbol || accepts != nil && !accepts(candidate.symbol) {
 			continue
 		}
 		if !candidate.receiver.searchCandidate {
@@ -1088,6 +1088,6 @@ func (a *plainFacts) method(symbol string) (methodFact, bool) {
 	return a.methods.method(symbol)
 }
 
-func (a *plainFacts) correspondingMethods(selected methodFact) ([]string, methodRefusal) {
-	return a.methods.corresponding(selected)
+func (a *plainFacts) correspondingMethods(selected methodFact, accepts func(string) bool) ([]string, methodRefusal) {
+	return a.methods.corresponding(selected, accepts)
 }
