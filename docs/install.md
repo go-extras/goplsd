@@ -7,7 +7,7 @@ on Linux, macOS and Windows. No administrator-owned system service is installed.
 ## Prerequisites and release contents
 
 Use a native release for your OS and architecture. The qualified matrix is
-Linux amd64, macOS arm64 and amd64, and Windows amd64. Native Windows
+Linux amd64 and arm64, macOS arm64 and amd64, and Windows amd64. Native Windows
 qualification uses Windows Server 2025; other Windows versions require both
 AF_UNIX and peer-process identity support and are not separately qualified by
 that run. Release qualification records the actual runner versions;
@@ -31,7 +31,7 @@ a new directory. On Linux and macOS:
 
 ```sh
 version=v0.1.0
-target=darwin_arm64 # or darwin_amd64, linux_amd64
+target=darwin_arm64 # or darwin_amd64, linux_amd64, linux_arm64 (after v0.1.0)
 base="https://github.com/go-extras/goplsd/releases/download/$version"
 curl -fsSLO "$base/goplsd_${version}_${target}.zip"
 curl -fsSLO "$base/goplsd_${version}_${target}.sha256"

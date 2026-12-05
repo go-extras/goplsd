@@ -29,7 +29,7 @@ release are in its `acceptance.json` asset and native workflow evidence.
 
 ## Requirements and compatibility
 
-The qualification matrix is Linux amd64, macOS amd64/arm64 and Windows amd64,
+The qualification matrix is Linux amd64/arm64, macOS amd64/arm64 and Windows amd64,
 with explicit deployment baselines in [releases](releases.md). Use a Go launcher
 compatible with the selected project's toolchain and the packaged pinned backend.
 The service captures its launcher/environment deliberately; a login service does
