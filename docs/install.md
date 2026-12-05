@@ -22,7 +22,46 @@ Releases are unsigned unless their metadata explicitly supplies a verified
 signature/attestation. The macOS binaries are not notarized. Checksums establish
 integrity relative to the expected digest; they do not authenticate a publisher.
 
-From a source checkout, validate and extract an archive into a new directory:
+## Download a published release
+
+Published versions are on the
+[releases page](https://github.com/go-extras/goplsd/releases). Download the
+archive for your platform and its checksum, check the digest, and extract into
+a new directory. On Linux and macOS:
+
+```sh
+version=v0.1.0
+target=darwin_arm64 # or darwin_amd64, linux_amd64
+base="https://github.com/go-extras/goplsd/releases/download/$version"
+curl -fsSLO "$base/goplsd_${version}_${target}.zip"
+curl -fsSLO "$base/goplsd_${version}_${target}.sha256"
+shasum -a 256 -c "goplsd_${version}_${target}.sha256" # Linux: sha256sum -c
+unzip -q "goplsd_${version}_${target}.zip" -d "$HOME/goplsd-$version"
+"$HOME/goplsd-$version/bin/goplsd" version
+```
+
+On Windows, in PowerShell:
+
+```powershell
+$version = 'v0.1.0'
+$base = "https://github.com/go-extras/goplsd/releases/download/$version"
+Invoke-WebRequest "$base/goplsd_${version}_windows_amd64.zip" -OutFile goplsd.zip
+Invoke-WebRequest "$base/goplsd_${version}_windows_amd64.sha256" -OutFile goplsd.sha256
+(Get-FileHash goplsd.zip -Algorithm SHA256).Hash.ToLower() -eq (Get-Content goplsd.sha256).Split(' ')[0]
+Expand-Archive goplsd.zip -DestinationPath "C:\Tools\goplsd-$version"
+```
+
+The comparison must print `True`. A checksum downloaded from the same place as
+the archive detects a damaged download; it does not prove who published the
+files. Compare it with the digest in the release notes when that matters.
+
+The macOS binaries are unsigned. An archive downloaded with a web browser
+carries the quarantine attribute, and macOS then refuses to start the extracted
+programs. Download with `curl` as shown, or remove the attribute from the
+extracted directory with `xattr -dr com.apple.quarantine "$HOME/goplsd-$version"`.
+
+For the complete inventory check, validate and extract from a source checkout
+instead of using `unzip`:
 
 ```sh
 python3 scripts/release.py extract \

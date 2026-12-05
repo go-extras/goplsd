@@ -51,6 +51,8 @@ The weekly [vulnerability workflow](../.github/workflows/security.yml) is
 independent of either update bot.
 
 The workflows use read-only permissions, action commit pins, and checkout
-without retained Git credentials. No publishing token, third-party service
-credential, deployment environment, or service-installation secret is required
-for the development foundation.
+without retained Git credentials. The one exception is the manually dispatched
+[release publication](releases.md#publishing-a-release), whose single job
+receives `contents: write` from the built-in workflow token to create the tag
+and the release. No stored publishing token, third-party service credential,
+deployment environment, or service-installation secret is required.

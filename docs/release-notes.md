@@ -1,9 +1,10 @@
-# Portable v1 and indexed agent candidate notes
+# Portable service and indexed agent release notes
 
-These notes describe the portable v1 implementation candidate and the opt-in
-indexed saved-file agent candidate. They do not announce a published release.
-The exact qualified version, source revision, platforms and artifact digests
-belong to that candidate's `acceptance.json` and native workflow evidence.
+These notes describe the behavior of the portable service and the opt-in
+indexed saved-file agent path, first published as v0.1.0. The
+[changelog](../CHANGELOG.md) lists what each published version contains. The
+exact qualified version, source revision, platforms and artifact digests of a
+release are in its `acceptance.json` asset and native workflow evidence.
 
 ## User-visible changes
 
