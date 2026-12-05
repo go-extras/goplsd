@@ -183,10 +183,39 @@ func nativeWorktreeCase(t *testing.T, backendPath string, nested, ignored bool) 
 	c.Assert(direct.Close(), qt.IsNil)
 	closeOne()
 	c.Assert(nativeText(t, ctx, two, "go_search", map[string]any{"query": "Worktree"}), qt.Contains, "WorktreeBetaSentinel")
+	childResolved, err := s.resolve(ctx, bridge.Selection{Root: child})
+	c.Assert(err, qt.IsNil)
+	factory.mu.Lock()
+	childKeeper := factory.sessions[childResolved.ID]
+	factory.mu.Unlock()
+	c.Assert(childKeeper, qt.IsNotNil)
+	childIdentity := childKeeper.Identity()
 	// An ordinary saved edit must update only this worktree and must not require
-	// replacing the shared backend process.
+	// replacing either the shared backend process or its native keeper.
 	writeFixtureSources(t, child, "Zeta")
 	c.Assert(nativeText(t, ctx, two, "go_search", map[string]any{"query": "Worktree"}), qt.Contains, "WorktreeZetaSentinel")
+	factory.mu.Lock()
+	refreshedKeeper := factory.sessions[childResolved.ID]
+	factory.mu.Unlock()
+	c.Assert(refreshedKeeper, qt.Equals, childKeeper)
+	c.Assert(refreshedKeeper.Identity().Generation > childIdentity.Generation, qt.IsTrue)
+	retainedGeneration := refreshedKeeper.Identity().Generation
+	c.Assert(os.WriteFile(filepath.Join(child, "added.go"), []byte("package fixture\n\nfunc AddedAfterAttach() {}\n"), 0o600), qt.IsNil)
+	c.Assert(nativeText(t, ctx, two, "go_search", map[string]any{"query": "AddedAfterAttach"}), qt.Contains, "AddedAfterAttach")
+	factory.mu.Lock()
+	addedFileKeeper := factory.sessions[childResolved.ID]
+	factory.mu.Unlock()
+	c.Assert(addedFileKeeper, qt.Equals, childKeeper)
+	c.Assert(addedFileKeeper.Identity().Generation > retainedGeneration, qt.IsTrue)
+	// Dependency and workspace configuration changes retain the conservative
+	// full-rebuild path even when the source-only fast path is available.
+	c.Assert(os.WriteFile(filepath.Join(child, "go.sum"), nil, 0o600), qt.IsNil)
+	c.Assert(nativeText(t, ctx, two, "go_search", map[string]any{"query": "Worktree"}), qt.Contains, "WorktreeZetaSentinel")
+	factory.mu.Lock()
+	configuredKeeper := factory.sessions[childResolved.ID]
+	factory.mu.Unlock()
+	c.Assert(configuredKeeper, qt.Not(qt.Equals), childKeeper)
+	c.Assert(configuredKeeper.Identity().Generation > refreshedKeeper.Identity().Generation, qt.IsTrue)
 	closeTwo()
 	// An old context ID cannot attach to a newly created checkout at the same path.
 	old, err := s.resolve(ctx, bridge.Selection{Root: child})

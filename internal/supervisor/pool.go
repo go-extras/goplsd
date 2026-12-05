@@ -822,6 +822,23 @@ func (s *Session) NotifyChanges(ctx context.Context, events []keeper.FileEvent) 
 	return s.keeper.NotifyChanges(ctx, events)
 }
 
+// FenceChanges waits until the keeper's LSP connection has processed every
+// preceding watched-file notification. The private sessions response also
+// proves that the acknowledgement belongs to this keeper rather than another
+// session in the shared backend process.
+func (s *Session) FenceChanges(ctx context.Context) error {
+	var state struct {
+		Current string `json:"currentClientID"`
+	}
+	if err := s.keeper.Call(ctx, "gopls/sessions", nil, &state); err != nil {
+		return err
+	}
+	if state.Current != s.keeper.Handle().SessionID {
+		return failure(contract.CodeStaleGeneration, s.Identity(), nil)
+	}
+	return nil
+}
+
 func (s *Session) finish() {
 	s.doneOnce.Do(func() {
 		s.process.mu.Lock()

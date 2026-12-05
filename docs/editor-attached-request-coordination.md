@@ -124,6 +124,57 @@ All 800 candidate/shared answers were correct. The direct indexed rows again
 recorded 80 scans for 80 warm requests, proving that the full-traversal Linux
 mode checked the worktree on every request.
 
+## Native saved-file keeper retention
+
+The editor-attached path already reconciled source-only saves on its live LSP
+session, but the disk-only native path did not implement the manager's snapshot
+reconciler. A real source revision therefore closed every client transport,
+delivered watched-file notifications, and then rebuilt the native keeper even
+when only ordinary Go sources had changed.
+
+The native session now sends the negotiated notifications, waits for a
+`gopls/sessions` acknowledgement on the same LSP connection, validates that the
+acknowledgement names the expected keeper, repeats the manager's final inventory
+check, and publishes the successor generation on that keeper. Client MCP
+transports are still reconnected so they cannot return a result from the old
+generation. Changes to `go.mod`, `go.sum`, `go.work`, `go.work.sum`, selected
+vendor trees, or local replacement configuration still take the full rebuild
+and initial-load path.
+
+A native integration test demonstrates the regression on the parent revision:
+an ordinary saved source edit returns the right answer but replaces the keeper.
+On the candidate, the same edit and creation of a new Go file return the right
+answers while preserving the exact keeper object and advancing its generation.
+Creating `go.sum` then proves the conservative boundary by replacing the
+keeper. The test runs for sibling, ignored nested, and visible nested linked
+worktrees.
+
+The mandatory Linux main-table control used the production
+`goplsd mcp --indexed` command, ten linked worktrees, eight simultaneous
+definition-plus-references batches per agent, and five order-balanced pairs.
+It compared exact master `6fc7079e433cc9ea0aca77928216caf91fe516ef` with the
+candidate on overlayfs. The measured candidate binary was rebuilt from the
+final product sources with the same SDK and flags and matched byte for byte.
+
+| Metric | Master | Candidate | Paired-median change |
+| --- | ---: | ---: | ---: |
+| Ten attaches | **5.024 s** | 5.065 s | **-0.6%** |
+| Attach CPU | **6.65 s** | 6.71 s | +0.5% |
+| Batch p50 | 117.73 ms | **113.43 ms** | **-1.0%** |
+| Batch p95 | 182.00 ms | **153.67 ms** | +2.7% |
+| Warm wall | 1.063 s | **1.037 s** | **-2.6%** |
+| Warm CPU | 5.03 s | **5.00 s** | 0.0% |
+| Steady PSS | **154.19 MiB** | 155.71 MiB | +1.4% |
+
+All 800 answers matched the independent oracle. Every cell recorded 80
+checkout-proof attempts and 80 complete inventory scans, so the control did
+not rely on the Linux event journal or omit per-request freshness checks. The
+largest relevant paired-median ratio was 102.7%, below the frozen 110% issue
+#44 regression ceiling. A first infrastructure attempt could not read natural
+PSS through the container process-inspection policy; it was discarded before
+reduction. The published series enabled the required narrow process-inspection
+capability and contains complete PSS samples.
+
 ## Correctness and issue boundaries
 
 Focused deterministic tests prove that the initial observation completes while
@@ -134,12 +185,11 @@ to cover ordinary disk saves, missed notifications, disk changes during the
 native fence, cancellation, reversion after a canceled fence, unsaved overlay
 isolation, pinned sessions, and backend restart.
 
-The source-only saved-file keeper, module/profile coordinator, and indexed path
-already implement the other retained issue #52 responsibilities. This change
-does not add a competing cache or scanner: it reuses the existing watch
-coordinator. Configuration or dependency changes retain their reload/refusal
-path. Same-size writes with restored old modification time are excluded by the
-owner-approved contract.
+The module/profile coordinator and indexed path already implement the other
+retained issue #52 responsibilities. The native keeper change does not add a
+competing cache or scanner: it reuses the existing watch coordinator and the
+qualified backend's ordering fence. Same-size writes with restored old
+modification time are excluded by the owner-approved contract.
 
 ## Evidence and reproduction
 
@@ -149,6 +199,8 @@ owner-approved contract.
   and [validated summary](../research/qualification/results/issue52-main-ab-linux-amd64-summary.json)
 - [Candidate/shared-gopls raw observations](../research/qualification/results/issue52-main-direct-linux-amd64.json)
   and [validated summary](../research/qualification/results/issue52-main-direct-linux-amd64-summary.json)
+- [Native keeper master/candidate raw observations](../research/qualification/results/issue52-native-keeper-ab-linux-amd64.json)
+  and [validated summary](../research/qualification/results/issue52-native-keeper-ab-linux-amd64-summary.json)
 
 The artifacts contain no local paths, login names, hostnames, Docker context,
 or remote endpoint identifiers. Reproduce the target workload with

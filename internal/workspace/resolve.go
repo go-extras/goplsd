@@ -208,6 +208,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		resolved.Modules = append(resolved.Modules, Module{Path: module.Module.Path, Directory: moduleRoot, GoMod: goMod, External: external})
 		resolved.SourceRoots = append(resolved.SourceRoots, moduleRoot)
 		resolved.ConfigurationFiles = append(resolved.ConfigurationFiles, goMod)
+		auxiliaryPaths = append(auxiliaryPaths, filepath.Join(moduleRoot, "go.sum"))
 		for _, replacement := range module.Replace {
 			hasLocalReplacements = hasLocalReplacements || replacement.New.Version == ""
 		}
@@ -260,6 +261,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		}
 		resolved.SourceRoots = append(resolved.SourceRoots, path)
 		resolved.ConfigurationFiles = append(resolved.ConfigurationFiles, goMod)
+		auxiliaryPaths = append(auxiliaryPaths, filepath.Join(path, "go.sum"))
 	}
 	if hasLocalReplacements && moduleMode != "vendor" {
 		// The first query discovers declarations whose paths were not known in
