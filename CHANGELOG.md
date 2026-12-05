@@ -82,7 +82,9 @@ reproduction commands are in the
   modification time and the old size is not detected.
 - The service keeps eight contexts unless it is started with
   `--max-contexts`, and every MCP entry of every worktree is one context. A
-  further entry is refused with `overloaded`.
+  further entry is refused with `overloaded`. Indexed entries and native gopls
+  sessions share this one limit, so raising it for many indexed agents also
+  allows as many gopls sessions.
 - An agent that attaches plain `goplsd mcp` holds a gopls session for its
   worktree while it runs. The memory result applies to agents that attach the
   indexed entry only.
