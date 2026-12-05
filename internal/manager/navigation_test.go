@@ -85,3 +85,51 @@ func TestAcquireForRequestCancelsAbandonedStartup(t *testing.T) {
 	c.Assert(<-result, qt.ErrorIs, context.Canceled)
 	c.Assert(<-stopped, qt.ErrorIs, context.Canceled)
 }
+
+func TestNavigateSavedPreservesBackendFailureAndCancellation(t *testing.T) {
+	c := qt.New(t)
+	spec := fixture(t, "native-navigation-errors")
+	path := filepath.Join(spec.Root, "source.go")
+	c.Assert(os.WriteFile(path, []byte("package fixture\nvar Origin int\n"), 0o600), qt.IsNil)
+	backendFailure := errors.New("native LSP disconnected")
+	started := make(chan struct{})
+	calls := 0
+	factory := navigationFactory{fakeFactory: &fakeFactory{}, navigate: func(ctx context.Context, _ keeper.Navigation) ([]keeper.Location, error) {
+		calls++
+		if calls == 1 {
+			return nil, backendFailure
+		}
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	m := newTestManager(t, factory, nil)
+	lease := acquire(t, m, spec, "navigator")
+	query := SavedNavigation{URI: watch.PathURI(path), ByteOffset: len("package fixture\nvar ")}
+	locations, _, err := lease.NavigateSaved(t.Context(), query, 0)
+	c.Assert(locations, qt.IsNil)
+	problem, ok := errors.AsType[*contract.Error](err)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(problem.Data().Code, qt.Equals, contract.CodeBackendFailure)
+	c.Assert(err, qt.ErrorIs, backendFailure)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := lease.NavigateSaved(ctx, query, 0)
+		result <- err
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("cancellation probe did not reach native LSP: %v", err)
+	}
+	cancel()
+	err = <-result
+	problem, ok = errors.AsType[*contract.Error](err)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(problem.Data().Code, qt.Equals, contract.CodeCancelled)
+	c.Assert(calls, qt.Equals, 2)
+	c.Assert(factory.snapshot().connects, qt.Equals, 0)
+}

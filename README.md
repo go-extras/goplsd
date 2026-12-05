@@ -151,12 +151,16 @@ repository is already registered, apply the file with
 | --- | --- | --- |
 | `goplsd mcp` | Agents that need the gopls tools: search, references, diagnostics, rename proposals | One warm gopls session per checkout and build profile |
 | `goplsd mcp --indexed` | Many agents reading saved files in related worktrees | One in-memory index for all worktrees of a repository |
+| `goplsd mcp --hybrid` | Agents that need indexed navigation and native tools over one saved-file connection | The shared index and a gopls session acquired on demand for the selected checkout and profile |
 | `goplsd mcp --multi` | One agent that works across several projects | Explicit context selection and [cross-project search](docs/search.md) |
 | `goplsd lsp` | Editors | A backend process; each editor keeps its own session and unsaved buffers |
 | `goplsd daemon` | Running all of this as a login service | macOS LaunchAgent, Linux systemd user unit, Windows scheduled task |
 
 An agent sees saved files unless it explicitly attaches to one editor session
 with `--editor-session`. Editors never see each other's unsaved text.
+
+See the [unified MCP contract](docs/unified-mcp-contract.md) for the hybrid
+profile, navigation fallback, and snapshot rules.
 
 ## How the shared index works
 

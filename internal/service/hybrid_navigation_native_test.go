@@ -244,6 +244,89 @@ func ReadValue[T readConstraint](value T) int { return value.Read() }
 	c.Assert(armScope.GOARCH, qt.Equals, "arm64")
 }
 
+func TestNativeHybridIsolatesDivergentWorktreesAndGuardsRename(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	limits := manager.DefaultOptions()
+	limits.PollInterval = time.Hour
+	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
+		"default": {GOWORK: "off", IndexTests: true},
+	})
+	const source = `package fixture
+
+type readConstraint interface { ~int; Read() int }
+func ReadValue[T readConstraint](value T) int { return value.Read() }
+`
+	c.Assert(os.WriteFile(filepath.Join(f.root, "api.go"), []byte(source), 0o600), qt.IsNil)
+	gitRun(t, ctx, f.root, "init", "-q")
+	gitRun(t, ctx, f.root, "add", ".")
+	gitRun(t, ctx, f.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", "fixture")
+	child := filepath.Join(t.TempDir(), "child")
+	gitRun(t, ctx, f.root, "worktree", "add", "--detach", "-q", child)
+	childSource := strings.Replace(source, "type readConstraint", "// Distinct source positions.\n\ntype readConstraint", 1)
+	c.Assert(os.WriteFile(filepath.Join(child, "api.go"), []byte(childSource), 0o600), qt.IsNil)
+	registrations, err := f.s.registry.List(ctx)
+	c.Assert(err, qt.IsNil)
+	c.Assert(registrations, qt.HasLen, 1)
+	registered := registrations[0]
+	config := registered.Config
+	config.Discovery = "git"
+	_, err = f.s.registry.Update(ctx, registered.ID, registered.Revision, config)
+	c.Assert(err, qt.IsNil)
+
+	mainClient, closeMain := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Hybrid: true})
+	defer closeMain()
+	childClient, closeChild := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: child, Hybrid: true})
+	defer closeChild()
+	probe := differentialProbe{name: "constraint fallback", file: "api.go", anchor: "value.Read()", identifier: "Read"}
+	arguments := func(root, contents string) map[string]any {
+		return map[string]any{"uri": watch.PathURI(filepath.Join(root, "api.go")),
+			"byteOffset": strings.Index(contents, "value.Read()") + len("value.")}
+	}
+	read := func(client *mcp.ClientSession, root, contents string) []indexLocation {
+		result, callErr := client.CallTool(ctx, &mcp.CallToolParams{Name: hybridReferences, Arguments: arguments(root, contents)})
+		c.Assert(callErr, qt.IsNil)
+		c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%v", result.Content))
+		payload := navigationPayload(t, result)
+		c.Assert(payload.Engine, qt.Equals, "native-gopls")
+		oracle, closeOracle := openDifferentialOracle(t, ctx, f, root)
+		defer closeOracle()
+		want := nativeProbeLocations(t, ctx, oracle, root, probe, true)
+		c.Assert(want, qt.Not(qt.HasLen), 0)
+		sortIndexLocations(payload.Locations)
+		sortIndexLocations(want)
+		c.Assert(payload.Locations, qt.DeepEquals, want)
+		return payload.Locations
+	}
+	mainLocations := read(mainClient, f.root, source)
+	childLocations := read(childClient, child, childSource)
+	c.Assert(mainLocations[0].URI, qt.Not(qt.Equals), childLocations[0].URI)
+	c.Assert(mainLocations[0].Range.Start.Line, qt.Not(qt.Equals), childLocations[0].Range.Start.Line)
+	foreign, err := mainClient.CallTool(ctx, &mcp.CallToolParams{Name: hybridReferences, Arguments: arguments(child, childSource)})
+	c.Assert(err, qt.IsNil)
+	c.Assert(foreign.IsError, qt.IsTrue)
+	c.Assert(foreign.StructuredContent, qt.IsNil)
+
+	path := filepath.Join(child, "api.go")
+	c.Assert(nativeText(t, ctx, childClient, "go_diagnostics", map[string]any{"files": []string{path}}), qt.Contains, "No diagnostics")
+	proposal, err := childClient.CallTool(ctx, &mcp.CallToolParams{Name: "go_rename_symbol",
+		Arguments: map[string]any{"file": path, "symbol": "ReadValue", "new_name": "RenamedReadValue"}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(proposal.IsError, qt.IsFalse, qt.Commentf("%v", proposal.Content))
+	c.Assert(contentText(proposal), qt.Contains, "RenamedReadValue")
+	proof, err := json.Marshal(proposal.GetMeta()[bridge.MetadataKey])
+	c.Assert(err, qt.IsNil)
+	var metadata manager.Metadata
+	c.Assert(json.Unmarshal(proof, &metadata), qt.IsNil)
+	c.Assert(metadata.Proposal, qt.IsNotNil)
+	c.Assert(metadata.Proposal.Preconditions, qt.HasLen, 1)
+	// #nosec G304 -- path is inside the owned worktree fixture.
+	saved, err := os.ReadFile(path)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(saved), qt.Equals, childSource)
+}
+
 func navigationPayload(t *testing.T, result *mcp.CallToolResult) hybridResult {
 	t.Helper()
 	c := qt.New(t)
