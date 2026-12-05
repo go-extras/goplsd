@@ -213,8 +213,11 @@ func (e *Engine) Attach(ctx context.Context, checkout, root string, tags []strin
 // Workspace identifies the Go workspace and main module directories selected
 // by the resolver. An empty File selects the ordinary single-module path.
 type Workspace struct {
-	File        string
-	ModuleRoots []string
+	File              string
+	ModuleRoots       []string
+	SourceRoots       []string
+	ExcludedRoots     []string
+	FilterDirectories bool
 }
 
 // ContainsModuleSource checks an absolute source path against the selected
@@ -244,6 +247,8 @@ func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags
 		return Publication{}, errors.New("observed attach requires checkout inputs")
 	}
 	workspace.ModuleRoots = slices.Clone(workspace.ModuleRoots)
+	workspace.SourceRoots = slices.Clone(workspace.SourceRoots)
+	workspace.ExcludedRoots = slices.Clone(workspace.ExcludedRoots)
 	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, selection: workspace, inputs: inputs.Entries,
 		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, goHeaders: goHeaders}, false)
 }

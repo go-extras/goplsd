@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,6 +19,8 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/supervisor"
+	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -179,6 +183,132 @@ func TestIndexedMCPWorkspaceExternalMainModule(t *testing.T) {
 		"byteOffset": strings.Index(definition, "Value"), "includeDeclaration": false}, 2)
 	c.Assert(references.Locations, qt.HasLen, 1)
 	c.Assert(references.Locations[0].URI, qt.Equals, watch.PathURI(caller))
+}
+
+func TestIndexedMCPWorkspaceDirectoryExclusions(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(cancel)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	const use = "package app\nimport \"example.test/library\"\nvar Used = library.Value()\n"
+	for name, content := range map[string]string{
+		"go.work":                 "go 1.26.11\n\nuse (\n\t./app\n\t./library\n)\n",
+		"app/go.mod":              "module example.test/app\n\ngo 1.26.11\n",
+		"app/app.go":              use,
+		"app/private/excluded.go": "package private\nimport _ \"example.test/missing\"\n",
+		"app/private/keep/use.go": "package keep\nimport \"example.test/library\"\nvar Kept = library.Value()\n",
+		"library/go.mod":          "module example.test/library\n\ngo 1.26.11\n",
+		"library/value.go":        "package library\nfunc Value() int { return 7 }\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
+	}
+	gitRun(t, ctx, root, "init", "-q")
+	gitRun(t, ctx, root, "add", ".")
+	gitRun(t, ctx, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", "fixture")
+	nested := filepath.Join(root, "app", "parked")
+	gitRun(t, ctx, root, "worktree", "add", "-q", "--detach", nested)
+	c.Assert(os.WriteFile(filepath.Join(nested, "ghost.go"), []byte("package parked\nimport \"example.test/library\"\nvar Ghost = library.Value()\n"), 0o600), qt.IsNil)
+
+	s, _, runtimeDir := serveIndexedFixture(t, ctx)
+	registration := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "project.add", Config: &project.Config{
+		Root: root, Discovery: "git", DirectoryFilters: []string{"-app/private", "+app/private/keep", "+app/parked"},
+		Profiles: map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0"}},
+	}})
+	c.Assert(registration.Error, qt.IsNil)
+	client, closeClient := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+	defer closeClient()
+	caller := filepath.Join(root, "app", "app.go")
+	args := map[string]any{"uri": watch.PathURI(caller), "byteOffset": strings.Index(use, "Value"), "includeDeclaration": false}
+	result := callIndexedToolInModules(t, ctx, client, indexReferences, args, 2)
+	c.Assert(result.Locations, qt.HasLen, 2)
+	c.Assert([]string{result.Locations[0].URI, result.Locations[1].URI}, qt.ContentEquals,
+		[]string{watch.PathURI(caller), watch.PathURI(filepath.Join(root, "app", "private", "keep", "use.go"))})
+
+	requiringExcluded := strings.Replace(use, "var Used", "import _ \"example.test/app/parked\"\nvar Used", 1)
+	c.Assert(os.WriteFile(caller, []byte(requiringExcluded), 0o600), qt.IsNil)
+	args["byteOffset"] = strings.Index(requiringExcluded, "Value")
+	refused, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexReferences, Arguments: args})
+	c.Assert(err, qt.IsNil)
+	assertIndexedSnapshotFailure(t, refused, contract.CodeWorkspaceLoadFailed)
+}
+
+func TestIndexedMCPWorkspaceChecksumGuard(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(cancel)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	moduleCache := t.TempDir()
+	work := filepath.Join(root, "go.work")
+	sum := work + ".sum"
+	app := filepath.Join(root, "app")
+	const use = "package app\nimport (\n\"example.test/dependency\"\n\"example.test/library\"\n)\nvar Used = library.Value() + dependency.Value\n"
+	for name, content := range map[string]string{
+		"go.work":          "go 1.26.11\n\nuse (\n\t./app\n\t./library\n)\n",
+		"app/go.mod":       "module example.test/app\n\ngo 1.26.11\n\nrequire example.test/dependency " + testmodule.Version + "\n",
+		"app/app.go":       use,
+		"library/go.mod":   "module example.test/library\n\ngo 1.26.11\n",
+		"library/value.go": "package library\nfunc Value() int { return 7 }\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
+	}
+	installIndexedDependency(t, ctx, app, moduleCache)
+	c.Assert(os.Remove(filepath.Join(app, "go.sum")), qt.IsNil)
+	goPath := testGo(t)
+	environment := append(os.Environ(), "GOWORK="+work, "GOTOOLCHAIN=local", "GOENV=off", "GOFLAGS=-mod=readonly", "GOPROXY=off",
+		"GOSUMDB=off", "GONOPROXY=none", "GOVCS=*:off", "GOMODCACHE="+moduleCache, "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
+	// #nosec G204 -- The control creates the checksum only inside the owned offline fixture.
+	control := exec.CommandContext(ctx, goPath, "list", "-deps", "./...")
+	control.Dir, control.Env = app, environment
+	output, err := control.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("unguarded control: %s", output))
+	// #nosec G304 -- The checksum was just written by the fixture's control.
+	checksum, err := os.ReadFile(sum)
+	c.Assert(err, qt.IsNil)
+	c.Assert(len(checksum) > 0, qt.IsTrue)
+	c.Assert(os.Remove(sum), qt.IsNil)
+
+	s, factory, runtimeDir := serveIndexedFixture(t, ctx)
+	defaultProfile := project.Profile{GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: work, Env: map[string]string{"GOMODCACHE": moduleCache}}
+	filtered := defaultProfile
+	filtered.Settings = map[string]json.RawMessage{"directoryFilters": json.RawMessage(`["-app/unused"]`)}
+	registration := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "project.add", Config: &project.Config{
+		Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": defaultProfile, "filtered": filtered},
+	}})
+	c.Assert(registration.Error, qt.IsNil)
+	nativeErr := supervisor.DiagnoseWorkspace(ctx, runtimeDir, supervisor.SessionSpec{
+		Root: root, ModuleRoots: []string{app, filepath.Join(root, "library")}, GoExecutable: goPath, Environment: environment,
+	})
+	nativeFailure, ok := errors.AsType[*contract.Error](nativeErr)
+	c.Assert(ok, qt.IsTrue, qt.Commentf("native diagnosis: %v", nativeErr))
+	c.Assert(nativeFailure.Data().Code, qt.Equals, contract.CodeWorkspaceChecksumMissing)
+	for _, profile := range []string{"default", "filtered"} {
+		_, err := s.AttachInitialization(ctx, bridge.Selection{Root: root, Profile: profile, Indexed: true}, "checksum-test-"+profile)
+		failure, ok := errors.AsType[*contract.Error](err)
+		c.Assert(ok, qt.IsTrue, qt.Commentf("%s attachment: %v", profile, err))
+		c.Assert(failure.Data().Code, qt.Equals, nativeFailure.Data().Code, qt.Commentf("profile: %s", profile))
+		_, err = os.Stat(sum)
+		c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+	}
+	c.Assert(os.WriteFile(sum, checksum, 0o600), qt.IsNil)
+	for _, profile := range []string{"default", "filtered"} {
+		client, closeClient := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Profile: profile, Indexed: true})
+		defer closeClient()
+		result := callIndexedToolInModules(t, ctx, client, indexDefinition,
+			map[string]any{"uri": watch.PathURI(filepath.Join(app, "app.go")), "byteOffset": strings.Index(use, "Value")}, 2)
+		c.Assert(result.Locations, qt.HasLen, 1)
+		c.Assert(result.Locations[0].URI, qt.Equals, watch.PathURI(filepath.Join(root, "library", "value.go")))
+	}
+	// #nosec G304 -- Reads the same fixture-owned checksum after guarded loads.
+	got, err := os.ReadFile(sum)
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, checksum)
+	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 
 func TestNativeIndexedGoWorkMatchesNative(t *testing.T) {

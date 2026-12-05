@@ -144,12 +144,18 @@ func (w *limitedOutput) Write(data []byte) (int, error) {
 	return w.buffer.Write(data)
 }
 
-func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, tests bool, maxBytes int64, stats *Work, workspace Workspace) (_ []packageInput, resultErr error) {
+func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, tests bool, maxBytes int64, stats *Work,
+	workspace Workspace, observed map[string]watch.Fingerprint,
+) (_ []packageInput, resultErr error) {
 	start := time.Now()
 	defer stats.elapsed("metadata-load", start)
 	stats.MetadataJobs++
 	// #nosec G204 -- Callers verify the Go SDK executable; package metadata is queried with explicit arguments and no shell.
 	arguments := []string{"list", "-deps", "-export", "-json=Name,ImportPath,ForTest,Dir,Export,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors"}
+	filtered := workspace.FilterDirectories || len(workspace.ExcludedRoots) != 0
+	if filtered {
+		arguments = append(arguments, "-e")
+	}
 	if tests {
 		arguments = append(arguments, "-test")
 	}
@@ -196,12 +202,18 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	}
 	decodeStart := time.Now()
 	defer stats.elapsed("metadata-decode", decodeStart)
-	order, err := decodePackageOrder(&stdout.buffer)
+	order, err := readPackageOrder(&stdout.buffer, filtered)
 	if err != nil {
 		return nil, err
 	}
 	if tests {
 		order = navigationPackageOrder(order)
+	}
+	if filtered {
+		order, err = filterWorkspacePackages(order, workspace, observed)
+		if err != nil {
+			return nil, err
+		}
 	}
 	for i := range order {
 		pkg := &order[i]
@@ -265,6 +277,10 @@ func packagePath(pkg packageInput) (string, error) {
 }
 
 func decodePackageOrder(input io.Reader) ([]packageInput, error) {
+	return readPackageOrder(input, false)
+}
+
+func readPackageOrder(input io.Reader, partial bool) ([]packageInput, error) {
 	decoder := json.NewDecoder(input)
 	var packages []packageInput
 	for {
@@ -276,11 +292,58 @@ func decodePackageOrder(input io.Reader) ([]packageInput, error) {
 		if err != nil {
 			return nil, err
 		}
-		if pkg.Incomplete || pkg.Error != nil || len(pkg.DepsErrors) != 0 || len(pkg.CgoFiles) != 0 {
-			return nil, fmt.Errorf("unsupported package graph for %s", pkg.ImportPath)
+		if !partial {
+			if err := validatePackageInput(pkg); err != nil {
+				return nil, err
+			}
 		}
 		packages = append(packages, pkg)
 	}
+}
+
+func validatePackageInput(pkg packageInput) error {
+	if pkg.Incomplete || pkg.Error != nil || len(pkg.DepsErrors) != 0 || len(pkg.CgoFiles) != 0 {
+		return fmt.Errorf("unsupported package graph for %s", pkg.ImportPath)
+	}
+	return nil
+}
+
+// Go emits dependencies before their importers. Follow the selected packages
+// backward so excluded packages and their private dependencies never enter
+// the index. A selected package that needs excluded inputs fails closed.
+func filterWorkspacePackages(order []packageInput, workspace Workspace, observed map[string]watch.Fingerprint) ([]packageInput, error) {
+	required := make(map[string]bool)
+	selected := make([]packageInput, 0, len(order))
+	for _, pkg := range slices.Backward(order) {
+		needed := required[pkg.ImportPath]
+		if pkg.DepOnly && !needed {
+			continue
+		}
+		excluded := pkg.Dir != "" && (slices.ContainsFunc(workspace.ExcludedRoots, func(root string) bool { return watch.Within(root, pkg.Dir) }) ||
+			slices.ContainsFunc(workspace.SourceRoots, func(root string) bool { return watch.Within(root, pkg.Dir) }) && !observed[pkg.Dir].Mode.IsDir())
+		if excluded {
+			if needed {
+				return nil, errors.New("selected package imports an excluded directory")
+			}
+			continue
+		}
+		if err := validatePackageInput(pkg); err != nil {
+			return nil, err
+		}
+		delete(required, pkg.ImportPath)
+		for _, imported := range pkg.Imports {
+			required[imported] = true
+		}
+		for _, imported := range pkg.ImportMap {
+			required[imported] = true
+		}
+		selected = append(selected, pkg)
+	}
+	if len(required) != 0 {
+		return nil, errors.New("selected package graph is incomplete")
+	}
+	slices.Reverse(selected)
+	return selected, nil
 }
 
 type moduleKey struct {

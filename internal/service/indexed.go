@@ -38,20 +38,31 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 	if profile.CGO != "0" {
 		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires CGO_ENABLED=0")
 	}
+	if profile.ModuleMode != "readonly" {
+		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires read-only modules")
+	}
 	if resolved.WorkspaceFile == "" {
 		if profile.GOWORK != "off" || len(resolved.Modules) != 1 || resolved.Modules[0].Directory != resolved.Root {
 			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires one main module at the checkout root when GOWORK=off")
 		}
+		if len(profile.Settings) != 0 || len(resolved.ExcludedRoots) != 0 {
+			return manager.Spec{}, contract.NewIndexProfileError("the single-module index profile does not support gopls settings or directory exclusions")
+		}
 	} else {
-		if resolved.WorkspaceUsesSiblingCheckout() || !slices.ContainsFunc(resolved.Modules, func(module workspace.Module) bool {
+		for key := range profile.Settings {
+			if key != "directoryFilters" {
+				return manager.Spec{}, contract.NewIndexProfileError("the workspace index profile accepts only directoryFilters in gopls settings")
+			}
+		}
+		if resolved.WorkspaceUsesSiblingCheckout() {
+			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index excludes modules in sibling Git worktrees")
+		}
+		if !slices.ContainsFunc(resolved.Modules, func(module workspace.Module) bool {
 			return workspace.Contains(resolved.Checkout.Root, module.Directory)
 		}) {
 			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires a main module in the selected checkout")
 		}
 		spec.IndexWorkspaceFile = profile.GOWORK
-	}
-	if profile.ModuleMode != "readonly" || len(profile.Settings) != 0 || len(resolved.ExcludedRoots) != 0 {
-		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires read-only modules and has no profile settings or directory exclusions")
 	}
 	var goflags string
 	featureKey := project.ArchitectureFeatureKey(profile.GOARCH)
@@ -252,7 +263,8 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 	checkout := fmt.Sprintf("%s/%d", spec.Key, generation)
 	var workspace semanticindex.Workspace
 	if spec.IndexWorkspaceFile != "" {
-		workspace = semanticindex.Workspace{File: spec.IndexWorkspaceFile, ModuleRoots: spec.ModuleRoots}
+		workspace = semanticindex.Workspace{File: spec.IndexWorkspaceFile, ModuleRoots: spec.ModuleRoots,
+			SourceRoots: spec.ReadRoots, ExcludedRoots: spec.ExcludedRoots, FilterDirectories: len(spec.Filters) != 0}
 	}
 	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs, spec.IndexGoHeaders, workspace)
 	if err != nil {
