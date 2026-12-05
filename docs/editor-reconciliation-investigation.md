@@ -1,5 +1,32 @@
 # Editor reconciliation stage attribution
 
+## Native progress callback
+
+The follow-up for [#117](https://github.com/go-extras/goplsd/issues/117) reproduced
+eight timeouts during 1,040 verified edits in the retained five-minute Linux
+workload. An instrumented build of the `.2` backend recorded the JSON-RPC queue
+and native change-handler stages. A goroutine sample during a stall showed
+`didModifyFiles` waiting in `progress.Tracker.Start` for the editor to answer
+`window/workDoneProgress/create`. The harness enables verbose work-done progress
+and services editor callbacks when it queries the overlay, about every 30 seconds.
+An editor that delays this optional callback can hold the native request queue.
+
+In one observed timeout, the watched-file handler entered the LSP queue within
+0.15 ms and stayed between the watcher wake-up and directory expansion for
+29,768.66 ms. The snapshot clone then took 1.04 ms and the entire native fence
+took 29,770 ms. The sampled stack attributes the long interval to waiting for
+progress registration before processing the disk update. Loading and type
+checking did not dominate that observed request.
+
+The `.3` backend reports watched-file progress asynchronously for managed
+sessions. It admits one outstanding report per session and cancels that report
+when the session shuts down. Saved-file invalidation, semantic diagnostics,
+and the ordering fence continue to run. The native regression holds progress
+registration open, verifies a real definition from an unsaved overlay after its
+target moves on disk, and exercises 16 additional watched-file notifications
+with one outstanding progress request. A second regression shuts down the
+session with the registration unanswered.
+
 ## Result
 
 The 30-second eager editor reconciliation timeout is not caused by the

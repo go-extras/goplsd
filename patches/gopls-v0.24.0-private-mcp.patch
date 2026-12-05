@@ -480,3 +480,120 @@
 +package cache
 +
 +const privateNonblockingRead = 0
+--- a/internal/progress/progress.go
++++ b/internal/progress/progress.go
+@@ -82,7 +82,11 @@
+ //	  // Do the work...
+ //	}
+ func (t *Tracker) Start(ctx context.Context, title, message string, token protocol.ProgressToken, cancel func()) *WorkDone {
+-	ctx = context.WithoutCancel(ctx) // progress messages should not be cancelled
++	return t.StartWithContext(context.WithoutCancel(ctx), title, message, token, cancel)
++}
++
++// StartWithContext ties progress registration to an explicit lifetime.
++func (t *Tracker) StartWithContext(ctx context.Context, title, message string, token protocol.ProgressToken, cancel func()) *WorkDone {
+ 	wd := &WorkDone{
+ 		client: t.client,
+ 		token:  token,
+@@ -223,12 +227,18 @@
+ 
+ // End reports a workdone completion back to the client.
+ func (wd *WorkDone) End(ctx context.Context, message string) {
+-	ctx = context.WithoutCancel(ctx) // progress messages should not be cancelled
++	wd.EndWithContext(context.WithoutCancel(ctx), message)
++}
++
++// EndWithContext releases progress state even after its lifetime ends.
++func (wd *WorkDone) EndWithContext(ctx context.Context, message string) {
+ 	if wd == nil {
+ 		return
+ 	}
+ 	var err error
+ 	switch {
++	case ctx.Err() != nil:
++		// The client no longer owns this progress token.
+ 	case wd.err != nil:
+ 		// There is a prior error.
+ 	case wd.token == nil:
+--- a/internal/server/general.go
++++ b/internal/server/general.go
+@@ -791,6 +791,9 @@
+ 		event.Log(ctx, "server shutdown without initialization")
+ 	}
+ 	if s.state != serverShutDown {
++		if s.stopDiskProgress != nil {
++			s.stopDiskProgress()
++		}
+ 		// Wait for the webserver (if any) to finish.
+ 		if s.web != nil {
+ 			s.web.server.Shutdown(ctx) // ignore error
+--- a/internal/server/server.go
++++ b/internal/server/server.go
+@@ -44,7 +44,7 @@
+ 	// If this assignment fails to compile after a protocol
+ 	// upgrade, it means that one or more new methods need new
+ 	// stub declarations in unimplemented.go.
+-	return &server{
++	s := &server{
+ 		diagnostics:         make(map[protocol.DocumentURI]*fileDiagnostics),
+ 		watchedGlobPatterns: nil, // empty
+ 		changedFiles:        make(map[protocol.DocumentURI]unit),
+@@ -55,6 +55,10 @@
+ 		options:             options,
+ 		viewsToDiagnose:     make(map[*cache.View]uint64),
+ 	}
++	if os.Getenv("GOPLSD_MCP_TOKEN_FILE") != "" {
++		s.diskProgressCtx, s.stopDiskProgress = context.WithCancel(context.Background())
++	}
++	return s
+ }
+ 
+ type serverState int
+@@ -114,6 +118,13 @@
+ 
+ 	fileWatcherMu sync.Mutex
+ 	fileWatcher   filewatcher.Watcher
++
++	// An editor owns at most one outstanding watched-file progress report.
++	// The report is optional, independent of the snapshot update, and canceled
++	// at session shutdown even if the client never acknowledges its token.
++	diskProgressCtx     context.Context
++	stopDiskProgress    context.CancelFunc
++	diskProgressPending atomic.Bool
+ 
+ 	diagnosticsMu sync.Mutex // guards map and its values
+ 	diagnostics   map[protocol.DocumentURI]*fileDiagnostics
+--- a/internal/server/text_synchronization.go
++++ b/internal/server/text_synchronization.go
+@@ -234,11 +234,26 @@
+ 	defer wg.Done()
+ 
+ 	if s.Options().VerboseWorkDoneProgress {
+-		work := s.progress.Start(ctx, DiagnosticWorkTitle(cause), "Calculating file diagnostics...", nil, nil)
+-		go func() {
+-			wg.Wait()
+-			work.End(ctx, "Done.")
+-		}()
++		title := DiagnosticWorkTitle(cause)
++		const message = "Calculating file diagnostics..."
++		if cause == FromDidChangeWatchedFiles && s.diskProgressCtx != nil {
++			// A delayed editor callback must not hold saved-file invalidation
++			// or the following LSP ordering fence in the request queue.
++			if s.diskProgressPending.CompareAndSwap(false, true) {
++				go func() {
++					defer s.diskProgressPending.Store(false)
++					work := s.progress.StartWithContext(s.diskProgressCtx, title, message, nil, nil)
++					wg.Wait()
++					work.EndWithContext(s.diskProgressCtx, "Done.")
++				}()
++			}
++		} else {
++			work := s.progress.Start(ctx, title, message, nil, nil)
++			go func() {
++				wg.Wait()
++				work.End(ctx, "Done.")
++			}()
++		}
+ 	}
+ 
+ 	s.stateMu.Lock()
