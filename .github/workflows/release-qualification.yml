@@ -66,8 +66,10 @@ jobs:
     with:
       version: ${{ inputs.version || format('v1.0.0-rc.{0}', github.run_number) }}
       qualification: true
-      soak-seconds: ${{ inputs.soak-seconds || 900 }}
-      seed: ${{ inputs.seed || fromJSON(github.run_id) }}
+      # A manual dispatch delivers number inputs as strings, and the called
+      # workflow rejects a string for a number input before any job starts.
+      soak-seconds: ${{ fromJSON(inputs.soak-seconds || '900') }}
+      seed: ${{ fromJSON(inputs.seed || github.run_id) }}
 
   acceptance:
     name: Require every immutable candidate gate

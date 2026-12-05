@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -301,6 +302,21 @@ class ReleaseTests(unittest.TestCase):
         for version, altered in (("v0.3.0", text), ("v0.1", text), ("v0.1.0", text + "\n## v0.1.0\n\nAgain.\n"), ("v0.4.0", text + "\n## v0.4.0\n\n")):
             with self.subTest(version=version), self.assertRaises(ValueError):
                 release.changelog_section(altered, version)
+
+    def test_qualification_converts_dispatch_inputs_for_the_native_workflow(self):
+        # A manual dispatch delivers number inputs as strings. The called
+        # workflow then fails with "Unexpected value" before any job starts,
+        # so a version can never be qualified by hand.
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        native = (workflows / "release-native.yml").read_text(encoding="utf-8")
+        numbers = re.findall(r"^      ([a-z-]+):\n        type: number$", native, re.MULTILINE)
+        self.assertEqual(numbers, ["soak-seconds", "seed"])
+        caller = (workflows / "release-qualification.yml").read_text(encoding="utf-8")
+        for name in numbers:
+            with self.subTest(input=name):
+                passed = re.findall(rf"^      {name}: (.+)$", caller, re.MULTILINE)
+                self.assertEqual(len(passed), 1)
+                self.assertRegex(passed[0], r"^\$\{\{ fromJSON\(.+\) \}\}$")
 
 
 if __name__ == "__main__":
