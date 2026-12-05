@@ -145,9 +145,7 @@ func TestAcquireForRequestRetriesAfterAbandonedStartup(t *testing.T) {
 		if waiting {
 			break
 		}
-		if ctx.Err() != nil {
-			t.Fatal("replacement request did not reach the abandoned startup")
-		}
+		c.Assert(ctx.Err(), qt.IsNil, qt.Commentf("replacement request did not reach the abandoned startup"))
 		runtime.Gosched()
 	}
 	c.Assert(factory.snapshot().opens, qt.Equals, 1)

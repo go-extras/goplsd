@@ -9,15 +9,17 @@ Only the split arm retains a separate native MCP connection for that agent.
 ## Results
 
 Hybrid served the mixed workload with three MCP launchers instead of four.
-Indexed definitions and references had medians within 3 ms of split MCP.
-The two native operations were slower in the pooled hybrid samples, and the
-hybrid process tree had higher median summed RSS. The comparison establishes
-the cost of this workload and the reduction in client connections. It provides
-no evidence of a hybrid latency or memory advantage.
+Median indexed definition and references times were 3% and 9% higher in
+hybrid. Warm native references and symbol search had slightly lower pooled
+medians in hybrid with substantially overlapping ranges. Hybrid had lower
+summed RSS in two of three pairs. This run establishes a reduction in client
+connections and descriptors. The small sample and wide ranges leave a
+general latency or memory advantage unproven.
 
 The six successful cells ran in alternating order on Linux amd64 with Go
-1.27.4, private gopls `v0.24.0-goplsd.2`, and broker source `6d512e9`. The
-container had a four-CPU quota, 6 GiB of memory, and a 512-FD process limit.
+1.27.4, private gopls `v0.24.0-goplsd.2`, and broker source `7494157`. The
+container had a six-CPU quota, 8 GiB of memory, and a 512-FD process limit.
+The driver launched the broker and MCP clients with `GOMAXPROCS=4`.
 The corpus ran on overlayfs. The kernel change journal was unavailable on that
 filesystem, so both arms performed worktree checks. The [raw observations](../research/qualification/results/unified-mcp-x-tools-linux-amd64.json)
 include the executable digests, sampled process counts, and service counters.
@@ -30,24 +32,26 @@ operations.
 
 | Metric | Samples per arm | Hybrid | Split MCP |
 | --- | ---: | ---: | ---: |
-| First agent to first definition, ms | 3 | 3,484 [3,262–35,812] | 3,382 [3,070–6,048] |
-| Later agent to first definition, ms | 6 | 439 [374–842] | 384 [354–1,096] |
-| First native references response, ms | 3 | 2,445 [2,056–6,168] | 2,263 [2,189–5,327] |
-| Warm indexed definition, ms | 72 | 69.1 [33.8–218.7] | 66.9 [40.8–160.3] |
-| Warm indexed references, ms | 72 | 68.5 [37.7–185.1] | 66.5 [37.8–158.0] |
-| Warm native references, ms | 6 | 516.6 [385.8–906.1] | 305.4 [250.8–567.0] |
-| Warm native symbol search, ms | 6 | 493.6 [255.9–1,097.0] | 367.5 [255.9–869.6] |
-| Whole warm workload wall time, ms | 3 | 3,322 [3,002–6,275] | 2,861 [2,729–4,711] |
-| Warm process-tree CPU, s | 3 | 6.27 [5.81–8.42] | 5.54 [5.19–7.49] |
-| Process-tree CPU through warm workload, s | 3 | 16.36 [15.36–96.27] | 15.88 [15.10–22.16] |
-| Steady process-tree RSS, MiB | 3 | 489.9 [417.4–663.0] | 446.6 [425.8–513.5] |
-| Sampled peak process-tree RSS, MiB | 3 | 595.7 [425.8–725.7] | 522.0 [489.7–635.7] |
+| First agent to first definition, ms | 3 | 7,796 [7,599–48,202] | 7,276 [7,078–7,449] |
+| Later agent to first definition, ms | 6 | 909 [807–1,091] | 874 [752–1,110] |
+| First native references response, ms | 3 | 10,638 [8,711–11,175] | 9,396 [9,111–10,083] |
+| Warm indexed definition, ms | 72 | 231.1 [81.9–452.4] | 223.9 [98.9–432.2] |
+| Warm indexed references, ms | 72 | 239.8 [95.6–381.5] | 219.8 [82.6–476.9] |
+| Warm native references, ms | 6 | 1,124.7 [485.9–2,250.6] | 1,168.3 [450.9–2,446.9] |
+| Warm native symbol search, ms | 6 | 1,683.5 [533.8–2,791.3] | 1,859.1 [550.9–2,794.0] |
+| Whole warm workload wall time, ms | 3 | 10,197 [10,090–10,809] | 11,197 [9,103–11,366] |
+| Warm process-tree CPU, s | 3 | 10.04 [9.82–10.10] | 10.06 [9.64–10.75] |
+| Process-tree CPU through warm workload, s | 3 | 30.12 [29.69–105.05] | 29.14 [28.49–29.19] |
+| Steady process-tree RSS, MiB | 3 | 877.1 [858.2–961.0] | 933.7 [879.2–991.6] |
+| Sampled peak process-tree RSS, MiB | 3 | 892.4 [880.5–969.7] | 937.3 [894.2–1,003.7] |
 | Steady product processes | 3 | 6 [6–6] | 7 [7–7] |
-| Steady product descriptors | 3 | 80 [66–80] | 88 [80–90] |
+| Steady product descriptors | 3 | 68 [68–68] | 82 [82–82] |
 
-One hybrid cell had a 35.8 s first attach and 96.27 CPU-s through the warm
-workload. The raw results retain it. Steady RSS favored hybrid in one pair and
-split in two. The sample does not establish a stable difference in memory use.
+One hybrid cell had a 48.2 s first attach and 105.05 CPU-s through the warm
+workload. The raw results retain it. This series supersedes the earlier one,
+whose shared `HOME` allowed reuse of the native disk cache. The series also ran
+under different CPU and memory limits, so the two series cannot isolate the
+effect of cache state on latency or RSS.
 
 Both arms retained three indexed contexts and zero native contexts before any
 native call. Exactly 2 of 50 warm navigation requests per cell used the native
@@ -76,9 +80,11 @@ with zero clients under the ordinary idle retention policy.
   of `packages.Load`. The first agent also requests two type-parameter method
   reference sets and two native symbol searches over the eight rounds.
   Each agent issues one request at a time. Agents run concurrently.
-- Every arm starts a fresh service and gopls cache. Go build and module caches
-  are shared and warm. Corpus preparation, dependency downloads, and the
-  independent LSP oracle run before timing. The OS page cache is uncontrolled.
+- Every cell starts a fresh service with a separate empty `HOME`. The managed
+  backend derives its disk cache from that directory. The oracle has its own
+  `HOME`. Go build and module caches are explicitly shared and prewarmed.
+  Corpus preparation, dependency downloads, and the independent LSP oracle
+  run before timing. The OS page cache is uncontrolled.
 
 The oracle runs the pinned private gopls binary directly over LSP. Both arms
 must return the same checkout-relative UTF-16 spans for indexed operations.
