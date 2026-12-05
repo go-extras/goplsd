@@ -148,6 +148,30 @@ jobs:
             tail -100 "dist/native-$TARGET.jsonl"
             exit "$status"
           fi
+      - name: Run the sustained workload for one minute
+        # Qualification runs this workload for at least 900 seconds, but only
+        # on a schedule or a dispatch. One minute on every pull request makes
+        # a change that breaks the release gate fail its own checks. The
+        # report stays outside dist/: it is not release evidence.
+        if: ${{ !inputs.qualification }}
+        env:
+          GOPROXY: "off"
+          GOSUMDB: "off"
+          GOPLSD_SOAK_DURATION: 60s
+          GOPLSD_SOAK_SEED: ${{ github.run_id }}
+        run: |
+          export GOPLSD_SOAK_REPORT="$RUNNER_TEMP/soak-smoke-$TARGET.json"
+          status=0
+          race=()
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            race=(-race)
+          fi
+          echo "seed $GOPLSD_SOAK_SEED"
+          go test "${race[@]}" -json -count=1 -timeout=10m -run '^TestNativeSoak$' ./internal/service >"$RUNNER_TEMP/soak-smoke-$TARGET.jsonl" || status=$?
+          if [[ "$status" != 0 ]]; then
+            tail -100 "$RUNNER_TEMP/soak-smoke-$TARGET.jsonl"
+            exit "$status"
+          fi
       - name: Run the recorded-seed sustained workload
         if: inputs.qualification
         env:
