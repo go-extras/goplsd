@@ -123,7 +123,9 @@ func captureFileState(ctx context.Context, path string, limit int64, optional bo
 	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
 		return "", fileStateProof{}, errors.New("file changed while its state was captured")
 	}
-	identity := hashStrings(path, strconv.FormatInt(proof.size, 10), strconv.FormatInt(proof.modified.UnixNano(), 10), proof.digest)
+	// Retain the identity of a mature file while using the young-file digest
+	// only to validate the proof. Aging must not change a context's identity.
+	identity := hashStrings(path, strconv.FormatInt(proof.size, 10), strconv.FormatInt(proof.modified.UnixNano(), 10), "")
 	return identity, proof, nil
 }
 

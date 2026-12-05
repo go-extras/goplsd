@@ -7,12 +7,37 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
 )
+
+func TestResolvedSDKIdentitySurvivesFreshnessWindow(t *testing.T) {
+	r := testResolver(t)
+	_, program := testDirectSDK(t, r)
+	root := repository(t)
+	p := registration(t, root)
+	p.Profiles["default"] = project.Profile{Go: program, GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		now := time.Now()
+		c.Assert(os.Chtimes(program, now, now), qt.IsNil)
+		bound, err := r.ResolveIndexed(t.Context(), p, root, "", "backend")
+		c.Assert(err, qt.IsNil)
+		c.Assert(bound.evidence, qt.IsNotNil)
+		c.Assert(bound.evidence.sdk.executableProof.digest, qt.Not(qt.Equals), "")
+
+		time.Sleep(2 * time.Second)
+		plain, err := r.Resolve(t.Context(), p, root, "", "backend")
+		c.Assert(err, qt.IsNil)
+		c.Assert(plain.Profile.GoDigest, qt.Equals, bound.Profile.GoDigest)
+		c.Assert(plain.ID, qt.Equals, bound.ID)
+	})
+}
 
 func TestBoundIndexedResolutionDefersBuildInputsButObservesTopology(t *testing.T) {
 	c := qt.New(t)
