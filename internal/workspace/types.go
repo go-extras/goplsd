@@ -75,6 +75,7 @@ type Context struct {
 	Checkout             Checkout        `json:"checkout"`
 	Root                 string          `json:"root"`
 	WorkspaceFile        string          `json:"workspaceFile,omitempty"`
+	VendorRoot           string          `json:"-"`
 	WorkspaceMode        string          `json:"workspaceMode"`
 	Modules              []Module        `json:"modules"`
 	SourceRoots          []string        `json:"sourceRoots"`

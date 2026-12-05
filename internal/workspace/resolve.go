@@ -241,6 +241,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	resolved.Profile.BuildFlags = append(resolved.Profile.BuildFlags, "-mod="+moduleMode)
 	var localReplacements []string
 	if moduleMode == "vendor" {
+		resolved.VendorRoot = vendorRoot
 		// Go uses the vendor tree even when local replacement directories no
 		// longer exist. A dependency-free module needs no vendor directory;
 		// retain its watch path so later creation is still observed.
@@ -252,6 +253,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 			if err != nil {
 				return Context{}, err
 			}
+			resolved.VendorRoot = vendor
 			resolved.SourceRoots = append(resolved.SourceRoots, vendor)
 		}
 	} else if hasLocalReplacements {

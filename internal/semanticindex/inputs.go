@@ -244,7 +244,7 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 		// Export files are an implementation input only for dependency-only
 		// packages outside the indexed workspace. Keeping workspace export paths
 		// would make an ordinary body edit look like a package-graph change.
-		if !pkg.DepOnly || watch.Within(root, pkg.Dir) {
+		if !pkg.DepOnly || watch.Within(root, pkg.Dir) || workspace.VendorRoot != "" && watch.Within(workspace.VendorRoot, pkg.Dir) {
 			pkg.Export = ""
 		}
 	}
@@ -389,6 +389,7 @@ type keyBuilder struct {
 	workspaceFile        string
 	workspaceDeclaration string
 	moduleRoots          []string
+	vendorRoot           string
 	stats                *Work
 	checked              map[string]struct{}
 	verifiedSources      map[string][]byte
@@ -450,8 +451,9 @@ func trimModuleTrailer(data []byte) []byte {
 }
 
 func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
-	if watch.Within(b.root, path) || b.workspaceFile != "" && (path == b.workspaceFile || path == b.workspaceDeclaration || path == b.workspaceFile+".sum" ||
-		slices.ContainsFunc(b.moduleRoots, func(root string) bool { return watch.Within(root, path) })) {
+	if watch.Within(b.root, path) || b.vendorRoot != "" && watch.Within(b.vendorRoot, path) ||
+		b.workspaceFile != "" && (path == b.workspaceFile || path == b.workspaceDeclaration || path == b.workspaceFile+".sum" ||
+			slices.ContainsFunc(b.moduleRoots, func(root string) bool { return watch.Within(root, path) })) {
 		return b.workspace
 	}
 	return b.external

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -38,22 +39,21 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 	if profile.CGO != "0" {
 		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires CGO_ENABLED=0")
 	}
-	if profile.ModuleMode != "readonly" {
-		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires read-only modules")
+	switch profile.ModuleMode {
+	case "readonly":
+	case "vendor":
+		spec.IndexVendorRoot = resolved.VendorRoot
+	default:
+		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires -mod=readonly or -mod=vendor")
+	}
+	if err := validateIndexSettings(profile.Settings); err != nil {
+		return manager.Spec{}, err
 	}
 	if resolved.WorkspaceFile == "" {
 		if profile.GOWORK != "off" || len(resolved.Modules) != 1 || resolved.Modules[0].Directory != resolved.Root {
 			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires one main module at the checkout root when GOWORK=off")
 		}
-		if len(profile.Settings) != 0 || len(resolved.ExcludedRoots) != 0 {
-			return manager.Spec{}, contract.NewIndexProfileError("the single-module index profile does not support gopls settings or directory exclusions")
-		}
 	} else {
-		for key := range profile.Settings {
-			if key != "directoryFilters" {
-				return manager.Spec{}, contract.NewIndexProfileError("the workspace index profile accepts only directoryFilters in gopls settings")
-			}
-		}
 		if resolved.WorkspaceUsesSiblingCheckout() {
 			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index excludes modules in sibling Git worktrees")
 		}
@@ -78,8 +78,8 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 		key, value, _ := strings.Cut(input, "=")
 		switch key {
 		case "GOFLAGS":
-			if value != "" && value != "-mod=readonly" {
-				return manager.Spec{}, contract.NewIndexProfileError("the saved-file index accepts only -mod=readonly in GOFLAGS")
+			if value != "" && value != "-mod=readonly" && value != "-mod=vendor" {
+				return manager.Spec{}, contract.NewIndexProfileError("the saved-file index accepts only -mod=readonly or -mod=vendor in GOFLAGS")
 			}
 			goflags = value
 		case "GOEXPERIMENT", "GOPACKAGESDRIVER":
@@ -93,8 +93,8 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 		}
 	}
 	for _, flag := range profile.BuildFlags {
-		if flag != "-mod=readonly" && !strings.HasPrefix(flag, "-tags=") {
-			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index supports only build tags and -mod=readonly in build flags")
+		if flag != "-mod=readonly" && flag != "-mod=vendor" && !strings.HasPrefix(flag, "-tags=") {
+			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index supports only build tags, -mod=readonly, and -mod=vendor in build flags")
 		}
 	}
 	tags, err := project.EffectiveBuildTags(profile.BuildFlags, goflags)
@@ -127,6 +127,33 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 	spec.Indexed, spec.IndexTags, spec.IndexTests = true, tags, profile.IndexTests
 	spec.IndexGoHeaders = resolved.HasDirectGoSDK() && (profile.GoVersion == "go1.26.11" || profile.GoVersion == "go1.27.4")
 	return spec, nil
+}
+
+// Only directoryFilters changes which sources the index selects. The other
+// settings govern native diagnostics, progress messages, or subscriptions.
+func validateIndexSettings(settings map[string]json.RawMessage) error {
+	for key, value := range settings {
+		switch key {
+		case "directoryFilters", "fileWatcher":
+			// Project validation and workspace resolution check these settings.
+		case "verboseWorkDoneProgress":
+			var enabled *bool
+			if err := json.Unmarshal(value, &enabled); err != nil || enabled == nil {
+				return contract.NewIndexProfileError("the saved-file index requires a boolean verboseWorkDoneProgress setting")
+			}
+		case "diagnosticsDelay":
+			var setting string
+			if err := json.Unmarshal(value, &setting); err != nil {
+				return contract.NewIndexProfileError("the saved-file index requires a duration string for diagnosticsDelay")
+			}
+			if delay, err := time.ParseDuration(setting); err != nil || delay < 0 {
+				return contract.NewIndexProfileError("the saved-file index requires a nonnegative diagnosticsDelay duration")
+			}
+		default:
+			return contract.NewIndexProfileError(fmt.Sprintf("the saved-file index does not support the gopls setting %q", key))
+		}
+	}
+	return nil
 }
 
 type indexGroup struct {
@@ -207,9 +234,13 @@ func (p *indexPool) acquire(spec manager.Spec) *indexGroup {
 	group := p.groups[spec.ShardKey]
 	if group == nil {
 		p.epoch++
+		moduleFlag := "GOFLAGS=-mod=readonly"
+		if spec.IndexVendorRoot != "" {
+			moduleFlag = "GOFLAGS=-mod=vendor"
+		}
 		group = &indexGroup{epoch: p.epoch, engine: semanticindex.New(semanticindex.Config{
 			GoExecutable: spec.GoExecutable, BuildKey: strings.TrimPrefix(spec.ShardKey, indexedPrefix),
-			Environment: append(append([]string{}, spec.Environment...), "GOFLAGS=-mod=readonly", "GOPACKAGESDRIVER=off"),
+			Environment: append(append([]string{}, spec.Environment...), moduleFlag, "GOPACKAGESDRIVER=off"),
 			Reuse:       true, Layout: "postings", Tests: spec.IndexTests, MaxInputBytes: p.maxBytes, MaxInputFiles: p.maxFiles,
 		}), sessions: make(map[string]*indexedSession)}
 		p.groups[spec.ShardKey] = group
@@ -270,10 +301,10 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 	identity := contract.Identity{ContextID: spec.ContextID, BackendEpoch: group.epoch, Generation: generation}
 	checkout := fmt.Sprintf("%s/%d", spec.Key, generation)
 	var selection semanticindex.Workspace
-	if spec.IndexWorkspaceFile != "" {
+	if spec.IndexWorkspaceFile != "" || spec.IndexVendorRoot != "" || len(spec.Filters) != 0 || len(spec.ExcludedRoots) != 0 {
 		selection = semanticindex.Workspace{File: spec.IndexWorkspaceFile, Declaration: spec.IndexWorkspaceDecl,
-			ModuleRoots: spec.ModuleRoots, ModulePaths: spec.IndexModulePaths, SourceRoots: spec.ReadRoots,
-			ExcludedRoots: spec.ExcludedRoots, FilterDirectories: len(spec.Filters) != 0}
+			ModuleRoots: spec.ModuleRoots, ModulePaths: spec.IndexModulePaths, VendorRoot: spec.IndexVendorRoot,
+			SourceRoots: spec.ReadRoots, ExcludedRoots: spec.ExcludedRoots, FilterDirectories: len(spec.Filters) != 0}
 	}
 	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs, spec.IndexGoHeaders, selection)
 	if err != nil {
