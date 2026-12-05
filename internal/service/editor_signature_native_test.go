@@ -19,6 +19,7 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/project"
 )
 
 type signatureTextEdit struct {
@@ -119,7 +120,11 @@ func TestNativeEditorSignatureRefactorings(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	f := newEditorFixture(t, ctx, manager.DefaultOptions())
-	dependency := t.TempDir()
+	// The proxy sends gopls canonical long paths. The replace directive must
+	// name the dependency the same way, or gopls knows dep.go under a Windows
+	// short path that no request can reach.
+	dependency, err := project.CanonicalPath(t.TempDir())
+	c.Assert(err, qt.IsNil)
 	files := map[string]string{
 		filepath.Join(dependency, "go.mod"): "module example.com/dependency\n\ngo 1.26.11\n",
 		filepath.Join(dependency, "dep.go"): "package dependency\n\nfunc Helper(unused, kept int) int {\n\treturn kept\n}\n",
