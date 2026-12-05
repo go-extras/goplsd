@@ -34,6 +34,7 @@ the raw file.
 | Ptah, 10-to-11 incremental CPU | Linux arm64 | [JSON](boundary-ptah-linux-arm64.json) | [JSON](boundary-ptah-linux-arm64-summary.json) |
 | `golang/tools`, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-x-tools-darwin-arm64.json) | [JSON](boundary-x-tools-darwin-arm64-summary.json) |
 | `golang/tools`, 10-to-11 incremental CPU | Linux arm64 | [JSON](boundary-x-tools-linux-arm64.json) | [JSON](boundary-x-tools-linux-arm64-summary.json) |
+| Small fixture, five analyzed targets, indexed batch versus retained shared gopls | Linux amd64 | [JSON](index-target-cost-linux-amd64.json) | [report](../../../docs/indexed-target-measurements.md) |
 | Definition, one request per agent | macOS arm64 | [JSON](operation-definition-r1-darwin-arm64.json) | [JSON](operation-definition-r1-darwin-arm64-summary.json) |
 | Definition, one request per agent | Linux arm64 | [JSON](operation-definition-r1-linux-arm64.json) | [JSON](operation-definition-r1-linux-arm64-summary.json) |
 | Definition, eight simultaneous requests per agent | macOS arm64 | [JSON](operation-definition-r8-darwin-arm64.json) | [JSON](operation-definition-r8-darwin-arm64-summary.json) |

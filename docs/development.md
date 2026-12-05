@@ -68,6 +68,8 @@ For a separate target comparison, pass the same `--analysis-target`, such as
 `shared_index_oracle.py oracle`, and `scale_indexed_mcp.py`. The fixture and
 oracle record the target, and the benchmark checks the reported scope of each
 indexed response. The default commands retain the frozen Linux-amd64 profile.
+The [analysis target measurements](indexed-target-measurements.md) document a
+matched-scope small fixture run for all five targets.
 Add `--index-tests` to register a test-inclusive indexed profile. Direct gopls
 arms keep their ordinary unfiltered test scope, so attach, memory, and edit
 costs are comparable to the expanded indexed graph. Omit the flag for the
