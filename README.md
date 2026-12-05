@@ -48,7 +48,7 @@ curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v
 shasum -a 256 -c "goplsd_${v}_$t.sha256" && unzip -q "goplsd_${v}_$t.zip" -d ~/goplsd
 
 # 2. Start the service (leave it running). It keeps eight contexts by default,
-#    one per agent entry and worktree; 12 leaves room for ten agents.
+#    one per worktree and MCP entry; 12 leaves room for ten worktrees.
 export GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
 ~/goplsd/bin/goplsd serve --max-contexts 12 \
   --backend ~/goplsd/bin/gopls \
@@ -118,14 +118,21 @@ of `golang/tools` on macOS arm64, one service used:
 | Indexed and native entries attached, no native call yet | 2,070 MiB |
 | Five minutes after the native entries closed | 210 MiB |
 
-Every MCP entry of every worktree is one context, and the service refuses an
-entry beyond `--max-contexts` with `overloaded`. The limit does not tell an
-indexed entry from a native one, although an indexed entry cost about 10 MiB
-in this measurement and a native session about 200 MiB; in the large
-repository above a gopls session is about 1 GiB. `--max-contexts` is therefore
-also the only cap on gopls sessions. Raise it for native entries only as far
-as your memory allows: ten agents with both entries need 20 contexts, and that
-is ten gopls sessions.
+A context is one MCP entry in one worktree with one profile. Agents that
+start the same entry in the same worktree share it: ten agents in ten
+worktrees use ten contexts, and ten agents in one worktree use one. At
+`--max-contexts` the service first closes a context that no agent is attached
+to. It refuses the new entry with `overloaded` only when every context is in
+use.
+
+The limit does not tell an indexed entry from a native one, although an
+indexed entry cost about 10 MiB in this measurement and a native session about
+200 MiB; in the large repository above a gopls session is about 1 GiB. The
+same number is therefore the only cap on the gopls sessions of MCP entries.
+Raise it for native entries only as far as your memory allows: ten worktrees
+with both entries need 20 contexts, and that is ten gopls sessions. Editor
+sessions from `goplsd lsp` do not use these contexts. They are counted
+separately against the same number, and each one is a gopls session too.
 
 Step 2 exports the two cache locations because the service does not read
 `go env -w` settings. To keep the service running across logins, use
