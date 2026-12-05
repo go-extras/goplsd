@@ -127,11 +127,11 @@ use.
 The limit does not tell an indexed entry from a native one, although an
 indexed entry cost about 10 MiB in this measurement and a native session about
 200 MiB; in the large repository above a gopls session is about 1 GiB. The
-same number is therefore the only cap on the gopls sessions of MCP entries.
-Raise it for native entries only as far as your memory allows: ten worktrees
-with both entries need 20 contexts, and that is ten gopls sessions. Editor
-sessions from `goplsd lsp` do not use these contexts. They are counted
-separately against the same number, and each one is a gopls session too.
+same number therefore also caps the gopls sessions of MCP entries. Raise it
+for native entries only as far as your memory allows: ten worktrees with both
+entries need 20 contexts, and that is ten gopls sessions. Editor sessions
+from `goplsd lsp` do not use these contexts. They are counted separately
+against the same number, and each one is a gopls session too.
 
 Step 2 exports the two cache locations because the service does not read
 `go env -w` settings. To keep the service running across logins, use
