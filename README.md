@@ -37,7 +37,8 @@ measured it).
 
 You need Go and Git. The example is macOS on Apple silicon; replace
 `darwin_arm64` with `darwin_amd64` or `linux_amd64`. Windows steps are in the
-[installation guide](docs/install.md).
+[installation guide](docs/install.md). There is no Linux arm64 archive yet;
+see [Limits](#limits).
 
 ```sh
 # 1. Download, check and unpack
@@ -174,7 +175,8 @@ What the figures do not show:
 - One warm definition lookup alone is slower than direct gopls on macOS:
   208 ms against 34 ms.
 - The Linux arm64 numbers use the kernel change journal on Btrfs. The table
-  above shows the same product with and without it.
+  above shows the same product with and without it. They were measured on a
+  build from source: 0.1.0 has no Linux arm64 archive.
 - The macOS machine was also doing other work, and its timings vary between
   runs.
 
@@ -219,6 +221,10 @@ that did not work.
   timeout is retryable on the same service.
 - **An edit that restores both the old modification time and the old size is
   not detected.**
+- **No Linux arm64 archive.** 0.1.0 ships archives for Linux amd64, macOS
+  amd64 and arm64, and Windows amd64. On Linux arm64, build from source with
+  `make build private-backend` as the [runtime guide](docs/runtime.md) shows.
+  That build is outside the qualified release matrix.
 - **The archives are unsigned**, and the macOS binaries are not notarized.
   Download with `curl` as shown, or clear the quarantine attribute.
 - **goplsd ships its own build of gopls v0.24.0** with a
