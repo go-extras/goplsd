@@ -31,13 +31,14 @@ var hybridCatalog []byte
 var defaultHybridNativeTools = []string{"go_diagnostics", "go_file_context", "go_package_api", "go_rename_symbol", "go_search", "go_symbol_references", "go_workspace"}
 
 type hybridBinding struct {
-	service   *Service
-	resolved  workspace.Context
-	native    manager.Spec
-	index     *checkedBinding
-	indexTags []string
-	clientID  string
-	tools     []*mcp.Tool
+	service    *Service
+	resolved   workspace.Context
+	native     manager.Spec
+	index      *checkedBinding
+	indexTags  []string
+	nativeTags []string
+	clientID   string
+	tools      []*mcp.Tool
 }
 
 type hybridResult struct {
@@ -268,9 +269,13 @@ func (b *hybridBinding) navigationResult(engine, coverage string, locations []in
 		}
 	}
 	profile := b.resolved.Profile
+	tags := b.indexTags
+	if engine == "native-gopls" {
+		tags = b.nativeTags
+	}
 	return hybridResult{Engine: engine, Coverage: coverage, Locations: locations,
 		Scope: hybridScope{SavedFiles: true, MainModules: len(b.resolved.Modules), TestScope: tests,
-			GOOS: profile.GOOS, GOARCH: profile.GOARCH, CGOEnabled: profile.CGO == "1", BuildTags: b.indexTags}}
+			GOOS: profile.GOOS, GOARCH: profile.GOARCH, CGOEnabled: profile.CGO == "1", BuildTags: tags}}
 }
 
 func codeIs(err error, code contract.Code) bool {

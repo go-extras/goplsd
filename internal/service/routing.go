@@ -68,7 +68,18 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	spec, specErr := contextSpec(*resolved)
 	var hybrid *hybridBinding
 	if specErr == nil && selection.Hybrid {
-		hybrid = &hybridBinding{service: s, resolved: *resolved, native: spec, clientID: clientID}
+		var goflags string
+		for _, setting := range resolved.Profile.Environment {
+			if value, ok := strings.CutPrefix(setting, "GOFLAGS="); ok {
+				goflags = value
+				break
+			}
+		}
+		tags, err := project.EffectiveBuildTags(resolved.Profile.BuildFlags, goflags)
+		if err != nil {
+			return nil, err
+		}
+		hybrid = &hybridBinding{service: s, resolved: *resolved, native: spec, nativeTags: tags, clientID: clientID}
 		if specErr = hybrid.prepareCatalog(); specErr != nil {
 			return nil, specErr
 		}

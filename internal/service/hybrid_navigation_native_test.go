@@ -128,7 +128,8 @@ func TestNativeHybridKeepsIndexAndBorrowsNativeOnDemand(t *testing.T) {
 	limits.PollInterval = time.Hour
 	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
 		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
-		"arm64":   {GOOS: "linux", GOARCH: "arm64", CGO: "0", GOWORK: "off"},
+		"arm64": {GOOS: "linux", GOARCH: "arm64", CGO: "0", GOWORK: "off", Tags: []string{"enterprise"},
+			BuildFlags: []string{"-tags=old"}, Env: map[string]string{"GOFLAGS": "-tags=ambient"}},
 	})
 	const source = `package fixture
 
@@ -242,6 +243,7 @@ func ReadValue[T readConstraint](value T) int { return value.Read() }
 	armScope := navigationPayload(t, armResult).Scope
 	c.Assert(armScope.GOOS, qt.Equals, "linux")
 	c.Assert(armScope.GOARCH, qt.Equals, "arm64")
+	c.Assert(armScope.BuildTags, qt.DeepEquals, []string{"enterprise"})
 }
 
 func TestNativeHybridIsolatesDivergentWorktreesAndGuardsRename(t *testing.T) {

@@ -11,44 +11,76 @@ import (
 // Go's precedence: GOFLAGS first, explicit command flags last. Other Go build
 // flags remain the selected SDK's responsibility to validate.
 func ModuleMode(flags []string, environment string) (string, error) {
+	selection, err := goBuildSelection(flags, environment)
+	return selection.moduleMode, err
+}
+
+// EffectiveBuildTags reports the explicit Go build tags after applying
+// GOFLAGS and then the profile's command-line flags.
+func EffectiveBuildTags(flags []string, environment string) ([]string, error) {
+	selection, err := goBuildSelection(flags, environment)
+	if err != nil {
+		return nil, err
+	}
+	if strings.ContainsAny(selection.tags, " '") {
+		return splitGoFlags(selection.tags)
+	}
+	var tags []string
+	for tag := range strings.SplitSeq(selection.tags, ",") {
+		if tag != "" {
+			tags = append(tags, tag)
+		}
+	}
+	return tags, nil
+}
+
+type buildSelection struct {
+	moduleMode string
+	tags       string
+}
+
+func goBuildSelection(flags []string, environment string) (buildSelection, error) {
 	environmentFlags, err := splitGoFlags(environment)
 	if err != nil {
-		return "", err
+		return buildSelection{}, err
 	}
-	mode := ""
+	var selection buildSelection
 	for _, group := range [][]string{environmentFlags, flags} {
 		for i := 0; i < len(group); i++ {
 			flag := group[i]
 			if !strings.HasPrefix(flag, "-") || flag == "-" || flag == "--" {
-				return "", registryError(contract.CodeInvalidConfiguration, nil)
+				return buildSelection{}, registryError(contract.CodeInvalidConfiguration, nil)
 			}
 			name, value, assigned := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(flag, "-"), "-"), "=")
 			switch name {
 			case "modfile", "overlay", "toolexec", "C", "o", "pkgdir", "modcacherw", "compiler", "coverprofile", "debug-actiongraph", "debug-runtime-trace", "debug-trace":
-				return "", registryError(contract.CodeInvalidConfiguration, nil)
+				return buildSelection{}, registryError(contract.CodeInvalidConfiguration, nil)
 			case "mod", "tags", "gcflags", "asmflags", "ldflags", "gccgoflags", "p", "buildmode", "coverpkg", "covermode", "installsuffix", "pgo":
 				if !assigned {
 					i++
 					if i >= len(group) {
-						return "", registryError(contract.CodeInvalidConfiguration, nil)
+						return buildSelection{}, registryError(contract.CodeInvalidConfiguration, nil)
 					}
 					value = group[i]
 				}
 			}
 			if name == "mod" {
 				if value != "readonly" && value != "vendor" {
-					return "", registryError(contract.CodeInvalidConfiguration, nil)
+					return buildSelection{}, registryError(contract.CodeInvalidConfiguration, nil)
 				}
-				mode = value
+				selection.moduleMode = value
+			}
+			if name == "tags" {
+				selection.tags = value
 			}
 			if name == "gcflags" || name == "asmflags" || name == "ldflags" || name == "gccgoflags" {
 				if err := validateToolFlags(value); err != nil {
-					return "", err
+					return buildSelection{}, err
 				}
 			}
 		}
 	}
-	return mode, nil
+	return selection, nil
 }
 
 func validateToolFlags(value string) error {

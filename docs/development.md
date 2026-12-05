@@ -28,8 +28,10 @@ Run the [unified MCP](unified-mcp-contract.md) integration tests with
 `GOPLSD_TEST_PRIVATE_GOPLS` set to the qualified backend and
 `go test ./internal/service -run '^TestNative(Hybrid|SavedNavigation)'`.
 The catalog test also checks the embedded schemas against the pinned backend.
-When intentionally updating the backend, set `GOPLSD_PRINT_HYBRID_CATALOG=1`
-for that test and review the emitted descriptors against the tool audit.
+When intentionally updating the backend, run
+`GOPLSD_PRINT_HYBRID_CATALOG=1 go test -v ./internal/service -run '^TestNativeHybridCatalogMatchesBackend$'`
+with the qualified backend selected and review the emitted descriptors against
+the tool audit.
 
 `mcp --indexed` selects single and batched saved-file definitions and references
 for the scoped profiles described in the

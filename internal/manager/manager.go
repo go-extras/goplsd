@@ -21,6 +21,7 @@ import (
 type entry struct {
 	startupCancel    context.CancelFunc
 	startupWaiters   int
+	startupAbandoned bool
 	hintsDone        chan struct{}
 	hintQueued       bool
 	hintPending      bool
@@ -193,6 +194,9 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		return nil, err
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, requestError(ctx, contract.Identity{}, contract.CodeCancelled, err)
+		}
 		m.mu.Lock()
 		if m.closed {
 			m.mu.Unlock()
@@ -203,7 +207,8 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			return nil, requestError(ctx, contract.Identity{}, contract.CodeOverloaded, nil)
 		}
 		e := m.entries[spec.Key]
-		retryStartup := e != nil && e.state == "failed" && transientStartupFailure(e.failure)
+		abandoned := e != nil && e.startupAbandoned
+		retryStartup := abandoned || e != nil && e.state == "failed" && transientStartupFailure(e.failure)
 		if e != nil && !reflect.DeepEqual(e.spec, spec) {
 			m.mu.Unlock()
 			return nil, requestError(ctx, contract.Identity{}, contract.CodeConflict, nil)
@@ -232,7 +237,7 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			m.workers.Go(func() { m.initialize(startup, e) })
 		}
 		ready := e.ready
-		tracked := e.startupCancel != nil
+		tracked := e.startupCancel != nil && !abandoned
 		if tracked {
 			e.startupWaiters++
 		}
@@ -266,6 +271,17 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		if e.failure != nil && (e.session == nil || e.state == "failed") {
 			err, revision, retained := e.failure, e.inventory.Revision, e.session
 			m.mu.Unlock()
+			if abandoned && retained != nil {
+				// The canceled build may still own a keeper whose Close timed out.
+				// A later caller joins its cleanup under its own request budget.
+				select {
+				case <-retained.Done():
+				case <-ctx.Done():
+					return nil, requestError(ctx, contract.Identity{}, contract.CodeCancelled, ctx.Err())
+				case <-m.ctx.Done():
+					return nil, requestError(ctx, contract.Identity{}, contract.CodeStaleGeneration, nil)
+				}
+			}
 			if retained != nil {
 				select {
 				case <-retained.Done():
@@ -327,6 +343,7 @@ func (m *Manager) finishStartupWait(e *entry) {
 	m.mu.Lock()
 	e.startupWaiters--
 	if e.startupWaiters == 0 && e.startupCancel != nil {
+		e.startupAbandoned = true
 		e.startupCancel()
 	}
 	m.mu.Unlock()

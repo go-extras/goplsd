@@ -29,6 +29,8 @@ or outside the file. The native adapter converts the verified saved input
 position to the keeper's default LSP encoding, UTF-16. Both routes return
 `engine`, `coverage`, `scope`, and `locations` with UTF-16 ranges. The
 `scope.testScope` value is `included`, `excluded`, or `native-workspace`.
+Native results report the effective build tags after applying `GOFLAGS` and
+the selected profile's build flags. Indexed results report the indexed scope.
 Results carry the responding keeper's context and generation. A minimum
 sequence is valid only for the selected route. An indexed snapshot
 token identifies only an indexed publication. Native definitions normalize

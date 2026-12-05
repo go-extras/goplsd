@@ -164,6 +164,12 @@ def topology(args, runtime, env):
                 nativeClients=sum(context["clients"] for context in native))
 
 
+def isolated_home(env, runtime):
+    home = runtime / "home"
+    home.mkdir(mode=0o700)
+    return dict(env, HOME=str(home), XDG_CACHE_HOME=str(home / ".cache"), GOPLSCACHE=str(home / ".cache" / "gopls"))
+
+
 def cell(args, env, runtime, registration, roots, indexed, expected, row):
     with ProductTree(use_rss=args.memory_metric == "rss") as tree, tempfile.TemporaryFile() as log:
         try:
@@ -232,6 +238,7 @@ def run(args):
               "backendManifestSHA256": scale.digest(args.manifest), "goVersion": scale.run(args.go, "version"),
               "goSHA256": scale.digest(args.go), "gomaxprocs": 4,
               "descriptorLimit": resource.getrlimit(resource.RLIMIT_NOFILE)[0], "memoryMetric": args.memory_metric,
+              "goplsDiskCache": "fresh home per cell and oracle", "goBuildAndModuleCaches": "shared",
               "cells": []}
     for metric, file in (("cpuLimit", "cpu.max"), ("memoryLimitBytes", "memory.max")):
         path = Path("/sys/fs/cgroup") / file
@@ -251,7 +258,7 @@ def run(args):
         report["filesystem"] = filesystem_evidence(sources)
         indexed = corpus["queries"][0]
         socket_root = Path(sockets).resolve()
-        expected = answers(args, dict(env, GOPLSCACHE=str(socket_root / "oracle-cache")), socket_root, roots[0], indexed)
+        expected = answers(args, isolated_home(env, socket_root), socket_root, roots[0], indexed)
         for repetition in range(args.repetitions):
             for arm in (ARMS if repetition % 2 == 0 else ARMS[::-1]):
                 runtime = socket_root / f"{repetition}-{arm}"
@@ -260,7 +267,7 @@ def run(args):
                 report["cells"].append(row)
                 print(f"round {repetition + 1}: {arm}", flush=True)
                 try:
-                    cell(args, dict(env, GOPLSCACHE=str(runtime / "gopls-cache")), runtime,
+                    cell(args, isolated_home(env, runtime), runtime,
                          registration, roots, indexed, expected, row)
                 except scale.MEASUREMENT_ERRORS as exc:
                     row.update(failure(exc))
