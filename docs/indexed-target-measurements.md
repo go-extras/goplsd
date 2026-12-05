@@ -116,7 +116,7 @@ median uses four cells. All five indexed cells had steady measurements.
 The checkout filesystem was tmpfs. For each indexed cell, 80 proof attempts
 covered the 80 warm batches. Five contexts reused their snapshot journal with
 zero complete scans, and the other five each performed eight complete scans.
-The resource and latency results therefore include both proof modes. The single-operation checks remain pending.
+The resource and latency results therefore include both proof modes.
 
 [Raw direct observations](../research/qualification/results/index-target-primary-direct-linux-amd64.json)
 retain every cell and its process-tree samples. The [validated summary](../research/qualification/results/index-target-primary-direct-linux-amd64-summary.json)
@@ -238,6 +238,45 @@ python3 scripts/scale_indexed_boundary.py ptah \
   --arms indexed-mcp shared-gopls --scenarios ten-only identical body \
   --repeats 5 --output "$raw_boundary"
 ```
+
+### Individual definition and references requests
+
+Each series ran five alternating pairs on the same Linux amd64 host, corpus,
+and binaries as the ten-worktree batch comparison. One agent per worktree
+called `goplsd_index_definition` or `goplsd_index_references` through
+`goplsd mcp --indexed`. The shared-gopls arm sent the corresponding LSP
+request. With a load of eight, each agent sent eight requests concurrently.
+All reported responses matched the independent native oracle. Percentiles
+pool the end-to-end times across agents and rounds.
+
+| Operation | Concurrent requests per agent | Samples per arm | Indexed p50 / p95, ms | Shared gopls p50 / p95, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Definition | 1 | 50 | 111.84 / 203.79 | 40.38 / 63.33 |
+| Definition | 8 | 400 | 90.09 / 168.52 | 432.70 / 705.71 |
+| References | 1 | 50 | 129.97 / 202.99 | 133.19 / 310.45 |
+| References | 8 | 400 | 91.17 / 160.00 | 1104.62 / 1864.21 |
+
+All four indexed p95 values met the #44 limit of 300 ms.
+With one request per agent, every warm cell recorded ten proof attempts
+and five full inventory scans. At eight requests per agent, every cell
+recorded 80 proof attempts and five full scans. Five worktrees used the
+tmpfs journal. Each of the other five performed one full scan. In the
+concurrent series, 67–70 definition requests and 65–70 references requests
+per cell joined a proof cohort. All cohort waiters completed within budget.
+
+The raw observations and summaries retain the sample ranges and proof counters.
+
+| Operation and load | Observations | Summary |
+| --- | --- | --- |
+| Definition, one | [JSON](../research/qualification/results/index-target-primary-definition-r1-linux-amd64.json) | [JSON](../research/qualification/results/index-target-primary-definition-r1-linux-amd64-summary.json) |
+| Definition, eight | [JSON](../research/qualification/results/index-target-primary-definition-r8-linux-amd64.json) | [JSON](../research/qualification/results/index-target-primary-definition-r8-linux-amd64-summary.json) |
+| References, one | [JSON](../research/qualification/results/index-target-primary-references-r1-linux-amd64.json) | [JSON](../research/qualification/results/index-target-primary-references-r1-linux-amd64-summary.json) |
+| References, eight | [JSON](../research/qualification/results/index-target-primary-references-r8-linux-amd64.json) | [JSON](../research/qualification/results/index-target-primary-references-r8-linux-amd64-summary.json) |
+
+To repeat a series, use the direct comparison command above with
+`--arms indexed-mcp shared-gopls --operation definition` or
+`--arms indexed-mcp shared-gopls --operation references` and select
+`--rounds 1` or `--rounds 8` for the concurrent load.
 
 ### Reproduce the master/candidate control
 
