@@ -80,6 +80,12 @@ reproduction commands are in the
 - A file counts as unchanged when its modification time and size match; files
   younger than two seconds are read again. An edit that restores both the old
   modification time and the old size is not detected.
+- The service keeps eight contexts unless it is started with
+  `--max-contexts`, and every MCP entry of every worktree is one context. A
+  further entry is refused with `overloaded`.
+- An agent that attaches plain `goplsd mcp` holds a gopls session for its
+  worktree while it runs. The memory result applies to agents that attach the
+  indexed entry only.
 - The index lives in memory. The first indexed attach after a daemon start
   builds it, which took 5 to 40 seconds in the measured cold starts and can
   take longer on a slow machine.

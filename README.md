@@ -37,7 +37,8 @@ measured it).
 
 You need Go and Git. The example is macOS on Apple silicon; replace
 `darwin_arm64` with `darwin_amd64` or `linux_amd64`. Windows steps are in the
-[installation guide](docs/install.md).
+[installation guide](docs/install.md). There is no Linux arm64 archive yet;
+see [Limits](#limits).
 
 ```sh
 # 1. Download, check and unpack
@@ -46,9 +47,10 @@ curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.sha256"
 shasum -a 256 -c "goplsd_${v}_$t.sha256" && unzip -q "goplsd_${v}_$t.zip" -d ~/goplsd
 
-# 2. Start the service (leave it running)
+# 2. Start the service (leave it running). It keeps eight contexts by default;
+#    --max-contexts 24 leaves room for ten agents.
 export GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
-~/goplsd/bin/goplsd serve \
+~/goplsd/bin/goplsd serve --max-contexts 24 \
   --backend ~/goplsd/bin/gopls \
   --backend-manifest ~/goplsd/bin/gopls.manifest.json \
   --go "$(go env GOROOT)/bin/go"
@@ -71,36 +73,48 @@ cat > project.json <<'EOF'
 EOF
 ~/goplsd/bin/goplsd project add --config project.json
 
-# 4. Give both paths to your agent. Its working directory selects the worktree.
+# 4. Give the shared index to your agent. Its working directory selects the worktree.
 claude mcp add goplsd-index -- ~/goplsd/bin/goplsd mcp --indexed --profile index
-claude mcp add goplsd -- ~/goplsd/bin/goplsd mcp
 ```
 
 `goplsd-index` is the shared index that the numbers above measure. The agent
 gets three tools: `goplsd_index_definition`, `goplsd_index_references`, and
 `goplsd_index_batch`, which answers up to 16 lookups from one verified
 snapshot. The first indexed attach after the service starts builds the index.
-
-`goplsd` is the native path: the gopls MCP tools (search, references,
-diagnostics, rename proposals) with one warm session per checkout, shared by
-every agent that works there. It answers what the index refuses. Each checkout
-that uses it holds a full gopls analysis, so the memory result applies to
-agents that stay on the index.
-
 The index covers a narrower set of queries than gopls, and it needs one Go
-module at the repository root. Another layout gets `unsupported_index_profile`
-from `goplsd-index` and still works through the native entry. Read
-[Limits](#limits) before relying on it.
+module at the repository root; another layout gets `unsupported_index_profile`.
+Read [Limits](#limits) before relying on it.
 
-Other MCP clients take the same commands and arguments. goplsd speaks MCP
+Other MCP clients take the same command and arguments. goplsd speaks MCP
 protocol version `2025-11-25`:
 
 ```json
-{
-  "goplsd-index": { "command": "/Users/you/goplsd/bin/goplsd", "args": ["mcp", "--indexed", "--profile", "index"] },
-  "goplsd": { "command": "/Users/you/goplsd/bin/goplsd", "args": ["mcp"] }
-}
+{ "command": "/Users/you/goplsd/bin/goplsd", "args": ["mcp", "--indexed", "--profile", "index"] }
 ```
+
+### When an agent needs all of gopls
+
+The native path gives an agent the gopls MCP tools (search, references,
+diagnostics, rename proposals) and answers what the index refuses:
+
+```sh
+claude mcp add goplsd -- ~/goplsd/bin/goplsd mcp
+```
+
+Add it only where it is needed. A native entry holds a gopls session for its
+worktree from the moment the agent starts, whether or not a tool is called, and
+the session stays for five minutes after the agent exits. With ten worktrees
+of `golang/tools` on macOS arm64, one service used:
+
+| Ten agents | Memory of the service and its gopls |
+| --- | ---: |
+| Indexed entry only | 100 MiB |
+| Indexed and native entries attached, no native call yet | 2,070 MiB |
+| Five minutes after the native entries closed | 210 MiB |
+
+Every MCP entry of every worktree is one context. The service refuses an entry
+beyond its limit with `overloaded`, so ten agents with both entries need
+`--max-contexts 20` or more.
 
 Step 2 exports the two cache locations because the service does not read
 `go env -w` settings. To keep the service running across logins, use
@@ -174,9 +188,13 @@ What the figures do not show:
 - One warm definition lookup alone is slower than direct gopls on macOS:
   208 ms against 34 ms.
 - The Linux arm64 numbers use the kernel change journal on Btrfs. The table
-  above shows the same product with and without it.
+  above shows the same product with and without it. They were measured on a
+  build from source: 0.1.0 has no Linux arm64 archive.
 - The macOS machine was also doing other work, and its timings vary between
   runs.
+- Every result here is for agents that use the indexed entry only. An agent
+  that also attaches the native entry holds a gopls session; see
+  [When an agent needs all of gopls](#when-an-agent-needs-all-of-gopls).
 
 Full tables, raw data and the command for each measurement:
 [indexed acceptance report](docs/indexed-agent-acceptance.md),
@@ -219,6 +237,10 @@ that did not work.
   timeout is retryable on the same service.
 - **An edit that restores both the old modification time and the old size is
   not detected.**
+- **No Linux arm64 archive.** 0.1.0 ships archives for Linux amd64, macOS
+  amd64 and arm64, and Windows amd64. On Linux arm64, build from source with
+  `make build private-backend` as the [runtime guide](docs/runtime.md) shows.
+  That build is outside the qualified release matrix.
 - **The archives are unsigned**, and the macOS binaries are not notarized.
   Download with `curl` as shown, or clear the quarantine attribute.
 - **goplsd ships its own build of gopls v0.24.0** with a
