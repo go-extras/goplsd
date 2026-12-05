@@ -36,13 +36,12 @@ measured it).
 ## Try it in two minutes
 
 You need Go and Git. The example is macOS on Apple silicon; replace
-`darwin_arm64` with `darwin_amd64` or `linux_amd64`. Windows steps are in the
-[installation guide](docs/install.md). There is no Linux arm64 archive yet;
-see [Limits](#limits).
+`darwin_arm64` with `darwin_amd64`, `linux_amd64` or `linux_arm64`. Windows
+steps are in the [installation guide](docs/install.md).
 
 ```sh
 # 1. Download, check and unpack
-v=v0.1.0 t=darwin_arm64
+v=v0.1.1 t=darwin_arm64
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.zip"
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.sha256"
 shasum -a 256 -c "goplsd_${v}_$t.sha256" && unzip -q "goplsd_${v}_$t.zip" -d ~/goplsd
@@ -207,7 +206,7 @@ What the figures do not show:
   208 ms against 34 ms.
 - The Linux arm64 numbers use the kernel change journal on Btrfs. The table
   above shows the same product with and without it. They were measured on a
-  build from source: 0.1.0 has no Linux arm64 archive.
+  build from source, before the Linux arm64 archive existed.
 - The macOS machine was also doing other work, and its timings vary between
   runs.
 - Every result here is for agents that use the indexed entry only. An agent
@@ -246,21 +245,12 @@ that did not work.
   decide interface correspondence exactly. In this repository's own source, a
   references query was refused for 54 of 80 sampled methods and for none of 80
   sampled functions. The refusal is explicit.
-- **A saved edit rebuilds the native session of that checkout.** With
-  `goplsd mcp`, the first query after a saved change waits for gopls to load
-  the workspace again: 0.5 to 1.2 seconds in this repository against 0.1 to
-  0.4 seconds warm, and longer in a large one. The indexed path rebuilds only
-  the affected packages.
 - **The index is in memory.** The first indexed attach after the service
   starts builds it: 5 to 8 seconds for `golang/tools` and 26 to 40 seconds for
   a large repository on 4 to 8 fast cores. It has a 120-second budget, and a
   timeout is retryable on the same service.
 - **An edit that restores both the old modification time and the old size is
   not detected.**
-- **No Linux arm64 archive.** 0.1.0 ships archives for Linux amd64, macOS
-  amd64 and arm64, and Windows amd64. On Linux arm64, build from source with
-  `make build private-backend` as the [runtime guide](docs/runtime.md) shows.
-  That build is outside the qualified release matrix.
 - **The archives are unsigned**, and the macOS binaries are not notarized.
   Download with `curl` as shown, or clear the quarantine attribute.
 - **goplsd ships its own build of gopls v0.24.0** with a
