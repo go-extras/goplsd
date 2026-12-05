@@ -34,6 +34,7 @@ type Selection struct {
 	CWD           string   `json:"cwd"`
 	Multi         bool     `json:"multi,omitempty"`
 	Indexed       bool     `json:"indexed,omitempty"`
+	Hybrid        bool     `json:"hybrid,omitempty"`
 	Roots         []string `json:"-"`
 }
 
@@ -43,6 +44,12 @@ type Binding interface {
 	CallTool(context.Context, *mcp.CallToolParams, uint64) (*mcp.CallToolResult, manager.Metadata, error)
 	Release() error
 	PinDelivery(context.Context, manager.Metadata) (context.Context, func(), error)
+}
+
+// scopedToolBinding can transfer a request-owned binding to the wire delivery
+// pin. A successful borrowed result retains its keeper until the write joins.
+type scopedToolBinding interface {
+	CallScopedTool(context.Context, *mcp.CallToolParams, uint64) (*mcp.CallToolResult, manager.Metadata, Binding, error)
 }
 
 type Choice struct {
@@ -167,7 +174,7 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 }
 
 func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, request mcp.Request) (mcp.Result, error) {
-	if c.selection.Indexed && (c.selection.Multi || c.selection.EditorSession != "") {
+	if (c.selection.Indexed || c.selection.Hybrid) && (c.selection.Multi || c.selection.EditorSession != "") || c.selection.Indexed && c.selection.Hybrid {
 		return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 	}
 	result, err := next(ctx, "initialize", request)
@@ -195,7 +202,7 @@ func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, req
 		return initialized, nil
 	}
 	if err := c.attach(ctx, c.selection); err != nil {
-		if c.selection.Indexed {
+		if c.selection.Indexed || c.selection.Hybrid {
 			err = indexedInitializationError(err)
 		}
 		return nil, rpcError(err)
@@ -379,7 +386,12 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		case binding == nil:
 			err = &jsonrpc.Error{Code: -32602, Message: "unknown tool in inactive workspace"}
 		default:
-			result, meta, err = binding.CallTool(ctx, &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: params.Meta, InputResponses: params.InputResponses, RequestState: params.RequestState}, minimum)
+			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: params.Meta, InputResponses: params.InputResponses, RequestState: params.RequestState}
+			if scoped, ok := binding.(scopedToolBinding); ok {
+				result, meta, temporary, err = scoped.CallScopedTool(ctx, call, minimum)
+			} else {
+				result, meta, err = binding.CallTool(ctx, call, minimum)
+			}
 		}
 		if err != nil {
 			return toolFailure(method, err)

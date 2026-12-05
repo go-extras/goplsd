@@ -1,0 +1,203 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/keeper"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+type navigationFactory struct {
+	*fakeFactory
+	navigate func(context.Context, keeper.Navigation) ([]keeper.Location, error)
+}
+
+func (f navigationFactory) Open(ctx context.Context, spec Spec, generation uint64, subscriptions *watch.Set) (Session, error) {
+	session, err := f.fakeFactory.Open(ctx, spec, generation, subscriptions)
+	if err != nil {
+		return nil, err
+	}
+	return navigationSession{Session: session, navigate: f.navigate}, nil
+}
+
+type navigationSession struct {
+	Session
+	navigate func(context.Context, keeper.Navigation) ([]keeper.Location, error)
+}
+
+func (s navigationSession) Navigate(ctx context.Context, query keeper.Navigation) ([]keeper.Location, error) {
+	return s.navigate(ctx, query)
+}
+
+func TestNavigateSavedRefusesConcurrentSaveAndDoesNotConnectMCP(t *testing.T) {
+	c := qt.New(t)
+	spec := fixture(t, "native-navigate")
+	path := filepath.Join(spec.Root, "source.go")
+	c.Assert(os.WriteFile(path, []byte("package fixture\nvar Origin int\n"), 0o600), qt.IsNil)
+	factory := navigationFactory{fakeFactory: &fakeFactory{}, navigate: func(_ context.Context, query keeper.Navigation) ([]keeper.Location, error) {
+		if err := os.WriteFile(path, []byte("package fixture\nvar WrittenWhileReading int\n"), 0o600); err != nil {
+			return nil, err
+		}
+		return []keeper.Location{{URI: query.URI, Range: keeper.Range{Start: query.Position, End: query.Position}}}, nil
+	}}
+	m := newTestManager(t, factory, nil)
+	lease := acquire(t, m, spec, "navigator")
+	locations, _, err := lease.NavigateSaved(t.Context(), SavedNavigation{
+		URI: watch.PathURI(path), ByteOffset: len("package fixture\nvar "),
+	}, 0)
+	failure, ok := errors.AsType[*contract.Error](err)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(failure.Data().Code, qt.Equals, contract.CodeNotReady)
+	c.Assert(locations, qt.IsNil)
+	c.Assert(factory.snapshot().connects, qt.Equals, 0)
+}
+
+func TestAcquireForRequestCancelsAbandonedStartup(t *testing.T) {
+	c := qt.New(t)
+	started, stopped := make(chan struct{}), make(chan error, 1)
+	factory := &fakeFactory{onOpen: func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		stopped <- ctx.Err()
+		return ctx.Err()
+	}}
+	m := newTestManager(t, factory, nil)
+	spec := fixture(t, "abandoned-native-startup")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		lease, err := m.AcquireForRequest(ctx, spec, "borrower", 0)
+		if lease != nil {
+			err = errors.Join(err, lease.Release())
+		}
+		result <- err
+	}()
+	<-started
+	cancel()
+	c.Assert(<-result, qt.ErrorIs, context.Canceled)
+	c.Assert(<-stopped, qt.ErrorIs, context.Canceled)
+}
+
+func TestAcquireForRequestRetriesAfterAbandonedStartup(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started, abandoned, finishCleanup := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(finishCleanup) })
+	defer finish()
+	factory := &fakeFactory{onOpen: func(ctx context.Context) error {
+		select {
+		case <-started:
+			return nil
+		default:
+			close(started)
+		}
+		<-ctx.Done()
+		close(abandoned)
+		<-finishCleanup
+		return ctx.Err()
+	}}
+	m := newTestManager(t, factory, nil)
+	spec := fixture(t, "retry-abandoned-startup")
+	firstCtx, cancelFirst := context.WithCancel(ctx)
+	defer cancelFirst()
+	borrow := func(ctx context.Context, id string) <-chan error {
+		result := make(chan error, 1)
+		go func() {
+			lease, err := m.AcquireForRequest(ctx, spec, id, 0)
+			if lease != nil {
+				err = errors.Join(err, lease.Release())
+			}
+			result <- err
+		}()
+		return result
+	}
+	first := borrow(firstCtx, "previous")
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("first startup did not reach the backend")
+	}
+	cancelFirst()
+	select {
+	case <-abandoned:
+	case <-ctx.Done():
+		t.Fatal("backend did not observe startup cancellation")
+	}
+	c.Assert(<-first, qt.ErrorIs, context.Canceled)
+	second := borrow(ctx, "replacement")
+	for {
+		m.mu.Lock()
+		entry := m.entries[spec.Key]
+		waiting := m.clientPending["replacement"] == 1 && (entry.startupAbandoned || entry.startupWaiters != 0)
+		m.mu.Unlock()
+		if waiting {
+			break
+		}
+		c.Assert(ctx.Err(), qt.IsNil, qt.Commentf("replacement request did not reach the abandoned startup"))
+		runtime.Gosched()
+	}
+	c.Assert(factory.snapshot().opens, qt.Equals, 1)
+	finish()
+	c.Assert(<-second, qt.IsNil)
+	c.Assert(factory.snapshot().opens, qt.Equals, 2)
+}
+
+func TestNavigateSavedPreservesBackendFailureAndCancellation(t *testing.T) {
+	c := qt.New(t)
+	spec := fixture(t, "native-navigation-errors")
+	path := filepath.Join(spec.Root, "source.go")
+	c.Assert(os.WriteFile(path, []byte("package fixture\nvar Origin int\n"), 0o600), qt.IsNil)
+	backendFailure := errors.New("native LSP disconnected")
+	started := make(chan struct{})
+	calls := 0
+	factory := navigationFactory{fakeFactory: &fakeFactory{}, navigate: func(ctx context.Context, _ keeper.Navigation) ([]keeper.Location, error) {
+		calls++
+		if calls == 1 {
+			return nil, backendFailure
+		}
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	m := newTestManager(t, factory, nil)
+	lease := acquire(t, m, spec, "navigator")
+	query := SavedNavigation{URI: watch.PathURI(path), ByteOffset: len("package fixture\nvar ")}
+	locations, _, err := lease.NavigateSaved(t.Context(), query, 0)
+	c.Assert(locations, qt.IsNil)
+	problem, ok := errors.AsType[*contract.Error](err)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(problem.Data().Code, qt.Equals, contract.CodeBackendFailure)
+	c.Assert(err, qt.ErrorIs, backendFailure)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := lease.NavigateSaved(ctx, query, 0)
+		result <- err
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("cancellation probe did not reach native LSP: %v", err)
+	}
+	cancel()
+	err = <-result
+	problem, ok = errors.AsType[*contract.Error](err)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(problem.Data().Code, qt.Equals, contract.CodeCancelled)
+	c.Assert(calls, qt.Equals, 2)
+	c.Assert(factory.snapshot().connects, qt.Equals, 0)
+}

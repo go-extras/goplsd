@@ -127,6 +127,16 @@ a single module rooted at the checkout. Build tags are supported. Other build
 flags, gopls settings, and excluded checkout roots are outside this scope.
 `--indexed` is exclusive with `--editor-session` and `--multi`.
 
+For one connection that can also use native tools, select
+`goplsd mcp --hybrid --root /absolute/path/to/checkout --profile index`.
+It offers `goplsd_definition`, `goplsd_references`, and the audited native
+tool catalog. Single navigation calls use the shared index when it supports
+the selection. Eligible refusals borrow a native saved-file keeper for the
+request, with the same build profile and read scope. An index-eligible hybrid
+connection also advertises `goplsd_index_batch` for strict indexed batches
+and historical snapshot reads. See the [unified MCP contract](unified-mcp-contract.md)
+for the response schema, fallback limits, and keeper lifetime.
+
 Indexed profiles exclude Go test variants by default. Set `"indexTests": true`
 on a separate registered profile when navigation must include tests:
 

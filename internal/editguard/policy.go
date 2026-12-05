@@ -229,7 +229,11 @@ func (v *validator) capturedRoot(path string) (string, bool) {
 }
 
 func (v *validator) openRoot(path string) (*os.Root, string, error) {
-	for _, logical := range v.policy.EditRoots {
+	return v.openRootWithin(path, v.policy.EditRoots)
+}
+
+func (v *validator) openRootWithin(path string, roots []string) (*os.Root, string, error) {
+	for _, logical := range roots {
 		identity, ok := v.policy.Snapshot.Roots[filepath.Clean(logical)]
 		if !ok || !watch.Within(identity.Physical, path) {
 			continue
@@ -285,28 +289,7 @@ func (v *validator) diskFile(ctx context.Context, path string, mayBeMissing, nam
 			return nil, v.failure(contract.CodeResourceExhausted, nil)
 		}
 	}
-	expected, exists := v.policy.Snapshot.Entries[filepath.Clean(path)]
-	if !exists {
-		expected, exists = v.policy.Snapshot.Entries[resolved]
-	}
-	if !exists {
-		// Inventory keys preserve logical aliases; URI normalization may already
-		// have resolved one. Map a physical path back through the captured roots.
-		for _, root := range v.policy.ReadRoots {
-			physical, err := canonical(root)
-			if err != nil || !watch.Within(physical, resolved) {
-				continue
-			}
-			relative, err := filepath.Rel(physical, resolved)
-			if err != nil {
-				continue
-			}
-			if candidate, found := v.policy.Snapshot.Entries[filepath.Join(root, relative)]; found {
-				expected, exists = candidate, true
-				break
-			}
-		}
-	}
+	expected, exists := v.observedFile(path, resolved)
 	root, name, err := v.openRoot(resolved)
 	if err != nil {
 		return nil, err

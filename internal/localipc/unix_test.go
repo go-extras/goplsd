@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func privateDirectory(t *testing.T) string {
@@ -118,6 +120,42 @@ func TestSingletonLockAndReacquisition(t *testing.T) {
 	next, err := Lock(dir, "service.lock")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := next.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLockCloseReleasesWhileDuplicateRemainsOpen(t *testing.T) {
+	t.Parallel()
+	dir := privateDirectory(t)
+	const name = "installation.lock"
+	owner, err := Lock(dir, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := owner.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Error(err)
+		}
+	}()
+	// Like a forked child before exec, a duplicate keeps the same open
+	// file description alive even when it is marked close-on-exec.
+	duplicate, err := unix.FcntlInt(owner.file.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := unix.Close(duplicate); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := Lock(dir, name)
+	if err != nil {
+		t.Fatalf("lock remained held after its owner closed: %v", err)
 	}
 	if err := next.Close(); err != nil {
 		t.Fatal(err)

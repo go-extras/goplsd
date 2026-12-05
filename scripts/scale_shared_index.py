@@ -40,12 +40,14 @@ class Probe:
 class ProductTree:
     """Sample only the owned product root and descendants, never the harness."""
 
-    def __init__(self, pid=None, *, sample_interval=.5, pss_by_role=False):
+    def __init__(self, pid=None, *, sample_interval=.5, pss_by_role=False, use_rss=False):
         self.roots = {pid: "product"} if pid is not None else {}
         self.lock = threading.Lock()
         self.ticks = os.sysconf("SC_CLK_TCK")
         self.sample_interval = sample_interval
         self.pss_by_role = pss_by_role
+        self.memory_key = "rssBytes" if use_rss else "pssBytes"
+        self.page_size = os.sysconf("SC_PAGE_SIZE") if use_rss else None
         self.peak = None
         self.stop = threading.Event()
         self.worker = threading.Thread(target=self.poll, daemon=True)
@@ -69,8 +71,8 @@ class ProductTree:
     def poll(self):
         while not self.stop.is_set():
             sample = self.sample(memory=True)
-            if sample["pssBytes"] is not None:
-                self.peak = max(self.peak or 0, sample["pssBytes"])
+            if sample[self.memory_key] is not None:
+                self.peak = max(self.peak or 0, sample[self.memory_key])
             self.stop.wait(self.sample_interval)
 
     def cpu_seconds(self):
@@ -82,16 +84,16 @@ class ProductTree:
 
     def sample(self, *, memory=False):
         if not Path("/proc/self/stat").exists():
-            return {"cpuSeconds": None, "pssBytes": None, "processCount": None, "rootProcessCount": None, "descriptors": None}
+            return {"cpuSeconds": None, self.memory_key: None, "processCount": None, "rootProcessCount": None, "descriptors": None}
         visited = set()
         with self.lock:
             roles = self.roots.copy()
         pending = list(roles.items())
         roots = len(pending)
         if not roots:
-            return {"cpuSeconds": 0.0, "pssBytes": 0 if memory else None, "processCount": 0,
+            return {"cpuSeconds": 0.0, self.memory_key: 0 if memory else None, "processCount": 0,
                     "rootProcessCount": 0, "descriptors": 0 if memory else None}
-        ticks = pss = descriptors = count = 0
+        ticks = memory_bytes = descriptors = count = 0
         by_role = {}
         missing = False
         waited = {}
@@ -115,12 +117,15 @@ class ProductTree:
                     except FileNotFoundError:
                         pass
                 if memory:
-                    process_pss = next(int(line.split()[1]) * 1024 for line in
-                                       (path / "smaps_rollup").read_text().splitlines() if line.startswith("Pss:"))
-                    pss += process_pss
-                    if self.pss_by_role:
+                    if self.page_size is not None:
+                        resident = int((path / "statm").read_text().split()[1]) * self.page_size
+                    else:
+                        resident = next(int(line.split()[1]) * 1024 for line in
+                                        (path / "smaps_rollup").read_text().splitlines() if line.startswith("Pss:"))
+                    memory_bytes += resident
+                    if self.pss_by_role and self.page_size is None:
                         role = family if pid in roles else family + "-descendants"
-                        by_role[role] = by_role.get(role, 0) + process_pss
+                        by_role[role] = by_role.get(role, 0) + resident
                     descriptors += len(list((path / "fd").iterdir()))
             except (PermissionError, ProcessLookupError, FileNotFoundError, StopIteration):
                 missing = True
@@ -135,9 +140,9 @@ class ProductTree:
                 stable_cpu = False
                 break
         result = {"cpuSeconds": ticks / self.ticks if count and not memory and stable_cpu else None,
-                  "pssBytes": pss if memory and count and not missing else None, "processCount": count,
+                  self.memory_key: memory_bytes if memory and count and not missing else None, "processCount": count,
                   "rootProcessCount": roots, "descriptors": descriptors if memory and not missing else None}
-        if self.pss_by_role and memory and not missing:
+        if self.pss_by_role and self.page_size is None and memory and not missing:
             result["pssByRoleBytes"] = by_role
         return result
 

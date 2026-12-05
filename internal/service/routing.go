@@ -43,7 +43,7 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 		return nil, err
 	}
 	defer finish()
-	if selection.Indexed && (selection.EditorSession != "" || selection.Multi) {
+	if (selection.Indexed || selection.Hybrid) && (selection.EditorSession != "" || selection.Multi) || selection.Indexed && selection.Hybrid {
 		return nil, failure(contract.CodeInvalidConfiguration, nil)
 	}
 	if selection.EditorSession != "" {
@@ -54,7 +54,7 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 		return nil, err
 	}
 	if resolved == nil {
-		if selection.Indexed {
+		if selection.Indexed || selection.Hybrid {
 			return nil, failure(contract.CodeUnavailableRoot, nil)
 		}
 		return nil, nil
@@ -66,8 +66,29 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	}
 	defer release()
 	spec, specErr := contextSpec(*resolved)
-	if specErr == nil && selection.Indexed {
+	var hybrid *hybridBinding
+	if specErr == nil && selection.Hybrid {
+		var goflags string
+		for _, setting := range resolved.Profile.Environment {
+			if value, ok := strings.CutPrefix(setting, "GOFLAGS="); ok {
+				goflags = value
+				break
+			}
+		}
+		tags, err := project.EffectiveBuildTags(resolved.Profile.BuildFlags, goflags)
+		if err != nil {
+			return nil, err
+		}
+		hybrid = &hybridBinding{service: s, resolved: *resolved, native: spec, nativeTags: tags, clientID: clientID}
+		if specErr = hybrid.prepareCatalog(); specErr != nil {
+			return nil, specErr
+		}
+	}
+	if specErr == nil && (selection.Indexed || selection.Hybrid) {
 		spec, specErr = indexedSpec(*resolved, spec)
+		if hybrid != nil && codeIs(specErr, contract.CodeIndexProfile) {
+			spec, specErr = hybrid.native, nil
+		}
 	}
 	var beforeClose func([]string)
 	if specErr == nil && spec.Indexed {
@@ -87,6 +108,9 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	if specErr != nil {
 		return nil, specErr
 	}
+	if hybrid != nil && !spec.Indexed {
+		return hybrid, nil
+	}
 	var lease *manager.Lease
 	if initializing {
 		lease, err = s.manager.AcquireInitialization(ctx, spec, clientID, 0)
@@ -99,6 +123,11 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	binding := &checkedBinding{service: s, resolved: *resolved, lease: lease, indexed: spec.Indexed}
 	if err := binding.check(ctx); err != nil {
 		return nil, errors.Join(err, lease.Release(), s.manager.Remove(ctx, spec.Key))
+	}
+	if hybrid != nil {
+		hybrid.index = binding
+		hybrid.indexTags = spec.IndexTags
+		return hybrid, nil
 	}
 	return binding, nil
 }
@@ -363,7 +392,7 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 
 func (s *Service) resolveTarget(ctx context.Context, selection bridge.Selection, target resolutionTarget) (*workspace.Context, error) {
 	resolve := s.resolver.Resolve
-	if selection.Indexed {
+	if selection.Indexed || selection.Hybrid {
 		resolve = s.resolver.ResolveIndexed
 	}
 	resolved, err := resolve(ctx, target.project, target.root, target.profile, s.identity())

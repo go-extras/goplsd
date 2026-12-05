@@ -818,6 +818,9 @@ func (s *Session) InitializeResult() *mcp.InitializeResult {
 func (s *Session) OpenMCP(ctx context.Context) (*backend.MCPConnection, error) {
 	return s.process.adapter.ConnectMCP(ctx, s.keeper.Handle(), nil)
 }
+func (s *Session) Navigate(ctx context.Context, query keeper.Navigation) ([]keeper.Location, error) {
+	return s.keeper.Navigate(ctx, query)
+}
 func (s *Session) NotifyChanges(ctx context.Context, events []keeper.FileEvent) error {
 	return s.keeper.NotifyChanges(ctx, events)
 }
