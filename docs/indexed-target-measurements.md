@@ -116,8 +116,7 @@ median uses four cells. All five indexed cells had steady measurements.
 The checkout filesystem was tmpfs. For each indexed cell, 80 proof attempts
 covered the 80 warm batches. Five contexts reused their snapshot journal with
 zero complete scans, and the other five each performed eight complete scans.
-The resource and latency results therefore include both proof modes. The diverged attach series is in
-progress. The 10-to-11 and single-operation checks remain pending.
+The resource and latency results therefore include both proof modes. The 10-to-11 and single-operation checks remain pending.
 
 [Raw direct observations](../research/qualification/results/index-target-primary-direct-linux-amd64.json)
 retain every cell and its process-tree samples. The [validated summary](../research/qualification/results/index-target-primary-direct-linux-amd64-summary.json)
@@ -142,6 +141,40 @@ Add `--worktree-state diverged` and a fresh output path to measure cold attach
 with four modified Go files across four packages and one new Go file per
 worktree. Each worktree has different marker content. The edits leave the fixed
 query answers unchanged, so both modes use the same independent oracle.
+
+### Ten independently diverged worktrees
+
+The same 12-CPU, 44 GiB Linux cohort also exercised five cold-daemon pairs with
+four modified Go files across four packages and one new Go file per worktree.
+The marker contents differed by worktree. Both arms completed every attach, with
+no OOM kills, and all 800 warm definition/reference pairs matched the oracle.
+The table uses the same per-cell statistics as the clean-worktree table.
+
+| Arm | Ten attaches and probes, s | Warm batch p50 / p95, ms | Steady PSS, MiB | Warm phase CPU, s |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed batch | 27.25 | 95.33 / 165.90 | 612.24 | 5.99 |
+| Retained shared gopls | 35.88 | 296.94 / 489.65 | 13,381.95 | 19.46 |
+
+The five-round attach median was **76%** of shared gopls. Variation in indexed
+attach was concentrated in the first round, when the changed packages had yet
+to populate the shared Go build cache. Indexed batch ran first in that round
+and took **142.11 s** and **1,269.58 CPU-seconds**. The four subsequent indexed
+rounds took **27.01–27.25 s** including verified probes, and their attach CPU
+was **42.28–43.19 CPU-seconds**. All five indexed cells recorded exactly ten
+metadata jobs and 951 type checks. Two additional indexed runs of master on the
+same diverged layout with the warmed Go build cache took **27.04–28.81 s** and
+used **42.44–44.43 CPU-seconds**. The measured five-round median meets the 110% attach limit for this
+shared-cache, cold-daemon series. A matched comparison with separate per-arm build
+caches and fresh diverged package exports remains open.
+
+The Linux snapshot journal was available on tmpfs. In each indexed cell, five
+contexts used it without a complete scan and the other five scanned on each
+of their eight warm batches. All 80 batches recorded freshness proof attempts.
+
+[Raw diverged observations](../research/qualification/results/index-target-primary-diverged-linux-amd64.json)
+retain the first-round cost and every later cell. The [validated summary](../research/qualification/results/index-target-primary-diverged-linux-amd64-summary.json)
+reports the pooled latency, resource ranges and proof counters. The [master control](../research/qualification/results/index-target-primary-diverged-master-linux-amd64.json)
+records the two warmed repeats separately.
 
 ### Reproduce the master/candidate control
 

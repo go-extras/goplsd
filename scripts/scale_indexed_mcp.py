@@ -148,7 +148,7 @@ def product(args, env, runtime, arm, tree, registration_root):
             config = runtime / "project.json"
             goos, goarch = (getattr(args, "analysis_target", None) or "linux/amd64").split("/")
             profile = {"goos": goos, "goarch": goarch, "cgo": "0", "gowork": "off"}
-            if args.index_tests:
+            if getattr(args, "index_tests", False):
                 profile["indexTests"] = True
             scale.dump(config, {"root": str(registration_root), "discovery": "git", "profiles": {
                 "default": profile,
@@ -169,7 +169,7 @@ def agent(args, env, runtime, arm, root, tree):
     else:
         mode = "retained" if arm == SHARED else "independent"
         with scale.lsp(args, env, root, mode, runtime, tree) as peer:
-            yield oracle.Native(peer, root, (), args.index_tests)
+            yield oracle.Native(peer, root, (), getattr(args, "index_tests", False))
 
 
 def observe_query(client, probe):
