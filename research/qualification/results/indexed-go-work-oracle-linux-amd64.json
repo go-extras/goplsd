@@ -1,0 +1,282 @@
+{
+  "corpus": "go-work",
+  "indexTests": false,
+  "layoutProbeSHA256": null,
+  "manifestSHA256": "dbdbd9eb623affc175237e1d1f716fd8325b3328ef37f86c5714789e4874883c",
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "40576edf3f9bf9a1e446554381c483e83a9f266b1ba4b2fec48c0602fa3ec8ca"
+  },
+  "recordedToolQualification": true,
+  "smoke": false,
+  "tools": {
+    "backendExecutableSHA256": "1d10401e83725e583a4febbac8ce2cf24b46be268ec41c6f8f69054406696b4a",
+    "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "goVersion": "go1.27.4"
+  },
+  "variants": {
+    "identical": {
+      "answers": [
+        {
+          "definition": [
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ]
+          ],
+          "references": [
+            [
+              "app/call.go",
+              4,
+              33,
+              4,
+              38
+            ],
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ],
+            [
+              "library/value.go",
+              3,
+              26,
+              3,
+              31
+            ]
+          ]
+        },
+        {
+          "definition": [
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ]
+          ],
+          "references": [
+            [
+              "app/call.go",
+              4,
+              33,
+              4,
+              38
+            ],
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ],
+            [
+              "library/value.go",
+              3,
+              26,
+              3,
+              31
+            ]
+          ]
+        }
+      ],
+      "selected": [
+        "app/call.go",
+        "app/pkg00/use.go",
+        "app/pkg01/use.go",
+        "app/pkg02/use.go",
+        "app/pkg03/use.go",
+        "app/pkg04/use.go",
+        "app/pkg05/use.go",
+        "app/pkg06/use.go",
+        "app/pkg07/use.go",
+        "app/pkg08/use.go",
+        "app/pkg09/use.go",
+        "app/pkg10/use.go",
+        "app/pkg11/use.go",
+        "app/pkg12/use.go",
+        "app/pkg13/use.go",
+        "app/pkg14/use.go",
+        "app/pkg15/use.go",
+        "app/pkg16/use.go",
+        "app/pkg17/use.go",
+        "app/pkg18/use.go",
+        "app/pkg19/use.go",
+        "app/pkg20/use.go",
+        "app/pkg21/use.go",
+        "app/pkg22/use.go",
+        "app/pkg23/use.go",
+        "library/pkg00/value.go",
+        "library/pkg01/value.go",
+        "library/pkg02/value.go",
+        "library/pkg03/value.go",
+        "library/pkg04/value.go",
+        "library/pkg05/value.go",
+        "library/pkg06/value.go",
+        "library/pkg07/value.go",
+        "library/pkg08/value.go",
+        "library/pkg09/value.go",
+        "library/pkg10/value.go",
+        "library/pkg11/value.go",
+        "library/pkg12/value.go",
+        "library/pkg13/value.go",
+        "library/pkg14/value.go",
+        "library/pkg15/value.go",
+        "library/pkg16/value.go",
+        "library/pkg17/value.go",
+        "library/pkg18/value.go",
+        "library/pkg19/value.go",
+        "library/pkg20/value.go",
+        "library/pkg21/value.go",
+        "library/pkg22/value.go",
+        "library/pkg23/value.go",
+        "library/value.go"
+      ]
+    },
+    "membership": {
+      "answers": [
+        {
+          "definition": [
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ]
+          ],
+          "references": [
+            [
+              "app/call.go",
+              4,
+              33,
+              4,
+              38
+            ],
+            [
+              "extra/use.go",
+              4,
+              32,
+              4,
+              37
+            ],
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ],
+            [
+              "library/value.go",
+              3,
+              26,
+              3,
+              31
+            ]
+          ]
+        },
+        {
+          "definition": [
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ]
+          ],
+          "references": [
+            [
+              "app/call.go",
+              4,
+              33,
+              4,
+              38
+            ],
+            [
+              "extra/use.go",
+              4,
+              32,
+              4,
+              37
+            ],
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ],
+            [
+              "library/value.go",
+              3,
+              26,
+              3,
+              31
+            ]
+          ]
+        }
+      ],
+      "selected": [
+        "app/call.go",
+        "app/pkg00/use.go",
+        "app/pkg01/use.go",
+        "app/pkg02/use.go",
+        "app/pkg03/use.go",
+        "app/pkg04/use.go",
+        "app/pkg05/use.go",
+        "app/pkg06/use.go",
+        "app/pkg07/use.go",
+        "app/pkg08/use.go",
+        "app/pkg09/use.go",
+        "app/pkg10/use.go",
+        "app/pkg11/use.go",
+        "app/pkg12/use.go",
+        "app/pkg13/use.go",
+        "app/pkg14/use.go",
+        "app/pkg15/use.go",
+        "app/pkg16/use.go",
+        "app/pkg17/use.go",
+        "app/pkg18/use.go",
+        "app/pkg19/use.go",
+        "app/pkg20/use.go",
+        "app/pkg21/use.go",
+        "app/pkg22/use.go",
+        "app/pkg23/use.go",
+        "extra/use.go",
+        "library/pkg00/value.go",
+        "library/pkg01/value.go",
+        "library/pkg02/value.go",
+        "library/pkg03/value.go",
+        "library/pkg04/value.go",
+        "library/pkg05/value.go",
+        "library/pkg06/value.go",
+        "library/pkg07/value.go",
+        "library/pkg08/value.go",
+        "library/pkg09/value.go",
+        "library/pkg10/value.go",
+        "library/pkg11/value.go",
+        "library/pkg12/value.go",
+        "library/pkg13/value.go",
+        "library/pkg14/value.go",
+        "library/pkg15/value.go",
+        "library/pkg16/value.go",
+        "library/pkg17/value.go",
+        "library/pkg18/value.go",
+        "library/pkg19/value.go",
+        "library/pkg20/value.go",
+        "library/pkg21/value.go",
+        "library/pkg22/value.go",
+        "library/pkg23/value.go",
+        "library/value.go"
+      ]
+    }
+  }
+}
