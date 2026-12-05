@@ -248,7 +248,7 @@ func contextSpec(resolved workspace.Context) (manager.Spec, error) {
 		moduleRoots = append(moduleRoots, module.Directory)
 	}
 	for _, path := range resolved.ConfigurationFiles {
-		if path == resolved.WorkspaceFile || filepath.Base(path) == "go.mod" {
+		if path == resolved.WorkspaceFile || resolved.WorkspaceFile != "" && path == resolved.Profile.GOWORK || filepath.Base(path) == "go.mod" {
 			declarationFiles = append(declarationFiles, path)
 		}
 	}

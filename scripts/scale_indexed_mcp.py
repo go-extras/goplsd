@@ -631,7 +631,8 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("corpus", choices=oracle.manifest()["corpora"])
+    protocol = oracle.manifest()
+    parser.add_argument("corpus", choices=protocol["corpora"])
     parser.add_argument("--prepared", type=Path, required=True)
     parser.add_argument("--analysis-target", choices=oracle.ANALYSIS_TARGETS,
                         help="use a fixture and oracle qualified for this analysis target")
@@ -674,7 +675,9 @@ def main():
                           help="time an oracle-verified named source variant in an owned clone")
     mutation.add_argument("--reconnect-module", action="store_true", help="time a verified reconnect after a go.mod comment edit")
     args = parser.parse_args()
-    maximum = oracle.manifest()["comparison"]["initialWorktrees"]
+    maximum = protocol["comparison"]["initialWorktrees"]
+    fixture = protocol["corpora"][args.corpus]
+    variants = fixture["variants"]
     if any(not 1 <= count <= maximum for count in args.contexts) or min(args.repeats, args.rounds, args.timeout) <= 0:
         parser.error(f"context counts must be between 1 and {maximum}; repeats, rounds, and timeout must be positive")
     if args.service_request_timeout is not None and args.service_request_timeout <= 0:
@@ -701,10 +704,16 @@ def main():
         parser.error("diverged worktrees require the primary corpus without a single-worktree variant or edit trial")
     if (args.save_body or args.save_variant or args.reconnect_module) and (args.contexts != [1] or args.variant != "identical"):
         parser.error("an edit trial starts from one unchanged checkout")
-    if args.save_variant and args.save_variant not in oracle.manifest()["corpora"][args.corpus]["variants"]:
-        parser.error("the selected source variant is absent from the frozen corpus")
-    if args.variant not in oracle.manifest()["corpora"][args.corpus]["variants"]:
+    save_variant = args.save_variant or ("body" if args.save_body else None)
+    if save_variant is not None:
+        if save_variant not in variants:
+            parser.error("the selected source variant is absent from the frozen corpus")
+        if any(Path(edit["file"]).name in ("go.work", "go.mod") for edit in variants[save_variant]):
+            parser.error("a saved source variant must leave go.work and go.mod unchanged")
+    if args.variant not in variants:
         parser.error("the selected checkout variant is absent from the frozen corpus")
+    if args.reconnect_module and fixture.get("workspace"):
+        parser.error("--reconnect-module requires a single-module corpus with a root go.mod")
     if args.reconnect_module and args.scenarios != ["saved"]:
         parser.error("the module reconnect uses saved-file clients")
     if args.trace_log and (args.resume or len(args.arms) != 1 or args.arms[0] not in INDEXED_ARMS or args.contexts != [1]

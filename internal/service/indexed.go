@@ -62,7 +62,15 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 		}) {
 			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires a main module in the selected checkout")
 		}
-		spec.IndexWorkspaceFile = profile.GOWORK
+		spec.IndexWorkspaceFile, spec.IndexWorkspaceDecl = profile.GOWORK, resolved.WorkspaceFile
+		for i, module := range resolved.Modules {
+			if module.LoaderDirectory != "" {
+				if spec.IndexModulePaths == nil {
+					spec.IndexModulePaths = slices.Clone(spec.ModuleRoots)
+				}
+				spec.IndexModulePaths[i] = module.LoaderDirectory
+			}
+		}
 	}
 	var goflags string
 	featureKey := project.ArchitectureFeatureKey(profile.GOARCH)
@@ -263,8 +271,9 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 	checkout := fmt.Sprintf("%s/%d", spec.Key, generation)
 	var selection semanticindex.Workspace
 	if spec.IndexWorkspaceFile != "" {
-		selection = semanticindex.Workspace{File: spec.IndexWorkspaceFile, ModuleRoots: spec.ModuleRoots,
-			SourceRoots: spec.ReadRoots, ExcludedRoots: spec.ExcludedRoots, FilterDirectories: len(spec.Filters) != 0}
+		selection = semanticindex.Workspace{File: spec.IndexWorkspaceFile, Declaration: spec.IndexWorkspaceDecl,
+			ModuleRoots: spec.ModuleRoots, ModulePaths: spec.IndexModulePaths, SourceRoots: spec.ReadRoots,
+			ExcludedRoots: spec.ExcludedRoots, FilterDirectories: len(spec.Filters) != 0}
 	}
 	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs, spec.IndexGoHeaders, selection)
 	if err != nil {

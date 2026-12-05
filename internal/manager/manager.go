@@ -144,6 +144,7 @@ func copySpec(spec Spec) (Spec, error) {
 	spec.DeclarationFiles = slices.Clone(spec.DeclarationFiles)
 	spec.Filters = slices.Clone(spec.Filters)
 	spec.IndexTags = slices.Clone(spec.IndexTags)
+	spec.IndexModulePaths = slices.Clone(spec.IndexModulePaths)
 	spec.Environment = slices.Clone(spec.Environment)
 	spec.LaunchEnvironment = slices.Clone(spec.LaunchEnvironment)
 	data, err := json.Marshal(spec.Configuration)

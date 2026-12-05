@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -151,6 +153,64 @@ func TestIndexedMCPWorkspaceNavigation(t *testing.T) {
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 	_, err = os.Stat(workFile + ".sum")
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+}
+
+func TestIndexedMCPWorkspaceAliases(t *testing.T) {
+	for _, name := range []string{"module alias", "workspace file alias"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			t.Cleanup(cancel)
+			parent, err := filepath.EvalSymlinks(t.TempDir())
+			c.Assert(err, qt.IsNil)
+			root := filepath.Join(parent, "checkout")
+			const caller = "package app\nimport \"example.test/library\"\nvar Used = library.Value()\n"
+			for path, content := range map[string]string{
+				"app/go.mod":       "module example.test/app\n\ngo 1.26.11\n",
+				"app/app.go":       caller,
+				"library/go.mod":   "module example.test/library\n\ngo 1.26.11\n",
+				"library/value.go": "package library\nfunc Value() int { return 7 }\n",
+			} {
+				path := filepath.Join(root, filepath.FromSlash(path))
+				c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+				c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
+			}
+			link := func(target, alias string) {
+				t.Helper()
+				err := os.Symlink(target, alias)
+				if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+					t.Skip("Windows symlink privilege is unavailable")
+				}
+				c.Assert(err, qt.IsNil)
+			}
+			work := filepath.Join(root, "go.work")
+			declaration := work
+			moduleUse := "./library"
+			if name == "module alias" {
+				moduleUse = "./linked"
+				link(filepath.Join(root, "library"), filepath.Join(root, "linked"))
+			} else {
+				declaration = filepath.Join(parent, "selected.work")
+			}
+			c.Assert(os.WriteFile(declaration, []byte("go 1.26.11\nuse (\n\t./app\n\t"+moduleUse+"\n)\n"), 0o600), qt.IsNil)
+			if declaration != work {
+				link(declaration, work)
+			}
+			s, _, runtimeDir := serveIndexedFixture(t, ctx)
+			added := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "project.add", Config: &project.Config{
+				Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": {
+					GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: work,
+				}},
+			}})
+			c.Assert(added.Error, qt.IsNil)
+			client, closeClient := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+			defer closeClient()
+			args := indexedProbeArguments(t, root, differentialProbe{name: "workspace alias", file: "app/app.go", anchor: "library.Value()", identifier: "Value"})
+			definition := callIndexedToolInModules(t, ctx, client, indexDefinition, args, 2)
+			c.Assert(definition.Locations, qt.HasLen, 1)
+			c.Assert(definition.Locations[0].URI, qt.Equals, watch.PathURI(filepath.Join(root, "library", "value.go")))
+		})
+	}
 }
 
 func TestIndexedMCPWorkspaceExternalMainModule(t *testing.T) {

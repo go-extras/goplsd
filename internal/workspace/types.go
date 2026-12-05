@@ -35,10 +35,11 @@ type Checkout struct {
 
 // Module identifies a source module and its selected directory.
 type Module struct {
-	Path      string `json:"path"`
-	Directory string `json:"directory"`
-	GoMod     string `json:"goMod"`
-	External  bool   `json:"external"`
+	LoaderDirectory string `json:"-"`
+	Path            string `json:"path"`
+	Directory       string `json:"directory"`
+	GoMod           string `json:"goMod"`
+	External        bool   `json:"external"`
 }
 
 // ResolvedProfile separates inspectable effective values from private inputs.

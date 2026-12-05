@@ -213,8 +213,10 @@ func (e *Engine) Attach(ctx context.Context, checkout, root string, tags []strin
 // Workspace identifies the Go workspace and main module directories selected
 // by the resolver. An empty File selects the ordinary single-module path.
 type Workspace struct {
-	File              string
+	File              string // Effective GOWORK path used by the Go command.
+	Declaration       string // Canonical identity of the observed go.work file.
 	ModuleRoots       []string
+	ModulePaths       []string // Go's directory spellings, in ModuleRoots order when aliases are present.
 	SourceRoots       []string
 	ExcludedRoots     []string
 	FilterDirectories bool
@@ -246,7 +248,14 @@ func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags
 	if inputs.Entries == nil {
 		return Publication{}, errors.New("observed attach requires checkout inputs")
 	}
+	if len(workspace.ModulePaths) != 0 && len(workspace.ModulePaths) != len(workspace.ModuleRoots) {
+		return Publication{}, errors.New("workspace module paths do not match selected roots")
+	}
+	if workspace.Declaration == "" {
+		workspace.Declaration = workspace.File
+	}
 	workspace.ModuleRoots = slices.Clone(workspace.ModuleRoots)
+	workspace.ModulePaths = slices.Clone(workspace.ModulePaths)
 	workspace.SourceRoots = slices.Clone(workspace.SourceRoots)
 	workspace.ExcludedRoots = slices.Clone(workspace.ExcludedRoots)
 	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, selection: workspace, inputs: inputs.Entries,
@@ -413,8 +422,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		return Publication{}, err
 	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
-	builder := keyBuilder{ctx: ctx, root: p.Root, workspaceFile: p.selection.File, moduleRoots: p.selection.ModuleRoots,
-		maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
+	builder := keyBuilder{ctx: ctx, root: p.Root, workspaceFile: p.selection.File, workspaceDeclaration: p.selection.Declaration,
+		moduleRoots: p.selection.ModuleRoots,
+		maxBytes:    e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs}
 	if !e.reuse {
 		builder.namespace = p.Checkout
@@ -490,7 +500,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder, goHeaders bool) (packageSet, error) {
 	declaration, sum := filepath.Join(builder.root, "go.mod"), filepath.Join(builder.root, "go.sum")
 	if builder.workspaceFile != "" {
-		declaration, sum = builder.workspaceFile, builder.workspaceFile+".sum"
+		declaration, sum = builder.workspaceDeclaration, builder.workspaceFile+".sum"
 	}
 	if err := builder.verifyDeclaration(declaration, false); err != nil {
 		return nil, err

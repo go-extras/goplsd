@@ -170,7 +170,11 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 		}
 		defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
 		arguments = append(arguments, "-overlay="+overlay)
-		for _, dir := range workspace.ModuleRoots {
+		paths := workspace.ModuleRoots
+		if len(workspace.ModulePaths) != 0 {
+			paths = workspace.ModulePaths
+		}
+		for _, dir := range paths {
 			if !filepath.IsAbs(dir) || strings.Contains(dir, "...") {
 				return nil, errors.New("workspace module directory cannot be selected exactly")
 			}
@@ -206,6 +210,16 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	if err != nil {
 		return nil, err
 	}
+	if len(workspace.ModulePaths) != 0 {
+		for i := range order {
+			pkg := &order[i]
+			pkg.Dir = workspace.canonicalGoPath(pkg.Dir)
+			for module := pkg.Module; module != nil; module = module.Replace {
+				module.Dir = workspace.canonicalGoPath(module.Dir)
+				module.GoMod = workspace.canonicalGoPath(module.GoMod)
+			}
+		}
+	}
 	if tests {
 		order = navigationPackageOrder(order)
 	}
@@ -235,6 +249,21 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 		}
 	}
 	return order, nil
+}
+
+// Go selects workspace packages using the literal use paths. Inventory and
+// artifact identities use the physical module roots resolved at attachment.
+func (w Workspace) canonicalGoPath(path string) string {
+	best := -1
+	for i, dir := range w.ModulePaths {
+		if watch.Within(dir, path) && (best < 0 || len(dir) > len(w.ModulePaths[best])) {
+			best = i
+		}
+	}
+	if best >= 0 && w.ModulePaths[best] != w.ModuleRoots[best] {
+		return rebasePath(w.ModulePaths[best], w.ModuleRoots[best], path)
+	}
+	return path
 }
 
 func sameModuleDirectory(left, right string) bool {
@@ -332,7 +361,7 @@ func filterWorkspacePackages(order []packageInput, workspace Workspace, observed
 		}
 		delete(required, pkg.ImportPath)
 		for _, imported := range pkg.Imports {
-			required[imported] = true
+			required[effectiveImport(pkg, imported)] = true
 		}
 		for _, imported := range pkg.ImportMap {
 			required[imported] = true
@@ -353,20 +382,21 @@ type moduleKey struct {
 }
 
 type keyBuilder struct {
-	ctx             context.Context
-	maxBytes        int64
-	inputBytes      int64
-	root            string
-	workspaceFile   string
-	moduleRoots     []string
-	stats           *Work
-	checked         map[string]struct{}
-	verifiedSources map[string][]byte
-	workspace       map[string]watch.Fingerprint
-	external        map[string]watch.Fingerprint
-	toolchain       string
-	namespace       string
-	tags            []string
+	ctx                  context.Context
+	maxBytes             int64
+	inputBytes           int64
+	root                 string
+	workspaceFile        string
+	workspaceDeclaration string
+	moduleRoots          []string
+	stats                *Work
+	checked              map[string]struct{}
+	verifiedSources      map[string][]byte
+	workspace            map[string]watch.Fingerprint
+	external             map[string]watch.Fingerprint
+	toolchain            string
+	namespace            string
+	tags                 []string
 }
 
 // workspaceMetadataDigest compares the observed checkout with the prior
@@ -420,7 +450,7 @@ func trimModuleTrailer(data []byte) []byte {
 }
 
 func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
-	if watch.Within(b.root, path) || b.workspaceFile != "" && (path == b.workspaceFile || path == b.workspaceFile+".sum" ||
+	if watch.Within(b.root, path) || b.workspaceFile != "" && (path == b.workspaceFile || path == b.workspaceDeclaration || path == b.workspaceFile+".sum" ||
 		slices.ContainsFunc(b.moduleRoots, func(root string) bool { return watch.Within(root, path) })) {
 		return b.workspace
 	}
@@ -574,6 +604,13 @@ func (b *keyBuilder) module(m *module) (*moduleKey, error) {
 		GoVersion: m.GoVersion, Main: m.Main, Replace: replacement}, nil
 }
 
+func effectiveImport(pkg packageInput, name string) string {
+	if mapped, ok := pkg.ImportMap[name]; ok {
+		return mapped
+	}
+	return name
+}
+
 func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (packageVersion, error) {
 	start := time.Now()
 	defer b.stats.elapsed("verified-input-hashing", start)
@@ -604,6 +641,7 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 	}
 	imports := make(map[string]string, len(pkg.Imports)+len(pkg.ImportMap))
 	for _, imported := range pkg.Imports {
+		imported = effectiveImport(pkg, imported)
 		key, ok := dependencies[imported]
 		if !ok {
 			return packageVersion{}, fmt.Errorf("dependency order is incomplete for %s", imported)

@@ -35,6 +35,8 @@ type Spec struct {
 	IndexGOOS          string         `json:"-"`
 	IndexGOARCH        string         `json:"-"`
 	IndexWorkspaceFile string         `json:"-"`
+	IndexWorkspaceDecl string         `json:"-"`
+	IndexModulePaths   []string       `json:"-"`
 	IndexTags          []string       `json:"-"`
 	IndexTests         bool           `json:"-"`
 	IndexGoHeaders     bool           `json:"-"`

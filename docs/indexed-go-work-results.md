@@ -144,6 +144,17 @@ each worktree's own `go.work`. Native LSP sessions receive the corresponding
 workspace file in their environment. The default benchmark manifest retains
 the original single-module qualification.
 
-For the single-module control, unset `GOPLSD_QUALIFICATION_MANIFEST`, prepare
-the `ptah` fixture, and create its independent oracle using the same SDK and
-backend. Use the existing [binary A/B command](indexed-target-measurements.md#reproduce-the-mastercandidate-control).
+For the single-module control, prepare the `ptah` fixture and create its
+independent oracle with the same SDK and backend. The legacy manifest pins an
+older backend. `--smoke` on oracle creation records the qualified `.3` executable
+digests for this control.
+
+```sh
+unset GOPLSD_QUALIFICATION_MANIFEST
+python3 scripts/shared_index_oracle.py prepare ptah --prepared "$prepared" --go "$go"
+python3 scripts/shared_index_oracle.py oracle ptah --prepared "$prepared" --go "$go" \
+  --backend "$backend" --output "$oracle" --smoke
+```
+
+Run the [binary A/B command](indexed-target-measurements.md#reproduce-the-mastercandidate-control)
+with the resulting oracle. The replay verifies the recorded executable digests.

@@ -120,6 +120,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	}
 	workspacePath := effective["GOWORK"]
 	var modulePaths []string
+	var moduleLoaderPaths map[string]string
 	var workspaceReplacements []replacement
 	var workspaceGo string
 	var vendorRoot string
@@ -129,11 +130,15 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	if workspacePath != "" && workspacePath != "off" {
 		// Relative uses, the checksum file and vendor are based on the path
 		// passed to Go, even when the go.work entry itself is a symlink.
-		workspaceDirectory := filepath.Dir(workspacePath)
+		loaderPath := workspacePath
+		workspaceDirectory := filepath.Dir(loaderPath)
 		auxiliaryPaths = append(auxiliaryPaths, workspacePath+".sum")
 		workspacePath, err = project.CanonicalPath(workspacePath)
 		if err != nil {
 			return Context{}, failure(contract.CodeWorkspaceLoadFailed, err)
+		}
+		if loaderPath != workspacePath {
+			auxiliaryPaths = append(auxiliaryPaths, loaderPath)
 		}
 		resolved.WorkspaceFile = workspacePath
 		resolved.ConfigurationFiles = append(resolved.ConfigurationFiles, workspacePath)
@@ -157,6 +162,13 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 				return Context{}, failure(contract.CodeWorkspaceLoadFailed, err)
 			}
 			modulePaths = append(modulePaths, canonical)
+			if path != canonical {
+				if moduleLoaderPaths == nil {
+					moduleLoaderPaths = make(map[string]string)
+				}
+				moduleLoaderPaths[canonical] = path
+				auxiliaryPaths = append(auxiliaryPaths, filepath.Join(path, "go.mod"))
+			}
 		}
 		workspaceReplacements = workspace.Replace
 		if len(modulePaths) == 0 {
@@ -205,7 +217,8 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		}
 		seenModules[module.Module.Path] = moduleRoot
 		external := !Contains(selected.Root, moduleRoot)
-		resolved.Modules = append(resolved.Modules, Module{Path: module.Module.Path, Directory: moduleRoot, GoMod: goMod, External: external})
+		resolved.Modules = append(resolved.Modules, Module{Path: module.Module.Path, Directory: moduleRoot, GoMod: goMod,
+			External: external, LoaderDirectory: moduleLoaderPaths[moduleRoot]})
 		resolved.SourceRoots = append(resolved.SourceRoots, moduleRoot)
 		resolved.ConfigurationFiles = append(resolved.ConfigurationFiles, goMod)
 		auxiliaryPaths = append(auxiliaryPaths, filepath.Join(moduleRoot, "go.sum"))

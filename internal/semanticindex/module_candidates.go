@@ -162,12 +162,12 @@ func moduleLocations(b *keyBuilder, cache string) (map[string][]moduleLocation, 
 	roots := []string{b.root}
 	if b.workspaceFile != "" {
 		roots = b.moduleRoots
-		data, err := b.read(b.workspaceFile)
+		data, err := b.read(b.workspaceDeclaration)
 		if err != nil {
 			return nil, err
 		}
-		b.checked[b.workspaceFile] = struct{}{}
-		declaration, err := modfile.ParseWork(b.workspaceFile, data, nil)
+		b.checked[b.workspaceDeclaration] = struct{}{}
+		declaration, err := modfile.ParseWork(b.workspaceDeclaration, data, nil)
 		if err != nil {
 			return nil, err
 		}
