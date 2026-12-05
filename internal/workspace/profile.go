@@ -114,7 +114,7 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	}
 	environment["GOROOT"] = first["GOROOT"]
 	environment["PATH"] = filepath.Dir(goPath) + string(filepath.ListSeparator) + environment["PATH"]
-	data, err = r.command(ctx, goPath, root, environmentList(environment), []string{"env", "-json", "GOROOT", "GOVERSION", "GOOS", "GOARCH", "CGO_ENABLED", "GOWORK", "GOMOD", "GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS", "GOTOOLCHAIN"})
+	data, err = r.command(ctx, goPath, root, environmentList(environment), []string{"env", "-json", "GOROOT", "GOVERSION", "GOOS", "GOARCH", "GOAMD64", "GOARM64", "CGO_ENABLED", "GOWORK", "GOMOD", "GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS", "GOTOOLCHAIN"})
 	if err != nil {
 		return profileResolution{}, failure(contract.CodeWorkspaceLoadFailed, err)
 	}
@@ -124,6 +124,16 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	}
 	for _, key := range []string{"GOOS", "GOARCH", "CGO_ENABLED", "GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS"} {
 		environment[key] = effective[key]
+	}
+	delete(environment, "GOAMD64")
+	delete(environment, "GOARM64")
+	if feature := project.ArchitectureFeatureKey(effective["GOARCH"]); feature != "" {
+		if value := effective[feature]; value != "" {
+			if normalized, ok := project.NormalizeArchitectureFeature(effective["GOARCH"], value); ok {
+				value = normalized
+			}
+			environment[feature] = value
+		}
 	}
 	if err := validateCacheEnvironment(environment); err != nil {
 		return profileResolution{}, err
@@ -160,7 +170,7 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	launch := maps.Clone(environment)
 	// Build target and workspace settings are explicitly supplied per LSP view.
 	// The process sees a stable host environment independent of first attachment.
-	for _, key := range []string{"GOOS", "GOARCH", "CGO_ENABLED", "GOWORK", "GOFLAGS"} {
+	for _, key := range []string{"GOOS", "GOARCH", "GOAMD64", "GOARM64", "CGO_ENABLED", "GOWORK", "GOFLAGS"} {
 		delete(launch, key)
 	}
 	launch["GOWORK"] = "off"

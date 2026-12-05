@@ -9,13 +9,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/gocommandguard"
 	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/semanticindex"
 	"github.com/go-extras/goplsd/internal/watch"
 	"github.com/go-extras/goplsd/internal/workspace"
@@ -28,42 +28,55 @@ func isIndexedShard(key string) bool     { return strings.HasPrefix(key, indexed
 
 func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, error) {
 	profile := resolved.Profile
-	if profile.GOOS != "linux" || profile.GOARCH != "amd64" || profile.CGO != "0" ||
-		profile.GOWORK != "off" || profile.ModuleMode != "readonly" || resolved.WorkspaceFile != "" ||
-		len(resolved.Modules) != 1 || resolved.Modules[0].Directory != resolved.Root ||
-		len(profile.Settings) != 0 || len(resolved.ExcludedRoots) != 0 {
-		return manager.Spec{}, failure(contract.CodeIndexProfile, nil)
+	switch profile.GOOS + "/" + profile.GOARCH {
+	case "linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64":
+	default:
+		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index supports targets linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, and windows/amd64")
 	}
+	if profile.CGO != "0" {
+		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires CGO_ENABLED=0")
+	}
+	if profile.GOWORK != "off" || resolved.WorkspaceFile != "" || len(resolved.Modules) != 1 || resolved.Modules[0].Directory != resolved.Root {
+		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires one main module at the checkout root and GOWORK=off")
+	}
+	if profile.ModuleMode != "readonly" || len(profile.Settings) != 0 || len(resolved.ExcludedRoots) != 0 {
+		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires read-only modules and has no profile settings or directory exclusions")
+	}
+	var goflags string
+	featureKey := project.ArchitectureFeatureKey(profile.GOARCH)
 	for _, input := range profile.Environment {
 		key, value, _ := strings.Cut(input, "=")
 		switch key {
 		case "GOFLAGS":
 			if value != "" && value != "-mod=readonly" {
-				return manager.Spec{}, failure(contract.CodeIndexProfile, nil)
+				return manager.Spec{}, contract.NewIndexProfileError("the saved-file index accepts only -mod=readonly in GOFLAGS")
 			}
+			goflags = value
 		case "GOEXPERIMENT", "GOPACKAGESDRIVER":
 			if value != "" && (key != "GOPACKAGESDRIVER" || value != "off") {
-				return manager.Spec{}, failure(contract.CodeIndexProfile, nil)
+				return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires standard compiler features and no external package driver")
 			}
-		case "GOAMD64":
-			if value != "" && value != "v1" {
-				return manager.Spec{}, failure(contract.CodeIndexProfile, nil)
+		case featureKey:
+			if _, ok := project.NormalizeArchitectureFeature(profile.GOARCH, value); value != "" && !ok {
+				return manager.Spec{}, contract.NewIndexProfileError("the selected " + featureKey + " feature level is outside the saved-file index scope")
 			}
 		}
 	}
-	var tags []string
 	for _, flag := range profile.BuildFlags {
-		if flag == "-mod=readonly" {
-			continue
+		if flag != "-mod=readonly" && !strings.HasPrefix(flag, "-tags=") {
+			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index supports only build tags and -mod=readonly in build flags")
 		}
-		value, ok := strings.CutPrefix(flag, "-tags=")
-		if !ok {
-			return manager.Spec{}, failure(contract.CodeIndexProfile, nil)
-		}
-		tags = append(tags, strings.FieldsFunc(value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })...)
+	}
+	tags, err := project.EffectiveBuildTags(profile.BuildFlags, goflags)
+	if err != nil {
+		return manager.Spec{}, err
+	}
+	if slices.ContainsFunc(tags, func(tag string) bool { return strings.ContainsAny(tag, ", \t\r\n'") }) {
+		return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires build tags representable as a comma-separated list")
 	}
 	spec.Key = indexedKey(spec.Key)
 	spec.ShardKey = indexedPrefix + spec.ProfileKey
+	spec.IndexGOOS, spec.IndexGOARCH = profile.GOOS, profile.GOARCH
 	spec.Indexed, spec.IndexTags, spec.IndexTests = true, tags, profile.IndexTests
 	spec.IndexGoHeaders = resolved.HasDirectGoSDK() && (profile.GoVersion == "go1.26.11" || profile.GoVersion == "go1.27.4")
 	return spec, nil
@@ -215,7 +228,7 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 		return nil, indexLoadError(identity, err)
 	}
 	session := &indexedSession{pool: p, group: group, shard: spec.ShardKey, root: spec.Root, checkout: publication.Checkout,
-		tags: slices.Clone(spec.IndexTags), tests: spec.IndexTests,
+		goos: spec.IndexGOOS, goarch: spec.IndexGOARCH, tags: slices.Clone(spec.IndexTags), tests: spec.IndexTests,
 		done: make(chan struct{}), closing: make(chan struct{}, 1)}
 	session.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
 	p.mu.Lock()
@@ -256,6 +269,8 @@ type indexedSession struct {
 	shard    string
 	root     string
 	checkout string
+	goos     string
+	goarch   string
 	tags     []string
 	tests    bool
 	snapshot atomic.Pointer[indexedSnapshot]

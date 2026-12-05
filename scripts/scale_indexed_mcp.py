@@ -57,10 +57,11 @@ def filesystem_evidence(path):
 
 
 class IndexedMCP:
-    def __init__(self, peer, root, arm):
+    def __init__(self, peer, root, arm, analysis_target=None):
         self.peer = peer
         self.root = root
         self.arm = arm
+        self.analysis_target = tuple(analysis_target.split("/")) if analysis_target else None
         self.identity = None
         self.snapshot = None
 
@@ -115,6 +116,10 @@ class IndexedMCP:
         payload = result.get("structuredContent", {})
         if payload.get("engine") != "shared-index" or payload.get("coverage") != "complete":
             raise ValueError("indexed query lacks complete coverage")
+        if self.analysis_target:
+            scope = payload.get("scope", {})
+            if (scope.get("goos"), scope.get("goarch")) != self.analysis_target:
+                raise ValueError("indexed result uses a different analysis target")
         if self.arm == INDEXED_SNAPSHOT:
             snapshot = context.get("snapshot")
             if not snapshot or self.snapshot is not None and self.snapshot != snapshot:
@@ -141,7 +146,8 @@ def product(args, env, runtime, arm, tree, registration_root):
         tree.add(daemon.pid, "broker")
         try:
             config = runtime / "project.json"
-            profile = {"goos": "linux", "goarch": "amd64", "cgo": "0", "gowork": "off"}
+            goos, goarch = (getattr(args, "analysis_target", None) or "linux/amd64").split("/")
+            profile = {"goos": goos, "goarch": goarch, "cgo": "0", "gowork": "off"}
             if args.index_tests:
                 profile["indexTests"] = True
             scale.dump(config, {"root": str(registration_root), "discovery": "git", "profiles": {
@@ -159,7 +165,7 @@ def agent(args, env, runtime, arm, root, tree):
         command = [args.broker, "mcp", "--indexed", "--root", root, "--runtime-dir", runtime]
         with scale.process(command, env, root, "mcp-launcher", tree) as launch:
             peer = scale.Peer(launch.stdout.fileno(), launch.stdin.fileno(), args.timeout, lsp=False)
-            yield IndexedMCP(peer, root, arm)
+            yield IndexedMCP(peer, root, arm, getattr(args, "analysis_target", None))
     else:
         mode = "retained" if arm == SHARED else "independent"
         with scale.lsp(args, env, root, mode, runtime, tree) as peer:
@@ -367,7 +373,7 @@ def module_reconnect(args, env, runtime, tree, row, client, probe):
 
 
 def execute_cell(args, runtime, targets, row, fixture, expected):
-    env = oracle.environment(runtime, args.go, runtime)
+    env = oracle.environment(runtime, args.go, runtime, analysis_target=args.analysis_target)
     if args.shared_prepared_go_caches:
         env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
     if args.trace_log:
@@ -500,13 +506,14 @@ def target_probes(args, expected, fixture, count):
 
 
 def evaluate(args):
-    prepared = oracle.verify_prepared(args.prepared, args.corpus)
+    prepared = oracle.verify_prepared(args.prepared, args.corpus, args.analysis_target)
     expected = json.loads(args.oracle.read_text(encoding="utf-8"))
     tools = oracle.validate_tools(args, exact=not args.smoke, expected=expected["tools"])
     # A platform oracle may have been created with --smoke only because the
     # experiment manifest pins another platform's executables. Exact replay is
     # still valid when the recorded tool digests are enforced above.
     if (expected["tools"] != tools or expected.get("layoutProbeSHA256")
+            or expected.get("analysisTarget") != args.analysis_target
             or expected.get("indexTests", False) != args.index_tests
             or expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]):
         raise ValueError("fixture, oracle, and measured tools must match")
@@ -592,6 +599,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", choices=oracle.manifest()["corpora"])
     parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--analysis-target", choices=oracle.ANALYSIS_TARGETS,
+                        help="use a fixture and oracle qualified for this analysis target")
     parser.add_argument("--oracle", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--broker", type=scale.absolute_program, required=True)

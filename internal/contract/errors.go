@@ -98,6 +98,14 @@ func NewInitializationTimeout(identity Identity, cause error) *Error {
 	return err
 }
 
+// NewIndexProfileError gives a specific refusal for a saved-file profile.
+// The caller supplies a fixed diagnostic that contains no profile input.
+func NewIndexProfileError(reason string) *Error {
+	err := NewError(CodeIndexProfile, Identity{}, nil)
+	err.failure.Message = reason + "; select a supported indexed profile or use native MCP"
+	return err
+}
+
 func description(code Code) (string, bool) {
 	switch code {
 	case CodeInvalidConfiguration:

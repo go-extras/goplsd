@@ -17,6 +17,7 @@ import scale_worktrees
 BASE_MANIFEST = Path(__file__).resolve().parents[1] / "research/shared-index/experiment.json"
 MANIFEST = Path(os.environ.get("GOPLSD_QUALIFICATION_MANIFEST", BASE_MANIFEST)).resolve()
 OPERATIONS = ("definition", "references")
+ANALYSIS_TARGETS = ("linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64")
 LAYOUT_PROBE = BASE_MANIFEST.with_name("layout-probe.json")
 
 
@@ -47,9 +48,11 @@ def query_fixture(corpus, layout_study=False):
     return fixture
 
 
-def environment(run, go, prepared, *, offline=True):
+def environment(run, go, prepared, *, offline=True, analysis_target=None):
     env = scale.environment(run, go, offline)
     env.update(manifest()["profile"]["environment"])
+    if analysis_target:
+        env["GOOS"], env["GOARCH"] = analysis_target.split("/")
     if not offline:
         env.pop("GOPROXY")
         env.pop("GOSUMDB")
@@ -96,7 +99,8 @@ def prepare(args):
     fixture = protocol["corpora"][args.corpus]
     prepared = args.prepared
     prepared.mkdir(parents=True)
-    env = environment(prepared, args.go, prepared, offline=False)
+    analysis_target = getattr(args, "analysis_target", None)
+    env = environment(prepared, args.go, prepared, offline=False, analysis_target=analysis_target)
     repository = prepared / "repository"
     if args.corpus == "small":
         create_small(repository, fixture, env)
@@ -127,15 +131,18 @@ def prepare(args):
         if args.index_tests:
             scale.run(args.go, "list", "-deps", "-test", "-export", *pattern,
                       cwd=root, env=env, timeout=args.timeout)
-    scale.dump(prepared / "fixture.json", {"corpus": args.corpus, "revision": revision,
-                                          "manifestSHA256": scale.digest(MANIFEST)})
+    result = {"corpus": args.corpus, "revision": revision, "manifestSHA256": scale.digest(MANIFEST)}
+    if analysis_target:
+        result["analysisTarget"] = analysis_target
+    scale.dump(prepared / "fixture.json", result)
 
 
-def verify_prepared(prepared, corpus):
+def verify_prepared(prepared, corpus, analysis_target=None):
     protocol = manifest()
     info = json.loads((prepared / "fixture.json").read_text(encoding="utf-8"))
     fixture = protocol["corpora"][corpus]
     if (info["corpus"] != corpus or info["manifestSHA256"] != scale.digest(MANIFEST)
+            or info.get("analysisTarget") != analysis_target
             or ("revision" in fixture and fixture["revision"] != info["revision"])):
         raise ValueError("prepared fixture differs from the protocol")
     initial = protocol["comparison"]["initialWorktrees"]
@@ -358,7 +365,7 @@ def validate_tools(args, exact, expected=None):
 
 def precompute(args, run):
     fixture = query_fixture(args.corpus, args.layout_study)
-    env = environment(run, args.go, args.prepared)
+    env = environment(run, args.go, args.prepared, analysis_target=getattr(args, "analysis_target", None))
     result = {}
     for variant in fixture["variants"]:
         root = args.prepared / variant
@@ -375,6 +382,8 @@ def main():
     parser.add_argument("--go", default="go")
     parser.add_argument("--backend", type=scale.absolute_program)
     parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--analysis-target", choices=ANALYSIS_TARGETS,
+                        help="select a target for a separate, target-qualified fixture and oracle")
     parser.add_argument("--source", type=Path, help="local source for the pinned Ptah checkout")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--timeout", type=int, default=600)
@@ -393,14 +402,15 @@ def main():
         parser.error("oracle requires --backend and --output")
     record_tools = manifest().get("qualification", {}).get("recordExecutableDigests", False)
     tools = validate_tools(args, exact=not args.smoke and not record_tools)
-    verify_prepared(args.prepared, args.corpus)
+    verify_prepared(args.prepared, args.corpus, args.analysis_target)
     with tempfile.TemporaryDirectory(prefix="si-oracle-") as scratch:
         result = precompute(args, Path(scratch))
-    scale.dump(args.output, {"tools": tools, "corpus": args.corpus, "manifestSHA256": scale.digest(MANIFEST),
-                             "indexTests": args.index_tests,
-                             "smoke": args.smoke, "recordedToolQualification": record_tools,
-                             "variants": result,
-                             "layoutProbeSHA256": scale.digest(LAYOUT_PROBE) if args.layout_study else None})
+    output = {"tools": tools, "corpus": args.corpus, "manifestSHA256": scale.digest(MANIFEST),
+              "indexTests": args.index_tests, "smoke": args.smoke, "recordedToolQualification": record_tools,
+              "variants": result, "layoutProbeSHA256": scale.digest(LAYOUT_PROBE) if args.layout_study else None}
+    if args.analysis_target:
+        output["analysisTarget"] = args.analysis_target
+    scale.dump(args.output, output)
 
 
 if __name__ == "__main__":

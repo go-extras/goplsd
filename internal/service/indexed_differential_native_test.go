@@ -563,11 +563,18 @@ func sortIndexLocations(locations []indexLocation) {
 
 func openDifferentialOracle(t *testing.T, ctx context.Context, fixture *editorFixture, root string) (*keeper.Client, func()) {
 	t.Helper()
+	return openDifferentialProfileOracle(t, ctx, fixture, root, "", nil)
+}
+
+// Select the qualified native profile. A targeted test opens only files that
+// belong to that profile, so gopls cannot infer a view for an excluded file.
+func openDifferentialProfileOracle(t *testing.T, ctx context.Context, fixture *editorFixture, root, profile string, files []string) (*keeper.Client, func()) {
+	t.Helper()
 	c := qt.New(t)
 	conn, err := Dial(ctx, fixture.runtimeDir)
 	c.Assert(err, qt.IsNil)
 	c.Assert(conn.SetDeadline(time.Now().Add(time.Minute)), qt.IsNil)
-	c.Assert(json.NewEncoder(conn).Encode(Request{Version: 1, Operation: "lsp", Selection: bridge.Selection{Root: root},
+	c.Assert(json.NewEncoder(conn).Encode(Request{Version: 1, Operation: "lsp", Selection: bridge.Selection{Root: root, Profile: profile},
 		ClientName: "indexed-differential-oracle"}), qt.IsNil)
 	reader := bufio.NewReaderSize(conn, bridge.MaxFrame+1)
 	line, err := reader.ReadBytes('\n')
@@ -589,17 +596,8 @@ func openDifferentialOracle(t *testing.T, ctx context.Context, fixture *editorFi
 		"initializationOptions": map[string]any{"verboseWorkDoneProgress": true},
 	}, &initialized), qt.IsNil)
 	c.Assert(client.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
-	c.Assert(filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() && entry.Name() == ".git" {
-			return filepath.SkipDir
-		}
-		if entry.IsDir() || filepath.Ext(path) != ".go" {
-			return nil
-		}
-		// #nosec G304,G122 -- WalkDir constrains path to this test's owned temporary repository, which has no adversarial writers.
+	open := func(path string) error {
+		// #nosec G304 -- Paths are owned temporary test fixtures.
 		text, readErr := os.ReadFile(path)
 		if readErr != nil {
 			return readErr
@@ -607,7 +605,25 @@ func openDifferentialOracle(t *testing.T, ctx context.Context, fixture *editorFi
 		return client.Notify(ctx, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
 			"uri": keeper.FileURI(path), "languageId": "go", "version": 1, "text": string(text),
 		}})
-	}), qt.IsNil)
+	}
+	if files != nil {
+		for _, file := range files {
+			c.Assert(open(filepath.Join(root, filepath.FromSlash(file))), qt.IsNil)
+		}
+	} else {
+		c.Assert(filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() && entry.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			if entry.IsDir() || filepath.Ext(path) != ".go" {
+				return nil
+			}
+			return open(path)
+		}), qt.IsNil)
+	}
 	c.Assert(client.AwaitInitialLoad(ctx), qt.IsNil)
 	return client, abort
 }
