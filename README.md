@@ -47,10 +47,10 @@ curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.sha256"
 shasum -a 256 -c "goplsd_${v}_$t.sha256" && unzip -q "goplsd_${v}_$t.zip" -d ~/goplsd
 
-# 2. Start the service (leave it running). It keeps eight contexts by default;
-#    --max-contexts 24 leaves room for ten agents.
+# 2. Start the service (leave it running). It keeps eight contexts by default,
+#    one per agent entry and worktree; 12 leaves room for ten agents.
 export GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
-~/goplsd/bin/goplsd serve --max-contexts 24 \
+~/goplsd/bin/goplsd serve --max-contexts 12 \
   --backend ~/goplsd/bin/gopls \
   --backend-manifest ~/goplsd/bin/gopls.manifest.json \
   --go "$(go env GOROOT)/bin/go"
@@ -112,9 +112,14 @@ of `golang/tools` on macOS arm64, one service used:
 | Indexed and native entries attached, no native call yet | 2,070 MiB |
 | Five minutes after the native entries closed | 210 MiB |
 
-Every MCP entry of every worktree is one context. The service refuses an entry
-beyond its limit with `overloaded`, so ten agents with both entries need
-`--max-contexts 20` or more.
+Every MCP entry of every worktree is one context, and the service refuses an
+entry beyond `--max-contexts` with `overloaded`. The limit does not tell an
+indexed entry from a native one, although an indexed entry cost about 10 MiB
+in this measurement and a native session about 200 MiB; in the large
+repository above a gopls session is about 1 GiB. `--max-contexts` is therefore
+also the only cap on gopls sessions. Raise it for native entries only as far
+as your memory allows: ten agents with both entries need 20 contexts, and that
+is ten gopls sessions.
 
 Step 2 exports the two cache locations because the service does not read
 `go env -w` settings. To keep the service running across logins, use
