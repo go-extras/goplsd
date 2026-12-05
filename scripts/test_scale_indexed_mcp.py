@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -26,6 +27,7 @@ class ResumeWorktreeTests(unittest.TestCase):
             result = benchmark.resume_observations(path, {"worktreeState": "identical"})
             self.assertEqual(result["worktreeState"], "identical")
 
+    @unittest.skipIf(os.name == "nt", "the scale harness uses POSIX fixture links")
     def test_seeded_cell_writes_do_not_reach_a_linked_seed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

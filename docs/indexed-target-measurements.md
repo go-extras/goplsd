@@ -178,37 +178,40 @@ records the two warmed repeats separately.
 
 ### Diverged worktree attachment with isolated Go build caches
 
-Each of three cells received a separate copy of the same Go build cache.
-The seed was prepared at the base checkout and contained no export actions
-for the ten diverged checkout paths. The cells ran candidate `010c002`, the
-retained shared daemon, and indexed master `adb4e42` in that order. Each
-used a fresh process and an empty gopls disk cache, with the same prepared
-offline module cache, worktree paths, edits, SDK, backend, and oracle. The
-Linux amd64 limits were 12 CPUs, 44 GiB of memory, 4,096 descriptors, and no
-swap. All 240 warm query pairs matched the oracle. Each indexed cell used
+The driver gave each of the three cells its own copies of the same prepared
+Go build and offline module caches. The build cache was primed at the base
+checkout and contained no export actions for the ten diverged checkout paths.
+The cells ran the [candidate CI package](https://github.com/go-extras/goplsd/actions/runs/47572091493)
+(PR head `ec6c0f8`, merge revision `907d25c`), the retained shared daemon,
+and the [master CI package](https://github.com/go-extras/goplsd/actions/runs/47559741240)
+(`adb4e42`) in that order. Each used a fresh process and an empty gopls disk
+cache, with the same worktree paths, edits, SDK, qualified backend, and oracle.
+The Linux amd64 limits were 12 CPUs, 44 GiB of memory, 4,096 descriptors,
+and no swap. All 240 warm query pairs matched the oracle. Each indexed cell used
 the journal for five worktrees and performed 40 warm full scans across the
 other five.
 
 | Arm | Ten attaches and probes, s | Attach CPU, s | Slowest individual attach and probes, s | Warm batch p50 / p95, ms | Steady PSS, MiB |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Indexed candidate | 153.35 | 1399.83 | 17.20 | 113.67 / 169.31 | 615.59 |
-| Retained shared gopls | 42.65 | 305.30 | 5.49 | 260.06 / 411.49 | 12770.22 |
-| Indexed master | 157.52 | 1441.89 | 18.21 | 112.11 / 180.60 | 617.04 |
+| Indexed candidate | 164.42 | 1493.38 | 35.37 | 116.20 / 227.69 | 617.70 |
+| Retained shared gopls | 39.05 | 270.89 | 5.27 | 217.49 / 390.55 | 12806.91 |
+| Indexed master | 169.40 | 1511.50 | 36.28 | 124.18 / 205.68 | 617.25 |
 
 Fresh diverged exports were expensive on both indexed builds. The candidate
-spent 3.60 times the shared daemon's attach time and 4.59 times its attach
+spent 4.21 times the shared daemon's attach time and 5.51 times its attach
 CPU. Master showed a similar cold cost on the same inputs. This diagnostic
 has one observation per arm in a fixed order. The five-round shared-cache
 series above remains the measured #44 comparison.
 
-To reproduce, use the diverged comparison command above with `--repeats 1`.
-Before timing, prime a fresh Go build cache from the pinned base checkout
-with `go list -deps -export -tags= ./...` under the offline profile and
-prepared module cache. Copy that entire seed into a separate directory for
-each arm. In the owned fixture, point `prepared/gocache` to the arm's copy
-before running it with `--shared-prepared-go-caches`. Run `indexed-batch`
+To reproduce, use the diverged comparison command above with `--repeats 1`
+and `--timeout 300`. Omit `--shared-prepared-go-caches`. Before timing, prime the prepared Go
+build cache from the pinned base checkout with `go list -deps -export -tags= ./...`
+under the offline profile and prepared module cache. Run `indexed-batch`
 with the candidate binary, `shared-gopls` with the same backend, and
 `indexed-batch` with the master binary. Use a fresh output file for each cell.
+The default driver copies both prepared caches before each cell and deletes
+those copies afterward. The raw headers record `copied prepared fixture cache`
+and `copied offline cache`.
 
 The raw observations retain per-agent timing and answer digests for the
 [candidate](../research/qualification/results/index-target-isolated-export-candidate-linux-amd64.json),
