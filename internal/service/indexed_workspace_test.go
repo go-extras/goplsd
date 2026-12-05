@@ -121,18 +121,21 @@ func TestIndexedMCPWorkspaceNavigation(t *testing.T) {
 	assertIndexedSnapshotFailure(t, stale, contract.CodeStaleGeneration)
 	linkedReferences := map[string]any{"uri": linkedArgs["uri"], "byteOffset": linkedArgs["byteOffset"], "includeDeclaration": false}
 	for _, count := range []int{3, 2} {
-		if count == 2 {
-			c.Assert(os.WriteFile(linkedWork, []byte(work), 0o600), qt.IsNil)
-		}
-		client, closeClient := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: child, Indexed: true})
-		defer closeClient()
-		result := callIndexedToolInModules(t, ctx, client, indexReferences, linkedReferences, count)
-		c.Assert(result.Locations, qt.HasLen, count)
-		usedExtra := false
-		for _, location := range result.Locations {
-			usedExtra = usedExtra || location.URI == watch.PathURI(extraSource)
-		}
-		c.Assert(usedExtra, qt.Equals, count == 3)
+		t.Run(strconv.Itoa(count)+" modules", func(t *testing.T) {
+			c := qt.New(t)
+			if count == 2 {
+				c.Assert(os.WriteFile(linkedWork, []byte(work), 0o600), qt.IsNil)
+			}
+			client, closeClient := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: child, Indexed: true})
+			defer closeClient()
+			result := callIndexedToolInModules(t, ctx, client, indexReferences, linkedReferences, count)
+			c.Assert(result.Locations, qt.HasLen, count)
+			usedExtra := false
+			for _, location := range result.Locations {
+				usedExtra = usedExtra || location.URI == watch.PathURI(extraSource)
+			}
+			c.Assert(usedExtra, qt.Equals, count == 3)
+		})
 	}
 	siblingUse := work + "\nuse " + strconv.Quote(filepath.ToSlash(extra)) + "\n"
 	c.Assert(os.WriteFile(workFile, []byte(siblingUse), 0o600), qt.IsNil)
@@ -253,7 +256,9 @@ func TestIndexedMCPWorkspaceChecksumGuard(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	moduleCache := t.TempDir()
 	work := filepath.Join(root, "go.work")
-	sum := work + ".sum"
+	fixtureFiles, err := os.OpenRoot(root)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(fixtureFiles.Close(), qt.IsNil) })
 	app := filepath.Join(root, "app")
 	const use = "package app\nimport (\n\"example.test/dependency\"\n\"example.test/library\"\n)\nvar Used = library.Value() + dependency.Value\n"
 	for name, content := range map[string]string{
@@ -277,11 +282,10 @@ func TestIndexedMCPWorkspaceChecksumGuard(t *testing.T) {
 	control.Dir, control.Env = app, environment
 	output, err := control.CombinedOutput()
 	c.Assert(err, qt.IsNil, qt.Commentf("unguarded control: %s", output))
-	// #nosec G304 -- The checksum was just written by the fixture's control.
-	checksum, err := os.ReadFile(sum)
+	checksum, err := fixtureFiles.ReadFile("go.work.sum")
 	c.Assert(err, qt.IsNil)
 	c.Assert(len(checksum) > 0, qt.IsTrue)
-	c.Assert(os.Remove(sum), qt.IsNil)
+	c.Assert(fixtureFiles.Remove("go.work.sum"), qt.IsNil)
 
 	s, factory, runtimeDir := serveIndexedFixture(t, ctx)
 	defaultProfile := project.Profile{GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: work, Env: map[string]string{"GOMODCACHE": moduleCache}}
@@ -302,20 +306,22 @@ func TestIndexedMCPWorkspaceChecksumGuard(t *testing.T) {
 		failure, ok := errors.AsType[*contract.Error](err)
 		c.Assert(ok, qt.IsTrue, qt.Commentf("%s attachment: %v", profile, err))
 		c.Assert(failure.Data().Code, qt.Equals, nativeFailure.Data().Code, qt.Commentf("profile: %s", profile))
-		_, err = os.Stat(sum)
+		_, err = fixtureFiles.Stat("go.work.sum")
 		c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 	}
-	c.Assert(os.WriteFile(sum, checksum, 0o600), qt.IsNil)
+	c.Assert(fixtureFiles.WriteFile("go.work.sum", checksum, 0o600), qt.IsNil)
 	for _, profile := range []string{"default", "filtered"} {
-		client, closeClient := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Profile: profile, Indexed: true})
-		defer closeClient()
-		result := callIndexedToolInModules(t, ctx, client, indexDefinition,
-			map[string]any{"uri": watch.PathURI(filepath.Join(app, "app.go")), "byteOffset": strings.Index(use, "Value")}, 2)
-		c.Assert(result.Locations, qt.HasLen, 1)
-		c.Assert(result.Locations[0].URI, qt.Equals, watch.PathURI(filepath.Join(root, "library", "value.go")))
+		t.Run(profile, func(t *testing.T) {
+			c := qt.New(t)
+			client, closeClient := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Profile: profile, Indexed: true})
+			defer closeClient()
+			result := callIndexedToolInModules(t, ctx, client, indexDefinition,
+				map[string]any{"uri": watch.PathURI(filepath.Join(app, "app.go")), "byteOffset": strings.Index(use, "Value")}, 2)
+			c.Assert(result.Locations, qt.HasLen, 1)
+			c.Assert(result.Locations[0].URI, qt.Equals, watch.PathURI(filepath.Join(root, "library", "value.go")))
+		})
 	}
-	// #nosec G304 -- Reads the same fixture-owned checksum after guarded loads.
-	got, err := os.ReadFile(sum)
+	got, err := fixtureFiles.ReadFile("go.work.sum")
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.DeepEquals, checksum)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))

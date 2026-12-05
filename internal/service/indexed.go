@@ -261,19 +261,19 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 	group := p.acquire(spec)
 	identity := contract.Identity{ContextID: spec.ContextID, BackendEpoch: group.epoch, Generation: generation}
 	checkout := fmt.Sprintf("%s/%d", spec.Key, generation)
-	var workspace semanticindex.Workspace
+	var selection semanticindex.Workspace
 	if spec.IndexWorkspaceFile != "" {
-		workspace = semanticindex.Workspace{File: spec.IndexWorkspaceFile, ModuleRoots: spec.ModuleRoots,
+		selection = semanticindex.Workspace{File: spec.IndexWorkspaceFile, ModuleRoots: spec.ModuleRoots,
 			SourceRoots: spec.ReadRoots, ExcludedRoots: spec.ExcludedRoots, FilterDirectories: len(spec.Filters) != 0}
 	}
-	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs, spec.IndexGoHeaders, workspace)
+	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs, spec.IndexGoHeaders, selection)
 	if err != nil {
 		p.release(spec.ShardKey, group)
 		return nil, indexLoadError(identity, err)
 	}
 	session := &indexedSession{pool: p, group: group, shard: spec.ShardKey, root: spec.Root, checkout: publication.Checkout,
 		goos: spec.IndexGOOS, goarch: spec.IndexGOARCH, tags: slices.Clone(spec.IndexTags), tests: spec.IndexTests,
-		mainModules: len(spec.ModuleRoots), selection: workspace,
+		mainModules: len(spec.ModuleRoots), selection: selection,
 		done: make(chan struct{}), closing: make(chan struct{}, 1)}
 	session.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
 	p.mu.Lock()
