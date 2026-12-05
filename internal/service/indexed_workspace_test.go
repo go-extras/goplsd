@@ -37,6 +37,7 @@ func TestIndexedMCPWorkspaceNavigation(t *testing.T) {
 	const work = "go 1.26.11\n\nuse (\n\t./app\n\t./library\n)\n"
 	workFile := filepath.Join(root, "go.work")
 	for name, content := range map[string]string{
+		".gitattributes":  "* text eol=lf\n",
 		"go.work":         work,
 		"app/go.mod":      "module example.test/app\n\ngo 1.26.11\n",
 		"app/app.go":      caller,
@@ -49,6 +50,8 @@ func TestIndexedMCPWorkspaceNavigation(t *testing.T) {
 		c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
 	}
 	gitRun(t, ctx, root, "init", "-q")
+	// Keep the identical-worktree test valid with Git's Windows checkout mode.
+	gitRun(t, ctx, root, "config", "core.autocrlf", "true")
 	gitRun(t, ctx, root, "add", ".")
 	gitRun(t, ctx, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", "fixture")
 	childParent, err := filepath.EvalSymlinks(t.TempDir())
@@ -87,7 +90,9 @@ func TestIndexedMCPWorkspaceNavigation(t *testing.T) {
 	linked, closeLinked := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: child, Indexed: true})
 	defer closeLinked()
 	linkedSource := filepath.Join(child, "library", "lib.go")
-	linkedArgs := map[string]any{"uri": watch.PathURI(filepath.Join(child, "app", "app.go")), "byteOffset": strings.Index(caller, "Value")}
+	linkedArgs := indexedProbeArguments(t, child, differentialProbe{
+		name: "linked workspace", file: "app/app.go", anchor: "library.Value()", identifier: "Value",
+	})
 	first := callIndexedToolInModules(t, ctx, linked, indexDefinition, linkedArgs, 2)
 	c.Assert(first.Locations, qt.HasLen, 1)
 	c.Assert(first.Locations[0].URI, qt.Equals, watch.PathURI(linkedSource))
