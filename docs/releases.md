@@ -19,6 +19,7 @@ publishes the archives of an already qualified candidate and builds nothing.
 | Target | Native validation runner | Minimum deployment baseline |
 | --- | --- | --- |
 | Linux amd64 | `ubuntu-24.04` | Linux with private Unix sockets, peer credentials, and stable checkout birth-time identity; tested on Ubuntu 24.04 |
+| Linux arm64 | `ubuntu-24.04-arm` | The same Linux requirements; tested on Ubuntu 24.04 |
 | macOS amd64 | `macos-15-intel` | macOS 15 |
 | macOS arm64 | `macos-15` | macOS 15 |
 | Windows amd64 | `windows-2025` | Windows with AF_UNIX pathname sockets and user token/ACL support; tested on Windows Server 2025 |
@@ -197,7 +198,7 @@ actual elapsed duration, workload, seed, backend identity, resource samples,
 failures and cleanup. Resource observations are evaluated against configured
 limits; an arbitrary RSS ceiling is not inferred from a single machine.
 
-The collector requires all four targets and both mandatory workflow jobs,
+The collector requires all five targets and both mandatory workflow jobs,
 checks their archived logs and soak report digests, verifies every candidate ZIP
 again, and requires a single version/revision/compiler/patch identity. A missing
 platform, skipped or failed job, changed artifact, wrong source revision, short
@@ -247,7 +248,7 @@ The publishing workflow refuses to continue unless all of these hold:
 - every archive, its `.manifest.json` and its `.sha256` file agree with the
   qualified digests.
 
-It then uploads the four archives with their manifests and checksums,
+It then uploads the five archives with their manifests and checksums,
 `SHA256SUMS` and `acceptance.json` to a draft, and publishes the draft. The tag
 is created at the qualified revision at that moment, so an interrupted upload
 leaves a draft and no tag. Delete such a draft before retrying. The final step

@@ -26,7 +26,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = {"linux/amd64", "darwin/amd64", "darwin/arm64", "windows/amd64"}
+TARGETS = {"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"}
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 MAX_FILES = 64
 MAX_FILE_BYTES = 256 * 1024 * 1024
