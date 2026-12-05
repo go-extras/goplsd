@@ -43,7 +43,8 @@ class OracleScopeTests(unittest.TestCase):
             oracle.create_small(repository, {"files": files}, env)
             revision = oracle.scale.git(repository, "rev-parse", "HEAD", env=env)
 
-            with mock.patch.object(oracle.time, "sleep") as sleep:
+            # Subprocess polling uses the shared time module.
+            with mock.patch.object(oracle, "time") as clock:
                 with self.assertRaisesRegex(RuntimeError, "measurement interrupted"):
                     with oracle.diverged_worktrees(prepared, go, revision, 2) as roots:
                         for number, root in enumerate(roots, 1):
@@ -53,7 +54,7 @@ class OracleScopeTests(unittest.TestCase):
                             self.assertIn(f"goplsdDivergedAgent{number:02}Query",
                                           (root / oracle.DIVERGED_NEW_FILE).read_text(encoding="utf-8"))
                         raise RuntimeError("measurement interrupted")
-                sleep.assert_called_once_with(2.1)
+                clock.sleep.assert_called_once_with(2.1)
 
             self.assertEqual(list(prepared.glob("diverged-*")), [])
             self.assertEqual(oracle.scale.git(repository, "status", "--porcelain", env=env), "")
