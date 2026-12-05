@@ -251,7 +251,7 @@ func TestNativeHybridIsolatesDivergentWorktreesAndGuardsRename(t *testing.T) {
 	limits := manager.DefaultOptions()
 	limits.PollInterval = time.Hour
 	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
-		"default": {GOWORK: "off", IndexTests: true},
+		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off", IndexTests: true},
 	})
 	const source = `package fixture
 
@@ -279,6 +279,9 @@ func ReadValue[T readConstraint](value T) int { return value.Read() }
 	defer closeMain()
 	childClient, closeChild := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: child, Hybrid: true})
 	defer closeChild()
+	contexts := f.s.manager.Status().Contexts
+	c.Assert(contexts, qt.HasLen, 2)
+	c.Assert(slices.ContainsFunc(contexts, func(state manager.ContextStatus) bool { return !state.Indexed }), qt.IsFalse)
 	probe := differentialProbe{name: "constraint fallback", file: "api.go", anchor: "value.Read()", identifier: "Read"}
 	arguments := func(root, contents string) map[string]any {
 		return map[string]any{"uri": watch.PathURI(filepath.Join(root, "api.go")),

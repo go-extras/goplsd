@@ -13,6 +13,8 @@ to the resolved checkout, registration, and profile. If the index supports
 that profile, the connection can retain an indexed lease under its existing
 initialization budget. A profile outside the index's accepted scope can use
 the same connection with native navigation, and skips index attachment.
+For example, the index currently requires default gopls analysis settings.
+A profile that configures `mcpTools` uses native navigation.
 
 | Tool | Arguments | Behavior |
 | --- | --- | --- |
@@ -97,3 +99,6 @@ token can be consumed only by the existing indexed batch route.
   count/rate, retained native and indexed contexts, memory, CPU time, first
   correct answer, and warm latency. Run the existing indexed-only acceptance
   controls separately and label their results by connection type.
+
+See the [mixed-workload results](unified-mcp-measurements.md) for reproduction
+and coverage of these checks.

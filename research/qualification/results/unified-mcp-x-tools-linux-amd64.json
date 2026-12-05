@@ -1,0 +1,3240 @@
+{
+  "agents": 3,
+  "backendManifestSHA256": "a8781659d1a6d8808f9e3475643d3b5c0b96bed2884893d66da4a4fe1970cb8f",
+  "backendSHA256": "c3cd7b8f9414ebf5948944a06c8cc8f729328f745e4273d54f3b40bfcacbce5c",
+  "brokerSHA256": "b7c0559193234be95213165bc8fb76a082f6be57ce77023a0dcb6e15a7403ad9",
+  "cells": [
+    {
+      "afterDisconnect": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 54,
+        "indexedProofAttempts": 54,
+        "mcpClients": 0,
+        "nativeBackends": 1,
+        "nativeClients": 0,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "arm": "hybrid",
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "firstAnswers": [
+        {
+          "elapsedMs": 76.393507,
+          "fromConnectMs": 35811.574936,
+          "initializeMs": 35735.181429,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 62.722075,
+          "fromConnectMs": 755.771111,
+          "initializeMs": 693.049036,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 82.735925,
+          "fromConnectMs": 841.6411119999999,
+          "initializeMs": 758.905187,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        }
+      ],
+      "firstNative": {
+        "elapsedMs": 6167.909232,
+        "locations": 2,
+        "operation": "references",
+        "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+        "query": "fallback",
+        "route": "native-gopls"
+      },
+      "initCPUSeconds": 87.85,
+      "repetition": 1,
+      "retained": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 54,
+        "indexedProofAttempts": 54,
+        "mcpClients": 3,
+        "nativeBackends": 1,
+        "nativeClients": 0,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "sampledPeakMemoryBytes": 760971264,
+      "steady": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 66,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 694870016
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 66,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 694870016
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 66,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 695181312
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 66,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 697421824
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 66,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 699662336
+        }
+      ],
+      "throughWarmCPUSeconds": 96.27,
+      "warm": [
+        [
+          {
+            "elapsedMs": 173.604625,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 135.82086,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 906.088516,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-gopls"
+          },
+          {
+            "elapsedMs": 150.534412,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 104.489915,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 125.054541,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 126.302857,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 1096.990325,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 142.354361,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 75.466854,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 81.242801,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 87.528935,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 835.523127,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-gopls"
+          },
+          {
+            "elapsedMs": 57.912808,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 71.594003,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 67.315974,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 78.748162,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 482.522162,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 66.724354,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 57.342264,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 201.464732,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 129.924612,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 218.721957,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 109.836117,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 116.166816,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 108.624113,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 172.052593,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 125.13684,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 133.901626,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 133.541051,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 154.141514,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 136.437671,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 98.142557,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 107.764783,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 197.076138,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 100.541442,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 187.814141,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 146.0395,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 211.459038,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 108.556566,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 121.557969,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 104.328708,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 118.771725,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 153.988201,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 127.416418,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 185.116856,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 120.599321,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 121.738535,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 101.939265,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 140.238182,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 211.897714,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 126.946976,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ]
+      ],
+      "warmCPUSeconds": 8.420000000000002,
+      "warmWallMs": 6274.976369
+    },
+    {
+      "afterDisconnect": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 51,
+        "indexedProofAttempts": 51,
+        "mcpClients": 0,
+        "nativeBackends": 1,
+        "nativeClients": 0,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "arm": "split",
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "firstAnswers": [
+        {
+          "elapsedMs": 36.369871,
+          "fromConnectMs": 3381.7323189999997,
+          "initializeMs": 3345.362448,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 35.289549,
+          "fromConnectMs": 378.117725,
+          "initializeMs": 342.828176,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 38.757805,
+          "fromConnectMs": 360.447583,
+          "initializeMs": 321.689778,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        }
+      ],
+      "firstNative": {
+        "elapsedMs": 2262.766914,
+        "locations": 2,
+        "operation": "references",
+        "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+        "query": "fallback",
+        "route": "native-mcp"
+      },
+      "initCPUSeconds": 10.34,
+      "repetition": 1,
+      "retained": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 51,
+        "indexedProofAttempts": 51,
+        "mcpClients": 4,
+        "nativeBackends": 1,
+        "nativeClients": 1,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "sampledPeakMemoryBytes": 666574848,
+      "steady": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 89,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 538750976
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 90,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 538349568
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 90,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 538349568
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 91,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 538423296
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 87,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 539791360
+        }
+      ],
+      "throughWarmCPUSeconds": 15.88,
+      "warm": [
+        [
+          {
+            "elapsedMs": 40.803857,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 59.787369,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 286.219232,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 56.991968,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 61.225669,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 86.168435,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 78.773054,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 402.085811,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 45.593208,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 48.37137,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 53.074914,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 61.354384,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 324.669896,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 43.901797,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 46.157764,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 47.296183,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 37.980992,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 255.866561,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 50.999828,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 44.420267,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 60.905746,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 67.13796,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 63.629568,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 63.024394,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 45.003195,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 61.313492,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 52.422738,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 51.858225,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 66.709544,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 56.706198,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 73.442842,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 58.489901,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 78.796627,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 80.272479,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 60.842423,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 95.913766,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 72.755528,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 70.607601,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 62.462766,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 74.13277,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 60.73308,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 67.61351,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 78.466155,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 86.360061,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 67.324275,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 57.293647,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 80.745071,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 88.984415,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 58.379713,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 59.179075,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 43.256007,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 57.218614,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ]
+      ],
+      "warmCPUSeconds": 5.540000000000001,
+      "warmWallMs": 2728.652285
+    },
+    {
+      "afterDisconnect": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 51,
+        "indexedProofAttempts": 51,
+        "mcpClients": 0,
+        "nativeBackends": 1,
+        "nativeClients": 0,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "arm": "split",
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "firstAnswers": [
+        {
+          "elapsedMs": 42.34986,
+          "fromConnectMs": 3070.0792109999998,
+          "initializeMs": 3027.729351,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 40.531514,
+          "fromConnectMs": 389.481802,
+          "initializeMs": 348.950288,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 36.781315,
+          "fromConnectMs": 354.237342,
+          "initializeMs": 317.456027,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        }
+      ],
+      "firstNative": {
+        "elapsedMs": 2188.954045,
+        "locations": 2,
+        "operation": "references",
+        "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+        "query": "fallback",
+        "route": "native-mcp"
+      },
+      "initCPUSeconds": 9.91,
+      "repetition": 2,
+      "retained": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 51,
+        "indexedProofAttempts": 51,
+        "mcpClients": 4,
+        "nativeBackends": 1,
+        "nativeClients": 1,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "sampledPeakMemoryBytes": 513433600,
+      "steady": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 80,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 443916288
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 80,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 445890560
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 80,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 446484480
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 80,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 446484480
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 78,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 446562304
+        }
+      ],
+      "throughWarmCPUSeconds": 15.1,
+      "warm": [
+        [
+          {
+            "elapsedMs": 44.871598,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 57.27652,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 285.11512,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 58.448427,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 59.676014,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 53.411008,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 60.095811,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 721.705317,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 43.034439,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 44.862707,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 42.320991,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 37.826514,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 250.793965,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 42.060629,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 49.468979,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 52.873583,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 56.785816,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 272.176538,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 48.963729,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 47.226306,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 67.135036,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 48.852316,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 65.740828,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 83.703142,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 59.869645,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 63.860135,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 46.985317,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 75.062322,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 52.495203,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 64.112866,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 50.856747,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 56.824897,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 59.134921,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 65.90498,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 81.125138,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 57.308462,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 78.417986,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 57.915346,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 53.574343,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 71.971648,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 56.467367,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 56.250426,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 42.922531,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 62.064253,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 43.372028,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 55.614282,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 63.88708,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 47.142372,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 83.321791,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 61.90371,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 70.281022,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 65.291745,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ]
+      ],
+      "warmCPUSeconds": 5.1899999999999995,
+      "warmWallMs": 2860.7854
+    },
+    {
+      "afterDisconnect": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 54,
+        "indexedProofAttempts": 54,
+        "mcpClients": 0,
+        "nativeBackends": 1,
+        "nativeClients": 0,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "arm": "hybrid",
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "firstAnswers": [
+        {
+          "elapsedMs": 37.524123,
+          "fromConnectMs": 3262.2874340000003,
+          "initializeMs": 3224.763311,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 35.244907,
+          "fromConnectMs": 374.154467,
+          "initializeMs": 338.90956,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 37.87757,
+          "fromConnectMs": 381.940067,
+          "initializeMs": 344.062497,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        }
+      ],
+      "firstNative": {
+        "elapsedMs": 2056.019612,
+        "locations": 2,
+        "operation": "references",
+        "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+        "query": "fallback",
+        "route": "native-gopls"
+      },
+      "initCPUSeconds": 9.55,
+      "repetition": 2,
+      "retained": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 54,
+        "indexedProofAttempts": 54,
+        "mcpClients": 3,
+        "nativeBackends": 1,
+        "nativeClients": 0,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "sampledPeakMemoryBytes": 446525440,
+      "steady": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 81,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 435253248
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 77,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 435421184
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 80,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 437653504
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 80,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 438939648
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 82,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 438939648
+        }
+      ],
+      "throughWarmCPUSeconds": 15.36,
+      "warm": [
+        [
+          {
+            "elapsedMs": 53.34568,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 52.903841,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 412.178816,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-gopls"
+          },
+          {
+            "elapsedMs": 39.617141,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 49.656022,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 70.466676,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 55.990115,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 584.846306,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 61.529715,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 67.027864,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 44.846918,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 49.17044,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 385.795113,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-gopls"
+          },
+          {
+            "elapsedMs": 42.423988,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 41.786145,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 33.800463,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 37.657404,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 255.905412,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 34.774152,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 49.604227,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 67.040125,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 68.456069,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 59.556267,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 74.330542,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 71.52329,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 65.841404,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 61.636709,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 66.778892,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 66.247652,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 67.307033,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 68.889809,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 48.677628,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 43.438217,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 67.96532,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 73.28097,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 49.952499,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 68.996947,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 58.569988,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 65.912839,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 57.358968,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 66.281132,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 50.066115,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 60.306461,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 43.916497,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 73.432536,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 62.773568,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 50.940489,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 72.903058,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 50.71665,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 57.860001,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 47.537507,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 70.153122,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ]
+      ],
+      "warmCPUSeconds": 5.809999999999999,
+      "warmWallMs": 3001.603226
+    },
+    {
+      "afterDisconnect": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 54,
+        "indexedProofAttempts": 54,
+        "mcpClients": 0,
+        "nativeBackends": 1,
+        "nativeClients": 0,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "arm": "hybrid",
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "firstAnswers": [
+        {
+          "elapsedMs": 49.448782,
+          "fromConnectMs": 3483.639669,
+          "initializeMs": 3434.190887,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 45.741075,
+          "fromConnectMs": 401.217035,
+          "initializeMs": 355.47596,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 42.279391,
+          "fromConnectMs": 476.41434999999996,
+          "initializeMs": 434.134959,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        }
+      ],
+      "firstNative": {
+        "elapsedMs": 2444.713056,
+        "locations": 2,
+        "operation": "references",
+        "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+        "query": "fallback",
+        "route": "native-gopls"
+      },
+      "initCPUSeconds": 10.09,
+      "repetition": 3,
+      "retained": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 54,
+        "indexedProofAttempts": 54,
+        "mcpClients": 3,
+        "nativeBackends": 1,
+        "nativeClients": 0,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "sampledPeakMemoryBytes": 624603136,
+      "steady": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 83,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 512561152
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 82,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 513720320
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 80,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 513703936
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 67,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 513703936
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 74,
+          "processCount": 6,
+          "rootProcessCount": 4,
+          "rssBytes": 513728512
+        }
+      ],
+      "throughWarmCPUSeconds": 16.36,
+      "warm": [
+        [
+          {
+            "elapsedMs": 68.383931,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 82.156563,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 612.379023,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-gopls"
+          },
+          {
+            "elapsedMs": 49.716121,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 57.71686,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 132.819032,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 97.964592,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 504.754943,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 44.694068,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 45.05715,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 37.133595,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 42.942805,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 420.772779,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-gopls"
+          },
+          {
+            "elapsedMs": 52.589481,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 39.569998,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 44.525353,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 47.263525,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 277.224175,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 43.192501,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 42.548533,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 68.878317,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 64.848306,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 73.583766,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 58.095621,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 61.788527,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 68.530919,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 69.236773,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 72.051109,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 67.776879,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 77.22319,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 97.892222,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 112.547334,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 73.180865,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 73.610235,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 65.810389,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 66.933742,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 96.784104,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 76.952019,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 94.460278,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 53.263263,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 62.002864,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 61.059462,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 70.649437,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 62.422167,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 75.363513,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 68.177419,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 107.534016,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 96.069133,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 59.899134,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 57.380967,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 79.21004,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 81.130223,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ]
+      ],
+      "warmCPUSeconds": 6.27,
+      "warmWallMs": 3321.804056
+    },
+    {
+      "afterDisconnect": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 51,
+        "indexedProofAttempts": 51,
+        "mcpClients": 0,
+        "nativeBackends": 1,
+        "nativeClients": 0,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "arm": "split",
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "firstAnswers": [
+        {
+          "elapsedMs": 119.385966,
+          "fromConnectMs": 6047.636356,
+          "initializeMs": 5928.25039,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 154.020246,
+          "fromConnectMs": 731.2617009999999,
+          "initializeMs": 577.241455,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        },
+        {
+          "elapsedMs": 113.022743,
+          "fromConnectMs": 1096.49141,
+          "initializeMs": 983.468667,
+          "locations": 1,
+          "operation": "definition",
+          "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+          "query": "indexed",
+          "route": "shared-index"
+        }
+      ],
+      "firstNative": {
+        "elapsedMs": 5327.171414,
+        "locations": 2,
+        "operation": "references",
+        "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+        "query": "fallback",
+        "route": "native-mcp"
+      },
+      "initCPUSeconds": 14.67,
+      "repetition": 3,
+      "retained": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 51,
+        "indexedProofAttempts": 51,
+        "mcpClients": 4,
+        "nativeBackends": 1,
+        "nativeClients": 1,
+        "nativeContexts": 1,
+        "nativeSessions": 1
+      },
+      "sampledPeakMemoryBytes": 547368960,
+      "steady": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 98,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 466001920
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 91,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 466018304
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 88,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 468258816
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 88,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 469008384
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 87,
+          "processCount": 7,
+          "rootProcessCount": 5,
+          "rssBytes": 469008384
+        }
+      ],
+      "throughWarmCPUSeconds": 22.16,
+      "warm": [
+        [
+          {
+            "elapsedMs": 102.823008,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 129.102276,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 566.993237,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 120.749768,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 96.037293,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 160.305253,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 100.662193,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 869.569082,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 116.178179,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 90.002272,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 67.701576,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 68.630027,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 378.774422,
+            "locations": 2,
+            "operation": "references",
+            "oracleSHA256": "e5da67012d663cf36a9c350f36453745859896e57359c655d2b408e32f2ab58c",
+            "query": "fallback",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 114.880095,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 72.544578,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 82.785695,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 92.025529,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 332.93697,
+            "operation": "symbols",
+            "query": "search",
+            "route": "native-mcp"
+          },
+          {
+            "elapsedMs": 74.040686,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 89.647273,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 95.248076,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 128.866739,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 148.5231,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 117.792067,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 142.89765,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 123.992245,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 147.040666,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 138.004105,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 96.577977,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 72.029595,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 136.365123,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 87.181124,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 106.696093,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 87.998499,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 124.804717,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 93.525888,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ],
+        [
+          {
+            "elapsedMs": 131.350924,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 158.032514,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 119.50962,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 120.599446,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 119.570984,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 153.00745,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 103.937005,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 124.839608,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 82.14072,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 117.361241,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 84.467514,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 103.119643,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 83.405359,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 115.314201,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 106.560925,
+            "locations": 1,
+            "operation": "definition",
+            "oracleSHA256": "4db81e41a9ac88f711d6221c2eca0271e477adcae993ac642c92063227facecf",
+            "query": "indexed",
+            "route": "shared-index"
+          },
+          {
+            "elapsedMs": 116.634856,
+            "locations": 152,
+            "operation": "references",
+            "oracleSHA256": "392c11ecd622827aaf6673caa076997a1ac111b7ccd587365565f41e2eae2e4d",
+            "query": "indexed",
+            "route": "shared-index"
+          }
+        ]
+      ],
+      "warmCPUSeconds": 7.49,
+      "warmWallMs": 4711.216848
+    }
+  ],
+  "corpus": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+  "cpuLimit": "400000 100000",
+  "descriptorLimit": 512,
+  "filesystem": {
+    "prepared": "overlay",
+    "snapshotJournal": "unsupported"
+  },
+  "goSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+  "goVersion": "go version go1.27.4 linux/amd64",
+  "gomaxprocs": 4,
+  "memoryLimitBytes": "6442450944",
+  "memoryMetric": "rss",
+  "probeSHA256": "04fe4fd126e51fc17fa1651e1432d819cb0987c68101860b9bd16ec1282932bf",
+  "profile": "linux/amd64, indexTests, GOWORK=off",
+  "repetitions": 3,
+  "rounds": 8
+}
