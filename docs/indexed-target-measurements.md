@@ -40,6 +40,125 @@ oracle digests, and paired answer digests. All cells completed without an OOM
 kill. The native differential test also checked profile isolation across the five
 targets, amd64 v3, an ARM64 feature alias, an edit, and a profile change.
 
+## Ten-worktree Linux amd64 regression control
+
+Five fresh-process pairs compared master `adb4e42` and the target-profile
+candidate `010c002` on the frozen large qualification corpus. Each build
+attached ten agents to ten clean linked worktrees and answered eight sequential
+batches per agent while the agents ran concurrently. Build order alternated.
+Both builds used Go 1.27.4 and the same `v0.24.0-goplsd.3` backend as the native
+oracle. The Linux amd64 container had six CPUs of quota, 6 GiB of memory, and
+no swap. Worktrees were on tmpfs with an active Linux snapshot journal. The
+prepared Go caches were on disk. Each cell started with an empty gopls disk
+cache. Host load and the filesystem page cache were uncontrolled.
+
+| Build | Ten attaches and probes, median s | Warm batch pooled p50 / p95, ms | Steady PSS, median MiB | Warm phase CPU, median s |
+| --- | ---: | ---: | ---: | ---: |
+| Master | 22.08 | 37.11 / 73.72 | 500.12 | 0.86 |
+| Candidate | 23.69 | 43.17 / 122.50 | 492.97 | 0.74 |
+
+All 800 warm batches matched the independent native oracle. Each of the ten
+cells recorded 80 proof attempts and zero complete inventory scans. With one
+ratio per pair, the median candidate/master ratio was 0.99 for attach time,
+0.99 for steady PSS, 0.94 for warm CPU, and 0.98 for batch p50. The paired median
+ratio for batch p95 was **1.25**. The five individual p95 ratios ranged from
+0.62 to 4.52. The candidate had a higher p95 in three pairs. This run establishes
+higher observed tail latency with substantial variation between rounds. It
+provides a same-host regression control. The #44 latency threshold uses the
+retained shared-gopls arm as its denominator.
+
+At a 512-descriptor limit, first attach failed on both builds with
+`unavailable_root`. A diagnostic build recorded `EMFILE` when opening a root
+for the external dependency inventory. Both builds completed attach and
+returned the correct answer at 4096 descriptors. The ten-worktree comparisons
+use that same per-process limit for both arms. The host descriptor limit stayed the same.
+
+[Raw A/B observations](../research/qualification/results/index-target-primary-ab-linux-amd64.json)
+retain all rounds and binary identities. The [validated summary](../research/qualification/results/index-target-primary-ab-linux-amd64-summary.json)
+reports paired ratios, CPU times, PSS ranges, and proof counts. For batch
+cadence, use `driverInputs.samples.warmSchedule` in the raw data. The outer
+A/B wrapper's schedule label describes the single-operation workload.
+
+### Ten-worktree comparison at 6 GiB
+
+At the same six-CPU and 6 GiB limits, the candidate completed a ten-worktree
+cell with 80 verified warm batches. Retained shared gopls failed twice, in each
+case after two verified attaches. Both failed cells recorded one cgroup OOM kill.
+The series stopped after the second failure. This records the capacity boundary
+of the constrained run. The #44 latency comparison needs complete paired cells.
+
+[Raw capacity observations](../research/qualification/results/index-target-primary-6g-linux-amd64.json)
+retain the successful indexed cell and both failed shared-gopls cells.
+
+### Ten clean worktrees against retained shared gopls
+
+Five fresh-process pairs on a separate Linux amd64 host used 12 CPUs of quota,
+44 GiB of memory, and no swap. Both arms completed all ten attaches in every cell. All
+400 warm definition/reference pairs per arm matched the independent native
+oracle. The corpus, Go SDK,
+backend, candidate executable, and oracle digests match the earlier constrained
+run. Each pair alternated start order. The table gives medians across the five
+cells. For warm p50 and p95, it gives the median of the five per-cell quantiles.
+
+| Arm | Ten attaches and probes, s | Warm batch p50 / p95, ms | Steady PSS, MiB | Warm phase CPU, s |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed batch | 12.88 | 86.05 / 162.73 | 542.24 | 5.71 |
+| Retained shared gopls | 34.34 | 248.11 / 466.34 | 13,616.08 | 19.14 |
+
+The candidate used **96.0% less steady PSS**, took **62.5% less time to attach
+and verify the probes**, and spent **70.2% less warm CPU**. The batch p50 and
+p95 were both about **35%** of their shared-gopls counterparts. The clean attach
+and batch comparisons meet the 110% limits, and the available steady samples
+are below the memory limit of 70% of shared gopls. One shared-gopls cell lost a
+PSS sample, so its steady result is missing and the reported shared-gopls PSS
+median uses four cells. All five indexed cells had steady measurements.
+
+The checkout filesystem was tmpfs. For each indexed cell, 80 proof attempts
+covered the 80 warm batches. Five contexts reused their snapshot journal with
+zero complete scans, and the other five each performed eight complete scans.
+The resource and latency results therefore include both proof modes. The diverged attach series is in
+progress. The 10-to-11 and single-operation checks remain pending.
+
+[Raw direct observations](../research/qualification/results/index-target-primary-direct-linux-amd64.json)
+retain every cell and its process-tree samples. The [validated summary](../research/qualification/results/index-target-primary-direct-linux-amd64-summary.json)
+reports pooled batch p50 and p95 of 89.37 / 162.48 ms for indexed batch and
+244.52 / 480.16 ms for shared gopls, alongside resource and proof counters.
+
+To reproduce, use the primary corpus prepared with the default qualification
+manifest, the same backend as the independent oracle, and fresh runtime state
+for each arm.
+
+```sh
+ulimit -n 4096
+python3 scripts/scale_indexed_mcp.py ptah \
+  --prepared "$prepared" --oracle "$oracle" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --arms indexed-batch shared-gopls --scenarios saved --contexts 10 \
+  --repeats 5 --rounds 8 --extended --pss-by-role --memory-settle-seconds 3 \
+  --shared-prepared-go-caches --timeout 240 --output "$raw_direct"
+```
+
+Add `--worktree-state diverged` and a fresh output path to measure cold attach
+with four modified Go files across four packages and one new Go file per
+worktree. Each worktree has different marker content. The edits leave the fixed
+query answers unchanged, so both modes use the same independent oracle.
+
+### Reproduce the master/candidate control
+
+To reproduce, prepare the primary corpus and its separate native oracle with
+the default qualification manifest. Run this command with the two exact
+broker executables and the same recorded Go and backend binaries.
+
+```sh
+ulimit -n 4096
+python3 scripts/scale_indexed_binary_ab.py ptah \
+  --prepared "$prepared" --oracle "$oracle" --go "$go" \
+  --baseline "$master_broker" --candidate "$broker" \
+  --backend "$backend" --manifest "$backend_manifest" \
+  --operation batch --contexts 10 --requests-per-agent 8 --repeats 5 \
+  --service-request-timeout 30 --timeout 600 --output "$raw_ab"
+```
+
 ## Reproduction
 
 Use a Linux amd64 environment with six CPUs of quota, 8 GiB of memory, and swap

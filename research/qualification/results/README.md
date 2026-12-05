@@ -34,6 +34,9 @@ the raw file.
 | Ptah, 10-to-11 incremental CPU | Linux arm64 | [JSON](boundary-ptah-linux-arm64.json) | [JSON](boundary-ptah-linux-arm64-summary.json) |
 | `golang/tools`, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-x-tools-darwin-arm64.json) | [JSON](boundary-x-tools-darwin-arm64-summary.json) |
 | `golang/tools`, 10-to-11 incremental CPU | Linux arm64 | [JSON](boundary-x-tools-linux-arm64.json) | [JSON](boundary-x-tools-linux-arm64-summary.json) |
+| Frozen large fixture, ten clean worktrees, indexed target candidate versus master | Linux amd64 | [JSON](index-target-primary-ab-linux-amd64.json) | [JSON](index-target-primary-ab-linux-amd64-summary.json), [report](../../../docs/indexed-target-measurements.md) |
+| Frozen large fixture, ten clean worktrees, indexed target candidate versus retained shared gopls | Linux amd64 | [JSON](index-target-primary-direct-linux-amd64.json) | [JSON](index-target-primary-direct-linux-amd64-summary.json), [report](../../../docs/indexed-target-measurements.md) |
+| Frozen large fixture, constrained ten-worktree capacity probe at 6 GiB | Linux amd64 | [JSON](index-target-primary-6g-linux-amd64.json) | [report](../../../docs/indexed-target-measurements.md) |
 | Small fixture, five analyzed targets, indexed batch versus retained shared gopls | Linux amd64 | [JSON](index-target-cost-linux-amd64.json) | [report](../../../docs/indexed-target-measurements.md) |
 | Definition, one request per agent | macOS arm64 | [JSON](operation-definition-r1-darwin-arm64.json) | [JSON](operation-definition-r1-darwin-arm64-summary.json) |
 | Definition, one request per agent | Linux arm64 | [JSON](operation-definition-r1-linux-arm64.json) | [JSON](operation-definition-r1-linux-arm64-summary.json) |

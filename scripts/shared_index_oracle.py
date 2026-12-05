@@ -19,6 +19,13 @@ MANIFEST = Path(os.environ.get("GOPLSD_QUALIFICATION_MANIFEST", BASE_MANIFEST)).
 OPERATIONS = ("definition", "references")
 ANALYSIS_TARGETS = ("linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64")
 LAYOUT_PROBE = BASE_MANIFEST.with_name("layout-probe.json")
+DIVERGED_FILES = (
+    ("internal/cli/root/root.go", "Root"),
+    ("config/projectconfig/config.go", "ProjectConfig"),
+    ("migration/schemadiff/schemadiff.go", "SchemaDiff"),
+    ("provider-sdk/provider/provider.go", "Provider"),
+)
+DIVERGED_NEW_FILE = "core/query/goplsd_diverged_agent.go"
 
 
 def manifest():
@@ -92,6 +99,57 @@ def create_small(root, fixture, env):
 
 def add_worktree(repository, root, revision, env):
     scale.git(repository, "worktree", "add", "--detach", "--quiet", str(root), revision, env=env)
+
+
+def append_diverged_marker(root, relative, label, number):
+    path = root / relative
+    data = path.read_bytes()
+    if not data.endswith(b"\n"):
+        raise ValueError(f"diverged source lacks a final newline: {relative}")
+    identifier = f"goplsdDivergedAgent{number:02}{label}"
+    if identifier.encode() in data:
+        raise ValueError(f"diverged marker already exists: {relative}")
+    marker = f'\nconst {identifier} = "agent-{number:02}-{label.lower()}"\n'.encode()
+    path.write_bytes(data + marker)
+
+
+@contextmanager
+def diverged_worktrees(prepared, go, revision, count):
+    """Apply the fixed per-agent edits outside the timed interval."""
+    repository = prepared / "repository"
+    env = environment(prepared, go, prepared)
+    wanted = {f"M {relative}" for relative, _ in DIVERGED_FILES}
+    wanted.add(f"?? {DIVERGED_NEW_FILE}")
+    roots = []
+    try:
+        for number in range(1, count + 1):
+            root = prepared / f"diverged-{number:02}"
+            if root.exists():
+                raise ValueError(f"diverged worktree already exists: {root.name}")
+            add_worktree(repository, root, revision, env)
+            roots.append(root)
+            for relative, label in DIVERGED_FILES:
+                append_diverged_marker(root, relative, label, number)
+            (root / DIVERGED_NEW_FILE).write_text(
+                "package query\n\n"
+                f'const goplsdDivergedAgent{number:02}Query = "agent-{number:02}-query"\n',
+                encoding="utf-8",
+            )
+            status = scale.git(root, "status", "--porcelain", "--untracked-files=all", env=env)
+            # scale.git strips the complete output, including the first status column.
+            observed = {line.strip() for line in status.splitlines()}
+            if observed != wanted:
+                raise ValueError(
+                    f"unexpected diverged worktree status: {root.name}: "
+                    f"observed={sorted(observed)!r} wanted={sorted(wanted)!r}"
+                )
+        # Age the edits past the two-second young-file window before timing.
+        time.sleep(2.1)
+        yield roots
+    finally:
+        for root in reversed(roots):
+            if root.exists():
+                scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
 
 
 def prepare(args):

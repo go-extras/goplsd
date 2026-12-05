@@ -26,14 +26,6 @@ import shared_index_oracle as oracle
 
 ARMS = (benchmark.INDEXED, benchmark.INDEXED_BATCH, benchmark.SHARED, "independent-gopls")
 
-DIVERGED_FILES = (
-    ("internal/cli/root/root.go", "Root"),
-    ("config/projectconfig/config.go", "ProjectConfig"),
-    ("migration/schemadiff/schemadiff.go", "SchemaDiff"),
-    ("provider-sdk/provider/provider.go", "Provider"),
-)
-DIVERGED_NEW_FILE = "core/query/goplsd_diverged_agent.go"
-
 
 def executable_record(go, path):
     lines = scale.run(go, "version", "-m", path).splitlines()
@@ -322,18 +314,6 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                 raise RuntimeError("no owned-tree descriptor samples")
 
 
-def append_diverged_marker(root, relative, label, number):
-    path = root / relative
-    data = path.read_bytes()
-    if not data.endswith(b"\n"):
-        raise ValueError(f"diverged source lacks a final newline: {relative}")
-    identifier = f"goplsdDivergedAgent{number:02}{label}"
-    marker = f'\nconst {identifier} = "agent-{number:02}-{label.lower()}"\n'.encode()
-    if identifier.encode() in data:
-        raise ValueError(f"diverged marker already exists: {relative}")
-    path.write_bytes(data + marker)
-
-
 @contextlib.contextmanager
 def worktree_targets(args, prepared, fixture, expected):
     if args.worktree_state == "identical":
@@ -343,47 +323,11 @@ def worktree_targets(args, prepared, fixture, expected):
         ], None)
         return
 
-    repository = prepared / "repository"
-    env = oracle.environment(prepared, args.go, prepared)
     revision = oracle.verify_prepared(prepared, args.corpus)["revision"]
-    roots = []
-    try:
-        for number in range(1, 11):
-            root = prepared / f"diverged-{number:02}"
-            if root.exists():
-                raise ValueError(f"diverged worktree already exists: {root.name}")
-            oracle.add_worktree(repository, root, revision, env)
-            roots.append(root)
-            for relative, label in DIVERGED_FILES:
-                append_diverged_marker(root, relative, label, number)
-            new_file = root / DIVERGED_NEW_FILE
-            new_file.write_text(
-                "package query\n\n"
-                f'const goplsdDivergedAgent{number:02}Query = "agent-{number:02}-query"\n',
-                encoding="utf-8",
-            )
-            status = scale.git(root, "status", "--porcelain", "--untracked-files=all", env=env)
-            # scale.git strips the complete command output, including the
-            # leading worktree-status column of its first line.
-            wanted = {f"M {relative}" for relative, _ in DIVERGED_FILES}
-            wanted.add(f"?? {DIVERGED_NEW_FILE}")
-            observed = {line.strip() for line in status.splitlines()}
-            if observed != wanted:
-                raise ValueError(
-                    f"unexpected diverged worktree status: {root.name}: "
-                    f"observed={sorted(observed)!r} wanted={sorted(wanted)!r}"
-                )
-
-        # Keep the owner-approved young-file rule out of this graph-reuse
-        # comparison. Every arm receives the same stable mtime-plus-size inputs.
-        time.sleep(2.1)
+    with oracle.diverged_worktrees(prepared, args.go, revision, 10) as roots:
         targets = [benchmark.shared.probes(root, fixture, expected) for root in roots]
         seed = benchmark.shared.probes(prepared / "w01", fixture, expected) if args.seed_clean_base else None
         yield targets, seed
-    finally:
-        for root in reversed(roots):
-            if root.exists():
-                scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
 
 
 def evaluate(args):
@@ -424,12 +368,14 @@ def evaluate(args):
         "worktreeState": args.worktree_state,
         "seedCleanBase": args.seed_clean_base,
         "divergedChanges": {
-            "modifiedFiles": [relative for relative, _ in DIVERGED_FILES] if args.worktree_state == "diverged" else [],
-            "newFile": DIVERGED_NEW_FILE if args.worktree_state == "diverged" else None,
+            "modifiedFiles": [relative for relative, _ in oracle.DIVERGED_FILES] if args.worktree_state == "diverged" else [],
+            "newFile": oracle.DIVERGED_NEW_FILE if args.worktree_state == "diverged" else None,
             "uniquePerWorktree": args.worktree_state == "diverged",
         },
         "observations": [],
     }
+    if args.worktree_state == "diverged":
+        header["divergedChanges"]["fixtureBuilderSHA256"] = scale.digest(Path(oracle.__file__))
     if args.resume:
         result = json.loads(args.output.read_text())
         if {key: result.get(key) for key in header if key != "observations"} != {

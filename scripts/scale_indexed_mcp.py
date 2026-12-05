@@ -507,6 +507,13 @@ def target_probes(args, expected, fixture, count):
 
 def evaluate(args):
     prepared = oracle.verify_prepared(args.prepared, args.corpus, args.analysis_target)
+    if args.worktree_state == "diverged":
+        with oracle.diverged_worktrees(args.prepared, args.go, prepared["revision"], max(args.contexts)) as roots:
+            return evaluate_prepared(args, prepared, roots)
+    return evaluate_prepared(args, prepared)
+
+
+def evaluate_prepared(args, prepared, diverged_roots=None):
     expected = json.loads(args.oracle.read_text(encoding="utf-8"))
     tools = oracle.validate_tools(args, exact=not args.smoke, expected=expected["tools"])
     # A platform oracle may have been created with --smoke only because the
@@ -552,6 +559,14 @@ def evaluate(args):
         header["saveVariant"] = args.save_variant or "body"
     if args.reconnect_module:
         header["saveVariant"] = "module-comment-reconnect"
+    if diverged_roots is not None:
+        header["worktreeState"] = "diverged"
+        header["divergedChanges"] = {
+            "modifiedFiles": [relative for relative, _ in oracle.DIVERGED_FILES],
+            "newFile": oracle.DIVERGED_NEW_FILE,
+            "uniquePerWorktree": True,
+            "fixtureBuilderSHA256": scale.digest(Path(oracle.__file__)),
+        }
     cgroup = scale_worktrees.CGROUP
     if (cgroup / "cpu.max").exists():
         header["cgroup"] = {name: (cgroup / name).read_text().strip()
@@ -568,7 +583,11 @@ def evaluate(args):
         arms = args.arms[start:] + args.arms[:start]
         for scenario in args.scenarios:
             for count in args.contexts:
-                targets = target_probes(args, expected["variants"], fixture, count)
+                if diverged_roots is None:
+                    targets = target_probes(args, expected["variants"], fixture, count)
+                else:
+                    targets = [shared.probes(root, fixture, expected["variants"]["identical"])
+                               for root in diverged_roots[:count]]
                 for arm in arms:
                     key = repeat, scenario, count, arm
                     if key in completed:
@@ -613,6 +632,8 @@ def main():
     parser.add_argument("--clients-per-worktree", type=int, default=1, metavar="N",
                         help="connect N independent indexed MCP clients to every worktree")
     parser.add_argument("--variant", choices=("identical", "body", "api"), default="identical")
+    parser.add_argument("--worktree-state", choices=("identical", "diverged"), default="identical",
+                        help="apply the fixed per-agent edits to every worktree of the primary corpus")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--operation", choices=oracle.OPERATIONS,
@@ -660,6 +681,9 @@ def main():
         parser.error("select a new output file or use --resume")
     if args.shared_prepared_go_caches and any(not (args.prepared / name).is_dir() for name in ("gocache", "modcache")):
         parser.error("shared prepared Go caches require prepared gocache and modcache directories")
+    if args.worktree_state == "diverged" and (args.corpus != "ptah" or args.variant != "identical"
+                                             or args.save_body or args.save_variant or args.reconnect_module):
+        parser.error("diverged worktrees require the primary corpus without a single-worktree variant or edit trial")
     if (args.save_body or args.save_variant or args.reconnect_module) and (args.contexts != [1] or args.variant != "identical"):
         parser.error("an edit trial starts from one unchanged checkout")
     if args.save_variant and args.save_variant not in oracle.manifest()["corpora"][args.corpus]["variants"]:
