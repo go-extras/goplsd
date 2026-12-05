@@ -58,6 +58,9 @@ It retains the upstream copyright header and provides serializable structural
 method-signature identity and unification. Upstream code remains under the Go
 Authors' BSD license reproduced below. The build retains that license as
 `LICENSE.upstream` next to the private executable and provenance manifest.
+The [hybrid MCP catalog](internal/service/hybrid_catalog.json) captures tool
+descriptions and schemas returned by the qualified backend at the same
+upstream revision. Those descriptors retain the Go Authors' BSD license.
 Original private guard additions retain their MIT headers; the builder also
 emits this repository's license as `LICENSE.goplsd`. Distributions of the private
 backend must retain both notices.

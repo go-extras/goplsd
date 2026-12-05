@@ -19,6 +19,8 @@ import (
 )
 
 type entry struct {
+	startupCancel    context.CancelFunc
+	startupWaiters   int
 	hintsDone        chan struct{}
 	hintQueued       bool
 	hintPending      bool
@@ -161,17 +163,24 @@ func copySpec(spec Spec) (Spec, error) {
 // Acquire lazily retains a keeper. Concurrent acquisitions deduplicate on the
 // complete supplied key; registry discovery alone never calls this method.
 func (m *Manager) Acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
-	return m.acquire(parent, spec, clientID, queuedBytes, m.options.RequestTimeout)
+	return m.acquire(parent, spec, clientID, queuedBytes, m.options.RequestTimeout, false)
 }
 
 // AcquireInitialization gives a connection's initial attachment the same
 // budget as the keeper build it is waiting for. Ordinary requests continue to
 // use Acquire and the shorter request budget.
 func (m *Manager) AcquireInitialization(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
-	return m.acquire(parent, spec, clientID, queuedBytes, m.options.InitializationTimeout)
+	return m.acquire(parent, spec, clientID, queuedBytes, m.options.InitializationTimeout, false)
 }
 
-func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64, timeout time.Duration) (*Lease, error) {
+// AcquireForRequest shares keeper creation but cancels newly started work
+// when all of its waiters leave. Ordinary initialize retains its independent
+// budget so a first connection can retry without discarding useful work.
+func (m *Manager) AcquireForRequest(parent context.Context, spec Spec, clientID string, queuedBytes int64) (*Lease, error) {
+	return m.acquire(parent, spec, clientID, queuedBytes, m.options.RequestTimeout, true)
+}
+
+func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, queuedBytes int64, timeout time.Duration, requestStartup bool) (*Lease, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	permit, err := m.admit(ctx, clientID, queuedBytes)
@@ -216,18 +225,35 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			lifetime, stop := context.WithCancel(m.ctx)
 			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", leases: make(map[*Lease]struct{}), lastUsed: m.now()}
 			m.entries[spec.Key] = e
-			m.workers.Go(func() { m.initialize(e) })
+			startup := lifetime
+			if requestStartup {
+				startup, e.startupCancel = context.WithCancel(lifetime)
+			}
+			m.workers.Go(func() { m.initialize(startup, e) })
 		}
 		ready := e.ready
+		tracked := e.startupCancel != nil
+		if tracked {
+			e.startupWaiters++
+		}
 		m.mu.Unlock()
 		select {
 		case <-ctx.Done():
+			if tracked {
+				m.finishStartupWait(e)
+			}
 			return nil, requestError(ctx, contract.Identity{}, contract.CodeCancelled, ctx.Err())
 		case <-m.ctx.Done():
+			if tracked {
+				m.finishStartupWait(e)
+			}
 			return nil, requestError(ctx, contract.Identity{}, contract.CodeStaleGeneration, nil)
 		case <-ready:
 		}
 		m.mu.Lock()
+		if tracked {
+			e.startupWaiters--
+		}
 		if m.entries[spec.Key] != e {
 			m.mu.Unlock()
 			continue
@@ -297,6 +323,15 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 	}
 }
 
+func (m *Manager) finishStartupWait(e *entry) {
+	m.mu.Lock()
+	e.startupWaiters--
+	if e.startupWaiters == 0 && e.startupCancel != nil {
+		e.startupCancel()
+	}
+	m.mu.Unlock()
+}
+
 func (m *Manager) watchOptions(spec Spec) watch.Options {
 	return watch.Options{Roots: spec.ReadRoots, IdentityRoots: spec.EditRoots, Files: spec.ConfigurationFiles, ExcludedRoots: spec.ExcludedRoots, Filters: spec.Filters, FilterRoot: spec.Root, MaxFiles: m.options.MaxFiles, MaxBytes: m.options.MaxInventoryBytes, MaxRegistrations: m.options.MaxRegistrations}
 }
@@ -324,10 +359,10 @@ func transientStartupFailure(err error) bool {
 	}
 }
 
-func (m *Manager) initialize(e *entry) {
+func (m *Manager) initialize(startup context.Context, e *entry) {
 	e.op <- struct{}{}
 	defer func() { m.releaseLane(e); close(e.ready) }()
-	ctx, cancel := context.WithTimeout(e.ctx, m.options.InitializationTimeout)
+	ctx, cancel := context.WithTimeout(startup, m.options.InitializationTimeout)
 	defer cancel()
 	options, err := watch.Pin(m.watchOptions(e.spec))
 	if err == nil {
@@ -350,6 +385,10 @@ func (m *Manager) initialize(e *entry) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if e.startupCancel != nil {
+		e.startupCancel()
+		e.startupCancel = nil
+	}
 	if err != nil {
 		e.failure = err
 		e.fresh = false

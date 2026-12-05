@@ -223,6 +223,24 @@ type Fingerprint struct {
 	HeaderBytes       int
 }
 
+// MatchesSavedRead checks the open file against the same size, time, and
+// young-file rules used by the inventory that supplied this fingerprint.
+func (f Fingerprint) MatchesSavedRead(info fs.FileInfo, content []byte, now time.Time) bool {
+	if info.Size() != f.Size || !info.ModTime().Equal(f.Modified) {
+		return false
+	}
+	if f.Modified.Before(now.Add(-sourceModTimeCutoff)) {
+		return true
+	}
+	if f.HeaderBytes > 0 {
+		if f.HeaderBytes > len(content) {
+			return false
+		}
+		content = content[:f.HeaderBytes]
+	}
+	return sha256.Sum256(content) == f.Digest
+}
+
 const reuseIdentitySize = sha256.Size / 2
 
 type Snapshot struct {

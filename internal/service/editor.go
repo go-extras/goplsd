@@ -34,7 +34,7 @@ func (s *Service) forwardEditor(ctx context.Context, conn net.Conn, reader *bufi
 		refuse(failure(contract.CodeUnsupportedBackend, nil))
 		return
 	}
-	if selection.EditorSession != "" || selection.Multi || selection.Indexed || (selection.Root == "" && selection.ContextID == "") ||
+	if selection.EditorSession != "" || selection.Multi || selection.Indexed || selection.Hybrid || (selection.Root == "" && selection.ContextID == "") ||
 		(selection.ContextID != "" && (selection.Root != "" || selection.Profile != "")) ||
 		len(request.ClientName) > 128 || strings.ContainsAny(request.ClientName, "\r\n\x00") {
 		refuse(failure(contract.CodeInvalidConfiguration, nil))
@@ -104,7 +104,7 @@ func (s *Service) forwardEditor(ctx context.Context, conn net.Conn, reader *bufi
 }
 
 func (s *Service) attachEditor(ctx context.Context, selection bridge.Selection, clientID string) (bridge.Binding, error) {
-	if selection.Root != "" || selection.ContextID != "" || selection.Profile != "" || selection.Multi || selection.Indexed {
+	if selection.Root != "" || selection.ContextID != "" || selection.Profile != "" || selection.Multi || selection.Indexed || selection.Hybrid {
 		return nil, failure(contract.CodeInvalidConfiguration, nil)
 	}
 	if s.editors == nil {

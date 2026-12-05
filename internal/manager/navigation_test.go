@@ -1,0 +1,87 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/keeper"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+type navigationFactory struct {
+	*fakeFactory
+	navigate func(context.Context, keeper.Navigation) ([]keeper.Location, error)
+}
+
+func (f navigationFactory) Open(ctx context.Context, spec Spec, generation uint64, subscriptions *watch.Set) (Session, error) {
+	session, err := f.fakeFactory.Open(ctx, spec, generation, subscriptions)
+	if err != nil {
+		return nil, err
+	}
+	return navigationSession{Session: session, navigate: f.navigate}, nil
+}
+
+type navigationSession struct {
+	Session
+	navigate func(context.Context, keeper.Navigation) ([]keeper.Location, error)
+}
+
+func (s navigationSession) Navigate(ctx context.Context, query keeper.Navigation) ([]keeper.Location, error) {
+	return s.navigate(ctx, query)
+}
+
+func TestNavigateSavedRefusesConcurrentSaveAndDoesNotConnectMCP(t *testing.T) {
+	c := qt.New(t)
+	spec := fixture(t, "native-navigate")
+	path := filepath.Join(spec.Root, "source.go")
+	c.Assert(os.WriteFile(path, []byte("package fixture\nvar Origin int\n"), 0o600), qt.IsNil)
+	factory := navigationFactory{fakeFactory: &fakeFactory{}, navigate: func(_ context.Context, query keeper.Navigation) ([]keeper.Location, error) {
+		if err := os.WriteFile(path, []byte("package fixture\nvar WrittenWhileReading int\n"), 0o600); err != nil {
+			return nil, err
+		}
+		return []keeper.Location{{URI: query.URI, Range: keeper.Range{Start: query.Position, End: query.Position}}}, nil
+	}}
+	m := newTestManager(t, factory, nil)
+	lease := acquire(t, m, spec, "navigator")
+	locations, _, err := lease.NavigateSaved(t.Context(), SavedNavigation{
+		URI: watch.PathURI(path), ByteOffset: len("package fixture\nvar "),
+	}, 0)
+	failure, ok := errors.AsType[*contract.Error](err)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(failure.Data().Code, qt.Equals, contract.CodeNotReady)
+	c.Assert(locations, qt.IsNil)
+	c.Assert(factory.snapshot().connects, qt.Equals, 0)
+}
+
+func TestAcquireForRequestCancelsAbandonedStartup(t *testing.T) {
+	c := qt.New(t)
+	started, stopped := make(chan struct{}), make(chan error, 1)
+	factory := &fakeFactory{onOpen: func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		stopped <- ctx.Err()
+		return ctx.Err()
+	}}
+	m := newTestManager(t, factory, nil)
+	spec := fixture(t, "abandoned-native-startup")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		lease, err := m.AcquireForRequest(ctx, spec, "borrower", 0)
+		if lease != nil {
+			err = errors.Join(err, lease.Release())
+		}
+		result <- err
+	}()
+	<-started
+	cancel()
+	c.Assert(<-result, qt.ErrorIs, context.Canceled)
+	c.Assert(<-stopped, qt.ErrorIs, context.Canceled)
+}

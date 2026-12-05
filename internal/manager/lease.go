@@ -108,6 +108,10 @@ func (l *Lease) native(ctx context.Context) (Client, error) {
 // begin covers admission, refresh, native work and final validation with one
 // deadline. The caller must keep finish alive through native result handling.
 func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, usePublished, cohort bool, snapshot string) (context.Context, Client, Metadata, func(context.Context) error, func(), error) {
+	return l.beginOperation(parent, bytes, minSequence, usePublished, cohort, snapshot, true)
+}
+
+func (l *Lease) beginOperation(parent context.Context, bytes int64, minSequence uint64, usePublished, cohort bool, snapshot string, connect bool) (context.Context, Client, Metadata, func(context.Context) error, func(), error) {
 	m, e := l.manager, l.entry
 	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
 	stop := context.AfterFunc(l.ctx, cancel)
@@ -174,10 +178,13 @@ func (l *Lease) begin(parent context.Context, bytes int64, minSequence uint64, u
 		finish()
 		return nil, nil, Metadata{}, nil, nil, err
 	}
-	client, err := l.native(ctx)
-	if err != nil {
-		finish()
-		return nil, nil, Metadata{}, nil, nil, err
+	var client Client
+	if connect {
+		client, err = l.native(ctx)
+		if err != nil {
+			finish()
+			return nil, nil, Metadata{}, nil, nil, err
+		}
 	}
 	if usePublished {
 		// Add before releasing the lane. Retirement owns that lane before

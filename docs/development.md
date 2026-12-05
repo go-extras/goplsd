@@ -22,6 +22,15 @@ use. `doctor` runs the same read-only package preflight used by keeper readiness
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 
+The opt-in `mcp --hybrid` route shares the indexed navigation implementation
+and borrows a native keeper only for an eligible fallback or native tool call.
+Run the [unified MCP](unified-mcp-contract.md) integration tests with
+`GOPLSD_TEST_PRIVATE_GOPLS` set to the qualified backend and
+`go test ./internal/service -run '^TestNative(Hybrid|SavedNavigation)'`.
+The catalog test also checks the embedded schemas against the pinned backend.
+When intentionally updating the backend, set `GOPLSD_PRINT_HYBRID_CATALOG=1`
+for that test and review the emitted descriptors against the tool audit.
+
 `mcp --indexed` selects single and batched saved-file definitions and references
 for the scoped profiles described in the
 [runtime guide](runtime.md#indexed-saved-file-queries). The service uses

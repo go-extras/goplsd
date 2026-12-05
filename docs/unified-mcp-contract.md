@@ -1,4 +1,4 @@
-# Proposed unified MCP contract
+# Unified MCP contract
 
 This contract scopes [issue #111](https://github.com/go-extras/goplsd/issues/111).
 It describes the new opt-in connection. Existing native MCP and strict
@@ -21,19 +21,22 @@ the same connection with native navigation, and skips index attachment.
 | `goplsd_index_batch` | Existing indexed batch schema | The whole batch uses one verified indexed snapshot, including explicit historical reads. Advertised only for index-eligible profiles. |
 | Admitted native MCP tools | Qualified backend schemas | Dispatch to the existing native MCP bridge and edit guards. Diagnostics and rename retain their proposal semantics. |
 
-`uri` is an absolute workspace file URI. `byteOffset` is a zero-based UTF-8
+`uri` is an absolute workspace Go source URI. `byteOffset` is a zero-based UTF-8
 byte offset in the saved file. Reject a byte offset inside a UTF-8 code point
 or outside the file. The native adapter converts the verified saved input
-position to the keeper's negotiated LSP position encoding. Results from both
-routes use UTF-16 ranges, identify the responding engine and semantic scope,
-and carry that route's verified context and generation. An indexed snapshot
+position to the keeper's default LSP encoding, UTF-16. Both routes return
+`engine`, `coverage`, `scope`, and `locations` with UTF-16 ranges. The
+`scope.testScope` value is `included`, `excluded`, or `native-workspace`.
+Results carry the responding keeper's context and generation. A minimum
+sequence is valid only for the selected route. An indexed snapshot
 token identifies only an indexed publication. Native definitions normalize
 LSP locations or location links to target identifier locations. Preserve the
 native references declaration flag, including `false`.
 
-Native tool discovery must preserve the admitted tools' schemas and cannot
-pin a native session for the connection. Qualify the advertised catalog
-against the pinned backend, including tool variants and disabled effects.
+Native tool discovery uses the catalog captured from the pinned backend and
+the selected profile's `mcpTools` settings. It preserves admitted tool names
+and schemas without acquiring a native lease. The native test checks the
+default catalog and all audited variants against the qualified backend.
 Unknown or unaudited tool names never acquire execution rights through hybrid
 routing. Calling an admitted native tool uses its normal argument, result,
 and edit-proposal validation. Application of edits remains client-owned.
@@ -67,7 +70,7 @@ explicit indexed error instead of a partial result or per-query fallback.
 Use the existing checked routing binding and admission limits. Index and
 native work consume one outer request deadline, including native keeper
 creation, acquisition, readiness, conversion, and result validation. The
-request holds its native lease only until the call or bounded cleanup ends.
+request holds its native lease through result delivery and bounded cleanup.
 Keepers may live for the normal idle TTL and compete under the normal capacity
 limits. A hybrid client that never uses a native tool or fallback holds no
 native context lease. Native access uses a saved-file keeper independent of
