@@ -142,9 +142,11 @@ spellings use the same profile key. See the [Go build constraints](https://pkg.g
 The index uses the selected target and tags to load Go metadata and compiler
 exports. Source analysis uses that target's type sizes. Both the single and
 batch responses report the effective `scope.goos` and `scope.goarch`.
-Other target combinations and unsupported architecture feature levels return
-`unsupported_index_profile`. Other build flags, gopls settings, and excluded
-checkout roots remain outside this scope.
+A target or feature level accepted by the Go SDK can still fall outside the
+indexed profile and return `unsupported_index_profile`. A feature value the
+SDK rejects during resolution returns `invalid_configuration`.
+Other build flags, gopls settings, and excluded checkout roots remain outside
+this scope.
 `--indexed` is exclusive with `--editor-session` and `--multi`.
 
 For one connection that can also use native tools, select

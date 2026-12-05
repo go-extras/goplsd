@@ -513,6 +513,17 @@ def evaluate(args):
     return evaluate_prepared(args, prepared)
 
 
+def resume_observations(path, header):
+    result = json.loads(path.read_text(encoding="utf-8"))
+    # Older clean results omitted worktreeState. Older diverged results
+    # always carried it alongside the divergence description.
+    result.setdefault("worktreeState", "identical")
+    if (any(key not in result or result[key] != value for key, value in header.items())
+            or result.get("divergedChanges") != header.get("divergedChanges")):
+        raise ValueError("resume requires the same tools and workload")
+    return result
+
+
 def evaluate_prepared(args, prepared, diverged_roots=None):
     expected = json.loads(args.oracle.read_text(encoding="utf-8"))
     tools = oracle.validate_tools(args, exact=not args.smoke, expected=expected["tools"])
@@ -548,7 +559,8 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
                                      else "copied offline cache"),
                         "goplsDisk": "empty per cell", "os": "uncontrolled"},
               "requestedContexts": args.contexts, "scenarios": args.scenarios, "arms": args.arms, "repeats": args.repeats,
-              "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default",
+              "variant": args.variant, "worktreeState": args.worktree_state,
+              "smoke": args.smoke, "limits": "extended" if args.extended else "default",
               "serviceRequestTimeoutSeconds": args.service_request_timeout, "indexTests": args.index_tests}
     if args.trace_log:
         header["trace"] = {"profiles": bool(args.profiles)}
@@ -560,7 +572,6 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
     if args.reconnect_module:
         header["saveVariant"] = "module-comment-reconnect"
     if diverged_roots is not None:
-        header["worktreeState"] = "diverged"
         header["divergedChanges"] = {
             "modifiedFiles": [relative for relative, _ in oracle.DIVERGED_FILES],
             "newFile": oracle.DIVERGED_NEW_FILE,
@@ -573,9 +584,7 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
                             for name in ("cpu.max", "memory.max", "memory.swap.max")}
     result = dict(header, observations=[])
     if args.resume:
-        result = json.loads(args.output.read_text(encoding="utf-8"))
-        if {key: result[key] for key in header} != header:
-            raise ValueError("resume requires the same tools and workload")
+        result = resume_observations(args.output, header)
     completed = {(row["repeat"], row["scenario"], row["contexts"], row["arm"])
                  for row in result["observations"] if row["complete"]}
     for repeat in range(args.repeats):

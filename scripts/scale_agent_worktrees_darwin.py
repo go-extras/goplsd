@@ -336,7 +336,8 @@ def evaluate(args):
     prepared = oracle.verify_prepared(args.prepared, args.corpus)
     expected = json.loads(args.oracle.read_text())
     fixture = oracle.query_fixture(args.corpus)
-    if expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]:
+    if (expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]
+            or expected.get("analysisTarget") is not None):
         raise ValueError("prepared corpus and oracle differ")
     header = {
         "format": 1,

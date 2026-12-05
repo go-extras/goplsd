@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,8 +59,18 @@ var _ [%d]byte = [bits.UintSize]byte{}
 			if result.Work.TypeChecks != 1 || result.Work.CompilerExportLoads == 0 {
 				t.Fatalf("target fixture missed type checking or compiler exports: %+v", result.Work)
 			}
-			if target.implicit && !slices.Contains(engine.environment, "GOARCH="+target.arch) {
-				t.Fatal("target resolved by the SDK was not frozen for subsequent metadata loads")
+			if target.implicit {
+				var effective string
+				for _, entry := range slices.Backward(engine.environment) {
+					key, value, ok := strings.Cut(entry, "=")
+					if ok && key == "GOARCH" {
+						effective = value
+						break
+					}
+				}
+				if effective != target.arch {
+					t.Fatalf("effective GOARCH is %q, want %q after SDK resolution", effective, target.arch)
+				}
 			}
 		})
 	}
