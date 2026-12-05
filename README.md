@@ -47,10 +47,10 @@ curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.sha256"
 shasum -a 256 -c "goplsd_${v}_$t.sha256" && unzip -q "goplsd_${v}_$t.zip" -d ~/goplsd
 
-# 2. Start the service (leave it running). It keeps eight contexts by default;
-#    --max-contexts 24 leaves room for ten agents.
+# 2. Start the service (leave it running). It keeps eight contexts by default,
+#    one per worktree and MCP entry; 12 leaves room for ten worktrees.
 export GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
-~/goplsd/bin/goplsd serve --max-contexts 24 \
+~/goplsd/bin/goplsd serve --max-contexts 12 \
   --backend ~/goplsd/bin/gopls \
   --backend-manifest ~/goplsd/bin/gopls.manifest.json \
   --go "$(go env GOROOT)/bin/go"
@@ -74,7 +74,7 @@ EOF
 ~/goplsd/bin/goplsd project add --config project.json
 
 # 4. Give the shared index to your agent. Its working directory selects the worktree.
-claude mcp add goplsd-index -- ~/goplsd/bin/goplsd mcp --indexed --profile index
+claude mcp add --scope user goplsd-index -- ~/goplsd/bin/goplsd mcp --indexed --profile index
 ```
 
 `goplsd-index` is the shared index that the numbers above measure. The agent
@@ -84,6 +84,11 @@ snapshot. The first indexed attach after the service starts builds the index.
 The index covers a narrower set of queries than gopls, and it needs one Go
 module at the repository root; another layout gets `unsupported_index_profile`.
 Read [Limits](#limits) before relying on it.
+
+`--scope user` makes the entry available in every directory, so one entry
+serves all worktrees. Without it Claude Code registers the entry for the
+current directory only. In a directory that is not a registered checkout the
+entry fails with `unavailable_root`.
 
 Other MCP clients take the same command and arguments. goplsd speaks MCP
 protocol version `2025-11-25`:
@@ -101,7 +106,8 @@ diagnostics, rename proposals) and answers what the index refuses:
 claude mcp add goplsd -- ~/goplsd/bin/goplsd mcp
 ```
 
-Add it only where it is needed. A native entry holds a gopls session for its
+Run this in the worktree that needs it: without `--scope user` the entry
+belongs to that directory only. A native entry holds a gopls session for its
 worktree from the moment the agent starts, whether or not a tool is called, and
 the session stays for five minutes after the agent exits. With ten worktrees
 of `golang/tools` on macOS arm64, one service used:
@@ -112,9 +118,21 @@ of `golang/tools` on macOS arm64, one service used:
 | Indexed and native entries attached, no native call yet | 2,070 MiB |
 | Five minutes after the native entries closed | 210 MiB |
 
-Every MCP entry of every worktree is one context. The service refuses an entry
-beyond its limit with `overloaded`, so ten agents with both entries need
-`--max-contexts 20` or more.
+A context is one MCP entry in one worktree with one profile. Agents that
+start the same entry in the same worktree share it: ten agents in ten
+worktrees use ten contexts, and ten agents in one worktree use one. At
+`--max-contexts` the service first closes a context that no agent is attached
+to. It refuses the new entry with `overloaded` only when every context is in
+use.
+
+The limit does not tell an indexed entry from a native one, although an
+indexed entry cost about 10 MiB in this measurement and a native session about
+200 MiB; in the large repository above a gopls session is about 1 GiB. The
+same number therefore also caps the gopls sessions of MCP entries. Raise it
+for native entries only as far as your memory allows: ten worktrees with both
+entries need 20 contexts, and that is ten gopls sessions. Editor sessions
+from `goplsd lsp` do not use these contexts. They are counted separately
+against the same number, and each one is a gopls session too.
 
 Step 2 exports the two cache locations because the service does not read
 `go env -w` settings. To keep the service running across logins, use
