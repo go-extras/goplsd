@@ -43,7 +43,7 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires one main module at the checkout root when GOWORK=off")
 		}
 	} else {
-		if !slices.ContainsFunc(resolved.Modules, func(module workspace.Module) bool {
+		if resolved.WorkspaceUsesSiblingCheckout() || !slices.ContainsFunc(resolved.Modules, func(module workspace.Module) bool {
 			return workspace.Contains(resolved.Checkout.Root, module.Directory)
 		}) {
 			return manager.Spec{}, contract.NewIndexProfileError("the saved-file index requires a main module in the selected checkout")

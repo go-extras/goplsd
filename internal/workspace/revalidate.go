@@ -179,11 +179,15 @@ func (r *Resolver) Revalidate(ctx context.Context, p project.Project, previous C
 	if evidence := previous.evidence; evidence != nil && evidence.owner == r && evidence.backend == backend && evidence.matches(ctx, p, previous) {
 		return nil
 	}
-	resolved, err := r.Resolve(ctx, p, previous.Root, previous.Profile.Name, backend)
+	resolve := r.Resolve
+	if previous.indexedWorkspace {
+		resolve = r.ResolveIndexed
+	}
+	resolved, err := resolve(ctx, p, previous.Root, previous.Profile.Name, backend)
 	if err != nil {
 		return err
 	}
-	if resolved.ID != previous.ID {
+	if resolved.ID != previous.ID || resolved.workspaceUsesSibling != previous.workspaceUsesSibling {
 		return failure(contract.CodeStaleGeneration, nil)
 	}
 	return nil

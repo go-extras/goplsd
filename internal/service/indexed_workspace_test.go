@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -52,7 +55,9 @@ func TestIndexedMCPWorkspaceNavigation(t *testing.T) {
 	explicit := profile
 	explicit.GOWORK = workFile
 	registration := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "project.add", Config: &project.Config{
-		Root: root, Discovery: "git", Profiles: map[string]project.Profile{"default": profile, "explicit": explicit},
+		Root: root, Discovery: "git", Profiles: map[string]project.Profile{
+			"default": profile, "explicit": explicit, "sibling": profile,
+		},
 	}})
 	c.Assert(registration.Error, qt.IsNil)
 	uri := func(name string) string { return watch.PathURI(filepath.Join(root, filepath.FromSlash(name))) }
@@ -124,6 +129,12 @@ func TestIndexedMCPWorkspaceNavigation(t *testing.T) {
 		}
 		c.Assert(usedExtra, qt.Equals, count == 3)
 	}
+	siblingUse := work + "\nuse " + strconv.Quote(filepath.ToSlash(extra)) + "\n"
+	c.Assert(os.WriteFile(workFile, []byte(siblingUse), 0o600), qt.IsNil)
+	_, err = s.Attach(ctx, bridge.Selection{Root: root, Profile: "sibling", Indexed: true}, "workspace-sibling")
+	refused, ok := errors.AsType[*contract.Error](err)
+	c.Assert(ok, qt.IsTrue, qt.Commentf("attachment error: %v", err))
+	c.Assert(refused.Data().Code, qt.Equals, contract.CodeIndexProfile)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 	_, err = os.Stat(workFile + ".sum")
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
@@ -168,4 +179,55 @@ func TestIndexedMCPWorkspaceExternalMainModule(t *testing.T) {
 		"byteOffset": strings.Index(definition, "Value"), "includeDeclaration": false}, 2)
 	c.Assert(references.Locations, qt.HasLen, 1)
 	c.Assert(references.Locations[0].URI, qt.Equals, watch.PathURI(caller))
+}
+
+func TestNativeIndexedGoWorkMatchesNative(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	t.Cleanup(cancel)
+	limits := manager.DefaultOptions()
+	limits.PollInterval = time.Hour
+	fixture := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{"default": {
+		GOOS: "linux", GOARCH: "amd64", CGO: "0",
+	}})
+	root, err := filepath.EvalSymlinks(fixture.root)
+	c.Assert(err, qt.IsNil)
+	const library = "package library\nimport \"example.test/provider\"\nfunc Value() int { return provider.Offset }\n"
+	const stableWorkspace = "go 1.26.11\n\nuse (\n\t.\n\t./library\n)\n\nreplace example.test/provider => ./provider\n"
+	for name, content := range map[string]string{
+		"go.work":            stableWorkspace,
+		"go.mod":             "module example.com/editorfixture\n\ngo 1.26.11\n\nrequire example.test/provider v0.0.0\n",
+		"workspace_use.go":   "package fixture\nimport \"example.test/library\"\nvar Used = library.Value()\n",
+		"library/go.mod":     "module example.test/library\n\ngo 1.26.11\n",
+		"library/value.go":   library,
+		"provider/go.mod":    "module example.test/provider\n\ngo 1.26.11\n",
+		"provider/offset.go": "package provider\nconst Offset = 7\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
+	}
+	client, closeClient := selectedNativeClient(t, ctx, fixture.runtimeDir, bridge.Selection{Root: root, Indexed: true})
+	defer closeClient()
+	probes := []differentialProbe{
+		{name: "workspace member", file: "workspace_use.go", anchor: "library.Value()", identifier: "Value"},
+		{name: "local replacement", file: "library/value.go", anchor: "provider.Offset", identifier: "Offset"},
+	}
+	for _, edit := range []bool{false, true} {
+		if edit {
+			path := filepath.Join(root, "library", "value.go")
+			// Write directly to exercise a save without a client event.
+			c.Assert(os.WriteFile(path, []byte(strings.Replace(library, "func Value", "// A saved edit.\nfunc Value", 1)), 0o600), qt.IsNil)
+		}
+		results := make(map[string][][]indexLocation, len(probes))
+		for _, probe := range probes {
+			args := indexedProbeArguments(t, root, probe)
+			definition := callIndexedToolInModules(t, ctx, client, indexDefinition, args, 2)
+			references := callIndexedToolInModules(t, ctx, client, indexReferences, args, 2)
+			results[probe.name] = [][]indexLocation{definition.Locations, references.Locations}
+		}
+		compareIndexedResultsWithNative(t, ctx, fixture, root, probes, results)
+	}
+	_, err = os.Stat(filepath.Join(root, "go.work.sum"))
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 }

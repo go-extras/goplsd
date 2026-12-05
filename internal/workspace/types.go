@@ -68,25 +68,31 @@ type ResolvedProfile struct {
 // Context describes a build, not a loaded session. Ordinary source edits do
 // not alter ID; configuration and physical checkout replacement do.
 type Context struct {
-	ID                 string          `json:"id"`
-	ProjectID          string          `json:"projectId"`
-	ProjectRevision    uint64          `json:"projectRevision"`
-	Checkout           Checkout        `json:"checkout"`
-	Root               string          `json:"root"`
-	WorkspaceFile      string          `json:"workspaceFile,omitempty"`
-	WorkspaceMode      string          `json:"workspaceMode"`
-	Modules            []Module        `json:"modules"`
-	SourceRoots        []string        `json:"sourceRoots"`
-	ExternalRoots      []string        `json:"externalRoots,omitempty"`
-	EditRoots          []string        `json:"editRoots"`
-	ExcludedRoots      []string        `json:"excludedRoots,omitempty"`
-	ConfigurationFiles []string        `json:"configurationFiles"`
-	Revision           string          `json:"revision"`
-	Profile            ResolvedProfile `json:"profile"`
-	evidence           *resolutionEvidence
-	registrationDigest string
-	registrationRoot   string
+	ID                   string          `json:"id"`
+	ProjectID            string          `json:"projectId"`
+	ProjectRevision      uint64          `json:"projectRevision"`
+	Checkout             Checkout        `json:"checkout"`
+	Root                 string          `json:"root"`
+	WorkspaceFile        string          `json:"workspaceFile,omitempty"`
+	WorkspaceMode        string          `json:"workspaceMode"`
+	Modules              []Module        `json:"modules"`
+	SourceRoots          []string        `json:"sourceRoots"`
+	ExternalRoots        []string        `json:"externalRoots,omitempty"`
+	EditRoots            []string        `json:"editRoots"`
+	ExcludedRoots        []string        `json:"excludedRoots,omitempty"`
+	ConfigurationFiles   []string        `json:"configurationFiles"`
+	Revision             string          `json:"revision"`
+	Profile              ResolvedProfile `json:"profile"`
+	evidence             *resolutionEvidence
+	registrationDigest   string
+	registrationRoot     string
+	indexedWorkspace     bool
+	workspaceUsesSibling bool
 }
+
+// WorkspaceUsesSiblingCheckout reports when an indexed workspace resolved a
+// declaration or source root inside another checkout of its Git repository.
+func (c Context) WorkspaceUsesSiblingCheckout() bool { return c.workspaceUsesSibling }
 
 // MatchesRegistration checks authorization for an already published snapshot.
 // It does not claim that source files or the current toolchain still match it.

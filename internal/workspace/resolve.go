@@ -281,6 +281,24 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 			resolved.ExternalRoots = append(resolved.ExternalRoots, path)
 		}
 	}
+	if retainEvidence && resolved.WorkspaceFile != "" {
+		resolved.indexedWorkspace = true
+		if p.Discovery == "git" && (len(resolved.ExternalRoots) != 0 || !Contains(selected.Root, resolved.WorkspaceFile)) {
+			roster, err := r.Discover(ctx, p)
+			if err != nil {
+				return Context{}, err
+			}
+			workspaceOwner := deepestCheckout(roster, resolved.WorkspaceFile)
+			resolved.workspaceUsesSibling = workspaceOwner != nil && workspaceOwner.Root != selected.Root || slices.ContainsFunc(roster, func(other Checkout) bool {
+				if other.Bare || other.Root == selected.Root {
+					return false
+				}
+				return slices.ContainsFunc(resolved.ExternalRoots, func(path string) bool {
+					return Contains(other.Root, path)
+				})
+			})
+		}
+	}
 	for _, permitted := range config.PermittedEditRoots {
 		canonical, err := project.CanonicalPath(permitted)
 		if err != nil || canonical != permitted {
