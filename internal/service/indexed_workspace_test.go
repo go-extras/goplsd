@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -95,7 +96,7 @@ func TestIndexedMCPWorkspaceNavigation(t *testing.T) {
 	c.Assert(after.TypeChecks, qt.Equals, before.TypeChecks)
 	c.Assert(after.ArtifactHits > before.ArtifactHits, qt.IsTrue)
 
-	c.Assert(os.WriteFile(linkedSource, []byte(strings.Replace(library, "func Value", "// Linked checkout.\nfunc Value", 1)), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(linkedSource, []byte(strings.Replace(library, "func Value()", "// Linked checkout.\nfunc Value(_ ...int)", 1)), 0o600), qt.IsNil)
 	changed := callIndexedToolInModules(t, ctx, linked, indexDefinition, linkedArgs, 2)
 	c.Assert(changed.Locations, qt.HasLen, 1)
 	c.Assert(changed.Locations[0].URI, qt.Equals, watch.PathURI(linkedSource))
@@ -183,6 +184,15 @@ func TestIndexedMCPWorkspaceExternalMainModule(t *testing.T) {
 		"byteOffset": strings.Index(definition, "Value"), "includeDeclaration": false}, 2)
 	c.Assert(references.Locations, qt.HasLen, 1)
 	c.Assert(references.Locations[0].URI, qt.Equals, watch.PathURI(caller))
+
+	// The external main module is a live workspace input.
+	const moved = "package library\n\n// New location after an external save.\nfunc Value() int { return 7 }\n"
+	c.Assert(os.WriteFile(library, []byte(moved), 0o600), qt.IsNil)
+	result = callIndexedToolInModules(t, ctx, client, indexDefinition,
+		map[string]any{"uri": watch.PathURI(caller), "byteOffset": strings.Index(use, "Value")}, 2)
+	c.Assert(result.Locations, qt.HasLen, 1)
+	c.Assert(result.Locations[0].URI, qt.Equals, watch.PathURI(library))
+	c.Assert(result.Locations[0].Range.Start.Line, qt.Equals, 3)
 }
 
 func TestIndexedMCPWorkspaceDirectoryExclusions(t *testing.T) {
@@ -325,13 +335,16 @@ func TestNativeIndexedGoWorkMatchesNative(t *testing.T) {
 	const library = "package library\nimport \"example.test/provider\"\nfunc Value() int { return provider.Offset }\n"
 	const stableWorkspace = "go 1.26.11\n\nuse (\n\t.\n\t./library\n)\n\nreplace example.test/provider => ./provider\n"
 	for name, content := range map[string]string{
-		"go.work":            stableWorkspace,
-		"go.mod":             "module example.com/editorfixture\n\ngo 1.26.11\n\nrequire example.test/provider v0.0.0\n",
-		"workspace_use.go":   "package fixture\nimport \"example.test/library\"\nvar Used = library.Value()\n",
-		"library/go.mod":     "module example.test/library\n\ngo 1.26.11\n",
-		"library/value.go":   library,
-		"provider/go.mod":    "module example.test/provider\n\ngo 1.26.11\n",
-		"provider/offset.go": "package provider\nconst Offset = 7\n",
+		"go.work":                stableWorkspace,
+		"go.mod":                 "module example.com/editorfixture\n\ngo 1.26.11\n\nrequire example.test/provider v0.0.0\n",
+		"workspace_use.go":       "package fixture\nimport \"example.test/library\"\nvar Used = library.Value()\n",
+		"library/go.mod":         "module example.test/library\n\ngo 1.26.11\n",
+		"library/value.go":       library,
+		"provider/go.mod":        "module example.test/provider\n\ngo 1.26.11\n",
+		"provider/offset.go":     "package provider\nconst Offset = 7\n",
+		"provider-new/go.mod":    "module example.test/provider\n\ngo 1.26.11\n",
+		"provider-new/offset.go": "package provider\n\n// Replacement implementation.\nconst Offset = 23\n",
+		"profile_use.go":         "//go:build more_refs\n\npackage fixture\nimport \"example.test/library\"\nvar ProfileUse = library.Value()\n",
 	} {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
@@ -343,21 +356,52 @@ func TestNativeIndexedGoWorkMatchesNative(t *testing.T) {
 		{name: "workspace member", file: "workspace_use.go", anchor: "library.Value()", identifier: "Value"},
 		{name: "local replacement", file: "library/value.go", anchor: "provider.Offset", identifier: "Offset"},
 	}
-	for _, edit := range []bool{false, true} {
-		if edit {
-			path := filepath.Join(root, "library", "value.go")
-			// Write directly to exercise a save without a client event.
-			c.Assert(os.WriteFile(path, []byte(strings.Replace(library, "func Value", "// A saved edit.\nfunc Value", 1)), 0o600), qt.IsNil)
-		}
+	compare := func(client *mcp.ClientSession) []indexLocation {
 		results := make(map[string][][]indexLocation, len(probes))
 		for _, probe := range probes {
 			args := indexedProbeArguments(t, root, probe)
-			definition := callIndexedToolInModules(t, ctx, client, indexDefinition, args, 2)
-			references := callIndexedToolInModules(t, ctx, client, indexReferences, args, 2)
-			results[probe.name] = [][]indexLocation{definition.Locations, references.Locations}
+			definition := callIndexedToolInModules(t, ctx, client, indexDefinition, args, 2).Locations
+			references := callIndexedToolInModules(t, ctx, client, indexReferences, args, 2).Locations
+			results[probe.name] = [][]indexLocation{definition, references}
 		}
-		compareIndexedResultsWithNative(t, ctx, fixture, root, probes, results)
+		compareIndexedResultsWithNative(t, ctx, fixture, root, probes, results, "workspace_use.go", "library/value.go")
+		return results[probes[0].name][1]
 	}
+	initialReferences := compare(client)
+	// Write directly to exercise a save without a client event.
+	path := filepath.Join(root, "library", "value.go")
+	c.Assert(os.WriteFile(path, []byte(strings.Replace(library, "func Value", "// A saved edit.\nfunc Value", 1)), 0o600), qt.IsNil)
+	compare(client)
+
+	newWorkspace := strings.Replace(stableWorkspace, "=> ./provider", "=> ./provider-new", 1)
+	c.Assert(os.WriteFile(filepath.Join(root, "go.work"), []byte(newWorkspace), 0o600), qt.IsNil)
+	stale, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: indexedProbeArguments(t, root, probes[1])})
+	c.Assert(err, qt.IsNil)
+	assertIndexedSnapshotFailure(t, stale, contract.CodeStaleGeneration)
+	rebound, closeRebound := selectedNativeClient(t, ctx, fixture.runtimeDir, bridge.Selection{Root: root, Indexed: true})
+	defer closeRebound()
+	compare(rebound)
+	definition := callIndexedToolInModules(t, ctx, rebound, indexDefinition, indexedProbeArguments(t, root, probes[1]), 2)
+	c.Assert(definition.Locations, qt.HasLen, 1)
+	c.Assert(definition.Locations[0].URI, qt.Equals, watch.PathURI(filepath.Join(root, "provider-new", "offset.go")))
+
+	registered, err := fixture.s.registry.List(ctx)
+	c.Assert(err, qt.IsNil)
+	c.Assert(registered, qt.HasLen, 1)
+	config := registered[0].Config
+	profile := config.Profiles["default"]
+	profile.Tags = []string{"more_refs"}
+	config.Profiles = map[string]project.Profile{"default": profile}
+	updated := fixture.s.Control(ctx, Request{Version: ProtocolVersion, Operation: "project.update", ID: registered[0].ID,
+		Revision: registered[0].Revision, Config: &config})
+	c.Assert(updated.Error, qt.IsNil)
+	withTag, closeWithTag := selectedNativeClient(t, ctx, fixture.runtimeDir, bridge.Selection{Root: root, Indexed: true})
+	defer closeWithTag()
+	taggedReferences := compare(withTag)
+	c.Assert(taggedReferences, qt.HasLen, len(initialReferences)+1)
+	c.Assert(slices.ContainsFunc(taggedReferences, func(location indexLocation) bool {
+		return location.URI == watch.PathURI(filepath.Join(root, "profile_use.go"))
+	}), qt.IsTrue)
 	_, err = os.Stat(filepath.Join(root, "go.work.sum"))
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 }

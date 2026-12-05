@@ -377,6 +377,8 @@ def module_reconnect(args, env, runtime, tree, row, client, probe):
 
 def execute_cell(args, runtime, targets, row, fixture, expected):
     env = oracle.environment(runtime, args.go, runtime, analysis_target=args.analysis_target)
+    if args.workspace:
+        env.pop("GOWORK", None)
     if args.shared_prepared_go_caches:
         env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
     if args.trace_log:

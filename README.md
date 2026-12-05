@@ -246,9 +246,10 @@ that did not work.
 
 - **Indexed queries: saved files, definitions and references only.**
   Diagnostics, rename, and unsaved editor buffers use `goplsd mcp`.
-- **One module per indexed context, with cgo off and `GOWORK=off`.** Choose
-  `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, or
-  `windows/amd64` as the analysis target. Go test variants are excluded by
+- **Indexed Go scope uses cgo off and read-only module resolution.** A
+  registered context can select one checkout-root module or the main modules
+  listed in its `go.work`. Choose `linux/amd64`, `linux/arm64`,
+  `darwin/amd64`, `darwin/arm64`, or `windows/amd64` as the analysis target. Go test variants are excluded by
   default. Register a profile with `"indexTests": true` to navigate test files.
   See the [indexed profile rules](docs/runtime.md#indexed-saved-file-queries).
 - **Method references are bounded by exact correspondence.** The index supports

@@ -181,6 +181,8 @@ def close_client(client):
 
 
 def failure(exc):
+    if isinstance(exc, scale.RPCError) and type(exc.code) is int:
+        return {"failure": "RPCError", "rpcCode": exc.code}
     if isinstance(exc, TimeoutError):
         reason = "deadline"
     else:
