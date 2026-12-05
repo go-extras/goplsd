@@ -494,14 +494,20 @@ alongside them when checking cleanup under load.
 inventories used during successful index builds. The former counts the full
 file sizes charged to the inventory budget. The latter counts hashed bytes.
 
-`doctor` resolves a selected workspace and reports a concrete remediation on
-failure. `support --json` emits a local support bundle with project names and
-paths omitted by default; `--include-paths` explicitly includes them. Neither
-command uploads anything. Environment values, source text, credentials and
-arbitrary backend exception strings are excluded. Opaque IDs and fixed failure
-categories remain for correlation. Structured logs include generated request
-and client IDs, context generation, epoch and latency. Metrics use fixed latency
-buckets and scalar counters, without per-project/request label cardinality.
+`doctor` resolves a selected workspace and runs the same read-only package
+preflight used after keeper initialization, without starting a backend. It
+distinguishes an invalid SDK, an unavailable cache path, inputs absent from the
+selected offline module cache, a missing workspace checksum, and other package
+load failures. Each category has a fixed remediation; native stderr, source
+text, cache values and credentials stay private.
+
+`support --json` emits a local support bundle with project names and paths
+omitted by default; `--include-paths` explicitly includes them. Neither command
+uploads anything. Environment values, source text, credentials and arbitrary
+backend exception strings are excluded. Opaque IDs and fixed failure categories
+remain for correlation. Structured logs include generated request and client
+IDs, context generation, epoch and latency. Metrics use fixed latency buckets
+and scalar counters, without per-project/request label cardinality.
 
 Broker and LSP use private owner-checked pathname sockets. Raw native MCP is
 still loopback TCP but requires a random per-epoch bearer, read from a private

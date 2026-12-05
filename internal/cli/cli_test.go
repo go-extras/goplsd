@@ -1,8 +1,10 @@
 package cli_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -70,6 +72,22 @@ func TestOutputFailure(t *testing.T) {
 	c.Assert(cli.Run([]string{"version"}, failingWriter{}, &stderr, version.Info{}), qt.Equals, 1)
 	c.Assert(stderr.String(), qt.Contains, "write output")
 	c.Assert(cli.Run([]string{"missing"}, io.Discard, failingWriter{}, version.Info{}), qt.Equals, 1)
+}
+
+func TestServeCapturesGoEnvironmentBeforeStarting(t *testing.T) {
+	c := qt.New(t)
+	goExecutable, err := exec.LookPath("go")
+	c.Assert(err, qt.IsNil)
+	t.Setenv("GOCACHE", "relative-cache")
+	var stdout, stderr strings.Builder
+	code := cli.RunContext(context.Background(), []string{
+		"serve", "--backend", filepath.Join(t.TempDir(), "gopls"),
+		"--backend-manifest", filepath.Join(t.TempDir(), "backend.json"),
+		"--go", goExecutable,
+	}, strings.NewReader(""), &stdout, &stderr, version.Info{})
+	c.Assert(code, qt.Equals, 1)
+	c.Assert(stdout.String(), qt.Equals, "")
+	c.Assert(stderr.String(), qt.Contains, "explicit GOCACHE path is invalid")
 }
 
 func TestUnavailableServiceJSON(t *testing.T) {

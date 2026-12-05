@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/gocommandguard"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/safefs"
 )
@@ -108,7 +109,11 @@ func runCommand(parent context.Context, executable, directory string, environmen
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("read-only tool command failed: %w", err)
+		cause := fmt.Errorf("read-only tool command failed: %w", err)
+		if len(arguments) != 0 && arguments[0] == "list" {
+			return nil, gocommandguard.PackageLoadError(stderr.buffer.String(), cause)
+		}
+		return nil, cause
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

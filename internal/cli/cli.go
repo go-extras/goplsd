@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -24,6 +25,7 @@ import (
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/service"
 	"github.com/go-extras/goplsd/internal/supervisor"
+	"github.com/go-extras/goplsd/internal/userdaemon"
 	"github.com/go-extras/goplsd/internal/version"
 )
 
@@ -129,7 +131,22 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		limits.IdleTTL = opt.idleTTL
 		limits.RequestTimeout = opt.requestTimeout
 		limits.PollInterval = opt.pollInterval
-		err = service.Run(ctx, service.Config{RuntimeDir: opt.runtimeDir, ConfigDir: opt.configDir, Go: opt.goPath, Environment: os.Environ(), Limits: limits, Logger: slog.New(slog.NewJSONHandler(stderr, nil))}, supervisor.Options{RuntimeDir: opt.runtimeDir, Executable: opt.backend, Manifest: opt.manifest, MaxBackends: opt.maxBackends})
+		goPath, lookupErr := exec.LookPath(opt.goPath)
+		if lookupErr != nil {
+			return fail(stderr, fmt.Errorf("configured Go launcher is unavailable: %w", lookupErr), exitFailure)
+		}
+		goPath, lookupErr = filepath.Abs(goPath)
+		if lookupErr != nil {
+			return fail(stderr, lookupErr, exitFailure)
+		}
+		environment := os.Environ()
+		captured, captureErr := userdaemon.CaptureGoEnvironment(ctx, goPath, environment)
+		if captureErr != nil {
+			return fail(stderr, captureErr, exitFailure)
+		}
+		// Workspace resolution still applies its existing environment allowlist
+		// and offline policy to foreground-specific build settings.
+		err = service.Run(ctx, service.Config{RuntimeDir: opt.runtimeDir, ConfigDir: opt.configDir, Go: goPath, Environment: append(environment, captured...), Limits: limits, Logger: slog.New(slog.NewJSONHandler(stderr, nil))}, supervisor.Options{RuntimeDir: opt.runtimeDir, Executable: opt.backend, Manifest: opt.manifest, MaxBackends: opt.maxBackends})
 		if err != nil {
 			return fail(stderr, err, exitFailure)
 		}

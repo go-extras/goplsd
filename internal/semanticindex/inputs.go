@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-extras/goplsd/internal/gocommandguard"
 	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -171,7 +172,8 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 			return nil, ErrInputBudget
 		}
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {
-			return nil, fmt.Errorf("go list: %w: %s", err, bytes.TrimSpace(stderr.buffer.Bytes()))
+			detail := strings.TrimSpace(stderr.buffer.String())
+			return nil, gocommandguard.PackageLoadError(detail, fmt.Errorf("go list: %w: %s", err, detail))
 		}
 		return nil, fmt.Errorf("go list: %w", err)
 	}

@@ -356,6 +356,7 @@ func TestConcurrentProfilesUseExplicitEnvironmentAndStableCompatibility(t *testi
 	c.Assert(contexts[0].Profile.ShardKey, qt.Equals, contexts[2].Profile.ShardKey)
 	c.Assert(contexts[0].Profile.Fingerprint, qt.Not(qt.Equals), contexts[2].Profile.Fingerprint)
 	c.Assert(contexts[0].Profile.ShardKey, qt.Not(qt.Equals), contexts[3].Profile.ShardKey)
+	c.Assert(environmentMap(contexts[3].Profile.Environment)["GOCACHE"], qt.Equals, p.Profiles["cache"].Env["GOCACHE"])
 	c.Assert(contexts[0].Profile.Fingerprint, qt.Not(qt.Equals), contexts[4].Profile.Fingerprint)
 	c.Assert(contexts[4].Profile.IndexTests, qt.IsTrue)
 	c.Assert(contexts[4].Profile.Configured["indexTests"], qt.Equals, "true")
@@ -411,6 +412,27 @@ func TestExplicitToolchainAndInconsistentResolutionFailClosed(t *testing.T) {
 	writeFixture(t, filepath.Join(root, "go.mod"), "module example.com/future\n\ngo 1.99.0\n")
 	_, err = r.Resolve(t.Context(), p, "", "", "backend")
 	c.Assert(code(t, err), qt.Equals, contract.CodeWorkspaceLoadFailed)
+}
+
+func TestUnavailableGoCacheSelectionHasItsOwnFailureCode(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := canonical(t, t.TempDir())
+	singleModule(t, root, "example.com/cache-selection")
+	blocked := filepath.Join(t.TempDir(), "not-a-directory")
+	writeFixture(t, blocked, "file")
+	mount := filepath.Join(t.TempDir(), "cache-volume")
+	c.Assert(os.Symlink(filepath.Join(t.TempDir(), "disconnected"), mount), qt.IsNil)
+	p := registration(t, root)
+	p.Discovery = "none"
+	for _, path := range []string{blocked, mount} {
+		p.Profiles = map[string]project.Profile{
+			"default": {Env: map[string]string{"GOCACHE": filepath.Join(path, "build")}},
+		}
+		_, err := testResolver(t).Resolve(t.Context(), p, "", "", "backend")
+		c.Assert(code(t, err), qt.Equals, contract.CodeCacheUnavailable)
+		c.Assert(err.Error(), qt.Not(qt.Contains), path)
+	}
 }
 
 func TestCanonicalAliasesUseOneCheckoutAndExplicitGoPath(t *testing.T) {

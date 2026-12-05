@@ -1,0 +1,60 @@
+package workspace
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/go-extras/goplsd/internal/contract"
+)
+
+func validateCacheEnvironment(environment map[string]string) error {
+	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {
+		if value := environment[key]; value != "" {
+			if !filepath.IsAbs(value) || strings.ContainsRune(value, 0) {
+				return failure(contract.CodeCacheUnavailable, nil)
+			}
+			if err := validateCachePath(value); err != nil {
+				return failure(contract.CodeCacheUnavailable, err)
+			}
+		}
+	}
+	if value := environment["GOPATH"]; value != "" {
+		for _, path := range filepath.SplitList(value) {
+			if path == "" || !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+				return failure(contract.CodeCacheUnavailable, nil)
+			}
+			if err := validateCachePath(path); err != nil {
+				return failure(contract.CodeCacheUnavailable, err)
+			}
+		}
+	}
+	return nil
+}
+
+// validateCachePath accepts a cache directory that has not been created yet,
+// but rejects a non-directory component, inaccessible ancestor, or unavailable
+// filesystem root. It never creates or modifies the selected path.
+func validateCachePath(path string) error {
+	for current := filepath.Clean(path); ; current = filepath.Dir(current) {
+		info, err := os.Stat(current)
+		switch {
+		case err == nil && info.IsDir():
+			return nil
+		case err == nil:
+			return errors.New("cache path has a non-directory component")
+		case !errors.Is(err, os.ErrNotExist):
+			return err
+		}
+		// A cache behind a dangling mount symlink is unavailable. A missing
+		// directory below an accessible parent may instead be a fresh cache.
+		if info, err := os.Lstat(current); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("cache symlink target is unavailable")
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return errors.New("cache filesystem root is unavailable")
+		}
+	}
+}

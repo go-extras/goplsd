@@ -16,6 +16,9 @@ attachment handles and `mcp --editor-session` explicitly selects their unsaved
 state. `daemon` provides optional per-user install/start/stop/update/rollback/
 uninstall operations; `shutdown` drains a foreground broker. The [runtime guide](runtime.md)
 documents command examples, configuration, routing, freshness and policy limits.
+Foreground start and daemon install/update query the selected Go SDK once for
+the documented cache paths, then freeze the safe allowlist for offline runtime
+use. `doctor` runs the same read-only package preflight used by keeper readiness.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 

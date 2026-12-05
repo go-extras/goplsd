@@ -37,7 +37,9 @@ func testService(t *testing.T) (*Service, *coldFactory) {
 	c := qt.New(t)
 	base := t.TempDir()
 	factory := &coldFactory{}
-	s, err := New(Config{RuntimeDir: filepath.Join(base, "run"), ConfigDir: filepath.Join(base, "config"), Go: testGo(t), Environment: os.Environ(), BackendIdentity: "qualified-test", Limits: manager.DefaultOptions(), Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}, factory)
+	environment := append([]string{}, os.Environ()...)
+	environment = append(environment, "GOPATH="+filepath.Join(base, "go-path"), "GOMODCACHE="+filepath.Join(base, "module-cache"), "GOCACHE="+filepath.Join(base, "build-cache"))
+	s, err := New(Config{RuntimeDir: filepath.Join(base, "run"), ConfigDir: filepath.Join(base, "config"), Go: testGo(t), Environment: environment, BackendIdentity: "qualified-test", Limits: manager.DefaultOptions(), Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}, factory)
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -100,6 +102,7 @@ func TestDoctorResolvesWithoutActivationOrCheckoutWrites(t *testing.T) {
 	root := t.TempDir()
 	module := []byte("module example.com/doctor\n\ngo 1.26.11\n")
 	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), module, 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "doctor.go"), []byte("package doctor\n"), 0o600), qt.IsNil)
 	added := s.Control(t.Context(), Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: root, Discovery: "none"}})
 	c.Assert(added.Error, qt.IsNil)
 	before, err := os.ReadDir(root)
@@ -126,6 +129,74 @@ func TestDoctorResolvesWithoutActivationOrCheckoutWrites(t *testing.T) {
 	selection, ok := errors.AsType[*bridge.SelectionError](err)
 	c.Assert(ok, qt.IsTrue)
 	c.Assert(selection.Available, qt.HasLen, 1)
+}
+
+func TestDoctorDistinguishesSDKCacheAndOfflineModuleFailures(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name        string
+		profile     project.Profile
+		source      string
+		wantCode    contract.Code
+		remediation string
+	}{
+		{
+			name:        "invalid SDK selection",
+			profile:     project.Profile{Go: filepath.Join(t.TempDir(), "missing-go")},
+			wantCode:    contract.CodeInvalidConfiguration,
+			remediation: "explicit Go executable",
+		},
+		{
+			name: "unavailable cache path",
+			profile: project.Profile{Env: map[string]string{
+				"GOCACHE": filepath.Join(t.TempDir(), "not-directory", "cache"),
+			}},
+			wantCode:    contract.CodeCacheUnavailable,
+			remediation: "cache volume",
+		},
+		{
+			name:        "module inputs absent from offline cache",
+			source:      "package doctor\nimport _ \"example.invalid/private-module\"\n",
+			wantCode:    contract.CodeModuleInputsUnavailable,
+			remediation: "GOMODCACHE",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			s, factory := testService(t)
+			root := t.TempDir()
+			if test.wantCode == contract.CodeCacheUnavailable {
+				blocked := filepath.Dir(test.profile.Env["GOCACHE"])
+				c.Assert(os.WriteFile(blocked, []byte("file"), 0o600), qt.IsNil)
+			}
+			c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/doctor-failure\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+			if test.source != "" {
+				c.Assert(os.WriteFile(filepath.Join(root, "doctor.go"), []byte(test.source), 0o600), qt.IsNil)
+			}
+			config := &project.Config{Root: root, Discovery: "none"}
+			if test.profile.Go != "" || test.profile.Env != nil {
+				config.Profiles = map[string]project.Profile{"default": test.profile}
+			}
+			added := s.Control(t.Context(), Request{Version: 1, Operation: "project.add", Config: config})
+			c.Assert(added.Error, qt.IsNil)
+			response := s.Control(t.Context(), Request{Version: 1, Operation: "doctor", Selection: bridge.Selection{Root: root}})
+			c.Assert(response.Error, qt.IsNil)
+			doctor, ok := response.Result.(Doctor)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(doctor.Healthy, qt.IsFalse)
+			c.Assert(doctor.Error, qt.IsNotNil)
+			c.Assert(doctor.Error.Code, qt.Equals, test.wantCode)
+			c.Assert(doctor.Remediation, qt.Contains, test.remediation)
+			data, err := json.Marshal(struct {
+				Error       *contract.Failure `json:"error"`
+				Remediation string            `json:"remediation"`
+			}{doctor.Error, doctor.Remediation})
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(data), qt.Not(qt.Contains), root)
+			c.Assert(string(data), qt.Not(qt.Contains), "private-module")
+			c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+		})
+	}
 }
 
 func testGo(t *testing.T) string {

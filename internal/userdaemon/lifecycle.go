@@ -27,6 +27,10 @@ func (m *Manager) Install(parent context.Context) (status Status, err error) {
 	if err != nil {
 		return status, err
 	}
+	options.Environment, err = m.capture(ctx, options.Go, options.Environment)
+	if err != nil {
+		return status, err
+	}
 	snapshot, err := m.qualify(ctx, options)
 	if err != nil {
 		return status, err
@@ -206,10 +210,11 @@ func (m *Manager) Update(parent context.Context) (status Status, err error) {
 	if options.Go == "" {
 		options.Go = old.Go
 	}
-	if options.Environment == nil {
-		options.Environment = slices.Clone(old.Environment)
-	}
 	options, err = selectedOptions(options)
+	if err != nil {
+		return status, err
+	}
+	options.Environment, err = m.capture(ctx, options.Go, options.Environment)
 	if err != nil {
 		return status, err
 	}

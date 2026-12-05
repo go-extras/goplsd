@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/gocommandguard"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/semanticindex"
 	"github.com/go-extras/goplsd/internal/watch"
@@ -224,7 +225,7 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 }
 
 func indexLoadError(identity contract.Identity, err error) error {
-	code := contract.CodeWorkspaceLoadFailed
+	code := gocommandguard.PackageLoadCode(err)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		code = contract.CodeTimeout

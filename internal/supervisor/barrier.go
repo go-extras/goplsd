@@ -15,27 +15,51 @@ import (
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/gocommandguard"
 )
 
 // Barrier validates a newly initialized keeper. The manager reconstructs the
 // keeper after an observed disk revision change, so this never pretends that a
 // generic LSP notification acknowledgement is a cache-flush primitive.
 // Ordinary compiler/type diagnostics may exist in a successfully loaded build.
-func (s *Session) Barrier(ctx context.Context) (resultErr error) {
+func (s *Session) Barrier(ctx context.Context) error {
 	if err := s.keeper.AwaitInitialLoad(ctx); err != nil {
 		return failure(contract.CodeWorkspaceLoadFailed, s.Identity(), err)
 	}
-	if !filepath.IsAbs(s.spec.GoExecutable) {
-		return failure(contract.CodeInvalidConfiguration, s.Identity(), nil)
+	if err := DiagnoseWorkspace(ctx, s.process.dir, s.spec); err != nil {
+		code := contract.CodeWorkspaceLoadFailed
+		if typed, ok := errors.AsType[*contract.Error](err); ok {
+			code = typed.Data().Code
+		}
+		return failure(code, s.Identity(), err)
 	}
-	overlay, cleanup, err := workspaceChecksumOverlay(ctx, s.process.dir, s.spec.Environment)
+	select {
+	case <-s.done:
+		return failure(contract.CodeBackendFailure, s.Identity(), nil)
+	default:
+	}
+	return nil
+}
+
+// DiagnoseWorkspace runs the same read-only package preflight used by a newly
+// initialized keeper. Doctor calls it without creating a backend session so an
+// offline cache or checksum failure has a stable, safe category before attach.
+func DiagnoseWorkspace(ctx context.Context, runtimeDir string, spec SessionSpec) (resultErr error) {
+	if !filepath.IsAbs(spec.GoExecutable) {
+		return failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+	}
+	overlay, cleanup, err := workspaceChecksumOverlay(ctx, runtimeDir, spec.Environment)
 	if err != nil {
-		return failure(contract.CodeWorkspaceLoadFailed, s.Identity(), err)
+		return failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, err)
 	}
-	defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
-	roots := append([]string(nil), s.spec.ModuleRoots...)
+	defer func() {
+		if cleanupErr := cleanup(); cleanupErr != nil {
+			resultErr = errors.Join(resultErr, failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, cleanupErr))
+		}
+	}()
+	roots := append([]string(nil), spec.ModuleRoots...)
 	if len(roots) == 0 {
-		roots = []string{s.spec.Root}
+		roots = []string{spec.Root}
 	}
 	// A go.work directory is not itself a module. Source module roots supplied
 	// by workspace resolution are the units accepted by go list ./....
@@ -49,7 +73,7 @@ func (s *Session) Barrier(ctx context.Context) (resultErr error) {
 		modules = roots
 	}
 	var flags []string
-	if value, ok := s.spec.Settings["buildFlags"]; ok {
+	if value, ok := spec.Settings["buildFlags"]; ok {
 		switch value := value.(type) {
 		case []string:
 			flags = slices.Clone(value)
@@ -57,29 +81,24 @@ func (s *Session) Barrier(ctx context.Context) (resultErr error) {
 			for _, flag := range value {
 				str, ok := flag.(string)
 				if !ok {
-					return failure(contract.CodeInvalidConfiguration, s.Identity(), nil)
+					return failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 				}
 				flags = append(flags, str)
 			}
 		default:
-			return failure(contract.CodeInvalidConfiguration, s.Identity(), nil)
+			return failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 		}
 	}
 	packages := 0
 	for _, root := range modules {
-		count, err := validatePackages(ctx, s.spec.GoExecutable, root, s.spec.Environment, flags, overlay)
+		count, err := validatePackages(ctx, spec.GoExecutable, root, spec.Environment, flags, overlay)
 		if err != nil {
-			return failure(contract.CodeWorkspaceLoadFailed, s.Identity(), err)
+			return failure(gocommandguard.PackageLoadCode(err), contract.Identity{}, err)
 		}
 		packages += count
 	}
 	if packages == 0 {
-		return failure(contract.CodeWorkspaceLoadFailed, s.Identity(), errors.New("workspace has no loaded packages"))
-	}
-	select {
-	case <-s.done:
-		return failure(contract.CodeBackendFailure, s.Identity(), nil)
-	default:
+		return failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, errors.New("workspace has no loaded packages"))
 	}
 	return nil
 }
@@ -120,14 +139,15 @@ func validatePackages(parent context.Context, goExecutable, root string, environ
 	diagnostics := &boundedOutput{maximum: 64 << 10, cancel: cancel}
 	cmd.Stdout, cmd.Stderr = output, diagnostics
 	cmd.WaitDelay = time.Second
-	if err := cmd.Run(); err != nil {
-		return 0, errors.Join(err, packageDiagnostic("package command failed", diagnostics.buffer.String()))
+	err := cmd.Run()
+	if output.exceeded || diagnostics.exceeded {
+		return 0, errors.New("package loading output limit exceeded")
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	if output.exceeded || diagnostics.exceeded {
-		return 0, errors.New("package loading output limit exceeded")
+	if err != nil {
+		return 0, errors.Join(err, packageDiagnostic("package command failed", diagnostics.buffer.String()))
 	}
 	decoder := json.NewDecoder(bytes.NewReader(output.buffer.Bytes()))
 	count := 0
@@ -160,7 +180,7 @@ func validatePackages(parent context.Context, goExecutable, root string, environ
 	return count, nil
 }
 
-// Diagnostics remain a private cause of CodeWorkspaceLoadFailed; public contract
+// Diagnostics remain a private cause of the selected failure; public contract
 // serialization does not expose repository paths or native stderr.
 func packageDiagnostic(prefix, detail string) error {
 	detail = strings.TrimSpace(detail)
@@ -170,5 +190,5 @@ func packageDiagnostic(prefix, detail string) error {
 	if detail == "" {
 		return errors.New(prefix)
 	}
-	return errors.New(prefix + ": " + detail)
+	return gocommandguard.PackageLoadError(detail, errors.New(prefix+": "+detail))
 }

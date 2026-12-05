@@ -25,7 +25,9 @@ import (
 	"github.com/go-extras/goplsd/internal/lspwire"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/service"
+	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/version"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 func TestNativeCLIStdio(t *testing.T) {
@@ -46,13 +48,13 @@ func TestNativeCLIStdio(t *testing.T) {
 	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
 	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
 	root := t.TempDir()
-	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/cli\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(root, "api.go"), []byte("package fixture\nfunc CLISentinel() {}\n"), 0o600), qt.IsNil)
 	goPath := os.Getenv("GO")
 	if goPath == "" {
 		goPath, err = exec.LookPath("go")
 		c.Assert(err, qt.IsNil)
 	}
+	seedNativeCLIModuleCache(t, ctx, goPath, root)
 	// Cleanup stops the packaged daemon through the authenticated broker
 	// command. The test deadline must not kill that process before cleanup.
 	serveCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
@@ -163,6 +165,30 @@ func TestNativeCLIStdio(t *testing.T) {
 		c.Assert(json.Valid([]byte(line)), qt.IsTrue)
 	}
 	invoke("support")
+}
+
+func seedNativeCLIModuleCache(t *testing.T, ctx context.Context, goPath, root string) {
+	t.Helper()
+	c := qt.New(t)
+	const dependency = "example.test/goplsd-cli-cache"
+	moduleCache := filepath.Join(t.TempDir(), "module cache")
+	goenv := filepath.Join(t.TempDir(), "go-env")
+	proxy := testmodule.Proxy(t, dependency, map[string]string{"dep.go": "package dependency\n"})
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/cli\n\ngo 1.26.11\n\nrequire "+dependency+" "+testmodule.Version+"\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "dependency.go"), []byte("package fixture\nimport _ \""+dependency+"\"\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "other_profile.go"), []byte("//go:build !goplsdclifixture\n\npackage fixture\nimport _ \"example.test/other-profile\"\n"), 0o600), qt.IsNil)
+	for _, args := range [][]string{{"env", "-w", "GOMODCACHE=" + moduleCache}, {"mod", "download", "-modcacherw", dependency}} {
+		// #nosec G204 G702 -- The explicitly selected SDK operates only on the owned cache and file proxy.
+		command := exec.CommandContext(ctx, goPath, args...)
+		command.Dir = root
+		command.Env = append(os.Environ(), "GOENV="+goenv, "GOMODCACHE=", "GOWORK=off", "GOFLAGS=-mod=readonly", "GOTOOLCHAIN=local",
+			"GOPROXY="+watch.PathURI(proxy), "GOSUMDB=off", "GONOPROXY=none", "GOVCS=*:off", "GOTELEMETRY=off")
+		output, err := command.CombinedOutput()
+		c.Assert(err, qt.IsNil, qt.Commentf("prepare native CLI cache: %s", output))
+	}
+	t.Setenv("GOENV", goenv)
+	t.Setenv("GOMODCACHE", "")
+	t.Setenv("GOFLAGS", "-tags=goplsdclifixture")
 }
 
 func exerciseNativeEditorCLI(t *testing.T, parent context.Context, runtimeDir, root string) {

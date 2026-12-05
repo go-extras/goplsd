@@ -123,9 +123,7 @@ func selectedOptions(options Options) (Options, error) {
 		*path = absolute
 	}
 	if options.Environment == nil {
-		options.Environment = CapturedEnvironment(os.Environ())
-	} else {
-		options.Environment = CapturedEnvironment(options.Environment)
+		options.Environment = os.Environ()
 	}
 	return options, nil
 }
