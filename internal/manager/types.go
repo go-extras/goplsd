@@ -33,6 +33,7 @@ type Spec struct {
 	ProfileKey         string         `json:"profileKey"`
 	Indexed            bool           `json:"indexed,omitempty"`
 	IndexTags          []string       `json:"-"`
+	IndexTests         bool           `json:"-"`
 	IndexGoHeaders     bool           `json:"-"`
 	ShardKey           string         `json:"shardKey"`
 	Environment        []string       `json:"-"`

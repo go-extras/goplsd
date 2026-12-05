@@ -43,6 +43,12 @@ its native oracle, and the matched broker, Go SDK, and backend. It runs independ
 gopls, retained shared gopls, and the indexed MCP CLI over the same query pairs.
 Select `--arms indexed-mcp indexed-batch independent-gopls` to compare two
 MCP calls with one batch and the same native query pair.
+Add `--index-tests` to register a test-inclusive indexed profile. Direct gopls
+arms keep their ordinary unfiltered test scope, so attach, memory, and edit
+costs are comparable to the expanded indexed graph. Omit the flag for the
+frozen non-test workload used by the existing acceptance tables.
+The [test-variant report](indexed-test-variants.md) records correctness,
+resource, and observable-edit evidence for that profile.
 Add `indexed-snapshot` to measure explicitly versioned reads. Its first
 batch verifies the current inputs and obtains the token. The warm burst reads
 that version. The save workload discards the token after writing and measures

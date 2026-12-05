@@ -115,6 +115,7 @@ type Engine struct {
 	goPath      string
 	buildKey    string
 	reuse       bool
+	tests       bool
 	layout      string
 	buildSlot   chan struct{}
 	environment []string
@@ -158,13 +159,14 @@ type Config struct {
 	MaxInputBytes int64
 	MaxInputFiles int
 	Reuse         bool
+	Tests         bool
 	Layout        string
 }
 
 // New constructs an empty index and takes a copy of the launch environment.
 func New(config Config) *Engine {
 	return &Engine{
-		goPath: config.GoExecutable, buildKey: config.BuildKey, layout: config.Layout, reuse: config.Reuse,
+		goPath: config.GoExecutable, buildKey: config.BuildKey, layout: config.Layout, reuse: config.Reuse, tests: config.Tests,
 		environment: slices.Clone(config.Environment), maxBytes: config.MaxInputBytes, maxFiles: config.MaxInputFiles, buildSlot: make(chan struct{}, 1),
 		artifacts: make(map[string]*artifact), checkouts: make(map[string]*checkout),
 		totals: Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)},
@@ -433,7 +435,14 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	stats := builder.stats
 	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact),
 		sourceImports: make(map[string]packageVersion), readSources: builder.readSources,
-		stats: stats, layout: e.layout, goHeaders: goHeaders}
+		packagePaths: make(map[string]string, len(order)), stats: stats, layout: e.layout, goHeaders: goHeaders}
+	for _, input := range order {
+		path, err := packagePath(input)
+		if err != nil {
+			return nil, err
+		}
+		batch.packagePaths[input.ImportPath] = path
+	}
 	keys := make(map[string]string, len(order))
 	set := make(packageSet, len(order))
 	for _, input := range order {

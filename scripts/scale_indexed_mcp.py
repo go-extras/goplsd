@@ -141,8 +141,11 @@ def product(args, env, runtime, arm, tree, registration_root):
         tree.add(daemon.pid, "broker")
         try:
             config = runtime / "project.json"
+            profile = {"goos": "linux", "goarch": "amd64", "cgo": "0", "gowork": "off"}
+            if args.index_tests:
+                profile["indexTests"] = True
             scale.dump(config, {"root": str(registration_root), "discovery": "git", "profiles": {
-                "default": {"goos": "linux", "goarch": "amd64", "cgo": "0", "gowork": "off"},
+                "default": profile,
             }})
             scale_request_path.control(args, runtime, env, "project", "add", "--config", config)
             yield
@@ -160,7 +163,7 @@ def agent(args, env, runtime, arm, root, tree):
     else:
         mode = "retained" if arm == SHARED else "independent"
         with scale.lsp(args, env, root, mode, runtime, tree) as peer:
-            yield oracle.Native(peer, root, ())
+            yield oracle.Native(peer, root, (), args.index_tests)
 
 
 def observe_query(client, probe):
@@ -211,7 +214,7 @@ def operation_burst(client, probes, operation, count, gate):
         if operation == "definition" and isinstance(locations, dict):
             locations = [locations]
         if operation == "references":
-            locations, excluded = oracle.project_native_references(client.root, locations)
+            locations, excluded = oracle.project_native_references(client.root, locations, client.include_tests)
         rows.append(verified_operation(
             probe, operation, locations, elapsed, number % len(probes), excluded,
         ))
@@ -297,13 +300,13 @@ def service_state(args, runtime, env):
     return state
 
 
-def source_save(row, root, fixture, expected, client, tree):
-    before, after = expected["identical"]["answers"], expected["body"]["answers"]
+def source_save(row, root, fixture, expected, client, tree, variant="body"):
+    before, after = expected["identical"]["answers"], expected[variant]["answers"]
     witness = next((i for i, (old, new) in enumerate(zip(before, after, strict=True)) if old != new), None)
     if witness is None:
         raise ValueError("saved source fixture has no distinguishable semantic answer")
     previous = client.identity if isinstance(client, IndexedMCP) else None
-    mutations = fixture["variants"]["body"]
+    mutations = fixture["variants"][variant]
     cpu = tree.cpu_seconds()
     before_write = time.monotonic_ns()
     for mutation in mutations:
@@ -314,7 +317,7 @@ def source_save(row, root, fixture, expected, client, tree):
         client.peer.send(method="workspace/didChangeWatchedFiles", params={"changes": [
             {"uri": (root / mutation["file"]).as_uri(), "type": 2} for mutation in mutations
         ]})
-    probe = shared.probes(root, fixture, expected["body"])[witness]
+    probe = shared.probes(root, fixture, expected[variant])[witness]
     for _ in range(3):
         started = time.monotonic_ns()
         if previous:
@@ -374,7 +377,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
     if not args.shared_prepared_go_caches:
         shared.seed_caches(args.prepared, runtime)
     registration_root = args.prepared / "repository"
-    if args.save_body or args.reconnect_module:
+    if args.save_body or args.save_variant or args.reconnect_module:
         checkout = runtime / "checkout"
         scale.run("git", "-c", "advice.detachedHead=false", "clone", "-q", "--no-local", registration_root, checkout,
                   env=env, timeout=args.timeout)
@@ -469,8 +472,9 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             expected_ids = [identity for identity in by_worktree for _ in range(args.clients_per_worktree)]
                             if len(set(by_worktree)) != requested or context_ids != expected_ids:
                                 raise ValueError("indexed client identities do not match the requested worktrees")
-                        if args.save_body:
-                            source_save(row, registration_root, fixture, expected, clients[0], tree)
+                        if args.save_body or args.save_variant:
+                            source_save(row, registration_root, fixture, expected, clients[0], tree,
+                                        args.save_variant or "body")
                             if arm in INDEXED_ARMS:
                                 saved_state = service_state(args, runtime, env)
                                 for key in ("externalObservationReuses", "externalObservations",
@@ -503,6 +507,7 @@ def evaluate(args):
     # experiment manifest pins another platform's executables. Exact replay is
     # still valid when the recorded tool digests are enforced above.
     if (expected["tools"] != tools or expected.get("layoutProbeSHA256")
+            or expected.get("indexTests", False) != args.index_tests
             or expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]):
         raise ValueError("fixture, oracle, and measured tools must match")
     fixture = oracle.query_fixture(args.corpus)
@@ -530,14 +535,14 @@ def evaluate(args):
                         "goplsDisk": "empty per cell", "os": "uncontrolled"},
               "requestedContexts": args.contexts, "scenarios": args.scenarios, "arms": args.arms, "repeats": args.repeats,
               "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default",
-              "serviceRequestTimeoutSeconds": args.service_request_timeout}
+              "serviceRequestTimeoutSeconds": args.service_request_timeout, "indexTests": args.index_tests}
     if args.trace_log:
         header["trace"] = {"profiles": bool(args.profiles)}
     if args.pss_by_role:
         header["samples"]["pssByRole"] = True
         header["samples"]["samplerSHA256"] = scale.digest(Path(shared.__file__))
-    if args.save_body:
-        header["saveVariant"] = "body"
+    if args.save_body or args.save_variant:
+        header["saveVariant"] = args.save_variant or "body"
     if args.reconnect_module:
         header["saveVariant"] = "module-comment-reconnect"
     cgroup = scale_worktrees.CGROUP
@@ -616,8 +621,12 @@ def main():
                         help="override the pre-sampling memory settle interval")
     parser.add_argument("--shared-prepared-go-caches", action="store_true",
                         help="reuse prepared Go build and module cache paths across cells")
+    parser.add_argument("--index-tests", action="store_true",
+                        help="include ordinary, augmented internal-test, and external-test package variants in indexed arms")
     mutation = parser.add_mutually_exclusive_group()
     mutation.add_argument("--save-body", action="store_true", help="time an oracle-verified body edit in an owned clone")
+    mutation.add_argument("--save-variant", metavar="NAME",
+                          help="time an oracle-verified named source variant in an owned clone")
     mutation.add_argument("--reconnect-module", action="store_true", help="time a verified reconnect after a go.mod comment edit")
     args = parser.parse_args()
     maximum = oracle.manifest()["comparison"]["initialWorktrees"]
@@ -629,19 +638,23 @@ def main():
         parser.error("memory settle seconds must be non-negative")
     if any(len(values) != len(set(values)) for values in (args.arms, args.scenarios, args.contexts)):
         parser.error("select unique arms, scenarios, and context counts")
-    if args.operation and (args.scenarios != ["saved"] or args.save_body or args.reconnect_module or args.trace_log
+    if args.operation and (args.scenarios != ["saved"] or args.save_body or args.save_variant
+                           or args.reconnect_module or args.trace_log
                            or any(arm in (INDEXED_BATCH, INDEXED_SNAPSHOT) for arm in args.arms)):
         parser.error("an operation cohort requires saved files, latest single-query arms, and no edit or trace workload")
     if not 1 <= args.clients_per_worktree <= 16 or (args.clients_per_worktree > 1 and
                                                    (any(arm not in INDEXED_ARMS for arm in args.arms)
-                                                    or args.save_body or args.reconnect_module or args.trace_log)):
+                                                    or args.save_body or args.save_variant
+                                                    or args.reconnect_module or args.trace_log)):
         parser.error("multiple clients require 2–16 clients per worktree and an indexed-only timing run")
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
     if args.shared_prepared_go_caches and any(not (args.prepared / name).is_dir() for name in ("gocache", "modcache")):
         parser.error("shared prepared Go caches require prepared gocache and modcache directories")
-    if (args.save_body or args.reconnect_module) and (args.contexts != [1] or args.variant != "identical"):
+    if (args.save_body or args.save_variant or args.reconnect_module) and (args.contexts != [1] or args.variant != "identical"):
         parser.error("an edit trial starts from one unchanged checkout")
+    if args.save_variant and args.save_variant not in oracle.manifest()["corpora"][args.corpus]["variants"]:
+        parser.error("the selected source variant is absent from the frozen corpus")
     if args.reconnect_module and args.scenarios != ["saved"]:
         parser.error("the module reconnect uses saved-file clients")
     if args.trace_log and (args.resume or len(args.arms) != 1 or args.arms[0] not in INDEXED_ARMS or args.contexts != [1]

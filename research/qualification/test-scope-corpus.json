@@ -1,0 +1,63 @@
+{
+  "format": 1,
+  "baseManifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+  "qualification": {
+    "recordExecutableDigests": true,
+    "goVersion": "go1.27.4",
+    "backendVersion": "v0.24.0-goplsd.2",
+    "backendRevision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+    "note": "The first oracle records exact platform executable digests; every measured process must match that oracle."
+  },
+  "corpus": {
+    "name": "x-tools-test-scope",
+    "repository": "https://github.com/golang/tools.git",
+    "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+    "license": "BSD-3-Clause",
+    "selection": "gopls/v0.24.0",
+    "queries": [
+      {
+        "file": "cmd/deadcode/deadcode.go",
+        "anchor": "packages.Load(cfg, flag.Args()...)",
+        "token": "Load",
+        "operations": ["definition", "references"],
+        "includeDeclaration": true
+      },
+      {
+        "file": "go/packages/packages.go",
+        "anchor": "func Load(cfg *Config, patterns ...string)",
+        "token": "Load",
+        "operations": ["definition", "references"],
+        "includeDeclaration": true
+      }
+    ],
+    "variants": {
+      "identical": [],
+      "body": [
+        {
+          "file": "go/packages/visit.go",
+          "old": "fmt.Fprintln(os.Stderr, err)\n\t\t\tn++",
+          "new": "fmt.Fprintln(os.Stderr, err)\n\t\t\tn += 1"
+        }
+      ],
+      "api": [
+        {
+          "file": "go/packages/visit.go",
+          "old": "func PrintErrors(pkgs []*Package) int {",
+          "new": "func PrintErrors(pkgs []*Package) int64 {"
+        },
+        {
+          "file": "go/packages/visit.go",
+          "old": "\treturn n\n}",
+          "new": "\treturn int64(n)\n}"
+        }
+      ],
+      "testReference": [
+        {
+          "file": "go/analysis/checker/checker_test.go",
+          "old": "\tpkgs, err := packages.Load(cfg, \"example.com/hello\")",
+          "new": "\t_, _ = packages.Load(cfg, \"example.com/hello\")\n\tpkgs, err := packages.Load(cfg, \"example.com/hello\")"
+        }
+      ]
+    }
+  }
+}
