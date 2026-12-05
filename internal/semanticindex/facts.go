@@ -675,9 +675,7 @@ func (b *methodBuilder) newReceiverMethodSet(receiver types.Type) *receiverMetho
 		result.searchCandidate = false
 	}
 	if named, ok := types.Unalias(base).(*types.Named); ok {
-		parameters := named.TypeParams()
-		for index := 0; index < parameters.Len(); index++ {
-			parameter := parameters.At(index)
+		for parameter := range named.TypeParams().TypeParams() {
 			constraint, ok := parameter.Constraint().Underlying().(*types.Interface)
 			if !ok || !constraint.Empty() {
 				result.refusal = methodConstraintInterface
@@ -751,11 +749,6 @@ func (m *methodIndex) finish() {
 			cmp.Compare(left.descriptor.fingerprint, right.descriptor.fingerprint),
 			cmp.Compare(left.symbol, right.symbol))
 	})
-}
-
-func methodDescriptorsMatch(left, right *methodDescriptor) bool {
-	var matcher methodfingerprint.Matcher
-	return methodDescriptorsMatchWith(&matcher, left, right)
 }
 
 func methodDescriptorsMatchWith(matcher *methodfingerprint.Matcher, left, right *methodDescriptor) bool {
@@ -832,10 +825,6 @@ func (m methodIndex) counts() (facts, memberships, receivers, entries int64) {
 		count(membership)
 	}
 	return int64(len(m.facts)), int64(len(m.memberships)), int64(len(seen)), entries
-}
-
-func methodSetsCorrespond(left, right *receiverMethodSet) (bool, methodRefusal) {
-	return methodSetsCorrespondWithSelection(left, right, nil, nil)
 }
 
 func selectedMethodsCorrespond(left, right methodFact) (bool, methodRefusal) {
