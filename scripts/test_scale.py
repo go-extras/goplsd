@@ -22,6 +22,45 @@ import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    def test_save_measurements_restore_fixture_without_same_stat_control(self):
+        calls = []
+        recorded = []
+
+        def save_probe(_peer, _path, marker, preserve_mtime):
+            calls.append((marker, preserve_mtime))
+            return {"marker": marker}
+
+        def record(name, operation):
+            recorded.append((name, operation()))
+
+        args = SimpleNamespace(include_same_stat=False)
+        with patch.object(scale_request_path, "save_probe", side_effect=save_probe):
+            scale_request_path.measure_saves(args, object(), Path("probe.go"), record)
+
+        self.assertEqual(calls, [("SaveProbe", False), ("DiskProbe", False)])
+        self.assertEqual(recorded, [("ordinary_save", {"marker": "SaveProbe"})])
+
+    def test_save_measurements_use_same_stat_control_to_restore_fixture(self):
+        calls = []
+        recorded = []
+
+        def save_probe(_peer, _path, marker, preserve_mtime):
+            calls.append((marker, preserve_mtime))
+            return {"marker": marker}
+
+        def record(name, operation):
+            recorded.append((name, operation()))
+
+        args = SimpleNamespace(include_same_stat=True)
+        with patch.object(scale_request_path, "save_probe", side_effect=save_probe):
+            scale_request_path.measure_saves(args, object(), Path("probe.go"), record)
+
+        self.assertEqual(calls, [("SaveProbe", False), ("DiskProbe", True)])
+        self.assertEqual(recorded, [
+            ("ordinary_save", {"marker": "SaveProbe"}),
+            ("same_size_mtime_save", {"marker": "DiskProbe"}),
+        ])
+
     @unittest.skipUnless(os.name == "posix" and hasattr(os, "uname") and os.uname().sysname == "Linux",
                          "mountinfo format is Linux-specific")
     def test_indexed_harness_records_deepest_linux_filesystem(self):

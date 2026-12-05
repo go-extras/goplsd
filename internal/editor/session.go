@@ -81,6 +81,7 @@ type session struct {
 	diskUnstable   bool
 	fencedDisk     watch.Snapshot // last fenced inventory while a stable observation is pending
 	watchOptions   watch.Options
+	refreshInputs  *watch.Observation[watch.Snapshot]
 	changeSource   watch.ChangeSource
 	clientURIs     map[string]string // Windows native URI to client spelling, guarded by mu
 	editorRoot     string            // validated original spelling used by this LSP client
@@ -191,6 +192,7 @@ func (s *session) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.refreshInputs = watch.NewCheckoutSnapshotObservation(options, inventory, s.recordInputScan)
 	s.mu.Lock()
 	s.inventory = inventory
 	s.info.DiskSequence = 1

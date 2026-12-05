@@ -32,6 +32,43 @@ type Binding struct {
 	releaseErr error
 }
 
+type bindingCall struct {
+	session *session
+	release func()
+	locked  bool
+}
+
+func (c *bindingCall) finish() {
+	if c == nil {
+		return
+	}
+	if c.locked {
+		c.session.unlock()
+		c.locked = false
+	}
+	if c.release != nil {
+		c.release()
+		c.release = nil
+	}
+}
+
+// observe releases the semantic lane while filesystem I/O runs, then
+// reacquires it before the caller validates the result against current editor
+// and disk sequences. Any intervening mutation makes that validation fail.
+func (c *bindingCall) observe(ctx context.Context, previous watch.Snapshot) (watch.Snapshot, error) {
+	c.session.unlock()
+	c.locked = false
+	snapshot, err := c.session.observeInputs(ctx, previous)
+	if err != nil {
+		return watch.Snapshot{}, err
+	}
+	if err = c.session.lock(ctx); err != nil {
+		return watch.Snapshot{}, err
+	}
+	c.locked = true
+	return snapshot, nil
+}
+
 func (s *session) attach(ctx context.Context, client string) (*Binding, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -100,7 +137,7 @@ func (b *Binding) connection(ctx context.Context) (*backend.MCPConnection, error
 	}
 	return b.native, nil
 }
-func (b *Binding) begin(parent context.Context, bytes int64, minSequence uint64) (context.Context, *backend.MCPConnection, manager.Metadata, func(), error) {
+func (b *Binding) begin(parent context.Context, bytes int64, minSequence uint64) (context.Context, *backend.MCPConnection, manager.Metadata, watch.Snapshot, *bindingCall, error) {
 	s := b.session
 	ctx, cancel := context.WithTimeout(parent, s.registry.limits.RequestTimeout)
 	stop := context.AfterFunc(b.ctx, cancel)
@@ -109,7 +146,7 @@ func (b *Binding) begin(parent context.Context, bytes int64, minSequence uint64)
 	if b.released || b.pending >= s.registry.limits.MaxPendingPerClient {
 		b.mu.Unlock()
 		cleanup()
-		return nil, nil, manager.Metadata{}, nil, s.failure(contract.CodeOverloaded, nil)
+		return nil, nil, manager.Metadata{}, watch.Snapshot{}, nil, s.failure(contract.CodeOverloaded, nil)
 	}
 	b.pending++
 	b.mu.Unlock()
@@ -120,7 +157,7 @@ func (b *Binding) begin(parent context.Context, bytes int64, minSequence uint64)
 		b.pending--
 		b.mu.Unlock()
 		cleanup()
-		return nil, nil, manager.Metadata{}, nil, s.failure(contract.CodeOverloaded, nil)
+		return nil, nil, manager.Metadata{}, watch.Snapshot{}, nil, s.failure(contract.CodeOverloaded, nil)
 	}
 	s.pendingCalls++
 	s.callBytes += bytes
@@ -135,28 +172,42 @@ func (b *Binding) begin(parent context.Context, bytes int64, minSequence uint64)
 		b.mu.Unlock()
 		cleanup()
 	}
-	if err := s.lock(ctx); err != nil {
-		release()
-		return nil, nil, manager.Metadata{}, nil, err
+	var observation refreshObservation
+	for attempt := 0; ; attempt++ {
+		var err error
+		observation, err = s.observeRefresh(ctx)
+		if err != nil {
+			release()
+			return nil, nil, manager.Metadata{}, watch.Snapshot{}, nil, err
+		}
+		if err = s.lock(ctx); err != nil {
+			release()
+			return nil, nil, manager.Metadata{}, watch.Snapshot{}, nil, err
+		}
+		if err = s.commitRefresh(ctx, observation); err == nil {
+			break
+		}
+		s.unlock()
+		var failure *contract.Error
+		if attempt != 0 || !errors.As(err, &failure) || failure.Data().Code != contract.CodeNotReady || ctx.Err() != nil {
+			release()
+			return nil, nil, manager.Metadata{}, watch.Snapshot{}, nil, err
+		}
 	}
-	finish := func() { s.unlock(); release() }
-	if err := s.refresh(ctx); err != nil {
-		finish()
-		return nil, nil, manager.Metadata{}, nil, err
-	}
+	call := &bindingCall{session: s, release: release, locked: true}
 	metadata := s.metadata(b.clientID)
 	if metadata.Sequence < minSequence {
-		finish()
-		return nil, nil, manager.Metadata{}, nil, s.failure(contract.CodeNotReady, nil)
+		call.finish()
+		return nil, nil, manager.Metadata{}, watch.Snapshot{}, nil, s.failure(contract.CodeNotReady, nil)
 	}
 	native, err := b.connection(ctx)
 	if err != nil {
-		finish()
-		return nil, nil, manager.Metadata{}, nil, err
+		call.finish()
+		return nil, nil, manager.Metadata{}, watch.Snapshot{}, nil, err
 	}
-	return ctx, native, metadata, finish, nil
+	return ctx, native, metadata, observation.snapshot, call, nil
 }
-func (b *Binding) accept(ctx context.Context, metadata manager.Metadata, result any) error {
+func (b *Binding) accept(ctx context.Context, call *bindingCall, metadata manager.Metadata, previous watch.Snapshot, result any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -167,7 +218,7 @@ func (b *Binding) accept(ctx context.Context, metadata manager.Metadata, result 
 	if len(raw) > b.session.registry.limits.MaxResultBytes {
 		return b.session.failure(contract.CodeResourceExhausted, nil)
 	}
-	snapshot, err := watch.Scan(ctx, b.session.watchOptions)
+	snapshot, err := call.observe(ctx, previous)
 	if err != nil {
 		return err
 	}
@@ -184,13 +235,13 @@ func (b *Binding) accept(ctx context.Context, metadata manager.Metadata, result 
 	return nil
 }
 func (b *Binding) InitializeResult(parent context.Context) (*mcp.InitializeResult, manager.Metadata, error) {
-	ctx, native, metadata, finish, err := b.begin(parent, 0, 0)
+	ctx, native, metadata, snapshot, call, err := b.begin(parent, 0, 0)
 	if err != nil {
 		return nil, metadata, err
 	}
-	defer finish()
+	defer call.finish()
 	result := native.InitializeResult()
-	if err := b.accept(ctx, metadata, result); err != nil {
+	if err := b.accept(ctx, call, metadata, snapshot, result); err != nil {
 		return nil, metadata, err
 	}
 	return result, metadata, nil
@@ -200,13 +251,13 @@ func (b *Binding) ListTools(parent context.Context, params *mcp.ListToolsParams,
 	if err != nil {
 		return nil, manager.Metadata{}, err
 	}
-	ctx, native, metadata, finish, err := b.begin(parent, int64(len(raw)), minSequence)
+	ctx, native, metadata, snapshot, call, err := b.begin(parent, int64(len(raw)), minSequence)
 	if err != nil {
 		return nil, metadata, err
 	}
-	defer finish()
+	defer call.finish()
 	result, err := native.ListTools(ctx, params)
-	if check := b.accept(ctx, metadata, result); check != nil {
+	if check := b.accept(ctx, call, metadata, snapshot, result); check != nil {
 		return nil, metadata, check
 	}
 	return result, metadata, err
@@ -219,11 +270,11 @@ func (b *Binding) CallTool(parent context.Context, params *mcp.CallToolParams, m
 	if err != nil {
 		return nil, manager.Metadata{}, err
 	}
-	ctx, native, metadata, finish, err := b.begin(parent, int64(len(raw)), minSequence)
+	ctx, native, metadata, snapshot, call, err := b.begin(parent, int64(len(raw)), minSequence)
 	if err != nil {
 		return nil, metadata, err
 	}
-	defer finish()
+	defer call.finish()
 	s := b.session
 	s.mu.Lock()
 	inventory := s.inventory
@@ -254,7 +305,7 @@ func (b *Binding) CallTool(parent context.Context, params *mcp.CallToolParams, m
 		}
 		metadata.Proposal = proposal
 	}
-	if check := b.accept(ctx, metadata, result); check != nil {
+	if check := b.accept(ctx, call, metadata, snapshot, result); check != nil {
 		return nil, metadata, check
 	}
 	return result, metadata, err
