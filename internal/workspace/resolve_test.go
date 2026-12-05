@@ -324,6 +324,7 @@ func TestConcurrentProfilesUseExplicitEnvironmentAndStableCompatibility(t *testi
 		"equal":     {GOOS: "linux", GOARCH: "amd64", CGO: "0", Tags: []string{"two", "one", "one"}},
 		"alternate": {GOOS: "windows", GOARCH: "arm64", CGO: "0", Tags: []string{"alternate"}},
 		"cache":     {GOOS: "linux", GOARCH: "amd64", CGO: "0", Env: map[string]string{"GOCACHE": canonical(t, t.TempDir())}},
+		"tests":     {GOOS: "linux", GOARCH: "amd64", CGO: "0", IndexTests: true},
 	}
 	r := testResolver(t)
 	r.environment = append(r.environment, "UNRELATED_SECRET=private-input", "GOTOOLCHAIN=auto")
@@ -339,7 +340,7 @@ func TestConcurrentProfilesUseExplicitEnvironmentAndStableCompatibility(t *testi
 		mutex.Unlock()
 		return original(ctx, executable, directory, environment, arguments)
 	}
-	names := []string{"default", "equal", "alternate", "cache"}
+	names := []string{"default", "equal", "alternate", "cache", "tests"}
 	contexts := make([]Context, len(names))
 	errorsByProfile := make([]error, len(names))
 	var group sync.WaitGroup
@@ -355,6 +356,9 @@ func TestConcurrentProfilesUseExplicitEnvironmentAndStableCompatibility(t *testi
 	c.Assert(contexts[0].Profile.ShardKey, qt.Equals, contexts[2].Profile.ShardKey)
 	c.Assert(contexts[0].Profile.Fingerprint, qt.Not(qt.Equals), contexts[2].Profile.Fingerprint)
 	c.Assert(contexts[0].Profile.ShardKey, qt.Not(qt.Equals), contexts[3].Profile.ShardKey)
+	c.Assert(contexts[0].Profile.Fingerprint, qt.Not(qt.Equals), contexts[4].Profile.Fingerprint)
+	c.Assert(contexts[4].Profile.IndexTests, qt.IsTrue)
+	c.Assert(contexts[4].Profile.Configured["indexTests"], qt.Equals, "true")
 	c.Assert(contexts[2].Profile.GOOS, qt.Equals, "windows")
 	c.Assert(contexts[2].Profile.GOARCH, qt.Equals, "arm64")
 	c.Assert(contexts[2].Profile.BuildFlags, qt.DeepEquals, []string{"-tags=alternate", "-mod=readonly"})

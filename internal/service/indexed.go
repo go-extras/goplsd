@@ -63,7 +63,7 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 	}
 	spec.Key = indexedKey(spec.Key)
 	spec.ShardKey = indexedPrefix + spec.ProfileKey
-	spec.Indexed, spec.IndexTags = true, tags
+	spec.Indexed, spec.IndexTags, spec.IndexTests = true, tags, profile.IndexTests
 	spec.IndexGoHeaders = resolved.HasDirectGoSDK() && (profile.GoVersion == "go1.26.11" || profile.GoVersion == "go1.27.4")
 	return spec, nil
 }
@@ -149,7 +149,7 @@ func (p *indexPool) acquire(spec manager.Spec) *indexGroup {
 		group = &indexGroup{epoch: p.epoch, engine: semanticindex.New(semanticindex.Config{
 			GoExecutable: spec.GoExecutable, BuildKey: spec.ProfileKey,
 			Environment: append(append([]string{}, spec.Environment...), "GOFLAGS=-mod=readonly", "GOPACKAGESDRIVER=off"),
-			Reuse:       true, Layout: "postings", MaxInputBytes: p.maxBytes, MaxInputFiles: p.maxFiles,
+			Reuse:       true, Layout: "postings", Tests: spec.IndexTests, MaxInputBytes: p.maxBytes, MaxInputFiles: p.maxFiles,
 		}), sessions: make(map[string]*indexedSession)}
 		p.groups[spec.ShardKey] = group
 	}
@@ -214,6 +214,7 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 		return nil, indexLoadError(identity, err)
 	}
 	session := &indexedSession{pool: p, group: group, shard: spec.ShardKey, root: spec.Root, checkout: publication.Checkout,
+		tags: slices.Clone(spec.IndexTags), tests: spec.IndexTests,
 		done: make(chan struct{}), closing: make(chan struct{}, 1)}
 	session.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
 	p.mu.Lock()
@@ -254,6 +255,8 @@ type indexedSession struct {
 	shard    string
 	root     string
 	checkout string
+	tags     []string
+	tests    bool
 	snapshot atomic.Pointer[indexedSnapshot]
 	done     chan struct{}
 	closing  chan struct{}

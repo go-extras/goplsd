@@ -89,6 +89,44 @@ func TestIndexedMCPReplacementRetainsPackageFacts(t *testing.T) {
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 
+func TestIndexedMCPDeclaresAndEnforcesTestScope(t *testing.T) {
+	c := qt.New(t)
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(stop)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	const source = "package fixture\n\nfunc Lookup() {}\n"
+	const testSource = "package fixture\n\nimport \"testing\"\n\nfunc TestLookup(t *testing.T) { Lookup() }\n"
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/testscope\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "fixture.go"), []byte(source), 0o600), qt.IsNil)
+	testFile := filepath.Join(root, "fixture_test.go")
+	c.Assert(os.WriteFile(testFile, []byte(testSource), 0o600), qt.IsNil)
+	s, _, runtimeDir := serveIndexedFixture(t, ctx)
+	registration := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
+		Root: root, Profiles: map[string]project.Profile{
+			"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
+			"tests":   {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off", IndexTests: true},
+		},
+	}})
+	c.Assert(registration.Error, qt.IsNil)
+	arguments := map[string]any{"uri": watch.PathURI(testFile), "byteOffset": strings.Index(testSource, "Lookup()")}
+	withoutTests, closeWithoutTests := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Profile: "default", Indexed: true})
+	defer closeWithoutTests()
+	refused, err := withoutTests.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: arguments})
+	c.Assert(err, qt.IsNil)
+	assertIndexedSnapshotFailure(t, refused, contract.CodeIndexQuery)
+	withTests, closeWithTests := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Profile: "tests", Indexed: true})
+	defer closeWithTests()
+	result := callIndexedTool(t, ctx, withTests, indexDefinition, arguments)
+	c.Assert(result.Scope.Tests, qt.IsTrue)
+	c.Assert(result.Locations, qt.HasLen, 1)
+	c.Assert(result.Locations[0].URI, qt.Equals, watch.PathURI(filepath.Join(root, "fixture.go")))
+	production := callIndexedTool(t, ctx, withoutTests, indexDefinition, map[string]any{
+		"uri": watch.PathURI(filepath.Join(root, "fixture.go")), "byteOffset": strings.Index(source, "Lookup"),
+	})
+	c.Assert(production.Scope.Tests, qt.IsFalse)
+}
+
 func TestIndexedMCPWorktreeIsolation(t *testing.T) {
 	c := qt.New(t)
 	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
@@ -459,6 +497,11 @@ func callIndexedTool(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 	c.Assert(json.Unmarshal(payload, &result), qt.IsNil)
 	c.Assert(result.Engine, qt.Equals, "shared-index")
 	c.Assert(result.Coverage, qt.Equals, "complete")
+	c.Assert(result.Scope.SavedFiles, qt.IsTrue)
+	c.Assert(result.Scope.MainModules, qt.Equals, 1)
+	c.Assert(result.Scope.GOOS, qt.Equals, "linux")
+	c.Assert(result.Scope.GOARCH, qt.Equals, "amd64")
+	c.Assert(result.Scope.CGOEnabled, qt.IsFalse)
 	return result
 }
 
@@ -488,11 +531,14 @@ func decodeIndexedBatch(t *testing.T, wire *mcp.CallToolResult, count int) ([][]
 	c.Assert(err, qt.IsNil)
 	var result struct {
 		Engine, Coverage string
+		Scope            indexScope
 		Results          []struct{ Locations []indexLocation }
 	}
 	c.Assert(json.Unmarshal(payload, &result), qt.IsNil)
 	c.Assert(result.Engine, qt.Equals, "shared-index")
 	c.Assert(result.Coverage, qt.Equals, "complete")
+	c.Assert(result.Scope.SavedFiles, qt.IsTrue)
+	c.Assert(result.Scope.MainModules, qt.Equals, 1)
 	c.Assert(result.Results, qt.HasLen, count)
 	locations := make([][]indexLocation, len(result.Results))
 	for i, item := range result.Results {

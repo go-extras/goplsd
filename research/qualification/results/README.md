@@ -26,6 +26,8 @@ the raw file.
 | `golang/tools`, ten clean worktrees, issue #52 master/candidate batch A/B | Linux amd64 | [JSON](issue52-main-ab-linux-amd64.json) | [JSON](issue52-main-ab-linux-amd64-summary.json) |
 | `golang/tools`, issue #52 candidate batch versus shared gopls | Linux amd64 | [JSON](issue52-main-direct-linux-amd64.json) | [JSON](issue52-main-direct-linux-amd64-summary.json) |
 | `golang/tools`, ten clean worktrees, native saved-file keeper master/candidate A/B | Linux amd64 | [JSON](issue52-native-keeper-ab-linux-amd64.json) | [JSON](issue52-native-keeper-ab-linux-amd64-summary.json) |
+| `golang/tools`, ten clean worktrees, test-inclusive indexed batch versus ten direct gopls processes | Linux amd64 | [JSON](indexed-test-scope-linux-amd64.json) | [JSON](indexed-test-scope-linux-amd64-summary.json) |
+| `golang/tools`, observable test-file edit, test-inclusive indexed batch versus direct gopls | Linux amd64 | [JSON](indexed-test-edit-linux-amd64.json) | [JSON](indexed-test-edit-linux-amd64-summary.json) |
 | Ptah, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-ptah-darwin-arm64.json) | [JSON](boundary-ptah-darwin-arm64-summary.json) |
 | Ptah, 10-to-11 incremental CPU | Linux arm64 | [JSON](boundary-ptah-linux-arm64.json) | [JSON](boundary-ptah-linux-arm64-summary.json) |
 | `golang/tools`, 10-to-11 incremental CPU | macOS arm64 | [JSON](boundary-x-tools-darwin-arm64.json) | [JSON](boundary-x-tools-darwin-arm64-summary.json) |
@@ -93,6 +95,12 @@ warm inventory scans per trial. The tmpfs row records
 is the retained-journal proof. Apply `CAP_SYS_PTRACE` (and the container
 runtime's narrowly required process-inspection policy) when PSS is collected;
 the reducer rejects missing steady-memory samples.
+
+The test-inclusive comparison uses the same command with `--index-tests`,
+`--arms indexed-batch independent-gopls`, and a test-inclusive oracle generated
+with `shared_index_oracle.py --index-tests`. The observable edit row selects
+`research/qualification/test-scope-corpus.json`, corpus
+`x-tools-test-scope`, and `--save-variant testReference --contexts 1`.
 
 The 10-to-11 workload records a ten-context-only control and identical,
 function-body, and API-edit additions for both arms:

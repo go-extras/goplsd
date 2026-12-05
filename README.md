@@ -226,7 +226,9 @@ that did not work.
 - **Indexed queries: saved files, definitions and references only.**
   Diagnostics, rename, and unsaved editor buffers use `goplsd mcp`.
 - **One module, analyzed as `linux/amd64` with cgo off and no `go.work`,** on
-  every host. Files behind other build constraints are not indexed.
+  every host. Files behind other build constraints are not indexed. Go test
+  variants are excluded by default; register a separate profile with
+  `"indexTests": true` when agents must navigate test files.
 - **Method references are often refused.** The index answers only when it can
   decide interface correspondence exactly. In this repository's own source, a
   references query was refused for 54 of 80 sampled methods and for none of 80

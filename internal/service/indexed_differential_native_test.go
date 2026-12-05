@@ -180,6 +180,151 @@ func TestIndexedMCPDifferentialEdits(t *testing.T) {
 	assertIndexedSnapshotFailure(t, wire, contract.CodeIndexQuery)
 }
 
+func TestIndexedMCPDifferentialTestVariants(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	limits := manager.DefaultOptions()
+	limits.PollInterval = time.Hour
+	limits.RequestTimeout = time.Minute
+	limits.InitializationTimeout = time.Minute
+	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
+		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off", IndexTests: true, Tags: []string{"testtag"}},
+	})
+	for _, name := range []string{"api.go", "external.go"} {
+		c.Assert(os.Remove(filepath.Join(f.root, name)), qt.IsNil)
+	}
+	c.Assert(os.WriteFile(filepath.Join(f.root, "go.mod"), []byte("module example.test/testvariants\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	writeIndexedTestVariantSources(t, f.root)
+	gitRun(t, ctx, f.root, "init", "-q")
+	gitRun(t, ctx, f.root, "add", ".")
+	gitRun(t, ctx, f.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", "fixture")
+	child := filepath.Join(t.TempDir(), "child")
+	gitRun(t, ctx, f.root, "worktree", "add", "-q", "-b", "test-child", child)
+	shiftedInternal := strings.Replace(testVariantInternal, "func TestInternal", "\nfunc TestInternal", 1)
+	c.Assert(os.WriteFile(filepath.Join(child, "library", "internal_test.go"), []byte(shiftedInternal), 0o600), qt.IsNil)
+
+	registrations, err := f.s.registry.List(ctx)
+	c.Assert(err, qt.IsNil)
+	config := registrations[0].Config
+	config.Discovery = "git"
+	_, err = f.s.registry.Update(ctx, registrations[0].ID, registrations[0].Revision, config)
+	c.Assert(err, qt.IsNil)
+
+	main, closeMain := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeMain()
+	beforeChild := f.s.index.status()
+	other, closeOther := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: child, Indexed: true})
+	defer closeOther()
+	afterChild := f.s.index.status()
+	c.Assert(afterChild.ArtifactHits > beforeChild.ArtifactHits, qt.IsTrue,
+		qt.Commentf("identical test variants were not reused: before=%+v after=%+v", beforeChild, afterChild))
+
+	mainResults := compareIndexedWithNative(t, ctx, f, main, f.root, testVariantProbes)
+	childResults := compareIndexedWithNative(t, ctx, f, other, child, testVariantProbes)
+	mainInternal := mainResults["internal test function"][0][0]
+	childInternal := childResults["internal test function"][0][0]
+	c.Assert(mainInternal.Range.Start.Line, qt.Not(qt.Equals), childInternal.Range.Start.Line)
+
+	scope := callIndexedTool(t, ctx, main, indexReferences, indexedProbeArguments(t, f.root, testVariantProbes[0])).Scope
+	c.Assert(scope, qt.DeepEquals, indexScope{SavedFiles: true, MainModules: 1, Tests: true,
+		GOOS: "linux", GOARCH: "amd64", BuildTags: []string{"testtag"}})
+
+	const added = "package library\nfunc AddedOnlyForTests() int { return Production() }\n"
+	addedPath := filepath.Join(f.root, "library", "added_test.go")
+	c.Assert(os.WriteFile(addedPath, []byte(added), 0o600), qt.IsNil)
+	addedProbe := differentialProbe{name: "added test", file: "library/added_test.go", anchor: "AddedOnlyForTests", identifier: "AddedOnlyForTests"}
+	compareIndexedWithNative(t, ctx, f, main, f.root, []differentialProbe{addedProbe, testVariantProbes[0]})
+
+	renamedPath := filepath.Join(f.root, "library", "renamed_test.go")
+	c.Assert(os.Rename(addedPath, renamedPath), qt.IsNil)
+	renamedProbe := addedProbe
+	renamedProbe.name, renamedProbe.file = "renamed test", "library/renamed_test.go"
+	compareIndexedWithNative(t, ctx, f, main, f.root, []differentialProbe{renamedProbe, testVariantProbes[0]})
+	c.Assert(os.Remove(renamedPath), qt.IsNil)
+	afterDelete := compareIndexedWithNative(t, ctx, f, main, f.root, []differentialProbe{testVariantProbes[0]})
+	for _, location := range afterDelete[testVariantProbes[0].name][1] {
+		c.Assert(location.URI, qt.Not(qt.Equals), watch.PathURI(renamedPath))
+	}
+
+	helperPath := filepath.Join(f.root, "testonly", "helper.go")
+	externalPath := filepath.Join(f.root, "library", "external_test.go")
+	c.Assert(os.WriteFile(helperPath, []byte(strings.Replace(testVariantHelper, "Helper", "ChangedHelper", 1)), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(externalPath, []byte(strings.ReplaceAll(testVariantExternal, "Helper", "ChangedHelper")), 0o600), qt.IsNil)
+	changedHelper := differentialProbe{name: "changed test-only dependency", file: "library/external_test.go",
+		anchor: "testonly.ChangedHelper()", identifier: "ChangedHelper"}
+	compareIndexedWithNative(t, ctx, f, main, f.root, []differentialProbe{changedHelper, testVariantProbes[0]})
+	// The sibling remains pinned to its own test-only dependency and source.
+	compareIndexedWithNative(t, ctx, f, other, child, testVariantProbes)
+}
+
+func writeIndexedTestVariantSources(t *testing.T, root string) {
+	t.Helper()
+	c := qt.New(t)
+	for _, file := range []struct{ name, contents string }{
+		{"library/library.go", testVariantProduction},
+		{"library/internal_test.go", testVariantInternal},
+		{"library/external_test.go", testVariantExternal},
+		{"library/tagged_test.go", testVariantTagged},
+		{"testonly/helper.go", testVariantHelper},
+	} {
+		path := filepath.Join(root, filepath.FromSlash(file.name))
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(file.contents), 0o600), qt.IsNil)
+	}
+}
+
+var testVariantProbes = []differentialProbe{
+	{name: "production references in tests", file: "library/library.go", anchor: "func Production", identifier: "Production"},
+	{name: "internal test function", file: "library/internal_test.go", anchor: "func TestInternal", identifier: "TestInternal"},
+	{name: "external production reference", file: "library/external_test.go", anchor: "library.Production()", identifier: "Production"},
+	{name: "test-only import", file: "library/external_test.go", anchor: "testonly.Helper()", identifier: "Helper"},
+	{name: "tagged test", file: "library/tagged_test.go", anchor: "func TaggedHelper", identifier: "TaggedHelper"},
+	{name: "example", file: "library/external_test.go", anchor: "func ExampleProduction", identifier: "ExampleProduction"},
+	{name: "benchmark", file: "library/external_test.go", anchor: "func BenchmarkProduction", identifier: "BenchmarkProduction"},
+	{name: "fuzz", file: "library/external_test.go", anchor: "func FuzzProduction", identifier: "FuzzProduction"},
+}
+
+const testVariantProduction = `package library
+
+func Production() int { return 1 }
+`
+
+const testVariantInternal = `package library
+
+import "testing"
+
+func TestInternal(t *testing.T) { _ = Production() }
+func InternalHelper() int { return Production() }
+`
+
+const testVariantExternal = `package library_test
+
+import (
+	"testing"
+
+	library "example.test/testvariants/library"
+	"example.test/testvariants/testonly"
+)
+
+func TestExternal(t *testing.T) { _, _ = library.Production(), testonly.Helper() }
+func BenchmarkProduction(b *testing.B) { _ = library.Production() }
+func FuzzProduction(f *testing.F) { f.Fuzz(func(t *testing.T) { _ = library.Production() }) }
+func ExampleProduction() { _ = library.Production() }
+`
+
+const testVariantTagged = `//go:build testtag
+
+package library
+
+func TaggedHelper() int { return Production() }
+`
+
+const testVariantHelper = `package testonly
+
+func Helper() int { return 2 }
+`
+
 func writeDifferentialSources(t *testing.T, root, application, dependency string) {
 	t.Helper()
 	c := qt.New(t)

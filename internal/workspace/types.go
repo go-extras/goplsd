@@ -53,6 +53,7 @@ type ResolvedProfile struct {
 	GOARCH            string                     `json:"goarch"`
 	CGO               string                     `json:"cgo"`
 	GOWORK            string                     `json:"gowork"`
+	IndexTests        bool                       `json:"indexTests,omitempty"`
 	Downloads         string                     `json:"downloads"`
 	ModuleMode        string                     `json:"moduleMode"`
 	BuildFlags        []string                   `json:"buildFlags,omitempty"`
