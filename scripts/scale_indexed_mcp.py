@@ -148,6 +148,8 @@ def product(args, env, runtime, arm, tree, registration_root):
             config = runtime / "project.json"
             goos, goarch = (getattr(args, "analysis_target", None) or "linux/amd64").split("/")
             profile = {"goos": goos, "goarch": goarch, "cgo": "0", "gowork": "off"}
+            if getattr(args, "workspace", False):
+                del profile["gowork"]
             if getattr(args, "index_tests", False):
                 profile["indexTests"] = True
             scale.dump(config, {"root": str(registration_root), "discovery": "git", "profiles": {
@@ -169,7 +171,8 @@ def agent(args, env, runtime, arm, root, tree):
     else:
         mode = "retained" if arm == SHARED else "independent"
         with scale.lsp(args, env, root, mode, runtime, tree) as peer:
-            yield oracle.Native(peer, root, (), getattr(args, "index_tests", False))
+            yield oracle.Native(peer, root, (), getattr(args, "index_tests", False),
+                                workspace=getattr(args, "workspace", False))
 
 
 def observe_query(client, probe):
@@ -298,7 +301,7 @@ def service_state(args, runtime, env):
     state.update({key: workspace[key] for key in ("profileEvidenceHits", "profileEvidenceMisses") if key in workspace})
     for key in ("externalBytes", "externalHashedBytes", "externalGoCandidates", "externalObservationReuses",
                 "externalObservations", "externalObservedHashedBytes", "externalObservedReusedBytes",
-                "metadataJobs", "metadataReuses", "speculativeMetadataReuses", "typeChecks",
+                "metadataJobs", "metadataReuses", "speculativeMetadataReuses", "typeChecks", "artifactEntries", "artifactHits", "groups",
                 "compilerExportLoads", "compilerExportBytes", "retainedGraphBytes",
                 "retainedExternalInventories", "retainedExternalFiles", "retainedExternalBytes", "stageNanos"):
         if key in index:
@@ -536,6 +539,7 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
             or expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]):
         raise ValueError("fixture, oracle, and measured tools must match")
     fixture = oracle.query_fixture(args.corpus)
+    args.workspace = fixture.get("workspace", False)
     build_info = scale.run(args.go, "version", "-m", args.broker)
     broker_vcs = dict(line.removeprefix("\tbuild\t").split("=", 1) for line in build_info.splitlines()
                       if line.startswith("\tbuild\tvcs.") and "=" in line)
@@ -640,7 +644,7 @@ def main():
     parser.add_argument("--contexts", nargs="+", type=int, default=[1, 5, 10])
     parser.add_argument("--clients-per-worktree", type=int, default=1, metavar="N",
                         help="connect N independent indexed MCP clients to every worktree")
-    parser.add_argument("--variant", choices=("identical", "body", "api"), default="identical")
+    parser.add_argument("--variant", default="identical")
     parser.add_argument("--worktree-state", choices=("identical", "diverged"), default="identical",
                         help="apply the fixed per-agent edits to every worktree of the primary corpus")
     parser.add_argument("--repeats", type=int, default=5)
@@ -697,6 +701,8 @@ def main():
         parser.error("an edit trial starts from one unchanged checkout")
     if args.save_variant and args.save_variant not in oracle.manifest()["corpora"][args.corpus]["variants"]:
         parser.error("the selected source variant is absent from the frozen corpus")
+    if args.variant not in oracle.manifest()["corpora"][args.corpus]["variants"]:
+        parser.error("the selected checkout variant is absent from the frozen corpus")
     if args.reconnect_module and args.scenarios != ["saved"]:
         parser.error("the module reconnect uses saved-file clients")
     if args.trace_log and (args.resume or len(args.arms) != 1 or args.arms[0] not in INDEXED_ARMS or args.contexts != [1]

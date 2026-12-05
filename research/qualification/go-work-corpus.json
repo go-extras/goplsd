@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "baseManifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+  "corpus": {
+    "name": "go-work",
+    "workspace": true,
+    "workspacePackagePairs": 24,
+    "files": {
+      "go.work": "go 1.26.11\n\nuse (\n\t./app\n\t./library\n)\n",
+      "app/go.mod": "module example.test/workspace-app\n\ngo 1.26.11\n",
+      "app/call.go": "package app\n\nimport \"example.test/workspace-library\"\n\nfunc Call() int { return library.Value() }\n",
+      "library/go.mod": "module example.test/workspace-library\n\ngo 1.26.11\n",
+      "library/value.go": "package library\n\nfunc Value() int { return 7 }\nfunc Again() int { return Value() }\n",
+      "extra/go.mod": "module example.test/workspace-extra\n\ngo 1.26.11\n",
+      "extra/use.go": "package extra\n\nimport \"example.test/workspace-library\"\n\nfunc Use() int { return library.Value() }\n"
+    },
+    "queries": [
+      {
+        "file": "app/call.go",
+        "anchor": "library.Value()",
+        "token": "Value",
+        "operations": ["definition", "references"],
+        "includeDeclaration": true
+      },
+      {
+        "file": "library/value.go",
+        "anchor": "return Value()",
+        "token": "Value",
+        "operations": ["definition", "references"],
+        "includeDeclaration": true
+      }
+    ],
+    "variants": {
+      "identical": [],
+      "membership": [
+        {
+          "file": "go.work",
+          "old": "use (\n\t./app\n\t./library\n)",
+          "new": "use (\n\t./app\n\t./library\n\t./extra\n)"
+        }
+      ]
+    }
+  },
+  "qualification": {"recordExecutableDigests": true}
+}
