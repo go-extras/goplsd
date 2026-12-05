@@ -8,7 +8,7 @@ must stand on its own and use absolute links.
 Versions before 1.0.0 follow the initial-development rule of semantic
 versioning: a minor version may change commands, flags, or protocol details.
 
-## v0.1.0 - 2026-12-04
+## v0.1.0 - 2026-12-05
 
 First published release of goplsd, a per-user service that shares Go code
 intelligence across projects, Git worktrees, editors, and AI agents.
@@ -44,6 +44,12 @@ one shared gopls daemon serving the same ten worktrees:
   of 47 s on Linux.
 - CPU to admit an eleventh identical worktree: 3.4 s instead of 35.8 s on
   macOS, and 0.5 s instead of 44.4 s on Linux.
+- A definition plus its references, p95: 419 ms instead of 664 ms on macOS,
+  and 29 ms instead of 1,323 ms on Linux.
+
+These are results of `goplsd mcp --indexed`. Plain `goplsd mcp` keeps one
+gopls session per checkout and uses about as much memory as one shared gopls
+daemon.
 
 On the public `golang/tools` corpus, two hours of continuous edits with one
 editor and ten agents (more than 6,300 edits on each platform) returned no
@@ -63,9 +69,17 @@ reproduction commands are in the
   saved files only, and definition and references queries only. Diagnostics,
   refactoring, and unsaved editor buffers need ordinary `goplsd mcp` or an
   explicit editor attachment.
+- References to methods are often refused by the index. It answers only when
+  it can decide interface correspondence exactly; the refusal is explicit, and
+  `goplsd mcp` answers the same query.
 - A single warm definition lookup can be faster through direct gopls than
   through the indexed path. The indexed path is built for many agents and
   batched lookups.
+- With `goplsd mcp`, a saved edit rebuilds the gopls session of that checkout,
+  so the first query after an edit waits for a workspace load.
+- A file counts as unchanged when its modification time and size match; files
+  younger than two seconds are read again. An edit that restores both the old
+  modification time and the old size is not detected.
 - The index lives in memory. The first indexed attach after a daemon start
   builds it, which took 5 to 40 seconds in the measured cold starts and can
   take longer on a slow machine.

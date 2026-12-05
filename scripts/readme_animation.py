@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Render the two README animations.
 
-hero.gif       ten gopls processes become one shared index, eight seconds
+hero.gif       ten gopls processes become one shared index, then the measured
+               results next to one shared gopls daemon, fifteen seconds
 evolution.gif  how goplsd got from ten gopls to v0.1.0, seven stages
 
 Each frame is an SVG built by frame(t) and rasterized with rsvg-convert;
@@ -16,6 +17,7 @@ Sources for the numbers, all under docs/:
   stage 5        indexed-mcp-pilot.md, agent-worktree-results.md,
                  request-inventory-optimization.md, darwin-bulk-fd.md
   stage 6        indexed-agent-acceptance.md, in-memory-optimization-completion.md
+The hero uses the stage 1 and stage 7 numbers and the two-hour run of stage 6.
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+
+from readme_figures import PANELS, number
 
 W, H, FPS = 960, 540, 12.5
 FONT = "Helvetica Neue, Helvetica, Arial, sans-serif"
@@ -287,10 +291,7 @@ def stage_six(t):
     for index, (criterion, result) in enumerate(CRITERIA):
         shown = min(opacity, span(t, start + 0.5 + index * 0.3, 0.35))
         y = 252 + index * 34
-        out.append(circle(72, y - 5, 9, GOOD, shown))
-        if shown > 0.01:
-            out.append(f'<path d="M67.5,{y - 5} l3.2,3.4 l6.2,-7" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" '
-                       f'stroke-linejoin="round" opacity="{shown:.2f}"/>')
+        out.append(check(72, y - 5, shown))
         out.append(text(94, y, criterion, 16, INK, opacity=shown))
         out.append(text(400, y, result, 16, MUTED, opacity=shown))
     side = min(opacity, span(t, start + 2.4, 0.5))
@@ -304,11 +305,18 @@ def stage_six(t):
     return out
 
 
-FINAL = [
-    ("Memory", 10640, 475, "MiB", "22x less"),
-    ("Attach ten agents", 128.34, 37.27, "s", "3.4x faster"),
-    ("CPU for an 11th worktree", 35.77, 3.40, "s", "10.5x less"),
-]
+# The same rows as the static results figure: label, unit, shared gopls,
+# goplsd indexed, stated factor.
+FINAL = PANELS["macOS arm64"]
+
+
+def check(x, y, opacity):
+    """A pass mark: status color with an icon, always next to its label."""
+    if opacity <= 0.01:
+        return ""
+    return (circle(x, y, 9, GOOD, opacity)
+            + f'<path d="M{x - 4.5:.1f},{y:.1f} l3.2,3.4 l6.2,-7" fill="none" stroke="#ffffff" stroke-width="2" '
+              f'stroke-linecap="round" stroke-linejoin="round" opacity="{opacity:.2f}"/>')
 
 
 def stage_seven(t):
@@ -318,17 +326,17 @@ def stage_seven(t):
     opacity = span(t, start + 0.2, 0.5)
     out = [text(60, 206, "v0.1.0: ten agents on one shared index", 26, INK, 700, opacity=opacity),
            text(60, 234, "macOS arm64, against one shared gopls daemon", 16, MUTED, opacity=opacity)]
-    for index, (label, control, measured, unit, factor) in enumerate(FINAL):
-        y = 276 + index * 70
-        grow = span(t, start + 0.6 + index * 0.35, 0.8)
-        scale = 430 / control
-        out.append(text(60, y, label, 15, INK, 700, opacity=opacity))
-        out.append(rect(60, y + 10, control * scale * grow, 12, CONTROL, 3, opacity))
-        out.append(text(60 + control * scale * grow + 8, y + 21, f"{control:,.0f} {unit}" if control >= 100 else f"{control:.1f} {unit}", 13, MUTED, opacity=opacity * grow))
+    for index, (label, unit, control, measured, factor) in enumerate(FINAL):
+        y = 276 + index * 54                 # row center; the label sits left of its two bars
+        grow = span(t, start + 0.6 + index * 0.3, 0.8)
+        left, scale = 284, 370 / control
+        out.append(text(60, y + 5, label, 15, INK, 700, opacity=opacity))
+        out.append(rect(left, y - 14, control * scale * grow, 12, CONTROL, 3, opacity))
+        out.append(text(left + control * scale * grow + 8, y - 3, f"{number(control)} {unit}", 13, MUTED, opacity=opacity * grow))
         width = max(measured * scale * grow, 3 * grow)
-        out.append(rect(60, y + 28, width, 12, ACCENT, 3, opacity))
-        out.append(text(60 + width + 8, y + 39, f"{measured:,.0f} {unit}" if measured >= 100 else f"{measured:.1f} {unit}", 13, INK, 700, opacity=opacity * grow))
-        out.append(text(900, y + 34, factor, 30, INK, 700, anchor="end", opacity=min(opacity, span(t, start + 1.3 + index * 0.35, 0.5))))
+        out.append(rect(left, y + 2, width, 12, ACCENT, 3, opacity))
+        out.append(text(left + width + 8, y + 13, f"{number(measured)} {unit}", 13, INK, 700, opacity=opacity * grow))
+        out.append(text(900, y + 10, factor, 28, INK, 700, anchor="end", opacity=min(opacity, span(t, start + 1.3 + index * 0.3, 0.5))))
     link = span(t, start + 3.0, 0.6)
     out.append(rect(60, 482, 840, 36, PANEL, 8, link))
     out.append(text(480, 506, "github.com/go-extras/goplsd", 16, INK, 700, anchor="middle", opacity=link))
@@ -345,38 +353,81 @@ def frame(t):
             + "\n".join(part for part in body if part) + "\n</svg>\n")
 
 
-HERO_H, HERO_DURATION = 380, 8.0
+HERO_H, HERO_DURATION = 380, 15.2
+HERO_SWITCH = 6.8                        # the memory scene hands over to the results
 HERO_CENTER = (250.0, 196.0)
 HERO_GRID = [(HERO_CENTER[0] - 136 + column * 68, HERO_CENTER[1] - 34 + row * 68) for row in range(2) for column in range(5)]
 
 
-def hero_frame(t):
-    """The short loop at the top of the README: 23,994 MiB becomes 475 MiB."""
+def hero_memory(t):
+    """First scene: 23,994 MiB becomes 475 MiB, drawn to one memory scale."""
+    leave = 1 - span(t, HERO_SWITCH, 0.45)
+    if leave <= 0.01:
+        return []
     shrink = span(t, 2.4, 1.3)
-    out = [f'<rect width="{W}" height="{HERO_H}" fill="{BG}"/>',
-           text(40, 46, "goplsd", 24, INK, 700),
-           text(128, 46, "ten agents, ten Git worktrees, one Go repository", 18, MUTED)]
+    out = []
     for index, (x, y) in enumerate(HERO_GRID):
         arrive = span(t, 0.1 + index * 0.07, 0.3)
-        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{UNIT_RADIUS:.1f}" fill="none" stroke="{RULE}" stroke-width="1" opacity="{shrink:.2f}"/>')
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{UNIT_RADIUS:.1f}" fill="none" stroke="{RULE}" stroke-width="1" opacity="{shrink * leave:.2f}"/>')
         radius = UNIT_RADIUS * arrive * (1 - shrink)
-        out.append(circle(lerp(x, HERO_CENTER[0], shrink), lerp(y, HERO_CENTER[1], shrink), radius, CONTROL, 1 - shrink))
-    out.append(circle(HERO_CENTER[0], HERO_CENTER[1], INDEX_RADIUS * span(t, 3.0, 0.7), ACCENT, stroke=BG))
+        out.append(circle(lerp(x, HERO_CENTER[0], shrink), lerp(y, HERO_CENTER[1], shrink), radius, CONTROL, (1 - shrink) * leave))
+    out.append(circle(HERO_CENTER[0], HERO_CENTER[1], INDEX_RADIUS * span(t, 3.0, 0.7), ACCENT, leave, stroke=BG))
     for index in range(10):
         angle = -math.pi / 2 + index * math.pi / 5
-        out.append(circle(HERO_CENTER[0] + 24 * math.cos(angle), HERO_CENTER[1] + 24 * math.sin(angle), 2.6, "#6cb6ff", span(t, 3.6 + index * 0.05, 0.3)))
-    before = 1 - span(t, 2.4, 0.5)
-    after = span(t, 3.3, 0.5)
+        out.append(circle(HERO_CENTER[0] + 24 * math.cos(angle), HERO_CENTER[1] + 24 * math.sin(angle), 2.6, "#6cb6ff", span(t, 3.6 + index * 0.05, 0.3) * leave))
+    before = (1 - span(t, 2.4, 0.5)) * leave
+    after = span(t, 3.3, 0.5) * leave
     out.append(text(HERO_CENTER[0], 330, "ten gopls processes", 15, INK, 700, anchor="middle", opacity=before))
     out.append(text(HERO_CENTER[0], 330, "one goplsd: a shared index and ten sets of changes", 15, INK, 700, anchor="middle", opacity=after))
     out.append(text(HERO_CENTER[0], 352, "outline: the ten gopls processes at the same scale", 13, MUTED, anchor="middle", opacity=after))
     value = lerp(lerp(0, SEPARATE, span(t, 0.2, 1.2)), INDEXED, span(t, 2.4, 1.6))
-    out.append(text(500, 150, "Memory for all ten", 20, MUTED))
-    out.append(text(500, 226, count(value) + " MiB", 68, INK, 700))
+    out.append(text(500, 150, "Memory for all ten", 20, MUTED, opacity=leave))
+    out.append(text(500, 226, count(value) + " MiB", 68, INK, 700, opacity=leave))
     out.append(text(500, 270, "Every agent starts its own gopls.", 18, MUTED, opacity=min(span(t, 0.9, 0.4), before)))
     out.append(text(500, 270, "Each package is analyzed once and shared.", 18, MUTED, opacity=after))
-    out.append(text(500, 298, "One shared gopls daemon needs 10,640 MiB.", 18, MUTED, opacity=span(t, 4.3, 0.5)))
-    out.append(text(500, 326, "goplsd needs 95.5% less, with the same answers.", 18, INK, 700, opacity=span(t, 5.0, 0.5)))
+    out.append(text(500, 298, "One shared gopls daemon needs 10,640 MiB.", 18, MUTED, opacity=span(t, 4.3, 0.5) * leave))
+    out.append(text(500, 326, "goplsd needs 95.5% less, with the same answers.", 18, INK, 700, opacity=span(t, 5.0, 0.5) * leave))
+    return out
+
+
+def hero_results(t):
+    """Second scene: the four measured results and the two-hour run."""
+    enter = span(t, HERO_SWITCH + 0.35, 0.5)
+    if enter <= 0.01:
+        return []
+    out = [text(40, 98, "Against one shared gopls daemon", 20, INK, 700, opacity=enter),
+           rect(430, 85, 12, 12, CONTROL, 2, enter), text(448, 96, "shared gopls", 14, MUTED, opacity=enter),
+           rect(550, 85, 12, 12, ACCENT, 2, enter), text(568, 96, "goplsd mcp --indexed", 14, MUTED, opacity=enter),
+           text(W - 40, 96, "macOS arm64", 14, MUTED, anchor="end", opacity=enter)]
+    width, gap, top, height = 208.0, 16.0, 116.0, 166.0
+    for index, (label, unit, control, measured, factor) in enumerate(FINAL):
+        x = 40 + index * (width + gap)
+        at = HERO_SWITCH + 0.7 + index * 0.55
+        shown = span(t, at, 0.4)
+        grow = span(t, at + 0.15, 0.7)
+        scale = (width - 28 - 82) / control
+        out.append(rect(x, top, width, height, PANEL, 10, shown))
+        out.append(text(x + 14, top + 28, label, 13, INK, 700, opacity=shown))
+        out.append(rect(x + 14, top + 44, control * scale * grow, 14, CONTROL, 3, shown))
+        out.append(text(x + 14 + control * scale * grow + 7, top + 56, f"{number(control)} {unit}", 13, MUTED, opacity=shown * grow))
+        bar = max(measured * scale * grow, 3 * grow)
+        out.append(rect(x + 14, top + 66, bar, 14, ACCENT, 3, shown))
+        out.append(text(x + 14 + bar + 7, top + 78, f"{number(measured)} {unit}", 13, INK, 700, opacity=shown * grow))
+        out.append(text(x + 14, top + 136, factor, 32, INK, 700, opacity=min(shown, span(t, at + 0.7, 0.45))))
+    proof = span(t, HERO_SWITCH + 3.8, 0.5)
+    out.append(check(50, 318, proof))
+    out.append(text(68, 324, "0 wrong answers in 6,359 edits", 18, INK, 700, opacity=proof))
+    out.append(text(344, 324, "two hours on golang/tools, ten agents and one editor", 15, MUTED, opacity=proof))
+    out.append(text(40, 356, "One MCP entry works in every worktree. macOS, Linux and Windows.", 15, MUTED, opacity=span(t, HERO_SWITCH + 4.5, 0.5)))
+    return out
+
+
+def hero_frame(t):
+    """The loop at the top of the README: the memory change, then every measured result."""
+    out = [f'<rect width="{W}" height="{HERO_H}" fill="{BG}"/>',
+           text(40, 46, "goplsd", 24, INK, 700),
+           text(128, 46, "ten agents, ten Git worktrees, one Go repository", 18, MUTED)]
+    out += hero_memory(t) + hero_results(t)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {HERO_H}" width="{W}" height="{HERO_H}">\n'
             + "\n".join(part for part in out if part) + "\n</svg>\n")
 

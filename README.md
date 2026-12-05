@@ -9,7 +9,7 @@
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-informational)](docs/releases.md#supported-target-policy)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-<img src="docs/readme/hero.gif" width="880" alt="Animation: ten gopls processes that hold 23,994 MiB for ten agents in ten worktrees shrink to one goplsd that holds 475 MiB; one shared gopls daemon needs 10,640 MiB">
+<img src="docs/readme/hero.gif" width="880" alt="Animation in two scenes. First, ten gopls processes that hold 23,994 MiB for ten agents in ten worktrees shrink to one goplsd index that holds 475 MiB. Then four results against one shared gopls daemon on macOS arm64: memory 10,640 MiB against 475 MiB, attaching ten agents 128.3 s against 37.3 s, CPU for an eleventh worktree 35.8 s against 3.4 s, and p95 of a definition plus references 663.8 ms against 419.3 ms. No wrong answer in 6,359 edits">
 
 </div>
 
@@ -22,10 +22,16 @@ only the differences per checkout.
   with one shared gopls daemon.
 - **3.4x faster** to attach all ten agents, and **10.5x less CPU** to add an
   eleventh worktree.
+- **p95 latency 1.6x lower** for a definition plus its references.
 - **No wrong answer in 6,359 edits** during a two-hour run on `golang/tools`
   with ten agents and an editor.
 - Agents connect over MCP stdio (tested with Claude Code), editors through
   `goplsd lsp`.
+
+The numbers are for the shared index, `goplsd mcp --indexed`, which step 4
+below turns on. Plain `goplsd mcp` gives an agent the whole gopls tool set and
+uses about as much memory as one shared gopls daemon (4.9% less when we
+measured it).
 
 ## Try it in two minutes
 
@@ -49,33 +55,8 @@ export GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
 ```
 
 ```sh
-# 3. In another terminal: register a repository. Its Git worktrees are found automatically.
-~/goplsd/bin/goplsd project add --root /path/to/repo
-
-# 4. Give it to your agent. The agent's working directory selects the worktree.
-claude mcp add goplsd -- ~/goplsd/bin/goplsd mcp
-```
-
-Other MCP clients take the same command and arguments. goplsd speaks MCP
-protocol version `2025-11-25`:
-
-```json
-{ "command": "/Users/you/goplsd/bin/goplsd", "args": ["mcp"] }
-```
-
-That is the native path: the gopls MCP tools, with one warm session per
-checkout shared by every agent that works there. Step 2 exports the two cache
-locations because the service does not read `go env -w` settings. To keep the
-service running across logins, use `goplsd daemon install` from the
-[installation guide](docs/install.md).
-
-<details>
-<summary><b>Turn on the shared index for parallel agents</b></summary>
-
-The index needs a build profile that it supports. Register the project with
-one, then start agents with `--indexed`:
-
-```sh
+# 3. In another terminal: register a repository with the build profile that
+#    the shared index needs. Its Git worktrees are found automatically.
 cat > project.json <<'EOF'
 {
   "name": "repo",
@@ -89,19 +70,44 @@ cat > project.json <<'EOF'
 }
 EOF
 ~/goplsd/bin/goplsd project add --config project.json
+
+# 4. Give both paths to your agent. Its working directory selects the worktree.
 claude mcp add goplsd-index -- ~/goplsd/bin/goplsd mcp --indexed --profile index
+claude mcp add goplsd -- ~/goplsd/bin/goplsd mcp
 ```
 
-If the repository is already registered, apply the same file with
-`goplsd project update --id ID --revision N --config project.json`; `goplsd
-project list --json` prints both values.
+`goplsd-index` is the shared index that the numbers above measure. The agent
+gets three tools: `goplsd_index_definition`, `goplsd_index_references`, and
+`goplsd_index_batch`, which answers up to 16 lookups from one verified
+snapshot. The first indexed attach after the service starts builds the index.
 
-The agent gets three tools: `goplsd_index_definition`,
-`goplsd_index_references`, and `goplsd_index_batch`, which answers up to 16
-lookups from one verified snapshot. Read [Limits](#limits) before relying on
-it: the index covers a narrower set of queries than gopls.
+`goplsd` is the native path: the gopls MCP tools (search, references,
+diagnostics, rename proposals) with one warm session per checkout, shared by
+every agent that works there. It answers what the index refuses. Each checkout
+that uses it holds a full gopls analysis, so the memory result applies to
+agents that stay on the index.
 
-</details>
+The index covers a narrower set of queries than gopls, and it needs one Go
+module at the repository root. Another layout gets `unsupported_index_profile`
+from `goplsd-index` and still works through the native entry. Read
+[Limits](#limits) before relying on it.
+
+Other MCP clients take the same commands and arguments. goplsd speaks MCP
+protocol version `2025-11-25`:
+
+```json
+{
+  "goplsd-index": { "command": "/Users/you/goplsd/bin/goplsd", "args": ["mcp", "--indexed", "--profile", "index"] },
+  "goplsd": { "command": "/Users/you/goplsd/bin/goplsd", "args": ["mcp"] }
+}
+```
+
+Step 2 exports the two cache locations because the service does not read
+`go env -w` settings. To keep the service running across logins, use
+`goplsd daemon install` from the [installation guide](docs/install.md). If the
+repository is already registered, apply the file with
+`goplsd project update --id ID --revision N --config project.json`;
+`goplsd project list --json` prints both values.
 
 ## What you get
 
