@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/backend"
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/gocommandguard"
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/localipc"
 )
@@ -342,6 +343,9 @@ func TestPackageLoadDiagnosticRemainsPrivateAndBounded(t *testing.T) {
 	_, err := validatePackages(t.Context(), fixtureGoExecutable(t), root, environment, nil, "")
 	if err == nil || !strings.Contains(err.Error(), "example.invalid/missing-private-import") {
 		t.Fatal("missing import diagnostic lost", err)
+	}
+	if code := gocommandguard.PackageLoadCode(err); code != contract.CodeModuleInputsUnavailable {
+		t.Fatalf("missing module inputs code = %s, want %s", code, contract.CodeModuleInputsUnavailable)
 	}
 	public := failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, err)
 	if strings.Contains(public.Error(), "missing-private-import") {

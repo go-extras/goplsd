@@ -160,13 +160,21 @@ an unmanaged conflicting definition, modified owned definition or active runtime
 belonging to a different service. It does not repair these by killing a PID or
 deleting unknown files.
 
-Only documented environment variables are captured: `PATH`, home/user-profile
-directories, temporary directories, Windows system directories, `GOPATH`,
-`GOCACHE`, `GOMODCACHE`, `LANG` and `LC_ALL`. Arbitrary shell variables and
-credentials are not persisted. Workspace-specific Go target/build configuration
-belongs to registered profiles. Module/toolchain downloads remain disabled by
-the managed workspace policy. Install with the intended Go SDK and inspect the
-effective profile using `goplsd doctor --root /absolute/path/project`.
+Install and update ask the explicitly selected Go SDK once for `GOPATH`,
+`GOCACHE` and `GOMODCACHE`. This includes values saved by `go env -w` even when
+the launching shell does not export them. An exported value at install or update
+wins over the Go env file, including a file explicitly selected through `GOENV`.
+An explicit project profile wins when that project is resolved. Rollback restores
+the previously captured paths.
+
+Only documented environment variables are persisted: `PATH`, home/user-profile
+directories, temporary directories, Windows system directories, the three Go
+paths above, `LANG` and `LC_ALL`. `GOENV`, arbitrary values from its file, shell
+variables and credentials are not copied. Foreground `serve` performs the same
+one-time import for its process lifetime. Ordinary workspace commands then use
+the frozen values with `GOENV=off`, `GOTOOLCHAIN=local`, and downloads disabled.
+Install with the intended Go SDK and run
+`goplsd doctor --root /absolute/path/project` before attaching clients.
 
 ## Update, rollback and interruption
 

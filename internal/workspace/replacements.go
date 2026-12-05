@@ -39,7 +39,7 @@ func (r *Resolver) selectedLocalReplacements(ctx context.Context, profile Resolv
 	arguments = append(arguments, "all")
 	data, err := r.command(ctx, profile.GoPath, root, profile.Environment, arguments)
 	if err != nil {
-		return nil, failure(contract.CodeWorkspaceLoadFailed, err)
+		return nil, failure(gocommandguard.PackageLoadCode(err), err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	var paths []string

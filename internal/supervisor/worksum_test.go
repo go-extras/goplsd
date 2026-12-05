@@ -7,9 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/gocommandguard"
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/watch"
@@ -89,16 +92,22 @@ func TestWorkspaceChecksumGuard(t *testing.T) {
 		if err := cleanup(); err != nil {
 			t.Fatal(err)
 		}
+		diagnoseErr := DiagnoseWorkspace(ctx, runtimeDir, SessionSpec{Root: module, ModuleRoots: []string{module}, GoExecutable: goExecutable, Environment: environment})
 		// #nosec G304 -- Verifies the owned fixture's exact checksum bytes after validation.
 		actual, readErr := os.ReadFile(sum)
 		if !exists {
 			if loadErr == nil || !errors.Is(readErr, os.ErrNotExist) {
 				t.Fatalf("guard allowed mutation: load=%v read=%v", loadErr, readErr)
 			}
-		} else {
-			if loadErr != nil || count != 1 || readErr != nil || !bytes.Equal(expected, actual) {
-				t.Fatalf("existing checksum semantics changed: count=%d load=%v read=%v", count, loadErr, readErr)
+			if code := gocommandguard.PackageLoadCode(loadErr); code != contract.CodeWorkspaceChecksumMissing {
+				t.Fatalf("missing workspace checksum code = %s, want %s: %v", code, contract.CodeWorkspaceChecksumMissing, loadErr)
 			}
+			typed, ok := errors.AsType[*contract.Error](diagnoseErr)
+			if !ok || typed.Data().Code != contract.CodeWorkspaceChecksumMissing || strings.Contains(typed.Error(), root) || strings.Contains(typed.Error(), dependency) {
+				t.Fatalf("unsafe or unstructured workspace diagnosis: %T %v", diagnoseErr, diagnoseErr)
+			}
+		} else if loadErr != nil || diagnoseErr != nil || count != 1 || readErr != nil || !bytes.Equal(expected, actual) {
+			t.Fatalf("existing checksum semantics changed: count=%d load=%v diagnose=%v read=%v", count, loadErr, diagnoseErr, readErr)
 		}
 	}
 }

@@ -129,6 +129,12 @@ func remediation(err error) string {
 		return "Build the pinned private backend and select its matching manifest; stock gopls is for comparison only."
 	case contract.CodeWorkspaceLoadFailed:
 		return "Inspect go.mod, go.work and local replacements; install required dependencies separately, then reconnect."
+	case contract.CodeCacheUnavailable:
+		return "Restore the selected cache volume or reinstall/update with the intended Go SDK and cache paths; then rerun doctor."
+	case contract.CodeModuleInputsUnavailable:
+		return "Use a separate trusted Go operation to populate the selected GOMODCACHE and prepare required go.sum entries, then rerun doctor."
+	case contract.CodeWorkspaceChecksumMissing:
+		return "Run go work sync or another reviewed Go command outside goplsd to update go.work.sum, then rerun doctor."
 	case contract.CodeStaleGeneration:
 		return "Reconnect to resolve the current checkout incarnation, workspace configuration and backend epoch."
 	case contract.CodePermissionDenied:

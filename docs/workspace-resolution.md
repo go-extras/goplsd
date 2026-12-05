@@ -116,9 +116,11 @@ resolution revision or context ID.
 
 ## Named profiles and compatibility
 
-Configuration precedence is deterministic: captured Go environment, explicit
-profile environment, then dedicated profile fields (`goos`, `goarch`, `cgo`,
-`gowork`). The configured Go executable overrides the service's selected Go.
+Configuration precedence is deterministic: the selected SDK's setup-time
+`GOPATH`/`GOMODCACHE`/`GOCACHE` values (with exported command values taking
+precedence over `go env -w`), explicit profile environment, then dedicated
+profile fields (`goos`, `goarch`, `cgo`, `gowork`). The configured Go executable
+overrides the service's selected Go.
 Resolution verifies its reported SDK and uses that SDK's actual `bin/go`, rather
 than assuming changing a subprocess's `PATH` changes executable lookup. Environment
 keys are normalized case-insensitively on Windows.

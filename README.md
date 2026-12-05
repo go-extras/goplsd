@@ -48,12 +48,18 @@ shasum -a 256 -c "goplsd_${v}_$t.sha256" && unzip -q "goplsd_${v}_$t.zip" -d ~/g
 
 # 2. Start the service (leave it running). It keeps eight contexts by default,
 #    one per worktree and MCP entry; 12 leaves room for ten worktrees.
+#    The v0.1.1 binaries above require explicit cache exports.
 export GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
 ~/goplsd/bin/goplsd serve --max-contexts 12 \
   --backend ~/goplsd/bin/gopls \
   --backend-manifest ~/goplsd/bin/gopls.manifest.json \
   --go "$(go env GOROOT)/bin/go"
 ```
+
+Builds from current source ask the selected Go SDK once for `GOPATH`,
+`GOMODCACHE`, and `GOCACHE`, including values configured with `go env -w`.
+They freeze those paths for semantic work with `GOENV=off`. The exports in
+step 2 are only needed for the v0.1.1 binaries used in this example.
 
 ```sh
 # 3. In another terminal: register a repository with the build profile that
@@ -133,8 +139,7 @@ entries need 20 contexts, and that is ten gopls sessions. Editor sessions
 from `goplsd lsp` do not use these contexts. They are counted separately
 against the same number, and each one is a gopls session too.
 
-Step 2 exports the two cache locations because the service does not read
-`go env -w` settings. To keep the service running across logins, use
+To keep the service running across logins, use
 `goplsd daemon install` from the [installation guide](docs/install.md). If the
 repository is already registered, apply the file with
 `goplsd project update --id ID --revision N --config project.json`;

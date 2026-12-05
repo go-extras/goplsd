@@ -44,6 +44,9 @@ func newFixtureManager(t *testing.T) *fixtureManager {
 	m, err := New(options)
 	c.Assert(err, qt.IsNil)
 	fixture := &fixtureManager{manager: m}
+	m.capture = func(_ context.Context, _ string, environment []string) ([]string, error) {
+		return CapturedEnvironment(environment), nil
+	}
 	m.qualify = func(ctx context.Context, options Options) (Snapshot, error) {
 		daemon, err := digestFile(ctx, options.Executable)
 		if err != nil {

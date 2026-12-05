@@ -96,6 +96,9 @@ are omitted from errors.
 | `stale_generation` | Request/reply belongs to an obsolete incarnation | Yes |
 | `not_ready` | Required semantic evidence is missing | Yes |
 | `workspace_load_failed` | Initial workspace validation failed | No |
+| `cache_unavailable` | Selected Go cache path is invalid or unavailable | No |
+| `module_inputs_unavailable` | Required inputs are absent from the selected offline module cache | No |
+| `workspace_checksum_missing` | `go.work.sum` lacks entries required by the selected workspace | No |
 | `backend_failure` | Backend operation or connection failed | Yes |
 | `permission_denied` | Requested access is unavailable | No |
 | `timeout` | End-to-end deadline expired | Yes |

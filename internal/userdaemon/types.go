@@ -98,6 +98,7 @@ type Manager struct {
 	probe    func(context.Context, string) error
 	shutdown func(context.Context, string) error
 	qualify  func(context.Context, Options) (Snapshot, error)
+	capture  func(context.Context, string, []string) ([]string, error)
 }
 
 func New(options Options) (*Manager, error) {
@@ -144,7 +145,7 @@ func New(options Options) (*Manager, error) {
 			return nil, errors.New("installation paths contain control characters")
 		}
 	}
-	m := &Manager{options: options, runner: runCommand, qualify: qualifySnapshot}
+	m := &Manager{options: options, runner: runCommand, qualify: qualifySnapshot, capture: CaptureGoEnvironment}
 	m.probe = func(ctx context.Context, runtimeDir string) error { return probeBroker(ctx, runtimeDir, m.label()) }
 	m.shutdown = func(ctx context.Context, runtimeDir string) error { return shutdownBroker(ctx, runtimeDir, m.label()) }
 	return m, nil

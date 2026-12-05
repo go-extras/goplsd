@@ -11,23 +11,26 @@ import (
 type Code string
 
 const (
-	CodeInvalidConfiguration Code = "invalid_configuration"
-	CodeConflict             Code = "conflict"
-	CodeUnsupportedBackend   Code = "unsupported_backend"
-	CodeIndexProfile         Code = "unsupported_index_profile"
-	CodeIndexQuery           Code = "unsupported_index_query"
-	CodeUnavailableRoot      Code = "unavailable_root"
-	CodeUnknownContext       Code = "unknown_context"
-	CodeAmbiguousContext     Code = "ambiguous_context"
-	CodeStaleGeneration      Code = "stale_generation"
-	CodeNotReady             Code = "not_ready"
-	CodeWorkspaceLoadFailed  Code = "workspace_load_failed"
-	CodeBackendFailure       Code = "backend_failure"
-	CodePermissionDenied     Code = "permission_denied"
-	CodeTimeout              Code = "timeout"
-	CodeCancelled            Code = "cancelled"
-	CodeResourceExhausted    Code = "resource_exhausted"
-	CodeOverloaded           Code = "overloaded"
+	CodeInvalidConfiguration     Code = "invalid_configuration"
+	CodeConflict                 Code = "conflict"
+	CodeUnsupportedBackend       Code = "unsupported_backend"
+	CodeIndexProfile             Code = "unsupported_index_profile"
+	CodeIndexQuery               Code = "unsupported_index_query"
+	CodeUnavailableRoot          Code = "unavailable_root"
+	CodeUnknownContext           Code = "unknown_context"
+	CodeAmbiguousContext         Code = "ambiguous_context"
+	CodeStaleGeneration          Code = "stale_generation"
+	CodeNotReady                 Code = "not_ready"
+	CodeWorkspaceLoadFailed      Code = "workspace_load_failed"
+	CodeCacheUnavailable         Code = "cache_unavailable"
+	CodeModuleInputsUnavailable  Code = "module_inputs_unavailable"
+	CodeWorkspaceChecksumMissing Code = "workspace_checksum_missing"
+	CodeBackendFailure           Code = "backend_failure"
+	CodePermissionDenied         Code = "permission_denied"
+	CodeTimeout                  Code = "timeout"
+	CodeCancelled                Code = "cancelled"
+	CodeResourceExhausted        Code = "resource_exhausted"
+	CodeOverloaded               Code = "overloaded"
 )
 
 // Identity names an opaque context and one incarnation of its backend/session.
@@ -119,6 +122,12 @@ func description(code Code) (string, bool) {
 		return "context is not semantically ready", true
 	case CodeWorkspaceLoadFailed:
 		return "workspace loading failed", false
+	case CodeCacheUnavailable:
+		return "the selected Go cache path is unavailable", false
+	case CodeModuleInputsUnavailable:
+		return "required module inputs are unavailable in the selected offline cache", false
+	case CodeWorkspaceChecksumMissing:
+		return "the workspace checksum file is missing required entries", false
 	case CodeBackendFailure:
 		return "backend operation failed", true
 	case CodePermissionDenied:

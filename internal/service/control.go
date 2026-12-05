@@ -10,6 +10,7 @@ import (
 	"github.com/go-extras/goplsd/internal/editor"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/supervisor"
 	"github.com/go-extras/goplsd/internal/workspace"
 )
 
@@ -278,11 +279,26 @@ func (s *Service) doctor(ctx context.Context, selection bridge.Selection) Doctor
 		result.Remediation = remediation(err)
 		return result
 	}
-	result.Healthy = true
 	if resolved != nil {
 		inspection := resolved.Inspection()
 		result.Context = &inspection
+		spec, specErr := contextSpec(*resolved)
+		if specErr != nil {
+			result.Error = failureData(specErr)
+			result.Remediation = remediation(specErr)
+			return result
+		}
+		diagnosis := supervisor.SessionSpec{
+			Root: spec.Root, ModuleRoots: spec.ModuleRoots, Environment: spec.Environment,
+			GoExecutable: spec.GoExecutable, Settings: spec.Configuration,
+		}
+		if diagnoseErr := supervisor.DiagnoseWorkspace(ctx, s.config.RuntimeDir, diagnosis); diagnoseErr != nil {
+			result.Error = failureData(diagnoseErr)
+			result.Remediation = remediation(diagnoseErr)
+			return result
+		}
 	}
+	result.Healthy = true
 	if resolved == nil {
 		result.Policy += " Inactive: the automatic launch directory is not a Go workspace."
 	}

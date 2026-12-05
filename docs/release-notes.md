@@ -18,8 +18,10 @@ release are in its `acceptance.json` asset and native workflow evidence.
   saved-file contexts. A disconnect or backend epoch change invalidates the old
   attachment handle; clients must reconnect explicitly.
 - Per-user lifecycle commands install optional macOS LaunchAgents, Linux systemd
-  user units and Windows login-start integration. Foreground operation remains
-  available without an OS service manager.
+  user units and Windows login-start integration. Setup imports only the selected
+  SDK's documented Go cache paths, including `go env -w`; runtime keeps
+  `GOENV=off`. Foreground operation uses the same setup without an OS service
+  manager.
 - Immutable installed versions support verified staging, update and rollback.
   Uninstall preserves project configuration unless purge is requested.
 - Reproducible native ZIP bundles include both the manager and private backend,
@@ -32,8 +34,9 @@ release are in its `acceptance.json` asset and native workflow evidence.
 The qualification matrix is Linux amd64/arm64, macOS amd64/arm64 and Windows amd64,
 with explicit deployment baselines in [releases](releases.md). Use a Go launcher
 compatible with the selected project's toolchain and the packaged pinned backend.
-The service captures its launcher/environment deliberately; a login service does
-not inherit an interactive terminal's configuration automatically.
+The service captures its launcher/environment deliberately. It queries the
+selected SDK once for `GOPATH`, `GOMODCACHE` and `GOCACHE`; it does not inherit
+arbitrary interactive-shell or `GOENV` settings.
 
 The supported wire contract is LSP 3.17 and MCP `2025-11-25`. MCP uses stdio to the
 broker and authenticated native attached sessions internally. Backend TCP

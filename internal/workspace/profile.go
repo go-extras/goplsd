@@ -67,6 +67,9 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	environment["GOTOOLCHAIN"], environment["GOENV"] = "local", "off"
 	environment["GOPROXY"], environment["GOSUMDB"] = "off", "off"
 	environment["GONOPROXY"], environment["GOVCS"] = "none", "*:off"
+	if err := validateCacheEnvironment(environment); err != nil {
+		return profileResolution{}, err
+	}
 	if _, err := project.ModuleMode(configured.BuildFlags, environment["GOFLAGS"]); err != nil {
 		return profileResolution{}, err
 	}
@@ -121,6 +124,9 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	}
 	for _, key := range []string{"GOOS", "GOARCH", "CGO_ENABLED", "GOPATH", "GOMODCACHE", "GOCACHE", "GOFLAGS"} {
 		environment[key] = effective[key]
+	}
+	if err := validateCacheEnvironment(environment); err != nil {
+		return profileResolution{}, err
 	}
 	// Preserve an explicit off value; go env reports an empty auto selection
 	// distinctly from a discovered workspace file.
