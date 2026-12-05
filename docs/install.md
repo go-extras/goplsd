@@ -30,8 +30,8 @@ archive for your platform and its checksum, check the digest, and extract into
 a new directory. On Linux and macOS:
 
 ```sh
-version=v0.1.0
-target=darwin_arm64 # or darwin_amd64, linux_amd64, linux_arm64 (after v0.1.0)
+version=v0.1.1
+target=darwin_arm64 # or darwin_amd64, linux_amd64, linux_arm64
 base="https://github.com/go-extras/goplsd/releases/download/$version"
 curl -fsSLO "$base/goplsd_${version}_${target}.zip"
 curl -fsSLO "$base/goplsd_${version}_${target}.sha256"
@@ -43,7 +43,7 @@ unzip -q "goplsd_${version}_${target}.zip" -d "$HOME/goplsd-$version"
 On Windows, in PowerShell:
 
 ```powershell
-$version = 'v0.1.0'
+$version = 'v0.1.1'
 $base = "https://github.com/go-extras/goplsd/releases/download/$version"
 Invoke-WebRequest "$base/goplsd_${version}_windows_amd64.zip" -OutFile goplsd.zip
 Invoke-WebRequest "$base/goplsd_${version}_windows_amd64.sha256" -OutFile goplsd.sha256
