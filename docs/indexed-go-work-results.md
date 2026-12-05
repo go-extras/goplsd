@@ -88,6 +88,38 @@ role, timing ranges, and per-context proof counters. [Identical worktrees](../re
 [mixed membership](../research/qualification/results/indexed-go-work-membership-linux-amd64.json),
 [independent oracle](../research/qualification/results/indexed-go-work-oracle-linux-amd64.json).
 
+## Single-module regression control
+
+Five paired rounds compared `master` at `1881e370575dabce68496595dc5249989080f2c4`
+with the candidate at `3cbd7e620d6c5a28b3c2601c91c0c26e9e19243f`. The frozen
+large corpus at `e4bfb85d0da1aa1ca4ab3090301e0517c48b6980` used the original
+single-module profile and ten clean linked worktrees. Both arms used indexed
+MCP, the same native oracle, and the same Go SDK and backend. Process order
+alternated. The cells used fresh product processes and gopls disk caches
+with the prepared Go build and module caches shared across the series.
+The Linux limits were 12 CPUs, 44 GiB of memory, 4,096 descriptors, and no swap.
+
+| Build | Attach and probes, median s | Warm batch pooled p50 / p95, ms | Steady PSS, median (range), MiB | Warm CPU, median s |
+| --- | ---: | ---: | ---: | ---: |
+| Master | 13.335 | 121.58 / 204.54 | 538.9 (536.9–558.2) | 7.26 |
+| Candidate | 13.295 | 118.71 / 197.91 | 552.3 (537.7–555.0) | 7.08 |
+
+All 800 warm pairs matched the oracle. The median candidate/master ratios
+across paired rounds were 0.994 for attach time, 1.003 for PSS, 1.011 for
+batch p50, and 0.980 for batch p95. Individual p95 ratios ranged from 0.925
+to 1.078. The first master cell took 24.88 s as the initial exports populated
+the Go build cache. Every remaining cell took 13.21–13.42 s. The first cell
+remains in the data.
+
+The Linux snapshot journal was eligible on tmpfs. For each of the ten cells,
+five worktrees used it without a complete inventory scan. The other five made
+40 scans across their eight warm batches. Each cell recorded 80 proof
+attempts. The paired results show similar cost on the existing single-module
+path. The earlier profile qualification retains the separate comparison with
+shared gopls. [Raw pairs](../research/qualification/results/indexed-go-work-single-ab-linux-amd64.json),
+[validated summary](../research/qualification/results/indexed-go-work-single-ab-linux-amd64-summary.json),
+[original qualification](indexed-target-measurements.md#ten-clean-worktrees-against-retained-shared-gopls).
+
 ## Reproduction
 
 Use Go 1.27.4 and the qualified `v0.24.0-goplsd.3` backend with its manifest.
@@ -111,3 +143,7 @@ Run the replay once with `variant=identical` and once with
 each worktree's own `go.work`. Native LSP sessions receive the corresponding
 workspace file in their environment. The default benchmark manifest retains
 the original single-module qualification.
+
+For the single-module control, unset `GOPLSD_QUALIFICATION_MANIFEST`, prepare
+the `ptah` fixture, and create its independent oracle using the same SDK and
+backend. Use the existing [binary A/B command](indexed-target-measurements.md#reproduce-the-mastercandidate-control).
