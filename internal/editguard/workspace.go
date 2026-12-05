@@ -108,6 +108,11 @@ func ValidateWorkspaceEdit(ctx context.Context, policy Policy, raw json.RawMessa
 		if !open {
 			document, open = documents[watch.PathURI(path)]
 		}
+		// gopls sends version 0, not null, for a file it read from disk. The
+		// disk content then gets the same digest precondition as a null version.
+		if version != nil && *version == 0 && !open {
+			version = nil
+		}
 		if version != nil {
 			if !open || document.Version != *version {
 				return v.failure(contract.CodeConflict, nil)

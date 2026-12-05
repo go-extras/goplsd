@@ -138,10 +138,17 @@ callback. Commands that start debug/web servers, run tests or generators, alter
 module files directly, or bypass the managed Go invocation policy are refused.
 The advertised execute-command list contains only admitted command families;
 arguments and lazy code-action resolution are checked again before forwarding.
-In particular, `change_signature` and the `unusedparams` fix are unavailable in
-this pinned backend because their import processing creates an independent Go
-runner. Ordinary rename, formatting and organize-import proposals retain their
-native LSP paths. Implicit network access and `linksInHover=gopls` are refused;
+`change_signature`, the `unusedparams` fix and the parameter actions
+(remove unused parameter, move parameter left or right) are admitted. Their
+import step uses names from the type-checked package instead of a separate Go
+runner (backend patch P6), and only removes imports that became unused. Their
+edits are proposals like any other: an unsaved buffer keeps its document
+version precondition, a closed file gets a disk content precondition, and a
+change outside the edit roots, for example to a signature in a replaced
+dependency, refuses the whole proposal. A command without `ResolveEdits` sends
+the edit back through the validated `workspace/applyEdit` callback. Adding a
+parameter is not supported by gopls. Ordinary rename, formatting and
+organize-import proposals retain their native LSP paths. Implicit network access and `linksInHover=gopls` are refused;
 native vulnerability prompting is pinned to `vulncheck=Off`. These restrictions
 prevent an editor configuration or command from creating an unmanaged endpoint
 or escaping the service's invocation and write policies.

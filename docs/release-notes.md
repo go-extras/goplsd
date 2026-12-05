@@ -130,8 +130,8 @@ version/provenance checks.
 
 Editor command families are audited against the pinned source. Managed editor
 sessions refuse native debug/web servers, test/generator execution and direct
-module mutation. `change_signature` and the `unusedparams` fix are also refused
-because they invoke import processing outside the managed Go runner. Admitted
+module mutation. `change_signature` and the `unusedparams` fix are admitted:
+the pinned backend formats the rewritten declaration without starting Go. Admitted
 edit commands return guarded proposals to the originating editor. The detailed
 configuration and command restrictions are listed in [editors](editors.md).
 

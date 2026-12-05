@@ -333,7 +333,8 @@ workspace loading or freshness. The real-worktree harness uses this adapter.
 The managed backend is a separately qualified private variant, pinned to the
 same upstream source. [The patch ledger](backend-patch.md) records authenticated
 MCP, inherited owner lifetime, structured readiness and cache generation fixes,
-plus reproduced watcher/SSE lifecycle workarounds. Stock qualification is never
+reproduced watcher/SSE lifecycle workarounds, and the signature-change import
+step that no longer starts its own Go command. Stock qualification is never
 silently treated as private-runtime qualification.
 
 Production packages are `localipc`/`ownerfs` for owner boundaries,

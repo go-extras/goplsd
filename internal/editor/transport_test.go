@@ -238,8 +238,10 @@ func TestEffectfulCommandsRefusedBeforeNativeDispatch(t *testing.T) {
 		{"unsupported ordered resource edits", "workspace/executeCommand", map[string]any{"command": "gopls.extract_to_new_file"}},
 		{"code action dispatch", "codeAction/resolve", map[string]any{"title": "forged action", "data": map[string]any{"command": "gopls.start_debugging"}}},
 		{"interactive dispatch", "command/resolve", map[string]any{"command": "gopls.generate"}},
-		{"unsafe fix subtype", "workspace/executeCommand", map[string]any{"command": "gopls.apply_fix", "arguments": []any{map[string]any{"Fix": "unusedparams"}}}},
-		{"unsafe resolved fix subtype", "codeAction/resolve", map[string]any{"title": "forged fix", "data": map[string]any{"command": "gopls.apply_fix", "arguments": []any{map[string]any{"Fix": "unusedparams"}}}}},
+		{"unsafe fix subtype", "workspace/executeCommand", map[string]any{"command": "gopls.apply_fix", "arguments": []any{map[string]any{"Fix": "extract_to_new_file"}}}},
+		{"unsafe resolved fix subtype", "codeAction/resolve", map[string]any{"title": "forged fix", "data": map[string]any{"command": "gopls.apply_fix", "arguments": []any{map[string]any{"Fix": "extract_to_new_file"}}}}},
+		{"malformed signature change", "workspace/executeCommand", map[string]any{"command": "gopls.change_signature", "arguments": []any{map[string]any{}, map[string]any{}}}},
+		{"malformed resolved signature change", "codeAction/resolve", map[string]any{"title": "forged change", "data": map[string]any{"command": "gopls.change_signature"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
