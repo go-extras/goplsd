@@ -74,7 +74,7 @@ EOF
 ~/goplsd/bin/goplsd project add --config project.json
 
 # 4. Give the shared index to your agent. Its working directory selects the worktree.
-claude mcp add goplsd-index -- ~/goplsd/bin/goplsd mcp --indexed --profile index
+claude mcp add --scope user goplsd-index -- ~/goplsd/bin/goplsd mcp --indexed --profile index
 ```
 
 `goplsd-index` is the shared index that the numbers above measure. The agent
@@ -84,6 +84,11 @@ snapshot. The first indexed attach after the service starts builds the index.
 The index covers a narrower set of queries than gopls, and it needs one Go
 module at the repository root; another layout gets `unsupported_index_profile`.
 Read [Limits](#limits) before relying on it.
+
+`--scope user` makes the entry available in every directory, so one entry
+serves all worktrees. Without it Claude Code registers the entry for the
+current directory only. In a directory that is not a registered checkout the
+entry fails with `unavailable_root`.
 
 Other MCP clients take the same command and arguments. goplsd speaks MCP
 protocol version `2025-11-25`:
@@ -101,7 +106,8 @@ diagnostics, rename proposals) and answers what the index refuses:
 claude mcp add goplsd -- ~/goplsd/bin/goplsd mcp
 ```
 
-Add it only where it is needed. A native entry holds a gopls session for its
+Run this in the worktree that needs it: without `--scope user` the entry
+belongs to that directory only. A native entry holds a gopls session for its
 worktree from the moment the agent starts, whether or not a tool is called, and
 the session stays for five minutes after the agent exits. With ten worktrees
 of `golang/tools` on macOS arm64, one service used:
