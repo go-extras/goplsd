@@ -327,15 +327,139 @@ func (s *session) pollOnce(ctx context.Context) error {
 	return s.pollRefresh(call, s.observeRefresh)
 }
 
+const (
+	refreshStageObserve = "worktree_observation"
+	refreshStageLane    = "editor_lane"
+	refreshStageCommit  = "refresh_commit"
+	refreshStageNotify  = "native_notification"
+	refreshStageFence   = "native_fence"
+	refreshStageVerify  = "final_observation"
+
+	reconciliationLogThreshold = time.Second
+)
+
+type refreshTrace struct {
+	started      time.Time
+	stage        string
+	observation  time.Duration
+	laneWait     time.Duration
+	notification time.Duration
+	fence        time.Duration
+	verification time.Duration
+	events       int
+	files        int
+	bytes        int64
+	hashedBytes  int64
+	reusedBytes  int64
+}
+
+func (t *refreshTrace) begin(stage string) func() {
+	if t == nil {
+		return func() {}
+	}
+	t.stage = stage
+	started := time.Now()
+	return func() {
+		elapsed := time.Since(started)
+		switch stage {
+		case refreshStageObserve:
+			t.observation += elapsed
+		case refreshStageLane:
+			t.laneWait += elapsed
+		case refreshStageNotify:
+			t.notification += elapsed
+		case refreshStageFence:
+			t.fence += elapsed
+		case refreshStageVerify:
+			t.verification += elapsed
+		}
+	}
+}
+
+func (t *refreshTrace) snapshot(snapshot watch.Snapshot) {
+	if t == nil {
+		return
+	}
+	t.files = len(snapshot.Entries)
+	t.bytes = snapshot.Bytes
+	t.hashedBytes = snapshot.HashedBytes
+	t.reusedBytes = snapshot.ReusedBytes
+}
+
+func (t *refreshTrace) dominantStage() string {
+	stages := []struct {
+		name    string
+		elapsed time.Duration
+	}{
+		{refreshStageObserve, t.observation},
+		{refreshStageLane, t.laneWait},
+		{refreshStageNotify, t.notification},
+		{refreshStageFence, t.fence},
+		{refreshStageVerify, t.verification},
+	}
+	dominant := stages[0]
+	for _, candidate := range stages[1:] {
+		if candidate.elapsed > dominant.elapsed {
+			dominant = candidate
+		}
+	}
+	return dominant.name
+}
+
+func (s *session) logRefresh(message string, trace *refreshTrace, warn bool) {
+	if s.registry.logger == nil {
+		return
+	}
+	identity := s.identity()
+	fields := []any{
+		"contextId", identity.ContextID,
+		"generation", identity.Generation,
+		"stage", trace.stage,
+		"dominantStage", trace.dominantStage(),
+		"elapsedMillis", time.Since(trace.started).Milliseconds(),
+		"observationMillis", trace.observation.Milliseconds(),
+		"laneWaitMillis", trace.laneWait.Milliseconds(),
+		"notificationMillis", trace.notification.Milliseconds(),
+		"fenceMillis", trace.fence.Milliseconds(),
+		"verificationMillis", trace.verification.Milliseconds(),
+		"events", trace.events,
+		"files", trace.files,
+		"bytes", trace.bytes,
+		"hashedBytes", trace.hashedBytes,
+		"reusedBytes", trace.reusedBytes,
+	}
+	if warn {
+		fields = append(fields, "timeoutMillis", s.registry.limits.RequestTimeout.Milliseconds())
+		s.registry.logger.Warn(message, fields...)
+		return
+	}
+	s.registry.logger.Info(message, fields...)
+}
+
 func (s *session) pollRefresh(ctx context.Context, observe func(context.Context) (refreshObservation, error)) error {
+	trace := &refreshTrace{started: time.Now(), stage: refreshStageObserve}
+	finished := trace.begin(refreshStageObserve)
 	observation, err := observe(ctx)
+	finished()
+	trace.snapshot(observation.snapshot)
 	if err == nil {
-		if err = s.lock(ctx); err == nil {
-			err = s.commitRefresh(ctx, observation)
+		finished = trace.begin(refreshStageLane)
+		err = s.lock(ctx)
+		finished()
+		if err == nil {
+			trace.stage = refreshStageCommit
+			err = s.commitRefreshTraced(ctx, observation, trace)
 			s.unlock()
 		}
 	}
 	if err == nil {
+		trace.stage = "complete"
+		// Successful ordinary saves are expected and would make the service log
+		// scale with editor activity. Preserve stage evidence only for a slow
+		// success; every timeout remains a warning below.
+		if trace.events > 0 && time.Since(trace.started) >= reconciliationLogThreshold {
+			s.logRefresh("editor_reconciliation", trace, false)
+		}
 		return nil
 	}
 	// Filesystem events and the bounded poll only schedule eager reconciliation.
@@ -343,8 +467,7 @@ func (s *session) pollRefresh(ctx context.Context, observe func(context.Context)
 	// or poll retries it, while semantic requests retain their own freshness
 	// checks. Preserve cancellation of the session lifetime itself.
 	if errors.Is(err, context.DeadlineExceeded) && s.ctx.Err() == nil {
-		identity := s.identity()
-		s.registry.logger.Warn("editor_reconciliation_timeout", "contextId", identity.ContextID, "generation", identity.Generation, "timeoutMillis", s.registry.limits.RequestTimeout.Milliseconds())
+		s.logRefresh("editor_reconciliation_timeout", trace, true)
 		return nil
 	}
 	var failure *contract.Error

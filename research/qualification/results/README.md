@@ -40,6 +40,7 @@ the raw file.
 | Cold first attach, `golang/tools`, 4/6/8 CPU | Linux arm64 | [4 CPU](cold-start-x-tools-4cpu-linux-arm64.json), [6 CPU](cold-start-x-tools-6cpu-linux-arm64.json), [8 CPU](cold-start-x-tools-8cpu-linux-arm64.json) | self-validating raw: ready state and semantic digest |
 | Initialization timeout and same-daemon retry | Linux arm64 | [JSON](cold-start-ptah-timeout-probe-linux-arm64.json) | self-validating raw: retryable error and correct retry |
 | Default request budget with a cold 4-CPU initialization | Linux amd64 | [JSON](cold-start-ptah-default-4cpu-linux-amd64.json) | self-validating raw: 30-second request budget, 120-second initialization budget, and correct first batch |
+| Editor reconciliation stage attribution under continuous edits | macOS arm64 and Linux amd64 | [JSON](editor-reconciliation-stages.json) | reduced timeout and completion samples; editor overlay survival verified |
 | `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | macOS arm64 | [JSON](churn-darwin-arm64.json) | [JSON](churn-darwin-arm64-summary.json) |
 | `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | Linux arm64 | [JSON](churn-linux-arm64.json) | [JSON](churn-linux-arm64-summary.json) |
 

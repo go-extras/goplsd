@@ -280,6 +280,45 @@ func TestEditorPollRetriesTimedOutObservationWithoutLosingOverlay(t *testing.T) 
 	c.Check(s.ctx.Err(), qt.IsNil)
 	c.Check(logs.String(), qt.Contains, `"msg":"editor_reconciliation_timeout"`)
 	c.Check(logs.String(), qt.Contains, `"contextId":"context"`)
+	c.Check(logs.String(), qt.Contains, `"stage":"worktree_observation"`)
+	c.Check(logs.String(), qt.Contains, `"dominantStage":"worktree_observation"`)
+	c.Check(logs.String(), qt.Contains, `"observationMillis":`)
 	s.cancel()
 	c.Check(s.pollRefresh(t.Context(), observe), qt.ErrorIs, context.DeadlineExceeded)
+}
+
+func TestEditorPollAttributesNativeFenceTimeoutWithoutLosingOverlay(t *testing.T) {
+	c := qt.New(t)
+	f := refreshingProxy(t)
+	s := f.session
+	s.registry.limits.RequestTimeout = 50 * time.Millisecond
+	var logs bytes.Buffer
+	s.registry.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	path := filepath.Join(s.spec.Root, "source.go")
+	uri := watch.PathURI(path)
+	c.Assert(change(t, s, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
+		"uri": uri, "version": 7, "text": "package unsaved\n",
+	}}), qt.IsNil)
+	c.Assert(os.WriteFile(path, []byte("package changed\n"), 0o600), qt.IsNil)
+
+	polled := make(chan error, 1)
+	go func() { polled <- s.pollOnce(t.Context()) }()
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
+	fence := receive(t, f.backend, f.backendReader)
+	c.Assert(fence.Method, qt.Equals, "gopls/sessions")
+	// Do not answer the synchronization request. The bounded poll must report
+	// that exact stage without terminating the editor or losing its overlay.
+	select {
+	case err := <-polled:
+		c.Assert(err, qt.IsNil)
+	case <-time.After(time.Second):
+		t.Fatal("timed-out native fence did not release the eager poll")
+	}
+	c.Check(logs.String(), qt.Contains, `"msg":"editor_reconciliation_timeout"`)
+	c.Check(logs.String(), qt.Contains, `"stage":"native_fence"`)
+	c.Check(logs.String(), qt.Contains, `"dominantStage":"native_fence"`)
+	c.Check(logs.String(), qt.Contains, `"events":1`)
+	c.Check(s.ctx.Err(), qt.IsNil)
+	c.Check(s.metadata("agent").Documents[uri], qt.Equals, int32(7))
+	c.Check(string(s.documents[uri].Content), qt.Equals, "package unsaved\n")
 }
