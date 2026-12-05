@@ -2,7 +2,7 @@
   "corpus": {
     "Name": "exact-method-references-v1",
     "Queries": 14,
-    "SHA256": "992e4727dbe479bf334477e08074a1d91be615c196f10cbf4a893c8ec57e5e97"
+    "SHA256": "c9afdbefc8449f033746e0aae1490a91692f8a3267b79c80024b94b50eb26271"
   },
   "coverage": {
     "additionalCompleteQueries": 5,
@@ -36,125 +36,125 @@
     "baseline": [
       {
         "artifactFileBytes": 18058,
-        "attachWallNanos": 64031041,
-        "factIndexNanos": 237709,
+        "attachWallNanos": 94981875,
+        "factIndexNanos": 231667,
         "queryCalls": 70000,
-        "queryP50Nanos": 2125,
-        "queryP95Nanos": 3000,
-        "queryTotalNanos": 163894916,
+        "queryP50Nanos": 1833,
+        "queryP95Nanos": 2333,
+        "queryTotalNanos": 137814375,
         "revision": "a782348fafc6491d7335bbd9a3274bc7d05403de",
         "round": 1,
-        "updateWallNanos": 60736958
+        "updateWallNanos": 97508125
       },
       {
         "artifactFileBytes": 18058,
-        "attachWallNanos": 46812750,
-        "factIndexNanos": 254958,
+        "attachWallNanos": 87162458,
+        "factIndexNanos": 153042,
         "queryCalls": 70000,
-        "queryP50Nanos": 1416,
-        "queryP95Nanos": 2875,
-        "queryTotalNanos": 152919250,
+        "queryP50Nanos": 916,
+        "queryP95Nanos": 1958,
+        "queryTotalNanos": 80858000,
         "revision": "a782348fafc6491d7335bbd9a3274bc7d05403de",
         "round": 2,
-        "updateWallNanos": 59538542
+        "updateWallNanos": 72314750
       },
       {
         "artifactFileBytes": 18058,
-        "attachWallNanos": 46055417,
-        "factIndexNanos": 169083,
+        "attachWallNanos": 96074917,
+        "factIndexNanos": 143417,
         "queryCalls": 70000,
-        "queryP50Nanos": 1375,
-        "queryP95Nanos": 2708,
-        "queryTotalNanos": 128425209,
+        "queryP50Nanos": 1000,
+        "queryP95Nanos": 2291,
+        "queryTotalNanos": 114463667,
         "revision": "a782348fafc6491d7335bbd9a3274bc7d05403de",
         "round": 3,
-        "updateWallNanos": 45509875
+        "updateWallNanos": 86931000
       },
       {
         "artifactFileBytes": 18058,
-        "attachWallNanos": 88627541,
-        "factIndexNanos": 144333,
+        "attachWallNanos": 92655083,
+        "factIndexNanos": 605000,
         "queryCalls": 70000,
-        "queryP50Nanos": 1500,
-        "queryP95Nanos": 2792,
-        "queryTotalNanos": 146068250,
+        "queryP50Nanos": 1750,
+        "queryP95Nanos": 2333,
+        "queryTotalNanos": 126700083,
         "revision": "a782348fafc6491d7335bbd9a3274bc7d05403de",
         "round": 4,
-        "updateWallNanos": 50470750
+        "updateWallNanos": 91627208
       },
       {
         "artifactFileBytes": 18058,
-        "attachWallNanos": 45517917,
-        "factIndexNanos": 146500,
+        "attachWallNanos": 99809042,
+        "factIndexNanos": 233250,
         "queryCalls": 70000,
-        "queryP50Nanos": 1459,
-        "queryP95Nanos": 2791,
-        "queryTotalNanos": 143222750,
+        "queryP50Nanos": 1792,
+        "queryP95Nanos": 2459,
+        "queryTotalNanos": 143563375,
         "revision": "a782348fafc6491d7335bbd9a3274bc7d05403de",
         "round": 5,
-        "updateWallNanos": 47911250
+        "updateWallNanos": 96451167
       }
     ],
     "candidate": [
       {
         "artifactFileBytes": 21012,
-        "attachWallNanos": 56531041,
-        "factIndexNanos": 226125,
+        "attachWallNanos": 94005959,
+        "factIndexNanos": 251500,
         "queryCalls": 70000,
-        "queryP50Nanos": 1667,
-        "queryP95Nanos": 2917,
-        "queryTotalNanos": 154899625,
-        "revision": "a193e70461db06f6cbbae98ec4281ab372b9d751",
+        "queryP50Nanos": 958,
+        "queryP95Nanos": 2084,
+        "queryTotalNanos": 88579583,
+        "revision": "fd89534f675d80f61df569ac8915c71b278c2dc5",
         "round": 1,
-        "updateWallNanos": 89795708
+        "updateWallNanos": 71264375
       },
       {
         "artifactFileBytes": 21012,
-        "attachWallNanos": 139686708,
-        "factIndexNanos": 149042,
+        "attachWallNanos": 2239731917,
+        "factIndexNanos": 137708,
         "queryCalls": 70000,
-        "queryP50Nanos": 2166,
-        "queryP95Nanos": 3292,
-        "queryTotalNanos": 216749834,
-        "revision": "a193e70461db06f6cbbae98ec4281ab372b9d751",
+        "queryP50Nanos": 917,
+        "queryP95Nanos": 1917,
+        "queryTotalNanos": 75505542,
+        "revision": "fd89534f675d80f61df569ac8915c71b278c2dc5",
         "round": 2,
-        "updateWallNanos": 86648000
+        "updateWallNanos": 63237625
       },
       {
         "artifactFileBytes": 21012,
-        "attachWallNanos": 38283542,
-        "factIndexNanos": 248583,
+        "attachWallNanos": 88679000,
+        "factIndexNanos": 157083,
         "queryCalls": 70000,
-        "queryP50Nanos": 2083,
-        "queryP95Nanos": 3125,
-        "queryTotalNanos": 168237291,
-        "revision": "a193e70461db06f6cbbae98ec4281ab372b9d751",
+        "queryP50Nanos": 1542,
+        "queryP95Nanos": 2750,
+        "queryTotalNanos": 141455125,
+        "revision": "fd89534f675d80f61df569ac8915c71b278c2dc5",
         "round": 3,
-        "updateWallNanos": 57539583
+        "updateWallNanos": 107279750
       },
       {
         "artifactFileBytes": 21012,
-        "attachWallNanos": 94017041,
-        "factIndexNanos": 415833,
+        "attachWallNanos": 75055042,
+        "factIndexNanos": 286084,
         "queryCalls": 70000,
-        "queryP50Nanos": 2458,
-        "queryP95Nanos": 5541,
-        "queryTotalNanos": 286280500,
-        "revision": "a193e70461db06f6cbbae98ec4281ab372b9d751",
+        "queryP50Nanos": 917,
+        "queryP95Nanos": 2042,
+        "queryTotalNanos": 90179208,
+        "revision": "fd89534f675d80f61df569ac8915c71b278c2dc5",
         "round": 4,
-        "updateWallNanos": 75803708
+        "updateWallNanos": 149194167
       },
       {
         "artifactFileBytes": 21012,
-        "attachWallNanos": 42313042,
-        "factIndexNanos": 266833,
+        "attachWallNanos": 87113375,
+        "factIndexNanos": 143458,
         "queryCalls": 70000,
-        "queryP50Nanos": 1458,
-        "queryP95Nanos": 2875,
-        "queryTotalNanos": 142582833,
-        "revision": "a193e70461db06f6cbbae98ec4281ab372b9d751",
+        "queryP50Nanos": 1875,
+        "queryP95Nanos": 2625,
+        "queryTotalNanos": 146938625,
+        "revision": "fd89534f675d80f61df569ac8915c71b278c2dc5",
         "round": 5,
-        "updateWallNanos": 47072666
+        "updateWallNanos": 94869917
       }
     ]
   },
@@ -171,68 +171,68 @@
       }
     },
     "attachWallNanos": {
-      "baselineMedian": 46812750,
-      "candidateMedian": 56531041,
+      "baselineMedian": 94981875,
+      "candidateMedian": 88679000,
       "pairedCandidateOverBaseline": {
-        "median": 0.9295909125191295,
+        "median": 0.9230192725537302,
         "range": [
-          0.8312494923235632,
-          2.9839457840011536
+          0.8100477552861293,
+          25.696061910048474
         ]
       }
     },
     "factIndexNanos": {
-      "baselineMedian": 169083,
-      "candidateMedian": 248583,
+      "baselineMedian": 231667,
+      "candidateMedian": 157083,
       "pairedCandidateOverBaseline": {
-        "median": 1.470183282766452,
+        "median": 0.8998052822101122,
         "range": [
-          0.5845747142666635,
-          2.8810666999230947
+          0.47286611570247933,
+          1.0952885641172245
         ]
       }
     },
     "queryP50Nanos": {
-      "baselineMedian": 1459,
-      "candidateMedian": 2083,
+      "baselineMedian": 1750,
+      "candidateMedian": 958,
       "pairedCandidateOverBaseline": {
-        "median": 1.514909090909091,
+        "median": 1.0010917030567685,
         "range": [
-          0.7844705882352941,
-          1.6386666666666667
+          0.5226404800872886,
+          1.542
         ]
       }
     },
     "queryP95Nanos": {
-      "baselineMedian": 2792,
-      "candidateMedian": 3125,
+      "baselineMedian": 2333,
+      "candidateMedian": 2084,
       "pairedCandidateOverBaseline": {
-        "median": 1.1450434782608696,
+        "median": 0.9790602655771196,
         "range": [
-          0.9723333333333334,
-          1.984598853868195
+          0.8752678954136305,
+          1.2003491924923615
         ]
       }
     },
     "queryTotalNanos": {
-      "baselineMedian": 146068250,
-      "candidateMedian": 168237291,
+      "baselineMedian": 126700083,
+      "candidateMedian": 90179208,
       "pairedCandidateOverBaseline": {
-        "median": 1.3100020806662656,
+        "median": 0.9338042246901976,
         "range": [
-          0.9451154970542223,
-          1.959909152057343
+          0.6427455989260917,
+          1.235808083974804
         ]
       }
     },
     "updateWallNanos": {
-      "baselineMedian": 50470750,
-      "candidateMedian": 75803708,
+      "baselineMedian": 91627208,
+      "candidateMedian": 94869917,
       "pairedCandidateOverBaseline": {
-        "median": 1.4553261986160158,
+        "median": 0.9836056934386289,
         "range": [
-          0.9824971379373321,
-          1.5019334565069866
+          0.7308557620198317,
+          1.6282736346173508
         ]
       }
     }

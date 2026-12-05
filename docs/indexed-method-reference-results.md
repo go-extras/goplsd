@@ -9,7 +9,7 @@ other case returns `unsupported_index_query`; there is no partial-success state.
 
 The fixed 14-query corpus increased from 7 complete queries on master
 `a782348fafc6491d7335bbd9a3274bc7d05403de` to 12 complete queries on candidate
-`a193e70461db06f6cbbae98ec4281ab372b9d751`. The five newly admitted cases are
+`fd89534f675d80f61df569ac8915c71b278c2dc5`. The five newly admitted cases are
 generic concrete instantiation, generic interface correspondence, structural
 interface and concrete signatures, and the concrete side of an alias
 correspondence. Constraint interfaces and function-local named argument types
@@ -27,7 +27,7 @@ This is coverage of a fixed representative corpus, not a population-wide
 success rate. Its source and expected location counts are pinned in
 [`method-reference-corpus.json`](../research/qualification/method-reference-corpus.json).
 The corpus SHA-256 is
-`992e4727dbe479bf334477e08074a1d91be615c196f10cbf4a893c8ec57e5e97`.
+`c9afdbefc8449f033746e0aae1490a91692f8a3267b79c80024b94b50eb26271`.
 
 ## Semantic scope
 
@@ -73,21 +73,22 @@ the study rechecked all coverage after `Engine.Update`.
 | Metric | Master median | Candidate median | Paired candidate/master median (range) |
 | --- | ---: | ---: | ---: |
 | Serialized artifact file bytes | 18,058 B | 21,012 B | 1.1636 (fixed) |
-| Warm lookup p50 | 1,459 ns | 2,083 ns | 1.5149 (0.7845–1.6387) |
-| Warm lookup p95 | 2,792 ns | 3,125 ns | 1.1450 (0.9723–1.9846) |
-| All warm lookup calls | 146.07 ms | 168.24 ms | 1.3100 (0.9451–1.9599) |
-| Initial attach wall | 46.81 ms | 56.53 ms | 0.9296 (0.8312–2.9839) |
-| Update wall | 50.47 ms | 75.80 ms | 1.4553 (0.9825–1.5019) |
-| Fact-index stage | 169.1 μs | 248.6 μs | 1.4702 (0.5846–2.8811) |
+| Warm lookup p50 | 1,750 ns | 958 ns | 1.0011 (0.5226–1.5420) |
+| Warm lookup p95 | 2,333 ns | 2,084 ns | 0.9791 (0.8753–1.2003) |
+| All warm lookup calls | 126.70 ms | 90.18 ms | 0.9338 (0.6427–1.2358) |
+| Initial attach wall | 94.98 ms | 88.68 ms | 0.9230 (0.8100–25.6961) |
+| Update wall | 91.63 ms | 94.87 ms | 0.9836 (0.7309–1.6283) |
+| Fact-index stage | 231.7 μs | 157.1 μs | 0.8998 (0.4729–1.0953) |
 
 The measured residency cost is 2,954 bytes in this deliberately small
-two-package fixture. It is not a projection for a large repository. The
-unchanged-query hot path has a 51.5% paired-median increase at an absolute p50
-of 2.08 μs; all 70,000 calls per round increased by 31.0% at the paired median.
-The update wall-time ratio was 1.455, while the fact-index stage changed by only
-about 80 μs between the separate medians. Attach and fact-index ranges are very
-wide and cross parity, so this five-pair study cannot attribute the larger wall
-time to fingerprint construction alone. These costs are reported rather than
+two-package fixture. It is not a projection for a large repository. Query
+offsets are prepared outside the timed interval. The paired median was within
+0.2% of parity for p50, 2.1% lower for p95, and 6.6% lower for all 70,000 calls;
+every range crosses parity, so the study establishes no lookup regression or
+improvement. Update wall was within 1.7% of parity at the paired median. One
+candidate attach took 2.240 seconds while the other nine arm observations were
+75–100 milliseconds, producing the 25.7 upper ratio; the uncontrolled host
+load is retained rather than censored. These costs are reported rather than
 hidden; the product-level qualification below decides whether they affect the
 agent workload. The compact paired observations are
 [`method-reference-study-darwin-arm64.json`](../research/qualification/results/method-reference-study-darwin-arm64.json).
