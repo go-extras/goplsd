@@ -164,8 +164,8 @@ was **42.28–43.19 CPU-seconds**. All five indexed cells recorded exactly ten
 metadata jobs and 951 type checks. Two additional indexed runs of master on the
 same diverged layout with the warmed Go build cache took **27.04–28.81 s** and
 used **42.44–44.43 CPU-seconds**. The measured five-round median meets the 110% attach limit for this
-shared-cache, cold-daemon series. A matched comparison with separate per-arm build
-caches and fresh diverged package exports remains open.
+shared-cache, cold-daemon series. The separate build-cache comparison below
+measures fresh diverged export actions.
 
 The Linux snapshot journal was available on tmpfs. In each indexed cell, five
 contexts used it without a complete scan and the other five scanned on each
@@ -175,6 +175,45 @@ of their eight warm batches. All 80 batches recorded freshness proof attempts.
 retain the first-round cost and every later cell. The [validated summary](../research/qualification/results/index-target-primary-diverged-linux-amd64-summary.json)
 reports the pooled latency, resource ranges and proof counters. The [master control](../research/qualification/results/index-target-primary-diverged-master-linux-amd64.json)
 records the two warmed repeats separately.
+
+### Diverged worktree attachment with isolated Go build caches
+
+Each of three cells received a separate copy of the same Go build cache.
+The seed was prepared at the base checkout and contained no export actions
+for the ten diverged checkout paths. The cells ran candidate `010c002`, the
+retained shared daemon, and indexed master `adb4e42` in that order. Each
+used a fresh process and an empty gopls disk cache, with the same prepared
+offline module cache, worktree paths, edits, SDK, backend, and oracle. The
+Linux amd64 limits were 12 CPUs, 44 GiB of memory, 4,096 descriptors, and no
+swap. All 240 warm query pairs matched the oracle. Each indexed cell used
+the journal for five worktrees and performed 40 warm full scans across the
+other five.
+
+| Arm | Ten attaches and probes, s | Attach CPU, s | Slowest individual attach and probes, s | Warm batch p50 / p95, ms | Steady PSS, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Indexed candidate | 153.35 | 1399.83 | 17.20 | 113.67 / 169.31 | 615.59 |
+| Retained shared gopls | 42.65 | 305.30 | 5.49 | 260.06 / 411.49 | 12770.22 |
+| Indexed master | 157.52 | 1441.89 | 18.21 | 112.11 / 180.60 | 617.04 |
+
+Fresh diverged exports were expensive on both indexed builds. The candidate
+spent 3.60 times the shared daemon's attach time and 4.59 times its attach
+CPU. Master showed a similar cold cost on the same inputs. This diagnostic
+has one observation per arm in a fixed order. The five-round shared-cache
+series above remains the measured #44 comparison.
+
+To reproduce, use the diverged comparison command above with `--repeats 1`.
+Before timing, prime a fresh Go build cache from the pinned base checkout
+with `go list -deps -export -tags= ./...` under the offline profile and
+prepared module cache. Copy that entire seed into a separate directory for
+each arm. In the owned fixture, point `prepared/gocache` to the arm's copy
+before running it with `--shared-prepared-go-caches`. Run `indexed-batch`
+with the candidate binary, `shared-gopls` with the same backend, and
+`indexed-batch` with the master binary. Use a fresh output file for each cell.
+
+The raw observations retain per-agent timing and answer digests for the
+[candidate](../research/qualification/results/index-target-isolated-export-candidate-linux-amd64.json),
+[shared gopls](../research/qualification/results/index-target-isolated-export-shared-linux-amd64.json),
+and [master](../research/qualification/results/index-target-isolated-export-master-linux-amd64.json).
 
 ### Go export work after a checkout path changes
 
