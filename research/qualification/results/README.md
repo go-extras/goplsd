@@ -59,7 +59,7 @@ the raw file.
 | Initialization timeout and same-daemon retry | Linux arm64 | [JSON](cold-start-ptah-timeout-probe-linux-arm64.json) | self-validating raw: retryable error and correct retry |
 | Default request budget with a cold 4-CPU initialization | Linux amd64 | [JSON](cold-start-ptah-default-4cpu-linux-amd64.json) | self-validating raw: 30-second request budget, 120-second initialization budget, and correct first batch |
 | Editor reconciliation stage attribution under continuous edits | macOS arm64 and Linux amd64 | [JSON](editor-reconciliation-stages.json) | reduced timeout and completion samples; editor overlay survival verified |
-| Watched-file progress fix, five-minute paired edit churn | Linux amd64 | [JSON](editor-progress-fence-linux-amd64.json) | per-edit timings, sampled process-tree RSS, editor latency, and slow reconciliation stages |
+| Watched-file progress fix, paired edit churn and acknowledgment control | Linux amd64 | [JSON](editor-progress-fence-linux-amd64.json) | per-edit timings, process-tree RSS and PSS in separate pairs, editor latency, callback replies, and per-role CPU |
 | `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | macOS arm64 | [JSON](churn-darwin-arm64.json) | [JSON](churn-darwin-arm64-summary.json) |
 | `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | Linux arm64 | [JSON](churn-linux-arm64.json) | [JSON](churn-linux-arm64-summary.json) |
 

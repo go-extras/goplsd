@@ -77,6 +77,115 @@ The full macOS pair was stopped before the broker launched because the
 machine had fewer than 2,500 available system file descriptors. Its
 before-and-after latency, CPU, and memory results remain pending.
 
+### Linux proportional memory, reverse order
+
+A second five-minute pair ran the candidate first. It used the qualified
+[master package](https://github.com/go-extras/goplsd/actions/runs/47538922711/artifacts/15940273335)
+at `d791310` and the qualified [PR package](https://github.com/go-extras/goplsd/actions/runs/47550752623/artifacts/15945778341)
+at merge candidate `f11b569`. The latter's tree matched PR head `eede465`.
+The Go executable, corpus, six-CPU quota, 8 GiB limit, 512-descriptor per-process
+limit, and overlayfs configuration matched across the pair. The journal was
+inactive. The container allowed its UID-0 sampler to read PSS for processes in
+its isolated PID namespace. It had no host mounts. The harness recorded the
+peak of complete samples at 0.5-second intervals and excluded its own processes.
+
+| Observation | `.2` baseline | `.3` candidate |
+| --- | ---: | ---: |
+| Reconciliation timeouts | 6 | 0 |
+| Successful reconciliations recorded at or above 1 s | 2 | 4 |
+| Native-fence time in timed-out reconciliations | 29,126–29,727 ms | — |
+| Native-fence time in slow successful reconciliations | 188–2,671 ms | 5–37 ms |
+| Interactive editor lookup, median (range), 9 observations | 474.54 ms (88.11–1,542.71) | 49.22 ms (5.42–388.81) |
+| Editor lookup after idle | 144.27 ms | 67.97 ms |
+| Verified source edits | 436 | 434 |
+| Product process-tree CPU during churn | 186.17 CPU-s | 347.50 CPU-s |
+| PSS at start | 949.3 MiB | 965.1 MiB |
+| PSS at end | 550.3 MiB | 718.1 MiB |
+| PSS after 5 s idle | 478.6 MiB | 713.6 MiB |
+| Peak sampled PSS | 1,172.8 MiB | 1,084.1 MiB |
+| Maximum sampled open descriptors | 183 | 174 |
+
+All ten worktrees advanced their accepted generations, all post-idle
+indexed responses matched the oracle, and both editors resolved the unsaved
+overlay. Candidate CPU increased 86.7% at essentially the same edit count.
+PSS after idle increased 49.1%, concentrated in broker descendants
+(308.1 to 545.7 MiB). Peak sampled PSS fell 7.6%. Both cells reported zero
+cgroup CPU-throttling periods and zero OOM kills. All four candidate
+slow reconciliations spent most of their time in worktree observation.
+
+The two pairs reproduce timeout removal and faster editor answers under
+the retained workload. They also show a CPU cost. Cgroup CPU over the full
+reverse-order cells, including setup, idle, and the harness, was **281.69**
+versus **490.85 CPU-s**. This independently corroborates the increase in the
+product-tree CPU measured during churn.
+
+The indexed work counters between the `begin` and `end` samples matched.
+Each cell recorded 440 inventory scans and metadata reuses, 276 type checks,
+and 6,553 compiler export loads covering 347,040,861 bytes. Both cells
+recorded zero fresh metadata jobs during this interval. Accumulated elapsed time increased from 8.76 to
+11.36 s in compiler export loading, 18.50 to 21.91 s in metadata proof, and
+12.68 to 17.39 s in type checking. These elapsed timers include wait time.
+Attribution of the five-minute CPU difference by process and longer-idle
+residency remain open. The [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json)
+retain the per-role PSS samples, cgroup counter deltas, work deltas, and
+per-edit timings.
+
+### Linux progress acknowledgment control
+
+Four two-minute cells used the same Linux packages, Go executable, corpus,
+resource limits, indexed agents, and editor profile as the PSS pair.
+Verbose progress stayed enabled. A common reader handled the editor
+connection in every cell. In delayed mode the normal foreground editor
+queries triggered progress replies. In prompt mode the reader answered those
+callbacks as soon as it received them. The order was `.2` delayed, `.3`
+prompt, `.2` prompt, and `.3` delayed. Each cell represents one run.
+
+| Observation | `.2` delayed | `.2` prompt | `.3` delayed | `.3` prompt |
+| --- | ---: | ---: | ---: | ---: |
+| Median callback acknowledgment | 28,151 ms | 0.06 ms | 28,869 ms | 0.73 ms |
+| Reconciliation timeouts | 3 | 0 | 0 | 0 |
+| Median editor lookup (3 observations) | 747.70 ms | 13.82 ms | 13.36 ms | 5.55 ms |
+| Verified source edits | 156 | 268 | 507 | 162 |
+| Indexed worktree proofs | 160 | 276 | 514 | 164 |
+| Product process-tree CPU | 69.83 CPU-s | 117.30 CPU-s | 174.06 CPU-s | 90.57 CPU-s |
+| Broker CPU | 61.46 CPU-s | 101.46 CPU-s | 154.57 CPU-s | 75.67 CPU-s |
+| Native backend and its descendants | 6.58 CPU-s | 13.58 CPU-s | 15.91 CPU-s | 13.12 CPU-s |
+| PSS after 5 s idle | 789.7 MiB | 697.6 MiB | 623.3 MiB | 632.6 MiB |
+
+Prompt acknowledgments alone removed the old build's three timeouts. Its
+edit count rose from 156 to 268 while product CPU per verified edit stayed
+near 0.44 seconds. With acknowledgments still delayed, the candidate used
+104.23 more CPU seconds and completed 351 additional verified edits.
+The broker accounted for 93.11 of the additional CPU seconds. The candidate
+maintained correct interactive answers while progress replies remained delayed.
+
+This control shows that blocking the progress callback can reduce how much
+work the system completes. The five-minute PSS pair still has an unresolved
+CPU difference at matched edit counts. Both cells in that pair performed
+exactly 440 indexed worktree proofs, 276 type checks, and 6,553 compiler
+export loads. The shorter control also changed the direction of the observed
+PSS difference. Longer-idle residency and cause attribution remain open.
+
+Use the [control harness](../research/qualification/editor_callback_control.py)
+with a fresh runtime and output per cell. The fixture and oracle preparation
+are identical to the preceding reproduction. The mode is `delayed` or
+`prompt`. The native tree CPU sample includes the persistent gopls process,
+its live descendants and waited children. The broker sample covers the
+broker process itself. The harness and the launcher processes outside those
+two samples remain separate. Per-query latency, observed callback replies,
+and the sampled work counters are in the [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json).
+
+```sh
+GOPLSD_CALLBACK_MODE="$mode" GOPLSD_CALLBACK_RESULT="$callback_raw" PYTHONPATH=scripts \
+  python3 research/qualification/editor_callback_control.py x-tools \
+  --prepared "$fixture" --oracle "$oracle" --broker "$broker" \
+  --backend "$backend" --manifest "$backend_manifest" --go "$go" \
+  --duration-seconds 120 --idle-seconds 5 --edit-interval-seconds 0 \
+  --memory-interval-seconds 30 --flush-interval-seconds 10 --settle-seconds 0 \
+  --memory-samples 2 --memory-sample-spacing 1 --close-settle-seconds 1 \
+  --trace-log "$trace" --editor-log "$editor_log" --output "$raw" --smoke
+```
+
 ### Indexed-only control on Linux
 
 Five pairs alternated the order of the same builds using
@@ -96,9 +205,27 @@ The candidate was faster in two pairs and slower in three. The pooled p95
 increased by 26.8%. Both arms ran the same indexed path without a native
 session, and the proof counts matched. The cause of the tail difference
 remains unknown. This series covered only the second public corpus and used
-the prior goplsd build as its control. The frozen #44 acceptance comparison
-remains unresolved. The [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json)
+the prior goplsd build as its control. The [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json)
 include each batch latency and the observed proof counts.
+
+### Linux frozen agent qualification with backend `.3`
+
+The later Linux amd64 primary-corpus measurements for #146 used the qualified
+`.3` backend and retained shared gopls as the comparison arm. They cover
+the frozen saved-file agent workload in #44. The editor churn pair above
+measures a separate workload with a live overlay.
+
+| Frozen workload | Observed result |
+| --- | --- |
+| Ten identical worktrees | Indexed batch used 542 MiB PSS versus 13,616 MiB. Attach took 12.88 versus 34.34 s. Batch p50 and p95 were about 35% of shared gopls. |
+| Ten independently diverged worktrees | Five-round attach medians were 27.25 versus 35.88 s with shared prepared caches. The separate isolated build-cache diagnostic took 164.42 versus 39.05 s. |
+| Eleventh worktree | Indexed added CPU was 6.3% of shared gopls for identical source and 17.0% for a body edit. |
+| Individual queries | All four definition and references cohorts were below the 300 ms limit. Indexed p95 ranged from 160.00 to 203.79 ms. |
+
+Every compared answer matched the independent native oracle. The qualification
+records the filesystem proof modes and retained raw cohorts. The matched
+macOS editor churn rerun and its CPU and physical footprint comparison remain
+pending. [Primary-corpus qualification](indexed-target-measurements.md#ten-clean-worktrees-against-retained-shared-gopls).
 
 ## Original stage attribution
 
