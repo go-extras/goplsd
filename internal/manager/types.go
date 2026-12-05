@@ -32,6 +32,8 @@ type Spec struct {
 	Filters            []string       `json:"filters"`
 	ProfileKey         string         `json:"profileKey"`
 	Indexed            bool           `json:"indexed,omitempty"`
+	IndexGOOS          string         `json:"-"`
+	IndexGOARCH        string         `json:"-"`
 	IndexTags          []string       `json:"-"`
 	IndexTests         bool           `json:"-"`
 	IndexGoHeaders     bool           `json:"-"`

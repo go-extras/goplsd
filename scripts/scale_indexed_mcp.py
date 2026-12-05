@@ -57,10 +57,11 @@ def filesystem_evidence(path):
 
 
 class IndexedMCP:
-    def __init__(self, peer, root, arm):
+    def __init__(self, peer, root, arm, analysis_target=None):
         self.peer = peer
         self.root = root
         self.arm = arm
+        self.analysis_target = tuple(analysis_target.split("/")) if analysis_target else None
         self.identity = None
         self.snapshot = None
 
@@ -115,6 +116,10 @@ class IndexedMCP:
         payload = result.get("structuredContent", {})
         if payload.get("engine") != "shared-index" or payload.get("coverage") != "complete":
             raise ValueError("indexed query lacks complete coverage")
+        if self.analysis_target:
+            scope = payload.get("scope", {})
+            if (scope.get("goos"), scope.get("goarch")) != self.analysis_target:
+                raise ValueError("indexed result uses a different analysis target")
         if self.arm == INDEXED_SNAPSHOT:
             snapshot = context.get("snapshot")
             if not snapshot or self.snapshot is not None and self.snapshot != snapshot:
@@ -141,8 +146,9 @@ def product(args, env, runtime, arm, tree, registration_root):
         tree.add(daemon.pid, "broker")
         try:
             config = runtime / "project.json"
-            profile = {"goos": "linux", "goarch": "amd64", "cgo": "0", "gowork": "off"}
-            if args.index_tests:
+            goos, goarch = (getattr(args, "analysis_target", None) or "linux/amd64").split("/")
+            profile = {"goos": goos, "goarch": goarch, "cgo": "0", "gowork": "off"}
+            if getattr(args, "index_tests", False):
                 profile["indexTests"] = True
             scale.dump(config, {"root": str(registration_root), "discovery": "git", "profiles": {
                 "default": profile,
@@ -159,11 +165,11 @@ def agent(args, env, runtime, arm, root, tree):
         command = [args.broker, "mcp", "--indexed", "--root", root, "--runtime-dir", runtime]
         with scale.process(command, env, root, "mcp-launcher", tree) as launch:
             peer = scale.Peer(launch.stdout.fileno(), launch.stdin.fileno(), args.timeout, lsp=False)
-            yield IndexedMCP(peer, root, arm)
+            yield IndexedMCP(peer, root, arm, getattr(args, "analysis_target", None))
     else:
         mode = "retained" if arm == SHARED else "independent"
         with scale.lsp(args, env, root, mode, runtime, tree) as peer:
-            yield oracle.Native(peer, root, (), args.index_tests)
+            yield oracle.Native(peer, root, (), getattr(args, "index_tests", False))
 
 
 def observe_query(client, probe):
@@ -367,7 +373,7 @@ def module_reconnect(args, env, runtime, tree, row, client, probe):
 
 
 def execute_cell(args, runtime, targets, row, fixture, expected):
-    env = oracle.environment(runtime, args.go, runtime)
+    env = oracle.environment(runtime, args.go, runtime, analysis_target=args.analysis_target)
     if args.shared_prepared_go_caches:
         env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
     if args.trace_log:
@@ -500,13 +506,32 @@ def target_probes(args, expected, fixture, count):
 
 
 def evaluate(args):
-    prepared = oracle.verify_prepared(args.prepared, args.corpus)
+    prepared = oracle.verify_prepared(args.prepared, args.corpus, args.analysis_target)
+    if args.worktree_state == "diverged":
+        with oracle.diverged_worktrees(args.prepared, args.go, prepared["revision"], max(args.contexts)) as roots:
+            return evaluate_prepared(args, prepared, roots)
+    return evaluate_prepared(args, prepared)
+
+
+def resume_observations(path, header):
+    result = json.loads(path.read_text(encoding="utf-8"))
+    # Older clean results omitted worktreeState. Older diverged results
+    # always carried it alongside the divergence description.
+    result.setdefault("worktreeState", "identical")
+    if (any(key not in result or result[key] != value for key, value in header.items())
+            or result.get("divergedChanges") != header.get("divergedChanges")):
+        raise ValueError("resume requires the same tools and workload")
+    return result
+
+
+def evaluate_prepared(args, prepared, diverged_roots=None):
     expected = json.loads(args.oracle.read_text(encoding="utf-8"))
     tools = oracle.validate_tools(args, exact=not args.smoke, expected=expected["tools"])
     # A platform oracle may have been created with --smoke only because the
     # experiment manifest pins another platform's executables. Exact replay is
     # still valid when the recorded tool digests are enforced above.
     if (expected["tools"] != tools or expected.get("layoutProbeSHA256")
+            or expected.get("analysisTarget") != args.analysis_target
             or expected.get("indexTests", False) != args.index_tests
             or expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]):
         raise ValueError("fixture, oracle, and measured tools must match")
@@ -534,7 +559,8 @@ def evaluate(args):
                                      else "copied offline cache"),
                         "goplsDisk": "empty per cell", "os": "uncontrolled"},
               "requestedContexts": args.contexts, "scenarios": args.scenarios, "arms": args.arms, "repeats": args.repeats,
-              "variant": args.variant, "smoke": args.smoke, "limits": "extended" if args.extended else "default",
+              "variant": args.variant, "worktreeState": args.worktree_state,
+              "smoke": args.smoke, "limits": "extended" if args.extended else "default",
               "serviceRequestTimeoutSeconds": args.service_request_timeout, "indexTests": args.index_tests}
     if args.trace_log:
         header["trace"] = {"profiles": bool(args.profiles)}
@@ -545,15 +571,20 @@ def evaluate(args):
         header["saveVariant"] = args.save_variant or "body"
     if args.reconnect_module:
         header["saveVariant"] = "module-comment-reconnect"
+    if diverged_roots is not None:
+        header["divergedChanges"] = {
+            "modifiedFiles": [relative for relative, _ in oracle.DIVERGED_FILES],
+            "newFile": oracle.DIVERGED_NEW_FILE,
+            "uniquePerWorktree": True,
+            "fixtureBuilderSHA256": scale.digest(Path(oracle.__file__)),
+        }
     cgroup = scale_worktrees.CGROUP
     if (cgroup / "cpu.max").exists():
         header["cgroup"] = {name: (cgroup / name).read_text().strip()
                             for name in ("cpu.max", "memory.max", "memory.swap.max")}
     result = dict(header, observations=[])
     if args.resume:
-        result = json.loads(args.output.read_text(encoding="utf-8"))
-        if {key: result[key] for key in header} != header:
-            raise ValueError("resume requires the same tools and workload")
+        result = resume_observations(args.output, header)
     completed = {(row["repeat"], row["scenario"], row["contexts"], row["arm"])
                  for row in result["observations"] if row["complete"]}
     for repeat in range(args.repeats):
@@ -561,7 +592,11 @@ def evaluate(args):
         arms = args.arms[start:] + args.arms[:start]
         for scenario in args.scenarios:
             for count in args.contexts:
-                targets = target_probes(args, expected["variants"], fixture, count)
+                if diverged_roots is None:
+                    targets = target_probes(args, expected["variants"], fixture, count)
+                else:
+                    targets = [shared.probes(root, fixture, expected["variants"]["identical"])
+                               for root in diverged_roots[:count]]
                 for arm in arms:
                     key = repeat, scenario, count, arm
                     if key in completed:
@@ -592,6 +627,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", choices=oracle.manifest()["corpora"])
     parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--analysis-target", choices=oracle.ANALYSIS_TARGETS,
+                        help="use a fixture and oracle qualified for this analysis target")
     parser.add_argument("--oracle", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--broker", type=scale.absolute_program, required=True)
@@ -604,6 +641,8 @@ def main():
     parser.add_argument("--clients-per-worktree", type=int, default=1, metavar="N",
                         help="connect N independent indexed MCP clients to every worktree")
     parser.add_argument("--variant", choices=("identical", "body", "api"), default="identical")
+    parser.add_argument("--worktree-state", choices=("identical", "diverged"), default="identical",
+                        help="apply the fixed per-agent edits to every worktree of the primary corpus")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--operation", choices=oracle.OPERATIONS,
@@ -651,6 +690,9 @@ def main():
         parser.error("select a new output file or use --resume")
     if args.shared_prepared_go_caches and any(not (args.prepared / name).is_dir() for name in ("gocache", "modcache")):
         parser.error("shared prepared Go caches require prepared gocache and modcache directories")
+    if args.worktree_state == "diverged" and (args.corpus != "ptah" or args.variant != "identical"
+                                             or args.save_body or args.save_variant or args.reconnect_module):
+        parser.error("diverged worktrees require the primary corpus without a single-worktree variant or edit trial")
     if (args.save_body or args.save_variant or args.reconnect_module) and (args.contexts != [1] or args.variant != "identical"):
         parser.error("an edit trial starts from one unchanged checkout")
     if args.save_variant and args.save_variant not in oracle.manifest()["corpora"][args.corpus]["variants"]:

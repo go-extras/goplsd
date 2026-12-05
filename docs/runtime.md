@@ -121,10 +121,32 @@ does not use them; unsupported requests fail explicitly.
 ### Indexed saved-file queries
 
 Use `goplsd mcp --indexed --root /absolute/path/to/checkout --profile index`
-to select the shared index for one registered context. The profile must select
-`linux/amd64`, `CGO_ENABLED=0`, `GOWORK=off`, and read-only module resolution for
-a single module rooted at the checkout. Build tags are supported. Other build
-flags, gopls settings, and excluded checkout roots are outside this scope.
+to select the shared index for one registered context. Set `goos` and `goarch`
+in the profile to choose one of the following analysis targets. You can select
+any target in this table on any supported broker host.
+
+| Target OS | Target architectures |
+| --- | --- |
+| `linux` | `amd64`, `arm64` |
+| `darwin` | `amd64`, `arm64` |
+| `windows` | `amd64` |
+
+Indexed profiles require `CGO_ENABLED=0`, `GOWORK=off`, and read-only module
+resolution for a single module rooted at the checkout. Set `GOAMD64` or
+`GOARM64` in the profile's `env` to select an architecture feature level.
+Otherwise the resolved Go SDK supplies the default. Supported levels are
+`GOAMD64=v1` through `v4` and `GOARM64=v8.0` through `v8.9` or `v9.0` through
+`v9.5`, with the optional `lse` and `crypto` suffixes. Equivalent feature
+spellings use the same profile key. See the [Go build constraints](https://pkg.go.dev/cmd/go#hdr-Build_constraints).
+
+The index uses the selected target and tags to load Go metadata and compiler
+exports. Source analysis uses that target's type sizes. Both the single and
+batch responses report the effective `scope.goos` and `scope.goarch`.
+A target or feature level accepted by the Go SDK can still fall outside the
+indexed profile and return `unsupported_index_profile`. A feature value the
+SDK rejects during resolution returns `invalid_configuration`.
+Other build flags, gopls settings, and excluded checkout roots remain outside
+this scope.
 `--indexed` is exclusive with `--editor-session` and `--multi`.
 
 For one connection that can also use native tools, select

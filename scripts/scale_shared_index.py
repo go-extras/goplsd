@@ -370,6 +370,9 @@ def seed_caches(prepared, runtime):
     for name in ("gocache", "modcache"):
         source = prepared / name
         if source.exists():
+            # Copy the seed directory even when preparation put it on a
+            # separate volume. Copying that symlink would share the cache.
+            source = source.resolve(strict=True)
             if os.uname().sysname == "Linux":
                 # Copy-on-write when the fixture filesystem supports it.
                 subprocess.run(["cp", "-a", "--reflink=auto", source, runtime / name], check=True)

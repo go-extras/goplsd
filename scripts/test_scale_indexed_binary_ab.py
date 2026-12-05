@@ -47,8 +47,12 @@ class BinaryABReportTests(unittest.TestCase):
             "steadyPSSBytes": (value["value"] + 6) * (1 << 20),
             "warmService": {"indexedInventoryScanDelta": 1, "indexedProofAttemptsDelta": 1},
         }
-        summary = report.summarize(self.raw())
+        raw = self.raw()
+        raw["observations"][0]["hostLoadBefore"][0] = 8
+        raw["observations"][-1]["hostLoadAfter"][0] = .5
+        summary = report.summarize(raw)
         self.assertEqual(len(summary["paired"]), 2)
+        self.assertEqual(summary["environment"]["loadOneMinuteRange"], [.5, 8])
 
     @patch.object(report.report, "validated")
     def test_rejects_duplicate_repeat_build_cells(self, validated):

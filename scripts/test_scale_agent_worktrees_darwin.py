@@ -1,4 +1,5 @@
 import contextlib
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -95,6 +96,15 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
         self.assertEqual(row["failure"], "initialize failed")
         self.assertEqual(row["descriptorGuard"]["validProductSamples"], 0)
         self.assertEqual(row["agentClients"], 0)
+
+    def test_oracle_must_match_the_default_analysis_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "oracle.json"
+            path.write_text(json.dumps({"corpus": "small", "manifestSHA256": "fixture", "analysisTarget": "linux/arm64"}))
+            args = SimpleNamespace(oracle=path, prepared=path.parent, corpus="small")
+            with mock.patch.object(agent_scale.oracle, "verify_prepared", return_value={"manifestSHA256": "fixture"}):
+                with self.assertRaisesRegex(ValueError, "prepared corpus and oracle differ"):
+                    agent_scale.evaluate(args)
 
 
 if __name__ == "__main__":

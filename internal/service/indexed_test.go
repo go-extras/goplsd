@@ -485,6 +485,15 @@ func installIndexedDependency(t *testing.T, ctx context.Context, root, moduleCac
 
 func callIndexedTool(t *testing.T, ctx context.Context, client *mcp.ClientSession, name string, arguments map[string]any) indexResult {
 	t.Helper()
+	result := readIndexedToolResult(t, ctx, client, name, arguments)
+	c := qt.New(t)
+	c.Assert(result.Scope.GOOS, qt.Equals, "linux")
+	c.Assert(result.Scope.GOARCH, qt.Equals, "amd64")
+	return result
+}
+
+func readIndexedToolResult(t *testing.T, ctx context.Context, client *mcp.ClientSession, name string, arguments map[string]any) indexResult {
+	t.Helper()
 	c := qt.New(t)
 	wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
 	c.Assert(err, qt.IsNil)
@@ -497,8 +506,6 @@ func callIndexedTool(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 	c.Assert(result.Coverage, qt.Equals, "complete")
 	c.Assert(result.Scope.SavedFiles, qt.IsTrue)
 	c.Assert(result.Scope.MainModules, qt.Equals, 1)
-	c.Assert(result.Scope.GOOS, qt.Equals, "linux")
-	c.Assert(result.Scope.GOARCH, qt.Equals, "amd64")
 	c.Assert(result.Scope.CGOEnabled, qt.IsFalse)
 	return result
 }

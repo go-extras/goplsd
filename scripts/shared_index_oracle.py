@@ -17,7 +17,15 @@ import scale_worktrees
 BASE_MANIFEST = Path(__file__).resolve().parents[1] / "research/shared-index/experiment.json"
 MANIFEST = Path(os.environ.get("GOPLSD_QUALIFICATION_MANIFEST", BASE_MANIFEST)).resolve()
 OPERATIONS = ("definition", "references")
+ANALYSIS_TARGETS = ("linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64")
 LAYOUT_PROBE = BASE_MANIFEST.with_name("layout-probe.json")
+DIVERGED_FILES = (
+    ("internal/cli/root/root.go", "Root"),
+    ("config/projectconfig/config.go", "ProjectConfig"),
+    ("migration/schemadiff/schemadiff.go", "SchemaDiff"),
+    ("provider-sdk/provider/provider.go", "Provider"),
+)
+DIVERGED_NEW_FILE = "core/query/goplsd_diverged_agent.go"
 
 
 def manifest():
@@ -47,9 +55,11 @@ def query_fixture(corpus, layout_study=False):
     return fixture
 
 
-def environment(run, go, prepared, *, offline=True):
+def environment(run, go, prepared, *, offline=True, analysis_target=None):
     env = scale.environment(run, go, offline)
     env.update(manifest()["profile"]["environment"])
+    if analysis_target:
+        env["GOOS"], env["GOARCH"] = analysis_target.split("/")
     if not offline:
         env.pop("GOPROXY")
         env.pop("GOSUMDB")
@@ -91,12 +101,64 @@ def add_worktree(repository, root, revision, env):
     scale.git(repository, "worktree", "add", "--detach", "--quiet", str(root), revision, env=env)
 
 
+def append_diverged_marker(root, relative, label, number):
+    path = root / relative
+    data = path.read_bytes()
+    if not data.endswith(b"\n"):
+        raise ValueError(f"diverged source lacks a final newline: {relative}")
+    identifier = f"goplsdDivergedAgent{number:02}{label}"
+    if identifier.encode() in data:
+        raise ValueError(f"diverged marker already exists: {relative}")
+    marker = f'\nconst {identifier} = "agent-{number:02}-{label.lower()}"\n'.encode()
+    path.write_bytes(data + marker)
+
+
+@contextmanager
+def diverged_worktrees(prepared, go, revision, count):
+    """Apply the fixed per-agent edits outside the timed interval."""
+    repository = prepared / "repository"
+    env = environment(prepared, go, prepared)
+    wanted = {f"M {relative}" for relative, _ in DIVERGED_FILES}
+    wanted.add(f"?? {DIVERGED_NEW_FILE}")
+    roots = []
+    try:
+        for number in range(1, count + 1):
+            root = prepared / f"diverged-{number:02}"
+            if root.exists():
+                raise ValueError(f"diverged worktree already exists: {root.name}")
+            add_worktree(repository, root, revision, env)
+            roots.append(root)
+            for relative, label in DIVERGED_FILES:
+                append_diverged_marker(root, relative, label, number)
+            (root / DIVERGED_NEW_FILE).write_text(
+                "package query\n\n"
+                f'const goplsdDivergedAgent{number:02}Query = "agent-{number:02}-query"\n',
+                encoding="utf-8",
+            )
+            status = scale.git(root, "status", "--porcelain", "--untracked-files=all", env=env)
+            # scale.git strips the complete output, including the first status column.
+            observed = {line.strip() for line in status.splitlines()}
+            if observed != wanted:
+                raise ValueError(
+                    f"unexpected diverged worktree status: {root.name}: "
+                    f"observed={sorted(observed)!r} wanted={sorted(wanted)!r}"
+                )
+        # Age the edits past the two-second young-file window before timing.
+        time.sleep(2.1)
+        yield roots
+    finally:
+        for root in reversed(roots):
+            if root.exists():
+                scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
+
+
 def prepare(args):
     protocol = manifest()
     fixture = protocol["corpora"][args.corpus]
     prepared = args.prepared
     prepared.mkdir(parents=True)
-    env = environment(prepared, args.go, prepared, offline=False)
+    analysis_target = getattr(args, "analysis_target", None)
+    env = environment(prepared, args.go, prepared, offline=False, analysis_target=analysis_target)
     repository = prepared / "repository"
     if args.corpus == "small":
         create_small(repository, fixture, env)
@@ -127,15 +189,18 @@ def prepare(args):
         if args.index_tests:
             scale.run(args.go, "list", "-deps", "-test", "-export", *pattern,
                       cwd=root, env=env, timeout=args.timeout)
-    scale.dump(prepared / "fixture.json", {"corpus": args.corpus, "revision": revision,
-                                          "manifestSHA256": scale.digest(MANIFEST)})
+    result = {"corpus": args.corpus, "revision": revision, "manifestSHA256": scale.digest(MANIFEST)}
+    if analysis_target:
+        result["analysisTarget"] = analysis_target
+    scale.dump(prepared / "fixture.json", result)
 
 
-def verify_prepared(prepared, corpus):
+def verify_prepared(prepared, corpus, analysis_target=None):
     protocol = manifest()
     info = json.loads((prepared / "fixture.json").read_text(encoding="utf-8"))
     fixture = protocol["corpora"][corpus]
     if (info["corpus"] != corpus or info["manifestSHA256"] != scale.digest(MANIFEST)
+            or info.get("analysisTarget") != analysis_target
             or ("revision" in fixture and fixture["revision"] != info["revision"])):
         raise ValueError("prepared fixture differs from the protocol")
     initial = protocol["comparison"]["initialWorktrees"]
@@ -358,7 +423,7 @@ def validate_tools(args, exact, expected=None):
 
 def precompute(args, run):
     fixture = query_fixture(args.corpus, args.layout_study)
-    env = environment(run, args.go, args.prepared)
+    env = environment(run, args.go, args.prepared, analysis_target=getattr(args, "analysis_target", None))
     result = {}
     for variant in fixture["variants"]:
         root = args.prepared / variant
@@ -375,6 +440,8 @@ def main():
     parser.add_argument("--go", default="go")
     parser.add_argument("--backend", type=scale.absolute_program)
     parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--analysis-target", choices=ANALYSIS_TARGETS,
+                        help="select a target for a separate, target-qualified fixture and oracle")
     parser.add_argument("--source", type=Path, help="local source for the pinned Ptah checkout")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--timeout", type=int, default=600)
@@ -393,14 +460,15 @@ def main():
         parser.error("oracle requires --backend and --output")
     record_tools = manifest().get("qualification", {}).get("recordExecutableDigests", False)
     tools = validate_tools(args, exact=not args.smoke and not record_tools)
-    verify_prepared(args.prepared, args.corpus)
+    verify_prepared(args.prepared, args.corpus, args.analysis_target)
     with tempfile.TemporaryDirectory(prefix="si-oracle-") as scratch:
         result = precompute(args, Path(scratch))
-    scale.dump(args.output, {"tools": tools, "corpus": args.corpus, "manifestSHA256": scale.digest(MANIFEST),
-                             "indexTests": args.index_tests,
-                             "smoke": args.smoke, "recordedToolQualification": record_tools,
-                             "variants": result,
-                             "layoutProbeSHA256": scale.digest(LAYOUT_PROBE) if args.layout_study else None})
+    output = {"tools": tools, "corpus": args.corpus, "manifestSHA256": scale.digest(MANIFEST),
+              "indexTests": args.index_tests, "smoke": args.smoke, "recordedToolQualification": record_tools,
+              "variants": result, "layoutProbeSHA256": scale.digest(LAYOUT_PROBE) if args.layout_study else None}
+    if args.analysis_target:
+        output["analysisTarget"] = args.analysis_target
+    scale.dump(args.output, output)
 
 
 if __name__ == "__main__":

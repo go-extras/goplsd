@@ -1,14 +1,40 @@
 """Focused regressions for the production 10-to-11 CPU evidence path."""
 
+from contextlib import nullcontext
+import json
+from pathlib import Path
+import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import scale_indexed_boundary as boundary
 import scale_indexed_boundary_report as report
 
 
 class BoundaryReportTests(unittest.TestCase):
+    def test_shared_helpers_accept_the_boundary_cli_default_scope(self):
+        benchmark = boundary.benchmark
+        for options in ({}, {"index_tests": True}):
+            include_tests = options.get("index_tests", False)
+            with self.subTest(include_tests=include_tests), tempfile.TemporaryDirectory() as directory:
+                runtime = Path(directory)
+                root = runtime / "repository"
+                args = SimpleNamespace(trace_log=None, **options)
+                with (
+                    patch.object(benchmark.scale_request_path, "serve",
+                                 return_value=nullcontext(SimpleNamespace(pid=123))),
+                    patch.object(benchmark.scale_request_path, "control"),
+                ):
+                    with benchmark.product(args, {}, runtime, benchmark.INDEXED, Mock(), root):
+                        config = json.loads((runtime / "project.json").read_text(encoding="utf-8"))
+                        self.assertEqual(config["profiles"]["default"].get("indexTests", False), include_tests)
+
+                with patch.object(benchmark.scale, "lsp", return_value=nullcontext(Mock())):
+                    with benchmark.agent(args, {}, runtime, benchmark.SHARED, root, Mock()) as client:
+                        self.assertEqual(client.include_tests, include_tests)
+
     @patch.object(boundary.scale, "digest", return_value="digest")
     @patch.object(boundary.scale, "run", return_value="/private/build/goplsd: go1.27.4\n\tpath\tgithub.com/go-extras/goplsd/cmd/goplsd\n\tbuild\tvcs.revision=abc")
     def test_tool_record_omits_local_executable_path(self, _run, _digest):

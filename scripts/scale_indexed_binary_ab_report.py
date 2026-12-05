@@ -102,6 +102,7 @@ def summarize(raw):
                 }
     builds["candidate"]["toBaselineP50"] = builds["candidate"]["p50Ms"] / builds["baseline"]["p50Ms"]
     builds["candidate"]["toBaselineP95"] = builds["candidate"]["p95Ms"] / builds["baseline"]["p95Ms"]
+    load_samples = [item[key][0] for item in raw["observations"] for key in ("hostLoadBefore", "hostLoadAfter")]
     return {
         "observationsSHA256": hashlib.sha256(
             json.dumps(raw["observations"], sort_keys=True, separators=(",", ":")).encode()
@@ -110,10 +111,7 @@ def summarize(raw):
         "platform": raw["platform"],
         "filesystem": raw["filesystem"],
         "environment": {
-            "loadOneMinuteRange": [
-                min(item["hostLoadBefore"][0] for item in raw["observations"]),
-                max(item["hostLoadAfter"][0] for item in raw["observations"]),
-            ],
+            "loadOneMinuteRange": [min(load_samples), max(load_samples)],
             "minimumFreeSystemDescriptors": min(
                 min(item["freeSystemDescriptorsBefore"], item["freeSystemDescriptorsAfter"])
                 for item in raw["observations"]

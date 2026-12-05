@@ -230,6 +230,7 @@ type packageBatch struct {
 	packages      map[string]*types.Package
 	artifacts     map[string]*artifact
 	stats         *Work
+	sizes         types.Sizes
 	layout        string
 	goHeaders     bool
 }
@@ -390,7 +391,7 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 		}
 	}
 	b.stats.elapsed("parse", start)
-	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: types.SizesFor("gc", "amd64")}
+	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: b.sizes}
 	if m := version.input.Module; m != nil && m.GoVersion != "" {
 		config.GoVersion = "go" + m.GoVersion
 	}

@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -135,6 +136,7 @@ type Engine struct {
 	layout      string
 	buildSlot   chan struct{}
 	environment []string
+	sizes       types.Sizes
 	maxBytes    int64
 	maxFiles    int
 	mu          sync.RWMutex
@@ -181,9 +183,13 @@ type Config struct {
 
 // New constructs an empty index and takes a copy of the launch environment.
 func New(config Config) *Engine {
+	environment := slices.Clone(config.Environment)
+	if environment == nil {
+		environment = os.Environ()
+	}
 	return &Engine{
 		goPath: config.GoExecutable, buildKey: config.BuildKey, layout: config.Layout, reuse: config.Reuse, tests: config.Tests,
-		environment: slices.Clone(config.Environment), maxBytes: config.MaxInputBytes, maxFiles: config.MaxInputFiles, buildSlot: make(chan struct{}, 1),
+		environment: environment, maxBytes: config.MaxInputBytes, maxFiles: config.MaxInputFiles, buildSlot: make(chan struct{}, 1),
 		artifacts: make(map[string]*artifact), checkouts: make(map[string]*checkout),
 		totals: Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)},
 	}
@@ -367,6 +373,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if err != nil || actual != p.Root {
 		return Publication{}, errors.New("checkout root is unavailable or noncanonical")
 	}
+	if err := e.prepareTypeSizes(ctx, p.Root); err != nil {
+		return Publication{}, err
+	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
 	builder := keyBuilder{ctx: ctx, root: p.Root, maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs}
@@ -451,7 +460,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	stats := builder.stats
 	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact),
 		sourceImports: make(map[string]packageVersion), readSources: builder.readSources,
-		packagePaths: make(map[string]string, len(order)), stats: stats, layout: e.layout, goHeaders: goHeaders}
+		packagePaths: make(map[string]string, len(order)), stats: stats, sizes: e.sizes, layout: e.layout, goHeaders: goHeaders}
 	for _, input := range order {
 		path, err := packagePath(input)
 		if err != nil {

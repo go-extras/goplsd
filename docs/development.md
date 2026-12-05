@@ -37,7 +37,13 @@ the tool audit.
 for the scoped profiles described in the
 [runtime guide](runtime.md#indexed-saved-file-queries). The service uses
 `internal/semanticindex` for package artifacts and immutable snapshots. The
-service tests exercise the selected wire tools over local IPC, including
+`TestNativeIndexedTargetsMatchNative` test selects every indexed target and
+compares exact definitions and references with qualified native gopls. It
+also exercises architecture feature tags, concurrent profiles, source edits,
+and a profile change. Run it with `GOPLSD_TEST_PRIVATE_GOPLS` set to the
+qualified backend. The `TestEngineUsesTargetTypeSizesAndCompilerExports`
+regression exercises 32-bit type sizes through the engine and compiler exports.
+The service tests exercise the selected wire tools over local IPC, including
 divergent worktrees, ordinary saved-file changes, and dependency changes that
 force a new binding. Run them with
 `go test ./internal/service -run '^TestIndexedMCP'`. With the qualified backend
@@ -57,6 +63,13 @@ its native oracle, and the matched broker, Go SDK, and backend. It runs independ
 gopls, retained shared gopls, and the indexed MCP CLI over the same query pairs.
 Select `--arms indexed-mcp indexed-batch independent-gopls` to compare two
 MCP calls with one batch and the same native query pair.
+For a separate target comparison, pass the same `--analysis-target`, such as
+`darwin/arm64`, to `shared_index_oracle.py prepare`,
+`shared_index_oracle.py oracle`, and `scale_indexed_mcp.py`. The fixture and
+oracle record the target, and the benchmark checks the reported scope of each
+indexed response. The default commands retain the frozen Linux-amd64 profile.
+The [analysis target measurements](indexed-target-measurements.md) document a
+matched-scope small fixture run for all five targets.
 Add `--index-tests` to register a test-inclusive indexed profile. Direct gopls
 arms keep their ordinary unfiltered test scope, so attach, memory, and edit
 costs are comparable to the expanded indexed graph. Omit the flag for the

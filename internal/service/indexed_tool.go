@@ -144,13 +144,8 @@ type indexResult struct {
 }
 
 func (s *indexedSession) indexScope() indexScope {
-	var tests bool
-	var tags []string
-	if s != nil {
-		tests, tags = s.tests, slices.Clone(s.tags)
-	}
-	return indexScope{SavedFiles: true, MainModules: 1, Tests: tests,
-		GOOS: "linux", GOARCH: "amd64", BuildTags: tags}
+	return indexScope{SavedFiles: true, MainModules: 1, Tests: s.tests,
+		GOOS: s.goos, GOARCH: s.goarch, BuildTags: slices.Clone(s.tags)}
 }
 
 func (c *indexedClient) CallTool(ctx context.Context, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
