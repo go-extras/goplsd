@@ -114,10 +114,21 @@ cgroup CPU-throttling periods and zero OOM kills. All four candidate
 slow reconciliations spent most of their time in worktree observation.
 
 The two pairs reproduce timeout removal and faster editor answers under
-the retained workload. They also show a CPU cost. The PSS pair demonstrates
-higher residency after a short idle at comparable edit counts. CPU attribution
-by process and longer-idle residency remain open. The [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json)
-retain the per-role PSS samples, cgroup counter deltas, and per-edit timings.
+the retained workload. They also show a CPU cost. Cgroup CPU over the full
+reverse-order cells, including setup, idle, and the harness, was **281.69**
+versus **490.85 CPU-s**. This independently corroborates the increase in the
+product-tree CPU measured during churn.
+
+The indexed work counters between the `begin` and `end` samples matched.
+Each cell recorded 440 inventory scans and metadata reuses, 276 type checks,
+and 6,553 compiler export loads covering 347,040,861 bytes. Both cells
+recorded zero fresh metadata jobs during this interval. Accumulated elapsed time increased from 8.76 to
+11.36 s in compiler export loading, 18.50 to 21.91 s in metadata proof, and
+12.68 to 17.39 s in type checking. These elapsed timers include wait time.
+Attribution of the five-minute CPU difference by process and longer-idle
+residency remain open. The [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json)
+retain the per-role PSS samples, cgroup counter deltas, work deltas, and
+per-edit timings.
 
 ### Linux progress acknowledgment control
 
@@ -194,9 +205,27 @@ The candidate was faster in two pairs and slower in three. The pooled p95
 increased by 26.8%. Both arms ran the same indexed path without a native
 session, and the proof counts matched. The cause of the tail difference
 remains unknown. This series covered only the second public corpus and used
-the prior goplsd build as its control. The frozen #44 acceptance comparison
-remains unresolved. The [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json)
+the prior goplsd build as its control. The [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json)
 include each batch latency and the observed proof counts.
+
+### Linux frozen agent qualification with backend `.3`
+
+The later Linux amd64 primary-corpus measurements for #146 used the qualified
+`.3` backend and retained shared gopls as the comparison arm. They cover
+the frozen saved-file agent workload in #44. The editor churn pair above
+measures a separate workload with a live overlay.
+
+| Frozen workload | Observed result |
+| --- | --- |
+| Ten identical worktrees | Indexed batch used 542 MiB PSS versus 13,616 MiB. Attach took 12.88 versus 34.34 s. Batch p50 and p95 were about 35% of shared gopls. |
+| Ten independently diverged worktrees | Five-round attach medians were 27.25 versus 35.88 s with shared prepared caches. The separate isolated build-cache diagnostic took 164.42 versus 39.05 s. |
+| Eleventh worktree | Indexed added CPU was 6.3% of shared gopls for identical source and 17.0% for a body edit. |
+| Individual queries | All four definition and references cohorts were below the 300 ms limit. Indexed p95 ranged from 160.00 to 203.79 ms. |
+
+Every compared answer matched the independent native oracle. The qualification
+records the filesystem proof modes and retained raw cohorts. The matched
+macOS editor churn rerun and its CPU and physical footprint comparison remain
+pending. [Primary-corpus qualification](indexed-target-measurements.md#ten-clean-worktrees-against-retained-shared-gopls).
 
 ## Original stage attribution
 

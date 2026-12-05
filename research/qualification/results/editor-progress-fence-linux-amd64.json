@@ -5204,6 +5204,23 @@
       },
       "churnCPUSeconds": 186.17000000000002,
       "churnElapsedSeconds": 302.06350639881566,
+      "churnIndexWorkDelta": {
+        "accumulatedElapsedNanos": {
+          "compiler-export-load": 8757864364,
+          "retained-metadata-proof": 18501611624,
+          "type-check": 12681677235
+        },
+        "counts": {
+          "compilerExportBytes": 347040861,
+          "compilerExportLoads": 6553,
+          "externalObservations": 0,
+          "indexedInventoryScans": 440,
+          "indexedProofAttempts": 440,
+          "metadataJobs": 0,
+          "metadataReuses": 440,
+          "typeChecks": 276
+        }
+      },
       "editLatencyMs": [
         1056.481213774532,
         703.6938942037523,
@@ -6189,6 +6206,23 @@
       },
       "churnCPUSeconds": 347.5,
       "churnElapsedSeconds": 303.0987715818919,
+      "churnIndexWorkDelta": {
+        "accumulatedElapsedNanos": {
+          "compiler-export-load": 11362342214,
+          "retained-metadata-proof": 21913792750,
+          "type-check": 17388219525
+        },
+        "counts": {
+          "compilerExportBytes": 347040861,
+          "compilerExportLoads": 6553,
+          "externalObservations": 0,
+          "indexedInventoryScans": 440,
+          "indexedProofAttempts": 440,
+          "metadataJobs": 0,
+          "metadataReuses": 440,
+          "typeChecks": 276
+        }
+      },
       "editLatencyMs": [
         1682.0502341724932,
         439.73554531112313,
