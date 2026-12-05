@@ -93,7 +93,20 @@ func Lock(dir, name string) (*LockFile, error) {
 	return &LockFile{file: file}, nil
 }
 
-func (l *LockFile) Close() error { return l.file.Close() }
+func (l *LockFile) Close() error {
+	// An unrelated fork can hold a copy of the descriptor until exec.
+	// Release the lock explicitly so it stops protecting the directory as
+	// soon as its owner closes, even while that copy is still open.
+	raw, err := l.file.SyscallConn()
+	if err != nil {
+		return errors.Join(err, l.file.Close())
+	}
+	var unlockErr error
+	err = raw.Control(func(fd uintptr) {
+		unlockErr = unix.Flock(int(fd), unix.LOCK_UN)
+	})
+	return errors.Join(err, unlockErr, l.file.Close())
+}
 
 func checkSocket(path string) error {
 	info, err := os.Lstat(path)
