@@ -1,0 +1,245 @@
+{
+  "corpus": {
+    "Name": "exact-method-references-v1",
+    "Queries": 14,
+    "SHA256": "992e4727dbe479bf334477e08074a1d91be615c196f10cbf4a893c8ec57e5e97"
+  },
+  "coverage": {
+    "additionalCompleteQueries": 5,
+    "baseline": {
+      "complete": 7,
+      "refusalReasons": {
+        "method correspondence requires structural unification": 7
+      },
+      "refused": 7,
+      "total": 14
+    },
+    "candidate": {
+      "complete": 12,
+      "refusalReasons": {
+        "constraint interface identity": 1,
+        "function-local named type identity": 1
+      },
+      "refused": 2,
+      "total": 14
+    },
+    "completePercentagePointIncrease": 35.714285714285715
+  },
+  "environment": {
+    "CPUs": 11,
+    "GOARCH": "arm64",
+    "GOOS": "darwin",
+    "GoVersion": "go1.27.4"
+  },
+  "format": 1,
+  "rounds": {
+    "baseline": [
+      {
+        "artifactFileBytes": 18058,
+        "attachWallNanos": 64031041,
+        "factIndexNanos": 237709,
+        "queryCalls": 70000,
+        "queryP50Nanos": 2125,
+        "queryP95Nanos": 3000,
+        "queryTotalNanos": 163894916,
+        "revision": "a782348fafc6491d7335bbd9a3274bc7d05403de",
+        "round": 1,
+        "updateWallNanos": 60736958
+      },
+      {
+        "artifactFileBytes": 18058,
+        "attachWallNanos": 46812750,
+        "factIndexNanos": 254958,
+        "queryCalls": 70000,
+        "queryP50Nanos": 1416,
+        "queryP95Nanos": 2875,
+        "queryTotalNanos": 152919250,
+        "revision": "a782348fafc6491d7335bbd9a3274bc7d05403de",
+        "round": 2,
+        "updateWallNanos": 59538542
+      },
+      {
+        "artifactFileBytes": 18058,
+        "attachWallNanos": 46055417,
+        "factIndexNanos": 169083,
+        "queryCalls": 70000,
+        "queryP50Nanos": 1375,
+        "queryP95Nanos": 2708,
+        "queryTotalNanos": 128425209,
+        "revision": "a782348fafc6491d7335bbd9a3274bc7d05403de",
+        "round": 3,
+        "updateWallNanos": 45509875
+      },
+      {
+        "artifactFileBytes": 18058,
+        "attachWallNanos": 88627541,
+        "factIndexNanos": 144333,
+        "queryCalls": 70000,
+        "queryP50Nanos": 1500,
+        "queryP95Nanos": 2792,
+        "queryTotalNanos": 146068250,
+        "revision": "a782348fafc6491d7335bbd9a3274bc7d05403de",
+        "round": 4,
+        "updateWallNanos": 50470750
+      },
+      {
+        "artifactFileBytes": 18058,
+        "attachWallNanos": 45517917,
+        "factIndexNanos": 146500,
+        "queryCalls": 70000,
+        "queryP50Nanos": 1459,
+        "queryP95Nanos": 2791,
+        "queryTotalNanos": 143222750,
+        "revision": "a782348fafc6491d7335bbd9a3274bc7d05403de",
+        "round": 5,
+        "updateWallNanos": 47911250
+      }
+    ],
+    "candidate": [
+      {
+        "artifactFileBytes": 21012,
+        "attachWallNanos": 56531041,
+        "factIndexNanos": 226125,
+        "queryCalls": 70000,
+        "queryP50Nanos": 1667,
+        "queryP95Nanos": 2917,
+        "queryTotalNanos": 154899625,
+        "revision": "a193e70461db06f6cbbae98ec4281ab372b9d751",
+        "round": 1,
+        "updateWallNanos": 89795708
+      },
+      {
+        "artifactFileBytes": 21012,
+        "attachWallNanos": 139686708,
+        "factIndexNanos": 149042,
+        "queryCalls": 70000,
+        "queryP50Nanos": 2166,
+        "queryP95Nanos": 3292,
+        "queryTotalNanos": 216749834,
+        "revision": "a193e70461db06f6cbbae98ec4281ab372b9d751",
+        "round": 2,
+        "updateWallNanos": 86648000
+      },
+      {
+        "artifactFileBytes": 21012,
+        "attachWallNanos": 38283542,
+        "factIndexNanos": 248583,
+        "queryCalls": 70000,
+        "queryP50Nanos": 2083,
+        "queryP95Nanos": 3125,
+        "queryTotalNanos": 168237291,
+        "revision": "a193e70461db06f6cbbae98ec4281ab372b9d751",
+        "round": 3,
+        "updateWallNanos": 57539583
+      },
+      {
+        "artifactFileBytes": 21012,
+        "attachWallNanos": 94017041,
+        "factIndexNanos": 415833,
+        "queryCalls": 70000,
+        "queryP50Nanos": 2458,
+        "queryP95Nanos": 5541,
+        "queryTotalNanos": 286280500,
+        "revision": "a193e70461db06f6cbbae98ec4281ab372b9d751",
+        "round": 4,
+        "updateWallNanos": 75803708
+      },
+      {
+        "artifactFileBytes": 21012,
+        "attachWallNanos": 42313042,
+        "factIndexNanos": 266833,
+        "queryCalls": 70000,
+        "queryP50Nanos": 1458,
+        "queryP95Nanos": 2875,
+        "queryTotalNanos": 142582833,
+        "revision": "a193e70461db06f6cbbae98ec4281ab372b9d751",
+        "round": 5,
+        "updateWallNanos": 47072666
+      }
+    ]
+  },
+  "summary": {
+    "artifactFileBytes": {
+      "baselineMedian": 18058,
+      "candidateMedian": 21012,
+      "pairedCandidateOverBaseline": {
+        "median": 1.163584007088271,
+        "range": [
+          1.163584007088271,
+          1.163584007088271
+        ]
+      }
+    },
+    "attachWallNanos": {
+      "baselineMedian": 46812750,
+      "candidateMedian": 56531041,
+      "pairedCandidateOverBaseline": {
+        "median": 0.9295909125191295,
+        "range": [
+          0.8312494923235632,
+          2.9839457840011536
+        ]
+      }
+    },
+    "factIndexNanos": {
+      "baselineMedian": 169083,
+      "candidateMedian": 248583,
+      "pairedCandidateOverBaseline": {
+        "median": 1.470183282766452,
+        "range": [
+          0.5845747142666635,
+          2.8810666999230947
+        ]
+      }
+    },
+    "queryP50Nanos": {
+      "baselineMedian": 1459,
+      "candidateMedian": 2083,
+      "pairedCandidateOverBaseline": {
+        "median": 1.514909090909091,
+        "range": [
+          0.7844705882352941,
+          1.6386666666666667
+        ]
+      }
+    },
+    "queryP95Nanos": {
+      "baselineMedian": 2792,
+      "candidateMedian": 3125,
+      "pairedCandidateOverBaseline": {
+        "median": 1.1450434782608696,
+        "range": [
+          0.9723333333333334,
+          1.984598853868195
+        ]
+      }
+    },
+    "queryTotalNanos": {
+      "baselineMedian": 146068250,
+      "candidateMedian": 168237291,
+      "pairedCandidateOverBaseline": {
+        "median": 1.3100020806662656,
+        "range": [
+          0.9451154970542223,
+          1.959909152057343
+        ]
+      }
+    },
+    "updateWallNanos": {
+      "baselineMedian": 50470750,
+      "candidateMedian": 75803708,
+      "pairedCandidateOverBaseline": {
+        "median": 1.4553261986160158,
+        "range": [
+          0.9824971379373321,
+          1.5019334565069866
+        ]
+      }
+    }
+  },
+  "workload": {
+    "iterationsPerRound": 10000,
+    "pairedRounds": 5,
+    "queryScope": "queries complete on the baseline"
+  }
+}

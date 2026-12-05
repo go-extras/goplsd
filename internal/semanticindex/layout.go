@@ -16,8 +16,9 @@ type row struct {
 type coordinate [5]uint32
 
 type denseOccurrence struct {
-	symbol     uint32 // Zero denotes an unsupported target.
-	start, end uint32
+	symbol       uint32 // Zero denotes an unsupported target.
+	start, end   uint32
+	instantiated bool
 }
 
 type denseFacts struct {
@@ -88,7 +89,10 @@ func pack(a *plainFacts, compressed bool) (*denseFacts, error) {
 		start := d.number(len(d.sites))
 		for _, site := range a.byFile[file] {
 			index := d.number(len(d.sites))
-			d.sites = append(d.sites, denseOccurrence{d.intern(site.symbol), d.number(site.start), d.number(site.end)})
+			d.sites = append(d.sites, denseOccurrence{
+				symbol: d.intern(site.symbol), start: d.number(site.start), end: d.number(site.end),
+				instantiated: site.instantiated,
+			})
 			if definition := a.definitionOverrides[file][site.start]; definition != "" {
 				if d.definitionOverrides == nil {
 					d.definitionOverrides = make(map[uint32]uint32)
@@ -163,7 +167,10 @@ func (d *denseFacts) lookup(file string, offset int) (selectedOccurrence, bool) 
 	if int(site.start) > offset || offset >= int(site.end) {
 		return selectedOccurrence{}, false
 	}
-	selected := selectedOccurrence{occurrence: occurrence{d.symbols[site.symbol], int(site.start), int(site.end), site.symbol != 0}}
+	selected := selectedOccurrence{occurrence: occurrence{
+		symbol: d.symbols[site.symbol], start: int(site.start), end: int(site.end),
+		supported: site.symbol != 0, instantiated: site.instantiated,
+	}}
 	// #nosec G115 -- at indexes a packed row whose uint32 endpoints were validated by pack.
 	siteIndex := run.start + uint32(at)
 	selected.definition = d.symbols[d.definitionOverrides[siteIndex]]
@@ -218,6 +225,6 @@ func (d *denseFacts) method(symbol string) (methodFact, bool) {
 	return d.methods.method(symbol)
 }
 
-func (d *denseFacts) correspondingMethods(selected methodFact) ([]string, bool) {
+func (d *denseFacts) correspondingMethods(selected methodFact) ([]string, methodRefusal) {
 	return d.methods.corresponding(selected)
 }

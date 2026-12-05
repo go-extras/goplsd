@@ -15,13 +15,32 @@ type Item struct {
 }
 
 func (Item) Method() {}
+
+type Box[T any] struct{ Value T }
+func (Box[T]) Get() T { var zero T; return zero }
+type IntGetter interface{ Get() int }
+
+type StructuralReader interface{ Apply(interface{ Read() int }) }
+type StructuralItem struct{}
+func (StructuralItem) Apply(interface{ Read() int }) {}
+
+type AliasPinger = interface{ Ping() }
+type Pinger struct{}
+func (Pinger) Ping() {}
 `
 	const initialConsumer = `package a
 
 import "example.test/keys/b"
 
-func Use(item b.Item) int {
+func Use(item b.Item, box b.Box[int], getter b.IntGetter, read b.StructuralReader,
+	reader b.StructuralItem, alias b.AliasPinger, pinger b.Pinger) int {
 	item.Method()
+	_ = box.Get()
+	_ = getter.Get()
+	read.Apply(nil)
+	reader.Apply(nil)
+	alias.Ping()
+	pinger.Ping()
 	return item.X + item.Y
 }
 `
@@ -29,8 +48,15 @@ func Use(item b.Item) int {
 
 import "example.test/keys/b"
 
-func Use(item b.Item) int {
+func Use(item b.Item, box b.Box[int], getter b.IntGetter, read b.StructuralReader,
+	reader b.StructuralItem, alias b.AliasPinger, pinger b.Pinger) int {
 	item.Method()
+	_ = box.Get()
+	_ = getter.Get()
+	read.Apply(nil)
+	reader.Apply(nil)
+	alias.Ping()
+	pinger.Ping()
 	return item.X - item.Y
 }
 `
@@ -74,6 +100,16 @@ func Use(item b.Item) int {
 	assertDeclarationAndUse("X", strings.Index(dependency, "X, Y int"))
 	assertDeclarationAndUse("Y", strings.Index(dependency, "X, Y int")+len("X, "))
 	assertDeclarationAndUse("Method", strings.Index(dependency, "Method"))
+	assertMethodReferences := func(name, anchor string, offset, want int) {
+		t.Helper()
+		locations := query("b/b.go", strings.Index(dependency, anchor)+offset, true)
+		if len(locations) != want {
+			t.Fatalf("%s references after dependency rehydration = %+v, want %d locations", name, locations, want)
+		}
+	}
+	assertMethodReferences("generic Get", "Get() T", 0, 3)
+	assertMethodReferences("structural Apply", "Apply(interface{ Read() int })", 0, 3)
+	assertMethodReferences("alias Ping", "Ping() }", 0, 3)
 
 	xUses := query("a/a.go", strings.Index(changedConsumer, "item.X")+len("item."), false)
 	yUses := query("a/a.go", strings.Index(changedConsumer, "item.Y")+len("item."), false)
@@ -89,6 +125,7 @@ func TestEngineKeepsCompilerExportFieldsDistinct(t *testing.T) {
 import "image"
 
 func Coordinate(point image.Point) int {
+	_ = point.Add(image.Point{})
 	return point.X + point.Y
 }
 `
@@ -97,6 +134,7 @@ func Coordinate(point image.Point) int {
 import "image"
 
 func Coordinate(point image.Point) int {
+	_ = point.Add(image.Point{})
 	return point.X - point.Y
 }
 `
@@ -132,5 +170,9 @@ func Coordinate(point image.Point) int {
 	yUses := query(strings.Index(changed, "point.Y") + len("point."))
 	if len(xUses) != 1 || len(yUses) != 1 || slices.Equal(xUses, yUses) {
 		t.Fatalf("compiler-export fields image.Point.X and image.Point.Y collided: X=%+v Y=%+v", xUses, yUses)
+	}
+	addUses := query(strings.Index(changed, "point.Add") + len("point."))
+	if len(addUses) != 1 || addUses[0].File != "a/a.go" {
+		t.Fatalf("compiler-export method image.Point.Add lost its use: %+v", addUses)
 	}
 }

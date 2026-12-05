@@ -47,6 +47,39 @@ DependencyLoop:
 type Box[T any] struct{ Value T }
 func (box Box[T]) Get() T { return box.Value }
 func UseGeneric() int { return Box[int]{Value: 1}.Get() }
+
+type IntGetter interface{ Get() int }
+type StringGetter interface{ Get() string }
+
+var _ IntGetter = Box[int]{}
+var _ StringGetter = Box[string]{}
+
+type ApplyReader interface{ Apply(interface{ Read() int }) }
+type ReaderApplier struct{}
+
+func (ReaderApplier) Apply(interface{ Read() int }) {}
+
+type AliasPinger = interface{ Ping() }
+type Pinger struct{}
+
+func (Pinger) Ping() {}
+
+type Embedded struct{ Item }
+
+type Toucher interface{ Touch() }
+type PointerItem struct{}
+
+func (*PointerItem) Touch() {}
+
+type privateContract interface{ seal() }
+type privateItem struct{}
+
+func (privateItem) seal() {}
+
+func UsePrivate(contract privateContract, item privateItem) {
+	contract.seal()
+	item.seal()
+}
 `
 
 const differentialApplication = `package application
@@ -68,6 +101,37 @@ ApplicationLoop:
 	}
 	return value + item.X + item.Y
 }
+
+func MethodCoverage(box dependency.Box[int], text dependency.Box[string],
+	ints dependency.IntGetter, strings dependency.StringGetter,
+	read dependency.ApplyReader, reader dependency.ReaderApplier,
+	alias dependency.AliasPinger, pinger dependency.Pinger,
+	embedded dependency.Embedded, pointer *dependency.PointerItem, toucher dependency.Toucher) {
+	_ = box.Get()
+	_ = text.Get()
+	_ = ints.Get()
+	_ = strings.Get()
+	read.Apply(nil)
+	reader.Apply(nil)
+	alias.Ping()
+	pinger.Ping()
+	_ = embedded.Method()
+	pointer.Touch()
+	toucher.Touch()
+}
+`
+
+const differentialForeign = `package foreign
+
+type contract interface{ seal() }
+type item struct{}
+
+func (item) seal() {}
+
+func Use(contract contract, item item) {
+	contract.seal()
+	item.seal()
+}
 `
 
 type differentialProbe struct {
@@ -84,6 +148,17 @@ var differentialProbes = []differentialProbe{
 	{name: "field", file: "application/application.go", anchor: "item.X + item.Y", identifier: "X"},
 	{name: "same-line field", file: "application/application.go", anchor: "item.X + item.Y", identifier: "Y"},
 	{name: "method", file: "application/application.go", anchor: "item.Method()", identifier: "Method"},
+	{name: "generic method", file: "application/application.go", anchor: "box.Get()", identifier: "Get"},
+	{name: "generic interface method", file: "application/application.go", anchor: "ints.Get()", identifier: "Get"},
+	{name: "structural interface method", file: "application/application.go", anchor: "read.Apply(nil)", identifier: "Apply"},
+	{name: "structural concrete method", file: "application/application.go", anchor: "reader.Apply(nil)", identifier: "Apply"},
+	{name: "alias interface method", file: "application/application.go", anchor: "alias.Ping()", identifier: "Ping"},
+	{name: "alias concrete method", file: "application/application.go", anchor: "pinger.Ping()", identifier: "Ping"},
+	{name: "promoted method", file: "application/application.go", anchor: "embedded.Method()", identifier: "Method"},
+	{name: "pointer receiver method", file: "application/application.go", anchor: "pointer.Touch()", identifier: "Touch"},
+	{name: "pointer interface method", file: "application/application.go", anchor: "toucher.Touch()", identifier: "Touch"},
+	{name: "private dependency method", file: "dependency/dependency.go", anchor: "contract.seal()", identifier: "seal"},
+	{name: "private foreign method", file: "foreign/foreign.go", anchor: "contract.seal()", identifier: "seal"},
 	{name: "worktree function", file: "application/application.go", anchor: "WorktreeValue()\n", identifier: "WorktreeValue"},
 }
 
@@ -105,7 +180,7 @@ func TestIndexedMCPDifferentialEdits(t *testing.T) {
 		c.Assert(os.Remove(filepath.Join(f.root, name)), qt.IsNil)
 	}
 	c.Assert(os.WriteFile(filepath.Join(f.root, "go.mod"), []byte("module example.test/differential\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
-	writeDifferentialSources(t, f.root, differentialApplication, differentialDependency)
+	writeDifferentialSources(t, f.root, differentialApplication, differentialDependency, differentialForeign)
 	gitRun(t, ctx, f.root, "init", "-q")
 	gitRun(t, ctx, f.root, "add", ".")
 	gitRun(t, ctx, f.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", "fixture")
@@ -159,25 +234,31 @@ func TestIndexedMCPDifferentialEdits(t *testing.T) {
 	c.Assert(afterApplication.ArtifactHits > beforeApplication.ArtifactHits, qt.IsTrue,
 		qt.Commentf("dependency artifact was not reused: before=%+v after=%+v", beforeApplication, afterApplication))
 
-	// Shift and change dependency B. Package A may remain cached only if its
-	// imported object identities still resolve to B's new definition spans.
+	// Shift dependency B and change Method's public signature. Updating both
+	// packages exercises an actual dependency API edit rather than only a body
+	// change: the rebuilt correspondence must still resolve every definition and
+	// reference to the same locations as native gopls.
 	beforeDependency := f.s.index.status()
 	dependencyEdit := strings.Replace(differentialDependency, "package dependency\n",
 		"package dependency\n\n// Dependency B edit.\n", 1)
-	dependencyEdit = strings.Replace(dependencyEdit, "return ExportedConst }", "return ExportedConst + 0 }", 1)
+	dependencyEdit = strings.Replace(dependencyEdit,
+		"func (item Item) Method() int { return item.X + ExportedVar }",
+		"func (item Item) Method(delta int) int { return item.X + ExportedVar + delta }", 1)
+	applicationAPIEdit := strings.ReplaceAll(applicationEdit, "item.Method()", "item.Method(0)")
+	applicationAPIEdit = strings.ReplaceAll(applicationAPIEdit, "embedded.Method()", "embedded.Method(0)")
 	c.Assert(os.WriteFile(filepath.Join(f.root, "dependency", "dependency.go"), []byte(dependencyEdit), 0o600), qt.IsNil)
-	compareIndexedWithNative(t, ctx, f, mainIndex, f.root, differentialProbes)
+	c.Assert(os.WriteFile(applicationPath, []byte(applicationAPIEdit), 0o600), qt.IsNil)
+	apiEditProbes := slices.Clone(differentialProbes)
+	for index := range apiEditProbes {
+		apiEditProbes[index].anchor = strings.ReplaceAll(apiEditProbes[index].anchor, "item.Method()", "item.Method(0)")
+		apiEditProbes[index].anchor = strings.ReplaceAll(apiEditProbes[index].anchor, "embedded.Method()", "embedded.Method(0)")
+	}
+	compareIndexedWithNative(t, ctx, f, mainIndex, f.root, apiEditProbes)
 	afterDependency := f.s.index.status()
 	c.Assert(afterDependency.TypeChecks > beforeDependency.TypeChecks, qt.IsTrue)
 
 	// The sibling remains pinned to its own bytes after both main-worktree edits.
 	compareIndexedWithNative(t, ctx, f, childIndex, child, differentialProbes)
-
-	generic := differentialProbe{name: "generic method", file: "dependency/dependency.go", anchor: ".Get()", identifier: "Get"}
-	args := indexedProbeArguments(t, f.root, generic)
-	wire, err := mainIndex.CallTool(ctx, &mcp.CallToolParams{Name: indexReferences, Arguments: args})
-	c.Assert(err, qt.IsNil)
-	assertIndexedSnapshotFailure(t, wire, contract.CodeIndexQuery)
 }
 
 func TestIndexedMCPDifferentialTestVariants(t *testing.T) {
@@ -325,14 +406,15 @@ const testVariantHelper = `package testonly
 func Helper() int { return 2 }
 `
 
-func writeDifferentialSources(t *testing.T, root, application, dependency string) {
+func writeDifferentialSources(t *testing.T, root, application, dependency, foreign string) {
 	t.Helper()
 	c := qt.New(t)
-	for _, directory := range []string{"application", "dependency"} {
+	for _, directory := range []string{"application", "dependency", "foreign"} {
 		c.Assert(os.MkdirAll(filepath.Join(root, directory), 0o700), qt.IsNil)
 	}
 	c.Assert(os.WriteFile(filepath.Join(root, "application", "application.go"), []byte(application), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(root, "dependency", "dependency.go"), []byte(dependency), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "foreign", "foreign.go"), []byte(foreign), 0o600), qt.IsNil)
 }
 
 func compareIndexedWithNative(t *testing.T, ctx context.Context, fixture *editorFixture, indexed *mcp.ClientSession,

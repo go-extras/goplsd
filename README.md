@@ -241,10 +241,19 @@ that did not work.
   every host. Files behind other build constraints are not indexed. Go test
   variants are excluded by default; register a separate profile with
   `"indexTests": true` when agents must navigate test files.
-- **Method references are often refused.** The index answers only when it can
-  decide interface correspondence exactly. In this repository's own source, a
-  references query was refused for 54 of 80 sampled methods and for none of 80
-  sampled functions. The refusal is explicit.
+- **Method references are bounded by exact correspondence.** The index supports
+  aliases, generic instantiations, structural interfaces, promoted methods,
+  pointer/value method sets, and package-private names when it can prove the
+  complete result. Constraint interfaces and function-local named types remain
+  explicit refusals. A fixed 14-query decision corpus has 12 complete queries;
+  the earlier repository sample refused 54 of 80 methods before this expansion
+  and is not a population-wide failure rate. See the
+  [method-reference report](docs/indexed-method-reference-results.md).
+- **A saved edit rebuilds the native session of that checkout.** With
+  `goplsd mcp`, the first query after a saved change waits for gopls to load
+  the workspace again: 0.5 to 1.2 seconds in this repository against 0.1 to
+  0.4 seconds warm, and longer in a large one. The indexed path rebuilds only
+  the affected packages.
 - **The index is in memory.** The first indexed attach after the service
   starts builds it: 5 to 8 seconds for `golang/tools` and 26 to 40 seconds for
   a large repository on 4 to 8 fast cores. It has a 120-second budget, and a

@@ -334,6 +334,29 @@ scoped to the current build. An artifact hit can therefore coincide with a
 source type-check. The source-import timer includes nested imports. Published
 measurements refer to the frozen revisions listed in the experiment report.
 
+Exact method-reference coverage uses the fixed public corpus in
+[`research/qualification/method-reference-corpus.json`](../research/qualification/method-reference-corpus.json).
+The focused study validates every expected result before recording coverage,
+artifact bytes, warm lookup latency, attach cost, and update cost:
+
+```sh
+go run ./research/method-reference-study \
+  -corpus research/qualification/method-reference-corpus.json \
+  -output "$observation" -label "$arm" -expect "$arm" \
+  -revision "$revision" -iterations 10000
+
+python3 research/method-reference-study/reduce.py \
+  "$private_observations"/*.json \
+  --output research/qualification/results/method-reference-study-darwin-arm64.json
+```
+
+Run five alternating rounds on the baseline and candidate with the same Go
+executable and isolated caches. The reducer rejects incomplete pairs, changed
+corpus or environment identities, unstable coverage, and any observation whose
+expected results were not validated. The
+[method-reference report](indexed-method-reference-results.md) records the
+current outcome and the separate product-level workload check.
+
 `cmd/goplsd` owns signals and process exit. `internal/cli.RunContext` accepts
 context, arguments and streams; protocol invocations use private broker IPC.
 `internal/version` obtains

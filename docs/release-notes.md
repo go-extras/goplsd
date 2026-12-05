@@ -54,16 +54,22 @@ gopls. Its qualified profile is one module with `GOWORK=off`, `CGO_ENABLED=0`,
 the declared target, supported build tags, read-only module resolution, and
 saved files. Go test variants are excluded by default. A separate profile with
 `"indexTests": true` includes internal and external test packages and declares
-that scope in every result. It supports definition and complete references only for the
-documented symbol slice. Unsupported generic method references, source mappings,
-profiles, or changing/over-budget graphs fail explicitly. Diagnostics,
+that scope in every result. It supports definition and complete references only
+for the documented symbol slice. Exact method correspondence includes supported aliases,
+generic instantiations, structural interfaces, promoted methods, pointer/value
+method sets, and package-private names. Constraint interfaces, function-local
+named type identities, source mappings, unsupported profiles, and
+changing/over-budget graphs fail explicitly. Diagnostics,
 refactoring, unsaved overlays, and other native tools require ordinary
 `goplsd mcp` or explicit editor attachment. Direct gopls remains the lower
 latency choice for some single warm lookups; indexed batching and shared
 residency are the intended resource-saving use case. See the
 [indexed acceptance report](indexed-agent-acceptance.md) for measured trade-offs
 and the [in-memory completion report](in-memory-optimization-completion.md) for
-the optimization stop decision.
+the optimization stop decision. The
+[method-reference report](indexed-method-reference-results.md) publishes the
+fixed decision corpus, exactness evidence, remaining refusals, and measured
+representation cost.
 
 An indexed latest-generation request compares the modification time and size of
 its complete saved source scope. Files younger than two seconds are read again.

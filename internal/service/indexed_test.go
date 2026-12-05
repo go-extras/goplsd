@@ -323,9 +323,7 @@ func use(reader Reader, item Item, other Other, wrapper Wrapper) {
 	generic := arguments("box.Get()", "Get")
 	c.Assert(callIndexedTool(t, ctx, client, indexDefinition, generic).Locations[0].Range.Start.Line,
 		qt.Equals, line("func (box Box[T]) Get"))
-	wire, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexReferences, Arguments: generic})
-	c.Assert(err, qt.IsNil)
-	assertIndexedSnapshotFailure(t, wire, contract.CodeIndexQuery)
+	c.Assert(callIndexedTool(t, ctx, client, indexReferences, generic).Locations, qt.HasLen, 2)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 

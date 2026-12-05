@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -43,13 +44,17 @@ type packageSnapshot struct {
 }
 
 func (s packageSnapshot) each(visit func(binding) bool) {
+	s.eachPackage(func(_ string, pkg binding) bool { return visit(pkg) })
+}
+
+func (s packageSnapshot) eachPackage(visit func(string, binding) bool) {
 	for name, pkg := range s.base {
-		if _, replaced := s.delta[name]; !replaced && !visit(pkg) {
+		if _, replaced := s.delta[name]; !replaced && !visit(name, pkg) {
 			return
 		}
 	}
-	for _, pkg := range s.delta {
-		if pkg.artifact != nil && !visit(pkg) {
+	for name, pkg := range s.delta {
+		if pkg.artifact != nil && !visit(name, pkg) {
 			return
 		}
 	}
@@ -579,13 +584,17 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		return Result{}, errors.New("invalid query source")
 	}
 	var selected selectedOccurrence
+	var selectedPackage string
 	var found bool
-	s.each(func(pkg binding) bool {
+	s.eachPackage(func(name string, pkg binding) bool {
 		if ctx.Err() != nil {
 			return false
 		}
 		if pkg.workspace && pkg.artifact.facts != nil {
 			selected, found = pkg.artifact.facts.lookup(p.File, p.Offset)
+			if found {
+				selectedPackage = name
+			}
 		}
 		return !found
 	})
@@ -600,6 +609,7 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		definitionSymbol = selected.definition
 	}
 	targets := map[string]struct{}{selected.symbol: {}}
+	originOnlyPackage := ""
 	if references {
 		var method methodFact
 		var isMethod bool
@@ -610,41 +620,53 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 			return !isMethod
 		})
 		if isMethod {
-			if method.descriptor.tricky || method.receiver.tricky {
+			if selected.instantiated {
+				declaringPackage, _, ok := strings.Cut(selected.symbol, "\x00")
+				if ok && selectedPackage != declaringPackage {
+					// Match native gopls: a query on an imported generic method
+					// instantiation resolves direct references in the declaring
+					// package. Broader correspondence is available from the
+					// declaration or an interface-method query.
+					originOnlyPackage = declaringPackage
+				}
+			}
+			if reason := firstMethodRefusal(method.descriptor.refusal, method.receiver.refusal); reason != methodSupported {
 				if err := ctx.Err(); err != nil {
 					return Result{}, err
 				}
-				return Result{}, fmt.Errorf("%w: method correspondence requires structural unification", ErrUnsupported)
+				return Result{}, fmt.Errorf("%w: method correspondence cannot prove %s", ErrUnsupported, reason)
 			}
-			uncertain := false
-			s.each(func(pkg binding) bool {
-				if ctx.Err() != nil {
-					return false
-				}
-				if pkg.workspace && pkg.artifact.facts != nil {
-					corresponding, unknown := pkg.artifact.facts.correspondingMethods(method)
-					if unknown {
-						uncertain = true
+			refusal := methodSupported
+			if originOnlyPackage == "" {
+				s.each(func(pkg binding) bool {
+					if ctx.Err() != nil {
 						return false
 					}
-					for _, symbol := range corresponding {
-						targets[symbol] = struct{}{}
+					if pkg.workspace && pkg.artifact.facts != nil {
+						corresponding, reason := pkg.artifact.facts.correspondingMethods(method)
+						if reason != methodSupported {
+							refusal = reason
+							return false
+						}
+						for _, symbol := range corresponding {
+							targets[symbol] = struct{}{}
+						}
 					}
-				}
-				return true
-			})
+					return true
+				})
+			}
 			if err := ctx.Err(); err != nil {
 				return Result{}, err
 			}
-			if uncertain {
-				return Result{}, fmt.Errorf("%w: method correspondence requires structural unification", ErrUnsupported)
+			if refusal != methodSupported {
+				return Result{}, fmt.Errorf("%w: method correspondence cannot prove %s", ErrUnsupported, refusal)
 			}
 		}
 	}
 	var matches []Span
 	var def *Span
 	mapped := false
-	s.each(func(pkg binding) bool {
+	s.eachPackage(func(name string, pkg binding) bool {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -658,7 +680,7 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		if loc, ok := pkg.artifact.facts.definition(definitionSymbol); ok {
 			def = &loc
 		}
-		if references && pkg.workspace {
+		if references && pkg.workspace && (originOnlyPackage == "" || name == originOnlyPackage) {
 			for symbol := range targets {
 				if pkg.artifact.facts.hasMappedLocation(symbol) {
 					mapped = true

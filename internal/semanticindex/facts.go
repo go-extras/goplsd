@@ -16,12 +16,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"golang.org/x/tools/go/gcexportdata"
 	"golang.org/x/tools/go/types/objectpath"
 
+	"github.com/go-extras/goplsd/internal/semanticindex/methodfingerprint"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -33,9 +35,10 @@ type Span struct {
 }
 
 type occurrence struct {
-	symbol     string
-	start, end int
-	supported  bool
+	symbol       string
+	start, end   int
+	supported    bool
+	instantiated bool
 }
 
 type selectedOccurrence struct {
@@ -44,14 +47,50 @@ type selectedOccurrence struct {
 }
 
 type receiverMethodSet struct {
-	methods     []*methodDescriptor
-	isInterface bool
-	tricky      bool
+	methods         []*methodDescriptor
+	isInterface     bool
+	searchCandidate bool
+	refusal         methodRefusal
 }
 
 type methodDescriptor struct {
-	id, signature string
-	tricky        bool
+	id, fingerprint string
+	tricky          bool
+	refusal         methodRefusal
+	tree            atomic.Pointer[methodfingerprint.Tree]
+}
+
+type methodRefusal uint8
+
+const (
+	methodSupported methodRefusal = iota
+	methodLocalNamedType
+	methodConstraintInterface
+	methodGenericFunctionSignature
+)
+
+func (reason methodRefusal) String() string {
+	switch reason {
+	case methodSupported:
+		return ""
+	case methodLocalNamedType:
+		return "function-local named type identity"
+	case methodConstraintInterface:
+		return "constraint interface identity"
+	case methodGenericFunctionSignature:
+		return "generic function signature"
+	default:
+		return "unproved type identity"
+	}
+}
+
+func firstMethodRefusal(reasons ...methodRefusal) methodRefusal {
+	for _, reason := range reasons {
+		if reason != methodSupported {
+			return reason
+		}
+	}
+	return methodSupported
 }
 
 type methodFact struct {
@@ -171,7 +210,7 @@ type factIndex interface {
 	references(symbol string) []Span
 	hasMappedLocation(symbol string) bool
 	method(symbol string) (methodFact, bool)
-	correspondingMethods(methodFact) ([]string, bool)
+	correspondingMethods(methodFact) ([]string, methodRefusal)
 }
 
 type plainFacts struct {
@@ -434,74 +473,43 @@ func supported(obj types.Object) bool {
 	}
 }
 
-func methodSignature(fn *types.Func, packagePaths map[string]string) (string, bool) {
+func methodSignature(fn *types.Func, packagePaths map[string]string) (fingerprint string, tricky bool, refusal methodRefusal) {
 	signature := fn.Signature()
 	withoutReceiver := types.NewSignatureType(nil, nil, nil,
-		unnamedMethodTuple(signature.Params()), unnamedMethodTuple(signature.Results()), signature.Variadic())
-	return types.TypeString(withoutReceiver, func(pkg *types.Package) string { return canonicalPackagePath(packagePaths, pkg) }),
-		signature.RecvTypeParams().Len() != 0 || signature.TypeParams().Len() != 0 ||
-			trickyMethodType(signature.Params()) || trickyMethodType(signature.Results())
-}
-
-// Go method identity ignores parameter and result names, including names in
-// nested function types. Rebuild only the structural containers that can carry
-// a signature. Package-scope named types retain their stable package/name key;
-// local named declarations are marked uncertain by trickyMethodType.
-func unnamedMethodType(value types.Type) types.Type {
-	switch value := value.(type) {
-	case *types.Array:
-		return types.NewArray(unnamedMethodType(value.Elem()), value.Len())
-	case *types.Slice:
-		return types.NewSlice(unnamedMethodType(value.Elem()))
-	case *types.Pointer:
-		return types.NewPointer(unnamedMethodType(value.Elem()))
-	case *types.Map:
-		return types.NewMap(unnamedMethodType(value.Key()), unnamedMethodType(value.Elem()))
-	case *types.Chan:
-		return types.NewChan(value.Dir(), unnamedMethodType(value.Elem()))
-	case *types.Signature:
-		if value.TypeParams().Len() != 0 || value.RecvTypeParams().Len() != 0 {
-			return value
-		}
-		return types.NewSignatureType(nil, nil, nil,
-			unnamedMethodTuple(value.Params()), unnamedMethodTuple(value.Results()), value.Variadic())
-	case *types.Struct:
-		fields := make([]*types.Var, value.NumFields())
-		tags := make([]string, value.NumFields())
-		for i := range value.NumFields() {
-			field := value.Field(i)
-			fields[i] = types.NewField(field.Pos(), field.Pkg(), field.Name(), unnamedMethodType(field.Type()), field.Embedded())
-			tags[i] = value.Tag(i)
-		}
-		return types.NewStruct(fields, tags)
-	default:
-		return value
+		signature.Params(), signature.Results(), signature.Variadic())
+	fingerprint, tricky = methodfingerprint.EncodeWithQualifier(withoutReceiver, func(pkg *types.Package) string {
+		return canonicalPackagePath(packagePaths, pkg)
+	})
+	if signature.TypeParams().Len() != 0 {
+		refusal = methodGenericFunctionSignature
+	} else {
+		refusal = firstMethodRefusal(unsupportedMethodType(signature.Params()), unsupportedMethodType(signature.Results()))
 	}
+	return fingerprint, tricky, refusal
 }
 
-func unnamedMethodTuple(tuple *types.Tuple) *types.Tuple {
-	variables := make([]*types.Var, tuple.Len())
-	for i := range tuple.Len() {
-		variable := tuple.At(i)
-		variables[i] = types.NewVar(variable.Pos(), variable.Pkg(), "", unnamedMethodType(variable.Type()))
-	}
-	return types.NewTuple(variables...)
-}
-
-func trickyMethodType(value types.Type) bool {
+// unsupportedMethodType identifies type identities that cannot be represented
+// stably in a package artifact. Generic receiver parameters and structural
+// interfaces are handled by method fingerprints; function-local named types
+// and constraint interfaces remain fail-closed.
+func unsupportedMethodType(value types.Type) methodRefusal {
 	seen := make(map[types.Type]struct{})
-	var visit func(types.Type) bool
-	visit = func(value types.Type) bool {
+	var visit func(types.Type) methodRefusal
+	visit = func(value types.Type) methodRefusal {
 		if value == nil {
-			return false
+			return methodSupported
 		}
 		if _, ok := seen[value]; ok {
-			return false
+			return methodSupported
 		}
 		seen[value] = struct{}{}
 		switch value := value.(type) {
-		case *types.Alias, *types.TypeParam, *types.Union:
-			return true
+		case *types.Alias:
+			return visit(types.Unalias(value))
+		case *types.TypeParam:
+			return methodSupported
+		case *types.Union:
+			return methodConstraintInterface
 		case *types.Array:
 			return visit(value.Elem())
 		case *types.Slice:
@@ -509,40 +517,43 @@ func trickyMethodType(value types.Type) bool {
 		case *types.Pointer:
 			return visit(value.Elem())
 		case *types.Map:
-			return visit(value.Key()) || visit(value.Elem())
+			return firstMethodRefusal(visit(value.Key()), visit(value.Elem()))
 		case *types.Chan:
 			return visit(value.Elem())
 		case *types.Named:
-			if value.TypeArgs().Len() != 0 || value.TypeParams().Len() != 0 {
-				return true
-			}
-			// Package path and name uniquely identify package-scope named
-			// declarations. A function-local declaration can reuse the same
-			// printed name, so TypeString alone is not an identity proof.
 			object := value.Obj()
-			return object == nil || object.Pkg() == nil || object.Parent() != object.Pkg().Scope()
+			if object == nil || object.Pkg() == nil || object.Parent() != object.Pkg().Scope() {
+				return methodLocalNamedType
+			}
+			for argument := range value.TypeArgs().Types() {
+				if reason := visit(argument); reason != methodSupported {
+					return reason
+				}
+			}
 		case *types.Signature:
-			return value.TypeParams().Len() != 0 || value.RecvTypeParams().Len() != 0 ||
-				visit(value.Params()) || visit(value.Results())
+			if value.TypeParams().Len() != 0 {
+				return methodGenericFunctionSignature
+			}
+			return firstMethodRefusal(visit(value.Params()), visit(value.Results()))
 		case *types.Struct:
 			for field := range value.Fields() {
-				if visit(field.Type()) {
-					return true
+				if reason := visit(field.Type()); reason != methodSupported {
+					return reason
 				}
 			}
 		case *types.Tuple:
 			for variable := range value.Variables() {
-				if visit(variable.Type()) {
-					return true
+				if reason := visit(variable.Type()); reason != methodSupported {
+					return reason
 				}
 			}
 		case *types.Interface:
-			// Anonymous interface identity is structural and independent of
-			// declaration order. TypeString is not our equivalence proof for
-			// that case, so decline cross-receiver correspondence.
-			return true
+			value.Complete()
+			if !value.IsMethodSet() {
+				return methodConstraintInterface
+			}
 		}
-		return false
+		return methodSupported
 	}
 	return visit(value)
 }
@@ -585,12 +596,13 @@ func receiverOwner(fn *types.Func) types.Object {
 }
 
 func (b *methodBuilder) describe(fn *types.Func) *methodDescriptor {
-	fn = fn.Origin()
 	if descriptor := b.descriptors[fn]; descriptor != nil {
 		return descriptor
 	}
-	signature, tricky := methodSignature(fn, b.packagePaths)
-	descriptor := &methodDescriptor{id: methodID(fn, b.packagePaths), signature: signature, tricky: tricky}
+	fingerprint, tricky, refusal := methodSignature(fn, b.packagePaths)
+	descriptor := &methodDescriptor{
+		id: methodID(fn, b.packagePaths), fingerprint: fingerprint, tricky: tricky, refusal: refusal,
+	}
 	b.descriptors[fn] = descriptor
 	return descriptor
 }
@@ -599,7 +611,7 @@ func (b *methodBuilder) addReceiverMethod(result *receiverMethodSet, function *t
 	if function == nil {
 		return
 	}
-	method := function.Origin()
+	method := function
 	result.methods = append(result.methods, b.describe(method))
 	b.members[result] = append(b.members[result], method)
 }
@@ -642,16 +654,20 @@ func (b *methodBuilder) addReceiverMethods(result *receiverMethodSet, receiver t
 }
 
 func (b *methodBuilder) newReceiverMethodSet(receiver types.Type) *receiverMethodSet {
-	result := &receiverMethodSet{isInterface: types.IsInterface(receiver)}
+	result := &receiverMethodSet{isInterface: types.IsInterface(receiver), searchCandidate: true}
 	base := receiver
 	if pointer, ok := base.(*types.Pointer); ok {
 		base = pointer.Elem()
 	}
+	// Match the native gopls method-set index: an alias can be the query
+	// receiver, but aliases are not independently indexed as candidates.
+	// This preserves gopls's intentional search asymmetry without using a
+	// printed type name as semantic identity.
 	if _, alias := base.(*types.Alias); alias {
-		result.tricky = true
+		result.searchCandidate = false
 	}
 	if iface, ok := types.Unalias(base).Underlying().(*types.Interface); ok && !iface.IsMethodSet() {
-		result.tricky = true
+		result.refusal = methodConstraintInterface
 	}
 	b.addReceiverMethods(result, receiver)
 	slices.SortFunc(result.methods, func(left, right *methodDescriptor) int { return cmp.Compare(left.id, right.id) })
@@ -696,7 +712,7 @@ func (m *methodIndex) recordMembership(fn *types.Func, symbol string, receiver *
 	if symbol == "" || receiver == nil {
 		return
 	}
-	descriptor := builder.describe(fn.Origin())
+	descriptor := builder.describe(fn)
 	m.memberships = append(m.memberships, methodFact{
 		symbol: symbol, descriptor: descriptor, receiver: receiver,
 	})
@@ -713,9 +729,28 @@ func (m *methodIndex) finish() {
 	m.facts = unique
 	slices.SortFunc(m.memberships, func(left, right methodFact) int {
 		return cmp.Or(cmp.Compare(left.descriptor.id, right.descriptor.id),
-			cmp.Compare(left.descriptor.signature, right.descriptor.signature),
+			cmp.Compare(left.descriptor.fingerprint, right.descriptor.fingerprint),
 			cmp.Compare(left.symbol, right.symbol))
 	})
+}
+
+func methodDescriptorsMatch(left, right *methodDescriptor) bool {
+	if left.fingerprint == right.fingerprint {
+		return true
+	}
+	if !left.tricky && !right.tricky {
+		return false
+	}
+	return methodfingerprint.Matches(left.parsed(), right.parsed())
+}
+
+func (d *methodDescriptor) parsed() methodfingerprint.Tree {
+	if tree := d.tree.Load(); tree != nil {
+		return *tree
+	}
+	tree := methodfingerprint.Parse(d.fingerprint)
+	d.tree.CompareAndSwap(nil, &tree)
+	return *d.tree.Load()
 }
 
 func (m methodIndex) method(symbol string) (methodFact, bool) {
@@ -728,35 +763,37 @@ func (m methodIndex) method(symbol string) (methodFact, bool) {
 	return m.facts[index], true
 }
 
-func (m methodIndex) corresponding(selected methodFact) ([]string, bool) {
+func (m methodIndex) corresponding(selected methodFact) ([]string, methodRefusal) {
 	at, found := slices.BinarySearchFunc(m.memberships, selected.descriptor.id, func(fact methodFact, id string) int {
 		return cmp.Compare(fact.descriptor.id, id)
 	})
 	if !found {
-		return nil, false
+		return nil, methodSupported
 	}
 	symbols := make(map[string]struct{})
-	uncertain := false
+	refusal := methodSupported
 	for ; at < len(m.memberships) && m.memberships[at].descriptor.id == selected.descriptor.id; at++ {
 		candidate := m.memberships[at]
 		if candidate.symbol == selected.symbol {
 			continue
 		}
-		if candidate.descriptor.signature != selected.descriptor.signature {
-			uncertain = uncertain || candidate.descriptor.tricky
+		if !candidate.receiver.searchCandidate {
 			continue
 		}
-		if candidate.descriptor.tricky {
-			uncertain = true
+		if reason := firstMethodRefusal(candidate.descriptor.refusal, selected.descriptor.refusal); reason != methodSupported {
+			refusal = firstMethodRefusal(refusal, reason)
 			continue
 		}
-		corresponding, unknown := methodSetsCorrespond(selected.receiver, candidate.receiver)
-		uncertain = uncertain || unknown
+		if !methodDescriptorsMatch(candidate.descriptor, selected.descriptor) {
+			continue
+		}
+		corresponding, reason := methodSetsCorrespond(selected.receiver, candidate.receiver)
+		refusal = firstMethodRefusal(refusal, reason)
 		if corresponding {
 			symbols[candidate.symbol] = struct{}{}
 		}
 	}
-	return slices.Sorted(maps.Keys(symbols)), uncertain
+	return slices.Sorted(maps.Keys(symbols)), refusal
 }
 
 func (m methodIndex) counts() (facts, memberships, receivers, entries int64) {
@@ -776,41 +813,41 @@ func (m methodIndex) counts() (facts, memberships, receivers, entries int64) {
 	return int64(len(m.facts)), int64(len(m.memberships)), int64(len(seen)), entries
 }
 
-func methodSetsCorrespond(left, right *receiverMethodSet) (bool, bool) {
-	leftMatch, leftUnknown := methodSetImplements(left, right)
-	rightMatch, rightUnknown := methodSetImplements(right, left)
+func methodSetsCorrespond(left, right *receiverMethodSet) (bool, methodRefusal) {
+	leftMatch, leftRefusal := methodSetImplements(left, right)
+	rightMatch, rightRefusal := methodSetImplements(right, left)
 	if leftMatch || rightMatch {
-		return true, false
+		return true, methodSupported
 	}
-	return false, leftUnknown || rightUnknown
+	return false, firstMethodRefusal(leftRefusal, rightRefusal)
 }
 
-func methodSetImplements(concrete, contract *receiverMethodSet) (bool, bool) {
+func methodSetImplements(concrete, contract *receiverMethodSet) (bool, methodRefusal) {
 	if concrete == nil || contract == nil || !contract.isInterface {
-		return false, false
+		return false, methodSupported
 	}
-	if concrete.tricky || contract.tricky {
-		return false, true
+	if reason := firstMethodRefusal(concrete.refusal, contract.refusal); reason != methodSupported {
+		return false, reason
 	}
 	concreteAt := 0
-	uncertain := false
+	refusal := methodSupported
 	for _, required := range contract.methods {
 		for concreteAt < len(concrete.methods) && concrete.methods[concreteAt].id < required.id {
 			concreteAt++
 		}
 		if concreteAt == len(concrete.methods) || concrete.methods[concreteAt].id != required.id {
-			return false, false
+			return false, methodSupported
 		}
 		available := concrete.methods[concreteAt]
-		if available.tricky || required.tricky {
-			uncertain = true
+		if reason := firstMethodRefusal(available.refusal, required.refusal); reason != methodSupported {
+			refusal = firstMethodRefusal(refusal, reason)
 			continue
 		}
-		if available.signature != required.signature {
-			return false, false
+		if !methodDescriptorsMatch(available, required) {
+			return false, methodSupported
 		}
 	}
-	return !uncertain, uncertain
+	return refusal == methodSupported, refusal
 }
 
 func utf16Column(line []byte) int {
@@ -875,7 +912,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 		}
 		return key
 	}
-	add := func(ident *ast.Ident, key string, declared, includeSite bool) (Span, int) {
+	add := func(ident *ast.Ident, key string, declared, includeSite, instantiated bool) (Span, int) {
 		start := fset.PositionFor(ident.Pos(), false)
 		end := fset.PositionFor(ident.End(), false)
 		if key != "" && (start != fset.PositionFor(ident.Pos(), true) || end != fset.PositionFor(ident.End(), true)) {
@@ -893,7 +930,9 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 			EndColumn:   utf16Column(body[end.Offset-end.Column+1 : end.Offset]),
 		}
 		if includeSite {
-			a.byFile[location.File] = append(a.byFile[location.File], occurrence{key, start.Offset, end.Offset, key != ""})
+			a.byFile[location.File] = append(a.byFile[location.File], occurrence{
+				symbol: key, start: start.Offset, end: end.Offset, supported: key != "", instantiated: instantiated,
+			})
 		}
 		if key != "" {
 			if declared {
@@ -921,7 +960,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 					fieldKey := keyFor(field)
 					typeKey := keyFor(info.Uses[ident])
 					if fieldKey != "" {
-						location, offset := add(ident, fieldKey, true, true)
+						location, offset := add(ident, fieldKey, true, true, false)
 						if typeKey != "" {
 							if a.definitionOverrides == nil {
 								a.definitionOverrides = make(map[string]map[int]string)
@@ -930,7 +969,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 								a.definitionOverrides[location.File] = make(map[int]string)
 							}
 							a.definitionOverrides[location.File][offset] = typeKey
-							add(ident, typeKey, false, false)
+							add(ident, typeKey, false, false, false)
 						}
 						embedded[ident] = struct{}{}
 						continue
@@ -942,12 +981,16 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 				}
 			}
 			key := keyFor(obj)
+			instantiated := false
+			if fn, ok := obj.(*types.Func); ok && fn.Signature().Recv() != nil {
+				instantiated = fn != fn.Origin()
+			}
 			if declared {
 				if fn, ok := originObject(obj).(*types.Func); ok && fn.Signature().Recv() != nil {
 					a.methods.record(fn, key, &methods)
 				}
 			}
-			add(ident, key, declared, true)
+			add(ident, key, declared, true, instantiated)
 		}
 	}
 	typeNames := make(map[*types.TypeName]struct{})
@@ -1018,6 +1061,6 @@ func (a *plainFacts) method(symbol string) (methodFact, bool) {
 	return a.methods.method(symbol)
 }
 
-func (a *plainFacts) correspondingMethods(selected methodFact) ([]string, bool) {
+func (a *plainFacts) correspondingMethods(selected methodFact) ([]string, methodRefusal) {
 	return a.methods.corresponding(selected)
 }

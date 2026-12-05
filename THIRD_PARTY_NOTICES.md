@@ -50,7 +50,12 @@ applies to copied or modified upstream implementation.
 
 The checked-in [patch](patches/gopls-v0.24.0-private-mcp.patch) contains context
 from `golang.org/x/tools/gopls` v0.24.0 at upstream commit
-`1f9922d1dcc5836d5c5bcb552c8fed230f885372`. Upstream code remains under the Go
+`1f9922d1dcc5836d5c5bcb552c8fed230f885372`. The saved-file semantic index also
+contains an adapted copy of that revision's
+`gopls/internal/util/fingerprint` implementation in
+[`internal/semanticindex/methodfingerprint`](internal/semanticindex/methodfingerprint).
+It retains the upstream copyright header and provides serializable structural
+method-signature identity and unification. Upstream code remains under the Go
 Authors' BSD license reproduced below. The build retains that license as
 `LICENSE.upstream` next to the private executable and provenance manifest.
 Original private guard additions retain their MIT headers; the builder also
