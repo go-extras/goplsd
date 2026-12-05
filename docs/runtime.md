@@ -127,6 +127,28 @@ a single module rooted at the checkout. Build tags are supported. Other build
 flags, gopls settings, and excluded checkout roots are outside this scope.
 `--indexed` is exclusive with `--editor-session` and `--multi`.
 
+Indexed profiles exclude Go test variants by default. Set `"indexTests": true`
+on a separate registered profile when navigation must include tests:
+
+```json
+{
+  "goos": "linux",
+  "goarch": "amd64",
+  "cgo": "0",
+  "gowork": "off",
+  "indexTests": true
+}
+```
+
+That profile indexes the ordinary package, its augmented internal-test package,
+and an external `foo_test` package as separate build identities. Definitions in
+test files and references between tests and production code are included without
+duplicating production locations. Test-only imports, examples, benchmarks, fuzz
+targets, and test files selected by the profile's build tags are analyzed; tests
+are never compiled into binaries or executed. The synthetic test-main package is
+not part of navigation. Adding, deleting, or renaming a selected test file, or
+changing a test-only dependency API, publishes a new indexed generation.
+
 The indexed connection accepts an absolute saved-file `uri` and a zero-based
 UTF-8 `byteOffset` into an identifier for each lookup.
 
@@ -145,8 +167,14 @@ the call as a whole. Agents should send every saved-file query needed for one
 task in a single batch so the checkout is verified once. The individual tools
 are intended for tasks that need only one query.
 
-Single-tool results carry `engine`, `coverage`, and `locations` in
-`structuredContent`. Batch results carry `engine`, `coverage`, and `results`.
+Single-tool results carry `engine`, `coverage`, `scope`, and `locations` in
+`structuredContent`. Batch results carry `engine`, `coverage`, `scope`, and
+`results`. `scope` declares `savedFiles`, `mainModules`, `tests`, `goos`,
+`goarch`, `cgoEnabled`, and `buildTags`; clients must not infer test coverage
+from a successful ordinary-package lookup. `coverage: "complete"` applies only
+to that declared scope. Profiles that do not satisfy the indexed contract are
+rejected with `unsupported_index_profile` rather than returning a narrower
+result silently.
 Locations use zero-based UTF-16 line and character ranges. The broker attaches
 its context and generation to the result metadata. The indexed slice covers
 supported functions, methods, variables, fields, constants, types, and labels.

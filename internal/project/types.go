@@ -10,6 +10,7 @@ type Profile struct {
 	GOARCH     string                     `json:"goarch,omitempty"`
 	CGO        string                     `json:"cgo,omitempty"`
 	GOWORK     string                     `json:"gowork,omitempty"`
+	IndexTests bool                       `json:"indexTests,omitempty"`
 	Tags       []string                   `json:"tags,omitempty"`
 	BuildFlags []string                   `json:"buildFlags,omitempty"`
 	Env        map[string]string          `json:"env,omitempty"`

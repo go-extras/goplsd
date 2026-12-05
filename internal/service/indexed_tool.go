@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -22,7 +23,7 @@ const (
 	indexReferences      = "goplsd_index_references"
 	indexBatch           = "goplsd_index_batch"
 	maxIndexBatchQueries = 16
-	indexedInstructions  = "The saved-file index provides scoped definitions and references. When a task needs more than one query, send batches of at most 16 queries in goplsd_index_batch calls so each checkout is verified as few times as possible. Use an individual tool only for a single query, and use a separate native MCP connection for other Go operations."
+	indexedInstructions  = "The saved-file index provides scoped definitions and references. Structured results declare the selected target, build tags, and whether Go test variants are included. When a task needs more than one query, send batches of at most 16 queries in goplsd_index_batch calls so each checkout is verified as few times as possible. Use an individual tool only for a single query, and use a separate native MCP connection for other Go operations."
 	indexedBatchHelp     = "Send multiple definition and references queries together; the service verifies one saved-file snapshot for the whole batch."
 )
 
@@ -106,7 +107,18 @@ type indexBatchQuery struct {
 type indexBatchResult struct {
 	Engine   string            `json:"engine"`
 	Coverage string            `json:"coverage"`
+	Scope    indexScope        `json:"scope"`
 	Results  []json.RawMessage `json:"results"`
+}
+
+type indexScope struct {
+	SavedFiles  bool     `json:"savedFiles"`
+	MainModules int      `json:"mainModules"`
+	Tests       bool     `json:"tests"`
+	GOOS        string   `json:"goos"`
+	GOARCH      string   `json:"goarch"`
+	CGOEnabled  bool     `json:"cgoEnabled"`
+	BuildTags   []string `json:"buildTags"`
 }
 
 type indexPoint struct {
@@ -127,7 +139,18 @@ type indexLocation struct {
 type indexResult struct {
 	Engine    string          `json:"engine"`
 	Coverage  string          `json:"coverage"`
+	Scope     indexScope      `json:"scope"`
 	Locations []indexLocation `json:"locations"`
+}
+
+func (s *indexedSession) indexScope() indexScope {
+	var tests bool
+	var tags []string
+	if s != nil {
+		tests, tags = s.tests, slices.Clone(s.tags)
+	}
+	return indexScope{SavedFiles: true, MainModules: 1, Tests: tests,
+		GOOS: "linux", GOARCH: "amd64", BuildTags: tags}
 }
 
 func (c *indexedClient) CallTool(ctx context.Context, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
@@ -161,7 +184,7 @@ func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contrac
 		return nil, err
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{}, StructuredContent: indexResult{
-		Engine: "shared-index", Coverage: "complete", Locations: locations,
+		Engine: "shared-index", Coverage: "complete", Scope: s.indexScope(), Locations: locations,
 	}}, nil
 }
 
@@ -228,7 +251,7 @@ func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contra
 		results = append(results, encoded)
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{}, StructuredContent: indexBatchResult{
-		Engine: "shared-index", Coverage: "complete", Results: results,
+		Engine: "shared-index", Coverage: "complete", Scope: s.indexScope(), Results: results,
 	}}, nil
 }
 

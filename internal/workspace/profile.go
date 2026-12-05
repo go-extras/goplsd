@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -162,7 +163,8 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 		Environment []string
 		Flags       []string
 		Settings    map[string]json.RawMessage
-	}{digest, backendIdentity, environmentList(environment), flags, settings})
+		IndexTests  bool
+	}{digest, backendIdentity, environmentList(environment), flags, settings, configured.IndexTests})
 	if err != nil {
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
@@ -176,9 +178,10 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 		ShardKey:    hashStrings(backendIdentity, digest, strings.Join(environmentList(launch), "\x00")),
 		ShardReason: "same qualified backend, verified Go executable, and process launcher/cache environment; target, workspace, flags, and analysis settings belong to each keeper",
 		GoPath:      goPath, GoVersion: effective["GOVERSION"], GoDigest: digest,
-		GOOS: effective["GOOS"], GOARCH: effective["GOARCH"], CGO: effective["CGO_ENABLED"], GOWORK: effective["GOWORK"], Downloads: "disabled",
+		GOOS: effective["GOOS"], GOARCH: effective["GOARCH"], CGO: effective["CGO_ENABLED"], GOWORK: effective["GOWORK"], IndexTests: configured.IndexTests, Downloads: "disabled",
 		Environment: environmentList(environment), LaunchEnvironment: environmentList(launch), EnvironmentKeys: keys, Settings: settings, BuildFlags: flags,
-		Configured: map[string]string{"go": configured.Go, "goos": configured.GOOS, "goarch": configured.GOARCH, "cgo": configured.CGO, "gowork": configured.GOWORK},
+		Configured: map[string]string{"go": configured.Go, "goos": configured.GOOS, "goarch": configured.GOARCH, "cgo": configured.CGO, "gowork": configured.GOWORK,
+			"indexTests": strconv.FormatBool(configured.IndexTests)},
 	}
 	if profile.GOWORK == "" && environment["GOWORK"] == "off" {
 		profile.GOWORK = "off"
