@@ -13,8 +13,8 @@ comparison path.
 | Upstream module | `golang.org/x/tools/gopls@v0.24.0` |
 | Upstream commit | `1f9922d1dcc5836d5c5bcb552c8fed230f885372` |
 | Upstream module sum | `h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=` |
-| Private variant | `v0.24.0-goplsd.2` |
-| Patch SHA-256 | `7f86185e6b9c0be3acd0bc1fdbf538ed90309689985b0f6d667fd2cb8eef9a6f` |
+| Private variant | `v0.24.0-goplsd.3` |
+| Patch SHA-256 | `4f232877f2f801f7c9cee560f0911706ff74d518a264da2fc9f30215a10fb1d1` |
 | Build | Go 1.27 or newer; preferred compiler from `go.mod` |
 | Authentication | `bearer-file-v1` |
 | Discovery record | `GOPLSD_PRIVATE_MCP_V1` |
@@ -119,6 +119,14 @@ saved-file or independently retained editor session.
 | P2: owner pipe and private launch checks | A detached child may outlive a crashed broker; debug/LSP TCP could bypass the intended deployment | Required native supervisor test closes the owner's pipe, observes child exit and epoch invalidation; platform jobs exercise inherited-handle behavior | Qualified upstream offers a verified parent-bound lifetime and equivalent endpoint restrictions |
 | P3: filesystem epoch | The shared inode/mtime cache can return pre-edit content to a newly created keeper when an edit preserves timestamps | `TestGoplsdCacheSameTimestamp` fails on stock with the exact stale-content cause and passes on the patch; `TestGoplsdCacheInflightReadDoesNotRepopulate` blocks an old read across reset | A qualified upstream freshness mechanism passes both regressions without this patch |
 | P4: workspace checksum guard | Go workspace mode can create or update `go.work.sum` even with `-mod=readonly` | `TestGoplsdWorkspaceChecksumReadOnly` proves stock creates the file and the patched snapshot refuses the write; `TestWorkspaceChecksumGuard` covers the direct supervisor query and preservation of existing checksum bytes | Qualified Go/gopls provide a read-only workspace loading mode that passes the same mutation regression |
+| P5: watched-file progress | A managed editor's progress acknowledgment can block native disk invalidation and its LSP fence | `TestGoplsdWatchProgressDoesNotBlockDiskUpdates` resolves the updated disk declaration through an unsaved overlay while the editor holds the callback. `TestGoplsdWatchProgressStopsOnShutdown` checks cleanup with an unanswered callback. | Qualified upstream incorporates saved changes independently of optional progress callbacks and passes both regressions |
+
+P5 keeps one watched-file progress report in flight per managed native session.
+The report starts in a goroutine and ends after the change handler and its
+diagnostic work finish. Further watched-file changes proceed while this
+optional report is pending. Session shutdown cancels its pending registration.
+The handler still updates the saved-file snapshot before acknowledging the
+change through the LSP fence. See the [editor reconciliation investigation](editor-reconciliation-investigation.md).
 
 P3 clears the memoized filesystem on **private** `cache.NewSession` and before
 processing on-disk changes in an existing private session. The live-editor

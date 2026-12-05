@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	PrivateVariant     = "v0.24.0-goplsd.2"
-	PrivatePatchSHA256 = "7f86185e6b9c0be3acd0bc1fdbf538ed90309689985b0f6d667fd2cb8eef9a6f"
+	PrivateVariant     = "v0.24.0-goplsd.3"
+	PrivatePatchSHA256 = "4f232877f2f801f7c9cee560f0911706ff74d518a264da2fc9f30215a10fb1d1"
 )
 
 // Manifest binds an explicitly installed private backend to the pinned upstream

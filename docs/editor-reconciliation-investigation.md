@@ -1,6 +1,106 @@
 # Editor reconciliation stage attribution
 
-## Result
+## Native progress callback
+
+The follow-up for [#117](https://github.com/go-extras/goplsd/issues/117) reproduced
+eight timeouts during 1,040 verified edits in the retained five-minute Linux
+workload. An instrumented build of the `.2` backend recorded the JSON-RPC queue
+and native change-handler stages. A goroutine sample during a stall showed
+`didModifyFiles` waiting in `progress.Tracker.Start` for the editor to answer
+`window/workDoneProgress/create`. The harness enables verbose work-done progress
+and services editor callbacks when it queries the overlay, about every 30 seconds.
+An editor that delays this optional callback can hold the native request queue.
+
+In one observed timeout, the watched-file handler began executing 0.14 ms after
+receipt and stayed between the watcher wake-up and directory expansion for
+29,768.66 ms. The snapshot clone then took 1.04 ms and the entire native fence
+took 29,770 ms. The sampled stack attributes the long interval to waiting for
+progress registration before processing the disk update.
+
+The `.3` backend reports watched-file progress asynchronously for managed
+sessions. It admits one outstanding report per session and cancels that report
+when the session shuts down. Saved-file invalidation, semantic diagnostics,
+and the ordering fence continue to run. The native regression holds progress
+registration open, verifies a real definition from an unsaved overlay after its
+target moves on disk, and exercises 16 additional watched-file notifications
+with one outstanding progress request. A second regression shuts down the
+session with the registration unanswered. The first regression failed on `.2`
+on Linux while it waited for the callback. Both passed in `.3` qualification.
+The focused Linux service suite passed under the race detector with `.3`,
+covering editor isolation, combined editor and indexed MCP use, shared
+worktrees, idle eviction, and indexed edit differentials.
+
+### Linux before and after
+
+One five-minute pair compared broker `d791310` with backend
+`v0.24.0-goplsd.2` against broker `439225e` with `v0.24.0-goplsd.3`. Both
+arms used the same pinned `golang/tools` fixture and Go 1.27.4, with a
+six-CPU quota, 8 GiB container limit, and 512 descriptors per process.
+The order was baseline then candidate. Each arm started with a fresh
+broker and native cache, used warm Go build and module caches, and ran on
+overlayfs with the Linux snapshot journal inactive. The harness drove ten
+indexed agents and one ordinary editor with an unsaved overlay.
+
+| Observation | `.2` baseline | `.3` candidate |
+| --- | ---: | ---: |
+| Reconciliation timeouts | 7 | 0 |
+| Successful reconciliations recorded at or above 1 s | 1 | 0 |
+| Native-fence time in timed-out reconciliations | 29,775–29,884 ms | — |
+| Interactive editor lookup, median (range), 9 observations | 136.30 ms (77.10–324.38) | 12.25 ms (0.64–32.92) |
+| Editor lookup after idle | 29.48 ms | 21.78 ms |
+| Verified source edits | 1,234 | 1,107 |
+| Product process-tree CPU during churn | 377.10 CPU-s | 452.41 CPU-s |
+| Summed RSS at start | 1,199.9 MiB | 1,148.1 MiB |
+| Summed RSS at end | 836.8 MiB | 784.4 MiB |
+| Summed RSS after 5 s idle | 836.8 MiB | 783.7 MiB |
+| Maximum sampled open descriptors | 190 | 158 |
+
+All ten agents returned their expected indexed answers after idle in both
+arms. All recorded edit queries advanced their accepted generations, and
+the editor still resolved its unsaved overlay. The reconciler logs every
+timeout and successful reconciliations of at least one second, so the logs
+establish that no candidate reconciliation crossed that logging threshold.
+The interactive latency samples measure editor requests independently.
+
+Candidate CPU increased by 20.0% while the time-driven workload verified
+10.3% fewer edits. CPU attribution to editor diagnostics and variance across
+pairs remain unknown. RSS includes shared pages in each process that maps them.
+PSS was unavailable for some processes in the container, leaving the change in
+physical memory unverified. The product tree includes broker,
+backend, launchers, and their children. The harness runs outside that tree.
+The [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json)
+retain per-edit timings, semantic digests, resource samples, and stage
+durations.
+
+The native regressions passed with the macOS ARM64 qualified backend.
+The full macOS pair was stopped before the broker launched because the
+machine had fewer than 2,500 available system file descriptors. Its
+before-and-after latency, CPU, and memory results remain pending.
+
+### Indexed-only control on Linux
+
+Five pairs alternated the order of the same builds using
+`scale_indexed_mcp.py x-tools --contexts 10 --arms indexed-batch --scenarios saved --extended --shared-prepared-go-caches --memory-settle-seconds 0 --repeats 1 --rounds 8 --smoke`.
+Each cell had ten agents in separate worktrees, zero editors, and zero
+native backend processes. Every warm batch matched the oracle and each
+worktree recorded one inventory scan per batch. The journal was inactive.
+
+| Observation | `.2` baseline | `.3` candidate |
+| --- | ---: | ---: |
+| Warm batch p50, 400 observations per arm | 247.54 ms | 251.53 ms |
+| Warm batch p95, 400 observations per arm | 332.75 ms | 421.79 ms |
+| Warm process-tree CPU, median of five cells | 7.82 CPU-s | 7.78 CPU-s |
+| Pair-by-pair median latency | 139.60, 258.10, 269.43, 248.75, 281.96 ms | 135.30, 228.38, 274.14, 274.74, 339.49 ms |
+
+The candidate was faster in two pairs and slower in three. The pooled p95
+increased by 26.8%. Both arms ran the same indexed path without a native
+session, and the proof counts matched. The cause of the tail difference
+remains unknown. This series covered only the second public corpus and used
+the prior goplsd build as its control. The frozen #44 acceptance comparison
+remains unresolved. The [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json)
+include each batch latency and the observed proof counts.
+
+## Original stage attribution
 
 The 30-second eager editor reconciliation timeout is not caused by the
 worktree inventory scan or by waiting for goplsd's editor lane. It is consumed
