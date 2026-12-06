@@ -444,7 +444,10 @@ The pilot review asked for the full matrix, finer attribution of admission
 costs, churn with surviving snapshots, independent correctness controls, and
 explicit separation of reuse from feature coverage. The completed checks
 include independent gopls answers across divergent source configurations and
-rejection of source-mapped results by all three layouts. The executable
+rejection of source-mapped results by all three layouts. Issue #121 later
+removed that rejection: native gopls ignores line directives and reports
+physical locations, and the index now returns the same spans (see
+[runtime scope](runtime.md)). The executable
 test checks named Go type identity after rehydrating multiple cached
 dependencies. [Pilot review](https://github.com/go-extras/goplsd/pull/54#issuecomment-7263485464) ·
 [mapped-source review](https://github.com/go-extras/goplsd/pull/54#discussion_r4733471096) ·
