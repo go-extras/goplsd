@@ -175,17 +175,83 @@ var differentialProbes = []differentialProbe{
 // TestIndexedMCPDifferentialEdits is a native correctness gate. It compares
 // the saved-file index with the pinned gopls over the production LSP path,
 // including incremental reuse and two linked worktrees with the same module.
-func TestIndexedMCPDifferentialEdits(t *testing.T) {
-	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
-	defer cancel()
+var differentialProfiles = map[string]project.Profile{
+	"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
+}
+
+func differentialLimits() manager.Options {
 	limits := manager.DefaultOptions()
 	limits.PollInterval = time.Hour
 	limits.RequestTimeout = time.Minute
 	limits.InitializationTimeout = time.Minute
-	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
-		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
-	})
+	return limits
+}
+
+func TestIndexedMCPDifferentialEdits(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{profiles: differentialProfiles})
+	child := prepareDifferentialFixture(t, ctx, f)
+	mainIndex, closeMain := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeMain()
+	childIndex, closeChild := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: child, Indexed: true})
+	defer closeChild()
+	checkDifferentialInitial(t, ctx, f, mainIndex, childIndex, child)
+	checkDifferentialEdits(t, ctx, f, mainIndex, childIndex, child)
+}
+
+// Artifacts restored after a restart must match gopls as freshly checked
+// ones do, before and after edits in either package.
+func TestIndexedMCPDifferentialEditsAfterStoreRestore(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+	defer cancel()
+	dirs := newEditorFixtureDirs(t)
+	store := artifactStoreDir(t)
+	// lifetime starts one daemon over the shared directories and store. Its
+	// stop function closes the service before the store, as Run does.
+	lifetime := func(restart bool) (*editorFixture, func()) {
+		t.Helper()
+		persister, closeStore := openTestPersister(t, ctx, store)
+		f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{
+			profiles: differentialProfiles, persister: persister, dirs: dirs, restart: restart,
+		})
+		return f, func() {
+			f.close(t)
+			c.Check(closeStore(), qt.IsNil)
+		}
+	}
+
+	first, stopFirst := lifetime(false)
+	child := prepareDifferentialFixture(t, ctx, first)
+	mainIndex, closeMain := selectedNativeClient(t, ctx, first.runtimeDir, bridge.Selection{Root: first.root, Indexed: true})
+	childIndex, closeChild := selectedNativeClient(t, ctx, first.runtimeDir, bridge.Selection{Root: child, Indexed: true})
+	checkDifferentialInitial(t, ctx, first, mainIndex, childIndex, child)
+	checked := first.s.index.status()
+	c.Assert(checked.TypeChecks > 0 && checked.StoreHits == 0, qt.IsTrue, qt.Commentf("%+v", checked))
+	closeChild()
+	closeMain()
+	stopFirst()
+
+	second, stopSecond := lifetime(true)
+	defer stopSecond()
+	mainIndex, closeMain = selectedNativeClient(t, ctx, second.runtimeDir, bridge.Selection{Root: second.root, Indexed: true})
+	defer closeMain()
+	childIndex, closeChild = selectedNativeClient(t, ctx, second.runtimeDir, bridge.Selection{Root: child, Indexed: true})
+	defer closeChild()
+	checkDifferentialInitial(t, ctx, second, mainIndex, childIndex, child)
+	restored := second.s.index.status()
+	c.Assert(restored.TypeChecks, qt.Equals, 0, qt.Commentf("%+v", restored))
+	c.Assert(restored.StoreHits > 0 && restored.StoreErrors == 0, qt.IsTrue, qt.Commentf("%+v", restored))
+	checkDifferentialEdits(t, ctx, second, mainIndex, childIndex, child)
+}
+
+// prepareDifferentialFixture replaces the editor fixture's sources with the
+// differential application and adds a linked worktree whose application
+// differs. It returns the worktree root.
+func prepareDifferentialFixture(t *testing.T, ctx context.Context, f *editorFixture) string {
+	t.Helper()
+	c := qt.New(t)
 	for _, name := range []string{"api.go", "external.go"} {
 		c.Assert(os.Remove(filepath.Join(f.root, name)), qt.IsNil)
 	}
@@ -210,18 +276,23 @@ func TestIndexedMCPDifferentialEdits(t *testing.T) {
 	_, err = f.s.registry.Update(ctx, registrations[0].ID, registrations[0].Revision, config)
 	c.Assert(err, qt.IsNil)
 
-	mainIndex, closeMain := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
-	defer closeMain()
-	childIndex, closeChild := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: child, Indexed: true})
-	defer closeChild()
+	return child
+}
 
+func checkDifferentialInitial(t *testing.T, ctx context.Context, f *editorFixture, mainIndex, childIndex *mcp.ClientSession, child string) {
+	t.Helper()
+	c := qt.New(t)
 	mainInitial := compareIndexedWithNative(t, ctx, f, mainIndex, f.root, differentialProbes)
 	childInitial := compareIndexedWithNative(t, ctx, f, childIndex, child, differentialProbes)
 	mainDefinition := mainInitial["worktree function"][0][0]
 	childDefinition := childInitial["worktree function"][0][0]
 	c.Assert(mainDefinition.URI, qt.Not(qt.Equals), childDefinition.URI)
 	c.Assert(mainDefinition.Range.Start.Line, qt.Not(qt.Equals), childDefinition.Range.Start.Line)
+}
 
+func checkDifferentialEdits(t *testing.T, ctx context.Context, f *editorFixture, mainIndex, childIndex *mcp.ClientSession, child string) {
+	t.Helper()
+	c := qt.New(t)
 	// An immediate request after editing package A must reread the young file.
 	// The unchanged dependency must be imported from the retained artifact.
 	beforeApplication := f.s.index.status()

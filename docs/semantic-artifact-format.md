@@ -1,8 +1,9 @@
 # Semantic artifact format
 
-Status: version 1. The engine can restore and save payloads through an
-optional persister, but the service does not configure one yet. It is the
-first step of the #122 prototype, the canonical artifact format in the
+Status: version 1. The engine restores and saves payloads through an
+optional persister, which the service configures only with the
+[experimental artifact store](semantic-artifact-store.md#enabling-the-experiment).
+It is the first step of the #122 prototype, the canonical artifact format in the
 [storage study's implementation plan](persistent-cache-storage-study.md#separately-authorized-implementation-plan).
 The restart floor measurement for
 [#122](https://github.com/go-extras/goplsd/issues/122) authorized that
@@ -89,10 +90,10 @@ returned.
 ## Restoring in the engine
 
 `Config.Persister` gives a reusing engine an `ArtifactStore`, implemented by
-the [experimental store](https://github.com/go-extras/goplsd/pull/174) or by a
-test double. The engine computes every package key from the current verified
-inputs as before. Only when a key is in neither the engine's memory nor a
-replacement handoff does it ask the store for that exact key. A payload that is
+the [experimental store](semantic-artifact-store.md) or by a test double. The
+engine computes every package key from the current verified inputs as before.
+Only when a key is in neither the engine's memory nor a replacement handoff
+does it ask the store for that exact key. A payload that is
 missing, fails to decode, or cannot be read makes the engine type-check the
 package as before. The store never decides freshness: an edit changes the key,
 so a stale payload is not found.
@@ -110,7 +111,7 @@ the next restart. Payloads that reference a compiler export are never saved,
 because they name a build cache file that may be trimmed before the next
 start, and the engine does not look up a package it loads from compiler
 export data. `Persister.Close` waits for queued saves until its context ends and
-then cancels the rest.
+then cancels the rest; the writer stops after the payload it is encoding.
 
 The store keeps the first payload of a key, so a payload damaged on disk stays
 until cleanup removes it, and its package is type-checked on every start.

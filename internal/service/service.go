@@ -20,6 +20,7 @@ import (
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/semanticindex"
 	"github.com/go-extras/goplsd/internal/workspace"
 )
 
@@ -35,6 +36,11 @@ type Config struct {
 	BackendIdentity string
 	Limits          manager.Options
 	Logger          *slog.Logger
+	// ArtifactStore is an existing private directory for the experimental
+	// persistent semantic artifact store. Empty disables it.
+	ArtifactStore string
+
+	persister *semanticindex.Persister
 }
 
 // Request is the bounded management envelope. MCP uses it only to select a
@@ -120,7 +126,7 @@ func New(config Config, factory manager.Factory) (*Service, error) {
 		config.Logger = slog.New(slog.NewJSONHandler(io.Discard, nil))
 	}
 	observer := NewObserver(config.Logger)
-	index := newIndexPool(config.Limits)
+	index := newIndexPool(config.Limits, config.persister)
 	contexts, err := manager.New(&observedFactory{Factory: factory, observer: observer, index: index}, config.Limits)
 	if err != nil {
 		return nil, err

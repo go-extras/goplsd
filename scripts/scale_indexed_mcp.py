@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
+import copy
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,13 @@ import shared_index_oracle as oracle
 INDEXED = "indexed-mcp"
 INDEXED_BATCH = "indexed-batch"
 INDEXED_SNAPSHOT = "indexed-snapshot"
-INDEXED_ARMS = (INDEXED, INDEXED_BATCH, INDEXED_SNAPSHOT)
+# The single-query and batch workloads with the experimental artifact store
+# enabled and empty at service start, for #122's regression criteria.
+INDEXED_STORE = "indexed-batch-store"
+INDEXED_SINGLE_STORE = "indexed-mcp-store"
+STORE_ARMS = (INDEXED_STORE, INDEXED_SINGLE_STORE)
+SINGLE_QUERY_ARMS = (INDEXED, INDEXED_SINGLE_STORE)
+INDEXED_ARMS = (INDEXED, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS)
 SHARED = "shared-gopls"
 ARMS = (shared.INDEPENDENT, SHARED, INDEXED)
 SCENARIOS = ("saved", "mixed-editor")
@@ -70,7 +77,7 @@ class IndexedMCP:
 
     def query(self, probe):
         queries = {operation: self.query_arguments(probe, operation) for operation in oracle.OPERATIONS}
-        if self.arm != INDEXED:
+        if self.arm not in SINGLE_QUERY_ARMS:
             arguments = {"queries": [
                 {"operation": operation, **arguments} for operation, arguments in queries.items()
             ]}
@@ -141,6 +148,11 @@ def product(args, env, runtime, arm, tree, registration_root):
             yield
         return
 
+    if arm in STORE_ARMS or arm in INDEXED_ARMS and getattr(args, "experimental_artifact_store", False):
+        store = runtime / "artifacts"
+        store.mkdir(mode=0o700)
+        args = copy.copy(args)
+        args.artifact_store = store
     output = args.trace_log.open("xb") if args.trace_log else tempfile.TemporaryFile()
     with output as log, scale_request_path.serve(args, runtime, env, log) as daemon:
         tree.add(daemon.pid, "broker")
@@ -303,7 +315,8 @@ def service_state(args, runtime, env):
                 "externalObservations", "externalObservedHashedBytes", "externalObservedReusedBytes",
                 "metadataJobs", "metadataReuses", "speculativeMetadataReuses", "typeChecks", "artifactEntries", "artifactHits", "groups",
                 "compilerExportLoads", "compilerExportBytes", "retainedGraphBytes",
-                "retainedExternalInventories", "retainedExternalFiles", "retainedExternalBytes", "stageNanos"):
+                "retainedExternalInventories", "retainedExternalFiles", "retainedExternalBytes", "stageNanos",
+                "storeHits", "storeMisses", "storeErrors", "artifactStore"):
         if key in index:
             state[key] = index[key]
     return state
@@ -454,6 +467,13 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             deltas = {key + "Delta": warm_state_after[key] - warm_state_before[key]
                                       for key in counters}
                             deltas["indexedInventoryScanDelta"] = deltas.pop("indexedInventoryScansDelta")
+                            if arm in STORE_ARMS:
+                                # Saves run in the background after a publication;
+                                # these show whether they overlapped the warm phase.
+                                row["artifactStoreAroundWarm"] = {
+                                    "before": warm_state_before.get("artifactStore"),
+                                    "after": warm_state_after.get("artifactStore"),
+                                }
                             row["warmService"] = {
                                 "before": {key: warm_state_before[key] for key in counters},
                                 "after": {key: warm_state_after[key] for key in counters},
@@ -642,7 +662,8 @@ def main():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--go", default="go")
-    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT), default=list(ARMS))
+    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS),
+                        default=list(ARMS))
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--contexts", nargs="+", type=int, default=[1, 5, 10])
     parser.add_argument("--clients-per-worktree", type=int, default=1, metavar="N",
@@ -688,7 +709,7 @@ def main():
         parser.error("select unique arms, scenarios, and context counts")
     if args.operation and (args.scenarios != ["saved"] or args.save_body or args.save_variant
                            or args.reconnect_module or args.trace_log
-                           or any(arm in (INDEXED_BATCH, INDEXED_SNAPSHOT) for arm in args.arms)):
+                           or any(arm in (INDEXED_BATCH, INDEXED_SNAPSHOT, INDEXED_STORE) for arm in args.arms)):
         parser.error("an operation cohort requires saved files, latest single-query arms, and no edit or trace workload")
     if not 1 <= args.clients_per_worktree <= 16 or (args.clients_per_worktree > 1 and
                                                    (any(arm not in INDEXED_ARMS for arm in args.arms)

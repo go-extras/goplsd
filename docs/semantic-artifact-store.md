@@ -1,16 +1,61 @@
 # Experimental semantic artifact store
 
-Status: experimental, and nothing in the service uses it yet. It is the second
-step of the #122 prototype, the SQLite-inline store in the
+Status: experimental and disabled by default. It is the second step of the
+#122 prototype, the SQLite-inline store in the
 [storage study's implementation plan](persistent-cache-storage-study.md#separately-authorized-implementation-plan).
-Restore integration, lifecycle limits, and the end-to-end decision are later
-steps.
+Lifecycle limits and the end-to-end decision are later steps.
 
 [`internal/artifactstore`](../internal/artifactstore) keeps immutable package
 payloads and checkout roots in one SQLite database owned by one daemon. It
 stores bytes: it does not interpret payloads and does not prove that they are
 current. The semantic artifact format checks each payload, and the caller's
 freshness checks decide whether a root may be used.
+
+## Enabling the experiment
+
+```sh
+mkdir -m 700 ~/.cache/goplsd/artifacts
+goplsd serve --backend /path/to/gopls --backend-manifest /path/to/gopls.manifest.json \
+  --experimental-artifact-store ~/.cache/goplsd/artifacts
+```
+
+The flag takes an existing private directory. The service opens the store
+before it accepts connections and fails to start if the store cannot be
+opened, for example because another service owns it. Its namespace is the
+SHA-256 of the running executable, so every goplsd build gets its own
+database.
+
+An upgrade can replace the executable's path while an older service still
+runs, and that service must not save under the new build's namespace. On
+Linux the service digests `/proc/self/exe`, which is the running image even
+after its path changed. On macOS it digests the file at the executable's path
+only if that file has the device and inode of the file mapping the program
+text, and fails to start otherwise. On Windows and other platforms the flag is
+refused, because the service cannot yet tell whether the file at that path is
+the running program.
+
+All index engines of the service share one persister: they restore
+a package from the store when it is missing from memory and save the packages
+they type-check, as the [artifact format notes](semantic-artifact-format.md#restoring-in-the-engine)
+describe. When the service stops, the persister keeps saving queued payloads
+for up to 10 seconds. Then it cancels: the payload being encoded finishes, the
+open transaction rolls back, the rest are counted as failed, and the store
+closes after the last engine.
+
+`goplsd status --json` reports `storeHits`, `storeMisses`, and `storeErrors`
+for resident index groups, and `artifactStore` with the saved, dropped, and
+failed payload counts, `pending`, the payloads queued or being written, and
+`encodeNanos` and `writeNanos`, the writer's total time encoding payloads and
+committing them. Nothing removes old databases or payloads yet; delete
+the directory while the service is stopped to reset it.
+
+`TestIndexedMCPRestoresArtifactsAfterRestart` runs two service lifetimes over
+one store and requires the second to answer without type checks. With the
+qualified backend selected through `GOPLSD_TEST_PRIVATE_GOPLS`,
+`TestIndexedMCPDifferentialEditsAfterStoreRestore` restarts the native
+differential fixture over a filled store, compares the restored answers of two
+linked worktrees with gopls, and then repeats the package-body and dependency
+API edits of `TestIndexedMCPDifferentialEdits`.
 
 ## Files and ownership
 

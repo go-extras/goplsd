@@ -69,6 +69,15 @@ class CPUTree:
         with self.lock:
             self.roots.pop(pid, None)
 
+    def memory_bytes(self):
+        """Physical memory of the product tree: PSS on Linux, footprint on Darwin."""
+        if self.inner:
+            return self.inner.sample(memory=True)[self.inner.memory_key]
+        with self.lock:
+            roots = dict(self.roots)
+        sample = self.darwin.sample(roots, memory=True) if roots else None
+        return sample and sample["physicalFootprintBytes"]
+
     def cpu_seconds(self):
         for _ in range(20):
             if self.inner:
@@ -84,9 +93,9 @@ class CPUTree:
         raise ValueError("the product process tree could not be sampled")
 
 
-def counters(before, after):
+def counters(before, after, keys=COUNTERS):
     """Index work done between two service states."""
-    delta = {key: after.get(key, 0) - before.get(key, 0) for key in COUNTERS}
+    delta = {key: after.get(key, 0) - before.get(key, 0) for key in keys}
     stages = after.get("stageNanos") or {}
     previous = before.get("stageNanos") or {}
     delta["stageMs"] = {stage: (value - previous.get(stage, 0)) / 1e6 for stage, value in sorted(stages.items())
@@ -113,7 +122,7 @@ def previous_life(args, env, runtime, fixture, answers):
     raise AssertionError("unreachable")
 
 
-def attach(args, env, runtime, tree, worktree, fixture, answers):
+def attach(args, env, runtime, tree, worktree, fixture, answers, keys=COUNTERS):
     root = args.prepared / worktree
     probes = shared.probes(root, fixture, answers)
     before = mcp.service_state(args, runtime, env)
@@ -126,7 +135,7 @@ def attach(args, env, runtime, tree, worktree, fixture, answers):
             mcp.observe_query(client, probe)
         row = {"wallMs": scale_worktrees.ms(started), "cpuSeconds": tree.cpu_seconds() - cpu,
                "initializeMs": handshake, "workspaceReadyMs": ready, "probes": len(probes)}
-    row["index"] = counters(before, mcp.service_state(args, runtime, env))
+    row["index"] = counters(before, mcp.service_state(args, runtime, env), keys)
     return row
 
 

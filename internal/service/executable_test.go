@@ -1,0 +1,95 @@
+package service
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+)
+
+const executableNamespaceHelper = "GOPLSD_TEST_EXECUTABLE_NAMESPACE_HELPER"
+
+// TestExecutableNamespaceHelper is the child process of
+// TestExecutableNamespaceFollowsTheRunningImage. It reports the namespace
+// once for every line on its standard input.
+func TestExecutableNamespaceHelper(t *testing.T) {
+	if os.Getenv(executableNamespaceHelper) == "" {
+		t.Skip("runs only as the child of TestExecutableNamespaceFollowsTheRunningImage")
+	}
+	fmt.Println("ready")
+	lines := bufio.NewScanner(os.Stdin)
+	for lines.Scan() {
+		namespace, err := executableNamespace()
+		if err != nil {
+			fmt.Println("refused:", err)
+			continue
+		}
+		fmt.Println("namespace:", namespace)
+	}
+}
+
+// An upgrade may replace the executable's path while an older daemon runs.
+// That daemon must keep its own namespace or refuse to name one.
+func TestExecutableNamespaceFollowsTheRunningImage(t *testing.T) {
+	c := qt.New(t)
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		_, err := executableNamespace()
+		c.Assert(err, qt.ErrorIs, errUnidentifiedExecutable)
+		return
+	}
+	self, err := os.Executable()
+	c.Assert(err, qt.IsNil)
+	image, err := os.ReadFile(self) // #nosec G304 -- the test binary.
+	c.Assert(err, qt.IsNil)
+	dir := t.TempDir()
+	running := filepath.Join(dir, "goplsd")
+	// #nosec G306 G703 -- an executable copy in this test's own directory.
+	c.Assert(os.WriteFile(running, image, 0o700), qt.IsNil)
+	replacement := filepath.Join(dir, "goplsd.new")
+	// #nosec G306 G703 -- another build's file in this test's own directory.
+	c.Assert(os.WriteFile(replacement, append(image, "another build"...), 0o700), qt.IsNil)
+	sum := sha256.Sum256(image)
+	want := "namespace: goplsd-executable-sha256:" + hex.EncodeToString(sum[:])
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, running, "-test.run=^TestExecutableNamespaceHelper$") // #nosec G204 -- the copied test binary.
+	cmd.Env = append(os.Environ(), executableNamespaceHelper+"=1")
+	stdin, err := cmd.StdinPipe()
+	c.Assert(err, qt.IsNil)
+	stdout, err := cmd.StdoutPipe()
+	c.Assert(err, qt.IsNil)
+	c.Assert(cmd.Start(), qt.IsNil)
+	lines := bufio.NewScanner(stdout)
+	next := func() string {
+		t.Helper()
+		c.Assert(lines.Scan(), qt.IsTrue, qt.Commentf("helper output ended: %v", lines.Err()))
+		return lines.Text()
+	}
+	c.Assert(next(), qt.Equals, "ready")
+	_, err = fmt.Fprintln(stdin)
+	c.Assert(err, qt.IsNil)
+	c.Assert(next(), qt.Equals, want)
+
+	c.Assert(os.Rename(replacement, running), qt.IsNil)
+	_, err = fmt.Fprintln(stdin)
+	c.Assert(err, qt.IsNil)
+	got := next()
+	if runtime.GOOS == "linux" {
+		c.Assert(got, qt.Equals, want)
+	} else {
+		c.Assert(strings.HasPrefix(got, "refused: "+errUnidentifiedExecutable.Error()), qt.IsTrue, qt.Commentf("%s", got))
+	}
+	c.Assert(stdin.Close(), qt.IsNil)
+	c.Assert(cmd.Wait(), qt.IsNil)
+}

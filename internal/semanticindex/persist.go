@@ -21,10 +21,17 @@ type ArtifactStore interface {
 }
 
 // PersisterStats counts background saves since the persister started.
+// Pending is a gauge: the artifacts queued or being written now.
+// EncodeNanos and WriteNanos add up the writer's time encoding payloads and
+// in SaveArtifacts, so they tell whether a slow save is the format's or the
+// store's cost; WriteNanos grows only when a store call returns.
 type PersisterStats struct {
-	Saved   int64 `json:"saved"`
-	Dropped int64 `json:"dropped"`
-	Failed  int64 `json:"failed"`
+	Saved       int64 `json:"saved"`
+	Dropped     int64 `json:"dropped"`
+	Failed      int64 `json:"failed"`
+	Pending     int64 `json:"pending"`
+	EncodeNanos int64 `json:"encodeNanos"`
+	WriteNanos  int64 `json:"writeNanos"`
 }
 
 // Persister restores package artifacts from a store when an engine misses
@@ -46,7 +53,8 @@ type Persister struct {
 	closed bool
 	queue  chan []*artifact
 
-	saved, dropped, failed atomic.Int64
+	saved, dropped, failed, pending atomic.Int64
+	encodeNanos, writeNanos         atomic.Int64
 }
 
 // NewPersister starts a persister whose queue holds up to depth batches.
@@ -64,25 +72,48 @@ func (p *Persister) run() {
 	defer close(p.done)
 	defer p.cancel()
 	for batch := range p.queue {
-		if p.ctx.Err() != nil {
-			p.failed.Add(int64(len(batch)))
-			continue
-		}
-		payloads := make(map[string][]byte, len(batch))
-		for _, value := range batch {
-			data, err := encodeArtifact(value)
-			if err != nil {
-				p.failed.Add(1)
-				continue
-			}
-			payloads[value.key] = data
-		}
-		if err := p.store.SaveArtifacts(p.ctx, payloads); err != nil {
-			p.failed.Add(int64(len(payloads)))
-			continue
-		}
-		p.saved.Add(int64(len(payloads)))
+		p.write(batch)
+		p.pending.Add(-int64(len(batch)))
 	}
+}
+
+// write encodes and commits one batch, counting each artifact as saved or
+// failed.
+func (p *Persister) write(batch []*artifact) {
+	if p.ctx.Err() != nil {
+		p.failed.Add(int64(len(batch)))
+		return
+	}
+	payloads := make(map[string][]byte, len(batch))
+	unencoded := 0
+	for _, value := range batch {
+		// After Close cancels, stop before the next payload rather than
+		// encoding the rest of a large batch.
+		if p.ctx.Err() != nil {
+			break
+		}
+		started := time.Now()
+		data, err := encodeArtifact(value)
+		p.encodeNanos.Add(int64(time.Since(started)))
+		if err != nil {
+			p.failed.Add(1)
+			unencoded++
+			continue
+		}
+		payloads[value.key] = data
+	}
+	if p.ctx.Err() != nil {
+		p.failed.Add(int64(len(batch) - unencoded))
+		return
+	}
+	started := time.Now()
+	err := p.store.SaveArtifacts(p.ctx, payloads)
+	p.writeNanos.Add(int64(time.Since(started)))
+	if err != nil {
+		p.failed.Add(int64(len(payloads)))
+		return
+	}
+	p.saved.Add(int64(len(payloads)))
 }
 
 // save queues artifacts without blocking. The artifacts are immutable once
@@ -94,9 +125,13 @@ func (p *Persister) save(batch []*artifact) {
 		p.dropped.Add(int64(len(batch)))
 		return
 	}
+	// Counted before the send, so the writer never takes the gauge below
+	// zero.
+	p.pending.Add(int64(len(batch)))
 	select {
 	case p.queue <- batch:
 	default:
+		p.pending.Add(-int64(len(batch)))
 		p.dropped.Add(int64(len(batch)))
 	}
 }
@@ -127,7 +162,8 @@ func (p *Persister) restore(ctx context.Context, key string, stats *Work) *artif
 
 // Stats reports the background saves so far.
 func (p *Persister) Stats() PersisterStats {
-	return PersisterStats{Saved: p.saved.Load(), Dropped: p.dropped.Load(), Failed: p.failed.Load()}
+	return PersisterStats{Saved: p.saved.Load(), Dropped: p.dropped.Load(), Failed: p.failed.Load(),
+		Pending: p.pending.Load(), EncodeNanos: p.encodeNanos.Load(), WriteNanos: p.writeNanos.Load()}
 }
 
 // Close stops accepting artifacts and waits until the queued ones are

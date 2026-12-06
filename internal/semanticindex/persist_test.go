@@ -22,6 +22,8 @@ type memoryStore struct {
 	payloads map[string][]byte
 	loadErr  error
 	lookups  int
+	// delay makes every save take at least this long.
+	delay time.Duration
 	// entered, when set, is closed by the first save, which then waits for
 	// release or for its context.
 	entered, release chan struct{}
@@ -47,6 +49,7 @@ func (s *memoryStore) LoadArtifact(ctx context.Context, key string) ([]byte, boo
 }
 
 func (s *memoryStore) SaveArtifacts(ctx context.Context, payloads map[string][]byte) error {
+	time.Sleep(s.delay)
 	if s.entered != nil {
 		s.once.Do(func() { close(s.entered) })
 		select {
@@ -126,6 +129,12 @@ func persistEngine(t *testing.T, persister *Persister) *Engine {
 			"GOFLAGS=-mod=readonly", "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off"),
 		Reuse: true, Layout: "postings", Persister: persister,
 	})
+}
+
+// countsOf drops the timings, which vary from run to run.
+func countsOf(stats PersisterStats) PersisterStats {
+	stats.EncodeNanos, stats.WriteNanos = 0, 0
+	return stats
 }
 
 func closePersister(t *testing.T, persister *Persister) PersisterStats {
@@ -270,6 +279,9 @@ func TestPersisterNeverBlocksABuild(t *testing.T) {
 
 	persister.save(batch) // the writer takes it and waits in the store
 	<-store.entered
+	if got := persister.Stats().Pending; got != 1 {
+		t.Fatalf("pending while the store write runs: %d", got)
+	}
 	persister.save(batch) // fills the queue
 	done := make(chan struct{})
 	go func() {
@@ -281,6 +293,9 @@ func TestPersisterNeverBlocksABuild(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("save waited for the store")
 	}
+	if got := persister.Stats().Pending; got != 2 {
+		t.Fatalf("pending with one write running and one queued: %d", got)
+	}
 
 	expired, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -288,7 +303,7 @@ func TestPersisterNeverBlocksABuild(t *testing.T) {
 		t.Fatalf("Close with an expired context returned %v", err)
 	}
 	persister.save(batch) // after Close: dropped
-	if got := persister.Stats(); got != (PersisterStats{Dropped: 2, Failed: 2}) {
+	if got := countsOf(persister.Stats()); got != (PersisterStats{Dropped: 2, Failed: 2}) {
 		t.Fatalf("stats after a canceled close: %+v", got)
 	}
 	if len(store.keys()) != 0 {
@@ -299,13 +314,20 @@ func TestPersisterNeverBlocksABuild(t *testing.T) {
 
 func TestPersisterCountsPayloadsItCannotEncode(t *testing.T) {
 	store := newMemoryStore()
+	store.delay = 20 * time.Millisecond
 	persister := NewPersister(store, 1)
 	plain := goldenArtifact(t)
 	plain.key = "plain"
 	plain.facts = &plainFacts{}
 	persister.save([]*artifact{plain, goldenArtifact(t)})
-	if got := closePersister(t, persister); got != (PersisterStats{Saved: 1, Failed: 1}) {
+	got := closePersister(t, persister)
+	if counts := countsOf(got); counts != (PersisterStats{Saved: 1, Failed: 1}) {
 		t.Fatalf("stats: %+v", got)
+	}
+	// Encoding one payload can take less than the clock's resolution on
+	// Windows, so only the store's time is checked.
+	if got.WriteNanos < int64(10*time.Millisecond) {
+		t.Fatalf("the store's time was not counted: %+v", got)
 	}
 	if keys := store.keys(); len(keys) != 1 || keys[0] != goldenArtifact(t).key {
 		t.Fatalf("stored keys: %v", keys)

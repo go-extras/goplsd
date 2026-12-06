@@ -274,6 +274,49 @@ class ScaleTests(unittest.TestCase):
         self.assertEqual(summary["warmInventoryScans"]["median"], 2)
         self.assertNotIn("warmPairMs", summary)
 
+    def test_store_comparison_uses_the_median_of_cell_p95(self):
+        def cell(arm, repeat, slowest):
+            warm = [[{"ms": slowest if client == 0 else 10, "operation": "definition", "probeIndex": 0,
+                      "operationMs": {"definition": slowest if client == 0 else 10}, "answerSHA256": "first"}]
+                    for client in range(10)]
+            return {
+                "scenario": "saved", "contexts": 10, "arm": arm, "complete": True, "repeat": repeat,
+                "initial": [{"elapsedMs": 100, "pairs": [], "operationDigests": [
+                    {"definition": "first", "references": "unused"}]}] * 10,
+                "warm": warm, "steady": [{"pssBytes": 1, "rootProcessCount": 11, "processCount": 11}],
+                "steadyPSSBytes": 1, "peakPSSBytes": 1, "attachCPUSeconds": 1, "warmWallMs": 30,
+                "warmCPUSeconds": 0.1, "oomKills": 0,
+            }
+
+        raw = {
+            "samples": {"warmRoundsPerContext": 1, "clientsPerWorktree": 1,
+                        "operation": "definition", "warmSchedule": "simultaneous-per-agent"},
+            # One slow store cell moves the pooled p95 but not the median of
+            # cell p95 values.
+            "observations": [cell("indexed-mcp", r, s) for r, s in enumerate((100, 110, 120))]
+                            + [cell("indexed-mcp-store", r, s) for r, s in enumerate((105, 900, 115))],
+        }
+        rows = scale_indexed_report.summarize(raw)
+        enabled = next(row for row in rows if row["arm"] == "indexed-mcp-store")
+        self.assertEqual(enabled["warmOperationCellP95Ms"]["median"], 115)
+        comparison, = scale_indexed_report.store_comparison(rows, 3)
+        self.assertEqual(comparison["cellP95MedianMs"], {"disabled": 110, "enabled": 115})
+        self.assertAlmostEqual(comparison["ratio"], 115 / 110)
+        self.assertTrue(comparison["valid"])
+        self.assertTrue(comparison["withinLimit"])
+
+        # Both arms short of the requested repeats in the same way.
+        partial = {**raw, "observations": [row for row in raw["observations"] if row["repeat"] != 0]}
+        comparison, = scale_indexed_report.store_comparison(scale_indexed_report.summarize(partial), 3)
+        self.assertFalse(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+
+        raw["observations"][-1]["complete"] = False
+        raw["observations"][-1]["failure"] = "timeout"
+        comparison, = scale_indexed_report.store_comparison(scale_indexed_report.summarize(raw), 3)
+        self.assertFalse(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+
     def test_indexed_comparison_has_dependency_free_svg_renderer(self):
         with TemporaryDirectory() as directory:
             output = Path(directory) / "comparison.svg"

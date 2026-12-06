@@ -32,6 +32,18 @@ func TestRelativeRootResolvedByLauncher(t *testing.T) {
 	}
 }
 
+func TestExperimentalArtifactStoreBelongsToServe(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	want, err := filepath.Abs("artifacts")
+	c.Assert(err, qt.IsNil)
+	opt, err := parse("serve", []string{"--experimental-artifact-store", "artifacts"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(opt.artifactStore, qt.Equals, want)
+	_, err = parse("mcp", []string{"--experimental-artifact-store", "artifacts"})
+	c.Assert(err, qt.ErrorMatches, `--experimental-artifact-store requires serve`)
+}
+
 type observedWriteConn struct {
 	net.Conn
 	writing chan struct{}

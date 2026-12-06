@@ -19,6 +19,8 @@ STYLE = {
     "indexed-mcp": ("goplsd indexed MCP", "#0b796e", "D"),
     "indexed-batch": ("goplsd indexed batch", "#946538", "X"),
     "indexed-snapshot": ("goplsd published snapshot", "#80509b", "s"),
+    "indexed-batch-store": ("goplsd indexed batch, artifact store", "#5b7f2a", "P"),
+    "indexed-mcp-store": ("goplsd indexed MCP, artifact store", "#3f6fb0", "v"),
 }
 
 
@@ -30,6 +32,46 @@ def distribution(values, *, latency=False):
     if latency and len(values) >= 20:
         summary["p95"] = values[math.ceil(.95 * len(values)) - 1]
     return summary
+
+
+def cell_p95(row):
+    """Return the nearest-rank p95 of one cell's warm requests.
+
+    At one request per agent a cell has ten requests, so this is its slowest.
+    """
+    values = sorted(query["ms"] for client in row["warm"] for query in client)
+    return values[math.ceil(.95 * len(values)) - 1]
+
+
+# The artifact store's single-operation criterion, fixed before its run:
+# the median over cells of each cell's p95 with the store enabled must stay
+# within 110% of the same statistic with the store disabled.
+STORE_CONTROLS = {benchmark.INDEXED_SINGLE_STORE: benchmark.INDEXED}
+MAXIMUM_STORE_RATIO = 1.10
+
+
+def store_comparison(rows, repeats):
+    """Compare each store arm with its control.
+
+    A comparison is valid only if both arms completed every requested repeat
+    without a failed attempt; summarize already rejects duplicate repeats.
+    """
+    by_key = {(row["scenario"], row["contexts"], row["arm"]): row for row in rows}
+    comparisons = []
+    for (scenario, contexts, arm), enabled in sorted(by_key.items()):
+        disabled = by_key.get((scenario, contexts, STORE_CONTROLS.get(arm)))
+        if disabled is None or "warmOperationCellP95Ms" not in enabled:
+            continue
+        medians = {"disabled": disabled["warmOperationCellP95Ms"]["median"],
+                   "enabled": enabled["warmOperationCellP95Ms"]["median"]}
+        valid = repeats > 0 and all(
+            row["completeTrials"] == row["attempts"] == repeats and not row["failures"]
+            for row in (enabled, disabled))
+        ratio = medians["enabled"] / medians["disabled"] if valid else None
+        comparisons.append({"scenario": scenario, "contexts": contexts, "cells": enabled["completeTrials"],
+                            "cellP95MedianMs": medians, "ratio": ratio, "valid": valid,
+                            "withinLimit": valid and ratio <= MAXIMUM_STORE_RATIO})
+    return comparisons
 
 
 def validated(row, raw):
@@ -114,6 +156,9 @@ def summarize(raw):
                      "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])}
         if operation:
             summary["warmOperationMs"] = distribution(queries, latency=True)
+            # The agents of a cell query at once, so its requests are slow or
+            # fast together; this statistic treats the cell as the sample.
+            summary["warmOperationCellP95Ms"] = distribution(cell_p95(row) for row in passed)
             summary["warmDefinitionMs" if operation == "definition" else "warmReferencesMs"] = distribution(
                 [query["operationMs"][operation] for query in operation_samples], latency=True,
             )
@@ -178,7 +223,7 @@ def trace_attribution(raw, path):
         spans = [span for span in scale.trace_records(stream, start)
                  if 0 <= span["startMs"] and span["startMs"] + span["ms"] <= duration]
     calls = [span for span in spans if span["stage"] == "request.total"]
-    calls_per_pair = 2 if row["arm"] == benchmark.INDEXED else 1
+    calls_per_pair = 2 if row["arm"] in benchmark.SINGLE_QUERY_ARMS else 1
     if len(calls) != calls_per_pair * raw["samples"]["warmRoundsPerContext"]:
         raise ValueError("trace request spans do not cover all warm operations")
     durations = defaultdict(list)
@@ -257,6 +302,9 @@ def main():
     data = json.loads(args.input.read_text(encoding="utf-8"))
     rows = summarize(data)
     result = {"observationsSHA256": scale.digest(args.input), "filesystem": data.get("filesystem"), "rows": rows}
+    comparisons = store_comparison(rows, data["repeats"])
+    if comparisons:
+        result["artifactStoreComparison"] = comparisons
     if args.trace_log:
         result["traceAttribution"] = trace_attribution(data, args.trace_log)
     scale.dump(args.summary, result)

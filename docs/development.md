@@ -52,9 +52,10 @@ the versioned [semantic artifact format](semantic-artifact-format.md) for the
 other versions, round-trip the artifacts of an attached module, and fuzz the
 parser with signed bodies. `internal/semanticindex/persist.go` lets an engine
 restore payloads by key after a memory miss and save the packages it checks in
-the background; the service does not configure a persister yet. Its tests
-restart an engine over one store and compare answers after a restore, a
-damaged payload, a failing store, and an edit between lifetimes.
+the background; the service configures a persister only with the
+experimental artifact store. Its tests restart an engine over one store and
+compare answers after a restore, a damaged payload, a failing store, and an
+edit between lifetimes.
 `scripts/scale_editor_index_lookup.py` measures the floor of an editor fast
 path for #125. It attaches one editor through goplsd and times definition and
 references on the open corpus, then times the same probes through an indexed
@@ -81,6 +82,24 @@ python3 scripts/scale_index_restart_floor.py measure ptah --prepared "$fixture" 
   --oracle "$oracle" --broker "$broker" --backend "$backend" \
   --manifest "$backend_manifest" --go "$go" --rounds 5 --output "$raw"
 python3 scripts/scale_index_restart_floor.py report "$raw"
+```
+
+`scripts/scale_index_restart_store.py` measures the #122 end-to-end decision
+with the same fixture, oracle, and binaries. Every pair runs a restart with
+the experimental artifact store disabled and enabled, in alternating order.
+Each arm warms its own build cache copy, and with the store fills the store,
+in one unmeasured service run. A fresh service in the same runtime directory
+then times its start and first indexed attach to `w01` and samples steady
+memory. The harness stops if it cannot read the product tree's memory; in a
+Linux container that usually needs `--security-opt apparmor=unconfined`. The
+`report` command reduces the pairs to the criteria in the
+[restart report](persistent-index-restart.md):
+
+```sh
+python3 scripts/scale_index_restart_store.py measure ptah --prepared "$fixture" \
+  --oracle "$oracle" --broker "$broker" --backend "$backend" \
+  --manifest "$backend_manifest" --go "$go" --pairs 5 --output "$raw"
+python3 scripts/scale_index_restart_store.py report "$raw"
 ```
 
 The service tests exercise the selected wire tools over local IPC, including
@@ -454,9 +473,10 @@ expected results were not validated. The
 current outcome and the separate product-level workload check.
 
 `internal/artifactstore` is the experimental SQLite store of the #122
-prototype; the service does not use it yet. The
-[artifact store notes](semantic-artifact-store.md) describe ownership,
-publication order, recovery, and what its tests do not cover yet.
+prototype. `serve --experimental-artifact-store DIR` enables it; it is off by
+default. The [artifact store notes](semantic-artifact-store.md) describe
+enabling it, ownership, publication order, recovery, and what its tests do
+not cover yet.
 `internal/filelock` holds the advisory lock it shares with the project
 registry.
 
