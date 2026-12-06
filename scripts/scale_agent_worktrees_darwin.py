@@ -151,7 +151,7 @@ def failed_cell(args, arm, probes, tree, runtime, env, guard, seed, clients,
             "descriptors": None,
         }
     service = None
-    if arm in benchmark.INDEXED_ARMS:
+    if arm in benchmark.INDEXED_ARMS and phase != "product-start":
         try:
             service = benchmark.service_state(args, runtime, env)
         except Exception:  # noqa: BLE001 -- preserve the primary benchmark failure.
@@ -217,7 +217,14 @@ def run_cell(args, arm, probes, prepared, seed_probes):
         guardian.start()
         failure_recorded = False
         try:
-            with benchmark.product(args, env, runtime, arm, tree, prepared / "repository"), contextlib.ExitStack() as stack:
+            with contextlib.ExitStack() as stack:
+                try:
+                    stack.enter_context(benchmark.product(args, env, runtime, arm, tree, prepared / "repository"))
+                except scale.MEASUREMENT_ERRORS as exc:
+                    failure_recorded = True
+                    return failed_cell(
+                        args, arm, probes, tree, runtime, env, guard, None, [], [], [], None, "product-start", exc
+                    )
                 seed = None
                 if seed_probes:
                     started = time.monotonic_ns()
