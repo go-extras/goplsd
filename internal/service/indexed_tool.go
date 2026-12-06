@@ -266,7 +266,7 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 	relative, err := filepath.Rel(s.root, path)
 	name := filepath.ToSlash(relative)
 	if err != nil || !filepath.IsLocal(relative) {
-		if !s.selection.ContainsModuleSource(path) {
+		if !s.selection.ContainsExternalSource(path) {
 			return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
 		}
 		name = path

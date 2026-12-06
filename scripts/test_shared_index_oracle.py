@@ -1,5 +1,6 @@
 """Focused regressions for frozen-oracle scope projection."""
 
+import json
 import tempfile
 from pathlib import Path
 import unittest
@@ -30,6 +31,21 @@ class OracleScopeTests(unittest.TestCase):
             })
             self.assertEqual(inclusive["references"], references)
             self.assertEqual(inclusive["excludedNativeReferences"], 0)
+
+    def test_vendor_oracle_includes_only_selected_vendor_dependencies(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            packages = [
+                {"Dir": str(root / "app"), "GoFiles": ["main.go"]},
+                {"Dir": str(root / "vendor" / "dep"), "DepOnly": True, "GoFiles": ["dep.go"]},
+                {"Dir": str(root.parent / "sdk"), "DepOnly": True, "GoFiles": ["sdk.go"]},
+                {"Dir": str(root / "other"), "DepOnly": True, "GoFiles": ["other.go"]},
+            ]
+            output = "\n".join(json.dumps(package) for package in packages)
+            with mock.patch.object(oracle.scale, "run", return_value=output) as command:
+                selected = oracle.source_files("go", root, {"GOFLAGS": "-mod=vendor"}, (), 1)
+            self.assertIn("-deps", command.call_args.args)
+            self.assertEqual(selected, {"app/main.go", "vendor/dep/dep.go"})
 
     def test_diverged_worktrees_have_distinct_edits_and_cleanup_on_failure(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -210,13 +210,26 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	if err != nil {
 		return nil, err
 	}
-	if len(workspace.ModulePaths) != 0 {
+	var vendorAlias string
+	if workspace.VendorRoot != "" {
+		if err := workspace.verifyVendorModulePaths(); err != nil {
+			return nil, err
+		}
+		owner := root
+		if workspace.File != "" {
+			owner = filepath.Dir(workspace.File)
+		}
+		if path := filepath.Join(owner, "vendor"); !sameModuleDirectory(path, workspace.VendorRoot) {
+			vendorAlias = path
+		}
+	}
+	if len(workspace.ModulePaths) != 0 || vendorAlias != "" {
 		for i := range order {
 			pkg := &order[i]
-			pkg.Dir = workspace.canonicalGoPath(pkg.Dir)
+			pkg.Dir = workspace.canonicalGoPath(pkg.Dir, vendorAlias)
 			for module := pkg.Module; module != nil; module = module.Replace {
-				module.Dir = workspace.canonicalGoPath(module.Dir)
-				module.GoMod = workspace.canonicalGoPath(module.GoMod)
+				module.Dir = workspace.canonicalGoPath(module.Dir, vendorAlias)
+				module.GoMod = workspace.canonicalGoPath(module.GoMod, vendorAlias)
 			}
 		}
 	}
@@ -231,6 +244,15 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	}
 	for i := range order {
 		pkg := &order[i]
+		if workspace.VendorRoot != "" {
+			// The package loader can report declarations for replacements even
+			// when the selected source and metadata come from vendor.
+			for module := pkg.Module; module != nil; module = module.Replace {
+				if !module.Main {
+					module.GoMod = ""
+				}
+			}
+		}
 		if workspace.File != "" {
 			if !pkg.DepOnly && (pkg.Module == nil || !pkg.Module.Main) {
 				return nil, ErrInputsChanged
@@ -244,16 +266,38 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 		// Export files are an implementation input only for dependency-only
 		// packages outside the indexed workspace. Keeping workspace export paths
 		// would make an ordinary body edit look like a package-graph change.
-		if !pkg.DepOnly || watch.Within(root, pkg.Dir) {
+		if !pkg.DepOnly || watch.Within(root, pkg.Dir) || workspace.VendorRoot != "" && watch.Within(workspace.VendorRoot, pkg.Dir) {
 			pkg.Export = ""
 		}
 	}
 	return order, nil
 }
 
-// Go selects workspace packages using the literal use paths. Inventory and
-// artifact identities use the physical module roots resolved at attachment.
-func (w Workspace) canonicalGoPath(path string) string {
+// Verify the alias-to-root mapping before applying it to Go's package paths
+// and again before publishing, including when discovery reuses metadata.
+func (w Workspace) verifyVendorModulePaths() error {
+	if w.VendorRoot == "" {
+		return nil
+	}
+	for i, path := range w.ModulePaths {
+		root := w.ModuleRoots[i]
+		if sameModuleDirectory(path, root) {
+			continue
+		}
+		actual, err := filepath.EvalSymlinks(path)
+		if err != nil || !sameModuleDirectory(actual, root) {
+			return ErrInputsChanged
+		}
+	}
+	return nil
+}
+
+// Go reports literal workspace and vendor paths. Inventory and artifact
+// identities use the physical source roots resolved at attachment.
+func (w Workspace) canonicalGoPath(path, vendorAlias string) string {
+	if vendorAlias != "" && watch.Within(vendorAlias, path) {
+		return rebasePath(vendorAlias, w.VendorRoot, path)
+	}
 	best := -1
 	for i, dir := range w.ModulePaths {
 		if watch.Within(dir, path) && (best < 0 || len(dir) > len(w.ModulePaths[best])) {
@@ -389,6 +433,7 @@ type keyBuilder struct {
 	workspaceFile        string
 	workspaceDeclaration string
 	moduleRoots          []string
+	vendorRoot           string
 	stats                *Work
 	checked              map[string]struct{}
 	verifiedSources      map[string][]byte
@@ -450,8 +495,9 @@ func trimModuleTrailer(data []byte) []byte {
 }
 
 func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
-	if watch.Within(b.root, path) || b.workspaceFile != "" && (path == b.workspaceFile || path == b.workspaceDeclaration || path == b.workspaceFile+".sum" ||
-		slices.ContainsFunc(b.moduleRoots, func(root string) bool { return watch.Within(root, path) })) {
+	if watch.Within(b.root, path) || b.vendorRoot != "" && watch.Within(b.vendorRoot, path) ||
+		b.workspaceFile != "" && (path == b.workspaceFile || path == b.workspaceDeclaration || path == b.workspaceFile+".sum" ||
+			slices.ContainsFunc(b.moduleRoots, func(root string) bool { return watch.Within(root, path) })) {
 		return b.workspace
 	}
 	return b.external

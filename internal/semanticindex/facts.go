@@ -231,6 +231,7 @@ type packageBatch struct {
 	sizes         types.Sizes
 	layout        string
 	goHeaders     bool
+	vendorRoot    string
 }
 
 type importer struct {
@@ -394,7 +395,8 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 		config.GoVersion = "go" + m.GoVersion
 	}
 	var info *types.Info
-	if result != nil && (!version.input.DepOnly || len(version.sources) != 0 && !strings.HasPrefix(version.sources[0].name, "external:")) {
+	if result != nil && (!version.input.DepOnly || len(version.sources) != 0 &&
+		(!strings.HasPrefix(version.sources[0].name, "external:") || b.vendorRoot != "" && watch.Within(b.vendorRoot, version.input.Dir))) {
 		info = &types.Info{
 			Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
 			Implicits: make(map[ast.Node]types.Object),

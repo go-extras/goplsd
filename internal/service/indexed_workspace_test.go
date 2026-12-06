@@ -305,6 +305,29 @@ func TestIndexedMCPWorkspaceDirectoryExclusions(t *testing.T) {
 	c.Assert([]string{result.Locations[0].URI, result.Locations[1].URI}, qt.ContentEquals,
 		[]string{watch.PathURI(caller), watch.PathURI(filepath.Join(root, "app", "private", "keep", "use.go"))})
 
+	// A separate registration lets the child select its own workspace.
+	child := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "project.add", Config: &project.Config{
+		Root: nested, Discovery: "none", DefaultProfile: "child", DirectoryFilters: []string{"-app/private"},
+		Profiles: map[string]project.Profile{"child": {GOOS: "linux", GOARCH: "amd64", CGO: "0"}},
+	}})
+	c.Assert(child.Error, qt.IsNil)
+	childProject, ok := child.Result.(project.Project)
+	c.Assert(ok, qt.IsTrue)
+	choices, err := s.Choices(ctx)
+	c.Assert(err, qt.IsNil)
+	position := slices.IndexFunc(choices, func(choice bridge.Choice) bool {
+		return choice.ProjectID == childProject.ID && choice.Profile == "child"
+	})
+	c.Assert(position, qt.Not(qt.Equals), -1)
+	childClient, closeChild := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{ContextID: choices[position].ContextID, Indexed: true})
+	defer closeChild()
+	childArgs := indexedProbeArguments(t, nested, differentialProbe{
+		name: "nested workspace", file: "app/app.go", anchor: "library.Value()", identifier: "Value",
+	})
+	childDefinition := callIndexedToolInModules(t, ctx, childClient, indexDefinition, childArgs, 2)
+	c.Assert(childDefinition.Locations, qt.HasLen, 1)
+	c.Assert(childDefinition.Locations[0].URI, qt.Equals, watch.PathURI(filepath.Join(nested, "library", "value.go")))
+
 	requiringExcluded := strings.Replace(use, "var Used", "import _ \"example.test/app/parked\"\nvar Used", 1)
 	c.Assert(os.WriteFile(caller, []byte(requiringExcluded), 0o600), qt.IsNil)
 	args["byteOffset"] = strings.Index(requiringExcluded, "Value")

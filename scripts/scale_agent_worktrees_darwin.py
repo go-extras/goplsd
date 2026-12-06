@@ -186,6 +186,8 @@ def run_cell(args, arm, probes, prepared, seed_probes):
     with tempfile.TemporaryDirectory(prefix="goplsd-agent-scale-", dir=args.runtime_parent) as scratch:
         runtime = Path(scratch).resolve()
         env = oracle.environment(runtime, args.go, prepared)
+        if getattr(args, "workspace", False):
+            env.pop("GOWORK", None)
         env.update(
             GOMAXPROCS="4",
             GOCACHE=str(prepared / "gocache"),
@@ -305,7 +307,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                     ),
                     "service": service,
                     "descriptorGuard": guard,
-                    "verifiedQueryPairs": 20 + len(values),
+                    "verifiedQueryPairs": sum(len(item["queries"]) for item in initial) + len(values),
                 }
         finally:
             stop.set()
@@ -319,12 +321,12 @@ def worktree_targets(args, prepared, fixture, expected):
     if args.worktree_state == "identical":
         yield ([
             benchmark.shared.probes(prepared / f"w{number:02}", fixture, expected)
-            for number in range(1, 11)
+            for number in range(1, args.contexts + 1)
         ], None)
         return
 
     revision = oracle.verify_prepared(prepared, args.corpus)["revision"]
-    with oracle.diverged_worktrees(prepared, args.go, revision, 10) as roots:
+    with oracle.diverged_worktrees(prepared, args.go, revision, args.contexts) as roots:
         targets = [benchmark.shared.probes(root, fixture, expected) for root in roots]
         seed = benchmark.shared.probes(prepared / "w01", fixture, expected) if args.seed_clean_base else None
         yield targets, seed
@@ -339,6 +341,8 @@ def evaluate(args):
     if (expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]
             or expected.get("analysisTarget") is not None):
         raise ValueError("prepared corpus and oracle differ")
+    oracle.validate_tools(args, exact=True, expected=expected["tools"])
+    args.workspace = fixture.get("workspace", False)
     header = {
         "format": 1,
         "platform": {"os": "darwin", "architecture": os.uname().machine},
@@ -361,7 +365,7 @@ def evaluate(args):
             "os": "uncontrolled",
         },
         "sourceScope": "saved non-test Go packages",
-        "contexts": 10,
+        "contexts": args.contexts,
         "clientsPerContext": 1,
         "roundsPerContext": args.rounds,
         "repetitions": args.repetitions,
@@ -418,6 +422,7 @@ def main():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    parser.add_argument("--contexts", type=int, default=10)
     parser.add_argument("--repetitions", type=int, default=5)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--fd-limit", type=int, default=224)
@@ -434,6 +439,9 @@ def main():
     args = parser.parse_args()
     if args.output.exists() != args.resume or min(args.repetitions, args.rounds, args.fd_limit) < 1:
         parser.error("select a new output (or --resume) and positive limits")
+    maximum = oracle.manifest()["comparison"]["initialWorktrees"]
+    if not 1 <= args.contexts <= maximum:
+        parser.error(f"context count must be between 1 and {maximum}")
     if len(args.arms) != len(set(args.arms)):
         parser.error("select unique arms")
     if args.seed_clean_base and args.worktree_state != "diverged":

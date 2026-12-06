@@ -43,6 +43,10 @@ def manifest():
         raise ValueError("qualification corpus must not replace a frozen corpus")
     protocol["corpora"] = {name: {key: value for key, value in corpus.items() if key != "name"}}
     protocol["qualification"] = overlay.get("qualification", {})
+    module_mode = protocol["qualification"].get("moduleMode", "readonly")
+    if module_mode not in ("readonly", "vendor"):
+        raise ValueError("unsupported qualification module mode")
+    protocol["profile"]["environment"]["GOFLAGS"] = "-mod=" + module_mode
     return protocol
 
 
@@ -260,17 +264,21 @@ def verify_prepared(prepared, corpus, analysis_target=None):
 def source_files(go, root, env, tags, timeout, tests=False, workspace=False):
     # Discovery is oracle setup. It does not warm a measured arm's build cache.
     env, patterns = workspace_patterns(go, root, env, timeout, workspace)
-    output = scale.run(go, "list", "-json=Dir,GoFiles,TestGoFiles,XTestGoFiles", "-tags=" + ",".join(tags),
-                       *patterns, cwd=root, env=env, timeout=timeout)
+    vendor = env.get("GOFLAGS") == "-mod=vendor"
+    flags = ["-deps", "-json=Dir,DepOnly,GoFiles,TestGoFiles,XTestGoFiles"] if vendor else ["-json=Dir,GoFiles,TestGoFiles,XTestGoFiles"]
+    output = scale.run(go, "list", *flags, "-tags=" + ",".join(tags), *patterns, cwd=root, env=env, timeout=timeout)
     decoder = json.JSONDecoder()
     files = set()
     while output:
         package, consumed = decoder.raw_decode(output)
-        directory = Path(package["Dir"]).relative_to(root)
+        output = output[consumed:].lstrip()
+        directory = Path(package["Dir"])
+        if vendor and package.get("DepOnly") and not directory.is_relative_to(root / "vendor"):
+            continue
+        relative = directory.relative_to(root)
         fields = ("GoFiles", "TestGoFiles", "XTestGoFiles") if tests else ("GoFiles",)
         for field in fields:
-            files.update((directory / name).as_posix() for name in package.get(field, []))
-        output = output[consumed:].lstrip()
+            files.update((relative / name).as_posix() for name in package.get(field, []))
     if not files:
         raise ValueError("empty workspace scope")
     return files

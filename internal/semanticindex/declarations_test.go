@@ -7,12 +7,70 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
+
+func TestVendorWorkspaceRejectsModuleAliasRetargetDuringPublication(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(root, "go.work")
+	alias := filepath.Join(root, "linked")
+	selected := filepath.Join(root, "selected")
+	replacement := filepath.Join(root, "replacement")
+	writeDeclarationFixture(t, root, "go.work", "go 1.26.11\nuse ./linked\n")
+	writeDeclarationFixture(t, root, "vendor/modules.txt", "## workspace\n")
+	for _, module := range []string{"selected", "replacement"} {
+		writeDeclarationFixture(t, root, module+"/go.mod", "module example.test/alias\n\ngo 1.26.11\n")
+		writeDeclarationFixture(t, root, module+"/value.go", fmt.Sprintf("package alias\nconst Value = %d\n", len(module)))
+	}
+	if err := os.Symlink(selected, alias); runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+		t.Skip("symbolic links require Windows developer mode or SeCreateSymbolicLinkPrivilege")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	engine := New(Config{GoExecutable: goExe, BuildKey: "vendor-alias-fixture", Reuse: true, Layout: "postings",
+		MaxInputFiles: 50, MaxInputBytes: 4 << 20, Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off",
+			"GOFLAGS=-mod=vendor", "GOWORK="+work, "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+	ctx := t.Context()
+	inputs, err := watch.Scan(ctx, watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 4 << 20, MaxRegistrations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := Workspace{File: work, ModulePaths: []string{alias}, ModuleRoots: []string{selected}, VendorRoot: filepath.Join(root, "vendor")}
+	initial, err := engine.AttachObserved(ctx, "checkout", root, nil, inputs, true, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := engine.Release(context.Background(), initial.Checkout, engine.number); err != nil {
+			t.Error(err)
+		}
+	})
+	validated := false
+	_, err = engine.Reconcile(ctx, initial.Checkout, initial.Generation, inputs, inputs, ExternalObservation{}, nil, func(context.Context) error {
+		validated = true
+		if err := os.Remove(alias); err != nil {
+			return err
+		}
+		return os.Symlink(replacement, alias)
+	})
+	if !validated || !errors.Is(err, ErrInputsChanged) || engine.number != initial.Generation {
+		t.Fatalf("publication after retarget got validation=%v generation=%d initial=%d err=%v",
+			validated, engine.number, initial.Generation, err)
+	}
+}
 
 func TestEquivalentModuleMetadataKeepsArtifactsButRequiresObservedBytes(t *testing.T) {
 	ctx := t.Context()

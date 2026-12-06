@@ -217,25 +217,29 @@ type Workspace struct {
 	Declaration       string // Canonical identity of the observed go.work file.
 	ModuleRoots       []string
 	ModulePaths       []string // Go's directory spellings, in ModuleRoots order when aliases are present.
+	VendorRoot        string
 	SourceRoots       []string
 	ExcludedRoots     []string
 	FilterDirectories bool
 }
 
-// ContainsModuleSource checks an absolute source path against the selected
-// main module directories. The caller supplies a canonical path.
-func (w Workspace) ContainsModuleSource(path string) bool {
+// ContainsExternalSource checks a canonical path against the selected main
+// modules and vendored sources that may lie outside the checkout.
+func (w Workspace) ContainsExternalSource(path string) bool {
+	if w.VendorRoot != "" && watch.Within(w.VendorRoot, path) && !watch.Within(path, w.VendorRoot) {
+		return true
+	}
 	return w.File != "" && slices.ContainsFunc(w.ModuleRoots, func(root string) bool {
 		return watch.Within(root, path) && !watch.Within(path, root)
 	})
 }
 
 // SourceLocation resolves a file name stored in indexed facts. An external
-// name requires an explicitly selected main module and an absolute path.
+// name requires an absolute path in a selected source directory.
 func (w Workspace) SourceLocation(root, name string) (string, bool) {
 	if external, ok := strings.CutPrefix(name, "external:"); ok {
 		path := filepath.FromSlash(external)
-		return path, filepath.IsAbs(path) && filepath.Clean(path) == path && w.ContainsModuleSource(path)
+		return path, filepath.IsAbs(path) && filepath.Clean(path) == path && w.ContainsExternalSource(path)
 	}
 	path := filepath.FromSlash(name)
 	return filepath.Join(root, path), path != "." && filepath.IsLocal(path) && filepath.Clean(path) == path
@@ -423,8 +427,8 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
 	builder := keyBuilder{ctx: ctx, root: p.Root, workspaceFile: p.selection.File, workspaceDeclaration: p.selection.Declaration,
-		moduleRoots: p.selection.ModuleRoots,
-		maxBytes:    e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
+		moduleRoots: p.selection.ModuleRoots, vendorRoot: p.selection.VendorRoot,
+		maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs}
 	if !e.reuse {
 		builder.namespace = p.Checkout
@@ -469,6 +473,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 			return Publication{}, err
 		}
 	}
+	if err := p.selection.verifyVendorModulePaths(); err != nil {
+		return Publication{}, err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -508,10 +515,18 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	if err := builder.verifyDeclaration(sum, true); err != nil {
 		return nil, err
 	}
+	if builder.vendorRoot != "" {
+		// Go checks the marker against the module declarations before returning
+		// a graph. Verify its observed bytes or absence before publication.
+		if err := builder.verifyDeclaration(filepath.Join(builder.vendorRoot, "modules.txt"), true); err != nil {
+			return nil, err
+		}
+	}
 	stats := builder.stats
 	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact),
 		sourceImports: make(map[string]packageVersion), readSources: builder.readSources,
-		packagePaths: make(map[string]string, len(order)), stats: stats, sizes: e.sizes, layout: e.layout, goHeaders: goHeaders}
+		packagePaths: make(map[string]string, len(order)), stats: stats, sizes: e.sizes, layout: e.layout, goHeaders: goHeaders,
+		vendorRoot: builder.vendorRoot}
 	for _, input := range order {
 		path, err := packagePath(input)
 		if err != nil {
@@ -654,13 +669,17 @@ func (e *Engine) Lookup(ctx context.Context, p Query, references bool) (Result, 
 func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result, error) {
 	if filepath.IsAbs(p.File) {
 		path := filepath.Clean(p.File)
-		if !s.selection.ContainsModuleSource(path) {
+		if !s.selection.ContainsExternalSource(path) {
 			return Result{}, ErrUnsupported
 		}
 		p.File = logical(s.root, path)
 	}
-	if _, ok := s.selection.SourceLocation(s.root, p.File); !ok || p.Offset < 0 {
+	path, ok := s.selection.SourceLocation(s.root, p.File)
+	if !ok || p.Offset < 0 {
 		return Result{}, errors.New("invalid query source")
+	}
+	if s.selection.VendorRoot != "" && watch.Within(s.selection.VendorRoot, path) {
+		return Result{}, ErrUnsupported
 	}
 	var selected selectedOccurrence
 	var selectedPackage string
