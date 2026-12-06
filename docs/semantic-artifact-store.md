@@ -206,12 +206,13 @@ without it. `GOPLSD_TEST_SMALL_FILESYSTEM` names a directory on it, for
 example in a Linux container started with `--tmpfs /small:size=4m`:
 
 ```sh
-GOPLSD_TEST_SMALL_FILESYSTEM=/small go test ./internal/artifactstore ./internal/service \
+GOPLSD_TEST_SMALL_FILESYSTEM=/small go test -p=1 -count=1 ./internal/artifactstore ./internal/service \
   -run 'FileSystemIsFull|StorageFailure'
 ```
 
-CI does not provide such a file system, so these tests skip there. They
-passed in a Linux container with a 4 MiB tmpfs.
+Run the packages sequentially because each fills the same file system.
+Linux CI with the current Go SDK runs these tests on a dedicated 4 MiB
+tmpfs. Other CI targets skip the tests that require the small file system.
 
 Payloads left by a root that was never published age out like any other.
 The following are not covered yet and belong to later steps of #122: a full
