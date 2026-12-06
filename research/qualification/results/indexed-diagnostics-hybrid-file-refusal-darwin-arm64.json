@@ -1,0 +1,59 @@
+{
+  "agents": 3,
+  "backendManifestSHA256": "e10d3a77bed6ba2bb6f76e7485a881872cc926dcb7a980cbe4e4302c191e03ea",
+  "backendSHA256": "e03dc7939186734c750779a3ed596b50165b91aefb17c8a9e7c0da8b59063a13",
+  "brokerBuild": [
+    "\tbuild\tvcs.revision=906435a68737a31edebaa8a58c79a27eee701c07",
+    "\tbuild\tvcs.time=2026-12-06T09:03:58Z",
+    "\tbuild\tvcs.modified=true"
+  ],
+  "brokerSHA256": "e8868d81447dc68d283ab94d14a0e004d2f15bae5f83ea28300672f316acd0ae",
+  "cells": [
+    {
+      "arm": "navigation",
+      "failure": "ValueError",
+      "guard": {
+        "maximumDrop": 3072,
+        "minSampledFree": 200973,
+        "peakPerProcessFDRole": "broker",
+        "peakPerProcessFDs": 29,
+        "peakSampledProductFDs": 80,
+        "peakSampledProductFootprintBytes": 1210127520,
+        "productFootprintLimitBytes": 3221225472,
+        "stopFloor": 4096,
+        "validProductSamples": 26
+      },
+      "outcome": "failed",
+      "repetition": 1
+    }
+  ],
+  "corpus": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+  "descriptorLimit": 512,
+  "freshNativeDiskCachePerCell": true,
+  "goSHA256": "05f88ad8cc1e19f455104bd936e255e9ac9acf7b7725df96fb59e7260b425252",
+  "goVersion": "go version go1.27.4 darwin/arm64",
+  "gomaxprocs": 2,
+  "initialPhaseSeconds": 15,
+  "machine": {
+    "logicalCPU": 11,
+    "physicalMemoryBytes": 38654705664
+  },
+  "profile": "linux/amd64, indexTests, GOWORK=off",
+  "publication": {
+    "redactedFields": [
+      "machine.osRelease"
+    ],
+    "sourceSHA256": "68a31d85f9e412572f425d4aa8d1ed4052f2f021eff9ef296f8da7b716ce8a6e"
+  },
+  "repetitions": 2,
+  "savePhaseSeconds": 6,
+  "states": [
+    "syntax",
+    "clean",
+    "type",
+    "clean",
+    "import",
+    "clean"
+  ],
+  "tool": "go_file_diagnostics"
+}

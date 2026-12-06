@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Measure the native cost of diagnostics after saves in a hybrid workload."""
+
+import argparse
+import json
+import os
+import re
+import resource
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from pathlib import Path
+
+import scale
+import scale_request_path as request_path
+import shared_index_oracle as oracle
+from scale_agent_worktrees_darwin import ProductTree, descriptor_headroom, guard_product, system_record
+from scale_hybrid_mcp import call, connect, isolated_home, text, topology
+
+
+ARMS = ("navigation", "diagnostics")
+STATES = ("syntax", "clean", "type", "clean", "import", "clean")
+INITIAL_PHASE_SECONDS = 15
+SAVE_PHASE_SECONDS = 6
+PROBE = Path("goplsddiagnosticprobe/probe.go")
+CORPUS = Path(__file__).resolve().parents[1] / "research/qualification/open-corpus.json"
+CLEAN = "package goplsddiagnosticprobe\n\nfunc Value() int { return 1 }\n"
+
+
+def variant(state, agent):
+    if state == "syntax":
+        marker = f"SyntaxWorktree{agent}"
+        return CLEAN.replace("return 1", f"return 1 {marker}"), marker
+    if state == "type":
+        marker = f"UndefinedWorktree{agent}"
+        return CLEAN.replace("return 1", f"return {marker}"), marker
+    if state == "import":
+        marker = f"goplsd-probe-worktree{agent}"
+        source = CLEAN.replace("\n\n", f'\n\nimport _ "example.invalid/{marker}"\n\n', 1)
+        return source, marker
+    return CLEAN, "No diagnostics"
+
+
+def definition_oracle(args, env, runtime, root, query):
+    _, point = oracle.query_point(root, query)
+    with scale.lsp(args, env, root, "independent", runtime, None) as peer:
+        native = oracle.Native(peer, root, (), True)
+        native.initialize()
+        locations = native.query(dict(query, operations=["definition"]), point)["definition"]
+    selected = {oracle.location_path(item).relative_to(root).as_posix() for item in locations}
+    if not selected:
+        raise ValueError("empty navigation oracle")
+    return selected, oracle.normalize(root, selected, locations)
+
+
+def navigate(peer, root, query, expected):
+    selected, locations = expected
+    offset, _ = oracle.query_point(root, query)
+    started = time.monotonic_ns()
+    response = call(peer, "goplsd_definition", {"uri": (root / query["file"]).as_uri(), "byteOffset": offset})
+    elapsed = request_path.millis(started)
+    payload = response["structuredContent"]
+    if payload["engine"] != "shared-index" or payload["coverage"] != "complete":
+        raise ValueError(f"navigation used {payload['engine']} with {payload['coverage']} coverage")
+    if oracle.normalize(root, selected, payload["locations"]) != locations:
+        raise ValueError("indexed navigation disagreed with the native oracle")
+    return elapsed
+
+
+def diagnose(peer, path, state, agent, args, marker):
+    started = time.monotonic_ns()
+    arguments = {"file": str(path)} if args.tool == "go_file_diagnostics" else {"files": [str(path)]}
+    result = call(peer, args.tool, arguments)
+    elapsed = request_path.millis(started)
+    output = text(result)
+    foreign = [variant(case, other)[1] for case in ("syntax", "type", "import")
+               for other in range(1, args.agents + 1) if other != agent]
+    if marker not in output or any(item in output for item in foreign):
+        raise ValueError(f"native diagnostics disagreed with the {state} fixture for agent {agent}")
+    normalized = output.replace(path.as_uri(), PROBE.as_posix()).replace(str(path), PROBE.as_posix())
+    spans = re.findall(r"^(\d+):(\d+)-(\d+):(\d+): \[([^\]]+)\]", output, re.MULTILINE)
+    return {"callMs": elapsed, "resultSHA256": scale.semantic_digest(normalized), "spans": spans}
+
+
+def edit(peer, diagnostic_peer, root, query, expected, state, agent, args):
+    source, marker = variant(state, agent)
+    path = root / PROBE
+    started = time.monotonic_ns()
+    path.write_text(source, encoding="utf-8")
+    sample = {"agent": agent, "state": state}
+    if diagnostic_peer is not None:
+        sample["diagnostic"] = diagnose(diagnostic_peer, path, state, agent, args, marker)
+        sample["diagnostic"]["saveToAnswerMs"] = request_path.millis(started)
+    if state == "clean":
+        sample["navigationMs"] = navigate(peer, root, query, expected)
+    return sample
+
+
+def cpu_sample(tree):
+    for _ in range(30):
+        with tree.lock:
+            roots = dict(tree.roots)
+        row = tree.reader.sample(roots, memory=False)
+        if row:
+            native = sum(seconds for role, seconds in row["cpuOwnByIncarnation"].values() if role == "native-backend")
+            return {"treeCPUSeconds": row["cpuSeconds"], "nativeSelfCPUSeconds": native}
+        time.sleep(0.01)
+    raise RuntimeError("could not sample product CPU")
+
+
+def finish_phase(started, minimum_seconds):
+    remaining = minimum_seconds - (time.monotonic_ns() - started) / 1e9
+    time.sleep(max(0, remaining))
+    return max(0, -remaining * 1_000)
+
+
+def cell(args, env, runtime, registration, roots, query, expected, row):
+    tree = ProductTree(args.backend)
+    free = descriptor_headroom()
+    guard = {"stopFloor": 4_096, "maximumDrop": 3_072, "minSampledFree": free,
+             "productFootprintLimitBytes": 3 * 2**30, "peakPerProcessFDs": 0,
+             "validProductSamples": 0, "peakSampledProductFDs": 0, "peakSampledProductFootprintBytes": 0}
+    if free < guard["stopFloor"] + guard["maximumDrop"]:
+        raise RuntimeError("insufficient initial descriptor headroom")
+    row["guard"] = guard
+    stop = threading.Event()
+    monitor = threading.Thread(target=guard_product, args=(tree, stop, guard, free, args.backend))
+    monitor.start()
+    try:
+        with tempfile.TemporaryFile() as log, request_path.serve(args, runtime, env, log) as daemon, ExitStack() as stack:
+            tree.add(daemon.pid, "broker")
+            config = runtime / "project.json"
+            profile = {"goos": "linux", "goarch": "amd64", "cgo": "0", "gowork": "off", "indexTests": True}
+            split = args.tool == "go_file_diagnostics"
+            profiles = {"default": profile}
+            if split:
+                profiles["diagnostics"] = dict(profile, settings={"mcpTools": {args.tool: True}})
+            scale.dump(config, {"root": str(registration), "discovery": "git", "profiles": profiles})
+            request_path.control(args, runtime, env, "project", "add", "--config", config)
+            clients = [stack.enter_context(connect(args, env, runtime, root, tree, "--hybrid")) for root in roots]
+            row["attachNavigationMs"] = [navigate(peer, root, query, expected)
+                                         for peer, root in zip(clients, roots, strict=True)]
+            row["beforeNative"] = topology(args, runtime, env)
+            if row["beforeNative"]["nativeSessions"] or row["beforeNative"]["indexedContexts"] != len(roots):
+                raise ValueError("unexpected initial hybrid topology")
+            row["cpuBeforeNative"] = cpu_sample(tree)
+            diagnostics = row["arm"] == "diagnostics"
+            diagnostic_clients = [None] * len(roots)
+            started = time.monotonic_ns()
+            if diagnostics:
+                row["firstDiagnostics"] = []
+                for agent, (peer, root) in enumerate(zip(clients, roots, strict=True), 1):
+                    opening = time.monotonic_ns()
+                    if split:
+                        peer = stack.enter_context(connect(args, env, runtime, root, tree, "--profile=diagnostics"))
+                    diagnostic_clients[agent - 1] = peer
+                    sample = diagnose(peer, root / PROBE, "clean", agent, args, "No diagnostics")
+                    sample["fromConnectMs"] = request_path.millis(opening)
+                    row["firstDiagnostics"].append(sample)
+            row["firstPhaseOverrunMs"] = finish_phase(started, INITIAL_PHASE_SECONDS)
+            row["cpuBeforeEdits"] = cpu_sample(tree)
+            row["edits"] = []
+            row["phaseOverrunMs"] = []
+            started = time.monotonic_ns()
+            with ThreadPoolExecutor(max_workers=len(roots)) as executor:
+                for state in STATES:
+                    phase = time.monotonic_ns()
+                    jobs = [executor.submit(edit, peer, diagnostic_peer, root, query, expected, state, agent, args)
+                            for agent, (peer, diagnostic_peer, root) in enumerate(zip(clients, diagnostic_clients, roots, strict=True), 1)]
+                    row["edits"].extend(job.result() for job in jobs)
+                    row["phaseOverrunMs"].append(finish_phase(phase, SAVE_PHASE_SECONDS))
+            row["editsWallMs"] = request_path.millis(started)
+            row["cpuAfterEdits"] = cpu_sample(tree)
+            row["beforeIdle"] = topology(args, runtime, env)
+            if (row["beforeIdle"]["nativeSessions"] != len(roots) * diagnostics
+                    or row["beforeIdle"]["nativeClients"] != len(roots) * diagnostics * split):
+                raise ValueError("unexpected native session or client count after churn")
+            row["idle"] = []
+            for _ in range(5):
+                time.sleep(1)
+                sample = tree.read(True)
+                sample.pop("pssBytes", None)
+                row["idle"].append(sample)
+            row["cpuAfterIdle"] = cpu_sample(tree)
+        row["outcome"] = "verified"
+    finally:
+        stop.set()
+        monitor.join()
+
+
+def run(args):
+    corpus = json.loads(CORPUS.read_text())["corpus"]
+    env = scale.environment(args.source.parent, args.go, True)
+    env.update(GOCACHE=scale.run(args.go, "env", "GOCACHE"), GOMODCACHE=scale.run(args.go, "env", "GOMODCACHE"),
+               GOOS="linux", GOARCH="amd64", GOWORK="off", GOMAXPROCS="2")
+    if scale.git(args.source, "rev-parse", "HEAD", env=env) != corpus["revision"]:
+        raise ValueError("checkout is not the pinned public corpus")
+    report = {"corpus": corpus["revision"], "brokerSHA256": scale.digest(args.broker),
+              "brokerBuild": scale.run(args.go, "version", "-m", args.broker).split("\n", 1)[1].splitlines()[-3:],
+              "backendSHA256": scale.digest(args.backend), "backendManifestSHA256": scale.digest(args.manifest),
+              "goVersion": scale.run(args.go, "version"), "goSHA256": scale.digest(args.go), "gomaxprocs": 2,
+              "descriptorLimit": resource.getrlimit(resource.RLIMIT_NOFILE)[0], "machine": system_record(),
+              "agents": args.agents, "repetitions": args.repetitions, "states": STATES,
+              "tool": args.tool, "diagnosticConnection": "split" if args.tool == "go_file_diagnostics" else "hybrid",
+              "initialPhaseSeconds": INITIAL_PHASE_SECONDS, "savePhaseSeconds": SAVE_PHASE_SECONDS,
+              "freshNativeDiskCachePerCell": True, "profile": "linux/amd64, indexTests, GOWORK=off", "cells": []}
+    with tempfile.TemporaryDirectory(prefix="goplsd-diag-", dir="/private/tmp") as directory:
+        temporary = Path(directory)
+        registration = temporary / "main"
+        scale.run("git", "clone", "--quiet", "--no-hardlinks", args.source, registration, env=env)
+        roots = [temporary / f"w{number}" for number in range(args.agents)]
+        for root in roots:
+            scale.git(registration, "worktree", "add", "--quiet", "--detach", root, corpus["revision"], env=env)
+            (root / PROBE).parent.mkdir()
+            (root / PROBE).write_text(CLEAN, encoding="utf-8")
+        oracle_runtime = temporary / "oracle"
+        oracle_runtime.mkdir(mode=0o700)
+        query = corpus["queries"][0]
+        expected = definition_oracle(args, isolated_home(env, oracle_runtime), oracle_runtime, roots[0], query)
+        for repetition in range(args.repetitions):
+            for arm in (ARMS if repetition % 2 == 0 else ARMS[::-1]):
+                runtime = temporary / f"{repetition}-{arm}"
+                runtime.mkdir(mode=0o700)
+                row = {"arm": arm, "repetition": repetition + 1}
+                report["cells"].append(row)
+                print(f"round {repetition + 1}: {arm}", flush=True)
+                try:
+                    cell(args, isolated_home(env, runtime), runtime, registration, roots, query, expected, row)
+                except (*scale.MEASUREMENT_ERRORS, KeyboardInterrupt) as exc:
+                    row.update(outcome="failed", failure=type(exc).__name__)
+                    raise
+                finally:
+                    scale.dump(args.output, report)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for flag in ("source", "manifest", "output"):
+        parser.add_argument("--" + flag, type=Path, required=True)
+    for flag in ("broker", "backend"):
+        parser.add_argument("--" + flag, type=scale.absolute_program, required=True)
+    parser.add_argument("--go", default="go")
+    parser.add_argument("--agents", type=int, choices=(1, 3), default=3)
+    parser.add_argument("--repetitions", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--tool", choices=("go_diagnostics", "go_file_diagnostics"), default="go_diagnostics")
+    args = parser.parse_args()
+    if (os.uname().sysname, os.uname().machine) != ("Darwin", "arm64"):
+        parser.error("requires the Darwin ARM64 process-tree sampler")
+    if args.output.exists() or resource.getrlimit(resource.RLIMIT_NOFILE)[0] > 512:
+        parser.error("select a new output file and set the soft descriptor limit to 512 or fewer")
+    args.source = args.source.resolve()
+    args.manifest = args.manifest.resolve()
+    args.go = scale.resolve_go(args.go)
+    args.timeout = 120
+    args.extended = False
+    args.mode = "ordinary"
+    run(args)
+
+
+if __name__ == "__main__":
+    main()
