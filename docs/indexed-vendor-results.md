@@ -192,13 +192,9 @@ round by 2.60× and won each subsequent round.
 
 All five indexed rounds recorded 10 metadata jobs, 543 compiler export loads,
 951 type checks, and 100 each of proof attempts and inventory scans. Indexed
-attach CPU fell from 869.65 s to 52.10–59.67 s with those counts unchanged. The
-separate [Linux export-path control](indexed-target-measurements.md#go-export-work-after-a-checkout-path-changes)
-measured Go recompilation when an edited checkout first appeared at a new path.
-The Darwin run shows the same first-use pattern. Its original measurements
-do not time compiler subprocesses separately, so the cause on Darwin remains
-unverified. The observed four-round improvement applies to service restarts
-with the same checkout paths and a previously used Go build cache.
+attach CPU fell from 869.65 s to 52.10–59.67 s with those counts unchanged.
+The [first-use stage timings](#first-use-stage-timings-for-diverged-worktrees)
+below locate the added delay.
 
 [Sanitized raw cells](../research/qualification/results/indexed-vendor-post-diverged-darwin-arm64.json.gz)
 and [validated summary](../research/qualification/results/indexed-vendor-post-diverged-darwin-arm64-summary.json).
@@ -454,6 +450,34 @@ rounds, with shared gopls at 40.02–41.52 s and 294.90–305.29 CPU-s. The init
 outlier therefore also appears without the snapshot journal.
 [Raw Linux cells](../research/qualification/results/indexed-vendor-post-diverged-overlay-linux-amd64.json)
 and [validated summary](../research/qualification/results/indexed-vendor-post-diverged-overlay-linux-amd64-summary.json).
+
+### First-use stage timings for diverged worktrees
+
+The raw indexed cells record elapsed time around `go list -deps -export` in
+`service.stageNanos["go-list-command"]`. The table compares the first round
+with the median of rounds two through five, which reused the checkout paths
+and Go build cache. Command times are summed across the ten metadata jobs.
+
+| Platform and filesystem | Attach and probes, first / later | Go command, first / later |
+| --- | ---: | ---: |
+| macOS APFS | 219.10 / 50.50 s | 179.85 / 18.89 s |
+| Linux tmpfs | 150.91 / 29.46 s | 133.65 / 12.13 s |
+| Linux overlayfs | 152.96 / 25.66 s | 138.58 / 11.33 s |
+
+Each indexed cell recorded 10 metadata jobs, 543 compiler export loads, and
+951 type checks. Metadata decoding took under 0.16 s in every cell. The
+increase in Go command time explains most of the additional attach time on
+macOS and nearly all of it on both Linux filesystems.
+
+The [pre-vendor Linux cold control](indexed-target-measurements.md#diverged-worktree-attachment-with-isolated-go-build-caches)
+already recorded 169.40 s for indexed master and 39.05 s for retained shared
+gopls. The [Linux path control](indexed-target-measurements.md#go-export-work-after-a-checkout-path-changes)
+counted compiler processes when a checkout first appeared at a new path.
+The macOS cells time the whole Go command. The compiler-process count
+comes from the Linux path control. The [earlier macOS report](diverged-worktree-results.md#cold-restart)
+records a prepared Go build cache, with export coverage at the ten timed paths
+unverified. Attributing the macOS difference to vendor support would require
+a pre/post comparison with the same cache coverage at new paths.
 
 ## Original-profile qualification after vendor support
 
