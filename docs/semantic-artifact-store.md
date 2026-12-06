@@ -175,9 +175,13 @@ at each opening stay below twice the limit, and grow to more than three
 times it without the limit on saves. Peak sizes while a store is open are
 not measured.
 
+When SQLite reaches its page limit, a write fails with `SQLITE_FULL` and
+rolls back whole, and the previous root survives a reopen; this uses
+SQLite's page quota, not a file system that runs out of space.
+
 Payloads left by a root that was never published age out like any other.
-The following are not covered yet and belong to later steps of #122: disk
-full, file sizes under a real workload's churn, the WAL's peak size while a
+The following are not covered yet and belong to later steps of #122: a file
+system that runs out of space, file sizes under a real workload's churn, the WAL's peak size while a
 store is open, rollback to an older binary, and native qualification of
 locking and crash recovery on every shipped platform. CI runs the tests on
 Linux, macOS, and Windows.
