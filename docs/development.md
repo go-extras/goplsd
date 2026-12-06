@@ -81,7 +81,9 @@ manifest. See the [indexed workspace measurements](indexed-go-work-results.md).
 vendor mode with native gopls under the same profile. It covers directory
 filters, a saved vendor edit, and diverged linked worktrees. Run the three
 `TestIndexedMCP` vendor and profile settings tests for checkout protection,
-symlinked vendor trees, and explicit profile refusals.
+symlinked vendor trees, and explicit profile refusals. The
+[vendor profile report](indexed-vendor-results.md) includes the measured
+workspace comparison and reproduction commands.
 Add `--index-tests` to register a test-inclusive indexed profile. Direct gopls
 arms keep their ordinary unfiltered test scope, so attach, memory, and edit
 costs are comparable to the expanded indexed graph. Omit the flag for the
