@@ -125,6 +125,41 @@ to their original workload. See the
 [same-binary observations](../research/qualification/results/indexed-vendor-readonly-aa-v4-darwin-arm64.json.gz)
 and [master and candidate observations](../research/qualification/results/indexed-vendor-readonly-ab-v4-darwin-arm64.json.gz).
 
+## Original profile on macOS after vendor support
+
+Five alternating pairs compared indexed MCP batch with retained shared gopls
+on ten clean linked worktrees of the original, pinned large corpus. The indexed
+arm used `goplsd` from the `v0.1.1-rc.3` qualified package at `ffd3255`. Both arms
+used the same `v0.24.0-goplsd.4` backend, Go 1.27.4, and independent oracle. The Go
+build and module caches were shared across cells, and each cell started with
+a fresh native disk cache. The Apple Silicon host had 11 logical CPUs, and its
+one-minute load was 39.38 at the start and 41.83 at the end. [Qualified package
+run](https://github.com/go-extras/goplsd/actions/runs/47646486367/attempts/2).
+
+| Arm | Ten initializations and probes, median s | Pooled warm p50 / p95, ms | Steady physical footprint, median MiB | Warm product CPU, median s |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed batch | 22.09 | 246.38 / 372.08 | 488.79 | 8.19 |
+| Retained shared gopls | 90.68 | 381.76 / 862.18 | 13,147.01 | 13.02 |
+
+All ten cells completed. Both arms matched the oracle for all 1,000 pairs,
+including 400 warm pairs per arm. The indexed arm used 96.3% less steady
+physical footprint, completed the initial probes 4.11 times as fast, and
+spent 37.1% less warm CPU. The displayed batch percentiles pool all warm
+observations. The standard summary also gives the median and range of the
+individual cell percentiles.
+[Sanitized raw cells](../research/qualification/results/indexed-vendor-post-clean-darwin-arm64.json.gz)
+and [validated summary](../research/qualification/results/indexed-vendor-post-clean-darwin-arm64-summary.json).
+
+![Original-profile clean worktree comparison on macOS](scale-figures/indexed-vendor-post-clean-darwin-arm64.svg)
+
+The corpus and Go caches were on APFS. The benchmark kept its private socket
+directory in the system temporary directory. A setup attempt with the socket
+directory under a group-writable volume was refused before any measurement.
+This series covers the clean part of the frozen workload. Diverged worktree
+initialization, individual operation latency, incremental CPU, and Linux
+comparisons remain separate parts of the qualification. [Frozen workload and
+gates](https://github.com/go-extras/goplsd/issues/44#issuecomment-7385978615).
+
 ## Reproduction
 
 Use Go 1.27.4 and the qualified native backend with its matching manifest.
