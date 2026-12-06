@@ -1,0 +1,326 @@
+{
+  "description": "Host load average, sampled every 30 seconds inside the measurement container, for the store single-operation deciding run",
+  "maximumAllowedLoad1": 10.0,
+  "cohorts": [
+    {
+      "operation": "definition",
+      "roundsPerAgent": 1,
+      "startUnix": 1796579287,
+      "exitStatus": 0,
+      "endUnix": 1796579636,
+      "maximumLoad1": 2.27,
+      "loadSamples": 12
+    },
+    {
+      "operation": "definition",
+      "roundsPerAgent": 8,
+      "startUnix": 1796579636,
+      "exitStatus": 0,
+      "endUnix": 1796579985,
+      "maximumLoad1": 1.91,
+      "loadSamples": 12
+    },
+    {
+      "operation": "references",
+      "roundsPerAgent": 1,
+      "startUnix": 1796579985,
+      "exitStatus": 0,
+      "endUnix": 1796580333,
+      "maximumLoad1": 2.58,
+      "loadSamples": 11
+    },
+    {
+      "operation": "references",
+      "roundsPerAgent": 8,
+      "startUnix": 1796580333,
+      "exitStatus": 0,
+      "endUnix": 1796580682,
+      "maximumLoad1": 1.76,
+      "loadSamples": 12
+    }
+  ],
+  "samples": [
+    {
+      "unix": 1796579287,
+      "load1": 2.27,
+      "load5": 1.86,
+      "load15": 0.99
+    },
+    {
+      "unix": 1796579317,
+      "load1": 1.74,
+      "load5": 1.77,
+      "load15": 0.99
+    },
+    {
+      "unix": 1796579347,
+      "load1": 1.39,
+      "load5": 1.68,
+      "load15": 0.99
+    },
+    {
+      "unix": 1796579377,
+      "load1": 1.3,
+      "load5": 1.63,
+      "load15": 0.99
+    },
+    {
+      "unix": 1796579407,
+      "load1": 1.0,
+      "load5": 1.52,
+      "load15": 0.98
+    },
+    {
+      "unix": 1796579437,
+      "load1": 1.15,
+      "load5": 1.51,
+      "load15": 0.99
+    },
+    {
+      "unix": 1796579467,
+      "load1": 1.13,
+      "load5": 1.46,
+      "load15": 0.99
+    },
+    {
+      "unix": 1796579497,
+      "load1": 1.65,
+      "load5": 1.56,
+      "load15": 1.04
+    },
+    {
+      "unix": 1796579527,
+      "load1": 1.49,
+      "load5": 1.53,
+      "load15": 1.05
+    },
+    {
+      "unix": 1796579557,
+      "load1": 1.6,
+      "load5": 1.55,
+      "load15": 1.07
+    },
+    {
+      "unix": 1796579587,
+      "load1": 1.71,
+      "load5": 1.58,
+      "load15": 1.09
+    },
+    {
+      "unix": 1796579617,
+      "load1": 2.16,
+      "load5": 1.71,
+      "load15": 1.15
+    },
+    {
+      "unix": 1796579647,
+      "load1": 1.91,
+      "load5": 1.69,
+      "load15": 1.16
+    },
+    {
+      "unix": 1796579677,
+      "load1": 1.43,
+      "load5": 1.59,
+      "load15": 1.15
+    },
+    {
+      "unix": 1796579707,
+      "load1": 1.67,
+      "load5": 1.64,
+      "load15": 1.18
+    },
+    {
+      "unix": 1796579737,
+      "load1": 1.32,
+      "load5": 1.56,
+      "load15": 1.17
+    },
+    {
+      "unix": 1796579767,
+      "load1": 1.31,
+      "load5": 1.54,
+      "load15": 1.17
+    },
+    {
+      "unix": 1796579797,
+      "load1": 1.14,
+      "load5": 1.47,
+      "load15": 1.16
+    },
+    {
+      "unix": 1796579827,
+      "load1": 0.86,
+      "load5": 1.38,
+      "load15": 1.14
+    },
+    {
+      "unix": 1796579857,
+      "load1": 0.89,
+      "load5": 1.34,
+      "load15": 1.14
+    },
+    {
+      "unix": 1796579887,
+      "load1": 1.45,
+      "load5": 1.45,
+      "load15": 1.18
+    },
+    {
+      "unix": 1796579917,
+      "load1": 1.28,
+      "load5": 1.4,
+      "load15": 1.17
+    },
+    {
+      "unix": 1796579947,
+      "load1": 1.09,
+      "load5": 1.35,
+      "load15": 1.16
+    },
+    {
+      "unix": 1796579977,
+      "load1": 1.42,
+      "load5": 1.39,
+      "load15": 1.19
+    },
+    {
+      "unix": 1796580007,
+      "load1": 1.51,
+      "load5": 1.42,
+      "load15": 1.2
+    },
+    {
+      "unix": 1796580037,
+      "load1": 1.22,
+      "load5": 1.36,
+      "load15": 1.19
+    },
+    {
+      "unix": 1796580067,
+      "load1": 1.42,
+      "load5": 1.41,
+      "load15": 1.21
+    },
+    {
+      "unix": 1796580097,
+      "load1": 1.75,
+      "load5": 1.49,
+      "load15": 1.24
+    },
+    {
+      "unix": 1796580127,
+      "load1": 1.4,
+      "load5": 1.43,
+      "load15": 1.23
+    },
+    {
+      "unix": 1796580157,
+      "load1": 1.46,
+      "load5": 1.44,
+      "load15": 1.24
+    },
+    {
+      "unix": 1796580187,
+      "load1": 1.19,
+      "load5": 1.38,
+      "load15": 1.22
+    },
+    {
+      "unix": 1796580217,
+      "load1": 1.96,
+      "load5": 1.52,
+      "load15": 1.27
+    },
+    {
+      "unix": 1796580247,
+      "load1": 1.68,
+      "load5": 1.49,
+      "load15": 1.27
+    },
+    {
+      "unix": 1796580277,
+      "load1": 1.89,
+      "load5": 1.56,
+      "load15": 1.3
+    },
+    {
+      "unix": 1796580307,
+      "load1": 2.58,
+      "load5": 1.76,
+      "load15": 1.37
+    },
+    {
+      "unix": 1796580337,
+      "load1": 1.76,
+      "load5": 1.64,
+      "load15": 1.35
+    },
+    {
+      "unix": 1796580367,
+      "load1": 1.42,
+      "load5": 1.57,
+      "load15": 1.33
+    },
+    {
+      "unix": 1796580397,
+      "load1": 1.4,
+      "load5": 1.55,
+      "load15": 1.33
+    },
+    {
+      "unix": 1796580427,
+      "load1": 1.49,
+      "load5": 1.55,
+      "load15": 1.34
+    },
+    {
+      "unix": 1796580457,
+      "load1": 1.19,
+      "load5": 1.46,
+      "load15": 1.32
+    },
+    {
+      "unix": 1796580487,
+      "load1": 0.92,
+      "load5": 1.37,
+      "load15": 1.29
+    },
+    {
+      "unix": 1796580517,
+      "load1": 0.98,
+      "load5": 1.34,
+      "load15": 1.28
+    },
+    {
+      "unix": 1796580547,
+      "load1": 0.98,
+      "load5": 1.3,
+      "load15": 1.27
+    },
+    {
+      "unix": 1796580577,
+      "load1": 0.78,
+      "load5": 1.22,
+      "load15": 1.24
+    },
+    {
+      "unix": 1796580607,
+      "load1": 1.04,
+      "load5": 1.26,
+      "load15": 1.26
+    },
+    {
+      "unix": 1796580637,
+      "load1": 1.35,
+      "load5": 1.32,
+      "load15": 1.28
+    },
+    {
+      "unix": 1796580667,
+      "load1": 1.34,
+      "load5": 1.32,
+      "load15": 1.28
+    }
+  ]
+}

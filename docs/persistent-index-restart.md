@@ -341,12 +341,35 @@ the verdict: how many cells of each arm have a p95 above 110% of the
 store-disabled arm's median, and how many store cells still had saves
 pending when their queries started.
 
+### The deciding run
+
+The run used a broker built from bd816ff, which adds the rule, in a Linux
+amd64 container with 6 CPUs and 12 GiB on a 16-CPU host. The usual shared host
+had other measurement work at the time, so this ran on the fallback host,
+whose other containers were idle. The 1-minute load average, sampled every 30
+seconds, peaked at 2.58, below the limit of 10, so no cohort ran again.
+Every cell of both arms completed, and in every store cell all 829 payloads
+were saved, with none pending, before the queries started.
+
+| Operation | Requests per agent | Median cell p95, off / on | Ratio | Cells above 110%, off / on | Pooled p95 off / on, for reference |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `definition` | 1 | 141 / 141 ms | 99.9% | 0 / 1 | 146 / 143 ms |
+| `definition` | 8 | 134 / 130 ms | 97.5% | 3 / 2 | 139 / 141 ms |
+| `references` | 1 | 139 / 140 ms | 100.4% | 0 / 0 | 139 / 140 ms |
+| `references` | 8 | 145 / 135 ms | 92.7% | 1 / 2 | 148 / 158 ms |
+
+All four cohorts are within 110%, so the single-operation criterion passes.
+The slowest cell p95 values were 151 / 161 ms, 167 / 165 ms, 151 / 148 ms,
+and 164 / 180 ms without and with the store. On this host the pooled p95 of
+#44 also stays within 110% in every cohort.
+
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both
 corpora in three runs, and steady memory stays within 110% in the run that
-measured it. With the store enabled, five of the six #44 criteria stay
-within 110%. The single-operation p95 is undecided: the first pass failed
-three cohorts and the second passed all four (see above). This is not yet the
-product decision. That criterion, the native qualification, lifecycle limits,
-and migration steps are open, and a macOS run is pending.
+measured it. With the store enabled, all six #44 criteria stay within 110%
+on Linux amd64 with Ptah: five in the runs on the shared host, and
+single-operation latency in the deciding run under the rule fixed before it.
+This is not yet the product decision. The native qualification, lifecycle
+limits, and migration steps are open, Windows refuses the flag, and a macOS
+restart run is pending.
