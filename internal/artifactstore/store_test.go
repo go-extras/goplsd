@@ -256,6 +256,47 @@ func TestStoreReadsWhileWriting(t *testing.T) {
 	}
 }
 
+// A write waits for another connection's write lock. A transaction that reads
+// before it writes could not: SQLite does not call the busy handler when a
+// reader upgrades, and in WAL mode a reader may briefly hold the write lock.
+func TestStoreWritesWaitForTheWriteLock(t *testing.T) {
+	store := openStore(t, privateDir(t), "build")
+	defer closeStore(t, store)
+	ctx := t.Context()
+	put(t, store, "base")
+	other, err := store.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := other.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := other.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	published := make(chan error, 1)
+	go func() {
+		_, err := store.PublishRoot(ctx, "w01", []byte("0"), []string{"base"})
+		published <- err
+	}()
+	select {
+	case err := <-published:
+		t.Fatalf("publication did not wait for the write lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := other.ExecContext(ctx, "COMMIT"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-published; err != nil {
+		t.Fatal(err)
+	}
+	if root, err := store.Root(ctx, "w01"); err != nil || root.Generation != 1 {
+		t.Fatalf("root after waiting: %+v, %v", root, err)
+	}
+}
+
 const killedWriterDir = "GOPLSD_ARTIFACTSTORE_KILLED_WRITER_DIR"
 
 // TestKilledWriterHelper is the child process of TestStoreSurvivesAKilledWriter.

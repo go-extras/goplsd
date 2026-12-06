@@ -52,16 +52,18 @@ payload keys each root needs.
 Payloads are committed before the root that names them, so a crash between
 the two transactions leaves the previous root and some unreferenced payloads.
 A canceled context aborts the transaction and leaves nothing. Write
-transactions are serialized inside the process, and reads run concurrently
-with them.
+transactions are serialized inside the process and take the SQLite write lock
+when they begin, so they wait for another connection's lock instead of failing
+with `SQLITE_BUSY`. Reads use read-only transactions and run concurrently with
+writes.
 
 ## Tests
 
 The tests in `internal/artifactstore` cover publication order and immutable
 payloads, a root with a missing payload, the single owner, reopening and
 namespace separation, another schema, a database file that is not SQLite,
-cancellation, readers concurrent with a writer, and a public directory on
-Unix. A child process that writes roots in a loop is killed three times at
+cancellation, readers concurrent with a writer, a write that waits for
+another connection's write lock, and a public directory on Unix. A child process that writes roots in a loop is killed three times at
 different points. After each kill the database opens, `PRAGMA
 integrity_check` reports `ok`, and every payload of the published root is
 intact.
