@@ -535,6 +535,42 @@ file also declares a new exported function, `GoplsdSustainedEdit<n>`, so
 every other edit changes the API of `go/packages`. Its broker is the same,
 its harness the commit that adds the edit kind.
 
+### Decision rule for sustained edits with a full store
+
+The smoke run saves about 240 MB of payloads an hour with comment edits, so
+neither two-hour pair above may reach the 1 GiB limit. Below the limit a
+save only inserts. At the limit every save that adds a payload first
+removes the payloads used longest ago, which is the costliest mode for CPU,
+writes, and freed pages. This third pair measures it. The rule was
+committed before any run with a filled store.
+
+- Workload: the API-edit pair above, unchanged except that the store arm's
+  store holds 1 GiB of payload bytes before the service starts.
+  `research/storefill` writes them under the broker's own namespace, as
+  random 64 KiB payloads under keys no engine asks for, and closes the
+  store cleanly. The run without the store is the same as in the API pair.
+- The fill is outside the measurement: its process is not part of the
+  product tree, and it ends before the service starts and before the store
+  files are sampled. Its physical database, WAL, and shared-memory sizes
+  after the close are recorded separately from the peaks of the working
+  window.
+- A short smoke run with the fill comes first. The pair runs only if the
+  smoke shows all of these: the store directory holds only the database
+  named after the broker's namespace; exactly 1 GiB of filler payload bytes
+  after the fill's close; filler last used within 14 days and no later than
+  any payload of the run; and fewer filler payloads, and fewer filler
+  bytes, at the end of the edits than at their start, after the agents
+  attached. A save that adds a payload does not by itself show a removal,
+  because a small payload can fit the room left. If the filler does not
+  shrink during the edits, the pair is not run and the report says so.
+- Filler counts are read with a short read-only SQLite connection, once
+  before the first edit and once after the last, outside the timed edits,
+  and no read snapshot is held.
+- Criteria, statistics, and validity: those of the first pair, unchanged.
+  The 2 GiB limit is the criterion of this observation, not a bound on the
+  files in general; the store's documentation states what bounds them.
+- One pair, with the reverse-order repeat of the first pair's rule.
+
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both
