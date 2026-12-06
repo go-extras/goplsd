@@ -130,10 +130,12 @@ and [master and candidate observations](../research/qualification/results/indexe
 Five alternating pairs compared indexed MCP batch with retained shared gopls
 on ten clean linked worktrees of the original, pinned large corpus. The indexed
 arm used `goplsd` from the `v0.1.1-rc.3` qualified package at `ffd3255`. Both arms
-used the same `v0.24.0-goplsd.4` backend, Go 1.27.4, and independent oracle. The Go
-build and module caches were shared across cells, and each cell started with
-a fresh native disk cache. The Apple Silicon host had 11 logical CPUs, and its
-one-minute load was 39.38 at the start and 41.83 at the end. [Qualified package
+used the same `v0.24.0-goplsd.4` backend, Go 1.27.4, and independent oracle. The
+frozen corpus profile targets `linux/amd64` with cgo disabled. The binaries
+ran locally on macOS ARM64. The Go build and module caches were shared across
+cells, and each cell started with a fresh native disk cache. The Apple Silicon
+host had 11 logical CPUs. Its one-minute load was 39.38 at the start and 41.83
+at the end. [Qualified package
 run](https://github.com/go-extras/goplsd/actions/runs/47646486367/attempts/2).
 
 | Arm | Ten initializations and probes, median s | Pooled warm p50 / p95, ms | Steady physical footprint, median MiB | Warm product CPU, median s |
@@ -155,10 +157,56 @@ and [validated summary](../research/qualification/results/indexed-vendor-post-cl
 The corpus and Go caches were on APFS. The benchmark kept its private socket
 directory in the system temporary directory. A setup attempt with the socket
 directory under a group-writable volume was refused before any measurement.
-This series covers the clean part of the frozen workload. Diverged worktree
-initialization, individual operation latency, incremental CPU, and Linux
-comparisons remain separate parts of the qualification. [Frozen workload and
-gates](https://github.com/go-extras/goplsd/issues/44#issuecomment-7385978615).
+This series covers the clean part of the [frozen workload and
+qualification gates](https://github.com/go-extras/goplsd/issues/44#issuecomment-7385978615).
+
+### Ten diverged worktrees after a service restart
+
+The second series used the same binaries, platform, analysis profile, and
+oracle. Before connecting any agents, the driver edited four Go files in four
+packages and added one Go file in each worktree. The ten worktrees had distinct
+edit contents. Each cell opened a fresh daemon with the worktrees already
+changed. The driver reused the same worktree paths and prepared Go build and
+module caches across rounds. The first round was the first use of those
+diverged paths in this series. The one-minute load was 52.75 at the start and
+40.04 at the end. Each process had a limit of 224 descriptors. The highest
+sampled product process used 210, and system headroom stayed above 202,000.
+
+| Arm | Ten initializations and probes, median s | Pooled warm p50 / p95, ms | Steady physical footprint, median MiB | Warm product CPU, median s |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed batch | 54.71 | 198.61 / 307.30 | 547.10 | 7.40 |
+| Retained shared gopls | 86.87 | 300.71 / 797.86 | 12,445.82 | 10.30 |
+
+All 1,000 query pairs matched the oracle, including 400 warm pairs per arm.
+Indexed used 95.6% less steady physical footprint and 28.2% less warm CPU.
+Median initialization and probe time was 37.0% lower. Indexed lost the first
+round by 2.60× and won each subsequent round.
+
+| Round | First arm | Indexed initialization and probes, s | Shared gopls initialization and probes, s | Indexed / shared attach CPU, s |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Indexed batch | 219.10 | 84.34 | 869.65 / 230.05 |
+| 2 | Shared gopls | 54.71 | 86.89 | 56.97 / 237.73 |
+| 3 | Indexed batch | 46.30 | 86.87 | 52.57 / 232.67 |
+| 4 | Shared gopls | 57.05 | 75.15 | 59.67 / 211.74 |
+| 5 | Indexed batch | 37.59 | 89.45 | 52.10 / 217.18 |
+
+All five indexed rounds recorded 10 metadata jobs, 543 compiler export loads,
+951 type checks, and 100 each of proof attempts and inventory scans. Indexed
+attach CPU fell from 869.65 s to 52.10–59.67 s with those counts unchanged. The
+separate [Linux export-path control](indexed-target-measurements.md#go-export-work-after-a-checkout-path-changes)
+measured Go recompilation when an edited checkout first appeared at a new path.
+The Darwin run shows the same first-use pattern. Its original measurements
+do not time compiler subprocesses separately, so the cause on Darwin remains
+unverified. The observed four-round improvement applies to service restarts
+with the same checkout paths and a previously used Go build cache.
+
+[Sanitized raw cells](../research/qualification/results/indexed-vendor-post-diverged-darwin-arm64.json.gz)
+and [validated summary](../research/qualification/results/indexed-vendor-post-diverged-darwin-arm64-summary.json).
+
+![Original-profile diverged worktree comparison on macOS](scale-figures/indexed-vendor-post-diverged-darwin-arm64.svg)
+
+Individual operation latency, incremental CPU, and Linux comparisons remain
+separate parts of the full qualification.
 
 ## Reproduction
 
@@ -203,3 +251,25 @@ python3 scripts/shared_index_oracle.py oracle small --prepared "$prepared" --go 
 
 Run the control with `candidate` set to the baseline binary to measure variation
 between runs of identical code. Then use the candidate binary and a new output.
+
+For the original clean and diverged cohorts, unset
+`GOPLSD_QUALIFICATION_MANIFEST`, prepare the large fixture identified by `ptah`
+in the frozen base manifest, and build a separate oracle against the qualified
+backend. Use the same prepared fixture for both cohorts. Keep the Go caches
+and worktrees on the benchmark filesystem and the private sockets under a
+private runtime directory. The first cohort uses `state=identical`, the
+second `state=diverged`. Each cohort needs its own output path.
+
+```sh
+unset GOPLSD_QUALIFICATION_MANIFEST
+python3 scripts/shared_index_oracle.py prepare ptah --prepared "$prepared" --go "$go"
+python3 scripts/shared_index_oracle.py oracle ptah --prepared "$prepared" --go "$go" \
+  --backend "$backend" --output "$oracle" --smoke
+python3 scripts/scale_agent_worktrees_darwin.py ptah --prepared "$prepared" \
+  --oracle "$oracle" --go "$go" --broker "$broker" --backend "$backend" \
+  --manifest "$backend_manifest" --arms indexed-batch shared-gopls --contexts 10 \
+  --repetitions 5 --rounds 8 --fd-limit 224 --worktree-state "$state" \
+  --runtime-parent "$runtime_parent" --output "$raw"
+python3 scripts/publish_qualification_evidence.py "$raw" --output "$public_raw"
+python3 scripts/scale_agent_worktrees_report.py "$public_raw" --summary "$summary" --figure "$figure"
+```
