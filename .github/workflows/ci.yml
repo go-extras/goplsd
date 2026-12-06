@@ -13,7 +13,7 @@ env:
 
 jobs:
   windows-store-restart:
-    name: Verify the packaged Windows artifact store and a clean restart
+    name: Verify artifact store rollback across packaged Windows builds
     runs-on: windows-2025
     timeout-minutes: 12
     defaults:
@@ -34,30 +34,43 @@ jobs:
           name: portable-input-windows-amd64
           run-id: 47698282235
           github-token: ${{ github.token }}
-          path: dist
-      - name: Verify and extract the original native package
+          path: dist/older
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: portable-input-windows-amd64
+          run-id: 47699200461
+          github-token: ${{ github.token }}
+          path: dist/newer
+      - name: Verify and extract both native packages
         run: |
           python3 - <<'PY'
-          import json, os, subprocess
+          import hashlib, json, os, subprocess
           from pathlib import Path
 
-          dist = Path('dist')
-          metadata = json.loads((dist / 'package-windows-amd64.json').read_text(encoding='utf-8'))
-          assert metadata['target'].replace('/', '-') == 'windows-amd64'
-          destination = Path(os.environ['RUNNER_TEMP']) / 'store-smoke'
-          subprocess.run(['python3', 'scripts/release.py', 'extract', '--archive',
-                          str(dist / Path(metadata['archive']).name), '--sha256', metadata['sha256'],
-                          '--destination', str(destination)], check=True)
+          binaries = {}
+          for label in ('older', 'newer'):
+              dist = Path('dist') / label
+              metadata = json.loads((dist / 'package-windows-amd64.json').read_text(encoding='utf-8'))
+              assert metadata['target'].replace('/', '-') == 'windows-amd64'
+              destination = Path(os.environ['RUNNER_TEMP']) / label
+              subprocess.run(['python3', 'scripts/release.py', 'extract', '--archive',
+                              str(dist / Path(metadata['archive']).name), '--sha256', metadata['sha256'],
+                              '--destination', str(destination)], check=True)
+              binaries[label] = destination / 'bin' / 'goplsd.exe'
+          digests = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in binaries.items()}
+          assert digests['older'] != digests['newer']
+          print(json.dumps(digests))
           with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
-              print(f"GOPLSD_TEST_BINARY={destination / 'bin' / 'goplsd.exe'}", file=output)
-              print(f"GOPLSD_TEST_PRIVATE_GOPLS={destination / 'bin' / 'gopls.exe'}", file=output)
+              print(f"GOPLSD_TEST_BINARY={binaries['older']}", file=output)
+              print(f"GOPLSD_TEST_UPGRADE_BINARY={binaries['newer']}", file=output)
+              print(f"GOPLSD_TEST_PRIVATE_GOPLS={binaries['newer'].with_name('gopls.exe')}", file=output)
           PY
-      - name: Verify live ownership and indexed answers after restart
+      - name: Verify ownership and answers across upgrade and rollback
         env:
           GOPROXY: 'off'
           GOSUMDB: 'off'
         run: |
-          go test -v -count=1 -run '^TestNativeCLIRestoresExperimentalStore$' ./internal/cli | tee dist/store-restart-windows.log
+          go test -v -count=1 -run '^TestNativeCLIArtifactStoreRollsBackAcrossBuilds$' ./internal/cli | tee dist/store-restart-windows.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

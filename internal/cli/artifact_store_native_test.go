@@ -23,11 +23,12 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-func TestNativeCLIRestoresExperimentalStore(t *testing.T) {
-	binary := os.Getenv("GOPLSD_TEST_BINARY")
+func TestNativeCLIArtifactStoreRollsBackAcrossBuilds(t *testing.T) {
+	older := os.Getenv("GOPLSD_TEST_BINARY")
+	newer := os.Getenv("GOPLSD_TEST_UPGRADE_BINARY")
 	backend := os.Getenv("GOPLSD_TEST_PRIVATE_GOPLS")
-	if binary == "" || backend == "" {
-		t.Skip("packaged daemon and private backend are required")
+	if older == "" || newer == "" || backend == "" {
+		t.Skip("two packaged daemon builds and the private backend are required")
 	}
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
@@ -65,18 +66,29 @@ func TestNativeCLIRestoresExperimentalStore(t *testing.T) {
 		return []string{"serve", "--runtime-dir", rundir, "--config-dir", cfg, "--backend", backend,
 			"--backend-manifest", backend + ".manifest.json", "--go", goPath, "--experimental-artifact-store", store}
 	}
-	invoke := func(t *testing.T, ctx context.Context, args ...string) []byte {
-		t.Helper()
-		// #nosec G204 G702 -- The opted-in fixture uses the selected package and private runtime directory.
-		cmd := exec.CommandContext(ctx, binary, append(args, "--runtime-dir", runtimeDir, "--json")...)
-		cmd.WaitDelay = time.Second
-		out, err := cmd.Output()
-		qt.New(t).Assert(err, qt.IsNil)
-		return out
+	phases := []struct {
+		name, binary   string
+		register, cold bool
+		wantDatabases  int
+	}{
+		{name: "older-fill", binary: older, register: true, cold: true, wantDatabases: 1},
+		{name: "upgrade", binary: newer, cold: true, wantDatabases: 2},
+		{name: "rollback", binary: older, wantDatabases: 2},
+		{name: "return-to-upgrade", binary: newer, wantDatabases: 2},
 	}
-	for _, phase := range []string{"cold", "restored"} {
-		if !t.Run(phase, func(t *testing.T) {
+	for _, phase := range phases {
+		if !t.Run(phase.name, func(t *testing.T) {
 			c := qt.New(t)
+			binary := phase.binary
+			invoke := func(args ...string) []byte {
+				t.Helper()
+				// #nosec G204 G702 -- The opted-in fixture uses the selected package and private runtime directory.
+				cmd := exec.CommandContext(ctx, binary, append(args, "--runtime-dir", runtimeDir, "--json")...)
+				cmd.WaitDelay = time.Second
+				out, err := cmd.Output()
+				c.Assert(err, qt.IsNil)
+				return out
+			}
 			serveCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 			defer stop()
 			// #nosec G204 G702 -- The opted-in fixture uses the selected package and private runtime directory.
@@ -129,8 +141,8 @@ func TestNativeCLIRestoresExperimentalStore(t *testing.T) {
 				case <-ticker.C:
 				}
 			}
-			if phase == "cold" {
-				invoke(t, ctx, "project", "add", "--config", registration)
+			if phase.register {
+				invoke("project", "add", "--config", registration)
 				other := filepath.Join(parent, "gds-"+rand.Text()[:10])
 				c.Assert(localipc.Prepare(other), qt.IsNil)
 				t.Cleanup(func() { c.Check(os.RemoveAll(other), qt.IsNil) })
@@ -193,7 +205,7 @@ func TestNativeCLIRestoresExperimentalStore(t *testing.T) {
 				Result service.Status `json:"result"`
 			}
 			for {
-				c.Assert(json.Unmarshal(invoke(t, ctx, "status"), &status), qt.IsNil)
+				c.Assert(json.Unmarshal(invoke("status"), &status), qt.IsNil)
 				index := status.Result.Index
 				c.Assert(index.ArtifactStoreUnavailable, qt.Equals, "")
 				c.Assert(index.ArtifactStore, qt.IsNotNil)
@@ -210,7 +222,7 @@ func TestNativeCLIRestoresExperimentalStore(t *testing.T) {
 			c.Assert(index.StoreErrors, qt.Equals, 0)
 			c.Assert(index.ArtifactStore.Failed, qt.Equals, int64(0))
 			c.Assert(index.ArtifactStore.Dropped, qt.Equals, int64(0))
-			if phase == "cold" {
+			if phase.cold {
 				c.Assert(index.TypeChecks, qt.Equals, 1)
 				c.Assert(index.StoreHits, qt.Equals, 0)
 				c.Assert(index.ArtifactStore.Saved, qt.Equals, int64(1))
@@ -220,10 +232,13 @@ func TestNativeCLIRestoresExperimentalStore(t *testing.T) {
 				c.Assert(index.StoreMisses, qt.Equals, 0)
 				c.Assert(index.ArtifactStore.Saved, qt.Equals, int64(0))
 			}
-			t.Logf("phase=%s typeChecks=%d storeHits=%d storeMisses=%d storeErrors=%d saved=%d", phase, index.TypeChecks,
+			t.Logf("phase=%s typeChecks=%d storeHits=%d storeMisses=%d storeErrors=%d saved=%d", phase.name, index.TypeChecks,
 				index.StoreHits, index.StoreMisses, index.StoreErrors, index.ArtifactStore.Saved)
 		}) {
 			return
 		}
+		databases, err := filepath.Glob(filepath.Join(store, "artifacts-*.db"))
+		c.Assert(err, qt.IsNil)
+		c.Assert(databases, qt.HasLen, phase.wantDatabases)
 	}
 }
