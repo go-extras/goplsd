@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/filelock"
 )
 
 const (
@@ -215,7 +216,7 @@ func (r *Registry) transaction(parent context.Context, update func(*diskState) (
 		if err := ctx.Err(); err != nil {
 			return registryContextError(err)
 		}
-		acquired, lockErr := tryLock(lock)
+		acquired, lockErr := filelock.TryLock(lock)
 		if lockErr != nil {
 			return registryError(contract.CodeBackendFailure, lockErr)
 		}
@@ -230,7 +231,7 @@ func (r *Registry) transaction(parent context.Context, update func(*diskState) (
 		case <-timer.C:
 		}
 	}
-	defer func() { err = errors.Join(err, unlock(lock)) }()
+	defer func() { err = errors.Join(err, filelock.Unlock(lock)) }()
 	state, migrated, err := readState(root)
 	if err != nil {
 		return err

@@ -1,0 +1,346 @@
+package artifactstore
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+)
+
+func openStore(t *testing.T, dir, namespace string) *Store {
+	t.Helper()
+	store, err := Open(t.Context(), dir, namespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func closeStore(t *testing.T, store *Store) {
+	t.Helper()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func payloadFor(key string, size int) []byte {
+	return bytes.Repeat([]byte(key+";"), size/(len(key)+1)+1)[:size]
+}
+
+func put(t *testing.T, store *Store, keys ...string) {
+	t.Helper()
+	payloads := make(map[string][]byte, len(keys))
+	for _, key := range keys {
+		payloads[key] = payloadFor(key, 64)
+	}
+	if err := store.PutArtifacts(t.Context(), payloads); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStorePublishesRootsAfterTheirArtifacts(t *testing.T) {
+	store := openStore(t, privateDir(t), "build")
+	defer closeStore(t, store)
+	ctx := t.Context()
+	put(t, store, "b", "a")
+	generation, err := store.PublishRoot(ctx, "w01", []byte("manifest-1"), []string{"b", "a", "b"})
+	if err != nil || generation != 1 {
+		t.Fatalf("first publication = %d, %v", generation, err)
+	}
+	root, err := store.Root(ctx, "w01")
+	if err != nil || !reflect.DeepEqual(root, Root{Generation: 1, Manifest: []byte("manifest-1"), Keys: []string{"a", "b"}}) {
+		t.Fatalf("root = %+v, %v", root, err)
+	}
+	payload, err := store.Artifact(ctx, "a")
+	if err != nil || !bytes.Equal(payload, payloadFor("a", 64)) {
+		t.Fatalf("artifact = %q, %v", payload, err)
+	}
+	// A payload is immutable: the first one stored under a key stays.
+	if err := store.PutArtifacts(ctx, map[string][]byte{"a": []byte("other")}); err != nil {
+		t.Fatal(err)
+	}
+	if payload, err := store.Artifact(ctx, "a"); err != nil || !bytes.Equal(payload, payloadFor("a", 64)) {
+		t.Fatalf("artifact after a second put = %q, %v", payload, err)
+	}
+	if generation, err := store.PublishRoot(ctx, "w01", []byte("manifest-2"), []string{"a"}); err != nil || generation != 2 {
+		t.Fatalf("second publication = %d, %v", generation, err)
+	}
+	if root, err := store.Root(ctx, "w01"); err != nil || root.Generation != 2 || string(root.Manifest) != "manifest-2" ||
+		!reflect.DeepEqual(root.Keys, []string{"a"}) {
+		t.Fatalf("root after the second publication = %+v, %v", root, err)
+	}
+	if _, err := store.Artifact(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing artifact = %v", err)
+	}
+	if _, err := store.Root(ctx, "w02"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing root = %v", err)
+	}
+}
+
+// A writer that stops after its payloads and before the root leaves the
+// previous root, as a crash between the two transactions would.
+func TestStoreKeepsThePreviousRootWhenAnArtifactIsMissing(t *testing.T) {
+	store := openStore(t, privateDir(t), "build")
+	defer closeStore(t, store)
+	ctx := t.Context()
+	put(t, store, "a")
+	if _, err := store.PublishRoot(ctx, "w01", []byte("manifest-1"), []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	put(t, store, "b")
+	if generation, err := store.PublishRoot(ctx, "w01", []byte("manifest-2"), []string{"a", "b", "c"}); generation != 0 ||
+		!errors.Is(err, ErrMissingArtifact) {
+		t.Fatalf("publication with a missing artifact = %d, %v", generation, err)
+	}
+	root, err := store.Root(ctx, "w01")
+	if err != nil || root.Generation != 1 || string(root.Manifest) != "manifest-1" || !reflect.DeepEqual(root.Keys, []string{"a"}) {
+		t.Fatalf("root after a refused publication = %+v, %v", root, err)
+	}
+}
+
+func TestStoreHasOneOwner(t *testing.T) {
+	dir := privateDir(t)
+	first := openStore(t, dir, "build")
+	if second, err := Open(t.Context(), dir, "build"); second != nil || !errors.Is(err, ErrOwned) {
+		t.Fatalf("second Open = %v, %v", second != nil, err)
+	}
+	// Another namespace is another database with its own owner.
+	other := openStore(t, dir, "other build")
+	closeStore(t, other)
+	closeStore(t, first)
+	closeStore(t, openStore(t, dir, "build"))
+}
+
+func TestStoreReopensItsNamespaceOnly(t *testing.T) {
+	dir := privateDir(t)
+	store := openStore(t, dir, "build")
+	put(t, store, "a")
+	if _, err := store.PublishRoot(t.Context(), "w01", []byte("manifest"), []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, store)
+
+	store = openStore(t, dir, "build")
+	if root, err := store.Root(t.Context(), "w01"); err != nil || root.Generation != 1 {
+		t.Fatalf("reopened root = %+v, %v", root, err)
+	}
+	closeStore(t, store)
+	other := openStore(t, dir, "other build")
+	defer closeStore(t, other)
+	if _, err := other.Artifact(t.Context(), "a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another namespace read a payload: %v", err)
+	}
+}
+
+func databasePath(t *testing.T, dir string) string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(dir, "artifacts-*.db"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("databases = %v, %v", matches, err)
+	}
+	return matches[0]
+}
+
+func TestStoreRefusesAnotherSchema(t *testing.T) {
+	dir := privateDir(t)
+	store := openStore(t, dir, "build")
+	if _, err := store.db.ExecContext(t.Context(), `UPDATE meta SET value = '0' WHERE name = 'schema'`); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, store)
+	if store, err := Open(t.Context(), dir, "build"); store != nil || !errors.Is(err, ErrIncompatible) {
+		t.Fatalf("Open(another schema) = %v, %v", store != nil, err)
+	}
+	// The refusal released ownership.
+	if _, err := Open(t.Context(), dir, "build"); !errors.Is(err, ErrIncompatible) {
+		t.Fatalf("second Open(another schema) = %v", err)
+	}
+}
+
+func TestStoreReportsACorruptDatabase(t *testing.T) {
+	dir := privateDir(t)
+	closeStore(t, openStore(t, dir, "build"))
+	path := databasePath(t, dir)
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte("not a database "), 512), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if store, err := Open(t.Context(), dir, "build"); store != nil || err == nil || errors.Is(err, ErrOwned) {
+			t.Fatalf("Open(corrupt database) = %v, %v", store != nil, err)
+		}
+	}
+}
+
+func TestStoreLeavesNothingAfterCancellation(t *testing.T) {
+	store := openStore(t, privateDir(t), "build")
+	defer closeStore(t, store)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := store.PutArtifacts(ctx, map[string][]byte{"a": []byte("payload")}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled PutArtifacts = %v", err)
+	}
+	if _, err := store.PublishRoot(ctx, "w01", nil, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled PublishRoot = %v", err)
+	}
+	if _, err := store.Artifact(t.Context(), "a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("canceled write left a payload: %v", err)
+	}
+	if _, err := store.Root(t.Context(), "w01"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("canceled write left a root: %v", err)
+	}
+}
+
+func TestStoreReadsWhileWriting(t *testing.T) {
+	store := openStore(t, privateDir(t), "build")
+	defer closeStore(t, store)
+	ctx := t.Context()
+	put(t, store, "base")
+	if _, err := store.PublishRoot(ctx, "w01", []byte("0"), []string{"base"}); err != nil {
+		t.Fatal(err)
+	}
+	const writes = 40
+	stop := make(chan struct{})
+	errs := make(chan error, 8)
+	var readers sync.WaitGroup
+	for range 8 {
+		readers.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				root, err := store.Root(ctx, "w01")
+				if err != nil {
+					errs <- err
+					return
+				}
+				// Every key of a published root is readable.
+				for _, key := range root.Keys {
+					payload, err := store.Artifact(ctx, key)
+					if err != nil || !bytes.Equal(payload, payloadFor(key, 64)) {
+						errs <- fmt.Errorf("artifact %s of generation %d: %w", key, root.Generation, err)
+						return
+					}
+				}
+			}
+		})
+	}
+	for i := range writes {
+		key := "k" + strconv.Itoa(i)
+		put(t, store, key)
+		if _, err := store.PublishRoot(ctx, "w01", []byte(key), []string{"base", key}); err != nil {
+			t.Error(err)
+			break
+		}
+	}
+	close(stop)
+	readers.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+}
+
+const killedWriterDir = "GOPLSD_ARTIFACTSTORE_KILLED_WRITER_DIR"
+
+// TestKilledWriterHelper is the child process of TestStoreSurvivesAKilledWriter.
+func TestKilledWriterHelper(t *testing.T) {
+	dir := os.Getenv(killedWriterDir)
+	if dir == "" {
+		t.Skip("runs only as the child of TestStoreSurvivesAKilledWriter")
+	}
+	store, err := Open(context.Background(), dir, "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; ; i++ {
+		payloads := make(map[string][]byte)
+		keys := []string{"base"}
+		for j := range 64 {
+			key := fmt.Sprintf("g%d-%d", i, j)
+			payloads[key] = payloadFor(key, 16<<10)
+			keys = append(keys, key)
+		}
+		if err := store.PutArtifacts(context.Background(), payloads); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.PublishRoot(context.Background(), "w01", []byte(strconv.Itoa(i)), keys); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			fmt.Println("writing")
+		}
+	}
+}
+
+// A process killed at an arbitrary point of its writes leaves a database
+// that opens, passes SQLite's integrity check, and holds a complete root.
+func TestStoreSurvivesAKilledWriter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a child process")
+	}
+	dir := privateDir(t)
+	store := openStore(t, dir, "build")
+	put(t, store, "base")
+	if _, err := store.PublishRoot(t.Context(), "w01", []byte("initial"), []string{"base"}); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, store)
+	for round, delay := range []time.Duration{0, 7 * time.Millisecond, 31 * time.Millisecond} {
+		child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestKilledWriterHelper$") // #nosec G204 G702 -- the test binary runs itself.
+		child.Env = append(os.Environ(), killedWriterDir+"="+dir)
+		stdout, err := child.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		line, err := bufio.NewReader(stdout).ReadString('\n')
+		if err != nil || line != "writing\n" {
+			t.Fatalf("round %d: child said %q, %v", round, line, err)
+		}
+		time.Sleep(delay)
+		if err := child.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		if err := child.Wait(); err == nil {
+			t.Fatalf("round %d: the child exited normally", round)
+		}
+
+		store := openStore(t, dir, "build")
+		var check string
+		if err := store.db.QueryRowContext(t.Context(), `PRAGMA integrity_check`).Scan(&check); err != nil || check != "ok" {
+			t.Fatalf("round %d: integrity check = %q, %v", round, check, err)
+		}
+		root, err := store.Root(t.Context(), "w01")
+		if err != nil || len(root.Keys) == 0 {
+			t.Fatalf("round %d: root = %+v, %v", round, root, err)
+		}
+		for _, key := range root.Keys {
+			size := 16 << 10
+			if key == "base" {
+				size = 64
+			}
+			if payload, err := store.Artifact(t.Context(), key); err != nil || !bytes.Equal(payload, payloadFor(key, size)) {
+				t.Fatalf("round %d: artifact %s of generation %d: %v", round, key, root.Generation, err)
+			}
+		}
+		closeStore(t, store)
+	}
+}
