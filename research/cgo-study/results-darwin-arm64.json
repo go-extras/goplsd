@@ -1,0 +1,783 @@
+{
+  "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "go": "go version go1.27.4 darwin/arm64",
+  "nativeGopls": "golang.org/x/tools/gopls v0.24.0-goplsd.4",
+  "platform": "darwin/arm64",
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "9bed2fcf02b442397eadb3508f10b96b7c799bda63239a598ef7da28f8638d1f"
+  },
+  "sdkVersion": "27.2",
+  "trials": {
+    "cgo-flags": {
+      "expectedShapeLength": 24,
+      "observedShapeLengths": [
+        24
+      ],
+      "prototype": {
+        "cpuSeconds": 1.444115,
+        "peakOpenDescriptors": 27,
+        "peakPhysicalFootprintBytes": 34212960,
+        "peakProcesses": 6,
+        "samples": 31,
+        "wallMs": 1638.8002919266
+      }
+    },
+    "cold": {
+      "expectedShapeLength": 7,
+      "goNavigation": {
+        "dependency-constant": {
+          "definition": {
+            "end": 14,
+            "file": "codec/codec.go",
+            "line": 17,
+            "start": 6
+          },
+          "references": [
+            {
+              "end": 14,
+              "file": "codec/codec.go",
+              "line": 17,
+              "start": 6
+            },
+            {
+              "end": 27,
+              "file": "main.go",
+              "line": 7,
+              "start": 19
+            }
+          ]
+        },
+        "go-function-in-cgo-file": {
+          "definition": {
+            "end": 11,
+            "file": "codec/codec.go",
+            "line": 22,
+            "start": 5
+          },
+          "references": [
+            {
+              "end": 11,
+              "file": "codec/codec.go",
+              "line": 22,
+              "start": 5
+            },
+            {
+              "end": 14,
+              "file": "codec/codec.go",
+              "line": 26,
+              "start": 8
+            },
+            {
+              "end": 22,
+              "file": "main.go",
+              "line": 8,
+              "start": 16
+            }
+          ]
+        },
+        "ordinary-file-after-cgo-expression": {
+          "definition": {
+            "end": 10,
+            "file": "foundation/value.go",
+            "line": 1,
+            "start": 6
+          },
+          "references": [
+            {
+              "end": 48,
+              "file": "codec/codec.go",
+              "line": 23,
+              "start": 44
+            },
+            {
+              "end": 10,
+              "file": "foundation/value.go",
+              "line": 1,
+              "start": 6
+            },
+            {
+              "end": 89,
+              "file": "main.go",
+              "line": 7,
+              "start": 85
+            }
+          ]
+        }
+      },
+      "native": {
+        "cpuSeconds": 1.8023509999999998,
+        "peakOpenDescriptors": 34,
+        "peakPhysicalFootprintBytes": 97060328,
+        "peakProcesses": 7,
+        "readyPhysicalFootprintBytes": 132400640,
+        "samples": 34,
+        "shapeLength": 7,
+        "wallMs": 1874.6367919957265,
+        "workspaceReadyMs": 1832.403208
+      },
+      "nativeGoToC": {
+        "definitionCount": 1,
+        "definitionInCheckout": 0,
+        "referencesCount": 1,
+        "referencesInCheckout": 0
+      },
+      "observedShapeLengths": [
+        7
+      ],
+      "prototype": {
+        "cpuSeconds": 6.834649999999999,
+        "peakOpenDescriptors": 30,
+        "peakPhysicalFootprintBytes": 282937480,
+        "peakProcesses": 6,
+        "samples": 102,
+        "wallMs": 5548.938458086923
+      },
+      "prototypeGoToC": "refused",
+      "verifiedGoNavigationPairs": 3
+    },
+    "compiler-a": {
+      "expectedShapeLength": 22,
+      "observedShapeLengths": [
+        22
+      ],
+      "prototype": {
+        "cpuSeconds": 1.6472409999999975,
+        "peakOpenDescriptors": 27,
+        "peakPhysicalFootprintBytes": 31705272,
+        "peakProcesses": 6,
+        "samples": 41,
+        "wallMs": 2225.013791001402
+      }
+    },
+    "compiler-b-new-cache": {
+      "expectedShapeLength": 24,
+      "observedShapeLengths": [
+        24
+      ],
+      "prototype": {
+        "cpuSeconds": 6.627545999999999,
+        "peakOpenDescriptors": 41,
+        "peakPhysicalFootprintBytes": 295618696,
+        "peakProcesses": 6,
+        "samples": 97,
+        "wallMs": 5209.759625024162
+      }
+    },
+    "compiler-b-shared-cache": {
+      "expectedShapeLength": 24,
+      "observedShapeLengths": [
+        22
+      ],
+      "prototype": {
+        "cpuSeconds": 0.20252799999999915,
+        "peakOpenDescriptors": 15,
+        "peakPhysicalFootprintBytes": 18187800,
+        "peakProcesses": 3,
+        "samples": 4,
+        "wallMs": 219.09829194191843
+      }
+    },
+    "external-header-after-explicit-rebuild": {
+      "expectedShapeLength": 12,
+      "observedShapeLengths": [
+        12
+      ],
+      "prototype": {
+        "cpuSeconds": 0.17226199999999903,
+        "peakOpenDescriptors": 10,
+        "peakPhysicalFootprintBytes": 12584280,
+        "peakProcesses": 2,
+        "samples": 2,
+        "wallMs": 160.84975004196167
+      },
+      "rebuild": {
+        "cpuSeconds": 6.284307,
+        "peakOpenDescriptors": 25,
+        "peakPhysicalFootprintBytes": 287639064,
+        "peakProcesses": 5,
+        "samples": 96,
+        "wallMs": 5258.356707985513
+      }
+    },
+    "external-header-load-force-flag": {
+      "expectedShapeLength": 12,
+      "observedShapeLengths": [
+        7
+      ],
+      "prototype": {
+        "cpuSeconds": 6.438776000000001,
+        "peakOpenDescriptors": 36,
+        "peakPhysicalFootprintBytes": 269535320,
+        "peakProcesses": 6,
+        "samples": 129,
+        "wallMs": 8191.077708033845
+      }
+    },
+    "external-header-new-cache": {
+      "expectedShapeLength": 12,
+      "goNavigation": {
+        "dependency-constant": {
+          "definition": {
+            "end": 14,
+            "file": "codec/codec.go",
+            "line": 17,
+            "start": 6
+          },
+          "references": [
+            {
+              "end": 14,
+              "file": "codec/codec.go",
+              "line": 17,
+              "start": 6
+            },
+            {
+              "end": 27,
+              "file": "main.go",
+              "line": 7,
+              "start": 19
+            }
+          ]
+        },
+        "go-function-in-cgo-file": {
+          "definition": {
+            "end": 11,
+            "file": "codec/codec.go",
+            "line": 22,
+            "start": 5
+          },
+          "references": [
+            {
+              "end": 11,
+              "file": "codec/codec.go",
+              "line": 22,
+              "start": 5
+            },
+            {
+              "end": 14,
+              "file": "codec/codec.go",
+              "line": 26,
+              "start": 8
+            },
+            {
+              "end": 22,
+              "file": "main.go",
+              "line": 8,
+              "start": 16
+            }
+          ]
+        },
+        "ordinary-file-after-cgo-expression": {
+          "definition": {
+            "end": 10,
+            "file": "foundation/value.go",
+            "line": 1,
+            "start": 6
+          },
+          "references": [
+            {
+              "end": 48,
+              "file": "codec/codec.go",
+              "line": 23,
+              "start": 44
+            },
+            {
+              "end": 10,
+              "file": "foundation/value.go",
+              "line": 1,
+              "start": 6
+            },
+            {
+              "end": 89,
+              "file": "main.go",
+              "line": 7,
+              "start": 85
+            }
+          ]
+        }
+      },
+      "native": {
+        "cpuSeconds": 0.345432999999999,
+        "peakOpenDescriptors": 18,
+        "peakPhysicalFootprintBytes": 43976168,
+        "peakProcesses": 3,
+        "readyPhysicalFootprintBytes": 62604776,
+        "samples": 6,
+        "shapeLength": 12,
+        "wallMs": 302.70695802755654,
+        "workspaceReadyMs": 261.4235
+      },
+      "nativeGoToC": {
+        "definitionCount": 1,
+        "definitionInCheckout": 0,
+        "referencesCount": 1,
+        "referencesInCheckout": 0
+      },
+      "observedShapeLengths": [
+        12
+      ],
+      "prototype": {
+        "cpuSeconds": 5.894719000000002,
+        "peakOpenDescriptors": 29,
+        "peakPhysicalFootprintBytes": 288393328,
+        "peakProcesses": 6,
+        "samples": 76,
+        "wallMs": 4176.684458041564
+      },
+      "prototypeGoToC": "refused",
+      "verifiedGoNavigationPairs": 3
+    },
+    "external-header-shared-cache": {
+      "expectedShapeLength": 12,
+      "nativeWarmCache": {
+        "cpuSeconds": 0.28348699999999916,
+        "peakOpenDescriptors": 22,
+        "peakPhysicalFootprintBytes": 43141328,
+        "peakProcesses": 4,
+        "readyPhysicalFootprintBytes": 59491816,
+        "samples": 5,
+        "shapeLength": 7,
+        "wallMs": 243.04854101501405,
+        "workspaceReadyMs": 210.155667
+      },
+      "observedShapeLengths": [
+        7
+      ],
+      "prototype": {
+        "cpuSeconds": 0.1367769999999986,
+        "peakOpenDescriptors": 11,
+        "peakPhysicalFootprintBytes": 16385320,
+        "peakProcesses": 2,
+        "samples": 3,
+        "wallMs": 122.63508304022253
+      }
+    },
+    "go-dependency-edit": {
+      "expectedShapeLength": 19,
+      "goNavigation": {
+        "dependency-constant": {
+          "definition": {
+            "end": 14,
+            "file": "codec/codec.go",
+            "line": 17,
+            "start": 6
+          },
+          "references": [
+            {
+              "end": 14,
+              "file": "codec/codec.go",
+              "line": 17,
+              "start": 6
+            },
+            {
+              "end": 27,
+              "file": "main.go",
+              "line": 7,
+              "start": 19
+            }
+          ]
+        },
+        "go-function-in-cgo-file": {
+          "definition": {
+            "end": 11,
+            "file": "codec/codec.go",
+            "line": 22,
+            "start": 5
+          },
+          "references": [
+            {
+              "end": 11,
+              "file": "codec/codec.go",
+              "line": 22,
+              "start": 5
+            },
+            {
+              "end": 14,
+              "file": "codec/codec.go",
+              "line": 26,
+              "start": 8
+            },
+            {
+              "end": 22,
+              "file": "main.go",
+              "line": 8,
+              "start": 16
+            }
+          ]
+        },
+        "ordinary-file-after-cgo-expression": {
+          "definition": {
+            "end": 10,
+            "file": "foundation/value.go",
+            "line": 1,
+            "start": 6
+          },
+          "references": [
+            {
+              "end": 48,
+              "file": "codec/codec.go",
+              "line": 23,
+              "start": 44
+            },
+            {
+              "end": 10,
+              "file": "foundation/value.go",
+              "line": 1,
+              "start": 6
+            },
+            {
+              "end": 89,
+              "file": "main.go",
+              "line": 7,
+              "start": 85
+            }
+          ]
+        }
+      },
+      "native": {
+        "cpuSeconds": 0.3815969999999993,
+        "peakOpenDescriptors": 22,
+        "peakPhysicalFootprintBytes": 56509904,
+        "peakProcesses": 4,
+        "readyPhysicalFootprintBytes": 62391760,
+        "samples": 9,
+        "shapeLength": 19,
+        "wallMs": 438.83537501096725,
+        "workspaceReadyMs": 398.120708
+      },
+      "nativeGoToC": {
+        "definitionCount": 1,
+        "definitionInCheckout": 0,
+        "referencesCount": 1,
+        "referencesInCheckout": 0
+      },
+      "observedShapeLengths": [
+        19
+      ],
+      "prototype": {
+        "cpuSeconds": 0.5537789999999996,
+        "peakOpenDescriptors": 26,
+        "peakPhysicalFootprintBytes": 23202312,
+        "peakProcesses": 6,
+        "samples": 13,
+        "wallMs": 669.2810420645401
+      },
+      "prototypeGoToC": "refused",
+      "verifiedGoNavigationPairs": 3
+    },
+    "left-after-right": {
+      "expectedShapeLength": 7,
+      "observedShapeLengths": [
+        7
+      ],
+      "prototype": {
+        "cpuSeconds": 0.16548500000000033,
+        "peakOpenDescriptors": 16,
+        "peakPhysicalFootprintBytes": 19269576,
+        "peakProcesses": 3,
+        "samples": 3,
+        "wallMs": 162.95737493783236
+      }
+    },
+    "left-worktree": {
+      "expectedShapeLength": 7,
+      "goNavigation": {
+        "dependency-constant": {
+          "definition": {
+            "end": 14,
+            "file": "codec/codec.go",
+            "line": 17,
+            "start": 6
+          },
+          "references": [
+            {
+              "end": 14,
+              "file": "codec/codec.go",
+              "line": 17,
+              "start": 6
+            },
+            {
+              "end": 27,
+              "file": "main.go",
+              "line": 7,
+              "start": 19
+            }
+          ]
+        },
+        "go-function-in-cgo-file": {
+          "definition": {
+            "end": 11,
+            "file": "codec/codec.go",
+            "line": 22,
+            "start": 5
+          },
+          "references": [
+            {
+              "end": 11,
+              "file": "codec/codec.go",
+              "line": 22,
+              "start": 5
+            },
+            {
+              "end": 14,
+              "file": "codec/codec.go",
+              "line": 26,
+              "start": 8
+            },
+            {
+              "end": 22,
+              "file": "main.go",
+              "line": 8,
+              "start": 16
+            }
+          ]
+        },
+        "ordinary-file-after-cgo-expression": {
+          "definition": {
+            "end": 10,
+            "file": "foundation/value.go",
+            "line": 1,
+            "start": 6
+          },
+          "references": [
+            {
+              "end": 48,
+              "file": "codec/codec.go",
+              "line": 23,
+              "start": 44
+            },
+            {
+              "end": 10,
+              "file": "foundation/value.go",
+              "line": 1,
+              "start": 6
+            },
+            {
+              "end": 89,
+              "file": "main.go",
+              "line": 7,
+              "start": 85
+            }
+          ]
+        }
+      },
+      "native": {
+        "cpuSeconds": 0.35739899999999736,
+        "peakOpenDescriptors": 31,
+        "peakPhysicalFootprintBytes": 43419976,
+        "peakProcesses": 4,
+        "readyPhysicalFootprintBytes": 62146024,
+        "samples": 8,
+        "shapeLength": 7,
+        "wallMs": 433.9800840243697,
+        "workspaceReadyMs": 390.216792
+      },
+      "nativeGoToC": {
+        "definitionCount": 1,
+        "definitionInCheckout": 0,
+        "referencesCount": 1,
+        "referencesInCheckout": 0
+      },
+      "observedShapeLengths": [
+        7
+      ],
+      "prototype": {
+        "cpuSeconds": 0.5469500000000007,
+        "peakOpenDescriptors": 25,
+        "peakPhysicalFootprintBytes": 43878656,
+        "peakProcesses": 6,
+        "samples": 13,
+        "wallMs": 686.7829590337351
+      },
+      "prototypeGoToC": "refused",
+      "verifiedGoNavigationPairs": 3
+    },
+    "missing-header-new-cache": {
+      "diagnostic": "missing contract.h",
+      "prototype": {
+        "cpuSeconds": 6.172844999999999,
+        "peakOpenDescriptors": 31,
+        "peakPhysicalFootprintBytes": 276039792,
+        "peakProcesses": 6,
+        "samples": 85,
+        "wallMs": 4611.643583979458
+      },
+      "refused": true
+    },
+    "missing-header-shared-cache": {
+      "expectedShapeLength": 19,
+      "observedShapeLengths": [
+        19
+      ],
+      "prototype": {
+        "cpuSeconds": 0.1275809999999975,
+        "peakOpenDescriptors": 16,
+        "peakPhysicalFootprintBytes": 16795520,
+        "peakProcesses": 3,
+        "samples": 3,
+        "wallMs": 114.89362502470613
+      }
+    },
+    "package-header-edit": {
+      "expectedShapeLength": 17,
+      "observedShapeLengths": [
+        17
+      ],
+      "prototype": {
+        "cpuSeconds": 0.5489870000000003,
+        "peakOpenDescriptors": 25,
+        "peakPhysicalFootprintBytes": 22923712,
+        "peakProcesses": 6,
+        "samples": 12,
+        "wallMs": 618.3879999443889
+      }
+    },
+    "right-worktree": {
+      "expectedShapeLength": 17,
+      "goNavigation": {
+        "dependency-constant": {
+          "definition": {
+            "end": 14,
+            "file": "codec/codec.go",
+            "line": 17,
+            "start": 6
+          },
+          "references": [
+            {
+              "end": 14,
+              "file": "codec/codec.go",
+              "line": 17,
+              "start": 6
+            },
+            {
+              "end": 27,
+              "file": "main.go",
+              "line": 7,
+              "start": 19
+            }
+          ]
+        },
+        "go-function-in-cgo-file": {
+          "definition": {
+            "end": 11,
+            "file": "codec/codec.go",
+            "line": 22,
+            "start": 5
+          },
+          "references": [
+            {
+              "end": 11,
+              "file": "codec/codec.go",
+              "line": 22,
+              "start": 5
+            },
+            {
+              "end": 14,
+              "file": "codec/codec.go",
+              "line": 26,
+              "start": 8
+            },
+            {
+              "end": 22,
+              "file": "main.go",
+              "line": 8,
+              "start": 16
+            }
+          ]
+        },
+        "ordinary-file-after-cgo-expression": {
+          "definition": {
+            "end": 10,
+            "file": "foundation/value.go",
+            "line": 1,
+            "start": 6
+          },
+          "references": [
+            {
+              "end": 48,
+              "file": "codec/codec.go",
+              "line": 23,
+              "start": 44
+            },
+            {
+              "end": 10,
+              "file": "foundation/value.go",
+              "line": 1,
+              "start": 6
+            },
+            {
+              "end": 89,
+              "file": "main.go",
+              "line": 7,
+              "start": 85
+            }
+          ]
+        }
+      },
+      "native": {
+        "cpuSeconds": 0.3248280000000019,
+        "peakOpenDescriptors": 18,
+        "peakPhysicalFootprintBytes": 47384064,
+        "peakProcesses": 3,
+        "readyPhysicalFootprintBytes": 62899712,
+        "samples": 7,
+        "shapeLength": 17,
+        "wallMs": 347.61954203713685,
+        "workspaceReadyMs": 300.688875
+      },
+      "nativeGoToC": {
+        "definitionCount": 1,
+        "definitionInCheckout": 0,
+        "referencesCount": 1,
+        "referencesInCheckout": 0
+      },
+      "observedShapeLengths": [
+        17
+      ],
+      "prototype": {
+        "cpuSeconds": 0.5343240000000034,
+        "peakOpenDescriptors": 29,
+        "peakPhysicalFootprintBytes": 43157736,
+        "peakProcesses": 6,
+        "samples": 14,
+        "wallMs": 726.2071670265868
+      },
+      "prototypeGoToC": "refused",
+      "verifiedGoNavigationPairs": 3
+    },
+    "standard-library": {
+      "metadataAndExport": {
+        "cpuSeconds": 3.227207,
+        "peakOpenDescriptors": 25,
+        "peakPhysicalFootprintBytes": 140609552,
+        "peakProcesses": 3,
+        "samples": 36,
+        "wallMs": 1901.0094999102876
+      },
+      "packages": {
+        "net": {
+          "cgoFiles": 0,
+          "compiledGoFiles": 65
+        },
+        "runtime/cgo": {
+          "cgoFiles": 1,
+          "compiledGoFiles": 9
+        }
+      }
+    },
+    "warm": {
+      "expectedShapeLength": 7,
+      "observedShapeLengths": [
+        7
+      ],
+      "prototype": {
+        "cpuSeconds": 0.14195799999999892,
+        "peakOpenDescriptors": 12,
+        "peakPhysicalFootprintBytes": 15910208,
+        "peakProcesses": 2,
+        "samples": 2,
+        "wallMs": 123.9558330271393
+      }
+    }
+  }
+}

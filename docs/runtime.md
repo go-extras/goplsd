@@ -268,7 +268,9 @@ result to another file or grant access to the path it names, whether that path
 is relative, absolute, missing or malformed. The directive is part of the saved
 file's bytes, so changing it rebuilds that file's package like any other edit.
 Packages with cgo files, whose generated sources map back to the original
-files, remain outside the index. Unsupported profiles return
+files, remain outside the index. The
+[cgo feasibility study](indexed-cgo-feasibility.md) records the tested Go
+navigation and compiler freshness boundaries. Unsupported profiles return
 `unsupported_index_profile`. A changing, unreadable, or over-budget graph can
 return a readiness, load, or resource error. Save edits to include them in an
 indexed generation.
