@@ -145,7 +145,7 @@ def product(args, env, runtime, arm, tree, registration_root):
             yield
         return
 
-    if arm == INDEXED_STORE:
+    if arm == INDEXED_STORE or arm in INDEXED_ARMS and getattr(args, "experimental_artifact_store", False):
         store = runtime / "artifacts"
         store.mkdir(mode=0o700)
         args = copy.copy(args)
