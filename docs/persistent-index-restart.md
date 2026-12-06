@@ -227,12 +227,89 @@ requires the enabled arm to stay within 110%.
 Raw pairs and the reduced summaries of all three runs are in
 [research/qualification/results](../research/qualification/results/README.md).
 
+### The #44 criteria with the store enabled
+
+The end-to-end gate also requires the six #44 criteria to stay within 110%
+with the store enabled. These runs used the published #44 harnesses on Ptah
+with ten contexts, in the Linux amd64 container of the restart runs (6 CPUs,
+12 GiB, overlay filesystem without a snapshot journal, shared host). Every
+cell starts a new service with an empty store, so the store arms pay for
+saving each type-checked package and never restore; the restart runs above
+measure restoring. The two arms alternate their order between repeats.
+
+The batch cohort ran `scripts/scale_indexed_mcp.py` with the arms
+`indexed-batch` and `indexed-batch-store`, `--shared-prepared-go-caches
+--rounds 8 --pss-by-role --memory-settle-seconds 3 --extended`, and five
+repeats. The single-operation cohorts ran the arms `indexed-mcp` and
+`indexed-mcp-store` with `--operation definition` or `references` at 1 and 8
+requests per agent. The 10-to-11 cohort ran `scripts/scale_indexed_boundary.py`
+five times without and five times with `--experimental-artifact-store`,
+interleaved. Pass 1 used a broker built from the production sources of
+73b1510. Pass 2 used 27111eb, which also skips store lookups for packages
+loaded from compiler export (#187), names the store after the running image,
+and reports the persister's pending saves and its encode and store times.
+
+| Criterion | Store off | Store on | Ratio |
+| --- | ---: | ---: | ---: |
+| Steady memory, PSS median of five | 418 MiB | 428 MiB | 102% |
+| First correct result, ten attaches, median of five | 15.96 s | 16.00 s | 100% |
+| 10-to-11 CPU, identical worktree, median of five | 3.64 s | 3.66 s | 101% |
+| 10-to-11 CPU, function-body edit, median of five | 7.53 s | 7.78 s | 103% |
+| Batch pair latency p50 / p95 | 194.7 / 245.3 ms | 196.4 / 261.3 ms | 101% / 107% |
+| Differential correctness | | | see below |
+
+`TestIndexedMCPDifferentialEditsAfterStoreRestore` covers differential
+correctness: it compares answers restored from the store with gopls across
+two worktrees and edits, and requires zero type checks after the restore.
+
+Single operations, p95 over 50 or 400 requests per arm:
+
+| Operation | Requests per agent | Run | p50 off / on | p95 off / on | p95 ratio |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `definition` | 1 | pass 1 | 236 / 221 ms | 346 / 671 ms | 194% |
+| `definition` | 1 | repeat | 209 / 210 ms | 338 / 262 ms | 78% |
+| `definition` | 1 | pass 2 | 207 / 231 ms | 239 / 259 ms | 108% |
+| `definition` | 8 | pass 1 | 246 / 256 ms | 448 / 442 ms | 99% |
+| `definition` | 8 | pass 2 | 236 / 225 ms | 361 / 386 ms | 107% |
+| `references` | 1 | pass 1 | 211 / 255 ms | 400 / 709 ms | 177% |
+| `references` | 1 | pass 2 | 206 / 211 ms | 306 / 233 ms | 76% |
+| `references` | 8 | pass 1 | 290 / 403 ms | 492 / 652 ms | 132% |
+| `references` | 8 | repeat | 294 / 333 ms | 462 / 506 ms | 110% |
+| `references` | 8 | pass 2 | 279 / 259 ms | 374 / 382 ms | 102% |
+
+Pass 1 failed three of the four cohorts. The two repeats ran on the pass 1
+broker because of those failures, so they are not a balanced sample. Pass 2
+then ran all four cohorts again and all four stayed within 110%.
+
+Saving does not explain the pass 1 tails. In each of the 20 store cells of
+pass 2, and in the 10 store cells of the repeats, all 829 payloads were saved
+before the queries started; pass 2 also recorded no pending save at that
+point. Saving the 829 payloads, 52 MB, took 179 to 251 ms of encoding and
+253 to 306 ms in SQLite per cell. No query path reads the store: it is used
+only when a package is built.
+
+The tails come from whole cells. In a single-request cohort every agent
+queries at once, so the ten requests of a cell are slow or fast together, and
+the p95 over five cells is the slowest cell. The slow cells had elevated
+attach CPU in the same cell, a sign of load from elsewhere on the shared host,
+and they hit both arms. In the pass 1 `definition` cohort the slow repeat was
+slow without the store too: attach took 32.8 CPU-seconds without the store
+and 39.0 with it, against about 24 elsewhere. In the pass 2 `references`
+cohort with one request per agent the slow cell was the one without the store
+(33.5 CPU-seconds). Pooling the passes does not help, because they used
+different brokers and host states.
+
+On this host the single-operation criterion is therefore not decided. Pass 1
+and pass 2 disagree by more than the 10% margin, and no mechanism ties the
+store to query latency. Deciding it needs either more cells on a dedicated
+host or a cell-level statistic chosen before the run.
+
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both
 corpora in three runs, and steady memory stays within 110% in the run that
-measured it. This is
-not yet the product decision. The study's end-to-end gate also requires all six
-#44 criteria to stay within 110%, which this harness does not measure, and the
-native qualification, lifecycle limits, and migration steps are open. A macOS
-run is pending.
+measured it. With the store enabled, five of the six #44 criteria stay
+within 110%. The single-operation p95 is undecided: the first pass failed
+three cohorts and the second passed all four (see above). This is not yet the
+product decision. That criterion, the native qualification, lifecycle limits,
+and migration steps are open, and a macOS run is pending.
