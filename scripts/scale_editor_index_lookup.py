@@ -141,8 +141,9 @@ def after_save(root, fixture, expected, editor, client):
 
 
 def run_cell(args, arm, fixture, expected):
-    # Keep the prefix short: Darwin's temporary directory is long, and a longer
-    # runtime path makes the editor attachment fail with invalid_configuration.
+    # Keep the prefix short. Darwin's temporary directory is long, and the
+    # supervisor refuses a backend socket path (runtime/epoch-*/lsp.sock) over
+    # 100 bytes with invalid_configuration when the editor attaches.
     with tempfile.TemporaryDirectory(prefix="ei-") as directory:
         # The service refuses symlinked runtime ancestors, such as Darwin's /var.
         runtime = Path(directory).resolve(strict=True)
