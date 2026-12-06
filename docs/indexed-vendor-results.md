@@ -363,8 +363,27 @@ in each cell that included an eleventh worktree.
 [Raw Linux cells](../research/qualification/results/indexed-vendor-post-boundary-linux-amd64.json)
 and [validated summary](../research/qualification/results/indexed-vendor-post-boundary-linux-amd64-summary.json).
 
-The individual latency cohorts and the filesystem fallback comparison remain
-in scope.
+### Individual operation latency on Linux
+
+Each of the ten agents uses a separate worktree. The driver sends the
+operation directly via indexed MCP or the corresponding native LSP request.
+The table gives pooled warm samples from five alternating pairs on tmpfs.
+The frozen #44 threshold for indexed p95 is 300 ms.
+
+| Operation | Requests per agent | Samples per arm | Indexed p50 / p95, ms | Shared gopls p50 / p95, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Definition | 1 | 50 | 157.99 / 248.83 | 44.47 / 59.42 |
+
+Definition at one request per agent met the absolute limit. All 100 answers
+matched the oracle. Every indexed request attempted one checkout proof. In
+each indexed cell, five contexts used the snapshot journal and completed no
+full scan, and the other five each completed a full scan. No requests joined
+an in-flight proof in this scenario.
+[Raw Linux cells](../research/qualification/results/indexed-vendor-post-definition-r1-linux-amd64.json)
+and [validated summary](../research/qualification/results/indexed-vendor-post-definition-r1-linux-amd64-summary.json).
+
+The remaining individual latency cohorts and the filesystem fallback
+comparison remain in scope.
 
 ## Reproduction
 
@@ -463,3 +482,31 @@ for `operation` and `1` or `8` for `requests_per_agent`.
 python3 scripts/publish_qualification_evidence.py "$raw" --output "$public_raw"
 python3 scripts/scale_indexed_report.py "$public_raw" --summary "$summary"
 ```
+
+For Linux, use the same large corpus, the qualified Linux AMD64 package, and
+the corresponding oracle. Verify that `/proc/<pid>/smaps_rollup` is readable
+for the broker and backend before collecting PSS. Use a short socket path and
+prepare the corpus and Go caches on the filesystem being measured. For the
+filesystem fallback comparison, prepare a separate fixture on overlayfs.
+For each filesystem, run once with `state=identical` and once with
+`state=diverged`, reusing the prepared paths between those two cohorts.
+
+```sh
+(
+  ulimit -n 4096
+  TMPDIR="$runtime_parent" python3 scripts/scale_indexed_mcp.py ptah \
+    --prepared "$prepared" --oracle "$oracle" --go "$go" --broker "$broker" \
+    --backend "$backend" --manifest "$backend_manifest" \
+    --arms indexed-batch shared-gopls --scenarios saved --contexts 10 \
+    --worktree-state "$state" --rounds 8 --repeats 5 --extended \
+    --shared-prepared-go-caches --pss-by-role --memory-settle-seconds 3 \
+    --timeout 240 --output "$raw"
+)
+python3 scripts/publish_qualification_evidence.py "$raw" --output "$public_raw"
+python3 scripts/scale_indexed_report.py "$public_raw" --summary "$summary"
+```
+
+For the Linux 10-to-11 run, use the boundary command above with a 4,096
+descriptor limit. For Linux individual calls, use the Linux batch command
+with `--arms indexed-mcp shared-gopls`, replace `--worktree-state "$state"`
+with `--operation "$operation"`, and set `--rounds` to the request count.
