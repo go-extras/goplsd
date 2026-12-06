@@ -332,6 +332,11 @@ func TestProbeVersionBoundsChildOutputAndLifetime(t *testing.T) {
 			if test.want != nil {
 				c.Assert(err, qt.ErrorIs, test.want)
 			}
+			if test.code == contract.CodeTimeout {
+				c.Check(err.Error(), qt.Contains, "probe budget=")
+				c.Check(err.Error(), qt.Contains, "start=")
+				c.Check(err.Error(), qt.Contains, "wait=")
+			}
 			c.Assert(err.Error(), qt.Not(qt.Contains), "private-token")
 		})
 	}
