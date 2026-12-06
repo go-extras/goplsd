@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path"
@@ -107,7 +108,7 @@ func openLazyEditor(t *testing.T, ctx context.Context, f *editorFixture, name st
 	c.Assert(err, qt.IsNil)
 	ownFixtureCleanup(t, client.Abort)
 	var initialized json.RawMessage
-	c.Assert(client.Call(ctx, "initialize", map[string]any{
+	err = client.Call(ctx, "initialize", map[string]any{
 		"processId": os.Getpid(), "clientInfo": map[string]any{"name": name},
 		"rootUri": keeper.FileURI(f.root), "workspaceFolders": []map[string]string{{"uri": keeper.FileURI(f.root), "name": name}},
 		"capabilities": map[string]any{
@@ -117,7 +118,17 @@ func openLazyEditor(t *testing.T, ctx context.Context, f *editorFixture, name st
 				"codeActionLiteralSupport": map[string]any{"codeActionKind": map[string]any{"valueSet": []string{"quickfix", "refactor", "refactor.rewrite", "source"}}}}},
 		},
 		"initializationOptions": map[string]any{"verboseWorkDoneProgress": true},
-	}, &initialized), qt.IsNil)
+	}, &initialized)
+	// The public keeper error combines RPC, transport, and context failures.
+	// Log only error types and flags because backend messages may contain paths.
+	cause := err
+	for next := errors.Unwrap(cause); next != nil; next = errors.Unwrap(cause) {
+		cause = next
+	}
+	var transport *net.OpError
+	c.Assert(err, qt.IsNil, qt.Commentf("initialize cause=%T eof=%t closed=%t deadline=%t network=%t",
+		cause, errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed),
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded), errors.As(err, &transport)))
 	c.Assert(client.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
 	c.Assert(client.AwaitInitialLoad(ctx), qt.IsNil)
 	waitEditor(t, ctx, f.s, name)
