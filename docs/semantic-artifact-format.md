@@ -99,5 +99,31 @@ go test ./internal/semanticindex -run 'TestArtifactFormat|FuzzParseArtifact'
 go test ./internal/semanticindex -run '^$' -fuzz FuzzParseArtifact -fuzztime 60s
 ```
 
+## Measured cost
+
+`TestMeasureArtifactFormat`, built with the `goplsd_storage_research` tag,
+attaches a checkout, checks that every artifact round-trips, and times encoding
+and decoding all of them in one goroutine over five rounds. On Linux amd64, in
+a 6-CPU container with Go 1.27.4 and `CGO_ENABLED=0`, the pinned corpora gave
+these medians:
+
+| Corpus | Artifacts | Payload | Encode all | Decode all | SHA-256 part of decoding | Decoded heap |
+| --- | --- | --- | --- | --- | --- | --- |
+| `golang/tools` | 492, 215 with facts | 10.0 MiB | 38 ms | 46 ms | 22 ms | 17.6 MiB |
+| Ptah | 2045, 828 with facts | 48.7 MiB | 176 ms | 196 ms | 103 ms | 85.6 MiB |
+
+Decoding every artifact uses about 4% of the wall time that the
+[restart floor](https://github.com/go-extras/goplsd/issues/122) leaves a store
+on either corpus: 1.10 s on `golang/tools` and 5.1 s on Ptah. Reading the
+payloads from the store, re-establishing input identity, and loading the
+package graph are not included.
+
+```sh
+go test -c -tags goplsd_storage_research -o format.test ./internal/semanticindex
+CGO_ENABLED=0 GOPLSD_ARTIFACT_FORMAT_CHECKOUT=/path/to/checkout \
+  GOPLSD_ARTIFACT_FORMAT_OUTPUT=/path/to/new-report.json \
+  ./format.test -test.run TestMeasureArtifactFormat
+```
+
 The store, its manifests, ownership, and restore integration are later steps
 of #122.
