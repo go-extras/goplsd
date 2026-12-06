@@ -500,22 +500,37 @@ with the store. This rule was committed before the run that applies it.
   and one of `indexed-mcp` with it, alternating which goes first. The
   single-operation cohorts run `indexed-mcp` and `indexed-mcp-store` with
   `definition` and `references` at 1 and 8 requests per agent, five
-  repeats each. One Linux amd64 container with 6 CPUs and 24 GiB, because
-  shared gopls on Ptah needs more than 12 GiB, on a shared host.
+  repeats each. One Linux amd64 container with 6 CPUs and 24 GiB for every
+  arm, because shared gopls on Ptah needs more than 12 GiB, on a shared
+  host. The shared arm runs the same pinned private gopls binary that backs
+  the indexed arms, as one shared daemon, not an unpatched upstream build.
+- Diverged trees: #44 decides the first correct result for clean and for
+  diverged trees. A diverged cohort therefore runs the batch arms again
+  with `--worktree-state diverged` (four existing files in different
+  packages and one new file, unique in each worktree) and otherwise the
+  batch flags, five repeats, after the other cohorts, in a new container
+  from the same image with the same limits. It was added on review while
+  the batch cohort ran, before any diverged cell and before the batch
+  results were read.
 - Store criteria, each with the store at most 110% of the run without
   it: steady PSS, first correct result for the ten attaches, 10-to-11 CPU
   for the identical and body scenarios, and batch p50 and p95.
 - Frozen #44 gates, for the store arm against shared gopls: steady PSS at
-  least 30% lower; first correct result at most 110%; 10-to-11 CPU at most
-  half for the identical and body scenarios; batch p50 and p95 at most
-  110% of the two shared-gopls calls; individual-operation p95 at most
-  300 ms for both operations at 1 and 8 requests per agent; and every
-  answer matching the oracle.
+  least 30% lower; first correct result at most 110% for clean and for
+  diverged trees; 10-to-11 CPU at most half for the identical and body
+  scenarios; batch p50 and p95 at most 110% of the two shared-gopls calls;
+  individual-operation p95 at most 300 ms for both operations at 1 and 8
+  requests per agent; and every answer matching the oracle. The run
+  measures only a store that is empty at start; the restored store's
+  latency is in the run above.
 - Statistic: the median of the five repeats for each value, as in pass 2
   and the frozen aggregation; p95 by nearest rank.
 - Validity: every cell completes and passes its harness checks, every
   store cell saves with no failed or dropped save, and the shared arm keeps
-  its steady memory sample.
+  its steady memory sample. A cell that the kernel stops for memory is
+  reported as censored, and no ratio is computed from its cohort. Each
+  10-to-11 invocation keeps its own ten-only control for every arm, and the
+  raw results stay paired.
 - Single-operation latency with the store against without it is reported
   here but decided by the restored-store rule above, which needs ten cells
   per arm.
