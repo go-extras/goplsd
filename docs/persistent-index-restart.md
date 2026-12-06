@@ -442,19 +442,57 @@ service's start and registration and the previous life. Steady memory is
 the median of five samples taken 3 s after the attaches, with the clients
 still connected, not a long-running hold.
 
-This run used the schema 1 store. The size and age bounds of #192 add a use
-table and later saves; they were not measured end to end.
+This run used the schema 1 store; the next section repeats it with schema 2.
+
+### The restored-store run with schema 2
+
+The same rule, harness, container shape, and host, with a broker built from
+1ecbb19: the schema 2 store with its use table and its size and age bounds
+(#192), and the replacement of damaged payloads (#194). The reducer is the
+one from 833fe85, which also requires every store cell to have run with its
+store. The 1-minute load average peaked at 2.49. Every cell of both arms
+completed, every store cell's previous life saved all 829 payloads with none
+failed or dropped, and every measured store cell restored all 829 with no
+store miss, no type check, and no new save.
+
+| Cohort | Median cell p95, off / on | Ratio | Median cell p50, off / on | Ratio | Steady memory, off / on | Ratio | Cells above 110%, off / on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `definition`, 1 per agent | 141 / 141 ms | 99.8% | | | 380 / 347 MiB | 91.3% | 0 / 0 |
+| `definition`, 8 per agent | 128 / 134 ms | 104.9% | | | 381 / 348 MiB | 91.5% | 1 / 2 |
+| `references`, 1 per agent | 140 / 141 ms | 100.9% | | | 382 / 348 MiB | 91.3% | 0 / 0 |
+| `references`, 8 per agent | 140 / 134 ms | 95.9% | | | 382 / 347 MiB | 90.8% | 0 / 2 |
+| Batch, 8 rounds per agent | 172 / 166 ms | 96.7% | 120 / 116 ms | 97.0% | 410 / 376 MiB | 91.6% | 0 / 0 |
+
+Every ratio is within 110%, so queries on a restored schema 2 store pass,
+and the attach totals match the schema 1 run: 7.3 to 7.4 s and 10.7 CPU
+seconds with the store against 9.9 to 10.0 s and 14.2 to 14.3 CPU seconds
+without it. Reported beside the verdict: at 8 requests per agent the
+slowest cells were store cells, 186 ms for `definition` and 161 and 249 ms
+for `references`, against at most 143 and 148 ms without the store. Across
+both runs, 6 of the 40 store cells at 8 requests per agent and 2 of the 40
+at 1 request per agent were slower than every disabled cell of their
+cohort. If the arms did not differ, each store cell would be slower than
+all ten disabled cells with probability 1/11, about 7 of 80, so these
+counts do not show a tail caused by the store. The rule does not decide on
+single cells.
+
+The previous life's store files were sampled every 50 ms in one further
+store cell with the harness of 94cfea1. While the life filled the store,
+the WAL reached 52.3 MB beside a 51.9 MB database, 104 MB in all, because
+the first attach saves almost every payload in one transaction and SQLite
+keeps a transaction's pages in the WAL until a checkpoint copies them.
+After the service stopped, the WAL had been checkpointed and removed, and
+51.9 MB remained.
 
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both
-corpora in three runs, and steady memory stays within 110% in the run that
-measured it. With the store enabled and empty at start, all six #44
+corpora in four runs, the last with the schema 2 store, and steady memory
+stays within 110% in the two runs that measured it. With the store enabled and empty at start, all six #44
 criteria stay within 110% on Linux amd64 with Ptah: five in the runs on the
 shared host, and single-operation latency in the deciding run under the rule
 fixed before it. On a store restored by a previous service, query latency,
 batch latency, and steady memory also stay within 110% under a rule fixed
-before that run. This is not yet the product decision. The native
-qualification and migration steps are open, the bounds of #192 were not
-measured end to end, Windows refuses the flag, and a macOS restart run is
-pending.
+before that run, with schema 1 and with schema 2. This is not yet the
+product decision. The native qualification and migration steps are open,
+Windows refuses the flag, and a macOS restart run is pending.

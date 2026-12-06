@@ -1,0 +1,226 @@
+{
+  "artifactStoreComparison": [
+    {
+      "afterRestart": true,
+      "cellP50MedianMs": {
+        "disabled": 119.630234,
+        "enabled": 116.0008
+      },
+      "cellP95MedianMs": {
+        "disabled": 171.603827,
+        "enabled": 165.949128
+      },
+      "cells": 10,
+      "contexts": 10,
+      "memoryRatio": 0.9159086365453818,
+      "p50Ratio": 0.969661231290411,
+      "ratio": 0.9670479435170173,
+      "scenario": "saved",
+      "steadyPSSMedianMiB": {
+        "disabled": 410.3203125,
+        "enabled": 375.81591796875
+      },
+      "valid": true,
+      "withinLimit": true
+    }
+  ],
+  "filesystem": {
+    "prepared": "overlay",
+    "snapshotJournal": "unsupported"
+  },
+  "observationsSHA256": "8e70c6edf3f102048f6533ef0bc1e3601bf13ae3cca328af3268b31fa1591b14",
+  "rows": [
+    {
+      "arm": "indexed-batch",
+      "attachCPUSeconds": {
+        "max": 12.879999999999999,
+        "median": 12.79,
+        "min": 12.73,
+        "n": 10
+      },
+      "attachSeconds": {
+        "max": 4.694035766,
+        "median": 0.506955357,
+        "min": 0.491186683,
+        "n": 100
+      },
+      "attachTotalSeconds": {
+        "max": 9.272333586999999,
+        "median": 9.227912894500001,
+        "min": 9.170414232,
+        "n": 10
+      },
+      "attempts": 10,
+      "completeTrials": 10,
+      "contexts": 10,
+      "editorDefinitionMs": {
+        "median": null,
+        "n": 0
+      },
+      "failures": [],
+      "oomKills": 0,
+      "peakPSSMiB": {
+        "max": 516.4423828125,
+        "median": 494.36083984375,
+        "min": 456.685546875,
+        "n": 10
+      },
+      "processes": {
+        "max": 11,
+        "median": 11.0,
+        "min": 11,
+        "n": 50
+      },
+      "scenario": "saved",
+      "steadyPSSMiB": {
+        "max": 416.587890625,
+        "median": 410.3203125,
+        "min": 407.1689453125,
+        "n": 10
+      },
+      "warmCPUSeconds": {
+        "max": 6.120000000000001,
+        "median": 5.989999999999999,
+        "min": 5.909999999999998,
+        "n": 10
+      },
+      "warmInventoryScans": {
+        "max": 80,
+        "median": 80.0,
+        "min": 80,
+        "n": 10
+      },
+      "warmPairCellP50Ms": {
+        "max": 121.524491,
+        "median": 119.630234,
+        "min": 116.884771,
+        "n": 10
+      },
+      "warmPairCellP95Ms": {
+        "max": 181.536509,
+        "median": 171.603827,
+        "min": 160.661165,
+        "n": 10
+      },
+      "warmPairMs": {
+        "max": 214.573504,
+        "median": 120.04986550000001,
+        "min": 36.485597,
+        "n": 800,
+        "p95": 174.452512
+      },
+      "warmWallSeconds": {
+        "max": 1.0482538810000002,
+        "median": 1.031493551,
+        "min": 1.020061331,
+        "n": 10
+      }
+    },
+    {
+      "arm": "indexed-batch-store",
+      "attachCPUSeconds": {
+        "max": 9.41,
+        "median": 9.335,
+        "min": 9.27,
+        "n": 10
+      },
+      "attachSeconds": {
+        "max": 2.1040177239999998,
+        "median": 0.5048461645,
+        "min": 0.489681794,
+        "n": 100
+      },
+      "attachTotalSeconds": {
+        "max": 6.682534507000001,
+        "median": 6.6354932885,
+        "min": 6.573838517,
+        "n": 10
+      },
+      "attempts": 10,
+      "completeTrials": 10,
+      "contexts": 10,
+      "editorDefinitionMs": {
+        "median": null,
+        "n": 0
+      },
+      "failures": [],
+      "oomKills": 0,
+      "peakPSSMiB": {
+        "max": 382.51171875,
+        "median": 375.81591796875,
+        "min": 371.98046875,
+        "n": 10
+      },
+      "processes": {
+        "max": 11,
+        "median": 11.0,
+        "min": 11,
+        "n": 50
+      },
+      "restoredCells": 10,
+      "scenario": "saved",
+      "steadyPSSMiB": {
+        "max": 382.51171875,
+        "median": 375.81591796875,
+        "min": 371.98046875,
+        "n": 10
+      },
+      "storeCells": 10,
+      "storeHits": {
+        "max": 829,
+        "median": 829.0,
+        "min": 829,
+        "n": 10
+      },
+      "storeMisses": {
+        "max": 0,
+        "median": 0.0,
+        "min": 0,
+        "n": 10
+      },
+      "typeChecks": {
+        "max": 0,
+        "median": 0.0,
+        "min": 0,
+        "n": 10
+      },
+      "warmCPUSeconds": {
+        "max": 6.01,
+        "median": 5.949999999999999,
+        "min": 5.859999999999999,
+        "n": 10
+      },
+      "warmInventoryScans": {
+        "max": 80,
+        "median": 80.0,
+        "min": 80,
+        "n": 10
+      },
+      "warmPairCellP50Ms": {
+        "max": 123.077472,
+        "median": 116.0008,
+        "min": 113.724224,
+        "n": 10
+      },
+      "warmPairCellP95Ms": {
+        "max": 176.331107,
+        "median": 165.949128,
+        "min": 154.76109,
+        "n": 10
+      },
+      "warmPairMs": {
+        "max": 257.123601,
+        "median": 117.733541,
+        "min": 36.033795,
+        "n": 800,
+        "p95": 166.952508
+      },
+      "warmWallSeconds": {
+        "max": 1.055217365,
+        "median": 1.031453901,
+        "min": 1.017792619,
+        "n": 10
+      }
+    }
+  ]
+}

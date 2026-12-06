@@ -180,8 +180,13 @@ for weeks, a write that first removes the least recently used payload, and
 a write refused with `ErrFull` when a root's payloads leave no room. Over
 24 restarts that each write twice the limit, the database and WAL measured
 at each opening stay below twice the limit, and grow to more than three
-times it without the limit on saves. Peak sizes while a store is open are
-not measured.
+times it without the limit on saves. While a store is open, the WAL holds a
+save's pages until a checkpoint copies them, so it grows by the largest
+save, and SQLite truncates it to 64 MiB only when it resets it. On Ptah the
+life that fills the store saves almost every payload in one transaction:
+the WAL reached 52.3 MB beside the 51.9 MB database, about twice the
+database in all, and was removed when the service stopped (see the
+[restart report](persistent-index-restart.md#the-restored-store-run-with-schema-2)).
 
 When SQLite reaches its page limit, a write fails with `SQLITE_FULL` and
 rolls back whole: its payloads, their use rows, and the eviction it made
@@ -220,7 +225,7 @@ tmpfs. Other CI targets skip the tests that require the small file system.
 Payloads left by a root that was never published age out like any other.
 The following are not covered yet and belong to later steps of #122: a full
 file system on macOS and Windows, file sizes under a real workload's churn,
-the WAL's peak size while a store is open, rollback to an older binary, and native qualification of
+rollback to an older binary, and native qualification of
 locking and crash recovery on every shipped platform. CI runs the tests on
 Linux, macOS, and Windows.
 
