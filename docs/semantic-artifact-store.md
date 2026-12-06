@@ -22,9 +22,9 @@ goplsd serve --backend /path/to/gopls --backend-manifest /path/to/gopls.manifest
 The flag takes an existing private directory. The service opens the store
 before it accepts connections and fails to start if the store cannot be
 opened, for example because another service owns it or the directory is not
-private. The exception is a file system that cannot hold the store, because
-it is full, over quota, or failing: the store only saves work, so the
-service then starts without it, logs a warning, and reports the reason as
+private. The exception is a file system with no room for the store: the
+store only saves work, so the service then starts without it, logs a
+warning, and reports the reason as
 `artifactStoreUnavailable` in `goplsd status --json`. It tries the store
 again at the next start. Its namespace is the SHA-256 of the running
 executable, so every goplsd build gets its own database.
@@ -195,10 +195,13 @@ and `Close` closes the database and releases its lock even though the last
 reads cannot be recorded. The WAL keeps what was committed and is
 checkpointed once there is space. A database whose WAL exists also opens
 while the file system is full. After a clean close, however, SQLite has
-removed the WAL and its index, and `Open` fails with an `SQLITE_IOERR` code
-because it cannot create the index again; a new build's database cannot be
-created either. `StorageFailure` reports these errors, and the service then
-runs without the store, as described above. Once there is space, the
+removed the WAL and its index, and `Open` fails with `SQLITE_IOERR_SHMSIZE`
+(4874) because it cannot allocate the index again; a new build's database
+fails with `SQLITE_FULL`. `StorageFailure` reports exactly the errors seen
+on a full file system, ENOSPC or EDQUOT from a file operation,
+`SQLITE_FULL`, and `SQLITE_IOERR_SHMSIZE`, and the service then runs
+without the store, as described above. Other I/O errors, such as a denied
+access, a failing lock, or a failing disk, still stop the start. Once there is space, the
 database opens with its previous root, and none of the failed writes.
 
 The tests for a full file system need a small one they may fill and skip
