@@ -101,10 +101,10 @@ class MacOSReleaseTests(unittest.TestCase):
         release.extract_archive(archive, release.digest(archive), extracted)
         quarantine = b"0083;test;goplsd;"
 
-        def read_attribute(path, _):
+        def read_attribute(path):
             return quarantine if Path(path) == archive else b""
 
-        with mock.patch.object(macos_release, "native_target"), mock.patch.object(macos_release.os, "getxattr", side_effect=read_attribute, create=True), mock.patch.object(macos_release, "command") as execute:
+        with mock.patch.object(macos_release, "native_target"), mock.patch.object(release, "read_download_quarantine", side_effect=read_attribute), mock.patch.object(macos_release, "command") as execute:
             with self.assertRaisesRegex(ValueError, "lost download quarantine"):
                 macos_release.verify_download(package, extracted, self.root / "evidence.json")
             execute.assert_not_called()
@@ -116,7 +116,7 @@ class MacOSReleaseTests(unittest.TestCase):
         extracted = self.root / "extracted"
         release.extract_archive(archive, release.digest(archive), extracted)
         output = self.root / "evidence.json"
-        with mock.patch.object(macos_release, "native_target"), mock.patch.object(macos_release.os, "getxattr", return_value=b"0083;test;goplsd;", create=True), mock.patch.object(macos_release, "verify_publisher") as publisher, mock.patch.object(macos_release, "command", return_value="") as execute:
+        with mock.patch.object(macos_release, "native_target"), mock.patch.object(release, "read_download_quarantine", return_value=b"0083;test;goplsd;"), mock.patch.object(macos_release, "verify_publisher") as publisher, mock.patch.object(macos_release, "command", return_value="") as execute:
             macos_release.verify_download(package, extracted, output)
         self.assertEqual(publisher.call_count, 2)
         self.assertEqual(execute.call_count, 4)
@@ -131,7 +131,7 @@ class MacOSReleaseTests(unittest.TestCase):
         (self.root / "notary-submission-darwin-arm64.json").write_bytes(release.encoded(response))
         extracted = self.root / "extracted"
         release.extract_archive(archive, release.digest(archive), extracted)
-        with mock.patch.object(macos_release, "native_target"), mock.patch.object(macos_release.os, "getxattr", return_value=b"0083;test;goplsd;", create=True), mock.patch.object(macos_release, "verify_publisher"), mock.patch.object(macos_release.time, "monotonic", side_effect=(0, 0, 120, 120)), mock.patch.object(macos_release.time, "sleep") as sleep, mock.patch.object(macos_release, "command", side_effect=subprocess.TimeoutExpired("codesign", 20)) as execute:
+        with mock.patch.object(macos_release, "native_target"), mock.patch.object(release, "read_download_quarantine", return_value=b"0083;test;goplsd;"), mock.patch.object(macos_release, "verify_publisher"), mock.patch.object(macos_release.time, "monotonic", side_effect=(0, 0, 120, 120)), mock.patch.object(macos_release.time, "sleep") as sleep, mock.patch.object(macos_release, "command", side_effect=subprocess.TimeoutExpired("codesign", 20)) as execute:
             with self.assertRaisesRegex(ValueError, "120 seconds"):
                 macos_release.verify_download(package, extracted, self.root / "evidence.json")
         self.assertEqual(execute.call_count, 1)

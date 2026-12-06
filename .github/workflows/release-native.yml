@@ -255,7 +255,9 @@ jobs:
       - name: Verify and extract in a new path with spaces and Unicode
         run: |
           python - <<'PY'
-          import json, os, pathlib, shutil, subprocess, time
+          import json, os, pathlib, shutil, subprocess, sys, time
+          sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
+          import release
           package = pathlib.Path(f"dist/package-{os.environ['TARGET']}.json")
           metadata = json.loads(package.read_text())
           assert metadata["target"].replace("/", "-") == os.environ["TARGET"]
@@ -263,7 +265,7 @@ jobs:
           package.write_text(json.dumps(metadata), encoding="utf-8")
           signed = os.environ["MACOS_SIGNING"] == "true" and os.environ["RUNNER_OS"] == "macOS"
           if signed:
-              os.setxattr(metadata["archive"], "com.apple.quarantine", f"0083;{int(time.time()):x};goplsd-release;".encode())
+              release.write_download_quarantine(metadata["archive"], f"0083;{int(time.time()):x};goplsd-release;".encode())
           destination = pathlib.Path(os.environ["RUNNER_TEMP"]) / ("goplsd package žluťoučký-" + os.environ["TARGET"])
           subprocess.run(["python", "scripts/release.py", "extract", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--destination", str(destination)], check=True)
           if signed:

@@ -94,18 +94,69 @@ class ReleaseTests(unittest.TestCase):
         archive, contents, _ = self.bundle("darwin/arm64")
         destination = self.root / "quarantined"
         quarantine = b"0083;test;goplsd;"
-        with mock.patch.object(release.sys, "platform", "darwin"), mock.patch.object(release.os, "getxattr", return_value=quarantine, create=True), mock.patch.object(release.os, "setxattr", create=True) as attributes:
+        with mock.patch.object(release.sys, "platform", "darwin"), mock.patch.object(release, "read_download_quarantine", return_value=quarantine), mock.patch.object(release, "write_download_quarantine") as attributes:
             release.extract_archive(archive, release.digest(archive), destination)
         self.assertEqual(attributes.call_count, len(contents) + 1)
-        self.assertTrue(all(call.args[1:] == ("com.apple.quarantine", quarantine) for call in attributes.call_args_list))
+        self.assertTrue(all(call.args[1:] == (quarantine,) for call in attributes.call_args_list))
 
     def test_macos_extractor_fails_if_quarantine_cannot_be_preserved(self):
         archive, _, _ = self.bundle("darwin/arm64")
         destination = self.root / "failed-extraction"
-        with mock.patch.object(release.sys, "platform", "darwin"), mock.patch.object(release.os, "getxattr", return_value=b"0083;test;goplsd;", create=True), mock.patch.object(release.os, "setxattr", side_effect=OSError("xattrs unsupported"), create=True):
+        with mock.patch.object(release.sys, "platform", "darwin"), mock.patch.object(release, "read_download_quarantine", return_value=b"0083;test;goplsd;"), mock.patch.object(release, "write_download_quarantine", side_effect=OSError("xattrs unsupported")):
             with self.assertRaisesRegex(OSError, "xattrs unsupported"):
                 release.extract_archive(archive, release.digest(archive), destination)
         self.assertFalse(destination.exists())
+
+    def test_native_quarantine_read_distinguishes_confirmed_absence(self):
+        response = subprocess.CompletedProcess([], 0, "com.apple.FinderInfo\n", "")
+        with mock.patch.object(release.subprocess, "run", return_value=response) as run:
+            self.assertIsNone(release.read_download_quarantine(self.root / "archive.zip"))
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.kwargs["timeout"], 10)
+        self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_native_quarantine_read_preserves_listing_and_value_errors(self):
+        listed = subprocess.CompletedProcess([], 0, "com.apple.quarantine\n", "")
+        for error in (subprocess.CalledProcessError(1, "xattr", stderr="permission denied"), subprocess.TimeoutExpired("xattr", 10)):
+            for stage in ("listing", "value"):
+                responses = [error] if stage == "listing" else [listed, error]
+                with self.subTest(stage=stage, error=type(error).__name__), mock.patch.object(release.subprocess, "run", side_effect=responses) as run:
+                    with self.assertRaises(type(error)):
+                        release.read_download_quarantine(self.root / "archive.zip")
+                    self.assertTrue(all(call.kwargs["timeout"] == 10 and call.kwargs["check"] for call in run.call_args_list))
+
+    def test_native_quarantine_tools_preserve_raw_attribute_bytes(self):
+        quarantine = b"0083;test;goplsd;\x00\xff"
+        responses = [subprocess.CompletedProcess([], 0, "com.apple.quarantine\n", ""),
+                     subprocess.CompletedProcess([], 0, " ".join(f"{byte:02X}" for byte in quarantine) + "\n", "")]
+        path = self.root / "archive space.zip"
+        with mock.patch.object(release.subprocess, "run", side_effect=responses):
+            self.assertEqual(release.read_download_quarantine(path), quarantine)
+        with mock.patch.object(release.subprocess, "run") as run:
+            release.write_download_quarantine(path, quarantine)
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/xattr", "-wx", "com.apple.quarantine", quarantine.hex(), str(path.absolute())])
+        self.assertEqual(run.call_args.kwargs["timeout"], 10)
+        self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_native_quarantine_write_errors_fail_closed(self):
+        for error in (subprocess.CalledProcessError(1, "xattr", stderr="permission denied"), subprocess.TimeoutExpired("xattr", 10)):
+            with self.subTest(error=type(error).__name__), mock.patch.object(release.subprocess, "run", side_effect=error):
+                with self.assertRaises(type(error)):
+                    release.write_download_quarantine(self.root / "archive.zip", b"0083;test;goplsd;")
+
+    @unittest.skipUnless(sys.platform == "darwin", "native macOS quarantine propagation")
+    def test_native_macos_extraction_retains_real_quarantine_on_every_file(self):
+        archive, contents, _ = self.bundle("darwin/arm64")
+        quarantine = "0083;67500000;goplsd-release-test;"
+        subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", quarantine, str(archive)],
+                       check=True, capture_output=True, timeout=10)
+        destination = self.root / "quarantined extraction"
+        release.extract_archive(archive, release.digest(archive), destination)
+        for name in (*contents, "manifest.json"):
+            observed = subprocess.run(["/usr/bin/xattr", "-px", "com.apple.quarantine", str(destination / name)],
+                                      check=True, capture_output=True, text=True, timeout=10).stdout
+            with self.subTest(file=name):
+                self.assertEqual(bytes.fromhex(observed), quarantine.encode())
 
     def test_tampered_archive_and_internal_member_refused(self):
         archive, contents, manifest = self.bundle()

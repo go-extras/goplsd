@@ -11,7 +11,6 @@ import argparse
 import copy
 from datetime import datetime
 import hashlib
-import os
 from pathlib import Path
 import platform
 import re
@@ -25,7 +24,6 @@ import release
 
 
 BINARIES = ("bin/goplsd", "bin/gopls")
-QUARANTINE = "com.apple.quarantine"
 
 
 def native_target(manifest):
@@ -155,13 +153,13 @@ def verify_download(package, directory, output):
     tag = metadata["target"].replace("/", "-")
     response = release.read_json(archive.parent / f"notary-submission-{tag}.json")
     log_path = archive.parent / f"notary-log-{tag}.json"
-    quarantine = os.getxattr(archive, QUARANTINE)
+    quarantine = release.read_download_quarantine(archive)
     if not quarantine:
         raise ValueError("Native download verification requires quarantine on the final ZIP")
     checks = {}
     for name in BINARIES:
         binary = Path(directory) / name
-        if release.digest(binary) != manifest["files"][name]["sha256"] or os.getxattr(binary, QUARANTINE) != quarantine:
+        if release.digest(binary) != manifest["files"][name]["sha256"] or release.read_download_quarantine(binary) != quarantine:
             raise ValueError("Extracted executable changed or lost download quarantine")
         # Reject publisher/signature errors immediately. Only Apple's ticket
         # propagation is retried, with a fixed two-minute upper bound.
@@ -184,7 +182,7 @@ def verify_download(package, directory, output):
                     time.sleep(min(10, remaining))
         command(str(binary), "version")
         if (release.digest(binary) != manifest["files"][name]["sha256"]
-                or not os.getxattr(binary, QUARANTINE)):
+                or not release.read_download_quarantine(binary)):
             raise ValueError("Native execution changed signed bytes or removed quarantine")
         checks[name] = {"sha256": manifest["files"][name]["sha256"], "publisherVerified": True,
                         "notarizationVerified": True, "quarantineRetained": True, "executed": True}

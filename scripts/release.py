@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import errno
 import hashlib
 import json
 import math
@@ -33,6 +32,7 @@ HEX = re.compile(r"[0-9a-f]{64}\Z")
 APPLE_TEAM_ID = "G663WAP3L2"
 APPLE_IDENTITY = f"Developer ID Application: V-Media s.r.o. ({APPLE_TEAM_ID})"
 UNSIGNED_SIGNING = {"status": "unsigned", "attestation": "none"}
+DOWNLOAD_QUARANTINE = "com.apple.quarantine"
 MAX_FILES = 64
 MAX_FILE_BYTES = 256 * 1024 * 1024
 MAX_TOTAL_BYTES = 512 * 1024 * 1024
@@ -234,16 +234,28 @@ def verify_snapshot(path):
     return manifest
 
 
+def read_download_quarantine(path):
+    # Python's os xattr API is Linux-only. Use macOS's native tool, separating
+    # a confirmed absent attribute from permission, missing-file and read errors.
+    path = str(Path(path).absolute())
+    names = subprocess.run(["/usr/bin/xattr", path], check=True, capture_output=True,
+                           text=True, timeout=10).stdout.splitlines()
+    if DOWNLOAD_QUARANTINE not in names:
+        return None
+    value = subprocess.run(["/usr/bin/xattr", "-px", DOWNLOAD_QUARANTINE, path],
+                           check=True, capture_output=True, text=True, timeout=10).stdout
+    return bytes.fromhex(value)
+
+
+def write_download_quarantine(path, value):
+    subprocess.run(["/usr/bin/xattr", "-wx", DOWNLOAD_QUARANTINE, value.hex(), str(Path(path).absolute())],
+                   check=True, capture_output=True, timeout=10)
+
+
 def extract_archive(path, expected, destination):
     # Validate every member before making any destination visible. Never use
     # extractall: links, absolute paths, aliases, and traversal are rejected.
-    quarantine = None
-    if sys.platform == "darwin":
-        try:
-            quarantine = os.getxattr(path, "com.apple.quarantine")
-        except OSError as error:
-            if error.errno != errno.ENOATTR:
-                raise
+    quarantine = read_download_quarantine(path) if sys.platform == "darwin" else None
     destination = Path(destination).absolute()
     if destination.exists() or destination.is_symlink():
         raise ValueError("Extraction destination already exists; select a new immutable directory")
@@ -263,7 +275,7 @@ def extract_archive(path, expected, destination):
                     # used instead of Archive Utility. Do not silently remove
                     # quarantine by copying bytes into a fresh inode.
                     if quarantine is not None:
-                        os.setxattr(target, "com.apple.quarantine", quarantine)
+                        write_download_quarantine(target, quarantine)
             # mkdir is the exclusive ownership operation. A partial copy remains
             # private and is removed on error; existing destinations are untouched.
             destination.mkdir(mode=0o700)
