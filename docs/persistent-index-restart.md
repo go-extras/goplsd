@@ -439,8 +439,8 @@ and 10.7 CPU seconds instead of 14.2, for the single-request cohorts; the
 batch cohort took 6.7 instead of 9.3 seconds. These totals add up the ten
 sequential attaches and their first oracle queries; they exclude the
 service's start and registration and the previous life. Steady memory is
-the median of five samples taken 3 s after the attaches, with the clients
-still connected, not a long-running hold.
+the median of five samples taken one second apart, starting three seconds
+after the warm query burst. Clients remain connected during sampling.
 
 This run used the schema 1 store; the next section repeats it with schema 2.
 
@@ -471,10 +471,8 @@ slowest cells were store cells, 186 ms for `definition` and 161 and 249 ms
 for `references`, against at most 143 and 148 ms without the store. Across
 both runs, 6 of the 40 store cells at 8 requests per agent and 2 of the 40
 at 1 request per agent were slower than every disabled cell of their
-cohort. If the arms did not differ, each store cell would be slower than
-all ten disabled cells with probability 1/11, about 7 of 80, so these
-counts do not show a tail caused by the store. The rule does not decide on
-single cells.
+cohort. The cause of the slow cells remains undetermined. The decision
+rule uses the median cell p95 for each arm.
 
 The previous life's store files were sampled every 50 ms in one further
 store cell with the harness of 94cfea1. While the life filled the store,

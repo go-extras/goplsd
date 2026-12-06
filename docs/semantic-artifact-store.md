@@ -142,12 +142,12 @@ look older than they are.
 The service sets 1 GiB and runs `PrunePayloads` with 14 days and 1 GiB when
 it opens the store, and logs what was removed with the payload bytes kept
 and the size of the database and WAL at that moment. The limit counts
-payload bytes. The database file does not shrink when payloads go, because
-SQLite reuses freed pages, so it stays near its largest size, which the limit
-now bounds, plus page overhead. `journal_size_limit` bounds the WAL that
-remains after SQLite resets it. While a store is open, the WAL can grow past
-that: a large transaction, or a reader holding an old snapshot, keeps
-frames that a checkpoint cannot reset yet.
+payload bytes. SQLite reuses freed pages without shrinking the database
+file. Its physical size also includes page overhead and free pages from
+previous writes. A large transaction can grow the WAL before SQLite can
+reset it. A pinned read snapshot can delay the reset across multiple
+saves. The 64 MiB retained-size setting applies at reset.
+[SQLite WAL documentation](https://sqlite.org/wal.html#avoiding_excessively_large_wal_files).
 
 Payloads are committed before the root that names them, so a crash between
 the two transactions leaves the previous root and some unreferenced payloads.
@@ -180,13 +180,10 @@ for weeks, a write that first removes the least recently used payload, and
 a write refused with `ErrFull` when a root's payloads leave no room. Over
 24 restarts that each write twice the limit, the database and WAL measured
 at each opening stay below twice the limit, and grow to more than three
-times it without the limit on saves. While a store is open, the WAL holds a
-save's pages until a checkpoint copies them, so it grows by the largest
-save, and SQLite truncates it to 64 MiB only when it resets it. On Ptah the
-life that fills the store saves almost every payload in one transaction:
-the WAL reached 52.3 MB beside the 51.9 MB database, about twice the
-database in all, and was removed when the service stopped (see the
-[restart report](persistent-index-restart.md#the-restored-store-run-with-schema-2)).
+times it without the limit on saves. In the initial store fill on Ptah,
+almost every payload was saved in one transaction. The WAL reached 52.3 MB
+beside a 51.9 MB database and was removed when the service stopped.
+[Restart report](persistent-index-restart.md#the-restored-store-run-with-schema-2).
 
 When SQLite reaches its page limit, a write fails with `SQLITE_FULL` and
 rolls back whole: its payloads, their use rows, and the eviction it made
