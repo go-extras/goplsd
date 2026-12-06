@@ -212,6 +212,9 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	}
 	var vendorAlias string
 	if workspace.VendorRoot != "" {
+		if err := workspace.verifyVendorModulePaths(); err != nil {
+			return nil, err
+		}
 		owner := root
 		if workspace.File != "" {
 			owner = filepath.Dir(workspace.File)
@@ -241,6 +244,15 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	}
 	for i := range order {
 		pkg := &order[i]
+		if workspace.VendorRoot != "" {
+			// The package loader can report declarations for replacements even
+			// when the selected source and metadata come from vendor.
+			for module := pkg.Module; module != nil; module = module.Replace {
+				if !module.Main {
+					module.GoMod = ""
+				}
+			}
+		}
 		if workspace.File != "" {
 			if !pkg.DepOnly && (pkg.Module == nil || !pkg.Module.Main) {
 				return nil, ErrInputsChanged
@@ -259,6 +271,25 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 		}
 	}
 	return order, nil
+}
+
+// Verify the alias-to-root mapping before applying it to Go's package paths
+// and again before publishing, including when discovery reuses metadata.
+func (w Workspace) verifyVendorModulePaths() error {
+	if w.VendorRoot == "" {
+		return nil
+	}
+	for i, path := range w.ModulePaths {
+		root := w.ModuleRoots[i]
+		if sameModuleDirectory(path, root) {
+			continue
+		}
+		actual, err := filepath.EvalSymlinks(path)
+		if err != nil || !sameModuleDirectory(actual, root) {
+			return ErrInputsChanged
+		}
+	}
+	return nil
 }
 
 // Go reports literal workspace and vendor paths. Inventory and artifact

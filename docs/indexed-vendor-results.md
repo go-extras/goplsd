@@ -8,11 +8,16 @@ lists the supported profile options and refusal conditions.
 
 - `TestIndexedMCPVendorSelection` checks automatic and explicit vendor mode,
   a saved vendor edit, and refusal of missing or inconsistent vendor metadata.
-  The failing cases leave the checkout as written by the test.
+  Definition and references also refuse query positions in vendor files.
 - `TestIndexedMCPSymlinkedVendor` checks canonical locations and observes a
   saved change when the selected vendor directory points outside the checkout.
   A changed alias target invalidates the old connection. Reconnecting selects
   the new physical tree.
+- `TestIndexedMCPVendoredReplacementWithoutOriginal` resolves a vendored
+  dependency after its original local replacement is gone, in both module
+  and workspace mode.
+- `TestVendorWorkspaceRejectsModuleAliasRetargetDuringPublication` verifies
+  that a retargeted main-module alias cannot publish a new generation.
 - `TestNativeIndexedVendorMatchesNative` compares exact definition and
   reference locations with the qualified native gopls on a single module and
   a multi-module `go.work`. Each case applies the same vendor mode, settings,

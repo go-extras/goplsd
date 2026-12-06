@@ -63,6 +63,12 @@ func TestIndexedMCPVendorSelection(t *testing.T) {
 			c.Assert(initial.Locations, qt.HasLen, 1)
 			c.Assert(initial.Locations[0].URI, qt.Equals, watch.PathURI(filepath.Join(root, "vendor", "example.test", "dep", "value.go")))
 			c.Assert(initial.Locations[0].Range.Start.Line, qt.Equals, 2)
+			for _, tool := range []string{indexDefinition, indexReferences} {
+				vendorArgs := map[string]any{"uri": initial.Locations[0].URI, "byteOffset": strings.Index(source, "Value")}
+				result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: vendorArgs})
+				c.Assert(err, qt.IsNil)
+				assertIndexedSnapshotFailure(t, result, contract.CodeIndexQuery)
+			}
 		})
 	}
 
@@ -90,6 +96,54 @@ func TestIndexedMCPVendorSelection(t *testing.T) {
 	c.Assert(refused.Data().Code, qt.Equals, contract.CodeWorkspaceLoadFailed)
 	_, err = files.Stat("vendor/modules.txt")
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+}
+
+func TestIndexedMCPVendoredReplacementWithoutOriginal(t *testing.T) {
+	for _, mode := range []string{"module", "workspace"} {
+		t.Run(mode, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			t.Cleanup(cancel)
+			parent, err := filepath.EvalSymlinks(t.TempDir())
+			c.Assert(err, qt.IsNil)
+			root := filepath.Join(parent, "checkout")
+			const module = "module example.test/app\n\ngo 1.26.11\n\nrequire example.test/dep v1.2.3\n\nreplace example.test/dep => ../removed\n"
+			const caller = "package app\nimport \"example.test/dep\"\nvar Used = dep.Value()\n"
+			vendor := filepath.Join(root, "vendor")
+			declaration := filepath.Join(vendor, "example.test", "dep", "value.go")
+			manifest := "# example.test/dep v1.2.3 => ../removed\n## explicit; go 1.26.11\nexample.test/dep\n# example.test/dep => ../removed\n"
+			fixture := map[string]string{
+				declaration: "package dep\nfunc Value() int { return 7 }\n",
+			}
+			moduleDir, work := root, "off"
+			if mode == "workspace" {
+				work = filepath.Join(root, "go.work")
+				moduleDir = filepath.Join(root, "app")
+				fixture[work] = "go 1.26.11\nuse ./app\n"
+				manifest = "## workspace\n" + strings.ReplaceAll(manifest, "=> ../removed", "=> ./removed")
+			}
+			fixture[filepath.Join(moduleDir, "go.mod")] = module
+			fixture[filepath.Join(moduleDir, "app.go")] = caller
+			fixture[filepath.Join(vendor, "modules.txt")] = manifest
+			for path, content := range fixture {
+				c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+				c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
+			}
+			s, _, runtimeDir := serveIndexedFixture(t, ctx)
+			registered := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "project.add", Config: &project.Config{
+				Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": {
+					GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: work, BuildFlags: []string{"-mod=vendor"},
+				}},
+			}})
+			c.Assert(registered.Error, qt.IsNil)
+			client, closeClient := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+			defer closeClient()
+			args := indexedProbeArguments(t, moduleDir, differentialProbe{name: "vendored replacement", file: "app.go", anchor: "dep.Value()", identifier: "Value"})
+			definition := callIndexedTool(t, ctx, client, indexDefinition, args)
+			c.Assert(definition.Locations, qt.HasLen, 1)
+			c.Assert(definition.Locations[0].URI, qt.Equals, watch.PathURI(declaration))
+		})
+	}
 }
 
 // Profiles may pass registry validation for native gopls while still selecting
@@ -168,6 +222,12 @@ func TestIndexedMCPSymlinkedVendor(t *testing.T) {
 	definition := callIndexedTool(t, ctx, client, indexDefinition, args)
 	c.Assert(definition.Locations, qt.HasLen, 1)
 	c.Assert(definition.Locations[0].URI, qt.Equals, watch.PathURI(dependency))
+	for _, tool := range []string{indexDefinition, indexReferences} {
+		vendorArgs := map[string]any{"uri": definition.Locations[0].URI, "byteOffset": len("package dep\nfunc ")}
+		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: vendorArgs})
+		c.Assert(err, qt.IsNil)
+		assertIndexedSnapshotFailure(t, result, contract.CodeIndexQuery)
+	}
 	c.Assert(os.WriteFile(dependency, []byte("package dep\n// External save.\nfunc Value() int { return 7 }\n"), 0o600), qt.IsNil)
 	definition = callIndexedTool(t, ctx, client, indexDefinition, args)
 	c.Assert(definition.Locations, qt.HasLen, 1)

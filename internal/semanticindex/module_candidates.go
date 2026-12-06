@@ -30,6 +30,8 @@ type moduleLocation struct {
 // supply the prefix from a different module path or a local directory. Record
 // the download state for the selected modules and for competing providers.
 func externalModuleScope(b *keyBuilder, order []packageInput, environment []string, maxFiles int) (moduleInputScope, error) {
+	// Vendor selection has no competing module-cache providers. The workspace
+	// mapping is checked independently by the loader and publisher.
 	if b.workspace == nil || b.vendorRoot != "" {
 		return moduleInputScope{}, nil
 	}

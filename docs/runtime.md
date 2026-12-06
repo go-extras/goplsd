@@ -162,7 +162,10 @@ indexed build flags, unknown gopls settings, alternate module files, arbitrary
 overlays, tool executors, and writable module modes are refused.
 
 Vendor mode reads `vendor/modules.txt` from the SDK-selected vendor tree and
-checks saved vendor sources within the attachment's allowed roots. The SDK
+checks saved vendor sources within the attachment's allowed roots. Definition
+and references queries start in main-module files. Results can include vendored
+declarations. Both operations return `unsupported_index_query` when the query
+starts in a vendor file. The SDK
 rejects missing or inconsistent vendor metadata when the selected graph needs
 it. Repair the vendor tree before retrying. Reconnect after changes to workspace
 membership, the profile, or the target of a vendor alias. Missing workspace

@@ -473,6 +473,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 			return Publication{}, err
 		}
 	}
+	if err := p.selection.verifyVendorModulePaths(); err != nil {
+		return Publication{}, err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -671,8 +674,12 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		}
 		p.File = logical(s.root, path)
 	}
-	if _, ok := s.selection.SourceLocation(s.root, p.File); !ok || p.Offset < 0 {
+	path, ok := s.selection.SourceLocation(s.root, p.File)
+	if !ok || p.Offset < 0 {
 		return Result{}, errors.New("invalid query source")
+	}
+	if s.selection.VendorRoot != "" && watch.Within(s.selection.VendorRoot, path) {
+		return Result{}, ErrUnsupported
 	}
 	var selected selectedOccurrence
 	var selectedPackage string
