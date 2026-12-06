@@ -374,6 +374,8 @@ The frozen #44 threshold for indexed p95 is 300 ms.
 | --- | ---: | ---: | ---: | ---: |
 | Definition | 1 | 50 | 157.99 / 248.83 | 44.47 / 59.42 |
 | Definition | 8 | 400 | 119.10 / 200.63 | 216.52 / 596.66 |
+| References | 1 | 50 | 115.82 / 233.60 | 134.09 / 317.15 |
+| References | 8 | 400 | 109.14 / 194.25 | 806.04 / 1,819.17 |
 
 Definition at one request per agent met the absolute limit. All 100 answers
 matched the oracle. Every indexed request attempted one checkout proof. In
@@ -391,7 +393,25 @@ scanned once for all eight calls.
 [Raw concurrent cells](../research/qualification/results/indexed-vendor-post-definition-r8-linux-amd64.json)
 and [validated summary](../research/qualification/results/indexed-vendor-post-definition-r8-linux-amd64-summary.json).
 
-Both references cohorts and the filesystem fallback comparison remain in scope.
+References at one request per agent met the limit, and all 100 answers
+matched the oracle. Each indexed request attempted one checkout proof. In
+each cell, five contexts used the snapshot journal and the other five each
+completed one full scan.
+[Raw references cells](../research/qualification/results/indexed-vendor-post-references-r1-linux-amd64.json)
+and [validated summary](../research/qualification/results/indexed-vendor-post-references-r1-linux-amd64-summary.json).
+
+Concurrent references met the limit, and all 800 answers matched the oracle.
+Each indexed cell logged 80 proof attempts and 64–70 joins with zero timeouts.
+Five contexts used the snapshot journal, and each of the other five scanned
+once for eight calls.
+[Raw concurrent references cells](../research/qualification/results/indexed-vendor-post-references-r8-linux-amd64.json)
+and [validated summary](../research/qualification/results/indexed-vendor-post-references-r8-linux-amd64-summary.json).
+
+All four cohorts met the indexed p95 limit on Linux and matched all 1,800
+warm answers against the native oracle. Shared gopls had lower latency for
+one definition per agent. Indexed had lower p50 and p95 in the other three
+cohorts. The main-table comparison on a filesystem without the snapshot
+journal remains in scope.
 
 ## Reproduction
 
