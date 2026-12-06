@@ -48,9 +48,16 @@ def cell_p95(row):
 
 
 def restored(row):
-    """Report whether a measured service read the previous life's artifacts."""
+    """Report whether a measured service read a store its previous life filled.
+
+    The previous life must have saved artifacts and stopped with nothing
+    pending, failed, or dropped; the measured service must have read from the
+    store without an error.
+    """
+    saved = (row.get("previousLife") or {}).get("artifactStore") or {}
     service = row.get("service") or {}
-    return service.get("storeHits", 0) > 0 and service.get("storeErrors", 0) == 0
+    return (saved.get("saved", 0) > 0 and all(saved.get(key) == 0 for key in ("pending", "failed", "dropped"))
+            and service.get("storeHits", 0) > 0 and service.get("storeErrors") == 0)
 
 
 # The artifact store's latency criteria, fixed before their runs: the median
@@ -84,7 +91,10 @@ def store_comparison(rows, repeats, after_restart=False):
             row["completeTrials"] == row["attempts"] == repeats and not row["failures"]
             for row in (enabled, disabled))
         if after_restart:
-            valid = valid and enabled["restoredCells"] == repeats
+            # The restored-store rule includes steady memory, so every cell
+            # needs a memory sample.
+            valid = (valid and enabled["restoredCells"] == repeats
+                     and all(row["steadyPSSMiB"]["n"] == repeats for row in (enabled, disabled)))
         comparison = {"scenario": scenario, "contexts": contexts, "cells": enabled["completeTrials"],
                       "afterRestart": after_restart, "valid": valid}
         within = valid
@@ -97,6 +107,8 @@ def store_comparison(rows, repeats, after_restart=False):
         if None not in memory.values():
             comparison["steadyPSSMedianMiB"] = memory
             comparison["memoryRatio"] = memory["enabled"] / memory["disabled"]
+        if after_restart:
+            within = within and comparison["memoryRatio"] <= MAXIMUM_STORE_RATIO
         comparison["withinLimit"] = within
         comparisons.append(comparison)
     return comparisons
@@ -204,6 +216,7 @@ def summarize(raw):
         if arm in benchmark.STORE_ARMS and raw.get("afterRestart"):
             summary["restoredCells"] = sum(restored(row) for row in passed)
             summary["storeHits"] = distribution(row["service"].get("storeHits") for row in passed if "service" in row)
+            summary["storeMisses"] = distribution(row["service"].get("storeMisses") for row in passed if "service" in row)
             summary["typeChecks"] = distribution(row["service"].get("typeChecks") for row in passed if "service" in row)
         scans = [row["warmService"]["indexedInventoryScanDelta"] for row in passed
                  if "warmService" in row]

@@ -381,15 +381,21 @@ before the run that applies it.
   single-operation rule. Batch cells also compare the median of per-cell p50.
 - Criterion: every ratio at most 110%, and the median steady memory with the
   store at most 110% of the median without it.
-- Validity: all ten cells of both arms complete without a failed attempt,
-  and every store cell reads artifacts from the store (store hits above zero,
-  no store errors). The reducer computes this as `artifactStoreComparison`
-  with `afterRestart`.
+- Validity: all ten cells of both arms complete without a failed attempt
+  and with a steady memory sample, and every store cell reopens a filled
+  store: its previous life saved artifacts and stopped with none pending,
+  failed, or dropped, and the measured service read from the store without
+  an error. The reducer computes this, and the memory criterion, as
+  `artifactStoreComparison` with `afterRestart`; the conditions on the
+  previous life and memory were made explicit while the run was being set
+  up, before any result was read.
 - Host and load: as in the single-operation rule.
 - Broker: built from the commit that adds this rule.
 
 Cells above 110% of the store-disabled median and per-cell p95 values are
-reported beside the verdict, as before.
+reported beside the verdict, as before, with store hits, misses, and type
+checks per cell.
+
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both

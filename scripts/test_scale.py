@@ -318,24 +318,25 @@ class ScaleTests(unittest.TestCase):
         self.assertFalse(comparison["withinLimit"])
 
     def test_restored_store_comparison_checks_restoration_and_batch_p50(self):
-        def cell(arm, repeat, low, hits=829):
+        def cell(arm, repeat, low, hits=829, pss=1, failed=0):
             # Ten requests at low and ten at 120 ms: p50 is low, p95 is 120.
             warm = [[{"ms": low if client < 5 else 120, "answerSHA256": "a"}] * 2 for client in range(10)]
             return {
                 "scenario": "saved", "contexts": 10, "arm": arm, "complete": True, "repeat": repeat,
                 "initial": [{"elapsedMs": 100, "pairs": [{"answerSHA256": "a"}]}] * 10,
-                "warm": warm, "steady": [{"pssBytes": 1, "rootProcessCount": 11, "processCount": 11}],
-                "steadyPSSBytes": 1, "peakPSSBytes": 1, "attachCPUSeconds": 1, "warmWallMs": 30,
+                "warm": warm, "steady": [{"pssBytes": pss, "rootProcessCount": 11, "processCount": 11}],
+                "steadyPSSBytes": pss, "peakPSSBytes": pss or 1, "attachCPUSeconds": 1, "warmWallMs": 30,
                 "warmCPUSeconds": 0.1, "oomKills": 0,
+                "previousLife": {"artifactStore": {"saved": 829, "pending": 0, "failed": failed, "dropped": 0}},
                 "service": {"storeHits": hits if arm == "indexed-batch-store" else 0, "storeErrors": 0,
                             "typeChecks": 0},
             }
 
-        def compare(store_low, hits=(829, 829, 829)):
+        def compare(store_low, hits=(829, 829, 829), pss=(1, 1, 1), failed=(0, 0, 0)):
             raw = {"samples": {"warmRoundsPerContext": 2, "clientsPerWorktree": 1}, "afterRestart": True,
                    "observations": [cell("indexed-batch", repeat, 50) for repeat in range(3)]
-                                   + [cell("indexed-batch-store", repeat, store_low, hit)
-                                      for repeat, hit in enumerate(hits)]}
+                                   + [cell("indexed-batch-store", repeat, store_low, hit, size, fail)
+                                      for repeat, (hit, size, fail) in enumerate(zip(hits, pss, failed))]}
             comparison, = scale_indexed_report.store_comparison(scale_indexed_report.summarize(raw), 3, True)
             return comparison
 
@@ -352,6 +353,17 @@ class ScaleTests(unittest.TestCase):
         self.assertFalse(comparison["withinLimit"])
         # A store cell that read nothing from the store measured an empty one.
         comparison = compare(52, hits=(829, 0, 829))
+        self.assertFalse(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+        # So did one whose previous life failed to save part of its artifacts.
+        comparison = compare(52, failed=(0, 3, 0))
+        self.assertFalse(comparison["valid"])
+        # Memory is part of the restored-store criterion.
+        comparison = compare(52, pss=(2, 2, 2))
+        self.assertEqual(comparison["memoryRatio"], 2)
+        self.assertTrue(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+        comparison = compare(52, pss=(1, None, 1))
         self.assertFalse(comparison["valid"])
         self.assertFalse(comparison["withinLimit"])
 
