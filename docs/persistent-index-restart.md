@@ -523,8 +523,17 @@ with the store. This rule was committed before the run that applies it.
   requests per agent; and every answer matching the oracle. The run
   measures only a store that is empty at start; the restored store's
   latency is in the run above.
-- Statistic: the median of the five repeats for each value, as in pass 2
-  and the frozen aggregation; p95 by nearest rank.
+- Statistics, each for its own criterion; p50 and p95 by nearest rank.
+  Store against no store: the median over the five cells of each arm and
+  the ratio of these medians, as pass 2 reduced it, with batch latency per
+  cell over its 80 warm pairs. Frozen gates against shared gopls, as the
+  frozen aggregation states: for each repeat, the ratio of the store cell
+  to the shared cell, and the median of the five ratios; the memory
+  reduction is one minus that median for steady PSS. The 300 ms gate uses
+  the pooled p95 over all 50 or 400 requests of the store arm
+  (`warmOperationMs.p95`), as #44 published it. This bullet was made exact
+  on review after the batch cohort and two 10-to-11 repeats ran, before any
+  single-operation cell and without reading results.
 - Validity: every cell completes and passes its harness checks, every
   store cell saves with no failed or dropped save, and the shared arm keeps
   its steady memory sample. A cell that the kernel stops for memory is
