@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+import copy
 import json
 import os
 from pathlib import Path
@@ -286,6 +287,7 @@ class ScaleTests(unittest.TestCase):
                 "warm": warm, "steady": [{"pssBytes": 1, "rootProcessCount": 11, "processCount": 11}],
                 "steadyPSSBytes": 1, "peakPSSBytes": 1, "attachCPUSeconds": 1, "warmWallMs": 30,
                 "warmCPUSeconds": 0.1, "oomKills": 0,
+                "service": {"artifactStore": {"saved": 1} if arm.endswith("-store") else None},
             }
 
         raw = {
@@ -304,6 +306,14 @@ class ScaleTests(unittest.TestCase):
         self.assertAlmostEqual(comparison["ratio"], 115 / 110)
         self.assertTrue(comparison["valid"])
         self.assertTrue(comparison["withinLimit"])
+
+        # A store cell whose service started without its store measured the
+        # control arm.
+        unavailable = copy.deepcopy(raw)
+        unavailable["observations"][-2]["service"] = {"artifactStoreUnavailable": "database or disk is full (13)"}
+        comparison, = scale_indexed_report.store_comparison(scale_indexed_report.summarize(unavailable), 3)
+        self.assertFalse(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
 
         # Both arms short of the requested repeats in the same way.
         partial = {**raw, "observations": [row for row in raw["observations"] if row["repeat"] != 0]}
@@ -329,7 +339,7 @@ class ScaleTests(unittest.TestCase):
                 "warmCPUSeconds": 0.1, "oomKills": 0,
                 "previousLife": {"artifactStore": {"saved": 829, "pending": 0, "failed": failed, "dropped": 0}},
                 "service": {"storeHits": hits if arm == "indexed-batch-store" else 0, "storeErrors": 0,
-                            "typeChecks": 0},
+                            "typeChecks": 0, "artifactStore": {"saved": 0}},
             }
 
         def compare(store_low, hits=(829, 829, 829), pss=(1, 1, 1), failed=(0, 0, 0)):
