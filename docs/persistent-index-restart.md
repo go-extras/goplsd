@@ -255,6 +255,8 @@ and reports the persister's pending saves and its encode and store times.
 | First correct result, ten attaches, median of five | 15.96 s | 16.00 s | 100% |
 | 10-to-11 CPU, identical worktree, median of five | 3.64 s | 3.66 s | 101% |
 | 10-to-11 CPU, function-body edit, median of five | 7.53 s | 7.78 s | 103% |
+| 10-to-11 CPU minus each pair's ten-only control, identical | 1.53 s | 1.50 s | 98% |
+| 10-to-11 CPU minus each pair's ten-only control, body edit | 5.42 s | 5.67 s | 105% |
 | Batch pair latency p50 / p95 | 194.7 / 245.3 ms | 196.4 / 261.3 ms | 101% / 107% |
 | Differential correctness | | | see below |
 
@@ -277,22 +279,27 @@ Single operations, p95 over 50 or 400 requests per arm:
 | `references` | 8 | repeat | 294 / 333 ms | 462 / 506 ms | 110% |
 | `references` | 8 | pass 2 | 279 / 259 ms | 374 / 382 ms | 102% |
 
+Single pairs of 10-to-11 cells vary more: 83% to 148% for the identical
+worktree and 74% to 110% for the body edit.
+
 Pass 1 failed three of the four cohorts. The two repeats ran on the pass 1
 broker because of those failures, so they are not a balanced sample. Pass 2
-then ran all four cohorts again and all four stayed within 110%.
+then ran all four cohorts again and all four stayed within 110%. In its
+`definition` cohort with one request per agent, though, the store cell's p95
+was higher in all five pairs, by 2% to 30%.
 
-Saving does not explain the pass 1 tails. In each of the 20 store cells of
-pass 2, and in the 10 store cells of the repeats, all 829 payloads were saved
-before the queries started; pass 2 also recorded no pending save at that
-point. Saving the 829 payloads, 52 MB, took 179 to 251 ms of encoding and
+The instrumented runs show no overlap between saving and queries. In each of
+the 20 store cells of pass 2, and in the 10 store cells of the repeats, all
+829 payloads were saved before the queries started; pass 2 also recorded no
+pending save at that point. Pass 1 predates these counters. Saving the 829 payloads, 52 MB, took 179 to 251 ms of encoding and
 253 to 306 ms in SQLite per cell. No query path reads the store: it is used
 only when a package is built.
 
 The tails come from whole cells. In a single-request cohort every agent
 queries at once, so the ten requests of a cell are slow or fast together, and
 the p95 over five cells is the slowest cell. The slow cells had elevated
-attach CPU in the same cell, a sign of load from elsewhere on the shared host,
-and they hit both arms. In the pass 1 `definition` cohort the slow repeat was
+attach CPU in the same cell, which is consistent with other load on the
+shared host but does not prove it, and they occurred in both arms. In the pass 1 `definition` cohort the slow repeat was
 slow without the store too: attach took 32.8 CPU-seconds without the store
 and 39.0 with it, against about 24 elsewhere. In the pass 2 `references`
 cohort with one request per agent the slow cell was the one without the store
@@ -301,8 +308,31 @@ different brokers and host states.
 
 On this host the single-operation criterion is therefore not decided. Pass 1
 and pass 2 disagree by more than the 10% margin, and no mechanism ties the
-store to query latency. Deciding it needs either more cells on a dedicated
-host or a cell-level statistic chosen before the run.
+store to query latency.
+
+### Decision rule for the single-operation criterion
+
+This rule was fixed before the run that decides the criterion, after the
+passes above. It treats the cell, not the request, as the sample, because the
+requests of a cell are not independent.
+
+- Workload: Ptah, ten contexts, the arms `indexed-mcp` and
+  `indexed-mcp-store`, `--operation definition` and `references` at
+  `--rounds 1` and `8`, `--extended --shared-prepared-go-caches`, and
+  `--repeats 10`, so ten cells per arm and cohort with alternating order.
+- Statistic: for every cell, the nearest-rank p95 of its requests, which is
+  its slowest request at one request per agent; for each arm, the median of
+  these cell values.
+- Criterion: in each of the four cohorts, the store arm's statistic is at most
+  110% of the other arm's. All four must pass.
+- Validity: both arms complete all ten cells without a failure, and no cell is
+  excluded. `scripts/scale_indexed_report.py` computes the statistic and the
+  verdict as `artifactStoreComparison`.
+- Host: a Linux amd64 container with 6 CPUs and 12 GiB on a host without
+  other measurement work, recording the host's load average every 30
+  seconds. If the 1-minute load average exceeds 10 during a cohort, that whole
+  cohort runs again, and both runs are published.
+- Broker: built from the commit that adds this rule.
 
 ### End-to-end decision so far
 

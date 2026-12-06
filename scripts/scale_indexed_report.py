@@ -34,6 +34,40 @@ def distribution(values, *, latency=False):
     return summary
 
 
+def cell_p95(row):
+    """Return the nearest-rank p95 of one cell's warm requests.
+
+    At one request per agent a cell has ten requests, so this is its slowest.
+    """
+    values = sorted(query["ms"] for client in row["warm"] for query in client)
+    return values[math.ceil(.95 * len(values)) - 1]
+
+
+# The artifact store's single-operation criterion, fixed before its run:
+# the median over cells of each cell's p95 with the store enabled must stay
+# within 110% of the same statistic with the store disabled.
+STORE_CONTROLS = {benchmark.INDEXED_SINGLE_STORE: benchmark.INDEXED}
+MAXIMUM_STORE_RATIO = 1.10
+
+
+def store_comparison(rows):
+    by_key = {(row["scenario"], row["contexts"], row["arm"]): row for row in rows}
+    comparisons = []
+    for (scenario, contexts, arm), enabled in sorted(by_key.items()):
+        disabled = by_key.get((scenario, contexts, STORE_CONTROLS.get(arm)))
+        if disabled is None or "warmOperationCellP95Ms" not in enabled:
+            continue
+        medians = {"disabled": disabled["warmOperationCellP95Ms"]["median"],
+                   "enabled": enabled["warmOperationCellP95Ms"]["median"]}
+        valid = (enabled["completeTrials"] == disabled["completeTrials"] > 0
+                 and not enabled["failures"] and not disabled["failures"])
+        ratio = medians["enabled"] / medians["disabled"] if valid else None
+        comparisons.append({"scenario": scenario, "contexts": contexts, "cells": enabled["completeTrials"],
+                            "cellP95MedianMs": medians, "ratio": ratio, "valid": valid,
+                            "withinLimit": valid and ratio <= MAXIMUM_STORE_RATIO})
+    return comparisons
+
+
 def validated(row, raw):
     count = row["contexts"]
     rounds = raw["samples"]["warmRoundsPerContext"]
@@ -116,6 +150,9 @@ def summarize(raw):
                      "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])}
         if operation:
             summary["warmOperationMs"] = distribution(queries, latency=True)
+            # The agents of a cell query at once, so its requests are slow or
+            # fast together; this statistic treats the cell as the sample.
+            summary["warmOperationCellP95Ms"] = distribution(cell_p95(row) for row in passed)
             summary["warmDefinitionMs" if operation == "definition" else "warmReferencesMs"] = distribution(
                 [query["operationMs"][operation] for query in operation_samples], latency=True,
             )
@@ -259,6 +296,9 @@ def main():
     data = json.loads(args.input.read_text(encoding="utf-8"))
     rows = summarize(data)
     result = {"observationsSHA256": scale.digest(args.input), "filesystem": data.get("filesystem"), "rows": rows}
+    comparisons = store_comparison(rows)
+    if comparisons:
+        result["artifactStoreComparison"] = comparisons
     if args.trace_log:
         result["traceAttribution"] = trace_attribution(data, args.trace_log)
     scale.dump(args.summary, result)
