@@ -320,6 +320,22 @@ jobs:
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             race=(-race)
           fi
+          if [[ "$RUNNER_OS" == "Windows" ]] && probe_dir=$(mktemp -d "$RUNNER_TEMP/goplsd-probe-XXXXXX"); then
+            pwsh -NoLogo -NoProfile -File ./scripts/sample-windows-native-backend.ps1 \
+              -DoneFile "$(cygpath -w "$probe_dir/done")" \
+              -OutputPath "$(cygpath -w "$probe_dir/samples.jsonl")" >"$probe_dir/sampler.log" 2>&1 &
+            probe_pid=$!
+            finish_probe_sampling() {
+              touch "$probe_dir/done" || return 0
+              if ! wait "$probe_pid"; then
+                echo "::warning::Windows backend observation ended early."
+              fi
+              if [[ -s "$probe_dir/samples.jsonl" ]]; then
+                echo "GOPLSD_NATIVE_PROBE_SAMPLES=$(cygpath -w "$probe_dir/samples.jsonl")" >>"$GITHUB_ENV" || true
+              fi
+            }
+            trap finish_probe_sampling EXIT
+          fi
           # Sustained use has a separate, required run for qualification.
           # Leave no intentional skip for that test in the native smoke log.
           go test "${race[@]}" -json -count=1 -timeout=12m -skip '^TestNativeSoak$' ./internal/... >"dist/native-$TARGET.jsonl" || status=$?
@@ -327,6 +343,15 @@ jobs:
             python scripts/report-native-test-failure.py "dist/native-$TARGET.jsonl" || tail -100 "dist/native-$TARGET.jsonl" || true
             exit "$status"
           fi
+      - name: Preserve Windows backend observations
+        if: ${{ always() && runner.os == 'Windows' && env.GOPLSD_NATIVE_PROBE_SAMPLES != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: windows-native-backend-observations
+          path: ${{ env.GOPLSD_NATIVE_PROBE_SAMPLES }}
+          if-no-files-found: warn
+          retention-days: 30
       - name: Run the sustained workload for one minute
         # Qualification runs this workload for at least 900 seconds, but only
         # on a schedule or a dispatch. One minute on every pull request makes
