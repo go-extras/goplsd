@@ -41,9 +41,13 @@ only if the floor passes every criterion below, and the store must then pass
   manifests, each prepared with the oracle's `prepare` step. That gives clean
   worktrees `w01` and `w02` of one repository, prepared Go build and module
   caches, and the independent gopls answers for the corpus probes.
-- Each round starts a fresh service with a new runtime directory and its own
-  copy of the prepared Go caches. This is a daemon restart with warm Go
-  caches, not a cold machine; the OS file cache is not controlled.
+- Each round starts from its own copy of the prepared Go build cache and
+  reads the prepared module cache, which the service only reads. An
+  unmeasured service first attaches to `w01` and stops, as the daemon before
+  a restart would. The measured service then starts with a new runtime
+  directory and the same Go build cache. This is a daemon restart with warm Go
+  caches and lost semantic state, not a cold machine; the OS file cache is not
+  controlled.
 - Restart cost: the interval from starting the service, through registering
   the repository, to the first indexed MCP attach to `w01` that returns
   oracle-verified definition and references answers for every probe. It is
