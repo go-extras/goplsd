@@ -596,3 +596,47 @@ func TestStoreKeepsANamespaceItCannotCheckpoint(t *testing.T) {
 		t.Fatalf("the WAL's transaction was lost: %v", err)
 	}
 }
+
+// Under repeated churn and restarts the payloads stay within the limit and
+// the files on disk stop growing: freed pages are reused, and the WAL is
+// truncated after checkpoints.
+func TestStoreFilesStayBoundedUnderChurn(t *testing.T) {
+	const (
+		payloadSize = 16 << 10
+		perLife     = 32
+		lives       = 24
+		maxBytes    = 16 * payloadSize
+	)
+	dir := privateDir(t)
+	now := time.Unix(1_800_000_000, 0)
+	setClock(t, &now)
+	var largest int64
+	for life := range lives {
+		store := openStore(t, dir, "build")
+		store.SetMaxBytes(maxBytes)
+		result, err := store.PrunePayloads(t.Context(), 14*24*time.Hour, maxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.KeptBytes > maxBytes {
+			t.Fatalf("life %d kept %d payload bytes, limit %d", life, result.KeptBytes, maxBytes)
+		}
+		// Each life saves new payloads one at a time, as packages change.
+		for number := range perLife {
+			key := fmt.Sprintf("life-%02d-%02d", life, number)
+			if err := store.PutArtifacts(t.Context(), map[string][]byte{key: payloadFor(key, payloadSize)}); err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(time.Second)
+		}
+		closeStore(t, store)
+		if life >= lives/2 {
+			largest = max(largest, result.FileBytes)
+		}
+	}
+	// Twelve lives wrote 6 MiB past the 256 KiB limit, 512 KiB each; the
+	// files stay below twice the limit only if saves keep to it too.
+	if largest > 2*maxBytes {
+		t.Fatalf("database and WAL reached %d bytes with a %d-byte limit", largest, maxBytes)
+	}
+}
