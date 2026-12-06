@@ -208,7 +208,6 @@ type factIndex interface {
 	lookup(file string, offset int) (selectedOccurrence, bool)
 	definition(symbol string) (Span, bool)
 	references(symbol string) []Span
-	hasMappedLocation(symbol string) bool
 	method(symbol string) (methodFact, bool)
 	correspondingMethods(methodFact, func(string) bool) ([]string, methodRefusal)
 }
@@ -217,7 +216,6 @@ type plainFacts struct {
 	byFile              map[string][]occurrence
 	defs                map[string]Span
 	refs                map[string][]Span
-	mapped              map[string]struct{}
 	definitionOverrides map[string]map[int]string
 	methods             methodIndex
 }
@@ -941,14 +939,11 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 		return key
 	}
 	add := func(ident *ast.Ident, key string, declared, includeSite, instantiated bool) (Span, int) {
+		// Locations name the physical file and its bytes. Like native gopls,
+		// the index ignores //line directives: a directive is a comment in the
+		// indexed bytes and never selects another file or position.
 		start := fset.PositionFor(ident.Pos(), false)
 		end := fset.PositionFor(ident.End(), false)
-		if key != "" && (start != fset.PositionFor(ident.Pos(), true) || end != fset.PositionFor(ident.End(), true)) {
-			if a.mapped == nil {
-				a.mapped = make(map[string]struct{})
-			}
-			a.mapped[key] = struct{}{}
-		}
 		body := data[start.Filename]
 		location := Span{
 			File:        start.Filename,
@@ -1078,11 +1073,6 @@ func (a *plainFacts) definition(symbol string) (Span, bool) {
 
 func (a *plainFacts) references(symbol string) []Span {
 	return a.refs[symbol]
-}
-
-func (a *plainFacts) hasMappedLocation(symbol string) bool {
-	_, ok := a.mapped[symbol]
-	return ok
 }
 
 func (a *plainFacts) method(symbol string) (methodFact, bool) {

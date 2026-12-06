@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -774,24 +775,82 @@ func use(closer Closer, file File, constrained Constrained[string], getter IntGe
 	}
 }
 
-func TestMappedOccurrencesCannotClaimCompleteResults(t *testing.T) {
+// A malformed directive is a syntax error. The package is refused instead of
+// being indexed with guessed positions.
+func TestMalformedLineDirectiveRefusesPackage(t *testing.T) {
+	for _, directive := range []string{"//line broken.go:0", "//line broken.go:x"} {
+		batch := &packageBatch{
+			fset: token.NewFileSet(), packages: make(map[string]*types.Package),
+			artifacts: make(map[string]*artifact), stats: &Work{StageNanos: make(map[string]int64)}, layout: "plain",
+		}
+		_, err := batch.check(packageVersion{
+			input:   packageInput{Name: "fixture", ImportPath: "fixture"},
+			sources: []source{{name: "fixture.go", data: []byte("package fixture\n" + directive + "\nfunc F() {}\n")}},
+		})
+		if err == nil || !strings.Contains(err.Error(), "invalid line number") {
+			t.Fatalf("%s: check error = %v, want invalid line number", directive, err)
+		}
+	}
+}
+
+// Native gopls ignores //line directives and reports the physical file and its
+// UTF-16 columns. The index must give the same spans, so a directive can neither
+// move a result nor name another file.
+func TestLineDirectivesKeepPhysicalLocations(t *testing.T) {
 	const text = `package fixture
 func Plain() {}
 func Before() { Plain() }
 //line original.go:40:1
 func Mapped() { Plain() }
+/*line other.go:7:9*/func Inline() { Mapped() }
+//line /absolute/missing.go:100
+var Wide = "😀é"; var Target = Wide + Wide
+//line is not a directive without a line number
+func Invalid() { Inline() }
 `
-	for _, name := range []string{"plain", "dense", "postings"} {
-		t.Run(name, func(t *testing.T) {
-			index := queryFixture(t, name, text)
-			if _, err := index.Lookup(t.Context(), fixtureQuery(text, "Plain()", 0), true); err == nil {
-				t.Fatal("reporting complete references would hide source mapping")
-			}
-			if _, err := index.Lookup(t.Context(), fixtureQuery(text, "Mapped()", 0), false); err == nil {
-				t.Fatal("mapped definition incorrectly used its physical location")
-			}
-			if _, err := index.Lookup(t.Context(), fixtureQuery(text, "Before()", 0), true); err != nil {
-				t.Fatal(err)
+	// The fixture is meaningful only if the directives move adjusted positions.
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "fixture.go", text, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for identifier, want := range map[string]string{"Mapped": "original.go:40:6", "Inline": "other.go:7:14", "Wide": "missing.go:100"} {
+		// A directive without a column leaves adjusted columns unknown.
+		offset := strings.Index(text, " "+identifier) + 1
+		adjusted := fset.PositionFor(file.FileStart+token.Pos(offset), true)
+		if !strings.HasSuffix(filepath.ToSlash(adjusted.String()), want) {
+			t.Fatalf("%s adjusted position = %s, want suffix %s", identifier, adjusted, want)
+		}
+	}
+	span := func(line, start, end int) Span {
+		return Span{File: "fixture.go", StartLine: line, StartColumn: start, EndLine: line, EndColumn: end}
+	}
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			for _, test := range []struct {
+				anchor     string
+				shift      int
+				references bool
+				want       []Span
+			}{
+				{"Plain()", 0, true, []Span{span(1, 5, 10), span(2, 16, 21), span(4, 16, 21)}},
+				{"Mapped()", 0, false, []Span{span(4, 5, 11)}},
+				{"Mapped()", 0, true, []Span{span(4, 5, 11), span(5, 37, 43)}},
+				{"Inline()", 0, false, []Span{span(5, 26, 32)}},
+				{"Inline()", 0, true, []Span{span(5, 26, 32), span(9, 17, 23)}},
+				// A surrogate pair and a two-byte rune precede the uses of Wide.
+				{"Wide + Wide", 0, true, []Span{span(7, 4, 8), span(7, 31, 35), span(7, 38, 42)}},
+				{"Target", 0, false, []Span{span(7, 22, 28)}},
+				{"Invalid()", 0, false, []Span{span(9, 5, 12)}},
+			} {
+				result, err := index.Lookup(t.Context(), fixtureQuery(text, test.anchor, test.shift), test.references)
+				if err != nil {
+					t.Fatalf("%s references=%t: %v", test.anchor, test.references, err)
+				}
+				if !slices.Equal(result.Locations, test.want) {
+					t.Fatalf("%s references=%t = %+v, want %+v", test.anchor, test.references, result.Locations, test.want)
+				}
 			}
 		})
 	}

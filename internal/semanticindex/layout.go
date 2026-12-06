@@ -35,7 +35,6 @@ type denseFacts struct {
 	postings            []byte
 	encoded             bool
 	refCount            int
-	mapped              map[string]struct{}
 	methods             methodIndex
 }
 
@@ -81,7 +80,6 @@ func pack(a *plainFacts, compressed bool) (*denseFacts, error) {
 		symbols:   []string{""},
 		defs:      make(map[uint32]coordinate, len(a.defs)),
 		encoded:   compressed,
-		mapped:    a.mapped,
 		methods:   a.methods,
 	}}
 	for number, file := range d.files {
@@ -214,11 +212,6 @@ func (d *denseFacts) references(symbol string) []Span {
 
 func (d *denseFacts) postingBytes() int {
 	return len(d.postings) + 20*len(d.refs)
-}
-
-func (d *denseFacts) hasMappedLocation(symbol string) bool {
-	_, ok := d.mapped[symbol]
-	return ok
 }
 
 func (d *denseFacts) method(symbol string) (methodFact, bool) {

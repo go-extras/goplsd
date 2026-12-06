@@ -60,9 +60,11 @@ saved files. Go test variants are excluded by default. A separate profile with
 that scope in every result. It supports definition and complete references only
 for the documented symbol slice. Exact method correspondence includes supported aliases,
 generic instantiations, structural interfaces, promoted methods, pointer/value
-method sets, and package-private names. Constraint interfaces, function-local
-named type identities, source mappings, unsupported profiles, and
-changing/over-budget graphs fail explicitly. Diagnostics,
+method sets, and package-private names. As in native gopls, `//line`
+directives do not move results: locations name the physical file and range.
+Constraint interfaces, function-local named type identities, cgo packages,
+malformed line directives, unsupported profiles, and changing/over-budget
+graphs fail explicitly. Diagnostics,
 refactoring, unsaved overlays, and other native tools require ordinary
 `goplsd mcp` or explicit editor attachment. Direct gopls remains the lower
 latency choice for some single warm lookups; indexed batching and shared
