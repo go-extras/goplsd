@@ -300,8 +300,44 @@ performed eight full scans. The table therefore reflects both proof paths
 within each cell. [Raw Linux cells](../research/qualification/results/indexed-vendor-post-clean-linux-amd64.json)
 and [validated summary](../research/qualification/results/indexed-vendor-post-clean-linux-amd64-summary.json).
 
-Diverged worktrees, the 10-to-11 incremental CPU and individual latency
-cohorts, and the filesystem fallback comparison remain in scope.
+### Ten diverged worktrees on tmpfs
+
+Five alternating pairs repeated the comparison after editing four Go files in
+separate packages and adding a new Go file per worktree. The ten worktrees
+had distinct edits. Each cell opened a fresh daemon with the worktrees
+already changed. The driver reused the same paths and prepared Go caches
+across rounds. All ten cells completed and all 1,000 pairs matched the
+oracle, including 400 warm pairs per arm. Every cell recorded steady PSS.
+
+| Arm | Ten initializations and probes, median s | Pooled warm p50 / p95, ms | Steady tree PSS, median MiB | Warm product CPU, median s |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed batch | 29.58 | 129.38 / 221.63 | 633.78 | 8.23 |
+| Retained shared gopls | 38.94 | 210.44 / 474.86 | 12,841.52 | 19.30 |
+
+| Round | First arm | Indexed initialization and probes, s | Shared gopls initialization and probes, s | Indexed / shared attach CPU, s |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Indexed batch | 150.91 | 40.85 | 1,357.10 / 297.56 |
+| 2 | Shared gopls | 29.61 | 40.24 | 45.97 / 300.89 |
+| 3 | Indexed batch | 29.31 | 38.86 | 45.84 / 295.59 |
+| 4 | Shared gopls | 29.34 | 38.56 | 45.77 / 293.25 |
+| 5 | Indexed batch | 29.58 | 38.94 | 46.14 / 295.39 |
+
+The first indexed attach cohort on the new paths took 3.69 times as long as
+shared gopls. Subsequent rounds reused the Go build cache for those paths
+and indexed completed earlier in all four. The aggregate counts of metadata
+jobs (10), compiler export loads (543), and type checks (951) stayed the same
+in each indexed round. The first indexed cohort used 1,357.10 CPU-s and the
+others used 45.77–46.14 CPU-s. This reproduces the first-use pattern observed
+in the separate [Go export-path control](indexed-target-measurements.md#go-export-work-after-a-checkout-path-changes),
+which counted compiler invocations on a new absolute checkout path.
+
+As in the clean tmpfs run, every indexed cell recorded eight proof attempts
+per context. Five contexts completed no full scans and five completed eight
+scans each. [Raw Linux cells](../research/qualification/results/indexed-vendor-post-diverged-linux-amd64.json)
+and [validated summary](../research/qualification/results/indexed-vendor-post-diverged-linux-amd64-summary.json).
+
+The 10-to-11 incremental CPU and individual latency cohorts and the filesystem
+fallback comparison remain in scope.
 
 ## Reproduction
 
