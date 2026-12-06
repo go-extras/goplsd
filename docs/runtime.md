@@ -260,8 +260,13 @@ supports aliases, generic receiver instantiations, and anonymous structural
 interfaces whose complete method sets can be serialized. Constraint interfaces
 and signatures that depend on function-local named types remain
 `unsupported_index_query`; the index does not substitute printed type names for
-semantic identity. Definitions outside the selected checkout can also return
-`unsupported_index_query`. Like native gopls, the index ignores `//line` and
+semantic identity. Supported definitions can point into the selected SDK,
+module-cache version, or local replacement. A reference query can include
+that declaration while searching references in the loaded workspace packages.
+Dependency locations are read-only results. The
+[dependency definition report](indexed-dependency-definitions.md) describes
+the verified source and cache boundaries. Like native gopls, the index ignores
+`//line` and
 `/*line*/` directives: a result names the physical file that contains the
 identifier, with its physical line and UTF-16 range. A directive cannot move a
 result to another file or grant access to the path it names, whether that path
