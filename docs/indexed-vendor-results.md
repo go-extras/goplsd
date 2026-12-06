@@ -336,8 +336,35 @@ per context. Five contexts completed no full scans and five completed eight
 scans each. [Raw Linux cells](../research/qualification/results/indexed-vendor-post-diverged-linux-amd64.json)
 and [validated summary](../research/qualification/results/indexed-vendor-post-diverged-linux-amd64-summary.json).
 
-The 10-to-11 incremental CPU and individual latency cohorts and the filesystem
-fallback comparison remain in scope.
+### CPU for the eleventh worktree on Linux
+
+Five alternating rounds on tmpfs used the same broker, backend, and workload
+as the Linux batch comparisons. Each round measured ten background agents
+alone, then with one additional identical worktree or one with a function-body
+edit. The increment subtracts each arm's same-round ten-only control. The
+table gives whole product-tree CPU medians and ranges in CPU seconds.
+
+| Scenario | Indexed MCP, CPU-s | Retained shared gopls, CPU-s | Indexed share |
+| --- | ---: | ---: | ---: |
+| Ten-only background control | 1.83 (1.72–1.87) | 0.99 (0.98–1.01) | — |
+| Increment for an identical worktree | 1.93 (1.80–1.95) | 27.95 (21.89–30.35) | **6.9%** |
+| Increment for a worktree with a body edit | 4.79 (4.63–4.83) | 28.80 (22.23–29.36) | **16.6%** |
+
+Both scenarios met the #44 limit of half of the shared daemon's incremental
+CPU in every round. The per-round ratios were 6.2–8.6% for the identical
+worktree and 16.2–20.8% with a body edit. All 30 cells completed and all 940
+query pairs matched the oracle, including 300 background pairs and 40 initial
+pairs from the added worktrees.
+
+During the measured interval, the snapshot journal avoided both full scans
+for five of the ten background contexts in each indexed cell. The other five
+performed two full scans each. The added context performed four full scans
+in each cell that included an eleventh worktree.
+[Raw Linux cells](../research/qualification/results/indexed-vendor-post-boundary-linux-amd64.json)
+and [validated summary](../research/qualification/results/indexed-vendor-post-boundary-linux-amd64-summary.json).
+
+The individual latency cohorts and the filesystem fallback comparison remain
+in scope.
 
 ## Reproduction
 
