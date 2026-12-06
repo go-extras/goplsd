@@ -23,7 +23,18 @@ The flag takes an existing private directory. The service opens the store
 before it accepts connections and fails to start if the store cannot be
 opened, for example because another service owns it. Its namespace is the
 SHA-256 of the running executable, so every goplsd build gets its own
-database. All index engines of the service share one persister: they restore
+database.
+
+An upgrade can replace the executable's path while an older service still
+runs, and that service must not save under the new build's namespace. On
+Linux the service digests `/proc/self/exe`, which is the running image even
+after its path changed. On macOS it digests the file at the executable's path
+only if that file has the device and inode of the file mapping the program
+text, and fails to start otherwise. On Windows and other platforms the flag is
+refused, because the service cannot yet tell whether the file at that path is
+the running program.
+
+All index engines of the service share one persister: they restore
 a package from the store when it is missing from memory and save the packages
 they type-check, as the [artifact format notes](semantic-artifact-format.md#restoring-in-the-engine)
 describe. When the service stops, the persister finishes queued saves for up

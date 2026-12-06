@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/artifactstore"
@@ -17,6 +16,10 @@ import (
 // artifactQueueDepth bounds the publications waiting to be saved. A full
 // queue drops a batch; its packages are type-checked after the next restart.
 const artifactQueueDepth = 64
+
+// errUnidentifiedExecutable means the service cannot tell which file holds
+// the program it runs, so it cannot name the build that writes artifacts.
+var errUnidentifiedExecutable = errors.New("cannot identify the running executable")
 
 // artifactStore adapts the experimental SQLite store to the semantic engine.
 type artifactStore struct{ store *artifactstore.Store }
@@ -46,6 +49,10 @@ func openPersister(ctx context.Context, dir string) (*semanticindex.Persister, f
 	if err != nil {
 		return nil, nil, fmt.Errorf("identify the executable for the artifact store: %w", err)
 	}
+	return openPersisterIn(ctx, dir, namespace)
+}
+
+func openPersisterIn(ctx context.Context, dir, namespace string) (*semanticindex.Persister, func() error, error) {
 	store, err := artifactstore.Open(ctx, dir, namespace)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the experimental artifact store: %w", err)
@@ -58,12 +65,12 @@ func openPersister(ctx context.Context, dir string) (*semanticindex.Persister, f
 	}, nil
 }
 
+// executableNamespace digests the file of the running program. The path
+// from os.Executable is not enough: an upgrade can replace it while an older
+// daemon still runs, and that daemon would then save its artifacts under the
+// new build's namespace.
 func executableNamespace() (_ string, err error) {
-	path, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	file, err := os.Open(path) // #nosec G304 -- the running executable, not caller input.
+	file, err := openRunningExecutable()
 	if err != nil {
 		return "", err
 	}

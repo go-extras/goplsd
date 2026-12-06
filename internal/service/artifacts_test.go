@@ -44,9 +44,11 @@ func TestIndexedMCPRestoresArtifactsAfterRestart(t *testing.T) {
 	// when it is done, as Run does.
 	lifetime := func() ([][]indexLocation, IndexStatus) {
 		t.Helper()
-		persister, closeStore, err := openPersister(ctx, dir)
+		// A fixed namespace keeps the test on platforms that refuse to
+		// identify the executable.
+		persister, closeStore, err := openPersisterIn(ctx, dir, "test-build")
 		c.Assert(err, qt.IsNil)
-		_, _, err = openPersister(ctx, dir)
+		_, _, err = openPersisterIn(ctx, dir, "test-build")
 		c.Assert(err, qt.ErrorIs, artifactstore.ErrOwned)
 		s, _ := testServiceWith(t, base, persister)
 		runtimeDir := serveTestService(t, ctx, s)
