@@ -174,9 +174,11 @@ attach restored packages from the store without a store error.
 A container with 6 CPUs and 12 GiB of memory on a shared host. Unlike the
 floor run, the prepared worktrees, caches, and runtime directories are all on
 the container's disk, so absolute times differ from the floor table; each pair
-compares arms on the same disk. The three runs used the same fixtures and Go
+compares arms on the same disk. Runs 1 to 3 used the same fixtures and Go
 code; runs 2 and 3 rebuilt the broker from a later commit that changed only
-the harness. Every answer in every pair matched the oracle. Medians of five
+the harness. Run 4 measured the schema 2 store with its size and age bounds
+(#192) and the replacement of damaged payloads (#194), with a broker built
+from 1ecbb19. Every answer in every pair matched the oracle. Medians of five
 pairs, service start plus first attach:
 
 | Corpus | Run | Disabled | Enabled | Saving, wall / CPU | Steady memory, disabled / enabled |
@@ -184,11 +186,13 @@ pairs, service start plus first attach:
 | `golang/tools` | 1 | 0.23 + 2.05 s | 0.29 + 1.16 s | 40% / 37% | not measured |
 | `golang/tools` | 2 | 0.29 + 2.22 s | 0.34 + 1.44 s | 31% / 33% | not recorded |
 | `golang/tools` | 3 | 0.24 + 2.15 s | 0.30 + 1.35 s | 33% / 35% | 117 / 69 MiB |
+| `golang/tools` | 4 | 0.23 + 2.22 s | 0.28 + 1.09 s | 41% / 35% | 115 / 65 MiB |
 | Ptah | 1 | 0.29 + 8.21 s | 0.29 + 4.09 s | 48% / 45% | not measured |
 | Ptah | 2 | 0.24 + 8.60 s | 0.31 + 4.77 s | 42% / 42% | not recorded |
 | Ptah | 3 | 0.41 + 15.78 s | 0.52 + 10.50 s | 45% / 42% | 445 / 203 MiB |
+| Ptah | 4 | 0.23 + 7.91 s | 0.29 + 4.01 s | 48% / 43% | 440 / 196 MiB |
 
-All three runs meet the wall and CPU criteria on both corpora, but the margin
+All four runs meet the wall and CPU criteria on both corpora, but the margin
 on `golang/tools` is small: runs 2 and 3 saved 31% and 33% of wall time
 against the 30% threshold. Run 1 passed the timing criteria before memory
 sampling was added. Run 3 passed both timing and memory. Run 2's summary is
@@ -224,7 +228,18 @@ separate live heap from heap that the Go runtime has not yet returned after
 type checking, so part of that difference may be timing. The criterion only
 requires the enabled arm to stay within 110%.
 
-Raw pairs and the reduced summaries of all three runs are in
+Run 4, with schema 2, passed timing and memory on both corpora. Its pairs
+saved 36% to 60% of wall time and 33% to 46% of CPU on `golang/tools`, and
+45% to 52% and 42% to 47% on Ptah. The disabled Ptah attach ranged from
+7.8 s to 8.7 s, so the host was quieter than in run 3. Every enabled attach
+restored 216 and 829 packages without a type check. The store held 10.7 MB
+and 51.9 MB, about 0.2 MB more on Ptah than with schema 1, which is the use
+table. Starting with the store took 50 to 60 ms longer than without it in
+the medians; besides hashing the executable and opening the database, the
+start now prunes other builds' databases and unused payloads, of which this
+run had none.
+
+Raw pairs and the reduced summaries of all four runs are in
 [research/qualification/results](../research/qualification/results/README.md).
 
 ### The #44 criteria with the store enabled
@@ -419,9 +434,13 @@ restored all 829, with no store miss, no type check, and no new save.
 Every ratio is within 110%, so queries on a restored store pass. The slowest
 cells of `references` at 8 per agent were 173 and 186 ms with the store and
 143 ms without it; the rule reports them but does not decide on them. With
-the store, ten attaches took 7.3 to 7.4 seconds in total instead of 10.0,
+the store, the ten attaches took 7.3 to 7.4 seconds in total instead of 10.0,
 and 10.7 CPU seconds instead of 14.2, for the single-request cohorts; the
-batch cohort took 6.7 instead of 9.3 seconds.
+batch cohort took 6.7 instead of 9.3 seconds. These totals add up the ten
+sequential attaches and their first oracle queries; they exclude the
+service's start and registration and the previous life. Steady memory is
+the median of five samples taken 3 s after the attaches, with the clients
+still connected, not a long-running hold.
 
 This run used the schema 1 store. The size and age bounds of #192 add a use
 table and later saves; they were not measured end to end.
