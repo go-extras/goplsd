@@ -116,7 +116,12 @@ func Open(ctx context.Context, dir, namespace string) (_ *Store, err error) {
 	if err := file.Close(); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", base+".db?_busy_timeout=10000&_journal_mode=WAL&_synchronous=FULL&_foreign_keys=1")
+	// _txlock=immediate makes every transaction that is not read-only take
+	// the write lock when it begins. SQLite does not call the busy handler
+	// when a reader upgrades to a writer, and in WAL mode a reader may hold
+	// the write lock briefly while it recovers the index header, so a write
+	// transaction that read first could fail at once with SQLITE_BUSY.
+	db, err := sql.Open("sqlite", base+".db?_busy_timeout=10000&_journal_mode=WAL&_synchronous=FULL&_foreign_keys=1&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -264,8 +269,9 @@ func (s *Store) PublishRoot(ctx context.Context, name string, manifest []byte, k
 
 // Root returns the published root called name, or ErrNotFound.
 func (s *Store) Root(ctx context.Context, name string) (result Root, err error) {
-	// One read transaction sees one committed root and its keys.
-	tx, err := s.db.BeginTx(ctx, nil)
+	// One read transaction sees one committed root and its keys. It must be
+	// read-only, or it would take the write lock.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Root{}, err
 	}
