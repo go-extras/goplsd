@@ -42,6 +42,36 @@ def slope(points):
     return sum((x - x_mean) * (y - y_mean) for x, y in points) / denominator
 
 
+def store_summary(raw, phases, named, edits):
+    """Summarize the artifact store's files and writer across a store run."""
+    if any("storeFiles" not in phase for phase in phases) or "storeFiles" not in raw:
+        raise ValueError("a store run lacks file samples")
+    writer = raw["finalService"].get("artifactStore")
+    begin_writer = named["begin"]["service"].get("artifactStore")
+    if not writer or not begin_writer:
+        raise ValueError("a store run lacks the service's artifact store status")
+    if writer.get("pending", 0) != 0:
+        raise ValueError("the artifact store still had pending saves at the end")
+    points = [(phase["elapsedSeconds"], phase["storeFiles"].get("db", 0))
+              for phase in phases if phase["phase"] in {"begin", "churn", "end"}]
+    halfway = len(points) // 2
+    whole, late = slope(points), slope(points[halfway:])
+    saved = writer["saved"] - begin_writer["saved"]
+    return {
+        "beginBytes": named["begin"]["storeFiles"],
+        "endBytes": named["end"]["storeFiles"],
+        "afterIdleBytes": named["after-idle"]["storeFiles"],
+        "peakBytes": raw["storeFiles"]["peakBytes"],
+        "afterStopBytes": raw["storeFiles"]["afterStopBytes"],
+        "databaseSlopeMiBPerHour": whole * 3600 / MIB if whole is not None else None,
+        "lateDatabaseSlopeMiBPerHour": late * 3600 / MIB if late is not None else None,
+        "savedDuringChurn": saved,
+        "savedPerEdit": saved / len(edits) if edits else None,
+        "writer": writer,
+        "restore": {key: raw["finalService"].get(key, 0) for key in ("storeHits", "storeMisses", "storeErrors")},
+    }
+
+
 def summarize(raw, *, smoke=False):
     if raw.get("status") != "complete":
         raise ValueError("churn observation is not complete")
@@ -122,7 +152,7 @@ def summarize(raw, *, smoke=False):
     observed_peaks.extend(sample["memory"]["bytes"] for sample in idle)
     retained = [phase["service"].get("retainedGraphBytes") for phase in phases]
     retained = [value for value in retained if value is not None]
-    return {
+    summary = {
         "qualified": not smoke,
         "observationSHA256": None,
         "corpus": raw["corpus"],
@@ -171,6 +201,9 @@ def summarize(raw, *, smoke=False):
             "mathematical absence of unbounded growth."
         ),
     }
+    if workload.get("artifactStore"):
+        summary["artifactStore"] = store_summary(raw, phases, named, edits)
+    return summary
 
 
 def main():

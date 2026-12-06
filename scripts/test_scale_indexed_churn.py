@@ -105,6 +105,56 @@ class ChurnTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "every worktree"):
             report.summarize(raw, smoke=True)
 
+    def test_report_summarizes_the_store_files_and_writer(self):
+        service = {
+            "indexedContexts": 10,
+            "mcpClients": 10,
+            "editorSessions": 1,
+            "nativeSessions": 1,
+            "nativeBackends": 1,
+        }
+        writer = {"saved": 100, "dropped": 0, "failed": 0, "pending": 0}
+
+        def phase(name, elapsed, database, saved):
+            return {"phase": name, "elapsedSeconds": elapsed, "metric": "pssBytes", "medianBytes": 100,
+                    "rangeBytes": [100, 100], "storeFiles": {"db": database, "db-wal": 0, "total": database},
+                    "service": dict(service, artifactStore=dict(writer, saved=saved))}
+
+        final = dict(service, artifactStore=dict(writer, saved=140), storeHits=3)
+        raw = {
+            "status": "complete",
+            "corpus": "sample",
+            "platform": {"os": "Test"},
+            "workload": {"contexts": 10, "agents": 10, "editors": 1,
+                         "durationSeconds": 4, "idleSeconds": 1, "artifactStore": True},
+            "churnElapsedSeconds": 4.1,
+            "idleElapsedSeconds": 1.1,
+            "lifecycle": {
+                "firstOpen": {"clients": [{}] * 10, "service": service},
+                "closed": {"service": dict(service, mcpClients=0)},
+                "reopened": {"clients": [{}] * 10, "service": service},
+            },
+            "edits": [{"worktree": index % 10, "generation": str(index + 2), "answerSHA256": "a" * 64}
+                      for index in range(20)],
+            "memory": [phase("begin", 0, 1 << 20, 100), phase("churn", 1800, 2 << 20, 120),
+                       phase("end", 3600, 3 << 20, 140), phase("after-idle", 4000, 3 << 20, 140)],
+            "idle": [{"memory": {"metric": "pssBytes", "bytes": 100}, "service": service}],
+            "afterIdleQueries": [{"answerSHA256": "b" * 64}] * 10,
+            "finalService": final,
+            "storeFiles": {"peakBytes": {"db": 3 << 20, "db-wal": 1 << 20, "total": 4 << 20},
+                           "afterStopBytes": {"db": 3 << 20, "total": 3 << 20}},
+        }
+        store = report.summarize(raw, smoke=True)["artifactStore"]
+        self.assertAlmostEqual(store["databaseSlopeMiBPerHour"], 2)
+        self.assertEqual(store["savedDuringChurn"], 40)
+        self.assertEqual(store["savedPerEdit"], 2)
+        self.assertEqual(store["peakBytes"]["db-wal"], 1 << 20)
+        self.assertEqual(store["restore"], {"storeHits": 3, "storeMisses": 0, "storeErrors": 0})
+
+        raw["memory"][1] = {key: value for key, value in raw["memory"][1].items() if key != "storeFiles"}
+        with self.assertRaisesRegex(ValueError, "file samples"):
+            report.summarize(raw, smoke=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -138,7 +138,7 @@ def open_clients(stack, args, env, runtime, tree, probes):
     return clients, initial
 
 
-def memory_phase(args, tree, name, elapsed, service=None):
+def memory_phase(args, tree, name, elapsed, service=None, files=None):
     if args.settle_seconds:
         time.sleep(args.settle_seconds)
     samples = []
@@ -149,7 +149,7 @@ def memory_phase(args, tree, name, elapsed, service=None):
     values = [sample["bytes"] for sample in samples]
     if any(value is None for value in values):
         raise RuntimeError(f"{name} memory sample is incomplete")
-    return {
+    phase = {
         "phase": name,
         "elapsedSeconds": elapsed,
         "metric": samples[0]["metric"],
@@ -158,6 +158,9 @@ def memory_phase(args, tree, name, elapsed, service=None):
         "samples": samples,
         "service": service,
     }
+    if files:
+        phase["storeFiles"] = files.sizes()
+    return phase
 
 
 def write_result(path, result):
@@ -234,6 +237,7 @@ def run(args):
             "editIntervalSeconds": args.edit_interval_seconds,
             "memorySampleIntervalSeconds": args.memory_interval_seconds,
             "freshness": "latest saved source; notifications are scheduling hints only",
+            "artifactStore": args.experimental_artifact_store,
         },
         "lifecycle": {},
         "edits": [],
@@ -249,7 +253,16 @@ def run(args):
         runtime = Path(scratch).resolve()
         env = oracle.environment(runtime, args.go, args.prepared)
         env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
-        with disposable_worktrees(args, runtime, env) as roots:
+        files = None
+        if args.experimental_artifact_store:
+            # The service accepts only an existing private directory. Every
+            # edit saves the packages it type-checks, so the store's files
+            # are sampled for the whole service, its final checkpoint
+            # included.
+            args.artifact_store = runtime / "artifacts"
+            args.artifact_store.mkdir(mode=0o700)
+            files = benchmark.StoreFiles(args.artifact_store)
+        with disposable_worktrees(args, runtime, env) as roots, files or nullcontext():
             probes = [shared.probes(root, fixture, expected["variants"]["identical"]) for root in roots]
             originals = [(root / churn["file"]).read_bytes() for root in roots]
             active = [False] * CONTEXTS
@@ -284,7 +297,7 @@ def run(args):
                 result["lifecycle"]["closed"] = {
                     "service": closed,
                     "memory": memory_phase(
-                        args, tree, "agents-closed", time.monotonic() - started_run, closed
+                        args, tree, "agents-closed", time.monotonic() - started_run, closed, files
                     ),
                 }
                 write_result(args.output, result)
@@ -298,7 +311,7 @@ def run(args):
                     write_result(args.output, result)
                     print("lifecycle=reopened", flush=True)
                     churn_started = time.monotonic()
-                    result["memory"].append(memory_phase(args, tree, "begin", 0, state))
+                    result["memory"].append(memory_phase(args, tree, "begin", 0, state, files))
                     cpu_before = tree.cpu_seconds()
                     next_memory = churn_started + args.memory_interval_seconds
                     next_flush = churn_started + args.flush_interval_seconds
@@ -331,7 +344,7 @@ def run(args):
                             state = benchmark.service_state(args, runtime, env)
                             validate_topology(state, len(clients), True)
                             result["memory"].append(memory_phase(
-                                args, tree, "churn", now - churn_started, state
+                                args, tree, "churn", now - churn_started, state, files
                             ))
                             result["memory"][-1]["overlayQueryMs"] = overlay_ms
                             next_memory = now + args.memory_interval_seconds
@@ -361,7 +374,7 @@ def run(args):
                     validate_topology(state, len(clients), True)
                     result["churnCPUSeconds"] = benchmark.cpu_change(cpu_before, cpu_after)
                     result["memory"].append(memory_phase(
-                        args, tree, "end", time.monotonic() - churn_started, state
+                        args, tree, "end", time.monotonic() - churn_started, state, files
                     ))
 
                     idle_started = time.monotonic()
@@ -369,11 +382,14 @@ def run(args):
                     while time.monotonic() - idle_started < args.idle_seconds:
                         now = time.monotonic()
                         if now >= next_idle_sample:
-                            result["idle"].append({
+                            sample = {
                                 "elapsedSeconds": now - idle_started,
                                 "memory": tree.memory(),
                                 "service": benchmark.service_state(args, runtime, env),
-                            })
+                            }
+                            if files:
+                                sample["storeFiles"] = files.sizes()
+                            result["idle"].append(sample)
                             write_result(args.output, result)
                             next_idle_sample = now + args.memory_interval_seconds
                         time.sleep(min(1, max(0, args.idle_seconds - (time.monotonic() - idle_started))))
@@ -381,7 +397,7 @@ def run(args):
                     idle_state = benchmark.service_state(args, runtime, env)
                     validate_topology(idle_state, len(clients), True)
                     result["memory"].append(memory_phase(
-                        args, tree, "after-idle", time.monotonic() - churn_started, idle_state
+                        args, tree, "after-idle", time.monotonic() - churn_started, idle_state, files
                     ))
                     result["afterIdleQueries"] = [
                         benchmark.observe_query(client, selected[0])
@@ -392,6 +408,10 @@ def run(args):
                     result["status"] = "complete"
                     result["elapsedSeconds"] = time.monotonic() - started_run
                     write_result(args.output, result)
+        if files:
+            # The service has stopped, so the WAL was checkpointed at close.
+            result["storeFiles"] = files.report()
+            write_result(args.output, result)
     return result
 
 
@@ -419,6 +439,8 @@ def main():
     parser.add_argument("--trace-log", type=Path)
     parser.add_argument("--editor-log", type=Path)
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--experimental-artifact-store", action="store_true",
+                        help="run the service with a new artifact store and sample its files")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("select a new output file")
