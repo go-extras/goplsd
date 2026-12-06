@@ -409,6 +409,105 @@ func TestStorePrunesOtherNamespaces(t *testing.T) {
 	}
 }
 
+// setClock makes the store see *now as the current time for the test.
+func setClock(t *testing.T, now *time.Time) {
+	clock = func() time.Time { return *now }
+	t.Cleanup(func() { clock = time.Now })
+}
+
+func prune(t *testing.T, store *Store, maxAge time.Duration, maxBytes int64, want PruneResult) {
+	t.Helper()
+	got, err := store.PrunePayloads(t.Context(), maxAge, maxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FileBytes <= 0 {
+		t.Errorf("file bytes %d, want the database size", got.FileBytes)
+	}
+	got.FileBytes = 0
+	if got != want {
+		t.Fatalf("pruned %+v, want %+v", got, want)
+	}
+}
+
+// Payloads not saved or read within the age limit go first, then those used
+// longest ago until the rest fit the byte limit; a root's payloads stay. A
+// read counts from when it happened, even in a store open for weeks, and
+// whether a later write or Close records it.
+func TestStorePrunesUnusedPayloads(t *testing.T) {
+	dir := privateDir(t)
+	day := 24 * time.Hour
+	now := time.Unix(1_800_000_000, 0)
+	setClock(t, &now)
+	store := openStore(t, dir, "build")
+	put(t, store, "unused", "rooted", "read-then-write", "read-late")
+	if _, err := store.PublishRoot(t.Context(), "checkout", []byte("manifest"), []string{"rooted"}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(10 * day)
+	if _, err := store.Artifact(t.Context(), "read-then-write"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, store, "saved-later")
+	now = now.Add(10 * day)
+	if _, err := store.Artifact(t.Context(), "read-late"); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, store)
+
+	now = now.Add(day)
+	store = openStore(t, dir, "build")
+	defer closeStore(t, store)
+	prune(t, store, 14*day, 1<<20, PruneResult{Removed: 1, RemovedBytes: 64, KeptBytes: 4 * 64})
+	// read-then-write and saved-later were last used together; the key
+	// breaks the tie.
+	prune(t, store, 14*day, 200, PruneResult{Removed: 1, RemovedBytes: 64, KeptBytes: 3 * 64})
+	for key, want := range map[string]error{"rooted": nil, "saved-later": nil, "read-late": nil,
+		"unused": ErrNotFound, "read-then-write": ErrNotFound} {
+		if _, err := store.Artifact(t.Context(), key); !errors.Is(err, want) {
+			t.Errorf("%s after pruning: %v, want %v", key, err, want)
+		}
+	}
+}
+
+// With a byte limit, a write first removes the payloads used longest ago.
+// It fails without writing when a root's payloads leave no room.
+func TestStoreKeepsPayloadsWithinTheByteLimit(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	setClock(t, &now)
+	store := openStore(t, privateDir(t), "build")
+	defer closeStore(t, store)
+	store.SetMaxBytes(3 * 64)
+	for _, key := range []string{"a", "b", "c"} {
+		put(t, store, key)
+		now = now.Add(time.Second)
+	}
+	if _, err := store.Artifact(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Second)
+	put(t, store, "d")
+	for key, want := range map[string]error{"a": nil, "b": ErrNotFound, "c": nil, "d": nil} {
+		if _, err := store.Artifact(t.Context(), key); !errors.Is(err, want) {
+			t.Errorf("%s after the write: %v, want %v", key, err, want)
+		}
+	}
+
+	if _, err := store.PublishRoot(t.Context(), "checkout", []byte("manifest"), []string{"a", "c", "d"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, payloads := range []map[string][]byte{{"e": payloadFor("e", 64)}, {"big": payloadFor("big", 4*64)}} {
+		if err := store.PutArtifacts(t.Context(), payloads); !errors.Is(err, ErrFull) {
+			t.Fatalf("write past the limit: %v, want ErrFull", err)
+		}
+	}
+	if _, err := store.Artifact(t.Context(), "e"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a refused write left a payload: %v", err)
+	}
+	// Writing a payload the store holds adds nothing.
+	put(t, store, "a")
+}
+
 // A database left with committed transactions in its WAL, as a killed owner
 // leaves it, is removed only after a checkpoint. If the checkpoint fails,
 // the namespace stays whole.

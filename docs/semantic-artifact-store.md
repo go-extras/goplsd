@@ -98,9 +98,12 @@ killed daemon does not leave a stale owner.
 ## Publication and recovery
 
 The database uses WAL mode with `synchronous=FULL` and foreign keys, as the
-storage study measured it. It has four tables: the metadata, payloads by
-artifact key, roots by name with their generation and manifest, and the
-payload keys each root needs.
+storage study measured it, and `journal_size_limit` truncates the WAL to
+64 MiB after a checkpoint. Schema 2 has five tables: the metadata, payloads
+by artifact key, each payload's size and last use, roots by name with their
+generation and manifest, and the payload keys each root needs. Size and use
+are a table of their own because SQLite rewrites a whole row on update,
+payload included.
 
 - `PutArtifacts` commits a set of payloads in one transaction. A payload is
   immutable: an existing key keeps its first payload.
@@ -109,6 +112,32 @@ payload keys each root needs.
   otherwise it returns `ErrMissingArtifact` and the previous root stays.
 - `Root` reads a root and its keys in one read transaction. `Artifact` returns
   a copy of one payload.
+
+## Size and age bounds
+
+Each changed package leaves its previous payload behind, so a build's
+database would otherwise grow with every edit. A payload's last use is the
+time it was last saved or read, in seconds. Reads do not write: they are
+kept in memory and recorded by the next write transaction or by `Close`, so
+a killed daemon loses the reads since its last save, and those payloads
+look older than they are.
+
+- With `SetMaxBytes`, `PutArtifacts` first removes the payloads used longest
+  ago, other than those it writes, until the new payloads fit. If they still
+  do not fit, it writes nothing and returns `ErrFull`; the persister counts
+  those payloads as failed.
+- `PrunePayloads` removes the payloads not used within an age, and then the
+  ones used longest ago until the rest fit a byte limit.
+- Neither removes a payload a root names. The service publishes no roots, so
+  this is an invariant of the store, not a pin the product uses.
+
+The service sets 1 GiB and runs `PrunePayloads` with 14 days and 1 GiB when
+it opens the store, and logs what was removed with the payload bytes kept
+and the size of the database and WAL. The limit counts payload bytes. The
+file does not shrink when payloads go, because SQLite reuses freed pages,
+so on disk the database stays near its largest size, which the limit bounds,
+plus page overhead, and the WAL near its 64 MiB limit or the largest recent
+transaction.
 
 Payloads are committed before the root that names them, so a crash between
 the two transactions leaves the previous root and some unreferenced payloads.
@@ -133,10 +162,14 @@ with their journal files, and lock files and unrelated files stay. A
 database whose only copy of a committed transaction is in its WAL keeps it
 when the checkpoint fails.
 
+For the bounds, the tests cover removal by age and then by size with a
+root's payload kept, reads counted from when they happened in a store open
+for weeks, a write that first removes the least recently used payload, and
+a write refused with `ErrFull` when a root's payloads leave no room.
+
 The following are not covered yet and belong to later steps of #122: disk
-full, a size or age bound inside one build's database (payloads of changed
-packages are never removed), orphan cleanup, WAL checkpoint policy, rollback
-to an older binary, and native qualification of locking and crash recovery on
+full, measured file sizes under long churn, orphan payloads of a failed
+root publication beyond the size bound, rollback to an older binary, and native qualification of locking and crash recovery on
 every shipped platform. CI runs the tests on Linux, macOS, and Windows.
 
 ## Driver version

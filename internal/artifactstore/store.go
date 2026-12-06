@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,7 +37,7 @@ import (
 
 // schemaVersion changes with any change to the tables below. A database of
 // another schema is refused, never migrated in place.
-const schemaVersion = "1"
+const schemaVersion = "2"
 
 var (
 	// ErrOwned reports that another open store holds the database.
@@ -48,13 +49,27 @@ var (
 	// ErrMissingArtifact reports a root that names a payload the store does
 	// not hold. The previous root is kept.
 	ErrMissingArtifact = errors.New("the root names an artifact the store does not hold")
+	// ErrFull reports payloads that do not fit the byte limit even after the
+	// store removed every payload it may. Nothing was written.
+	ErrFull = errors.New("the artifact store limit leaves no room for these artifacts")
 
 	errNotPrivate = errors.New("the artifact store path is not private to its owner")
 )
 
+// metaTable is created and checked before the rest of the schema, so a
+// database of another schema is refused before its tables are touched.
+const metaTable = `CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT`
+
+// artifact_use keeps each payload's size and when it was last saved or read,
+// in Unix seconds. It is a table of its own because SQLite rewrites a whole
+// row on update, payload included, and reads past a large payload to reach
+// the columns after it.
 var schema = []string{
-	`CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT`,
 	`CREATE TABLE IF NOT EXISTS artifacts(key TEXT PRIMARY KEY, payload BLOB NOT NULL) STRICT`,
+	`CREATE TABLE IF NOT EXISTS artifact_use(
+		key TEXT PRIMARY KEY REFERENCES artifacts(key) ON DELETE CASCADE,
+		size INTEGER NOT NULL, used INTEGER NOT NULL) STRICT, WITHOUT ROWID`,
+	`CREATE INDEX IF NOT EXISTS artifact_use_used ON artifact_use(used, key)`,
 	`CREATE TABLE IF NOT EXISTS roots(name TEXT PRIMARY KEY, generation INTEGER NOT NULL, manifest BLOB NOT NULL) STRICT`,
 	`CREATE TABLE IF NOT EXISTS root_artifacts(
 		root TEXT NOT NULL REFERENCES roots(name) ON DELETE CASCADE,
@@ -75,6 +90,15 @@ type Store struct {
 	// dir is the store directory, and base the path of this namespace's
 	// files without their extension.
 	dir, base string
+	// maxBytes caps the payload bytes PutArtifacts keeps; zero means no
+	// cap. It is guarded by write.
+	maxBytes int64
+
+	// read holds the keys read since their use was last recorded, with the
+	// time of the latest read. Reads do not write; the next write
+	// transaction or Close records them.
+	readMu sync.Mutex
+	read   map[string]int64
 	// write serializes write transactions. SQLite allows one writer, and a
 	// deferred transaction that upgrades to a write can fail at once
 	// instead of waiting for another writer.
@@ -121,7 +145,7 @@ func Open(ctx context.Context, dir, namespace string) (_ *Store, err error) {
 	}()
 	// The lock file's modification time records when the namespace was
 	// last opened, for PruneNamespaces.
-	now := time.Now()
+	now := clock()
 	if err := os.Chtimes(base+".lock", now, now); err != nil {
 		return nil, fmt.Errorf("record artifact store use: %w", err)
 	}
@@ -134,11 +158,14 @@ func Open(ctx context.Context, dir, namespace string) (_ *Store, err error) {
 	if err := file.Close(); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", base+".db?_busy_timeout=10000&_journal_mode=WAL&_synchronous=FULL&_foreign_keys=1")
+	// journal_size_limit truncates the WAL back to 64 MiB after a checkpoint,
+	// so one large save does not leave a large journal behind.
+	db, err := sql.Open("sqlite", base+".db?_busy_timeout=10000&_journal_mode=WAL&_synchronous=FULL&_foreign_keys=1"+
+		"&_pragma=journal_size_limit(67108864)")
 	if err != nil {
 		return nil, err
 	}
-	store := &Store{db: db, lock: lock, dir: dir, base: base}
+	store := &Store{db: db, lock: lock, dir: dir, base: base, read: map[string]int64{}}
 	if err := store.init(ctx, namespace); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
@@ -154,10 +181,8 @@ func lockError(err error) error {
 
 func (s *Store) init(ctx context.Context, namespace string) error {
 	return s.update(ctx, func(tx *sql.Tx) error {
-		for _, statement := range schema {
-			if _, err := tx.ExecContext(ctx, statement); err != nil {
-				return fmt.Errorf("create artifact store schema: %w", err)
-			}
+		if _, err := tx.ExecContext(ctx, metaTable); err != nil {
+			return fmt.Errorf("create artifact store schema: %w", err)
 		}
 		for name, want := range map[string]string{"schema": schemaVersion, "namespace": namespace} {
 			var got string
@@ -171,6 +196,11 @@ func (s *Store) init(ctx context.Context, namespace string) error {
 				return err
 			case got != want:
 				return ErrIncompatible
+			}
+		}
+		for _, statement := range schema {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("create artifact store schema: %w", err)
 			}
 		}
 		return nil
@@ -204,21 +234,123 @@ func (s *Store) PutArtifacts(ctx context.Context, payloads map[string][]byte) er
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
-	return s.update(ctx, func(tx *sql.Tx) error {
-		statement, err := tx.PrepareContext(ctx, `INSERT INTO artifacts(key, payload) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`)
+	read := s.takeReads()
+	now := clock().Unix()
+	err := s.update(ctx, func(tx *sql.Tx) error {
+		// Recorded first, so the room made below goes by the latest use.
+		if err := recordReads(ctx, tx, read); err != nil {
+			return err
+		}
+		if err := s.makeRoom(ctx, tx, keys, payloads); err != nil {
+			return err
+		}
+		insert, err := tx.PrepareContext(ctx, `INSERT INTO artifacts(key, payload) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`)
 		if err != nil {
 			return err
 		}
+		use, err := tx.PrepareContext(ctx, `INSERT INTO artifact_use(key, size, used) VALUES (?, ?, ?)
+			ON CONFLICT(key) DO UPDATE SET used = max(used, excluded.used)`)
+		if err != nil {
+			return errors.Join(err, insert.Close())
+		}
+		closeAll := func(err error) error { return errors.Join(err, insert.Close(), use.Close()) }
 		for _, key := range keys {
 			if key == "" {
-				return errors.Join(errors.New("an artifact needs a key"), statement.Close())
+				return closeAll(errors.New("an artifact needs a key"))
 			}
-			if _, err := statement.ExecContext(ctx, key, payloads[key]); err != nil {
-				return errors.Join(fmt.Errorf("store artifact: %w", err), statement.Close())
+			if _, err := insert.ExecContext(ctx, key, payloads[key]); err != nil {
+				return closeAll(fmt.Errorf("store artifact: %w", err))
+			}
+			if _, err := use.ExecContext(ctx, key, len(payloads[key]), now); err != nil {
+				return closeAll(fmt.Errorf("record artifact use: %w", err))
 			}
 		}
-		return statement.Close()
+		return closeAll(nil)
 	})
+	if err != nil {
+		s.returnReads(read)
+	}
+	return err
+}
+
+// SetMaxBytes caps the payload bytes the store keeps; zero removes the cap.
+// To make room, PutArtifacts removes the payloads used longest ago that no
+// root names and that it is not writing.
+func (s *Store) SetMaxBytes(maxBytes int64) {
+	s.write.Lock()
+	defer s.write.Unlock()
+	s.maxBytes = max(maxBytes, 0)
+}
+
+// makeRoom removes payloads until the new ones among payloads fit the cap,
+// or returns ErrFull.
+func (s *Store) makeRoom(ctx context.Context, tx *sql.Tx, keys []string, payloads map[string][]byte) error {
+	if s.maxBytes == 0 {
+		return nil
+	}
+	writing := make(map[string]bool, len(keys))
+	var incoming int64
+	for _, key := range keys {
+		writing[key] = true
+		var present int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM artifacts WHERE key = ?`, key).Scan(&present)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			incoming += int64(len(payloads[key]))
+		case err != nil:
+			return err
+		}
+	}
+	if incoming == 0 {
+		return nil
+	}
+	if incoming > s.maxBytes {
+		return ErrFull
+	}
+	result, err := evict(ctx, tx, math.MinInt64, s.maxBytes-incoming, writing)
+	if err != nil {
+		return err
+	}
+	if result.KeptBytes > s.maxBytes-incoming {
+		return ErrFull
+	}
+	return nil
+}
+
+// takeReads removes and returns the keys read since their use was last
+// recorded.
+func (s *Store) takeReads() map[string]int64 {
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
+	read := s.read
+	s.read = make(map[string]int64, len(read))
+	return read
+}
+
+// returnReads keeps reads whose use a failed transaction did not record.
+func (s *Store) returnReads(read map[string]int64) {
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
+	for key, at := range read {
+		s.read[key] = max(s.read[key], at)
+	}
+}
+
+// recordReads marks each key as used at the time of its latest read.
+func recordReads(ctx context.Context, tx *sql.Tx, read map[string]int64) error {
+	if len(read) == 0 {
+		return nil
+	}
+	statement, err := tx.PrepareContext(ctx, `UPDATE artifact_use SET used = max(used, ?) WHERE key = ?`)
+	if err != nil {
+		return err
+	}
+	for key, at := range read {
+		if _, err := statement.ExecContext(ctx, at, key); err != nil {
+			return errors.Join(fmt.Errorf("record artifact use: %w", err), statement.Close())
+		}
+	}
+	return statement.Close()
 }
 
 // Artifact returns a copy of the payload stored under key, or ErrNotFound.
@@ -231,7 +363,104 @@ func (s *Store) Artifact(ctx context.Context, key string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read artifact: %w", err)
 	}
+	s.readMu.Lock()
+	s.read[key] = clock().Unix()
+	s.readMu.Unlock()
 	return payload, nil
+}
+
+// PruneResult reports what a prune removed and what stays. KeptBytes counts
+// payload bytes; FileBytes is the database and its journal on disk, which
+// do not shrink when payloads go, because SQLite reuses freed pages.
+type PruneResult struct {
+	Removed      int
+	RemovedBytes int64
+	KeptBytes    int64
+	FileBytes    int64
+}
+
+// PrunePayloads removes the payloads not saved or read within maxAge, and
+// then, while the payloads exceed maxBytes, those used longest ago. A
+// payload a root names stays.
+func (s *Store) PrunePayloads(ctx context.Context, maxAge time.Duration, maxBytes int64) (PruneResult, error) {
+	if maxAge <= 0 || maxBytes <= 0 {
+		return PruneResult{}, errors.New("the artifact store limits must be positive")
+	}
+	read := s.takeReads()
+	cutoff := clock().Add(-maxAge).Unix()
+	var result PruneResult
+	err := s.update(ctx, func(tx *sql.Tx) (err error) {
+		if err := recordReads(ctx, tx, read); err != nil {
+			return err
+		}
+		result, err = evict(ctx, tx, cutoff, maxBytes, nil)
+		return err
+	})
+	if err != nil {
+		s.returnReads(read)
+		return PruneResult{}, err
+	}
+	for _, suffix := range []string{".db", ".db-wal"} {
+		info, err := os.Stat(s.base + suffix)
+		if err == nil {
+			result.FileBytes += info.Size()
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return result, err
+		}
+	}
+	return result, nil
+}
+
+// evict removes payloads, least recently used first, that no root names and
+// that are not in keep, while they were used before cutoff or the payloads
+// exceed maxBytes. KeptBytes in the result counts every payload that stays.
+func evict(ctx context.Context, tx *sql.Tx, cutoff, maxBytes int64, keep map[string]bool) (PruneResult, error) {
+	var result PruneResult
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(sum(size), 0) FROM artifact_use`).Scan(&result.KeptBytes); err != nil {
+		return PruneResult{}, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT key, size, used FROM artifact_use
+		WHERE key NOT IN (SELECT key FROM root_artifacts) ORDER BY used, key`)
+	if err != nil {
+		return PruneResult{}, err
+	}
+	type candidate struct {
+		key  string
+		size int64
+	}
+	var remove []candidate
+	for rows.Next() {
+		var c candidate
+		var used int64
+		if err := rows.Scan(&c.key, &c.size, &used); err != nil {
+			return PruneResult{}, errors.Join(err, rows.Close())
+		}
+		if keep[c.key] {
+			continue
+		}
+		// Candidates come least recently used first, so the first one within
+		// both limits ends the removal.
+		if used >= cutoff && result.KeptBytes <= maxBytes {
+			break
+		}
+		remove = append(remove, c)
+		result.KeptBytes -= c.size
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return PruneResult{}, err
+	}
+	statement, err := tx.PrepareContext(ctx, `DELETE FROM artifacts WHERE key = ?`)
+	if err != nil {
+		return PruneResult{}, err
+	}
+	for _, c := range remove {
+		if _, err := statement.ExecContext(ctx, c.key); err != nil {
+			return PruneResult{}, errors.Join(fmt.Errorf("remove artifact: %w", err), statement.Close())
+		}
+		result.Removed++
+		result.RemovedBytes += c.size
+	}
+	return result, statement.Close()
 }
 
 // PublishRoot replaces the root called name with manifest and the payloads it
@@ -428,7 +657,18 @@ func checkpoint(ctx context.Context, path string) (err error) {
 	return nil
 }
 
-// Close closes the database and releases ownership.
+// Close records the use of the payloads read since the last write, closes
+// the database, and releases ownership. Its error does not leave the store
+// open.
 func (s *Store) Close() error {
-	return errors.Join(s.db.Close(), filelock.Unlock(s.lock), s.lock.Close())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var recorded error
+	if read := s.takeReads(); len(read) > 0 {
+		recorded = s.update(ctx, func(tx *sql.Tx) error { return recordReads(ctx, tx, read) })
+	}
+	return errors.Join(recorded, s.db.Close(), filelock.Unlock(s.lock), s.lock.Close())
 }
+
+// clock is time.Now, replaced in tests to open stores at chosen times.
+var clock = time.Now
