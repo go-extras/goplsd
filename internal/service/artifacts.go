@@ -75,7 +75,8 @@ func openPersister(ctx context.Context, dir string, logger *slog.Logger) (*seman
 }
 
 // startPersister opens the store as openPersisterIn does. When the file
-// system cannot hold the store, because it is full or failing, it returns
+// system has no room for the store, as artifactstore.StorageFailure
+// reports, it returns
 // no persister and the reason, and the service runs without the store: the
 // store only saves work, and after a clean stop SQLite must create the WAL
 // index again, so a full disk would otherwise keep the service from

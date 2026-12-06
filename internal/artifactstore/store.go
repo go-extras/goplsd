@@ -187,21 +187,20 @@ func lockError(err error) error {
 	return ErrOwned
 }
 
-// StorageFailure reports whether err comes from the file system failing to
-// hold the store, because it is full, over quota, or failing, rather than
-// from a refusal such as ErrOwned or ErrIncompatible. SQLite reports a full
-// file system as SQLITE_FULL when a write cannot grow a file, and as an
-// SQLITE_IOERR code when it cannot create the WAL index of a database it
-// opens.
+// StorageFailure reports whether err says that the file system has no room
+// for the store, rather than a refusal such as ErrOwned or ErrIncompatible
+// or another I/O error. It covers the errors observed on a full file
+// system: ENOSPC or EDQUOT from a file operation, SQLITE_FULL when a write
+// cannot grow a file, and SQLITE_IOERR_SHMSIZE when SQLite cannot allocate
+// the WAL index of a database it opens. Other SQLITE_IOERR codes, such as a
+// denied access or a failing lock, are not included.
 func StorageFailure(err error) bool {
 	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
 		return true
 	}
 	if failure, ok := errors.AsType[*sqlite.Error](err); ok {
-		switch failure.Code() & 0xff {
-		case sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR:
-			return true
-		}
+		code := failure.Code()
+		return code&0xff == sqlite3.SQLITE_FULL || code == sqlite3.SQLITE_IOERR_SHMSIZE
 	}
 	return false
 }

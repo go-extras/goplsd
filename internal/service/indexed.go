@@ -185,7 +185,7 @@ type IndexStatus struct {
 	// is enabled.
 	ArtifactStore *semanticindex.PersisterStats `json:"artifactStore,omitempty"`
 	// ArtifactStoreUnavailable says why the service runs without the
-	// configured store, because the file system could not hold it.
+	// configured store, because its file system had no room for it.
 	ArtifactStoreUnavailable string `json:"artifactStoreUnavailable,omitempty"`
 }
 
