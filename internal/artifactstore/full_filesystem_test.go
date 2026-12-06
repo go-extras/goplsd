@@ -86,14 +86,16 @@ func storageFailure(t *testing.T, what string, err error) {
 }
 
 func TestStorageFailureSeparatesTheFileSystemFromRefusals(t *testing.T) {
-	for err, want := range map[error]bool{
-		fmt.Errorf("write: %w", syscall.ENOSPC): true,
-		fmt.Errorf("write: %w", syscall.EDQUOT): true,
-		ErrOwned:                                false,
-		ErrIncompatible:                         false,
-		errNotPrivate:                           false,
-		errors.New("other"):                     false,
-	} {
+	cases := map[error]bool{
+		ErrOwned:            false,
+		ErrIncompatible:     false,
+		errNotPrivate:       false,
+		errors.New("other"): false,
+	}
+	for errno, want := range platformStorageErrors {
+		cases[&os.PathError{Op: "write", Path: "store.db", Err: errno}] = want
+	}
+	for err, want := range cases {
 		if got := StorageFailure(err); got != want {
 			t.Errorf("StorageFailure(%v) = %v, want %v", err, got, want)
 		}
