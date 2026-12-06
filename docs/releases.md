@@ -375,6 +375,20 @@ that profile from the protected release job. Obtain the expected certificate
 subject from the approved publisher before configuring the verification policy.
 [Microsoft Artifact Signing trust models](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-trust-models)
 
+Run the native verifier in PowerShell 7 on Windows with the approved publisher
+subject and the extracted `bin` directory:
+
+```powershell
+./scripts/verify-windows-publisher.ps1 -BinDirectory $packageBin -PublisherSubject $approvedSubject
+```
+
+The verifier checks both executables using Windows Authenticode trust, requires
+an embedded signature and timestamp, and compares the full certificate subject.
+Its JSON evidence identifies the exact file and signer digests for each
+executable. The Windows CI check exercises it with a signed PowerShell fixture,
+a different expected publisher, and the unsigned backend from the
+candidate build. [Microsoft Authenticode verification](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature)
+
 A Windows qualification must sign and timestamp both `goplsd.exe` and
 `gopls.exe` after unsigned reproduction. Regenerate the backend manifest and archive
 digests from those bytes. A fresh Windows runner must verify both signatures
