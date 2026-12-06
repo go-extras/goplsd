@@ -133,7 +133,7 @@ def check_broker(broker, backend, go):
                     status = subprocess.run([broker, "status", "--runtime-dir", str(runtime), "--json"],
                                             capture_output=True, timeout=5)
                     if status.returncode == 0:
-                        assert json.loads(status.stdout)["result"]["instanceId"]
+                        assert isinstance(json.loads(status.stdout)["result"]["manager"], dict)
                         break
                 if time.monotonic() >= deadline:
                     raise TimeoutError("packaged broker readiness expired")
