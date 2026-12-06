@@ -12,6 +12,27 @@ import (
 	"time"
 )
 
+func TestOwnershipDuringTargetInitialization(t *testing.T) {
+	engine := New(Config{Environment: []string{"GOARCH=amd64"}})
+	initialized := make(chan error, 1)
+	go func() {
+		if err := engine.ownBuild(t.Context()); err != nil {
+			initialized <- err
+			return
+		}
+		err := engine.prepareTypeSizes(t.Context(), "")
+		<-engine.buildSlot
+		initialized <- err
+	}()
+	status := engine.Ownership()
+	if err := <-initialized; err != nil {
+		t.Fatal(err)
+	}
+	if status.DependencyDeclarationMemos != 0 || status.DependencyDeclarationSpans != 0 || status.DependencyCacheChargeBytes != 0 {
+		t.Fatalf("unexpected dependency cache contents during initialization: %+v", status)
+	}
+}
+
 func TestEngineUsesTargetTypeSizesAndCompilerExports(t *testing.T) {
 	goExe, err := exec.LookPath("go")
 	if err != nil {

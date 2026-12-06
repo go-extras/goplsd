@@ -52,6 +52,10 @@ func (e *Engine) prepareTypeSizes(ctx context.Context, root string) error {
 		e.environment = append(e.environment, "GOARCH="+arch)
 	}
 	e.sizes = sizes
-	e.dependencyNavigation = &dependencyNavigator{coldSlot: make(chan struct{}, 1), sizes: sizes, maxBytes: e.maxBytes}
+	navigation := &dependencyNavigator{coldSlot: make(chan struct{}, 1), sizes: sizes, maxBytes: e.maxBytes}
+	// Ownership can observe the engine while the first build holds buildSlot.
+	e.mu.Lock()
+	e.dependencyNavigation = navigation
+	e.mu.Unlock()
 	return nil
 }

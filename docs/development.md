@@ -46,6 +46,20 @@ regression exercises 32-bit type sizes through the engine and compiler exports.
 The [dependency definition report](indexed-dependency-definitions.md) records
 the native comparisons, pinned-source checks, and lookup benchmark for SDK
 sources, downloaded modules, and local replacements.
+`scripts/scale_editor_index_lookup.py` measures the floor of an editor fast
+path for #125. It attaches one editor through goplsd and times definition and
+references on the open corpus, then times the same probes through an indexed
+MCP session on the same checkout. It reduces the raw cells to the criteria in
+the [editor fast-path report](editor-index-fast-path.md). Run it with
+`GOPLSD_QUALIFICATION_MANIFEST=research/qualification/open-corpus.json`:
+
+```sh
+python3 scripts/scale_editor_index_lookup.py measure x-tools --prepared "$fixture" \
+  --oracle "$oracle" --broker "$broker" --backend "$backend" \
+  --manifest "$backend_manifest" --go "$go" --rounds 6 --output "$raw"
+python3 scripts/scale_editor_index_lookup.py report "$raw"
+```
+
 `scripts/scale_index_restart_floor.py` measures the upper bound on what a
 persistent semantic store could save after a daemon restart, for #122. Each
 round warms the Go build cache with one unmeasured service run, then times a

@@ -31,17 +31,24 @@ and uses the existing verified source fallback if an imported compiler
 artifact is unavailable. The compatible index engine admits one cold
 declaration check at a time under the caller's context and byte budget.
 Cached lookups require neither source reads nor acquisition of that slot.
-The cache follows ordinary artifact retention and eviction. Dependency
-inventories continue to use the established validation boundaries.
+Each compatible engine retains at most 128 declaration memos under a 2 MiB
+accounting budget and evicts the oldest first. Entries hold declaration spans
+or a stable refusal. The status reports memo count, span count, and charged
+bytes. Source changes and cancellation stay eligible for a fresh attempt.
+An outdated pinned source requires reattachment to the current dependency
+inputs. Dependency inventories follow the established validation boundaries.
 
 ## Correctness
 
 `TestNativeIndexedDependencyDefinitions` compares exact definitions and
 workspace-scoped references against native gopls for the SDK, a downloaded
 module, and a local replacement. It includes two fields declared on one line,
-a method, a physical source position after a line directive, and refusal to
-query from the returned dependency file. The SDK definition case reproduces
-`unsupported_index_query` against base revision `90034c3`.
+a method, generic methods declared in different files, a physical source
+position after a line directive, and refusal to query from the returned
+dependency file. The generic cases preserve native gopls's declaration-only
+result for imported method instances that lack cross-package object paths.
+The SDK definition case reproduces `unsupported_index_query` against base
+revision `90034c3`.
 
 `TestNativeIndexedDependencyVersionsAcrossWorktrees` queries two linked
 worktrees that use the same import path at different versions. It checks the
@@ -54,8 +61,9 @@ attachment to the newly selected version.
 source and different bytes with the same size and timestamp when recovering a
 cold declaration. Workspace-only references remain available without
 loading the declaration. The test also checks cancellation while the cold
-slot is occupied and verifies that the lookup started no external inventory
-observation.
+slot is occupied, memoization of stable budget refusals, and the absence of
+new external inventory observations. `TestDependencyDefinitionMemoBounds`
+checks count eviction and the byte limit.
 
 ## Local lookup measurements
 
@@ -68,15 +76,16 @@ Each row gives the median and range of three runs of five operations.
 
 | Lookup | Median | Range | Transient allocation per operation |
 | --- | ---: | ---: | ---: |
-| Cold declaration check | 40.37 ms | 37.86–41.28 ms | 19.55 MiB |
-| Cached declaration | 11.65 µs | 11.08–12.73 µs | 224 bytes |
+| Cold declaration check | 53.01 ms | 50.28–58.18 ms | 19.55 MiB |
+| Cached declaration | 7.34 µs | 6.34–8.44 µs | 224 bytes |
 
 The graph contained 188 dependency packages and 1,111 selected dependency
 files. Their measured proof payload was 68,547 bytes, counting directory and
 file names, digests and sizes. The one queried package retained 626
-declarations. The payload measurement excludes allocator overhead, the
-existing graph, and the declaration map. The timings cover the index lookup
-only. They exclude transport, workspace validation, and response encoding.
+declarations with a cache charge of 124,228 bytes. That charge includes
+estimated map storage and ownership of strings. The timings cover the
+engine lookup. Transport, workspace validation, and response encoding
+belong to the separate end-to-end gates.
 
 ```sh
 GOMAXPROCS=2 go test ./internal/semanticindex -run '^$' \

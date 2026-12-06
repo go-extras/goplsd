@@ -1,0 +1,62 @@
+{
+  "platform": {
+    "arch": "x86_64",
+    "os": "Linux"
+  },
+  "rounds": 6,
+  "arms": {
+    "editor-native": {
+      "latencyMs": {
+        "warm definition": {
+          "median": 1.141217,
+          "p95": 13.472048,
+          "samples": 240
+        },
+        "warm references": {
+          "median": 2.2278975,
+          "p95": 17.649792,
+          "samples": 240
+        },
+        "after-save": {
+          "median": 230.44750299999998,
+          "p95": 290.258758,
+          "samples": 6
+        }
+      },
+      "memoryBytes": 1018760704.0,
+      "cpuSeconds": 3.6799999999999997
+    },
+    "editor-plus-index": {
+      "latencyMs": {
+        "warm definition": {
+          "median": 16.047878,
+          "p95": 17.624861,
+          "samples": 240
+        },
+        "warm references": {
+          "median": 15.683867,
+          "p95": 16.654135,
+          "samples": 240
+        },
+        "after-save": {
+          "median": 530.707944,
+          "p95": 899.059671,
+          "samples": 6
+        }
+      },
+      "memoryBytes": 1002449920.0,
+      "cpuSeconds": 1.120000000000001
+    }
+  },
+  "criteria": {
+    "answersMatchOracle": true,
+    "latency": {
+      "warm definition": false,
+      "warm references": false,
+      "after-save": false
+    },
+    "memory": true,
+    "cpu": true
+  },
+  "verdict": "NO-GO"
+}

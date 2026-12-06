@@ -719,6 +719,15 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 	targets := map[string]struct{}{selected.symbol: {}}
 	originOnlyPackage := ""
 	if references {
+		if selected.instantiated {
+			declaringPackage, _, ok := strings.Cut(selected.symbol, "\x00")
+			if ok && selectedPackage != declaringPackage {
+				// Native gopls resolves direct and corresponding local uses
+				// from the declaration, but skips its cross-package search
+				// when the imported instance has no object path.
+				originOnlyPackage = declaringPackage
+			}
+		}
 		var method methodFact
 		var isMethod bool
 		s.each(func(pkg binding) bool {
@@ -728,15 +737,6 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 			return !isMethod
 		})
 		if isMethod {
-			if selected.instantiated {
-				declaringPackage, _, ok := strings.Cut(selected.symbol, "\x00")
-				if ok && selectedPackage != declaringPackage {
-					// Native gopls resolves direct and corresponding local uses
-					// from the declaration, but skips its cross-package search
-					// when the imported instance has no object path.
-					originOnlyPackage = declaringPackage
-				}
-			}
 			if reason := firstMethodRefusal(method.descriptor.refusal, method.receiver.refusal); reason != methodSupported {
 				if err := ctx.Err(); err != nil {
 					return Result{}, err
@@ -963,6 +963,9 @@ type Ownership struct {
 	RetainedExternalSets        int              `json:"retainedExternalInventories"`
 	RetainedExternalFiles       int              `json:"retainedExternalFiles"`
 	RetainedExternalBytes       int              `json:"retainedExternalBytes"`
+	DependencyDeclarationMemos  int              `json:"dependencyDeclarationMemos"`
+	DependencyDeclarationSpans  int              `json:"dependencyDeclarationSpans"`
+	DependencyCacheChargeBytes  int              `json:"dependencyDeclarationCacheChargeBytes"`
 	ArtifactHits                int              `json:"artifactHits"`
 	TypeChecks                  int              `json:"typeChecks"`
 	CompilerExportLoads         int              `json:"compilerExportLoads"`
@@ -990,6 +993,7 @@ func (e *Engine) Ownership() Ownership {
 		ExternalReuses: e.totals.ExternalReuses,
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
 	status.StageNanos = maps.Clone(e.totals.StageNanos)
+	status.DependencyDeclarationMemos, status.DependencyDeclarationSpans, status.DependencyCacheChargeBytes = e.dependencyNavigation.ownership()
 	retainedExternal := make(map[*externalWitness]struct{})
 	countExternal := func(witness *externalWitness) {
 		if witness == nil {

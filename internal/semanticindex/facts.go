@@ -235,6 +235,7 @@ type packageBatch struct {
 	vendorRoot    string
 
 	declarationsOnly bool
+	importFailed     bool
 	readDependency   func(*artifact, string) (packageVersion, error)
 }
 
@@ -247,7 +248,11 @@ func (i importer) Import(path string) (*types.Package, error) {
 	if mapped, ok := i.aliases[path]; ok {
 		path = mapped
 	}
-	return i.batch.load(path)
+	pkg, err := i.batch.load(path)
+	if err != nil && i.batch.declarationsOnly {
+		i.batch.importFailed = true
+	}
+	return pkg, err
 }
 
 func (b *packageBatch) load(path string) (*types.Package, error) {
