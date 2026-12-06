@@ -25,6 +25,17 @@ const artifactQueueDepth = 64
 // own database, so without a bound each upgrade would leave one behind.
 const retainedNamespaces = 2
 
+// The bounds of one build's database. When the service opens it, a payload
+// not saved or read for artifactMaxAge goes, and then the payloads used
+// longest ago until the rest fit artifactMaxBytes; every save keeps within
+// artifactMaxBytes the same way. Each changed package leaves its previous
+// payload behind, so without them the database would grow with every edit.
+// Variables so tests can lower them.
+var (
+	artifactMaxAge         = 14 * 24 * time.Hour
+	artifactMaxBytes int64 = 1 << 30
+)
+
 // errUnidentifiedExecutable means the service cannot tell which file holds
 // the program it runs, so it cannot name the build that writes artifacts.
 var errUnidentifiedExecutable = errors.New("cannot identify the running executable")
@@ -80,6 +91,14 @@ func openPersisterIn(ctx context.Context, dir, namespace string, logger *slog.Lo
 	}
 	if err != nil {
 		logger.Warn("could not remove artifact databases of other builds", "error", err)
+	}
+	store.SetMaxBytes(artifactMaxBytes)
+	pruned, err := store.PrunePayloads(ctx, artifactMaxAge, artifactMaxBytes)
+	if err != nil {
+		logger.Warn("could not remove unused artifacts", "error", err)
+	} else if pruned.Removed > 0 {
+		logger.Info("removed unused artifacts", "artifacts", pruned.Removed, "bytes", pruned.RemovedBytes,
+			"keptBytes", pruned.KeptBytes, "fileBytes", pruned.FileBytes)
 	}
 	persister := semanticindex.NewPersister(artifactStore{store}, artifactQueueDepth)
 	return persister, func() error {

@@ -44,6 +44,27 @@ func TestOpeningTheArtifactStoreRemovesOtherBuilds(t *testing.T) {
 	c.Assert(log.String(), qt.Contains, "removed artifact databases of other builds")
 }
 
+// Opening the store also bounds this build's own database.
+func TestOpeningTheArtifactStoreRemovesUnusedArtifacts(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	dir := artifactStoreDir(t)
+	store, err := artifactstore.Open(ctx, dir, "test-build")
+	c.Assert(err, qt.IsNil)
+	c.Assert(store.PutArtifacts(ctx, map[string][]byte{"old": make([]byte, 64)}), qt.IsNil)
+	c.Assert(store.Close(), qt.IsNil)
+	maxBytes := artifactMaxBytes
+	artifactMaxBytes = 1
+	t.Cleanup(func() { artifactMaxBytes = maxBytes })
+
+	var log bytes.Buffer
+	persister, closeStore, err := openPersisterIn(ctx, dir, "test-build", slog.New(slog.NewJSONHandler(&log, nil)))
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Assert(closeStore(), qt.IsNil) }()
+	c.Assert(log.String(), qt.Contains, "removed unused artifacts")
+	c.Assert(persister.Stats().Saved, qt.Equals, int64(0))
+}
+
 func TestIndexedMCPRestoresArtifactsAfterRestart(t *testing.T) {
 	c := qt.New(t)
 	ctx, stop := context.WithTimeout(t.Context(), 2*time.Minute)
