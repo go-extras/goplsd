@@ -63,7 +63,7 @@ jobs:
             }
             Write-Host ("NTFS capacity {0} bytes, free {1} bytes" -f $volume.Size, $volume.SizeRemaining)
             $env:GOPLSD_TEST_SMALL_FILESYSTEM = '{0}:\' -f $partition.DriveLetter
-            go test -p=1 -count=1 -v -run 'FileSystemIsFull|StorageFailure' ./internal/artifactstore ./internal/service
+            go test -p=1 -count=1 -v -run 'FileSystemIsFull|StorageFailure|MappedWALIndex' ./internal/artifactstore ./internal/service
             if ($LASTEXITCODE -ne 0) { throw "The full-volume tests failed" }
           } finally {
             if (Test-Path -LiteralPath $image -PathType Leaf) {
