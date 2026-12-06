@@ -72,7 +72,11 @@ func writeLineDirectiveSources(t *testing.T, root, gen string) {
 func assertLocationsInside(t *testing.T, root string, results map[string][][]indexLocation) {
 	t.Helper()
 	c := qt.New(t)
-	prefix := watch.PathURI(root) + "/"
+	// Results name canonical paths, such as /private/var on macOS and long
+	// Windows names instead of 8.3 short names.
+	canonical, err := project.CanonicalPath(root)
+	c.Assert(err, qt.IsNil)
+	prefix := watch.PathURI(canonical) + "/"
 	for name, sets := range results {
 		for _, set := range sets {
 			for _, location := range set {
