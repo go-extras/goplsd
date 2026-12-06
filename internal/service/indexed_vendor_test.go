@@ -170,6 +170,25 @@ func TestIndexedMCPSymlinkedVendor(t *testing.T) {
 	definition = callIndexedTool(t, ctx, client, indexDefinition, args)
 	c.Assert(definition.Locations, qt.HasLen, 1)
 	c.Assert(definition.Locations[0].Range.Start.Line, qt.Equals, 2)
+
+	// Changing the vendor alias must not return a declaration from the
+	// previously selected physical tree. A new connection selects the new root.
+	alternate := filepath.Join(base, "alternate")
+	alternateSource := filepath.Join(alternate, "example.test", "dep", "value.go")
+	c.Assert(os.MkdirAll(filepath.Dir(alternateSource), 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(alternate, "modules.txt"), []byte("# example.test/dep v1.2.3\n## explicit; go 1.26.11\nexample.test/dep\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(alternateSource, []byte("package dep\nfunc Value() int { return 11 }\n"), 0o600), qt.IsNil)
+	alias := filepath.Join(root, "vendor")
+	c.Assert(os.Remove(alias), qt.IsNil)
+	c.Assert(os.Symlink(alternate, alias), qt.IsNil)
+	stale, err := client.CallTool(ctx, &mcp.CallToolParams{Name: indexDefinition, Arguments: args})
+	c.Assert(err, qt.IsNil)
+	assertIndexedSnapshotFailure(t, stale, contract.CodeStaleGeneration)
+	rebound, closeRebound := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+	defer closeRebound()
+	definition = callIndexedTool(t, ctx, rebound, indexDefinition, args)
+	c.Assert(definition.Locations, qt.HasLen, 1)
+	c.Assert(definition.Locations[0].URI, qt.Equals, watch.PathURI(alternateSource))
 }
 
 func TestNativeIndexedVendorMatchesNative(t *testing.T) {

@@ -380,6 +380,10 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		}
 		revisions = append(revisions, path, proof.stamp)
 	}
+	if resolved.VendorRoot != "" {
+		// A retargeted vendor alias changes the scope pinned by an attachment.
+		revisions = append(revisions, "vendor", resolved.VendorRoot)
+	}
 	settings, err := json.Marshal(resolved.Profile.Settings)
 	if err != nil {
 		return Context{}, failure(contract.CodeInvalidConfiguration, err)
