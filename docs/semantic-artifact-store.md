@@ -235,11 +235,20 @@ while the file system is full. After a clean close, however, SQLite has
 removed the WAL and its index, and `Open` fails with `SQLITE_IOERR_SHMSIZE`
 (4874) because it cannot allocate the index again; a new build's database
 fails with `SQLITE_FULL`. `StorageFailure` reports exactly the errors seen
-on a full file system, ENOSPC or EDQUOT from a file operation,
+on a full file system: a file operation's disk-full or quota error,
 `SQLITE_FULL`, and `SQLITE_IOERR_SHMSIZE`, and the service then runs
 without the store, as described above. Other I/O errors, such as a denied
 access, a failing lock, or a failing disk, still stop the start. Once there is space, the
 database opens with its previous root, and none of the failed writes.
+
+The disk-full errors differ by platform. Linux and macOS return ENOSPC
+and EDQUOT. Windows returns `ERROR_DISK_FULL`, `ERROR_HANDLE_DISK_FULL`,
+or `ERROR_DISK_QUOTA_EXCEEDED`; Go's `syscall.ENOSPC` on Windows is a
+value Go defines for portability, which Windows never returns and
+`errors.Is` does not match. SQLite maps the first two to `SQLITE_FULL` in
+its own writes, but creating a new build's database or its lock file goes
+through Go, so only the Windows codes catch a full volume there. Their
+recognition is unit-tested on Windows; a full volume on Windows is not.
 
 The tests for a full file system need a small one they may fill and skip
 without it. `GOPLSD_TEST_SMALL_FILESYSTEM` names a directory on it, for
