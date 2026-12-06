@@ -47,14 +47,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            target: linux-amd64
-          - os: ubuntu-24.04-arm
-            target: linux-arm64
-          - os: macos-15-intel
-            target: darwin-amd64
-          - os: macos-15
-            target: darwin-arm64
           - os: windows-2025
             target: windows-amd64
     runs-on: ${{ matrix.os }}
@@ -183,15 +175,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        attempt: [1, 2, 3]
         include:
-          - os: ubuntu-24.04
-            target: linux-amd64
-          - os: ubuntu-24.04-arm
-            target: linux-arm64
-          - os: macos-15-intel
-            target: darwin-amd64
-          - os: macos-15
-            target: darwin-arm64
           - os: windows-2025
             target: windows-amd64
     runs-on: ${{ matrix.os }}
@@ -309,6 +294,19 @@ jobs:
           systemctl --user show-environment >/dev/null
           echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >>"$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >>"$GITHUB_ENV"
+      - name: Record the Defender state
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'goplsd-stall'
+          New-Item -ItemType Directory -Force -Path $directory | Out-Null
+          $status = Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled,
+            OnAccessProtectionEnabled, BehaviorMonitorEnabled, IoavProtectionEnabled, AMProductVersion, AMEngineVersion
+          $preference = Get-MpPreference | Select-Object DisableRealtimeMonitoring, DisableIOAVProtection,
+            DisableBehaviorMonitoring, ExclusionPath, ExclusionProcess, ExclusionExtension, ScanAvgCPULoadFactor
+          @{ status = $status; preference = $preference } | ConvertTo-Json -Depth 4 |
+            Set-Content -LiteralPath (Join-Path $directory 'defender-state.json')
+          Get-Content -LiteralPath (Join-Path $directory 'defender-state.json')
       - name: Exercise packaged CLI, editor isolation, ownership, migration and native lifecycle
         env:
           GOPROXY: "off"
@@ -336,19 +334,55 @@ jobs:
             }
             trap finish_probe_sampling EXIT
           fi
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            stall_dir="$RUNNER_TEMP/goplsd-stall"
+            mkdir -p "$stall_dir"
+            pwsh -NoLogo -NoProfile -File ./scripts/diagnose-windows-stall.ps1 \
+              -Directory "$(cygpath -w "$stall_dir")" -Seconds 480 \
+              -DoneFile "$(cygpath -w "$stall_dir/done")" >"$stall_dir/diagnose.log" 2>&1 &
+            stall_pid=$!
+            # Let the recording start before the first test.
+            sleep 20
+          fi
           # Sustained use has a separate, required run for qualification.
           # Leave no intentional skip for that test in the native smoke log.
           go test "${race[@]}" -json -count=1 -timeout=12m -skip '^TestNativeSoak$' ./internal/... >"dist/native-$TARGET.jsonl" || status=$?
+          if [[ -n "${stall_pid:-}" ]]; then
+            touch "$stall_dir/done"
+            wait "$stall_pid" || echo "::warning::The stall diagnostics ended with an error."
+            cp "dist/native-$TARGET.jsonl" "$stall_dir/" || true
+          fi
           if [[ "$status" != 0 ]]; then
             python scripts/report-native-test-failure.py "dist/native-$TARGET.jsonl" || tail -100 "dist/native-$TARGET.jsonl" || true
             exit "$status"
           fi
+      - name: Reduce the Defender recording
+        if: ${{ always() && runner.os == 'Windows' }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'goplsd-stall'
+          $etl = Join-Path $directory 'defender.etl'
+          if (-not (Test-Path -LiteralPath $etl)) { Write-Host 'No Defender recording.'; exit 0 }
+          $report = Get-MpPerformanceReport -Path $etl -TopScans 300 -TopFiles 40 -TopScansPerFile 10 `
+            -TopProcesses 20 -TopScansPerProcess 10 -Raw
+          $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $directory 'defender-report.json')
+          Get-MpPerformanceReport -Path $etl -TopFiles 15 -TopProcesses 10 | Out-String -Width 220
+      - name: Preserve the stall diagnostics
+        if: ${{ always() && runner.os == 'Windows' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: windows-stall-${{ matrix.attempt }}
+          path: ${{ runner.temp }}/goplsd-stall
+          if-no-files-found: warn
+          retention-days: 14
       - name: Preserve Windows backend observations
         if: ${{ always() && runner.os == 'Windows' && env.GOPLSD_NATIVE_PROBE_SAMPLES != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
-          name: windows-native-backend-observations
+          name: windows-native-backend-observations-${{ matrix.attempt }}
           path: ${{ env.GOPLSD_NATIVE_PROBE_SAMPLES }}
           if-no-files-found: warn
           retention-days: 30

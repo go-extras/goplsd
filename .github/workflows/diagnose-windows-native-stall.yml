@@ -1,0 +1,16 @@
+name: Diagnose the Windows native install stall
+
+on:
+  push:
+    branches:
+      - diag/issue-183-defender-trace
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    uses: ./.github/workflows/release-native.yml
+    with:
+      version: v1.0.0-rc.183
+      qualification: false
