@@ -15,6 +15,20 @@ on:
       seed:
         type: number
         default: 8675309
+      macos-signing:
+        type: boolean
+        default: false
+    secrets:
+      APPLE_CERTIFICATE_BASE64:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
 
 permissions:
   contents: read
@@ -25,8 +39,143 @@ env:
   GOPLSD_REQUIRE_PRIVATE_IPC: "1"
 
 jobs:
+  package:
+    name: Reproduce and prepare package (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-amd64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+          - os: macos-15-intel
+            target: darwin-amd64
+          - os: macos-15
+            target: darwin-arm64
+          - os: windows-2025
+            target: windows-amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    env:
+      CANDIDATE_VERSION: ${{ inputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Restrict signing credentials to default-branch dispatches
+        if: inputs.macos-signing
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          FULL_QUALIFICATION: ${{ inputs.qualification }}
+        run: |
+          test "$EVENT_NAME" = workflow_dispatch
+          test "$REF" = "refs/heads/$DEFAULT_BRANCH"
+          test "$FULL_QUALIFICATION" = true
+      - name: Require configured credentials before building signed candidates
+        if: inputs.macos-signing && runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+        run: |
+          python - <<'PYCODE'
+          import os
+          names = ("APPLE_CERTIFICATE_BASE64", "APPLE_CERTIFICATE_PASSWORD", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID", "APPLE_SIGNING_IDENTITY")
+          missing = [name for name in names if not os.environ.get(name) or os.environ[name].startswith("REPLACE_ME")]
+          if missing:
+              raise SystemExit("Replace missing or placeholder organization credentials: " + ", ".join(missing))
+          PYCODE
+      - name: Read the preferred build toolchain
+        id: toolchain
+        run: |
+          python - <<'PY'
+          import os, pathlib, re
+          module = pathlib.Path("go.mod").read_text(encoding="utf-8")
+          current = re.search(r"^toolchain go(\d+\.\d+\.\d+)$", module, re.MULTILINE).group(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"current={current}\n")
+          PY
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: ${{ steps.toolchain.outputs.current }}
+          cache-dependency-path: |
+            go.sum
+            patches/gopls-v0.24.0-private-mcp.patch
+      - name: Validate native target and candidate input
+        run: |
+          python - <<'PY'
+          import os, re, subprocess
+          target = subprocess.check_output(["go", "env", "GOOS", "GOARCH"], text=True).strip().replace("\n", "-")
+          assert target == os.environ["TARGET"], (target, os.environ["TARGET"])
+          assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", os.environ["CANDIDATE_VERSION"])
+          PY
+      - name: Download pinned test dependencies
+        run: go mod download
+      - name: Build and qualify the pinned private backend
+        run: python scripts/build-backend.py --output ".artifacts/backend-first/gopls$(go env GOEXE)"
+      - name: Independently rebuild the private backend
+        run: python scripts/build-backend.py --skip-tests --output ".artifacts/backend-second/gopls$(go env GOEXE)"
+      - name: Build and reproduce the unsigned native archive
+        run: |
+          mkdir -p dist
+          python scripts/release.py build --version "$CANDIDATE_VERSION" \
+            --backend ".artifacts/backend-first/gopls$(go env GOEXE)" \
+            --backend-rebuild ".artifacts/backend-second/gopls$(go env GOEXE)" \
+            --output dist >"dist/package-$TARGET.json"
+      - name: Prepare temporary Apple signing credentials
+        if: inputs.macos-signing && runner.os == 'macOS'
+        id: apple
+        uses: go-extras/.github/actions/setup-apple-signing@4f04a92d5099a93ce1cf3ff4f1ce5de38a0e4360 # shared signing v1
+        with:
+          certificate-base64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          apple-id: ${{ secrets.APPLE_ID }}
+          app-specific-password: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          team-id: ${{ secrets.APPLE_TEAM_ID }}
+          signing-identity: ${{ vars.APPLE_SIGNING_IDENTITY }}
+      - name: Sign both macOS executables and regenerate every byte inventory
+        if: inputs.macos-signing && runner.os == 'macOS'
+        env:
+          SIGNING_KEYCHAIN: ${{ steps.apple.outputs.keychain-path }}
+          SIGNING_IDENTITY: ${{ steps.apple.outputs.signing-identity }}
+        run: |
+          python scripts/macos_release.py sign --package "dist/package-$TARGET.json" \
+            --keychain "$SIGNING_KEYCHAIN" --identity "$SIGNING_IDENTITY"
+      - name: Submit the exact final ZIP once and require Accepted notarization
+        if: inputs.macos-signing && runner.os == 'macOS'
+        env:
+          SIGNING_KEYCHAIN: ${{ steps.apple.outputs.keychain-path }}
+          NOTARY_PROFILE: ${{ steps.apple.outputs.notary-profile }}
+        run: |
+          python scripts/macos_release.py notarize --package "dist/package-$TARGET.json" \
+            --keychain "$SIGNING_KEYCHAIN" --profile "$NOTARY_PROFILE"
+      - name: Remove Apple credentials before transferring packages
+        if: always() && inputs.macos-signing && runner.os == 'macOS' && steps.apple.outputs.state-path != ''
+        uses: go-extras/.github/actions/cleanup-apple-signing@4f04a92d5099a93ce1cf3ff4f1ce5de38a0e4360 # shared signing v1
+        with:
+          state-path: ${{ steps.apple.outputs.state-path }}
+      - name: Preserve immutable inputs for fresh native runners
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portable-input-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
   native:
     name: Package and native gates (${{ matrix.target }})
+    needs: package
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +198,7 @@ jobs:
     env:
       CANDIDATE_VERSION: ${{ inputs.version }}
       TARGET: ${{ matrix.target }}
+      MACOS_SIGNING: ${{ inputs.macos-signing }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -97,24 +247,31 @@ jobs:
           GOPROXY: "off"
           GOSUMDB: "off"
         run: ./scripts/test-windows-foreign-user.ps1
-      - name: Build and qualify the pinned private backend
-        run: python scripts/build-backend.py --output ".artifacts/backend-first/gopls$(go env GOEXE)"
-      - name: Independently rebuild the private backend
-        run: python scripts/build-backend.py --skip-tests --output ".artifacts/backend-second/gopls$(go env GOEXE)"
-      - name: Build and reproduce the unsigned native archive
-        run: |
-          mkdir -p dist
-          python scripts/release.py build --version "$CANDIDATE_VERSION" \
-            --backend ".artifacts/backend-first/gopls$(go env GOEXE)" \
-            --backend-rebuild ".artifacts/backend-second/gopls$(go env GOEXE)" \
-            --output dist >"dist/package-$TARGET.json"
+      - name: Download the immutable package on a fresh native runner
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: portable-input-${{ matrix.target }}
+          path: dist
       - name: Verify and extract in a new path with spaces and Unicode
         run: |
           python - <<'PY'
-          import json, os, pathlib, shutil, subprocess
-          metadata = json.loads(pathlib.Path(f"dist/package-{os.environ['TARGET']}.json").read_text())
+          import json, os, pathlib, shutil, subprocess, sys, time
+          sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
+          import release
+          package = pathlib.Path(f"dist/package-{os.environ['TARGET']}.json")
+          metadata = json.loads(package.read_text())
+          assert metadata["target"].replace("/", "-") == os.environ["TARGET"]
+          metadata["archive"] = str((pathlib.Path("dist") / pathlib.Path(metadata["archive"]).name).resolve())
+          package.write_text(json.dumps(metadata), encoding="utf-8")
+          signed = os.environ["MACOS_SIGNING"] == "true" and os.environ["RUNNER_OS"] == "macOS"
+          if signed:
+              release.write_download_quarantine(metadata["archive"], f"0083;{int(time.time()):x};goplsd-release;".encode())
           destination = pathlib.Path(os.environ["RUNNER_TEMP"]) / ("goplsd package žluťoučký-" + os.environ["TARGET"])
           subprocess.run(["python", "scripts/release.py", "extract", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--destination", str(destination)], check=True)
+          if signed:
+              subprocess.run(["python", "scripts/macos_release.py", "verify", "--package", str(package), "--directory", str(destination), "--output", f"dist/macos-auth-{os.environ['TARGET']}.json"], check=True)
+              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
+                  output.write("GOPLSD_TEST_MACOS_SIGNING=1\n")
           suffix = ".exe" if os.name == "nt" else ""
           binary = destination / "bin" / ("goplsd" + suffix)
           subprocess.run([str(binary), "version"], check=True)
@@ -216,6 +373,8 @@ jobs:
           target = os.environ["TARGET"]
           metadata = json.loads(pathlib.Path(f"dist/package-{target}.json").read_text())
           command = ["python", "scripts/release.py", "record", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--tests", f"dist/native-{target}.jsonl", "--output", f"dist/qualification-{target}.json"]
+          if os.environ["MACOS_SIGNING"] == "true" and os.environ["RUNNER_OS"] == "macOS":
+              command += ["--macos-evidence", f"dist/macos-auth-{target}.json"]
           if os.environ["FULL_QUALIFICATION"] == "true":
               command += ["--soak", f"dist/soak-{target}.json", "--tests", f"dist/soak-tests-{target}.jsonl"]
           subprocess.run(command, check=True)

@@ -64,7 +64,7 @@ jobs:
           # Pull request candidates are built from a merge snapshot that never
           # becomes a default-branch commit. Only a revision that is already
           # part of the default branch can be tagged.
-          assert run["event"] in ("workflow_dispatch", "schedule") and run["head_branch"] == branch, "qualify the default branch, not a pull request"
+          assert run["event"] == "workflow_dispatch" and run["head_branch"] == branch, "prepare a signed release by dispatching qualification on the default branch"
           revision = run["head_sha"]
           subprocess.run(["git", "merge-base", "--is-ancestor", revision, f"origin/{branch}"], check=True)
           # The workflow token cannot create a tag at a revision whose workflow
@@ -103,7 +103,7 @@ jobs:
           python3 scripts/release.py stage \
             --directory "$RUNNER_TEMP/candidate" \
             --acceptance "$RUNNER_TEMP/inventory/acceptance.json" \
-            --version "$VERSION" --revision "$REVISION" \
+            --version "$VERSION" --revision "$REVISION" --require-macos-signing \
             --output "$RUNNER_TEMP/release" >"$RUNNER_TEMP/staged.json"
           jq . "$RUNNER_TEMP/staged.json"
       - name: Create the tag and the release

@@ -18,9 +18,12 @@ cannot replace it because the service requires authenticated backend endpoints.
 
 The archive contains `bin/goplsd` and `bin/gopls` (`.exe` on Windows), the backend
 manifest next to `gopls`, the release manifest, license notices and this guide.
-Releases are unsigned unless their metadata explicitly supplies a verified
-signature/attestation. The macOS binaries are not notarized. Checksums establish
-integrity relative to the expected digest; they do not authenticate a publisher.
+Current release publication requires both macOS executables to carry a
+Developer ID Application signature from V-Media s.r.o., Team ID `G663WAP3L2`,
+and accepted Apple notarization. Check the release's `acceptance.json`; older
+releases, ordinary CI artifacts and local builds may be unsigned. Linux and
+Windows publisher signing is not yet implemented. Checksums establish integrity
+relative to the expected digest; they do not authenticate a publisher.
 
 ## Download a published release
 
@@ -37,7 +40,6 @@ curl -fsSLO "$base/goplsd_${version}_${target}.zip"
 curl -fsSLO "$base/goplsd_${version}_${target}.sha256"
 shasum -a 256 -c "goplsd_${version}_${target}.sha256" # Linux: sha256sum -c
 unzip -q "goplsd_${version}_${target}.zip" -d "$HOME/goplsd-$version"
-"$HOME/goplsd-$version/bin/goplsd" version
 ```
 
 On Windows, in PowerShell:
@@ -55,10 +57,26 @@ The comparison must print `True`. A checksum downloaded from the same place as
 the archive detects a damaged download; it does not prove who published the
 files. Compare it with the digest in the release notes when that matters.
 
-The macOS binaries are unsigned. An archive downloaded with a web browser
-carries the quarantine attribute, and macOS then refuses to start the extracted
-programs. Download with `curl` as shown, or remove the attribute from the
-extracted directory with `xattr -dr com.apple.quarantine "$HOME/goplsd-$version"`.
+For a signed macOS release, verify both executables before installation:
+
+```sh
+for binary in goplsd gopls; do
+  codesign --verify --strict --all-architectures --verbose=4 \
+    -R='anchor apple generic and certificate leaf[subject.OU] = "G663WAP3L2" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and notarized' \
+    --check-notarization "$HOME/goplsd-$version/bin/$binary" || exit 1
+done
+"$HOME/goplsd-$version/bin/goplsd" version
+```
+
+Keep quarantine on browser downloads. Archive Utility, or the validated
+extractor below, carries it to extracted files; `daemon install` and `update`
+retain it on their installed copies. The ZIP and standalone command-line tools
+cannot have notarization tickets stapled to them, so the first verification
+requires access to Apple's service. Do not select the release's `unsigned-`
+reference ZIPs for normal installation: those preserve reproducible build bytes
+for auditing. If publisher or notarization verification fails, use another
+qualified release or build locally; removing quarantine is not the release
+installation procedure.
 
 For the complete inventory check, validate and extract from a source checkout
 instead of using `unzip`:
@@ -72,9 +90,9 @@ python3 scripts/release.py extract \
 
 Use the published expected digest from a trusted release channel. The extractor
 rejects traversal, links, duplicates, missing files and digest mismatches. It
-does not overwrite an existing destination. An extracted bundle can be moved
-to an offline machine; installation does not download packages, executables or
-Go toolchains. Source builds use `make build private-backend`; the selected Go
+does not overwrite an existing destination. Installation does not download
+packages, executables or Go toolchains; macOS's first notarization trust check
+still needs Apple network access. Source builds use `make build private-backend`; the selected Go
 compiler must satisfy the repository's documented toolchain requirements.
 
 ## Linux and macOS quickstart

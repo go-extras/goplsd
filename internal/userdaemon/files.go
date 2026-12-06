@@ -251,12 +251,17 @@ func copyVerified(ctx context.Context, source, destination, expected string, exe
 	}
 	h := sha256.New()
 	count, copyErr := io.Copy(io.MultiWriter(output, h), io.LimitReader(&contextReader{ctx: ctx, reader: input}, 300<<20+1))
+	if copyErr == nil && (count > 300<<20 || hex.EncodeToString(h.Sum(nil)) != expected) {
+		copyErr = errors.New("source changed while staging immutable version")
+	}
+	if copyErr == nil {
+		// Keep the source and destination open until their download policy has
+		// been copied. A path replacement cannot redirect these metadata calls.
+		copyErr = copyDownloadQuarantine(input, output)
+	}
 	err = errors.Join(copyErr, input.Close(), output.Sync(), output.Close())
 	if err != nil {
 		return err
-	}
-	if count > 300<<20 || hex.EncodeToString(h.Sum(nil)) != expected {
-		return errors.New("source changed while staging immutable version")
 	}
 	if executable {
 		return executableMode(destination)

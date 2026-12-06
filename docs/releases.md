@@ -67,11 +67,33 @@ temporary patch rationale are in the [patch ledger](backend-patch.md).
 
 ## Integrity and publisher identity
 
-Candidates have **no publisher signature, notarization, or artifact attestation**.
-The manifest states `signing.status=unsigned` and `signing.attestation=none`.
-The Go linker may produce a platform-required ad-hoc code signature; that does
-not establish a publisher identity. No unavailable signing credentials are
-assumed by this pipeline.
+Ordinary PR, scheduled and local candidates remain **unsigned development or
+qualification artifacts**. Their manifest states `signing.status=unsigned` and
+`signing.attestation=none`. The Go linker may produce an ad-hoc code signature;
+that does not establish a publisher identity. These routine builds never submit
+anything to Apple.
+
+To prepare a specific version for release, explicitly dispatch default-branch
+qualification with `macos-signing=true`. This signs **both** `bin/goplsd` and
+`bin/gopls` for each macOS architecture using
+`Developer ID Application: V-Media s.r.o. (G663WAP3L2)`, hardened runtime and a
+secure timestamp. It notarizes the exact final ZIP, then tests that ZIP on a
+fresh native runner with quarantine retained. Publication requires both macOS
+targets to pass this path. Missing or placeholder credentials fail explicitly;
+there is no unsigned fallback. Linux and Windows remain unsigned, and no
+cross-platform artifact attestation is claimed. Those parts of
+[#123](https://github.com/go-extras/goplsd/issues/123) remain separate work.
+
+The signed manifest records the original unsigned archive and manifest digests,
+and limits its reproduction claim to `reproducible.scope=unsigned-input`.
+Signing changes bytes. Neither signatures nor their timestamps are claimed to
+reproduce. Backend and archive manifests, checksums and the acceptance inventory
+are regenerated against the final signed bytes. Apple submission IDs, Accepted
+logs, native authentication evidence and the exact `unsigned-` reference ZIPs
+are retained and published alongside the installation ZIPs. A JSON manifest or
+checksum alone is not proof of Apple's signature: the native verification uses
+the Apple trust anchor, Developer ID Application certificate type, expected Team
+ID and notarization requirement on each executable.
 
 A separately obtained SHA-256 protects against a corrupted or replaced archive
 relative to that digest. It does not authenticate the publisher when an attacker
@@ -101,7 +123,8 @@ case-ambiguous paths, absolute/parent traversal paths, Windows device names,
 symlinks and other non-regular entries. It bounds compressed/expanded bytes,
 checks the complete file inventory and extracts from a private verified snapshot
 so a later replacement of the downloaded pathname cannot replace the verified
-bytes. It never executes a downloaded binary. Installation and service startup
+bytes. On macOS it propagates the downloaded archive's quarantine attribute to
+the extracted files. It never executes a downloaded binary. Installation and service startup
 are explicit subsequent operations described in [installation](install.md).
 
 The installed service uses immutable version directories and retains the prior
@@ -151,10 +174,17 @@ never overwritten.
 Ordinary PR CI invokes the same [native workflow](../.github/workflows/release-native.yml)
 as release qualification, with a one-minute run of the sustained workload in
 place of the full soak. That short run is not release evidence: it exists so
-that a change that breaks the release gate fails its own pull request. Each
-native job builds and
-reproduces its archive, verifies/extracts it into a path with spaces and Unicode,
-then uses the **packaged executables** for CLI and user-service lifecycle checks.
+that a change that breaks the release gate fails its own pull request. The
+package matrix builds and reproduces its archives. When preparing a signed
+release, macOS signing runs only after those builds, using a temporary keychain,
+then submits each final ZIP once and requires Apple's `Accepted` result.
+Credentials are removed before the package leaves that job. A separate native
+matrix downloads the immutable inputs on fresh runners, verifies/extracts them
+into paths with spaces and Unicode, then uses the **final packaged executables**
+for CLI and user-service lifecycle checks. Signed macOS verification marks the
+ZIP quarantined, checks that extraction retains the attribute, and checks both
+publisher identity and `notarized` using `codesign --check-notarization` before
+executing either binary. The installed generations retain quarantine as well.
 The service integration suite uses the packaged backend and manager production
 paths. The required test inventory is defined in
 [the collector](../scripts/release.py), including:
@@ -221,12 +251,15 @@ be published under another name.
 1. Add a `## <version>` section to the [changelog](../CHANGELOG.md) and merge it
    to the default branch. The section becomes the release notes.
 2. Dispatch `Release candidate qualification` on the default branch with the
-   final version, for example `v0.1.0`. Wait for every job to succeed.
+   version intended for publication, for example `v0.1.0`, and enable
+   `macos-signing`. Wait for every job, Apple's notarization and the fresh native
+   checks to succeed. The same explicit path supports a release candidate or
+   prerelease version intended for publication.
 3. Dispatch `Publish qualified release` on the default branch with the same
    version and the run ID of that qualification.
 
 ```sh
-gh workflow run release-qualification.yml --ref master -f version=v0.1.0
+gh workflow run release-qualification.yml --ref master -f version=v0.1.0 -F macos-signing=true
 gh run list --workflow release-qualification.yml --event workflow_dispatch --limit 1
 gh workflow run release.yml --ref master -f version=v0.1.0 -f qualification-run=RUN_ID
 ```
@@ -234,7 +267,7 @@ gh workflow run release.yml --ref master -f version=v0.1.0 -f qualification-run=
 The publishing workflow refuses to continue unless all of these hold:
 
 - the selected run is a successful `Release candidate qualification` started
-  by a manual dispatch or the schedule on the default branch, and its revision
+  by an explicit signed-release dispatch on the default branch, and its revision
   is part of the default branch (a pull request candidate is built from a merge
   snapshot and is never publishable);
 - the workflow files of that revision equal those of the default branch. The
@@ -246,9 +279,13 @@ The publishing workflow refuses to continue unless all of these hold:
   inventory from the retained test logs, soak reports and archives, and the
   result equals the stored `acceptance.json` for this version and revision;
 - every archive, its `.manifest.json` and its `.sha256` file agree with the
-  qualified digests.
+  qualified digests;
+- both macOS targets have valid final-byte authentication evidence, Accepted
+  notarization logs covering both executables, retained unsigned provenance and
+  successful native tests. An unsigned qualification cannot be published.
 
-It then uploads the five archives with their manifests and checksums,
+It then uploads the five installation archives with their manifests and checksums,
+the two unsigned macOS reference ZIPs, Apple logs, native authentication records,
 `SHA256SUMS` and `acceptance.json` to a draft, and publishes the draft. The tag
 is created at the qualified revision at that moment, so an interrupted upload
 leaves a draft and no tag. Delete such a draft before retrying. The final step
@@ -258,6 +295,58 @@ Qualification artifacts are retained for 30 days. Publish within that period or
 qualify again. The changelog is read from the default branch at dispatch time,
 so release notes can be corrected after qualification without rebuilding. A
 published version is never replaced: a defect is fixed in the next version.
+
+## macOS credentials, verification and rotation
+
+The reusable organization action lives in
+[`go-extras/.github`](https://github.com/go-extras/.github). Its immutable commit
+is pinned in `release-native.yml`. Configure organization Actions secrets
+`APPLE_CERTIFICATE_BASE64` (exported Developer ID Application certificate **and
+private key** in password-protected PKCS#12, Base64 encoded),
+`APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
+`APPLE_TEAM_ID`. Set `APPLE_SIGNING_IDENTITY` as an Actions variable. The expected
+publisher is the identity and Team ID above. Grant this repository access to
+those organization values; repository or environment values with the same names
+override organization values and must not contain stale credentials.
+
+The setup action rejects `REPLACE_ME` placeholders. It imports the certificate
+into a temporary keychain, creates a notarytool profile and removes the keychain
+on success or failure. Credentials are forwarded only for an explicitly signed
+release preparation on the default branch. PRs and scheduled runs receive no
+signing credentials. Do not grant unreviewed workflows access to this identity.
+
+Check certificate expiry locally in Keychain Access or the Apple Developer
+account. Before expiry, issue/export a replacement Developer ID Application
+certificate for the same Apple team, replace the organization certificate and
+password, and prepare a signed release. Update the identity variable only if its
+common name changes; a publisher/team change additionally requires a reviewed
+change to the expected identity in `release.py`. Renew the notarization
+app-specific password separately when revoked. Credential rotation does not
+require changing binaries of an already published version. If a key is
+compromised, revoke it through Apple, rotate the organization secrets, and ship
+a newly qualified version; previously signed products may then fail trust
+checks, so do not promise rollback to a revoked identity.
+
+ZIP archives and standalone command-line executables cannot carry a stapled
+notarization ticket. The fresh macOS verification fetches tickets online;
+`codesign` retries ticket propagation for a bounded period without resubmitting
+the archive. First-use Gatekeeper verification therefore needs access to Apple.
+An offline installation requirement would need a separate stapled installer or
+disk image design. Do not remove quarantine to make a qualification pass.
+
+A rejected or timed-out submission fails qualification. Its submission response
+and any available Apple log remain in the `portable-input-darwin-*` artifact;
+inspect the recorded ID with `xcrun notarytool info` or `log` before retrying.
+Publishing never submits, signs, strips or rebuilds anything. For product
+rollback, select an already qualified signed version using the documented
+`daemon rollback` command. The signed native lifecycle test changes backend
+manifest serialization to model a distinct immutable version while keeping
+signed code unchanged; it does not append data to signed executables.
+
+Primary platform references:
+[Apple's notarization workflow](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution),
+[Testing a Notarised Product](https://developer.apple.com/forums/thread/130560),
+and [Developer ID certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/).
 
 ## Upgrade and registry compatibility
 
