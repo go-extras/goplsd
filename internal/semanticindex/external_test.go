@@ -123,9 +123,7 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
 			t.Fatalf("replacement must keep the same size: %s, %v", name, err)
 		}
 		writeDeclarationFixture(t, dep, name, data)
-		if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
-			t.Fatal(err)
-		}
+		restoreModTime(t, path, info.ModTime())
 	}
 	replaceSameStat("tag.go", strings.Replace(ignored, "freebsd", "linux  ", 1))
 	checkCurrent(false)
@@ -213,9 +211,7 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) 
 		t.Fatal(err)
 	}
 	writeDeclarationFixture(t, dep, "value.go", strings.Replace(dependency, "return 1", "return 2", 1))
-	if err := os.Chtimes(name, info.ModTime(), info.ModTime()); err != nil {
-		t.Fatal(err)
-	}
+	restoreModTime(t, name, info.ModTime())
 	update := func(base Publication, wantJobs, wantMatches int) Publication {
 		t.Helper()
 		next, err := engine.Reconcile(ctx, base.Checkout, base.Generation, watch.Snapshot{}, observe(), ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
@@ -293,6 +289,11 @@ func TestReconcileReusesOnlyMatchingObservedExternalInputs(t *testing.T) {
 	replaceDependency := func(data string) {
 		t.Helper()
 		writeDeclarationFixture(t, dep, "value.go", data)
+		if data != dependency {
+			restoreModTime(t, depPath, info.ModTime())
+			return
+		}
+		// The original bytes with the original time are the observed file again.
 		if err := os.Chtimes(depPath, info.ModTime(), info.ModTime()); err != nil {
 			t.Fatal(err)
 		}

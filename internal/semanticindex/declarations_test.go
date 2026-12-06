@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -208,6 +209,21 @@ func writeDeclarationFixture(t testing.TB, root, name, data string) {
 	}
 	// #nosec G703 -- All paths are within this test's owned fixture.
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// restoreModTime gives a rewritten file a modification time close to its
+// earlier one. The freshness contract treats a file older than two seconds as
+// unchanged when its size and time match, and restoring both old values is
+// unsupported on every platform. A runner slower than two seconds crosses that
+// window between the first write and this call: Windows then misses the
+// rewrite, Darwin can miss it, and Linux refuses the scan as not ready.
+// Moving the time one second forward keeps the rewrite detectable.
+func restoreModTime(t testing.TB, path string, modified time.Time) {
+	t.Helper()
+	modified = modified.Add(time.Second)
+	if err := os.Chtimes(path, modified, modified); err != nil {
 		t.Fatal(err)
 	}
 }

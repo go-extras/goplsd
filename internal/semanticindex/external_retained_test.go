@@ -75,9 +75,7 @@ func TestSpeculativeMapTracksOnlyOriginalExternalInputs(t *testing.T) {
 		t.Fatal("original external file unavailable for private rebuild")
 	}
 	write("package b")
-	if err := os.Chtimes(path, first.Entries[path].Modified, first.Entries[path].Modified); err != nil {
-		t.Fatal(err)
-	}
+	restoreModTime(t, path, first.Entries[path].Modified)
 	if current, err := w.current(t.Context()); err != nil || current || w.observedInputs.Load() != nil {
 		t.Fatalf("changed dependency retained as the original observation: current=%v err=%v", current, err)
 	}
