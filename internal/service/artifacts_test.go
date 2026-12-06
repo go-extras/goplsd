@@ -44,11 +44,8 @@ func TestIndexedMCPRestoresArtifactsAfterRestart(t *testing.T) {
 	// when it is done, as Run does.
 	lifetime := func() ([][]indexLocation, IndexStatus) {
 		t.Helper()
-		// A fixed namespace keeps the test on platforms that refuse to
-		// identify the executable.
-		persister, closeStore, err := openPersisterIn(ctx, dir, "test-build")
-		c.Assert(err, qt.IsNil)
-		_, _, err = openPersisterIn(ctx, dir, "test-build")
+		persister, closeStore := openTestPersister(t, ctx, dir)
+		_, _, err := openPersisterIn(ctx, dir, "test-build")
 		c.Assert(err, qt.ErrorIs, artifactstore.ErrOwned)
 		s, _ := testServiceWith(t, base, persister)
 		runtimeDir := serveTestService(t, ctx, s)
@@ -64,10 +61,23 @@ func TestIndexedMCPRestoresArtifactsAfterRestart(t *testing.T) {
 			answers = append(answers, callIndexedTool(t, ctx, client, indexDefinition, args).Locations,
 				callIndexedTool(t, ctx, client, indexReferences, args).Locations)
 		}
-		response := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "status"})
-		c.Assert(response.Error, qt.IsNil)
-		status, ok := response.Result.(Status)
-		c.Assert(ok, qt.IsTrue)
+		// The answers follow the publication that queued the saves, which
+		// may still be running.
+		var status Status
+		deadline := time.Now().Add(time.Minute)
+		for {
+			response := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "status"})
+			c.Assert(response.Error, qt.IsNil)
+			var ok bool
+			status, ok = response.Result.(Status)
+			c.Assert(ok, qt.IsTrue)
+			saves := status.Index.ArtifactStore
+			if saves == nil || saves.Pending == 0 {
+				break
+			}
+			c.Assert(time.Now().Before(deadline), qt.IsTrue, qt.Commentf("saves still pending: %+v", *saves))
+			time.Sleep(10 * time.Millisecond)
+		}
 		c.Assert(closeStore(), qt.IsNil)
 		return answers, status.Index
 	}
@@ -88,4 +98,31 @@ func TestIndexedMCPRestoresArtifactsAfterRestart(t *testing.T) {
 	c.Assert(warm.StoreHits >= 2, qt.IsTrue, qt.Commentf("%+v", warm))
 	c.Assert(warm.StoreErrors, qt.Equals, 0)
 	c.Assert(*warm.ArtifactStore, qt.DeepEquals, semanticindex.PersisterStats{})
+}
+
+// openTestPersister opens the store with a fixed namespace, which keeps the
+// tests on platforms that refuse to identify the executable. The returned
+// function closes the persister and the store once; cleanup calls it too, so
+// a skip or failure still releases the database, which Windows cannot
+// delete while it is open.
+func openTestPersister(t *testing.T, ctx context.Context, dir string) (*semanticindex.Persister, func() error) {
+	t.Helper()
+	persister, closeStore, err := openPersisterIn(ctx, dir, "test-build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	release := func() error {
+		if closed {
+			return nil
+		}
+		closed = true
+		return closeStore()
+	}
+	t.Cleanup(func() {
+		if err := release(); err != nil {
+			t.Errorf("close the artifact store: %v", err)
+		}
+	})
+	return persister, release
 }

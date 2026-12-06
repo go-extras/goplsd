@@ -212,8 +212,7 @@ func TestIndexedMCPDifferentialEditsAfterStoreRestore(t *testing.T) {
 	// stop function closes the service before the store, as Run does.
 	lifetime := func(restart bool) (*editorFixture, func()) {
 		t.Helper()
-		persister, closeStore, err := openPersisterIn(ctx, store, "test-build")
-		c.Assert(err, qt.IsNil)
+		persister, closeStore := openTestPersister(t, ctx, store)
 		f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{
 			profiles: differentialProfiles, persister: persister, dirs: dirs, restart: restart,
 		})
