@@ -283,6 +283,13 @@ indexed definition and reference matched direct gopls.
 [Schema 2 package](https://github.com/go-extras/goplsd/actions/runs/47696227452/artifacts/16007259475) ·
 [Raw counters](../research/qualification/results/store-rollback-darwin-arm64.json).
 
+A separate macOS ARM64 run killed the foreground schema 2 broker after it had
+saved one package. The 61,832-byte WAL remained on disk. A new process
+answered status on the same runtime directory, acquired the store, and
+restored that package with one hit and zero type checks, misses, errors,
+or saves. The restarted service matched direct gopls again. Its clean
+shutdown removed the WAL, and the database passed `quick_check`.
+
 Remaining #122 coverage includes a full file system on macOS and Windows,
 live file sizes under sustained edits, and native installed-service
 qualification, including locking, rollback, and crash recovery. CI runs
