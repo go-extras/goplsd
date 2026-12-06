@@ -268,6 +268,21 @@ process attempting to own the live store.
 [Linux ARM64](https://github.com/go-extras/goplsd/actions/runs/47698836419/job/146237953343) ·
 [Windows AMD64](https://github.com/go-extras/goplsd/actions/runs/47700955355/job/146244677770).
 
+A local macOS ARM64 check ran the same four lifetimes with the packaged
+builds at `b840f95` (schema 1) and `68e8122` (schema 2), Go 1.27.4, and the same
+private backend. The test used the Linux fixture and checker with the target
+set to `darwin/arm64`. In each lifetime, a second foreground `serve` using a
+different runtime directory and the same store had to report that another
+process owned the store. All four refused the second owner. First use of
+each schema performed one type check and saved one payload. Each return
+restored one payload with zero type checks, misses, errors, or saves.
+Both databases passed SQLite `quick_check` after every stop, and every
+indexed definition and reference matched direct gopls.
+[Fixture and checker](https://github.com/go-extras/goplsd/blob/183590c/scripts/check_artifact_store_roundtrip.py) ·
+[Schema 1 package](https://github.com/go-extras/goplsd/actions/runs/47685582987/artifacts/16002827166) ·
+[Schema 2 package](https://github.com/go-extras/goplsd/actions/runs/47696227452/artifacts/16007259475) ·
+[Raw counters](../research/qualification/results/store-rollback-darwin-arm64.json).
+
 Remaining #122 coverage includes a full file system on macOS and Windows,
 live file sizes under sustained edits, and native installed-service
 qualification, including locking, rollback, and crash recovery. CI runs
