@@ -245,6 +245,12 @@ startup failures.
 [Windows baseline](https://github.com/go-extras/goplsd/actions/runs/47707244570/job/146264528830) ·
 [Windows regression run](https://github.com/go-extras/goplsd/actions/runs/47707851060/job/146266403943).
 
+A separate Windows test produced the same truncate error on a volume
+with space available by holding the WAL index mapped in memory. The
+startup path returned the error. After the test released the mapping,
+the store opened on the same volume.
+[Mapped-index test](https://github.com/go-extras/goplsd/actions/runs/47710788482/job/146275711486).
+
 A separate 64 MiB image on macOS ARM64 reproduced
 `SQLITE_IOERR_SHMOPEN` (4618) when reopening the store and
 `SQLITE_CANTOPEN` (14) when starting the service. APFS still reported
