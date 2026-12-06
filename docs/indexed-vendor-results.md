@@ -243,14 +243,21 @@ numbers show the comparison for each operation.
 | Operation | Requests per agent | Samples per arm | Indexed p50 / p95, ms | Shared gopls p50 / p95, ms |
 | --- | ---: | ---: | ---: | ---: |
 | Definition | 1 | 50 | 147.70 / 161.37 | 51.77 / 114.33 |
+| Definition | 8 | 400 | 141.48 / 161.22 | 374.97 / 713.95 |
 
-Every measured definition matched the oracle. Each indexed cell recorded ten
-proof attempts and ten full inventory scans in the warm phase. The one-minute
-host load moved from 37.01 to 14.55. [Raw definition cells](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64.json)
-and [validated summary](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64-summary.json).
+Both definition cohorts met the indexed p95 limit. Every definition matched
+the oracle. With one request per agent, each indexed warm cell performed ten
+proof attempts and ten full inventory scans. With eight requests per agent,
+each indexed cell performed 80 proof attempts and 10–11 full scans.
+Across the five concurrent cells, 53–63 requests per cell joined
+an in-flight proof and no waiter timed out. The one-minute host load moved
+from 37.01 to 14.55 in the first cohort and from 14.55 to 9.07 in the second.
+[One-request raw cells](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64.json),
+[one-request summary](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64-summary.json),
+[eight-request raw cells](../research/qualification/results/indexed-vendor-post-definition-r8-darwin-arm64.json),
+and [eight-request summary](../research/qualification/results/indexed-vendor-post-definition-r8-darwin-arm64-summary.json).
 
-The definition series with eight requests per agent, both references series,
-and the matched Linux cohorts remain in scope.
+Both references series and the matched Linux cohorts remain in scope.
 
 ## Reproduction
 
@@ -331,4 +338,21 @@ Use the same original-profile fixture and oracle for the 10-to-11 run:
 )
 python3 scripts/publish_qualification_evidence.py "$raw" --output "$public_raw"
 python3 scripts/scale_indexed_boundary_report.py "$public_raw" --output "$summary"
+```
+
+Use the same inputs for individual calls. Select `definition` or `references`
+for `operation` and `1` or `8` for `requests_per_agent`.
+
+```sh
+(
+  ulimit -n 224
+  TMPDIR="$runtime_parent" python3 scripts/scale_indexed_mcp.py ptah \
+    --prepared "$prepared" --oracle "$oracle" --go "$go" --broker "$broker" \
+    --backend "$backend" --manifest "$backend_manifest" \
+    --arms indexed-mcp shared-gopls --scenarios saved --contexts 10 \
+    --operation "$operation" --rounds "$requests_per_agent" --repeats 5 \
+    --extended --shared-prepared-go-caches --output "$raw"
+)
+python3 scripts/publish_qualification_evidence.py "$raw" --output "$public_raw"
+python3 scripts/scale_indexed_report.py "$public_raw" --summary "$summary"
 ```
