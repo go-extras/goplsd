@@ -373,6 +373,7 @@ The frozen #44 threshold for indexed p95 is 300 ms.
 | Operation | Requests per agent | Samples per arm | Indexed p50 / p95, ms | Shared gopls p50 / p95, ms |
 | --- | ---: | ---: | ---: | ---: |
 | Definition | 1 | 50 | 157.99 / 248.83 | 44.47 / 59.42 |
+| Definition | 8 | 400 | 119.10 / 200.63 | 216.52 / 596.66 |
 
 Definition at one request per agent met the absolute limit. All 100 answers
 matched the oracle. Every indexed request attempted one checkout proof. In
@@ -382,8 +383,15 @@ an in-flight proof in this scenario.
 [Raw Linux cells](../research/qualification/results/indexed-vendor-post-definition-r1-linux-amd64.json)
 and [validated summary](../research/qualification/results/indexed-vendor-post-definition-r1-linux-amd64-summary.json).
 
-The remaining individual latency cohorts and the filesystem fallback
-comparison remain in scope.
+Concurrent definition also met the limit, with all 800 answers matching the
+oracle. Each indexed cell logged 80 proof attempts and 66–70 joins to an
+in-flight proof. Every waiter completed within budget. The five contexts
+using the snapshot journal performed no full scans. Each of the other five
+scanned once for all eight calls.
+[Raw concurrent cells](../research/qualification/results/indexed-vendor-post-definition-r8-linux-amd64.json)
+and [validated summary](../research/qualification/results/indexed-vendor-post-definition-r8-linux-amd64-summary.json).
+
+Both references cohorts and the filesystem fallback comparison remain in scope.
 
 ## Reproduction
 
