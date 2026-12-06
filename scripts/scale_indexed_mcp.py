@@ -467,6 +467,13 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             deltas = {key + "Delta": warm_state_after[key] - warm_state_before[key]
                                       for key in counters}
                             deltas["indexedInventoryScanDelta"] = deltas.pop("indexedInventoryScansDelta")
+                            if arm in STORE_ARMS:
+                                # Saves run in the background after a publication;
+                                # these show whether they overlapped the warm phase.
+                                row["artifactStoreAroundWarm"] = {
+                                    "before": warm_state_before.get("artifactStore"),
+                                    "after": warm_state_after.get("artifactStore"),
+                                }
                             row["warmService"] = {
                                 "before": {key: warm_state_before[key] for key in counters},
                                 "after": {key: warm_state_after[key] for key in counters},
