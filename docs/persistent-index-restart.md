@@ -190,8 +190,9 @@ pairs, service start plus first attach:
 
 All three runs meet the wall and CPU criteria on both corpora, but the margin
 on `golang/tools` is small: runs 2 and 3 saved 31% and 33% of wall time
-against the 30% threshold. Runs 1 and 3 pass. Run 2's summary is invalid,
-because it recorded no memory (see below).
+against the 30% threshold. Run 1 passed the timing criteria before memory
+sampling was added. Run 3 passed both timing and memory. Run 2's summary is
+invalid, because it recorded no memory (see below).
 Single pairs vary more than the medians. In run 3 one `golang/tools` pair
 saved nothing, and one Ptah pair was 33% slower with the store. Other
 workloads started on the host during run 3: its disabled Ptah attach ranged
