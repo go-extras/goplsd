@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,15 @@ func TestNativeCLIRestoresExperimentalStore(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	uri := watch.PathURI(canonical)
 	config := filepath.Join(base, "registry")
+	registration := filepath.Join(base, "project.json")
+	projectJSON, err := json.Marshal(project.Config{
+		Root: root, Discovery: "none", DefaultProfile: "default",
+		Profiles: map[string]project.Profile{
+			"default": {GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, CGO: "0", GOWORK: "off"},
+		},
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(registration, projectJSON, 0o600), qt.IsNil)
 	serveArgs := func(rundir, cfg string) []string {
 		return []string{"serve", "--runtime-dir", rundir, "--config-dir", cfg, "--backend", backend,
 			"--backend-manifest", backend + ".manifest.json", "--go", goPath, "--experimental-artifact-store", store}
@@ -120,7 +130,7 @@ func TestNativeCLIRestoresExperimentalStore(t *testing.T) {
 				}
 			}
 			if phase == "cold" {
-				invoke(t, ctx, "project", "add", "--root", root, "--discovery", "none")
+				invoke(t, ctx, "project", "add", "--config", registration)
 				other := filepath.Join(parent, "gds-"+rand.Text()[:10])
 				c.Assert(localipc.Prepare(other), qt.IsNil)
 				t.Cleanup(func() { c.Check(os.RemoveAll(other), qt.IsNil) })
