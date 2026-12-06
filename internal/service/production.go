@@ -30,9 +30,11 @@ func Run(ctx context.Context, config Config, options supervisor.Options) (err er
 	}()
 	config.BackendIdentity = pool.Identity()
 	if config.ArtifactStore != "" {
-		persister, closeStore, err := openPersister(ctx, config.ArtifactStore)
-		if err != nil {
-			return err
+		// openErr must not shadow the named result, which the deferred close
+		// below joins its error into.
+		persister, closeStore, openErr := openPersister(ctx, config.ArtifactStore)
+		if openErr != nil {
+			return openErr
 		}
 		// Deferred before the service closes, so it runs after the last
 		// build has stopped using the persister.
