@@ -548,6 +548,42 @@ appends an exported function named `GoplsdSustainedEdit<n>` to the marked
 file. That workload changes the API of `go/packages` and needs a separate
 pair under the same criteria.
 
+### Hosted Linux control with an initially empty store
+
+A four-CPU GitHub Actions runner used the archived Linux amd64 broker from
+`cdf7b57`, harness `bd9fdba`, Go 1.27.4, and the pinned `golang/tools`
+fixture. The store started empty. Ten indexed agents
+and one editor completed 6,440 oracle-verified comment edits over two
+hours. Every worktree received 644 edits. Every agent and the editor overlay
+were verified again after 15 minutes of idle. The writer saved 3,254
+payloads during edits and ended with zero failed, dropped, or pending saves.
+
+| Observation | Result |
+| --- | ---: |
+| Store files at the start of edits | 20.6 MiB |
+| Peak observed store files, 162,200 samples | 453.5 MiB |
+| Peak observed WAL length | 10.3 MiB |
+| Store files after shutdown | 443.7 MiB |
+| Product-tree PSS at start / end / after idle | 1,035 / 922 / 639 MiB |
+| Peak observed product-tree PSS | 1,116 MiB |
+
+The database grew at 217 MiB/h over the full window and in the second half.
+PSS had a positive second-half fitted slope of
+57 MiB/h and fell after idle. The surviving database and the sampled WAL
+lengths describe this two-hour run below the payload ceiling. The paired
+comment run measures overhead against a disabled store, and the separate
+full-store API pair exercises eviction at the ceiling.
+
+The Linux snapshot journal was active. During edits the service recorded
+6,440 proof attempts and 6,440 inventory scans. After idle, the ten agent
+requests added ten proof attempts and one inventory scan, with zero cohort
+joins. The runner's filesystem type was not recorded.
+
+The [Actions artifact](https://github.com/go-extras/goplsd/actions/runs/47702159788/artifacts/16015891135)
+and the [archived raw observation and reduction](../research/qualification/results/README.md)
+cover this single enabled arm. The archived reduction adds the store
+summary to the same correctness, CPU, and memory results from Actions.
+
 ### Decision rule for sustained edits with a full store
 
 The smoke run saves about 240 MB of payloads an hour with comment edits. At
