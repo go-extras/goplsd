@@ -1,0 +1,129 @@
+# Semantic artifact format
+
+Status: version 1. Nothing in the product stores or reads it yet. It is the
+first step of the #122 prototype, the canonical artifact format in the
+[storage study's implementation plan](persistent-cache-storage-study.md#separately-authorized-implementation-plan).
+The restart floor measurement for
+[#122](https://github.com/go-extras/goplsd/issues/122) authorized that
+prototype.
+
+A payload holds one package artifact as the semantic index keeps it in
+memory. `encodeArtifact` and `decodeArtifact` in
+[`internal/semanticindex/artifact_format.go`](../internal/semanticindex/artifact_format.go)
+convert between the two.
+
+## What a payload proves
+
+The artifact key covers the toolchain, the build namespace, the package's
+selected inputs and configuration, and the keys of its dependencies. A
+payload names its key, so a reader can refuse one stored under another
+key. It does not prove that the inputs are still current. A reader must first
+establish current input identity under the accepted freshness contract:
+modification time and size, a reread inside the two-second young-file window,
+per-request reconciliation, and the Linux journal exception. Only then may it
+use the key to find a payload.
+
+The key does not cover the goplsd build that extracted the facts. A store
+must therefore keep payloads in a namespace of the producing build, and must
+not read a namespace that another build wrote.
+
+## Layout
+
+The payload is the magic `GPLSDART`, the format version as a little-endian
+`uint16`, the body, and the SHA-256 digest of everything before it.
+
+The body uses these primitives:
+
+- an unsigned value is a `uvarint`;
+- a boolean is the value 0 or 1;
+- a string or a byte string is its length followed by its bytes;
+- a map is its entry count followed by entries in ascending key order;
+- a SHA-256 digest is 32 raw bytes.
+
+The body holds, in order:
+
+1. the artifact key, its local key, and its importer key;
+2. flags: bit 0 when downstream checkers import the package from source,
+   bit 1 when a dependency source follows, and bit 2 when facts follow;
+3. the compiler export path, which is empty unless the package was imported
+   from compiler export data;
+4. the Go export data;
+5. the Go header proofs, a map from logical file name to the proved length
+   and digest;
+6. the dependency source, if flagged: its directory; its module, with at most
+   one replacement; its import map; and each Go file's name, digest, and
+   size;
+7. the facts, if flagged, in the postings layout: the file and symbol tables,
+   symbol 0 being the unsupported target; the occurrences; one occurrence row
+   per file; the definition overrides; the definitions; the reference
+   postings; one reference row per symbol; the reference count; and the
+   method index.
+
+The method index writes each method descriptor and each receiver method set
+once, in the order of first use, and the facts and memberships refer to them
+by position. A restored index therefore shares them as a built one does.
+
+Only the postings layout, which the product uses, is represented. Encoding
+the plain or the uncompressed dense layout of the tests fails.
+
+## Reading a payload
+
+A reader refuses a payload of any other version before it reads the rest.
+It never interprets one. It then checks the length and the digest. The
+digest detects corruption. The structural checks that follow keep a payload
+whose digest matches from making a lookup index out of range or panic:
+
+- every count is bounded by the bytes that remain;
+- every table index is in range, and symbol 0 is the only empty symbol;
+- every reference row decodes completely as a lookup would decode it, and
+  the decoded total equals the stored reference count;
+- map entries are in ascending order without repeats;
+- method refusals are known values;
+- no bytes follow the body.
+
+The reader copies what it keeps and does not retain the payload. Any error
+means the package must be computed again. A partial artifact is never
+returned.
+
+## Changing the format
+
+Any change to the body or to the meaning of a field needs a new version. The
+golden vector test fails for any change to version 1 bytes. A new version
+records its own vector, and a version 1 payload is then refused and its package
+recomputed. The fuzz test signs arbitrary bodies, so it exercises the
+structural checks instead of the digest. Every body it accepts must encode
+again and decode to an equal artifact.
+
+```sh
+go test ./internal/semanticindex -run 'TestArtifactFormat|FuzzParseArtifact'
+go test ./internal/semanticindex -run '^$' -fuzz FuzzParseArtifact -fuzztime 60s
+```
+
+## Measured cost
+
+`TestMeasureArtifactFormat`, built with the `goplsd_storage_research` tag,
+attaches a checkout, checks that every artifact round-trips, and times encoding
+and decoding all of them in one goroutine over five rounds. On Linux amd64, in
+a 6-CPU container with Go 1.27.4 and `CGO_ENABLED=0`, the pinned corpora gave
+these medians:
+
+| Corpus | Artifacts | Payload | Encode all | Decode all | SHA-256 part of decoding | Decoded heap |
+| --- | --- | --- | --- | --- | --- | --- |
+| `golang/tools` | 492, 215 with facts | 10.0 MiB | 38 ms | 46 ms | 22 ms | 17.6 MiB |
+| Ptah | 2045, 828 with facts | 48.7 MiB | 176 ms | 196 ms | 103 ms | 85.6 MiB |
+
+Decoding every artifact uses about 4% of the wall time that the
+[restart floor](https://github.com/go-extras/goplsd/issues/122) leaves a store
+on either corpus: 1.10 s on `golang/tools` and 5.1 s on Ptah. Reading the
+payloads from the store, re-establishing input identity, and loading the
+package graph are not included.
+
+```sh
+go test -c -tags goplsd_storage_research -o format.test ./internal/semanticindex
+CGO_ENABLED=0 GOPLSD_ARTIFACT_FORMAT_CHECKOUT=/path/to/checkout \
+  GOPLSD_ARTIFACT_FORMAT_OUTPUT=/path/to/new-report.json \
+  ./format.test -test.run TestMeasureArtifactFormat
+```
+
+The store, its manifests, ownership, and restore integration are later steps
+of #122.
