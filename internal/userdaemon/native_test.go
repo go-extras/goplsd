@@ -80,40 +80,38 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	// and cleanup must still remove only this fixture's uniquely named job.
 	installed = true
 	invoke(installArgs...)
-	invoke(installArgs...)
-	invoke("daemon", "start", "--install-dir", installDir, "--json")
 	var initial Status
+	c.Assert(json.Unmarshal(invoke(installArgs...), &initial), qt.IsNil)
+	verifyNativeInstalledAuthentication(t, ctx, initial.Executable)
+	invoke("daemon", "start", "--install-dir", installDir, "--json")
 	c.Assert(json.Unmarshal(invoke("daemon", "doctor", "--install-dir", installDir, "--json"), &initial), qt.IsNil)
 	c.Assert(initial.Ready, qt.IsTrue)
 	c.Assert(initial.Go, qt.Equals, goPath)
 	invoke("project", "add", "--root", fixture, "--discovery", "none", "--runtime-dir", runtimeDir, "--json")
 	nativeSemantic(t, ctx, binary, runtimeDir, fixture)
-	// A controlled prior-version fixture uses identical executable code with
-	// a benign trailing marker, giving a distinct immutable artifact digest.
-	// This exercises Windows locked-executable replacement without overwriting
-	// the selected executable or pretending to be an earlier public release.
-	candidate := filepath.Join(base, "goplsd-upgrade")
-	if runtime.GOOS == "windows" {
-		candidate += ".exe"
-	}
-	digest, err := digestFile(ctx, binary)
+	// A whitespace-only change to valid backend provenance creates a distinct
+	// immutable installation without changing either signed executable. This
+	// still replaces the path of a running (and on Windows, locked) binary,
+	// while avoiding a fabricated prior release or invalidated Apple signature.
+	candidateManifest := filepath.Join(base, "backend-upgrade.json")
+	// #nosec G304 G703 -- Reads the sidecar of the explicitly selected packaged
+	// backend; this test never discovers a developer's live installation.
+	manifestBytes, err := os.ReadFile(backend + ".manifest.json")
 	c.Assert(err, qt.IsNil)
-	c.Assert(copyVerified(ctx, binary, candidate, digest, true), qt.IsNil)
-	file, err := os.OpenFile(candidate, os.O_APPEND|os.O_WRONLY, 0)
-	c.Assert(err, qt.IsNil)
-	_, err = file.WriteString("\ngoplsd native lifecycle prior-version fixture\n")
-	c.Assert(err, qt.IsNil)
-	c.Assert(file.Close(), qt.IsNil)
-	invoke("daemon", "update", "--install-dir", installDir, "--executable", candidate, "--backend", backend, "--backend-manifest", backend+".manifest.json", "--go", goPath, "--json")
+	// #nosec G703 -- Writes a new fixture only inside this test's owned t.TempDir.
+	c.Assert(os.WriteFile(candidateManifest, append([]byte("\n"), manifestBytes...), 0o600), qt.IsNil)
+	invoke("daemon", "update", "--install-dir", installDir, "--executable", binary, "--backend", backend, "--backend-manifest", candidateManifest, "--go", goPath, "--json")
 	var upgraded Status
 	c.Assert(json.Unmarshal(invoke("daemon", "status", "--install-dir", installDir, "--json"), &upgraded), qt.IsNil)
 	c.Assert(upgraded.Ready, qt.IsTrue)
 	c.Assert(upgraded.Executable, qt.Not(qt.Equals), initial.Executable)
+	verifyNativeInstalledAuthentication(t, ctx, upgraded.Executable)
 	nativeSemantic(t, ctx, binary, runtimeDir, fixture)
 	invoke("daemon", "rollback", "--install-dir", installDir, "--json")
 	var restored Status
 	c.Assert(json.Unmarshal(invoke("daemon", "status", "--install-dir", installDir, "--json"), &restored), qt.IsNil)
 	c.Assert(restored.Executable, qt.Equals, initial.Executable)
+	verifyNativeInstalledAuthentication(t, ctx, restored.Executable)
 	nativeSemantic(t, ctx, binary, runtimeDir, fixture)
 	invoke("daemon", "stop", "--install-dir", installDir, "--json")
 	c.Assert(stoppedLocks(runtimeDir), qt.IsNil)
@@ -126,6 +124,31 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	_, err = os.Stat(initial.Definition)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 	invoke("daemon", "uninstall", "--install-dir", installDir, "--json")
+}
+
+func verifyNativeInstalledAuthentication(t *testing.T, ctx context.Context, executable string) {
+	t.Helper()
+	if os.Getenv("GOPLSD_TEST_MACOS_SIGNING") != "1" {
+		return
+	}
+	c := qt.New(t)
+	c.Assert(runtime.GOOS, qt.Equals, "darwin")
+	const requirement = `anchor apple generic and certificate leaf[subject.OU] = "G663WAP3L2" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and notarized`
+	for _, path := range []string{executable, filepath.Join(filepath.Dir(executable), "gopls")} {
+		// #nosec G204 G702 -- System verification tools inspect only binaries
+		// from this test's owned, explicitly selected installation directory.
+		quarantine := exec.CommandContext(ctx, "/usr/bin/xattr", "-p", "com.apple.quarantine", path)
+		quarantine.WaitDelay = time.Second
+		data, err := quarantine.CombinedOutput()
+		c.Assert(err, qt.IsNil, qt.Commentf("installed executable lost quarantine: %s: %s", path, data))
+		c.Assert(strings.TrimSpace(string(data)), qt.Not(qt.Equals), "")
+		// #nosec G204 G702 -- Requires Apple-issued publisher identity and an
+		// online notarization ticket for the same owned installed executable.
+		verification := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--strict", "--all-architectures", "--verbose=4", "-R="+requirement, "--check-notarization", path)
+		verification.WaitDelay = time.Second
+		data, err = verification.CombinedOutput()
+		c.Assert(err, qt.IsNil, qt.Commentf("installed executable authentication failed: %s: %s", path, data))
+	}
 }
 
 func logNativeTaskDefinition(t *testing.T, installDir string) {

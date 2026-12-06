@@ -37,6 +37,37 @@ class ReleaseTests(unittest.TestCase):
         release.write_archive(archive, contents, manifest, 1795910400)
         return archive, contents, manifest
 
+    def signed_bundle(self, target, name=None):
+        """Synthetic byte bindings, not an actual Apple signature or ticket."""
+        name = name or "goplsd-" + target.replace("/", "-") + ".zip"
+        unsigned, contents, original = self.bundle(target, "unsigned-" + name)
+        manifest = copy.deepcopy(original)
+        for binary in ("bin/goplsd", "bin/gopls"):
+            contents[binary] += b" synthetic signature fixture"
+        manifest["backend"]["binarySHA256"] = hashlib.sha256(contents["bin/gopls"]).hexdigest()
+        contents["bin/gopls.manifest.json"] = release.encoded(manifest["backend"])
+        manifest["files"] = {key: dict(original["files"][key], sha256=hashlib.sha256(data).hexdigest(), size=len(data)) for key, data in contents.items()}
+        manifest["signing"] = {"status": "developer-id", "attestation": "none", "teamID": release.APPLE_TEAM_ID,
+                               "identity": release.APPLE_IDENTITY, "notarization": "external-evidence-required",
+                               "unsigned": {"archive": unsigned.name, "sha256": release.digest(unsigned),
+                                            "manifestSHA256": hashlib.sha256(release.encoded(original)).hexdigest()}}
+        manifest["reproducible"] = {"goplsd": True, "backend": True, "scope": "unsigned-input"}
+        archive = self.root / name
+        release.write_archive(archive, contents, manifest, 1795910400)
+        checksum = release.digest(archive)
+        tag = target.replace("/", "-")
+        submission = "11111111-2222-3333-4444-555555555555"
+        log_path = self.root / f"notary-log-{tag}.json"
+        log_path.write_bytes(release.encoded({"jobId": submission, "status": "Accepted", "sha256": checksum,
+                                             "archiveFilename": name, "ticketContents": [{"path": name + "/" + binary} for binary in ("bin/goplsd", "bin/gopls")]}))
+        evidence = {"format": 1, "archive": name, "sha256": checksum, "target": target,
+                    "teamID": release.APPLE_TEAM_ID, "identity": release.APPLE_IDENTITY,
+                    "notarization": {"id": submission, "status": "Accepted", "log": log_path.name, "logSHA256": release.digest(log_path)},
+                    "binaries": {binary: {"sha256": manifest["files"][binary]["sha256"], "publisherVerified": True,
+                                          "notarizationVerified": True, "quarantineRetained": True, "executed": True} for binary in ("bin/goplsd", "bin/gopls")}}
+        (self.root / f"macos-auth-{tag}.json").write_bytes(release.encoded(evidence))
+        return archive, contents, manifest
+
     def test_extract_cli_reports_unicode_under_legacy_code_page(self):
         archive, _, _ = self.bundle()
         destination = self.root / "installation žluťoučký"
@@ -58,6 +89,23 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already exists"):
             release.extract_archive(archive, release.digest(archive), target)
         self.assertEqual((target / "bin/goplsd").read_bytes(), contents["bin/goplsd"])
+
+    def test_macos_extractor_preserves_download_quarantine(self):
+        archive, contents, _ = self.bundle("darwin/arm64")
+        destination = self.root / "quarantined"
+        quarantine = b"0083;test;goplsd;"
+        with mock.patch.object(release.sys, "platform", "darwin"), mock.patch.object(release.os, "getxattr", return_value=quarantine, create=True), mock.patch.object(release.os, "setxattr", create=True) as attributes:
+            release.extract_archive(archive, release.digest(archive), destination)
+        self.assertEqual(attributes.call_count, len(contents) + 1)
+        self.assertTrue(all(call.args[1:] == ("com.apple.quarantine", quarantine) for call in attributes.call_args_list))
+
+    def test_macos_extractor_fails_if_quarantine_cannot_be_preserved(self):
+        archive, _, _ = self.bundle("darwin/arm64")
+        destination = self.root / "failed-extraction"
+        with mock.patch.object(release.sys, "platform", "darwin"), mock.patch.object(release.os, "getxattr", return_value=b"0083;test;goplsd;", create=True), mock.patch.object(release.os, "setxattr", side_effect=OSError("xattrs unsupported"), create=True):
+            with self.assertRaisesRegex(OSError, "xattrs unsupported"):
+                release.extract_archive(archive, release.digest(archive), destination)
+        self.assertFalse(destination.exists())
 
     def test_tampered_archive_and_internal_member_refused(self):
         archive, contents, manifest = self.bundle()
@@ -110,8 +158,8 @@ class ReleaseTests(unittest.TestCase):
             release.extract_archive(archive, release.digest(archive), destination)
         self.assertEqual((destination / "bin/goplsd").read_bytes(), contents["bin/goplsd"])
 
-    def evidence(self, target, name=None):
-        archive, _, manifest = self.bundle(target, name)
+    def evidence(self, target, name=None, signed=False):
+        archive, _, manifest = self.signed_bundle(target, name) if signed else self.bundle(target, name)
         tag = target.replace("/", "-")
         log = self.root / f"native-{tag}.jsonl"
         events = [{"Action": "pass", "Package": package, "Test": name} for package, names in release.REQUIRED_TESTS.items() for name in names]
@@ -121,6 +169,8 @@ class ReleaseTests(unittest.TestCase):
         soak.write_bytes(release.encoded({"format": 1, "durationSeconds": 901.5, "seed": 8675309, "backendVersion": manifest["backend"]["variant"], "platform": target, "failures": [], "cleanup": True, "samples": [{"active": 2}, {"active": 0}], "workload": {"iterations": 12}}))
         report = self.root / f"qualification-{tag}.json"
         args = argparse.Namespace(archive=archive, sha256=release.digest(archive), tests=[log], soak=soak, output=report)
+        if signed:
+            args.macos_evidence = self.root / f"macos-auth-{tag}.json"
         release.record_evidence(args)
         return report, log, soak
 
@@ -190,12 +240,12 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 release.validate_soak(dict(original, **{key: value}))
 
-    def candidate(self):
+    def candidate(self, signed_macos=False):
         """Create a complete qualified candidate with its published sidecars."""
         for target in sorted(release.TARGETS):
             goos, goarch = target.split("/")
             name = f"goplsd_v1.0.0-rc.1_{goos}_{goarch}.zip"
-            self.evidence(target, name)
+            self.evidence(target, name, signed=signed_macos and goos == "darwin")
             archive = self.root / name
             checksum = release.digest(archive)
             archive.with_suffix(".manifest.json").write_bytes(release.encoded(release.verify_archive(archive, checksum)))
@@ -207,6 +257,76 @@ class ReleaseTests(unittest.TestCase):
         changelog = self.root / "CHANGELOG.md"
         changelog.write_text("# Changelog\n\n## v1.0.0-rc.1 - 2026-12-04\n\nFirst candidate.\n\n## v0.0.1\n\nOlder notes.\n", encoding="utf-8")
         return acceptance, changelog
+
+    def test_publication_requires_both_macos_targets_to_be_authenticated(self):
+        acceptance, changelog = self.candidate()
+        with self.assertRaisesRegex(ValueError, "Publication requires"):
+            release.stage_release(self.root, acceptance, "v1.0.0-rc.1", "a" * 40, changelog,
+                                  self.root / "staged", require_macos_signing=True)
+
+    def test_signed_publication_preserves_final_and_unsigned_bytes_and_apple_evidence(self):
+        acceptance, changelog = self.candidate(signed_macos=True)
+        accepted = release.read_json(acceptance)
+        self.assertEqual(accepted["signing"]["darwin/amd64"], "developer-id-notarized")
+        self.assertEqual(accepted["signing"]["darwin/arm64"], "developer-id-notarized")
+        self.assertEqual(accepted["signing"]["windows/amd64"], "unsigned")
+        output = self.root / "staged"
+        release.stage_release(self.root, acceptance, "v1.0.0-rc.1", "a" * 40, changelog,
+                              output, require_macos_signing=True)
+        self.assertEqual(len(accepted["supportingArtifacts"]), 6)
+        for name, checksum in {**accepted["artifacts"], **accepted["supportingArtifacts"]}.items():
+            self.assertEqual(release.digest(output / "assets" / name), checksum)
+            self.assertIn(f"{checksum}  {name}\n", (output / "assets/SHA256SUMS").read_text())
+
+    def test_signed_provenance_and_native_evidence_reject_altered_or_incomplete_inputs(self):
+        archive, _, manifest = self.signed_bundle("darwin/arm64")
+        evidence_path = self.root / "macos-auth-darwin-arm64.json"
+        original = release.read_json(evidence_path)
+        checksum = release.digest(archive)
+        release.verify_macos_evidence(self.root, manifest, archive.name, checksum, original)
+        for field in ("publisherVerified", "notarizationVerified", "quarantineRetained", "executed", "sha256"):
+            changed = copy.deepcopy(original)
+            changed["binaries"]["bin/gopls"][field] = False
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Both signed executables"):
+                release.verify_macos_evidence(self.root, manifest, archive.name, checksum, changed)
+        for field, value in (("status", "In Progress"), ("id", "missing"), ("logSHA256", "0" * 64)):
+            changed = copy.deepcopy(original)
+            changed["notarization"][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                release.verify_macos_evidence(self.root, manifest, archive.name, checksum, changed)
+        changed = copy.deepcopy(manifest)
+        changed["backend"]["patchSHA256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "backend provenance"):
+            release.verify_macos_evidence(self.root, changed, archive.name, checksum, original)
+        changed = copy.deepcopy(manifest)
+        changed["signing"]["unsigned"]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            release.verify_macos_evidence(self.root, changed, archive.name, checksum, original)
+
+    def test_notary_acceptance_of_another_archive_or_one_binary_is_rejected(self):
+        archive, _, manifest = self.signed_bundle("darwin/arm64")
+        evidence = release.read_json(self.root / "macos-auth-darwin-arm64.json")
+        log_path = self.root / evidence["notarization"]["log"]
+        original = release.read_json(log_path)
+        for field, value in (("sha256", "0" * 64), ("archiveFilename", "another.zip"),
+                             ("status", "Invalid"), ("ticketContents", original["ticketContents"][:1])):
+            log_path.write_bytes(release.encoded(dict(original, **{field: value})))
+            changed = copy.deepcopy(evidence)
+            changed["notarization"]["logSHA256"] = release.digest(log_path)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                release.verify_macos_evidence(self.root, manifest, archive.name, release.digest(archive), changed)
+
+    def test_signed_manifest_rejects_another_publisher_and_reproducibility_claim(self):
+        _, _, original = self.signed_bundle("darwin/arm64")
+        for field, value in (("teamID", "AAAAAAAAAA"), ("identity", "Developer ID Application: Another company")):
+            changed = copy.deepcopy(original)
+            changed["signing"][field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "publisher"):
+                release.validate_manifest(changed)
+        changed = copy.deepcopy(original)
+        del changed["reproducible"]["scope"]
+        with self.assertRaisesRegex(ValueError, "reproducible"):
+            release.validate_manifest(changed)
 
     def test_stage_publishes_exactly_the_qualified_bytes(self):
         acceptance, changelog = self.candidate()

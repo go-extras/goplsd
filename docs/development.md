@@ -414,6 +414,17 @@ wall-clock time of compilation. Release packaging sets its `version`, `commit`, 
 from immutable Git inputs. Native candidate qualification is separate from
 ordinary PR smoke and never publishes a release automatically.
 
+macOS release signing is explicit: only a default-branch dispatch preparing a
+specific version for publication receives Apple credentials. Routine PR builds,
+scheduled qualifications and local builds remain unsigned and do not contact
+Apple. The package job first reproduces unsigned bytes, then signs both macOS
+executables, regenerates the backend and archive inventories, and notarizes the
+final ZIP. Fresh native jobs validate publisher identity, Apple notarization,
+quarantined execution and installed lifecycle before acceptance. Publication
+uses those exact qualified bytes without rebuilding or signing again. The
+[release policy](releases.md) documents setup, rotation and the retained unsigned
+provenance; `scripts/macos_release.py` owns the native signing/verification stage.
+
 ## Toolchain and first run
 
 [go.mod](../go.mod) is the source of truth for the minimum supported Go version

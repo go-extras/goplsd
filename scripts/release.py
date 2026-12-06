@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, verify, extract, qualify, and stage immutable unsigned goplsd bundles.
+"""Build, verify, extract, qualify, and stage immutable goplsd bundles.
 
 Only the Python standard library is required. This program never downloads,
 installs a user service, creates a Git tag, or publishes a release. Staging
@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import math
@@ -28,6 +29,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"}
 HEX = re.compile(r"[0-9a-f]{64}\Z")
+APPLE_TEAM_ID = "G663WAP3L2"
+APPLE_IDENTITY = f"Developer ID Application: V-Media s.r.o. ({APPLE_TEAM_ID})"
+UNSIGNED_SIGNING = {"status": "unsigned", "attestation": "none"}
 MAX_FILES = 64
 MAX_FILE_BYTES = 256 * 1024 * 1024
 MAX_TOTAL_BYTES = 512 * 1024 * 1024
@@ -105,8 +109,22 @@ def validate_manifest(manifest):
     target = manifest.get("goos", "") + "/" + manifest.get("goarch", "")
     if target not in TARGETS:
         raise ValueError(f"Target has no required native release qualification: {target}")
-    if manifest.get("signing") != {"status": "unsigned", "attestation": "none"}:
-        raise ValueError("Unsupported signing policy; do not infer authenticity from checksums")
+    signing = manifest.get("signing")
+    if signing != UNSIGNED_SIGNING:
+        if (not isinstance(signing, dict) or manifest["goos"] != "darwin"
+                or set(signing) != {"status", "attestation", "teamID", "identity", "notarization", "unsigned"}
+                or signing["status"] != "developer-id" or signing["attestation"] != "none"
+                or signing["teamID"] != APPLE_TEAM_ID or signing["identity"] != APPLE_IDENTITY
+                or signing["notarization"] != "external-evidence-required"):
+            raise ValueError("Unsupported signing policy or unexpected Apple publisher")
+        provenance = signing["unsigned"]
+        if (not isinstance(provenance, dict) or set(provenance) != {"archive", "sha256", "manifestSHA256"}
+                or "/" in str(portable_name(provenance.get("archive", "")))
+                or not HEX.fullmatch(provenance.get("sha256", ""))
+                or not HEX.fullmatch(provenance.get("manifestSHA256", ""))):
+            raise ValueError("Signed bundle lacks immutable unsigned provenance")
+        if manifest.get("reproducible") != {"goplsd": True, "backend": True, "scope": "unsigned-input"}:
+            raise ValueError("Signing bytes must not be claimed as reproducible")
     if manifest.get("protocols") != {"lsp": "3.17", "mcp": ["2025-11-25"], "privateBackend": "bearer-file-v1"}:
         raise ValueError("Unsupported release protocol contract")
     if not isinstance(manifest.get("backend"), dict) or not isinstance(manifest["backend"].get("binarySHA256"), str):
@@ -218,6 +236,13 @@ def verify_snapshot(path):
 def extract_archive(path, expected, destination):
     # Validate every member before making any destination visible. Never use
     # extractall: links, absolute paths, aliases, and traversal are rejected.
+    quarantine = None
+    if sys.platform == "darwin":
+        try:
+            quarantine = os.getxattr(path, "com.apple.quarantine")
+        except OSError as error:
+            if error.errno != errno.ENOATTR:
+                raise
     destination = Path(destination).absolute()
     if destination.exists() or destination.is_symlink():
         raise ValueError("Extraction destination already exists; select a new immutable directory")
@@ -233,6 +258,11 @@ def extract_archive(path, expected, destination):
                     with archive.open(name) as source, target.open("xb") as output:
                         shutil.copyfileobj(source, output, 1024 * 1024)
                     target.chmod(0o644 if name == "manifest.json" else manifest["files"][name]["mode"])
+                    # Preserve downloaded-code policy when this extractor is
+                    # used instead of Archive Utility. Do not silently remove
+                    # quarantine by copying bytes into a fresh inode.
+                    if quarantine is not None:
+                        os.setxattr(target, "com.apple.quarantine", quarantine)
             # mkdir is the exclusive ownership operation. A partial copy remains
             # private and is removed on error; existing destinations are untouched.
             destination.mkdir(mode=0o700)
@@ -245,6 +275,74 @@ def extract_archive(path, expected, destination):
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     return manifest
+
+
+def reproduced_binaries(manifest):
+    expected = {"goplsd": True, "backend": True}
+    if manifest["signing"] != UNSIGNED_SIGNING:
+        expected["scope"] = "unsigned-input"
+    return manifest.get("reproducible") == expected
+
+
+def sibling(directory, name):
+    if "/" in str(portable_name(name)):
+        raise ValueError("Release evidence must reference a sibling file")
+    return Path(directory) / name
+
+
+def verify_macos_evidence(directory, manifest, archive_name, checksum, evidence):
+    """Check retained unsigned input and native checks of the exact signed ZIP.
+
+    The native job performs the cryptographic and Gatekeeper checks. This
+    collector verifies their byte bindings; JSON alone is not a signature.
+    """
+    signing = manifest["signing"]
+    if signing == UNSIGNED_SIGNING or manifest["goos"] != "darwin":
+        raise ValueError("macOS authentication evidence requires a signed macOS archive")
+    provenance = signing["unsigned"]
+    unsigned_path = sibling(directory, provenance["archive"])
+    original = verify_archive(unsigned_path, provenance["sha256"])
+    if (original["signing"] != UNSIGNED_SIGNING or original.get("dirty") is not False
+            or not reproduced_binaries(original)
+            or hashlib.sha256(encoded(original)).hexdigest() != provenance["manifestSHA256"]):
+        raise ValueError("Signed archive does not reference a reproduced clean unsigned input")
+    for key in set(original) | set(manifest):
+        if key not in {"backend", "files", "signing", "reproducible"} and original.get(key) != manifest.get(key):
+            raise ValueError("Signing changed the qualified source, target or build identity")
+    backend = dict(original["backend"], binarySHA256=manifest["files"]["bin/gopls"]["sha256"])
+    if backend != manifest["backend"]:
+        raise ValueError("Signing changed backend provenance beyond its signed binary digest")
+    for name in original["files"]:
+        if name not in {"bin/goplsd", "bin/gopls", "bin/gopls.manifest.json"} and original["files"][name] != manifest["files"][name]:
+            raise ValueError("Signing changed an unrelated payload file")
+    if (not isinstance(evidence, dict) or evidence.get("format") != 1
+            or evidence.get("archive") != archive_name or evidence.get("sha256") != checksum
+            or evidence.get("target") != manifest["goos"] + "/" + manifest["goarch"]
+            or evidence.get("teamID") != APPLE_TEAM_ID or evidence.get("identity") != APPLE_IDENTITY):
+        raise ValueError("macOS authentication evidence does not identify this archive/publisher")
+    notary = evidence.get("notarization", {})
+    submission = notary.get("id", "")
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", submission) or notary.get("status") != "Accepted":
+        raise ValueError("macOS notarization did not finish with Accepted")
+    log_path = sibling(directory, notary.get("log", ""))
+    if digest(log_path) != notary.get("logSHA256"):
+        raise ValueError("Notarization log digest mismatch")
+    log = read_json(log_path)
+    if (log.get("jobId") != submission or log.get("status") != "Accepted"
+            or log.get("sha256") != checksum or log.get("archiveFilename") != archive_name):
+        raise ValueError("Apple notarization log does not describe the final signed ZIP")
+    tickets = log.get("ticketContents", [])
+    for name in ("bin/goplsd", "bin/gopls"):
+        if not any(item.get("path", "").endswith("/" + name) for item in tickets):
+            raise ValueError("Apple notarization log lacks a shipped executable")
+    expected_checks = {
+        name: {"sha256": manifest["files"][name]["sha256"], "publisherVerified": True,
+               "notarizationVerified": True, "quarantineRetained": True, "executed": True}
+        for name in ("bin/goplsd", "bin/gopls")
+    }
+    if evidence.get("binaries") != expected_checks:
+        raise ValueError("Both signed executables require native notarization/quarantine execution evidence")
+    return evidence
 
 
 def dependency_notices(go, binaries, environment):
@@ -391,7 +489,7 @@ def validate_soak(soak):
 def record_evidence(args):
     archive = Path(args.archive)
     manifest = verify_archive(archive, args.sha256)
-    if manifest.get("dirty") is not False or manifest.get("reproducible") != {"goplsd": True, "backend": True}:
+    if manifest.get("dirty") is not False or not reproduced_binaries(manifest):
         raise ValueError("Release evidence requires a clean source and independently reproduced binaries")
     report = {
         "format": 1, "phase": "qualification" if args.soak else "smoke", "revision": manifest["revision"],
@@ -400,6 +498,14 @@ def record_evidence(args):
         "tests": test_evidence(args.tests, require_soak=bool(args.soak)), "testLogs": {Path(path).name: digest(path) for path in args.tests},
         "backend": manifest["backend"], "goVersion": manifest["goVersion"], "cleanup": True,
     }
+    macos_path = getattr(args, "macos_evidence", None)
+    if manifest["signing"] != UNSIGNED_SIGNING:
+        if not macos_path or Path(macos_path).resolve().parent != archive.resolve().parent:
+            raise ValueError("Signed macOS archive requires sibling native authentication evidence")
+        verify_macos_evidence(archive.parent, manifest, archive.name, args.sha256, read_json(macos_path))
+        report["macosAuthentication"] = {"file": Path(macos_path).name, "sha256": digest(macos_path)}
+    elif macos_path:
+        raise ValueError("An unsigned archive cannot carry macOS authentication evidence")
     if args.soak:
         soak = validate_soak(read_json(args.soak))
         if soak.get("platform") != manifest["goos"] + "/" + manifest["goarch"]:
@@ -411,13 +517,15 @@ def record_evidence(args):
     print(args.output)
 
 
-def collect_evidence(directory, jobs, expected_revision):
+def collect_evidence(directory, jobs, expected_revision, require_macos_signing=False):
     if not isinstance(jobs, dict) or set(jobs) != {"native", "quality"} or any(value.get("result") != "success" for value in jobs.values()):
         raise ValueError("Every mandatory workflow job must succeed")
     reports = [read_json(path) for path in sorted(Path(directory).glob("qualification-*.json"))]
     if {report.get("target") for report in reports} != TARGETS or len(reports) != len(TARGETS):
         raise ValueError("Missing or duplicate supported native target evidence")
     identities = set()
+    signing = {}
+    supporting = {}
     for report in reports:
         if report.get("format") != 1 or report.get("phase") != "qualification" or report.get("revision") != expected_revision or not report.get("cleanup"):
             raise ValueError("Mismatched source revision, incomplete qualification, or missing cleanup")
@@ -427,10 +535,25 @@ def collect_evidence(directory, jobs, expected_revision):
         manifest = verify_archive(Path(directory) / archive_name, report["sha256"])
         if report["manifestSHA256"] != hashlib.sha256(encoded(manifest)).hexdigest() or manifest["revision"] != expected_revision or manifest["dirty"]:
             raise ValueError("Artifact manifest does not match candidate evidence")
-        if manifest.get("reproducible") != {"goplsd": True, "backend": True}:
+        if not reproduced_binaries(manifest):
             raise ValueError("Candidate binaries were not reproduced")
         if manifest["goos"] + "/" + manifest["goarch"] != report["target"] or manifest["backend"] != report["backend"] or manifest["goVersion"] != report["goVersion"] or manifest["version"] != report["version"]:
             raise ValueError("Candidate target/backend/compiler differs from evidence")
+        signing[report["target"]] = manifest["signing"]["status"]
+        if manifest["signing"] != UNSIGNED_SIGNING:
+            reference = report.get("macosAuthentication", {})
+            evidence_path = sibling(directory, reference.get("file", ""))
+            if digest(evidence_path) != reference.get("sha256"):
+                raise ValueError("macOS authentication evidence digest mismatch")
+            evidence = verify_macos_evidence(directory, manifest, archive_name, report["sha256"], read_json(evidence_path))
+            unsigned = manifest["signing"]["unsigned"]
+            supporting.update({unsigned["archive"]: unsigned["sha256"], evidence_path.name: reference["sha256"],
+                               evidence["notarization"]["log"]: evidence["notarization"]["logSHA256"]})
+            signing[report["target"]] = "developer-id-notarized"
+        elif "macosAuthentication" in report:
+            raise ValueError("Unsigned evidence falsely claims macOS authentication")
+        elif require_macos_signing and manifest["goos"] == "darwin":
+            raise ValueError("Publication requires Developer ID signatures and notarization for both macOS targets")
         expected_tests = {package + "/" + name: "pass" for package, names in REQUIRED_TESTS.items() for name in names}
         expected_tests["github.com/go-extras/goplsd/internal/service/TestNativeSoak"] = "pass"
         if report.get("tests") != expected_tests:
@@ -453,7 +576,7 @@ def collect_evidence(directory, jobs, expected_revision):
         identities.add((manifest["version"], manifest["revision"], manifest["goVersion"], manifest["backend"]["variant"], manifest["backend"]["patchSHA256"]))
     if len(identities) != 1:
         raise ValueError("Platform evidence describes different release candidates")
-    return {"format": 1, "qualified": True, "revision": expected_revision, "version": reports[0]["version"], "targets": sorted(TARGETS), "artifacts": {report["archive"]: report["sha256"] for report in reports}, "signing": "unsigned", "publication": "not-performed"}
+    return {"format": 1, "qualified": True, "revision": expected_revision, "version": reports[0]["version"], "targets": sorted(TARGETS), "artifacts": {report["archive"]: report["sha256"] for report in reports}, "signing": signing, "supportingArtifacts": supporting, "publication": "not-performed"}
 
 
 def changelog_section(text, version):
@@ -474,7 +597,7 @@ def changelog_section(text, version):
     return notes + "\n"
 
 
-def stage_release(directory, acceptance_path, version, revision, changelog, output):
+def stage_release(directory, acceptance_path, version, revision, changelog, output, require_macos_signing=False):
     """Verify a qualified candidate again and copy its public files.
 
     The staged directory is the complete asset list of one release. Nothing is
@@ -486,7 +609,7 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
     accepted = read_json(acceptance_path)
     # Recompute the inventory from the retained evidence instead of trusting
     # the stored summary: logs, soak reports and archives are checked again.
-    recomputed = collect_evidence(directory, {"native": {"result": "success"}, "quality": {"result": "success"}}, revision)
+    recomputed = collect_evidence(directory, {"native": {"result": "success"}, "quality": {"result": "success"}}, revision, require_macos_signing)
     if accepted != recomputed:
         raise ValueError("Stored acceptance inventory differs from the retained qualification evidence")
     if accepted["version"] != version:
@@ -527,7 +650,14 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
         shutil.copyfile(path, assets / name)
     for name, data in sidecars.items():
         (assets / name).write_bytes(data)
-    (assets / "SHA256SUMS").write_bytes("".join(f"{checksum}  {name}\n" for name, checksum in sorted(accepted["artifacts"].items())).encode())
+    for name, checksum in accepted["supportingArtifacts"].items():
+        if name in archives or name in sidecars or name in {"SHA256SUMS", "acceptance.json"}:
+            raise ValueError("Supporting evidence collides with a release asset")
+        shutil.copyfile(sibling(directory, name), assets / name)
+        if digest(assets / name) != checksum:
+            raise ValueError("Supporting evidence changed during staging")
+    checksums = {**accepted["artifacts"], **accepted["supportingArtifacts"]}
+    (assets / "SHA256SUMS").write_bytes("".join(f"{checksum}  {name}\n" for name, checksum in sorted(checksums.items())).encode())
     (assets / "acceptance.json").write_bytes(encoded(accepted))
     # The copy is verified once more so a concurrent change of the evidence
     # directory cannot publish bytes that differ from the qualified digests.
@@ -535,7 +665,10 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
         verify_archive(assets / name, checksum)
     rows = "".join(f"| `{name}` | `{checksum}` |\n" for name, checksum in sorted(accepted["artifacts"].items()))
     (output / "notes.md").write_bytes((
-        notes + f"\n## Archives\n\nSource revision `{revision}`. The archives are unsigned; see the\n"
+        notes + f"\n## Archives\n\nSource revision `{revision}`. Publisher status is recorded per target in\n"
+        "`acceptance.json`. macOS release executables require Developer ID signing and notarization;\n"
+        "Linux and Windows publisher authentication is not yet implemented. `unsigned-` archives\n"
+        "are reproducible build references, not the signed macOS downloads. See the\n"
         f"[release policy](https://github.com/go-extras/goplsd/blob/{revision}/docs/releases.md).\n\n"
         "| Archive | SHA-256 |\n| --- | --- |\n" + rows
     ).encode())
@@ -560,12 +693,14 @@ def main():
         if name == "record":
             command.add_argument("--tests", action="append", required=True)
             command.add_argument("--soak")
+            command.add_argument("--macos-evidence")
             command.add_argument("--output", required=True)
     collect = commands.add_parser("collect")
     collect.add_argument("--directory", required=True)
     collect.add_argument("--jobs-json", required=True)
     collect.add_argument("--revision", required=True)
     collect.add_argument("--output", required=True)
+    collect.add_argument("--require-macos-signing", action="store_true")
     stage = commands.add_parser("stage")
     stage.add_argument("--directory", required=True)
     stage.add_argument("--acceptance", required=True)
@@ -573,6 +708,7 @@ def main():
     stage.add_argument("--revision", required=True)
     stage.add_argument("--changelog", default=str(ROOT / "CHANGELOG.md"))
     stage.add_argument("--output", required=True)
+    stage.add_argument("--require-macos-signing", action="store_true")
     args = parser.parse_args()
     if args.command == "build":
         build_bundle(args)
@@ -584,9 +720,9 @@ def main():
     elif args.command == "record":
         record_evidence(args)
     elif args.command == "stage":
-        print(json.dumps(stage_release(args.directory, args.acceptance, args.version, args.revision, args.changelog, args.output)))
+        print(json.dumps(stage_release(args.directory, args.acceptance, args.version, args.revision, args.changelog, args.output, args.require_macos_signing)))
     else:
-        result = collect_evidence(args.directory, json.loads(args.jobs_json), args.revision)
+        result = collect_evidence(args.directory, json.loads(args.jobs_json), args.revision, args.require_macos_signing)
         Path(args.output).write_bytes(encoded(result))
         print(json.dumps(result))
 
