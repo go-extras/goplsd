@@ -410,8 +410,66 @@ and [validated summary](../research/qualification/results/indexed-vendor-post-re
 All four cohorts met the indexed p95 limit on Linux and matched all 1,800
 warm answers against the native oracle. Shared gopls had lower latency for
 one definition per agent. Indexed had lower p50 and p95 in the other three
-cohorts. The main-table comparison on a filesystem without the snapshot
-journal remains in scope.
+cohorts.
+
+### Ten clean worktrees on overlayfs
+
+The Linux control used the same package and container limits with a new
+fixture on overlayfs. The snapshot journal was unavailable. The freshly
+prepared fixture and native oracle selected the same corpus revision, probes,
+and tools as on tmpfs. The one-minute host load after preparation was 7.48.
+Compare arms within each filesystem. Cache paths and host load differed
+between filesystem cohorts.
+
+| Arm | Ten initializations and probes, median s | Pooled warm p50 / p95, ms | Steady tree PSS, median MiB | Warm product CPU, median s |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed batch | 10.44 | 108.94 / 140.49 | 416.28 | 10.62 |
+| Retained shared gopls | 39.63 | 119.28 / 366.80 | 11,309.99 | 12.31 |
+
+All ten cells completed and all 1,000 pairs matched the oracle. Every indexed
+cell recorded eight proof attempts and eight full scans per context. The
+shared arm in round four was missing one steady PSS sample, so its steady PSS
+median uses four cells. All five indexed cells had steady PSS. Across the four
+rounds with both measurements, indexed used 96.2–96.7% less steady PSS.
+[Raw Linux cells](../research/qualification/results/indexed-vendor-post-clean-overlay-linux-amd64.json)
+and [validated summary](../research/qualification/results/indexed-vendor-post-clean-overlay-linux-amd64-summary.json).
+
+### Ten diverged worktrees on overlayfs
+
+Each worktree had four distinct Go source edits in separate packages and one
+new Go file. The driver created a fresh daemon for each cell and reused the
+same paths and prepared Go caches across rounds. All ten cells completed,
+all 1,000 pairs matched the oracle, and every cell had steady PSS.
+
+| Arm | Ten initializations and probes, median s | Pooled warm p50 / p95, ms | Steady tree PSS, median MiB | Warm product CPU, median s |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed batch | 25.92 | 114.58 / 144.92 | 502.31 | 11.11 |
+| Retained shared gopls | 40.77 | 134.17 / 399.73 | 12,156.98 | 14.65 |
+
+The journal was unavailable. Each indexed cell recorded 80 proof attempts
+and 80 full scans, eight per worktree. On the first use of the diverged paths,
+indexed took 152.96 s and 1,413.16 CPU-s versus 42.58 s and 311.11 CPU-s for
+shared gopls. Indexed took 25.30–27.01 s and 43.69–44.84 CPU-s in the next four
+rounds, with shared gopls at 40.02–41.52 s and 294.90–305.29 CPU-s. The initial
+outlier therefore also appears without the snapshot journal.
+[Raw Linux cells](../research/qualification/results/indexed-vendor-post-diverged-overlay-linux-amd64.json)
+and [validated summary](../research/qualification/results/indexed-vendor-post-diverged-overlay-linux-amd64-summary.json).
+
+## Original-profile qualification after vendor support
+
+| Frozen criterion | Observed result |
+| --- | --- |
+| At least 30% less steady product memory | Indexed used at least 95.1% less steady memory in every cohort's reported median, using physical footprint on macOS and PSS on Linux. The overlayfs clean control had four complete paired memory observations. |
+| First correct answers within 110% of shared gopls | The five-round attach-and-probe median met the limit for every clean and diverged cohort. The first use of new diverged paths exceeded it on macOS, Linux tmpfs, and Linux overlayfs. |
+| At most half the incremental CPU for the eleventh worktree | Indexed used 6.2% and 13.6% of the shared median increment on macOS, and 6.9% and 16.6% on Linux tmpfs, for the identical and function-body edit cases respectively. |
+| Batch p50 and p95 within 110% of shared gopls | Both percentiles met the limit for clean and diverged cohorts on macOS and on both Linux filesystems. |
+| Individual definition and references p95 at most 300 ms | All one- and eight-request cohorts met the limit. The highest indexed p95 was 163.52 ms on macOS and 248.83 ms on Linux tmpfs. |
+| Differential correctness and explicit refusals | The timed responses matched the independent native oracle. The [qualified native jobs](https://github.com/go-extras/goplsd/actions/runs/47646486367/attempts/2) cover indexed edit scenarios and vendor comparisons, including refusal of invalid settings. |
+
+The five-round medians describe repeated daemon starts with prepared Go
+caches. Plan for a slower first connection when a large diverged tree has a
+new path. The Linux overlayfs control covers the main table. The Linux
+individual-operation and 10-to-11 results above use tmpfs.
 
 ## Reproduction
 
