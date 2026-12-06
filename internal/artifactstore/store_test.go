@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -383,5 +384,68 @@ func TestStoreSurvivesAKilledWriter(t *testing.T) {
 			}
 		}
 		closeStore(t, store)
+	}
+}
+
+// The databases of other builds stay only while a store holds them open or
+// while they are among the most recently opened of the rest.
+func TestStorePrunesOtherNamespaces(t *testing.T) {
+	dir := privateDir(t)
+	order := []string{"oldest", "older", "held", "recent"}
+	bases := map[string]string{}
+	for _, namespace := range order {
+		store := openStore(t, dir, namespace)
+		put(t, store, namespace)
+		bases[namespace] = store.base
+		closeStore(t, store)
+	}
+	start := time.Now().Add(-time.Hour)
+	for i, namespace := range order {
+		opened := start.Add(time.Duration(i) * time.Minute)
+		if err := os.Chtimes(bases[namespace]+".lock", opened, opened); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Opening held makes it the most recent; it must not take the one slot.
+	held := openStore(t, dir, "held")
+	t.Cleanup(func() { closeStore(t, held) })
+	for name, data := range map[string]string{bases["oldest"] + ".db-wal": "stale journal", filepath.Join(dir, "notes"): "other file"} {
+		if err := os.WriteFile(name, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := openStore(t, dir, "current")
+	t.Cleanup(func() { closeStore(t, current) })
+
+	removed, err := current.PruneNamespaces(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{bases["older"] + ".db", bases["oldest"] + ".db"}; !reflect.DeepEqual(removed, want) {
+		t.Fatalf("removed %q, want %q", removed, want)
+	}
+	for _, namespace := range []string{"oldest", "older"} {
+		for _, suffix := range []string{".db", ".db-wal", ".db-shm"} {
+			if _, err := os.Lstat(bases[namespace] + suffix); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s%s was not removed: %v", namespace, suffix, err)
+			}
+		}
+		if _, err := os.Lstat(bases[namespace] + ".lock"); err != nil {
+			t.Errorf("the %s lock file was removed: %v", namespace, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "notes")); err != nil {
+		t.Errorf("an unrelated file was removed: %v", err)
+	}
+	if _, err := held.Artifact(t.Context(), "held"); err != nil {
+		t.Errorf("the held namespace lost its payload: %v", err)
+	}
+	for namespace, want := range map[string]error{"recent": nil, "oldest": ErrNotFound} {
+		store := openStore(t, dir, namespace)
+		_, err := store.Artifact(t.Context(), namespace)
+		closeStore(t, store)
+		if !errors.Is(err, want) {
+			t.Errorf("%s payload after pruning: %v, want %v", namespace, err, want)
+		}
 	}
 }

@@ -12,17 +12,21 @@
 package artifactstore
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	// Registers the pure-Go "sqlite" driver selected by the storage study.
 	_ "modernc.org/sqlite"
@@ -59,11 +63,18 @@ var schema = []string{
 	`CREATE INDEX IF NOT EXISTS root_artifacts_key ON root_artifacts(key)`,
 }
 
+// storeName matches the file name of a namespace's database without its
+// extension.
+var storeName = regexp.MustCompile(`^artifacts-[0-9a-f]{16}$`)
+
 // Store is one open database. Its methods are safe for concurrent use.
 // Reads run concurrently with each other and with one writer.
 type Store struct {
 	db   *sql.DB
 	lock *os.File
+	// dir is the store directory, and base the path of this namespace's
+	// files without their extension.
+	dir, base string
 	// write serializes write transactions. SQLite allows one writer, and a
 	// deferred transaction that upgrades to a write can fail at once
 	// instead of waiting for another writer.
@@ -108,6 +119,12 @@ func Open(ctx context.Context, dir, namespace string) (_ *Store, err error) {
 			err = errors.Join(err, filelock.Unlock(lock), lock.Close())
 		}
 	}()
+	// The lock file's modification time records when the namespace was
+	// last opened, for PruneNamespaces.
+	now := time.Now()
+	if err := os.Chtimes(base+".lock", now, now); err != nil {
+		return nil, fmt.Errorf("record artifact store use: %w", err)
+	}
 	// SQLite gives the journal files the permissions of the database file,
 	// so create it private before SQLite opens it.
 	file, err := openPrivateFile(base + ".db")
@@ -126,7 +143,7 @@ func Open(ctx context.Context, dir, namespace string) (_ *Store, err error) {
 	if err != nil {
 		return nil, err
 	}
-	store := &Store{db: db, lock: lock}
+	store := &Store{db: db, lock: lock, dir: dir, base: base}
 	if err := store.init(ctx, namespace); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
@@ -301,6 +318,89 @@ func (s *Store) Root(ctx context.Context, name string) (result Root, err error) 
 		return Root{}, err
 	}
 	return result, nil
+}
+
+// PruneNamespaces removes the databases of other namespaces in the store's
+// directory, except those another open store holds and the keep most
+// recently opened of the rest. Without it, the database of every build that
+// ever used the directory would stay on disk. It returns the removed
+// databases and keeps going after an error.
+//
+// A namespace's lock file stays, and so does a database whose lock cannot
+// be taken. Removing a lock file while another process has it open but not
+// yet locked could give two processes the same database.
+func (s *Store) PruneNamespaces(keep int) (removed []string, err error) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, err
+	}
+	type namespace struct {
+		base   string
+		opened time.Time
+	}
+	var others []namespace
+	var errs []error
+	for _, entry := range entries {
+		name, ok := strings.CutSuffix(entry.Name(), ".lock")
+		base := filepath.Join(s.dir, name)
+		if !ok || !storeName.MatchString(name) || base == s.base {
+			continue
+		}
+		info, err := entry.Info()
+		if err == nil {
+			// A namespace without a database holds nothing to keep or remove.
+			_, err = os.Lstat(base + ".db")
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		others = append(others, namespace{base: base, opened: info.ModTime()})
+	}
+	slices.SortFunc(others, func(a, b namespace) int {
+		return cmp.Or(b.opened.Compare(a.opened), strings.Compare(a.base, b.base))
+	})
+	for _, other := range others {
+		gone, err := pruneNamespace(other.base, &keep)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("prune %s: %w", filepath.Base(other.base), err))
+		}
+		if gone {
+			removed = append(removed, other.base+".db")
+		}
+	}
+	return removed, errors.Join(errs...)
+}
+
+// pruneNamespace removes the database of one unused namespace once keep
+// other unused namespaces have been kept.
+func pruneNamespace(base string, keep *int) (gone bool, err error) {
+	lock, err := openPrivateFile(base + ".lock")
+	if err != nil {
+		return false, err
+	}
+	defer func() { err = errors.Join(err, lock.Close()) }()
+	acquired, err := filelock.TryLock(lock)
+	if err != nil || !acquired {
+		// Another open store uses this namespace.
+		return false, err
+	}
+	defer func() { err = errors.Join(err, filelock.Unlock(lock)) }()
+	if *keep > 0 {
+		*keep--
+		return false, nil
+	}
+	// The journal goes first: SQLite could replay a stale WAL into a new
+	// database created at the same path.
+	for _, suffix := range []string{"-wal", "-shm", ""} {
+		if err := os.Remove(base + ".db" + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // Close closes the database and releases ownership.
