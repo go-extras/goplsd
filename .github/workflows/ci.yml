@@ -4,12 +4,33 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
-  private-service:
-    name: Windows private backend version-probe timing
-    uses: ./.github/workflows/release-native.yml
-    with:
-      version: ${{ format('v1.0.0-rc.{0}', github.run_number) }}
-      qualification: false
+  probe-phases:
+    name: Measure the qualified Windows backend version probe
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: portable-candidate-windows-amd64
+          run-id: 47646486367
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Measure digest read, process creation and wait
+        run: >-
+          python scripts/windows_probe_phase_experiment.py
+          --archive candidate/goplsd_v0.1.1-rc.3_windows_amd64.zip
+          --sha256 4c2c4e78eb86292f9d3911cf17ca2acaead3353d8b2d92bbc0e239fc2601e7bf
+          --output windows-probe-phases.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-probe-phases
+          path: windows-probe-phases.json
+          if-no-files-found: error
+          retention-days: 30
