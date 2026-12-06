@@ -1,0 +1,79 @@
+name: Diagnose Windows artifact store on a full NTFS volume
+
+on:
+  push:
+    branches:
+      - codex/windows-artifact-store-enospc-diagnostic
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+
+jobs:
+  disk-full:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Download pinned modules
+        shell: pwsh
+        run: go mod download
+      - name: Exercise recovery on a disposable NTFS volume
+        shell: pwsh
+        env:
+          GOPROXY: "off"
+          GOSUMDB: "off"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scratch = Join-Path $env:RUNNER_TEMP ("goplsd-vhd-" + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          $image = Join-Path $scratch 'test.vhdx'
+          $commands = Join-Path $scratch 'create-diskpart.txt'
+          $diskpart = Join-Path $env:SystemRoot 'System32\diskpart.exe'
+          try {
+            @("create vdisk file=`"$image`" maximum=64 type=fixed", 'exit') |
+              Set-Content -LiteralPath $commands -Encoding ascii
+            & $diskpart /s $commands
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $image -PathType Leaf)) {
+              throw "DiskPart did not create the disposable image"
+            }
+            Mount-DiskImage -ImagePath $image -Access ReadWrite -NoDriveLetter | Out-Null
+            $imageDisk = @(Get-DiskImage -ImagePath $image | Get-Disk)
+            if ($imageDisk.Count -ne 1 -or $imageDisk[0].IsBoot -or $imageDisk[0].IsSystem -or
+                $imageDisk[0].Size -ne 64MB -or $imageDisk[0].PartitionStyle -ne 'RAW') {
+              throw "The disposable image did not yield one uninitialized 64 MiB disk"
+            }
+            $disk = Initialize-Disk -Number $imageDisk[0].Number -PartitionStyle MBR -PassThru
+            $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
+            if ($partition.DriveLetter -notmatch '^[A-Z]$') {
+              throw "The disposable partition has no drive letter"
+            }
+            $volume = Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel GOPLSDTEST -Confirm:$false
+            if ($volume.FileSystem -ne 'NTFS' -or $volume.Size -gt 64MB -or $volume.SizeRemaining -lt 4MB) {
+              throw "The disposable volume is unsuitable for the disk-full tests"
+            }
+            Write-Host ("NTFS capacity {0} bytes, free {1} bytes" -f $volume.Size, $volume.SizeRemaining)
+            $env:GOPLSD_TEST_SMALL_FILESYSTEM = '{0}:\' -f $partition.DriveLetter
+            go test -p=1 -count=1 -v -run 'FileSystemIsFull|StorageFailure' ./internal/artifactstore ./internal/service
+            if ($LASTEXITCODE -ne 0) { throw "The full-volume tests failed" }
+          } finally {
+            if (Test-Path -LiteralPath $image -PathType Leaf) {
+              if ((Get-DiskImage -ImagePath $image).Attached) {
+                Dismount-DiskImage -ImagePath $image | Out-Null
+              }
+              Remove-Item -LiteralPath $image
+            }
+            if (Test-Path -LiteralPath $commands -PathType Leaf) {
+              Remove-Item -LiteralPath $commands
+            }
+            Remove-Item -LiteralPath $scratch
+          }

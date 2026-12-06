@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -31,7 +30,7 @@ func smallFilesystem(t *testing.T) string {
 			t.Error(err)
 		}
 	})
-	if err := os.Mkdir(filepath.Join(dir, "store"), 0o700); err != nil { // #nosec G703 -- dir is the test's own temporary directory.
+	if err := makePrivateStoreTestDir(filepath.Join(dir, "store")); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -51,12 +50,13 @@ func fill(t *testing.T, dir string) func() {
 		for err == nil {
 			_, err = file.Write(chunk)
 		}
-		if !errors.Is(err, syscall.ENOSPC) {
+		if !StorageFailure(err) {
 			t.Fatalf("filling the file system: %v", err)
 		}
+		t.Logf("filler write (%d bytes): %v", size, err)
 		err = nil
 	}
-	if err := file.Close(); err != nil && !errors.Is(err, syscall.ENOSPC) {
+	if err := file.Close(); err != nil && !StorageFailure(err) {
 		t.Fatal(err)
 	}
 	return func() {

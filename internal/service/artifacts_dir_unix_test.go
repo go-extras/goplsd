@@ -8,10 +8,14 @@ import (
 	"testing"
 )
 
+func makePrivateStoreTestDir(dir string) error {
+	return os.Mkdir(dir, 0o700)
+}
+
 func artifactStoreDir(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "artifacts")
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	if err := makePrivateStoreTestDir(dir); err != nil {
 		t.Fatal(err)
 	}
 	return dir
