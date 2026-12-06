@@ -89,8 +89,10 @@ with the same fixture, oracle, and binaries. Every pair runs a restart with
 the experimental artifact store disabled and enabled, in alternating order.
 Each arm warms its own build cache copy, and with the store fills the store,
 in one unmeasured service run. A fresh service in the same runtime directory
-then times its start and first indexed attach to `w01`. The `report` command
-reduces the pairs to the criteria in the
+then times its start and first indexed attach to `w01` and samples steady
+memory. The harness stops if it cannot read the product tree's memory; in a
+Linux container that usually needs `--security-opt apparmor=unconfined`. The
+`report` command reduces the pairs to the criteria in the
 [restart report](persistent-index-restart.md):
 
 ```sh

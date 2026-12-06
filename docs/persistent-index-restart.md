@@ -171,38 +171,63 @@ attach restored packages from the store without a store error.
 
 ### Linux amd64
 
-A container with 6 CPUs and 12 GiB of memory. Unlike the floor run, the
-prepared worktrees, caches, and runtime directories are all on the container's
-disk, so absolute times differ from the floor table; each pair compares arms
-on the same disk. Every answer in every pair matched the oracle. Medians of
-five pairs:
+A container with 6 CPUs and 12 GiB of memory on a shared host. Unlike the
+floor run, the prepared worktrees, caches, and runtime directories are all on
+the container's disk, so absolute times differ from the floor table; each pair
+compares arms on the same disk. The three runs used the same fixtures and Go
+code; runs 2 and 3 rebuilt the broker from a later commit that changed only
+the harness. Every answer in every pair matched the oracle. Medians of five
+pairs, service start plus first attach:
 
-| Corpus | Arm | Start | First attach | Saving, wall / CPU |
-| --- | --- | --- | --- | --- |
-| `golang/tools` | disabled | 0.23 s, 0.21 s CPU | 2.05 s, 2.83 s CPU | |
-| `golang/tools` | enabled | 0.29 s, 0.26 s CPU | 1.16 s, 1.71 s CPU | 40% / 37% |
-| Ptah | disabled | 0.29 s, 0.27 s CPU | 8.21 s, 11.4 s CPU | |
-| Ptah | enabled | 0.29 s, 0.27 s CPU | 4.09 s, 6.20 s CPU | 48% / 45% |
+| Corpus | Run | Disabled | Enabled | Saving, wall / CPU | Steady memory, disabled / enabled |
+| --- | --- | --- | --- | --- | --- |
+| `golang/tools` | 1 | 0.23 + 2.05 s | 0.29 + 1.16 s | 40% / 37% | not measured |
+| `golang/tools` | 2 | 0.29 + 2.22 s | 0.34 + 1.44 s | 31% / 33% | not recorded |
+| `golang/tools` | 3 | 0.24 + 2.15 s | 0.30 + 1.35 s | 33% / 35% | 117 / 69 MiB |
+| Ptah | 1 | 0.29 + 8.21 s | 0.29 + 4.09 s | 48% / 45% | not measured |
+| Ptah | 2 | 0.24 + 8.60 s | 0.31 + 4.77 s | 42% / 42% | not recorded |
+| Ptah | 3 | 0.41 + 15.78 s | 0.52 + 10.50 s | 45% / 42% | 445 / 203 MiB |
 
-With the store, the first attach type-checked no package in any pair. It
-restored 216 packages on `golang/tools` and 829 on Ptah, one more than the
-disabled arm counted as type checks. The store held about 10.7 MB and
-51.8 MB. Starting with the store adds hashing the executable and opening the
-database: the start median rose by 61 ms on `golang/tools` and did not change
-on Ptah. In the first pair the store lookups took 77 ms and 374 ms in total.
-276 of the 492 lookups on `golang/tools` and 1,216 of the 2,045 on Ptah were
-for packages that reference compiler export data, which the engine never
-saves, so they could not hit. Most of the remaining time is discovery with
-`go list` and the module-cache inventory, which the store does not replace:
-1.78 s and 0.97 s of Ptah's 4.09 s in the first pair.
+All three runs pass on both corpora, but the margin on `golang/tools` is
+small: runs 2 and 3 saved 31% and 33% of wall time against the 30% threshold.
+Single pairs vary more than the medians. In run 3 one `golang/tools` pair
+saved nothing, and one Ptah pair was 33% slower with the store. Other
+workloads started on the host during run 3: its disabled Ptah attach ranged
+from 9.2 s to 25.8 s, and discovery with `go list` varied by a similar factor
+in both arms. The store does not change discovery, so this points to host
+load.
 
-Raw pairs and the reduced summaries are in
+With the store, the first attach type-checked no package in any pair of any
+run. It restored 216 packages on `golang/tools` and 829 on Ptah, one more than
+the disabled arm counted as type checks. The store held about 10.7 MB and
+51.7 MB. Starting with the store adds hashing the executable and opening the
+database, 2 to 118 ms in the start medians. In the first pair of run 1 the
+store lookups took 77 ms and 374 ms in total. 276 of the 492 lookups on
+`golang/tools` and 1,216 of the 2,045 on Ptah were for packages that reference
+compiler export data, which the engine never saves, so they could not hit.
+Most of the remaining time is discovery with `go list` and the module-cache
+inventory, which the store does not replace: 1.78 s and 0.97 s of Ptah's
+4.09 s in the first pair of run 1.
+
+Steady memory follows the #44 method: 3 s after the first attach, the median
+of five PSS samples of the product tree, one second apart. Run 1 predates it.
+Run 2 recorded no memory, because the container's default AppArmor profile
+denied reading `/proc/<pid>/smaps_rollup` of the product processes; the
+harness now stops in that case. Run 3 used a container started with
+`--security-opt apparmor=unconfined`. With the store, steady memory was 59%
+of the disabled arm on `golang/tools` and 46% on Ptah. The sample does not
+separate live heap from heap that the Go runtime has not yet returned after
+type checking, so part of that difference may be timing. The criterion only
+requires the enabled arm to stay within 110%.
+
+Raw pairs and the reduced summaries of all three runs are in
 [research/qualification/results](../research/qualification/results/README.md).
 
 ### End-to-end decision so far
 
-The prototype passes the restart criterion on Linux on both corpora. This is
-not yet the product decision. The study's end-to-end gate also requires steady
-memory and all six #44 criteria to stay within 110%, which this harness does
-not measure, and the native qualification, lifecycle limits, and migration
-steps are open. A macOS run is pending.
+The prototype passes the restart criterion on Linux on both corpora in three
+runs, and steady memory stays within 110% in the run that measured it. This is
+not yet the product decision. The study's end-to-end gate also requires all six
+#44 criteria to stay within 110%, which this harness does not measure, and the
+native qualification, lifecycle limits, and migration steps are open. A macOS
+run is pending.
