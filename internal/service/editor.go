@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -100,6 +102,10 @@ func (s *Service) forwardEditor(ctx context.Context, conn net.Conn, reader *bufi
 	}
 	if err != nil {
 		s.config.Logger.Info("editor_closed", "code", failureData(err).Code)
+		if request.ClientName == "extract editor" {
+			fmt.Fprintf(os.Stderr, "editor-startup-diagnostic stage=editor-close type=%T code=%s deadline=%t\n",
+				err, failureData(err).Code, errors.Is(err, context.DeadlineExceeded))
+		}
 	}
 }
 
