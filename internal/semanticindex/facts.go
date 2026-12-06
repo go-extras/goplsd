@@ -112,6 +112,7 @@ type methodBuilder struct {
 }
 
 type artifact struct {
+	dependency     *dependencySource
 	importerKey    string
 	sourceExports  bool
 	compilerExport string
@@ -232,6 +233,9 @@ type packageBatch struct {
 	layout        string
 	goHeaders     bool
 	vendorRoot    string
+
+	declarationsOnly bool
+	readDependency   func(*artifact, string) (packageVersion, error)
 }
 
 type importer struct {
@@ -266,11 +270,8 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 		if b.packages[path] != nil {
 			return nil, errors.New("source import conflicts with a partially decoded package")
 		}
-		version, ok := b.sourceImports[path]
-		if !ok {
-			return nil, errors.New("source for cached dependency is unavailable")
-		}
-		if err := b.readSources(version.sources); err != nil {
+		version, err := b.importSource(dependency, path)
+		if err != nil {
 			return nil, err
 		}
 		pkg, _, err := b.checkTypes(version, nil)
@@ -306,12 +307,23 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 	return pkg, err
 }
 
+func (b *packageBatch) importSource(dependency *artifact, path string) (packageVersion, error) {
+	if version, ok := b.sourceImports[path]; ok {
+		err := b.readSources(version.sources)
+		return version, err
+	}
+	if b.readDependency != nil {
+		return b.readDependency(dependency, path)
+	}
+	return packageVersion{}, errors.New("source for cached dependency is unavailable")
+}
+
 func (b *packageBatch) loadSourceFallback(path string, start time.Time, cause error) (*types.Package, error) {
-	version, ok := b.sourceImports[path]
-	if !ok {
+	if _, ok := b.sourceImports[path]; !ok && b.readDependency == nil {
 		return nil, cause
 	}
-	if err := b.readSources(version.sources); err != nil {
+	version, err := b.importSource(b.artifacts[path], path)
+	if err != nil {
 		return nil, errors.Join(cause, err)
 	}
 	pkg, _, err := b.checkTypes(version, nil)
@@ -390,12 +402,14 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 		}
 	}
 	b.stats.elapsed("parse", start)
-	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: b.sizes}
+	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: b.sizes, IgnoreFuncBodies: b.declarationsOnly}
 	if m := version.input.Module; m != nil && m.GoVersion != "" {
 		config.GoVersion = "go" + m.GoVersion
 	}
 	var info *types.Info
-	if result != nil && (!version.input.DepOnly || len(version.sources) != 0 &&
+	if b.declarationsOnly {
+		info = &types.Info{Defs: make(map[*ast.Ident]types.Object)}
+	} else if result != nil && (!version.input.DepOnly || len(version.sources) != 0 &&
 		(!strings.HasPrefix(version.sources[0].name, "external:") || b.vendorRoot != "" && watch.Within(b.vendorRoot, version.input.Dir))) {
 		info = &types.Info{
 			Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
@@ -946,14 +960,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 		// indexed bytes and never selects another file or position.
 		start := fset.PositionFor(ident.Pos(), false)
 		end := fset.PositionFor(ident.End(), false)
-		body := data[start.Filename]
-		location := Span{
-			File:        start.Filename,
-			StartLine:   start.Line - 1,
-			StartColumn: utf16Column(body[start.Offset-start.Column+1 : start.Offset]),
-			EndLine:     end.Line - 1,
-			EndColumn:   utf16Column(body[end.Offset-end.Column+1 : end.Offset]),
-		}
+		location := physicalSpan(start, end, data[start.Filename])
 		if includeSite {
 			a.byFile[location.File] = append(a.byFile[location.File], occurrence{
 				symbol: key, start: start.Offset, end: end.Offset, supported: key != "", instantiated: instantiated,
@@ -1045,6 +1052,16 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 	a.methods.finish()
 	for file := range a.byFile {
 		slices.SortFunc(a.byFile[file], func(a, b occurrence) int { return cmp.Compare(a.start, b.start) })
+	}
+}
+
+func physicalSpan(start, end token.Position, body []byte) Span {
+	return Span{
+		File:        start.Filename,
+		StartLine:   start.Line - 1,
+		StartColumn: utf16Column(body[start.Offset-start.Column+1 : start.Offset]),
+		EndLine:     end.Line - 1,
+		EndColumn:   utf16Column(body[end.Offset-end.Column+1 : end.Offset]),
 	}
 }
 

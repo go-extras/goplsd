@@ -108,6 +108,7 @@ func deltaFrom(base, current packageSet) packageSet {
 
 type snapshot struct {
 	packageSnapshot
+
 	checkout      string
 	root          string
 	selection     Workspace
@@ -121,6 +122,8 @@ type snapshot struct {
 	goHeaders     bool
 	metadata      []byte
 	inputRevision string
+
+	dependencyNavigation *dependencyNavigator
 }
 
 type checkout struct {
@@ -145,6 +148,8 @@ type Engine struct {
 	artifacts   map[string]*artifact
 	checkouts   map[string]*checkout
 	handoffs    map[*snapshot]struct{}
+
+	dependencyNavigation *dependencyNavigator
 	// The sole publication holding buildSlot may borrow this witness after
 	// its caller-owned handoff is released.
 	publishingExternal *externalWitness
@@ -334,6 +339,9 @@ type Result struct {
 	Tags       []string
 	Historical bool
 	Locations  []Span
+	// DependencyDeclaration marks the one verified, read-only dependency
+	// location that may be outside the workspace's ordinary source roots.
+	DependencyDeclaration string `json:"-"`
 }
 
 func (e *Engine) ownBuild(ctx context.Context) error {
@@ -458,7 +466,8 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	next := &snapshot{packageSnapshot: packageSnapshot{base: base, delta: deltaFrom(base, built)}, checkout: p.Checkout,
 		root: p.Root, selection: p.selection, tags: p.Tags, number: generation, content: content, contentKnown: contentKnown,
 		external: discovery.external, graph: discovery.graph,
-		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision}
+		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision,
+		dependencyNavigation: e.dependencyNavigation}
 	if p.inspect != nil {
 		p.inspect(ctx, next.lookup)
 	}
@@ -573,6 +582,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 					return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
 				}
 			}
+			payload.dependency = builder.dependencySource(input)
 			payload.importerKey, err = version.importerKey(payload.exports, stats)
 			if err != nil {
 				return nil, err
@@ -798,8 +808,16 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
+	var externalDeclaration string
 	if def == nil && (!references || p.IncludeDeclaration) {
-		return Result{}, fmt.Errorf("%w: definition is outside the indexed source", ErrUnsupported)
+		decl, ok, err := s.dependencyDefinition(ctx, definitionSymbol)
+		if err != nil {
+			return Result{}, err
+		}
+		if !ok {
+			return Result{}, fmt.Errorf("%w: definition is outside the indexed source", ErrUnsupported)
+		}
+		def, externalDeclaration = &decl, decl.File
 	}
 	if def != nil && (!references || p.IncludeDeclaration) {
 		matches = append(matches, *def)
@@ -813,7 +831,7 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		return Result{}, err
 	}
 	return Result{Checkout: s.checkout, Generation: s.number, Tags: slices.Clone(s.tags),
-		Historical: p.Historical, Locations: slices.Compact(matches)}, nil
+		Historical: p.Historical, Locations: slices.Compact(matches), DependencyDeclaration: externalDeclaration}, nil
 }
 
 // dropUnusedBase runs under the builder slot and mutex. Queries use an immutable

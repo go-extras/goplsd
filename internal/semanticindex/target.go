@@ -52,5 +52,6 @@ func (e *Engine) prepareTypeSizes(ctx context.Context, root string) error {
 		e.environment = append(e.environment, "GOARCH="+arch)
 	}
 	e.sizes = sizes
+	e.dependencyNavigation = &dependencyNavigator{coldSlot: make(chan struct{}, 1), sizes: sizes, maxBytes: e.maxBytes}
 	return nil
 }

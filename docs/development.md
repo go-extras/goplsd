@@ -43,6 +43,9 @@ also exercises architecture feature tags, concurrent profiles, source edits,
 and a profile change. Run it with `GOPLSD_TEST_PRIVATE_GOPLS` set to the
 qualified backend. The `TestEngineUsesTargetTypeSizesAndCompilerExports`
 regression exercises 32-bit type sizes through the engine and compiler exports.
+The [dependency definition report](indexed-dependency-definitions.md) records
+the native comparisons, pinned-source checks, and lookup benchmark for SDK
+sources, downloaded modules, and local replacements.
 The service tests exercise the selected wire tools over local IPC, including
 divergent worktrees, ordinary saved-file changes, and dependency changes that
 force a new binding. Run them with

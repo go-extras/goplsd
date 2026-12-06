@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -286,6 +287,12 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 	locations := make([]indexLocation, 0, len(result.Locations))
 	for _, span := range result.Locations {
 		path, ok := s.selection.SourceLocation(s.root, span.File)
+		if !ok && span.File == result.DependencyDeclaration {
+			var external bool
+			path, external = strings.CutPrefix(span.File, "external:")
+			path = filepath.FromSlash(path)
+			ok = external && filepath.IsAbs(path) && filepath.Clean(path) == path
+		}
 		if !ok {
 			return nil, contract.NewError(contract.CodeIndexQuery, identity, nil)
 		}
