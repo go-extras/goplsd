@@ -104,10 +104,11 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
           MACOS_SIGNING: ${{ inputs.macos-signing == true }}
+          WINDOWS_PUBLISHER_SUBJECT: ${{ vars.WINDOWS_PUBLISHER_SUBJECT }}
         run: |
           flags=()
           if [[ "$MACOS_SIGNING" == true ]]; then
-            flags+=(--require-macos-signing)
+            flags+=(--require-macos-signing --windows-publisher-subject "$WINDOWS_PUBLISHER_SUBJECT")
           fi
           python3 scripts/release.py collect --directory dist --jobs-json "$RESULTS" \
             --revision "$(git rev-parse HEAD)" --output dist/acceptance.json "${flags[@]}"

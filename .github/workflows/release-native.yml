@@ -203,6 +203,7 @@ jobs:
       CANDIDATE_VERSION: ${{ inputs.version }}
       TARGET: ${{ matrix.target }}
       MACOS_SIGNING: ${{ inputs.macos-signing }}
+      WINDOWS_PUBLISHER_SUBJECT: ${{ vars.WINDOWS_PUBLISHER_SUBJECT }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -276,6 +277,13 @@ jobs:
               subprocess.run(["python", "scripts/macos_release.py", "verify", "--package", str(package), "--directory", str(destination), "--output", f"dist/macos-auth-{os.environ['TARGET']}.json"], check=True)
               with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
                   output.write("GOPLSD_TEST_MACOS_SIGNING=1\n")
+          manifest = release.read_json(destination / "manifest.json")
+          if manifest["signing"]["status"] == "authenticode":
+              subprocess.run(["python", "scripts/windows_release.py", "verify", "--package", str(package),
+                              "--directory", str(destination), "--publisher-subject", os.environ["WINDOWS_PUBLISHER_SUBJECT"],
+                              "--output", f"dist/windows-auth-{os.environ['TARGET']}.json"], check=True)
+              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
+                  output.write("GOPLSD_TEST_WINDOWS_SIGNED=1\n")
           suffix = ".exe" if os.name == "nt" else ""
           binary = destination / "bin" / ("goplsd" + suffix)
           subprocess.run([str(binary), "version"], check=True)
@@ -283,6 +291,14 @@ jobs:
               for key, value in {"GOPLSD_TEST_BINARY": binary, "GOPLSD_TEST_GOPLSD": binary, "GOPLSD_TEST_PRIVATE_GOPLS": destination / "bin" / ("gopls" + suffix), "GO": pathlib.Path(shutil.which("go")).resolve()}.items():
                   output.write(f"{key}={value}\n")
           PY
+      - name: Verify the Windows publisher checks against signed and unsigned executables
+        if: runner.os == 'Windows' && env.GOPLSD_TEST_WINDOWS_SIGNED != '1'
+        shell: pwsh
+        run: |
+          ./scripts/test-windows-publisher.ps1 -UnsignedExecutable "$env:GOPLSD_TEST_PRIVATE_GOPLS"
+          $env:GOPLSD_TEST_SIGNED_PE = Join-Path $PSHOME 'pwsh.exe'
+          python -m unittest discover -s scripts -p test_release.py -k test_windows_signing_delta_with_native_signed_fixture
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows signature layout check failed.' }
       - name: Prepare the isolated runner account's systemd user manager
         if: runner.os == 'Linux'
         run: |
@@ -379,6 +395,9 @@ jobs:
           command = ["python", "scripts/release.py", "record", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--tests", f"dist/native-{target}.jsonl", "--output", f"dist/qualification-{target}.json"]
           if os.environ["MACOS_SIGNING"] == "true" and os.environ["RUNNER_OS"] == "macOS":
               command += ["--macos-evidence", f"dist/macos-auth-{target}.json"]
+          if os.environ.get("GOPLSD_TEST_WINDOWS_SIGNED") == "1":
+              command += ["--windows-evidence", f"dist/windows-auth-{target}.json",
+                          "--windows-publisher-subject", os.environ["WINDOWS_PUBLISHER_SUBJECT"]]
           if os.environ["FULL_QUALIFICATION"] == "true":
               command += ["--soak", f"dist/soak-{target}.json", "--tests", f"dist/soak-tests-{target}.jsonl"]
           subprocess.run(command, check=True)

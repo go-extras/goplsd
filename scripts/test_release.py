@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,8 @@ import zipfile
 
 import release
 import release_provenance
+import windows_release
+from pe_signature import signature_fields, verify_signing_delta
 
 
 class ReleaseProvenanceTests(unittest.TestCase):
@@ -416,6 +419,100 @@ class ReleaseTests(unittest.TestCase):
         for name, checksum in {**accepted["artifacts"], **accepted["supportingArtifacts"]}.items():
             self.assertEqual(release.digest(output / "assets" / name), checksum)
             self.assertIn(f"{checksum}  {name}\n", (output / "assets/SHA256SUMS").read_text())
+
+    def test_windows_qualification_binds_signed_and_reproduced_bytes(self):
+        acceptance, changelog = self.candidate(signed_macos=True)
+        publisher = "CN=Test Publisher"
+        jobs = {"native": {"result": "success"}, "quality": {"result": "success"}}
+        with self.assertRaisesRegex(ValueError, "requires Authenticode"):
+            release.collect_evidence(self.root, jobs, "a" * 40, windows_publisher_subject=publisher)
+        name = "goplsd_v1.0.0-rc.1_windows_amd64.zip"
+        archive, contents, manifest = self.bundle("windows/amd64", name)
+        signed_bin = self.root / "signed-bin"
+        signed_bin.mkdir()
+        for index, executable in enumerate(release.WINDOWS_BINARIES):
+            # A structural fixture only. Native trust is tested against the
+            # signed PowerShell executable by the Windows integration check.
+            unsigned = bytearray(513)
+            unsigned[:2] = b"MZ"
+            struct.pack_into("<I", unsigned, 60, 128)
+            struct.pack_into("<4sHHIIIHH", unsigned, 128, b"PE\0\0", 0x8664, 1, 0, 0, 0, 240, 0)
+            struct.pack_into("<H", unsigned, 152, 0x20B)
+            struct.pack_into("<I", unsigned, 260, 16)
+            unsigned[-1] = index
+            signed = unsigned + b"\x00" * 7 + struct.pack("<IHH8s", 16, 0x0200, 2, b"fixture!")
+            struct.pack_into("<I", signed, 216, 1)
+            struct.pack_into("<II", signed, 296, 520, 16)
+            contents[executable] = bytes(unsigned)
+            (signed_bin / Path(executable).name).write_bytes(signed)
+            changed = signed[:]
+            changed[512] ^= 1
+            with self.assertRaisesRegex(ValueError, "changed bytes"):
+                verify_signing_delta(unsigned, changed)
+            changed = signed[:]
+            changed[514] = 1
+            with self.assertRaisesRegex(ValueError, "certificate table"):
+                verify_signing_delta(unsigned, changed)
+        backend = "bin/gopls.exe"
+        manifest["backend"]["binarySHA256"] = hashlib.sha256(contents[backend]).hexdigest()
+        contents[backend + ".manifest.json"] = release.encoded(manifest["backend"])
+        for key, data in contents.items():
+            manifest["files"][key].update(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+        release.write_archive(archive, contents, manifest, 1795910400)
+        unsigned_digest = release.digest(archive)
+        package = self.root / "unsigned-package.json"
+        package.write_bytes(release.encoded({"archive": str(archive), "sha256": unsigned_digest, "target": "windows/amd64"}))
+
+        def verify_fixture(directory, subject):
+            self.assertEqual(subject, publisher)
+            return {"publisherSubject": subject, "binaries": {
+                Path(path).name: {"sha256": release.digest(directory / Path(path).name),
+                                  "signerSHA256": "1" * 64, "timestampSignerSHA256": "2" * 64}
+                for path in release.WINDOWS_BINARIES
+            }}
+
+        sealed = self.root / "sealed"
+        with mock.patch.object(windows_release, "native_verification", side_effect=verify_fixture):
+            windows_release.seal_bundle(package, signed_bin, publisher, sealed)
+            for path in sealed.iterdir():
+                shutil.copyfile(path, self.root / path.name)
+            signed_digest = release.digest(archive)
+            package = self.root / "package-windows-amd64.json"
+            package.write_bytes(release.encoded(dict(release.read_json(package), archive=str(archive))))
+            extracted = self.root / "extracted"
+            release.extract_archive(archive, signed_digest, extracted)
+            auth = self.root / "windows-auth-windows-amd64.json"
+            windows_release.verify_download(package, extracted, publisher, auth)
+
+        release.record_evidence(argparse.Namespace(archive=archive, sha256=signed_digest,
+            tests=[self.root / "native-windows-amd64.jsonl"], soak=self.root / "soak-windows-amd64.json",
+            windows_evidence=auth, windows_publisher_subject=publisher, output=self.root / "qualification-windows-amd64.json"))
+        with self.assertRaisesRegex(ValueError, "configured Authenticode publisher"):
+            release.collect_evidence(self.root, jobs, "a" * 40, windows_publisher_subject="CN=Wrong Publisher")
+        accepted = release.collect_evidence(self.root, jobs, "a" * 40, require_macos_signing=True,
+                                            windows_publisher_subject=publisher)
+        self.assertEqual(accepted["signing"]["windows/amd64"], "authenticode")
+        self.assertEqual(accepted["supportingArtifacts"]["unsigned-" + name], unsigned_digest)
+        self.assertEqual(accepted["supportingArtifacts"][auth.name], release.digest(auth))
+        acceptance.write_bytes(release.encoded(accepted))
+        release.stage_release(self.root, acceptance, manifest["version"], manifest["revision"], changelog,
+                              self.root / "staged", require_macos_signing=True, windows_publisher_subject=publisher)
+        staged = self.root / "staged/assets"
+        self.assertEqual(release.digest(staged / name), signed_digest)
+        self.assertEqual(release.digest(staged / ("unsigned-" + name)), unsigned_digest)
+
+    @unittest.skipUnless(os.environ.get("GOPLSD_TEST_SIGNED_PE"), "native signed PE fixture")
+    def test_windows_signing_delta_with_native_signed_fixture(self):
+        candidate = Path(os.environ["GOPLSD_TEST_PRIVATE_GOPLS"]).read_bytes()
+        _, candidate_directory = signature_fields(candidate)
+        self.assertEqual(candidate[candidate_directory:candidate_directory + 8], b"\x00" * 8)
+        signed = Path(os.environ["GOPLSD_TEST_SIGNED_PE"]).read_bytes()
+        checksum, directory = signature_fields(signed)
+        certificate = struct.unpack_from("<I", signed, directory)[0]
+        unsigned = bytearray(signed[:certificate])
+        struct.pack_into("<I", unsigned, checksum, 0)
+        struct.pack_into("<II", unsigned, directory, 0, 0)
+        verify_signing_delta(unsigned, signed)
 
     def test_signed_provenance_and_native_evidence_reject_altered_or_incomplete_inputs(self):
         archive, _, manifest = self.signed_bundle("darwin/arm64")

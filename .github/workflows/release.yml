@@ -106,11 +106,13 @@ jobs:
       - name: Verify the candidate again and stage the release files
         env:
           REVISION: ${{ steps.candidate.outputs.revision }}
+          WINDOWS_PUBLISHER_SUBJECT: ${{ vars.WINDOWS_PUBLISHER_SUBJECT }}
         run: |
           python3 scripts/release.py stage \
             --directory "$RUNNER_TEMP/candidate" \
             --acceptance "$RUNNER_TEMP/inventory/acceptance.json" \
             --version "$VERSION" --revision "$REVISION" --require-macos-signing \
+            --windows-publisher-subject "$WINDOWS_PUBLISHER_SUBJECT" \
             --output "$RUNNER_TEMP/release" >"$RUNNER_TEMP/staged.json"
           jq . "$RUNNER_TEMP/staged.json"
       - name: Require trusted provenance for the staged archives, checksums and inventory
