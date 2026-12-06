@@ -299,15 +299,21 @@ class ScaleTests(unittest.TestCase):
         rows = scale_indexed_report.summarize(raw)
         enabled = next(row for row in rows if row["arm"] == "indexed-mcp-store")
         self.assertEqual(enabled["warmOperationCellP95Ms"]["median"], 115)
-        comparison, = scale_indexed_report.store_comparison(rows)
+        comparison, = scale_indexed_report.store_comparison(rows, 3)
         self.assertEqual(comparison["cellP95MedianMs"], {"disabled": 110, "enabled": 115})
         self.assertAlmostEqual(comparison["ratio"], 115 / 110)
         self.assertTrue(comparison["valid"])
         self.assertTrue(comparison["withinLimit"])
 
+        # Both arms short of the requested repeats in the same way.
+        partial = {**raw, "observations": [row for row in raw["observations"] if row["repeat"] != 0]}
+        comparison, = scale_indexed_report.store_comparison(scale_indexed_report.summarize(partial), 3)
+        self.assertFalse(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+
         raw["observations"][-1]["complete"] = False
         raw["observations"][-1]["failure"] = "timeout"
-        comparison, = scale_indexed_report.store_comparison(scale_indexed_report.summarize(raw))
+        comparison, = scale_indexed_report.store_comparison(scale_indexed_report.summarize(raw), 3)
         self.assertFalse(comparison["valid"])
         self.assertFalse(comparison["withinLimit"])
 

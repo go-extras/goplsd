@@ -50,7 +50,12 @@ STORE_CONTROLS = {benchmark.INDEXED_SINGLE_STORE: benchmark.INDEXED}
 MAXIMUM_STORE_RATIO = 1.10
 
 
-def store_comparison(rows):
+def store_comparison(rows, repeats):
+    """Compare each store arm with its control.
+
+    A comparison is valid only if both arms completed every requested repeat
+    without a failed attempt; summarize already rejects duplicate repeats.
+    """
     by_key = {(row["scenario"], row["contexts"], row["arm"]): row for row in rows}
     comparisons = []
     for (scenario, contexts, arm), enabled in sorted(by_key.items()):
@@ -59,8 +64,9 @@ def store_comparison(rows):
             continue
         medians = {"disabled": disabled["warmOperationCellP95Ms"]["median"],
                    "enabled": enabled["warmOperationCellP95Ms"]["median"]}
-        valid = (enabled["completeTrials"] == disabled["completeTrials"] > 0
-                 and not enabled["failures"] and not disabled["failures"])
+        valid = repeats > 0 and all(
+            row["completeTrials"] == row["attempts"] == repeats and not row["failures"]
+            for row in (enabled, disabled))
         ratio = medians["enabled"] / medians["disabled"] if valid else None
         comparisons.append({"scenario": scenario, "contexts": contexts, "cells": enabled["completeTrials"],
                             "cellP95MedianMs": medians, "ratio": ratio, "valid": valid,
@@ -296,7 +302,7 @@ def main():
     data = json.loads(args.input.read_text(encoding="utf-8"))
     rows = summarize(data)
     result = {"observationsSHA256": scale.digest(args.input), "filesystem": data.get("filesystem"), "rows": rows}
-    comparisons = store_comparison(rows)
+    comparisons = store_comparison(rows, data["repeats"])
     if comparisons:
         result["artifactStoreComparison"] = comparisons
     if args.trace_log:
