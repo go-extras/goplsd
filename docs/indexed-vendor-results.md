@@ -244,20 +244,24 @@ numbers show the comparison for each operation.
 | --- | ---: | ---: | ---: | ---: |
 | Definition | 1 | 50 | 147.70 / 161.37 | 51.77 / 114.33 |
 | Definition | 8 | 400 | 141.48 / 161.22 | 374.97 / 713.95 |
+| References | 1 | 50 | 145.55 / 155.98 | 228.28 / 320.32 |
 
-Both definition cohorts met the indexed p95 limit. Every definition matched
-the oracle. With one request per agent, each indexed warm cell performed ten
-proof attempts and ten full inventory scans. With eight requests per agent,
-each indexed cell performed 80 proof attempts and 10–11 full scans.
-Across the five concurrent cells, 53–63 requests per cell joined
-an in-flight proof and no waiter timed out. The one-minute host load moved
-from 37.01 to 14.55 in the first cohort and from 14.55 to 9.07 in the second.
-[One-request raw cells](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64.json),
-[one-request summary](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64-summary.json),
-[eight-request raw cells](../research/qualification/results/indexed-vendor-post-definition-r8-darwin-arm64.json),
-and [eight-request summary](../research/qualification/results/indexed-vendor-post-definition-r8-darwin-arm64-summary.json).
+All recorded cohorts met the indexed p95 limit and matched the oracle. With
+one request per agent, each indexed warm cell performed ten proof attempts
+and ten full inventory scans. With eight concurrent definition requests per
+agent, each indexed cell performed 80 proof attempts and 10–11 full scans.
+Across the five concurrent cells, 53–63 requests per cell joined an in-flight
+proof and no waiter timed out. The one-minute host load moved from 37.01 to
+14.55 during one-request definitions, from 14.55 to 9.07 during concurrent
+definitions, and from 9.07 to 15.58 during one-request references.
+[Definition one-request raw cells](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64.json),
+[summary](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64-summary.json),
+[definition eight-request raw cells](../research/qualification/results/indexed-vendor-post-definition-r8-darwin-arm64.json),
+[summary](../research/qualification/results/indexed-vendor-post-definition-r8-darwin-arm64-summary.json),
+[references one-request raw cells](../research/qualification/results/indexed-vendor-post-references-r1-darwin-arm64.json),
+and [summary](../research/qualification/results/indexed-vendor-post-references-r1-darwin-arm64-summary.json).
 
-Both references series and the matched Linux cohorts remain in scope.
+The eight-request references series and the matched Linux cohorts remain in scope.
 
 ## Reproduction
 
