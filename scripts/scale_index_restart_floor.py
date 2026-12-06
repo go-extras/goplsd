@@ -69,6 +69,15 @@ class CPUTree:
         with self.lock:
             self.roots.pop(pid, None)
 
+    def memory_bytes(self):
+        """Physical memory of the product tree: PSS on Linux, footprint on Darwin."""
+        if self.inner:
+            return self.inner.sample(memory=True)[self.inner.memory_key]
+        with self.lock:
+            roots = dict(self.roots)
+        sample = self.darwin.sample(roots, memory=True) if roots else None
+        return sample and sample["physicalFootprintBytes"]
+
     def cpu_seconds(self):
         for _ in range(20):
             if self.inner:

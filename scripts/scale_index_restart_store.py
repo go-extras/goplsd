@@ -27,8 +27,22 @@ import shared_index_oracle as oracle
 
 DISABLED, ENABLED = "disabled", "enabled"
 COUNTERS = floor.COUNTERS + ("storeHits", "storeMisses", "storeErrors")
-# #122's end-to-end criterion, committed before any store measurement.
+# #122's end-to-end criteria from the storage study, committed before any
+# store measurement.
 MINIMUM_SAVING = 0.30
+MAXIMUM_MEMORY_RATIO = 1.10
+# Steady memory follows the #44 harness: settle, then the median of samples.
+MEMORY_SETTLE_SECONDS, MEMORY_SAMPLES = 3, 5
+
+
+def steady_memory(tree):
+    time.sleep(MEMORY_SETTLE_SECONDS)
+    samples = []
+    for number in range(MEMORY_SAMPLES):
+        if number:
+            time.sleep(1)
+        samples.append(tree.memory_bytes())
+    return samples, statistics.median(samples) if None not in samples else None
 
 
 def store_bytes(path):
@@ -60,6 +74,7 @@ def run_arm(args, arm, fixture, answers):
             with mcp.product(arm_args, env, runtime, mcp.INDEXED, tree, args.prepared / "repository"):
                 row["start"] = {"wallMs": scale_worktrees.ms(started), "cpuSeconds": tree.cpu_seconds()}
                 row["first"] = floor.attach(arm_args, env, runtime, tree, floor.FIRST, fixture, answers, COUNTERS)
+                row["steadyMemorySamples"], row["steadyMemoryBytes"] = steady_memory(tree)
                 row["artifactStore"] = mcp.service_state(arm_args, runtime, env).get("artifactStore")
     return row
 
@@ -82,19 +97,25 @@ def summarize(result):
                for arm in (DISABLED, ENABLED)}
     savings = {metric: statistics.median(saving(pair, metric) for pair in pairs) for metric in floor.METRICS}
     restored = [pair[ENABLED]["first"]["index"] for pair in pairs]
+    memory = {arm: [pair[arm].get("steadyMemoryBytes") for pair in pairs] for arm in (DISABLED, ENABLED)}
+    measured = all(None not in values for values in memory.values())
+    memory = {arm: statistics.median(values) for arm, values in memory.items()} if measured else None
     criteria = {
         # Every observation was verified against the independent oracle.
         "answersMatchOracle": True,
         "storeRestores": all(index["storeHits"] > 0 and index["storeErrors"] == 0 for index in restored),
         "wallSaving": savings["wallMs"] >= MINIMUM_SAVING,
         "cpuSaving": savings["cpuSeconds"] >= MINIMUM_SAVING,
+        # None when the run predates memory sampling.
+        "steadyMemory": memory[ENABLED] <= MAXIMUM_MEMORY_RATIO * memory[DISABLED] if memory else None,
     }
     if not criteria["storeRestores"]:
         verdict = "INVALID"
     else:
-        verdict = "PASS" if criteria["wallSaving"] and criteria["cpuSaving"] else "FAIL"
+        verdict = "PASS" if all(criteria[key] is not False for key in criteria) else "FAIL"
     return {"corpus": result["fixture"]["corpus"], "platform": result["platform"], "pairs": len(pairs),
-            "medians": medians, "saving": savings,
+            "medians": medians, "saving": savings, "steadyMemoryBytes": memory,
+            "steadyMemoryRatio": memory[ENABLED] / memory[DISABLED] if memory else None,
             "enabledTypeChecks": max(index["typeChecks"] for index in restored),
             "enabledStoreHits": min(index["storeHits"] for index in restored),
             "criteria": criteria, "verdict": verdict}
@@ -109,7 +130,7 @@ def measure(args):
         raise ValueError("fixture, oracle, and measured tools must match")
     fixture = oracle.query_fixture(args.corpus)
     answers = expected["variants"]["identical"]
-    result = {"format": 1, "fixture": {**prepared, "corpus": args.corpus}, "tools": tools,
+    result = {"format": 2, "fixture": {**prepared, "corpus": args.corpus}, "tools": tools,
               "brokerSHA256": scale.digest(args.broker), "backendManifestSHA256": scale.digest(args.manifest),
               "harnessSHA256": scale.digest(Path(__file__)), "floorHarnessSHA256": scale.digest(Path(floor.__file__)),
               "oracleSHA256": scale.digest(args.oracle),

@@ -6,14 +6,14 @@ import unittest
 import scale_index_restart_store as store
 
 
-def arm(first, start=(1000, 1.0), hits=40, errors=0, checks=0):
-    return {"start": {"wallMs": start[0], "cpuSeconds": start[1]},
+def arm(first, start=(1000, 1.0), hits=40, errors=0, checks=0, memory=100):
+    return {"start": {"wallMs": start[0], "cpuSeconds": start[1]}, "steadyMemoryBytes": memory,
             "first": {"wallMs": first[0], "cpuSeconds": first[1],
                       "index": {"typeChecks": checks, "storeHits": hits, "storeErrors": errors}}}
 
 
-def pair(disabled, enabled, **kwargs):
-    return {store.DISABLED: arm(disabled), store.ENABLED: arm(enabled, **kwargs)}
+def pair(disabled, enabled, disabled_memory=100, **kwargs):
+    return {store.DISABLED: arm(disabled, memory=disabled_memory), store.ENABLED: arm(enabled, **kwargs)}
 
 
 def result(pairs):
@@ -43,6 +43,22 @@ class VerdictTests(unittest.TestCase):
                 summary = store.summarize(result(rows))
                 self.assertFalse(summary["criteria"]["storeRestores"])
                 self.assertEqual(summary["verdict"], "INVALID")
+
+    def test_steady_memory_may_grow_by_at_most_ten_percent(self):
+        within = store.summarize(result([pair((9000, 9.0), (3000, 3.0), memory=110)] * 5))
+        self.assertTrue(within["criteria"]["steadyMemory"])
+        self.assertAlmostEqual(within["steadyMemoryRatio"], 1.1)
+        self.assertEqual(within["verdict"], "PASS")
+        above = store.summarize(result([pair((9000, 9.0), (3000, 3.0), memory=111)] * 5))
+        self.assertFalse(above["criteria"]["steadyMemory"])
+        self.assertEqual(above["verdict"], "FAIL")
+
+    def test_runs_without_memory_samples_report_it_as_unmeasured(self):
+        rows = [pair((9000, 9.0), (3000, 3.0), memory=None)] * 5
+        summary = store.summarize(result(rows))
+        self.assertIsNone(summary["criteria"]["steadyMemory"])
+        self.assertIsNone(summary["steadyMemoryBytes"])
+        self.assertEqual(summary["verdict"], "PASS")
 
     def test_incomplete_measurements_are_refused(self):
         rows = [pair((9000, 9.0), (3000, 3.0))] * 5
