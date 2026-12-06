@@ -522,7 +522,8 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	stats := builder.stats
 	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact),
 		sourceImports: make(map[string]packageVersion), readSources: builder.readSources,
-		packagePaths: make(map[string]string, len(order)), stats: stats, sizes: e.sizes, layout: e.layout, goHeaders: goHeaders}
+		packagePaths: make(map[string]string, len(order)), stats: stats, sizes: e.sizes, layout: e.layout, goHeaders: goHeaders,
+		vendorRoot: builder.vendorRoot}
 	for _, input := range order {
 		path, err := packagePath(input)
 		if err != nil {

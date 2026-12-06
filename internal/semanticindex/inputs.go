@@ -210,13 +210,23 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	if err != nil {
 		return nil, err
 	}
-	if len(workspace.ModulePaths) != 0 {
+	var vendorAlias string
+	if workspace.VendorRoot != "" {
+		owner := root
+		if workspace.File != "" {
+			owner = filepath.Dir(workspace.File)
+		}
+		if path := filepath.Join(owner, "vendor"); !sameModuleDirectory(path, workspace.VendorRoot) {
+			vendorAlias = path
+		}
+	}
+	if len(workspace.ModulePaths) != 0 || vendorAlias != "" {
 		for i := range order {
 			pkg := &order[i]
-			pkg.Dir = workspace.canonicalGoPath(pkg.Dir)
+			pkg.Dir = workspace.canonicalGoPath(pkg.Dir, vendorAlias)
 			for module := pkg.Module; module != nil; module = module.Replace {
-				module.Dir = workspace.canonicalGoPath(module.Dir)
-				module.GoMod = workspace.canonicalGoPath(module.GoMod)
+				module.Dir = workspace.canonicalGoPath(module.Dir, vendorAlias)
+				module.GoMod = workspace.canonicalGoPath(module.GoMod, vendorAlias)
 			}
 		}
 	}
@@ -251,9 +261,12 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	return order, nil
 }
 
-// Go selects workspace packages using the literal use paths. Inventory and
-// artifact identities use the physical module roots resolved at attachment.
-func (w Workspace) canonicalGoPath(path string) string {
+// Go reports literal workspace and vendor paths. Inventory and artifact
+// identities use the physical source roots resolved at attachment.
+func (w Workspace) canonicalGoPath(path, vendorAlias string) string {
+	if vendorAlias != "" && watch.Within(vendorAlias, path) {
+		return rebasePath(vendorAlias, w.VendorRoot, path)
+	}
 	best := -1
 	for i, dir := range w.ModulePaths {
 		if watch.Within(dir, path) && (best < 0 || len(dir) > len(w.ModulePaths[best])) {

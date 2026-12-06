@@ -131,8 +131,9 @@ any target in this table on any supported broker host.
 | `darwin` | `amd64`, `arm64` |
 | `windows` | `amd64` |
 
-Indexed profiles require `CGO_ENABLED=0` and offline, read-only module
-resolution. With `GOWORK=off`, select one main module at the checkout root.
+Indexed profiles require `CGO_ENABLED=0` and offline module resolution. The
+index accepts `-mod=readonly` and `-mod=vendor`, including the SDK's automatic
+vendor selection. With `GOWORK=off`, select one main module at the checkout root.
 To index a workspace, omit `gowork` from the profile to discover the checkout's
 `go.work`, or set it to the absolute path of an explicit workspace file. The
 index loads the main modules selected by `use` and applies the workspace's
@@ -142,13 +143,31 @@ worktree returns `unsupported_index_profile`. An explicitly selected external ma
 contribute definitions and references. Edit authority follows the registered
 checkout and its explicit permitted edit roots.
 
-Workspace profiles accept the `directoryFilters` gopls setting. Nested checkout
-boundaries apply even when a filter admits the directory. A required package
-outside the allowed source scope causes a load error. A workspace membership
-or configuration change invalidates the previous attachment. Reconnect to
-query the new workspace selection. Missing workspace checksums surface as a
-load error with `workspace_checksum_missing`. Populate the checksum file
-outside the broker and reconnect.
+The index respects registered directory exclusions and profile
+`directoryFilters`. Nested checkout boundaries apply even when a filter admits
+the directory. An excluded directory contributes no symbols or references to
+the parent scope. A selected package that needs excluded inputs causes a load
+error. A child checkout can be selected in its own context.
+
+| Profile option | Indexed behavior |
+| --- | --- |
+| `-mod=readonly`, `-mod=vendor` | Use the selected SDK's module or vendor graph. The index never rewrites dependency declarations. |
+| Build tags and `indexTests` | Apply the selected tags and include test variants when requested. |
+| `directoryFilters` | Select the allowed source directories, subject to physical checkout boundaries. |
+| `fileWatcher` | Accept `"off"` for native gopls subscriptions. The index still performs its own freshness checks. |
+| `diagnosticsDelay`, `verboseWorkDoneProgress` | Accept a nonnegative Go duration string and a boolean, respectively. They affect native diagnostics or progress only. |
+
+`GOFLAGS` accepts an empty value, `-mod=readonly`, or `-mod=vendor`. Other
+indexed build flags, unknown gopls settings, alternate module files, arbitrary
+overlays, tool executors, and writable module modes are refused.
+
+Vendor mode reads `vendor/modules.txt` from the SDK-selected vendor tree and
+checks saved vendor sources within the attachment's allowed roots. The SDK
+rejects missing or inconsistent vendor metadata when the selected graph needs
+it. Repair the vendor tree before retrying. Workspace membership and profile
+changes require reconnecting to select the new graph. Missing workspace checksums
+surface as `workspace_checksum_missing`. Populate the checksum file outside the
+broker and reconnect.
 
 Set `GOAMD64` or `GOARM64` in the profile's `env` to select an architecture
 feature level.

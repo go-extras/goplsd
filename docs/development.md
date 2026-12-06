@@ -77,6 +77,11 @@ for the fixture, independent oracle, and replay commands. Select
 `--variant membership` to replace the last identical worktree with one that
 selects an extra module. The frozen single-module qualification uses its original
 manifest. See the [indexed workspace measurements](indexed-go-work-results.md).
+`TestNativeIndexedVendorMatchesNative` compares both single-module and workspace
+vendor mode with native gopls under the same profile. It covers directory
+filters, a saved vendor edit, and diverged linked worktrees. Run the three
+`TestIndexedMCP` vendor and profile settings tests for checkout protection,
+symlinked vendor trees, and explicit profile refusals.
 Add `--index-tests` to register a test-inclusive indexed profile. Direct gopls
 arms keep their ordinary unfiltered test scope, so attach, memory, and edit
 costs are comparable to the expanded indexed graph. Omit the flag for the
