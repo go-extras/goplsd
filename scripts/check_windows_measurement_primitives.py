@@ -32,6 +32,7 @@ terminate_job = api("TerminateJobObject", w.BOOL, w.HANDLE, w.UINT)
 query_job = api("QueryInformationJobObject", w.BOOL, w.HANDLE, c.c_int, w.LPVOID, w.DWORD, w.LPVOID)
 get_times = api("GetProcessTimes", w.BOOL, w.HANDLE, *([c.POINTER(w.FILETIME)] * 4))
 get_memory = api("K32GetProcessMemoryInfo", w.BOOL, w.HANDLE, w.LPVOID, w.DWORD)
+open_process = api("OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
 
 
 class Accounting(c.Structure):
@@ -45,6 +46,10 @@ class Memory(c.Structure):
         "peak_working_set", "working_set", "peak_paged_pool", "paged_pool", "peak_nonpaged_pool",
         "nonpaged_pool", "pagefile_usage", "peak_pagefile_usage", "private_usage", "private_working_set",
     )] + [("shared_commit", c.c_uint64)]
+
+
+class CalibrationMembers(c.Structure):
+    _fields_ = [("assigned", w.DWORD), ("listed", w.DWORD), ("pids", c.c_size_t * 8)]
 
 
 def require_ok(result):
@@ -80,6 +85,29 @@ def memory_snapshot(process):
             "privateWorkingSetBytes": info.private_working_set}
 
 
+def job_memory(job):
+    members = CalibrationMembers()
+    require_ok(query_job(job, 3, c.byref(members), c.sizeof(members), None))
+    assert 0 < members.listed == members.assigned <= len(members.pids)
+    totals = {"workingSetBytes": 0, "privateCommitBytes": 0, "privateWorkingSetBytes": 0}
+    for pid in members.pids[:members.listed]:
+        process = require_ok(open_process(0x1000 | 0x0010, False, pid))
+        try:
+            for key, value in memory_snapshot(process).items():
+                totals[key] += value
+        finally:
+            _winapi.CloseHandle(process)
+    return {"processes": members.listed, **totals}
+
+
+def wait_for_flag(path):
+    deadline = time.monotonic() + 15
+    while not path.is_file():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("synthetic memory sample rendezvous expired")
+        time.sleep(.025)
+
+
 @contextmanager
 def start_in_job(argv):
     job = require_ok(create_job(None, None))
@@ -109,12 +137,19 @@ def wait_clean(process, seconds):
 
 
 def calibrate_child_accounting():
-    with start_in_job([sys.executable, __file__, "--calibration-parent"]) as (job, process):
-        wait_clean(process, 20)
-        stats = accounting(job, process)
-        assert stats["totalProcesses"] == 2, "the CPU-consuming child was not included"
-        assert stats["jobCPUSeconds"] - stats["rootCPUSeconds"] >= 0.15, "the exited child CPU was lost"
-        return stats
+    with tempfile.TemporaryDirectory(prefix="gpm-memory-") as temp:
+        ready, released = Path(temp) / "ready", Path(temp) / "released"
+        with start_in_job([sys.executable, __file__, "--calibration-parent", temp]) as (job, process):
+            wait_for_flag(ready)
+            memory = job_memory(job)
+            assert memory["processes"] == 2, "the memory sample omitted a live descendant"
+            assert memory["privateWorkingSetBytes"] > 8 << 20, "the resident allocation was not sampled"
+            released.touch()
+            wait_clean(process, 20)
+            stats = accounting(job, process)
+            assert stats["totalProcesses"] == 2, "the CPU-consuming child was not included"
+            assert stats["jobCPUSeconds"] - stats["rootCPUSeconds"] >= 0.15, "the exited child CPU was lost"
+            return {"liveMemory": memory, "afterExit": stats}
 
 
 def check_broker(broker, backend, go):
@@ -156,13 +191,20 @@ def check_broker(broker, backend, go):
 
 
 def main():
-    if sys.argv[1:] == ["--calibration-parent"]:
-        subprocess.run([sys.executable, __file__, "--calibration-leaf"], check=True, timeout=10)
+    if sys.argv[1:2] == ["--calibration-parent"]:
+        subprocess.run([sys.executable, __file__, "--calibration-leaf", sys.argv[2]], check=True, timeout=20)
         return
-    if sys.argv[1:] == ["--calibration-leaf"]:
+    if sys.argv[1:2] == ["--calibration-leaf"]:
+        directory = Path(sys.argv[2])
+        pages = bytearray(8 << 20)
+        for offset in range(0, len(pages), 4096):
+            pages[offset] = 1
         deadline = time.process_time() + 0.25
         while time.process_time() < deadline:
             pass
+        (directory / "ready").touch()
+        wait_for_flag(directory / "released")
+        assert pages[0] == 1
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--broker", required=True)
