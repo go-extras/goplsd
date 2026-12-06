@@ -437,8 +437,15 @@ func Use() { Lookup(dependency.Value); _ = strings.Builder{} }
 
 func serveIndexedFixture(t *testing.T, ctx context.Context) (*Service, *coldFactory, string) {
 	t.Helper()
-	c := qt.New(t)
 	s, factory := testService(t)
+	return s, factory, serveTestService(t, ctx, s)
+}
+
+// serveTestService serves s on a new private runtime directory until the
+// test ends.
+func serveTestService(t *testing.T, ctx context.Context, s *Service) string {
+	t.Helper()
+	c := qt.New(t)
 	runtimeParent, err := filepath.EvalSymlinks(os.TempDir())
 	c.Assert(err, qt.IsNil)
 	runtimeDir := filepath.Join(runtimeParent, "gd-"+rand.Text()[:12])
@@ -460,7 +467,7 @@ func serveIndexedFixture(t *testing.T, ctx context.Context) (*Service, *coldFact
 		}
 	})
 	waitService(t, ctx, runtimeDir)
-	return s, factory, runtimeDir
+	return runtimeDir
 }
 
 const indexedDependencySource = "package dependency\nvar Value int = 0\n"

@@ -1,0 +1,89 @@
+package service
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/artifactstore"
+	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/semanticindex"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+const restartFixture = "package fixture\n\nfunc Lookup() int { return 1 }\n\nfunc Use() int { return Lookup() }\n"
+
+const restartInner = "package inner\n\nimport \"example.test/restart\"\n\nfunc Call() int { return fixture.Lookup() + fixture.Use() }\n"
+
+func TestIndexedMCPRestoresArtifactsAfterRestart(t *testing.T) {
+	c := qt.New(t)
+	ctx, stop := context.WithTimeout(t.Context(), 2*time.Minute)
+	t.Cleanup(stop)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	for name, text := range map[string]string{
+		"go.mod":         "module example.test/restart\n\ngo 1.26.11\n",
+		"fixture.go":     restartFixture,
+		"inner/inner.go": restartInner,
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil)
+	}
+	dir := artifactStoreDir(t)
+	// Both lifetimes use the same Go caches, as a restarted daemon does.
+	base := t.TempDir()
+
+	// lifetime serves one daemon run over the store and closes the store
+	// when it is done, as Run does.
+	lifetime := func() ([][]indexLocation, IndexStatus) {
+		t.Helper()
+		persister, closeStore, err := openPersister(ctx, dir)
+		c.Assert(err, qt.IsNil)
+		_, _, err = openPersister(ctx, dir)
+		c.Assert(err, qt.ErrorIs, artifactstore.ErrOwned)
+		s, _ := testServiceWith(t, base, persister)
+		runtimeDir := serveTestService(t, ctx, s)
+		registration := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
+			Root: root, Profiles: map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}},
+		}})
+		c.Assert(registration.Error, qt.IsNil)
+		client, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+		inner := watch.PathURI(filepath.Join(root, "inner", "inner.go"))
+		var answers [][]indexLocation
+		for _, symbol := range []string{"Lookup", "Use"} {
+			args := map[string]any{"uri": inner, "byteOffset": strings.Index(restartInner, "fixture."+symbol) + len("fixture.")}
+			answers = append(answers, callIndexedTool(t, ctx, client, indexDefinition, args).Locations,
+				callIndexedTool(t, ctx, client, indexReferences, args).Locations)
+		}
+		response := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "status"})
+		c.Assert(response.Error, qt.IsNil)
+		status, ok := response.Result.(Status)
+		c.Assert(ok, qt.IsTrue)
+		c.Assert(closeStore(), qt.IsNil)
+		return answers, status.Index
+	}
+
+	want, cold := lifetime()
+	c.Assert(cold.TypeChecks >= 2, qt.IsTrue, qt.Commentf("%+v", cold))
+	c.Assert(cold.StoreHits, qt.Equals, 0)
+	c.Assert(cold.StoreErrors, qt.Equals, 0)
+	c.Assert(cold.ArtifactStore, qt.IsNotNil)
+	c.Assert(cold.ArtifactStore.Saved, qt.Equals, int64(cold.TypeChecks))
+	for _, answer := range want {
+		c.Assert(answer, qt.Not(qt.HasLen), 0)
+	}
+
+	got, warm := lifetime()
+	c.Assert(got, qt.DeepEquals, want)
+	c.Assert(warm.TypeChecks, qt.Equals, 0, qt.Commentf("%+v", warm))
+	c.Assert(warm.StoreHits >= 2, qt.IsTrue, qt.Commentf("%+v", warm))
+	c.Assert(warm.StoreErrors, qt.Equals, 0)
+	c.Assert(*warm.ArtifactStore, qt.DeepEquals, semanticindex.PersisterStats{})
+}
