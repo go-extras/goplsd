@@ -1,7 +1,9 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +22,48 @@ import (
 const restartFixture = "package fixture\n\nfunc Lookup() int { return 1 }\n\nfunc Use() int { return Lookup() }\n"
 
 const restartInner = "package inner\n\nimport \"example.test/restart\"\n\nfunc Call() int { return fixture.Lookup() + fixture.Use() }\n"
+
+// Opening the store removes the databases of older builds beyond the ones
+// it retains, and says so in the log.
+func TestOpeningTheArtifactStoreRemovesOtherBuilds(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	dir := artifactStoreDir(t)
+	for _, namespace := range []string{"build-1", "build-2", "build-3"} {
+		store, err := artifactstore.Open(ctx, dir, namespace)
+		c.Assert(err, qt.IsNil)
+		c.Assert(store.Close(), qt.IsNil)
+	}
+	var log bytes.Buffer
+	_, closeStore, err := openPersisterIn(ctx, dir, "test-build", slog.New(slog.NewJSONHandler(&log, nil)))
+	c.Assert(err, qt.IsNil)
+	c.Assert(closeStore(), qt.IsNil)
+	databases, err := filepath.Glob(filepath.Join(dir, "artifacts-*.db"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(databases, qt.HasLen, 1+retainedNamespaces)
+	c.Assert(log.String(), qt.Contains, "removed artifact databases of other builds")
+}
+
+// Opening the store also bounds this build's own database.
+func TestOpeningTheArtifactStoreRemovesUnusedArtifacts(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	dir := artifactStoreDir(t)
+	store, err := artifactstore.Open(ctx, dir, "test-build")
+	c.Assert(err, qt.IsNil)
+	c.Assert(store.PutArtifacts(ctx, map[string][]byte{"old": make([]byte, 64)}), qt.IsNil)
+	c.Assert(store.Close(), qt.IsNil)
+	maxBytes := artifactMaxBytes
+	artifactMaxBytes = 1
+	t.Cleanup(func() { artifactMaxBytes = maxBytes })
+
+	var log bytes.Buffer
+	persister, closeStore, err := openPersisterIn(ctx, dir, "test-build", slog.New(slog.NewJSONHandler(&log, nil)))
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Assert(closeStore(), qt.IsNil) }()
+	c.Assert(log.String(), qt.Contains, "removed unused artifacts")
+	c.Assert(persister.Stats().Saved, qt.Equals, int64(0))
+}
 
 func TestIndexedMCPRestoresArtifactsAfterRestart(t *testing.T) {
 	c := qt.New(t)
@@ -45,7 +89,7 @@ func TestIndexedMCPRestoresArtifactsAfterRestart(t *testing.T) {
 	lifetime := func() ([][]indexLocation, IndexStatus) {
 		t.Helper()
 		persister, closeStore := openTestPersister(t, ctx, dir)
-		_, _, err := openPersisterIn(ctx, dir, "test-build")
+		_, _, err := openPersisterIn(ctx, dir, "test-build", nil)
 		c.Assert(err, qt.ErrorIs, artifactstore.ErrOwned)
 		s, _ := testServiceWith(t, base, persister)
 		runtimeDir := serveTestService(t, ctx, s)
@@ -107,7 +151,7 @@ func TestIndexedMCPRestoresArtifactsAfterRestart(t *testing.T) {
 // delete while it is open.
 func openTestPersister(t *testing.T, ctx context.Context, dir string) (*semanticindex.Persister, func() error) {
 	t.Helper()
-	persister, closeStore, err := openPersisterIn(ctx, dir, "test-build")
+	persister, closeStore, err := openPersisterIn(ctx, dir, "test-build", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

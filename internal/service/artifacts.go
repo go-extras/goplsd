@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"path/filepath"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/artifactstore"
@@ -16,6 +18,23 @@ import (
 // artifactQueueDepth bounds the publications waiting to be saved. A full
 // queue drops a batch; its packages are type-checked after the next restart.
 const artifactQueueDepth = 64
+
+// retainedNamespaces is how many databases of other goplsd builds the store
+// directory keeps besides those in use, so that going back to a previous
+// build or switching between two does not start cold. Every build has its
+// own database, so without a bound each upgrade would leave one behind.
+const retainedNamespaces = 2
+
+// The bounds of one build's database. When the service opens it, a payload
+// not saved or read for artifactMaxAge goes, and then the payloads used
+// longest ago until the rest fit artifactMaxBytes; every save keeps within
+// artifactMaxBytes the same way. Each changed package leaves its previous
+// payload behind, so without them the database would grow with every edit.
+// Variables so tests can lower them.
+var (
+	artifactMaxAge         = 14 * 24 * time.Hour
+	artifactMaxBytes int64 = 1 << 30
+)
 
 // errUnidentifiedExecutable means the service cannot tell which file holds
 // the program it runs, so it cannot name the build that writes artifacts.
@@ -44,18 +63,42 @@ func (a artifactStore) SaveArtifacts(ctx context.Context, payloads map[string][]
 // because an artifact key does not cover the goplsd build that extracted
 // its facts. The returned function waits for queued saves, up to a bound,
 // and closes the store.
-func openPersister(ctx context.Context, dir string) (*semanticindex.Persister, func() error, error) {
+func openPersister(ctx context.Context, dir string, logger *slog.Logger) (*semanticindex.Persister, func() error, error) {
 	namespace, err := executableNamespace()
 	if err != nil {
 		return nil, nil, fmt.Errorf("identify the executable for the artifact store: %w", err)
 	}
-	return openPersisterIn(ctx, dir, namespace)
+	return openPersisterIn(ctx, dir, namespace, logger)
 }
 
-func openPersisterIn(ctx context.Context, dir, namespace string) (*semanticindex.Persister, func() error, error) {
+func openPersisterIn(ctx context.Context, dir, namespace string, logger *slog.Logger) (*semanticindex.Persister, func() error, error) {
 	store, err := artifactstore.Open(ctx, dir, namespace)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the experimental artifact store: %w", err)
+	}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	// A database that cannot be removed now is tried again at the next
+	// start; it does not stop this build from using its own.
+	removed, err := store.PruneNamespaces(ctx, retainedNamespaces)
+	if len(removed) > 0 {
+		names := make([]string, len(removed))
+		for i, path := range removed {
+			names[i] = filepath.Base(path)
+		}
+		logger.Info("removed artifact databases of other builds", "databases", names)
+	}
+	if err != nil {
+		logger.Warn("could not remove artifact databases of other builds", "error", err)
+	}
+	store.SetMaxBytes(artifactMaxBytes)
+	pruned, err := store.PrunePayloads(ctx, artifactMaxAge, artifactMaxBytes)
+	if err != nil {
+		logger.Warn("could not remove unused artifacts", "error", err)
+	} else if pruned.Removed > 0 {
+		logger.Info("removed unused artifacts", "artifacts", pruned.Removed, "bytes", pruned.RemovedBytes,
+			"keptBytes", pruned.KeptBytes, "fileBytes", pruned.FileBytes)
 	}
 	persister := semanticindex.NewPersister(artifactStore{store}, artifactQueueDepth)
 	return persister, func() error {

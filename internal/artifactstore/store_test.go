@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -384,4 +385,306 @@ func TestStoreSurvivesAKilledWriter(t *testing.T) {
 		}
 		closeStore(t, store)
 	}
+}
+
+// The databases of other builds stay only while a store holds them open or
+// while they are among the most recently opened of the rest.
+func TestStorePrunesOtherNamespaces(t *testing.T) {
+	dir := privateDir(t)
+	order := []string{"oldest", "older", "held", "recent"}
+	bases := map[string]string{}
+	for _, namespace := range order {
+		store := openStore(t, dir, namespace)
+		put(t, store, namespace)
+		bases[namespace] = store.base
+		closeStore(t, store)
+	}
+	start := time.Now().Add(-time.Hour)
+	for i, namespace := range order {
+		opened := start.Add(time.Duration(i) * time.Minute)
+		if err := os.Chtimes(bases[namespace]+".lock", opened, opened); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Opening held makes it the most recent; it must not take the one slot.
+	held := openStore(t, dir, "held")
+	t.Cleanup(func() { closeStore(t, held) })
+	for name, data := range map[string]string{bases["oldest"] + ".db-wal": "stale journal", filepath.Join(dir, "notes"): "other file"} {
+		if err := os.WriteFile(name, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := openStore(t, dir, "current")
+	t.Cleanup(func() { closeStore(t, current) })
+
+	removed, err := current.PruneNamespaces(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{bases["older"] + ".db", bases["oldest"] + ".db"}; !reflect.DeepEqual(removed, want) {
+		t.Fatalf("removed %q, want %q", removed, want)
+	}
+	for _, namespace := range []string{"oldest", "older"} {
+		for _, suffix := range []string{".db", ".db-wal", ".db-shm"} {
+			if _, err := os.Lstat(bases[namespace] + suffix); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s%s was not removed: %v", namespace, suffix, err)
+			}
+		}
+		if _, err := os.Lstat(bases[namespace] + ".lock"); err != nil {
+			t.Errorf("the %s lock file was removed: %v", namespace, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "notes")); err != nil {
+		t.Errorf("an unrelated file was removed: %v", err)
+	}
+	if _, err := held.Artifact(t.Context(), "held"); err != nil {
+		t.Errorf("the held namespace lost its payload: %v", err)
+	}
+	for namespace, want := range map[string]error{"recent": nil, "oldest": ErrNotFound} {
+		store := openStore(t, dir, namespace)
+		_, err := store.Artifact(t.Context(), namespace)
+		closeStore(t, store)
+		if !errors.Is(err, want) {
+			t.Errorf("%s payload after pruning: %v, want %v", namespace, err, want)
+		}
+	}
+}
+
+// setClock makes the store see *now as the current time for the test.
+func setClock(t *testing.T, now *time.Time) {
+	clock = func() time.Time { return *now }
+	t.Cleanup(func() { clock = time.Now })
+}
+
+func prune(t *testing.T, store *Store, maxAge time.Duration, maxBytes int64, want PruneResult) {
+	t.Helper()
+	got, err := store.PrunePayloads(t.Context(), maxAge, maxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FileBytes <= 0 {
+		t.Errorf("file bytes %d, want the database size", got.FileBytes)
+	}
+	got.FileBytes = 0
+	if got != want {
+		t.Fatalf("pruned %+v, want %+v", got, want)
+	}
+}
+
+// Payloads not saved or read within the age limit go first, then those used
+// longest ago until the rest fit the byte limit; a root's payloads stay. A
+// read counts from when it happened, even in a store open for weeks, and
+// whether a later write or Close records it.
+func TestStorePrunesUnusedPayloads(t *testing.T) {
+	dir := privateDir(t)
+	day := 24 * time.Hour
+	now := time.Unix(1_800_000_000, 0)
+	setClock(t, &now)
+	store := openStore(t, dir, "build")
+	put(t, store, "unused", "rooted", "read-then-write", "read-late")
+	if _, err := store.PublishRoot(t.Context(), "checkout", []byte("manifest"), []string{"rooted"}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(10 * day)
+	if _, err := store.Artifact(t.Context(), "read-then-write"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, store, "saved-later")
+	now = now.Add(10 * day)
+	if _, err := store.Artifact(t.Context(), "read-late"); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, store)
+
+	now = now.Add(day)
+	store = openStore(t, dir, "build")
+	defer closeStore(t, store)
+	prune(t, store, 14*day, 1<<20, PruneResult{Removed: 1, RemovedBytes: 64, KeptBytes: 4 * 64})
+	// read-then-write and saved-later were last used together; the key
+	// breaks the tie.
+	prune(t, store, 14*day, 200, PruneResult{Removed: 1, RemovedBytes: 64, KeptBytes: 3 * 64})
+	for key, want := range map[string]error{"rooted": nil, "saved-later": nil, "read-late": nil,
+		"unused": ErrNotFound, "read-then-write": ErrNotFound} {
+		if _, err := store.Artifact(t.Context(), key); !errors.Is(err, want) {
+			t.Errorf("%s after pruning: %v, want %v", key, err, want)
+		}
+	}
+}
+
+// With a byte limit, a write first removes the payloads used longest ago.
+// It fails without writing when a root's payloads leave no room.
+func TestStoreKeepsPayloadsWithinTheByteLimit(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	setClock(t, &now)
+	store := openStore(t, privateDir(t), "build")
+	defer closeStore(t, store)
+	store.SetMaxBytes(3 * 64)
+	for _, key := range []string{"a", "b", "c"} {
+		put(t, store, key)
+		now = now.Add(time.Second)
+	}
+	if _, err := store.Artifact(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Second)
+	put(t, store, "d")
+	for key, want := range map[string]error{"a": nil, "b": ErrNotFound, "c": nil, "d": nil} {
+		if _, err := store.Artifact(t.Context(), key); !errors.Is(err, want) {
+			t.Errorf("%s after the write: %v, want %v", key, err, want)
+		}
+	}
+
+	if _, err := store.PublishRoot(t.Context(), "checkout", []byte("manifest"), []string{"a", "c", "d"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, payloads := range []map[string][]byte{{"e": payloadFor("e", 64)}, {"big": payloadFor("big", 4*64)}} {
+		if err := store.PutArtifacts(t.Context(), payloads); !errors.Is(err, ErrFull) {
+			t.Fatalf("write past the limit: %v, want ErrFull", err)
+		}
+	}
+	if _, err := store.Artifact(t.Context(), "e"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a refused write left a payload: %v", err)
+	}
+	// Writing a payload the store holds adds nothing.
+	put(t, store, "a")
+}
+
+// A database left with committed transactions in its WAL, as a killed owner
+// leaves it, is removed only after a checkpoint. If the checkpoint fails,
+// the namespace stays whole.
+func TestStoreKeepsANamespaceItCannotCheckpoint(t *testing.T) {
+	live, dir := privateDir(t), privateDir(t)
+	store := openStore(t, live, "old")
+	put(t, store, "committed")
+	// Copied while open, the database's last transaction is only in the WAL.
+	name := filepath.Base(store.base)
+	for _, suffix := range []string{".db", ".db-wal"} {
+		data, err := os.ReadFile(store.base + suffix) // #nosec G304 -- the test's own store files.
+		if err != nil {
+			t.Fatal(err)
+		}
+		// #nosec G703 -- a copy into the test's own directory.
+		if err := os.WriteFile(filepath.Join(dir, name+suffix), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closeStore(t, store)
+	lock, err := openPrivateFile(filepath.Join(dir, name+".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// SQLite cannot open the shared-memory file, so it cannot checkpoint.
+	obstacle := filepath.Join(dir, name+".db-shm")
+	if err := os.MkdirAll(filepath.Join(obstacle, "entry"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	current := openStore(t, dir, "current")
+	removed, err := current.PruneNamespaces(t.Context(), 0)
+	closeStore(t, current)
+	if err == nil || len(removed) != 0 {
+		t.Fatalf("pruned %q with error %v, want the namespace kept with an error", removed, err)
+	}
+	if err := os.RemoveAll(obstacle); err != nil {
+		t.Fatal(err)
+	}
+	store = openStore(t, dir, "old")
+	defer closeStore(t, store)
+	if _, err := store.Artifact(t.Context(), "committed"); err != nil {
+		t.Fatalf("the WAL's transaction was lost: %v", err)
+	}
+}
+
+// Under repeated churn and restarts the payloads stay within the limit, and
+// so does the footprint on disk after each restart: freed pages are reused.
+// This samples the files at opening, not their peak while a store is open.
+func TestStoreFilesStayBoundedUnderChurn(t *testing.T) {
+	const (
+		payloadSize = 16 << 10
+		perLife     = 32
+		lives       = 24
+		maxBytes    = 16 * payloadSize
+	)
+	dir := privateDir(t)
+	now := time.Unix(1_800_000_000, 0)
+	setClock(t, &now)
+	var largest int64
+	for life := range lives {
+		store := openStore(t, dir, "build")
+		store.SetMaxBytes(maxBytes)
+		result, err := store.PrunePayloads(t.Context(), 14*24*time.Hour, maxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.KeptBytes > maxBytes {
+			t.Fatalf("life %d kept %d payload bytes, limit %d", life, result.KeptBytes, maxBytes)
+		}
+		// Each life saves new payloads one at a time, as packages change.
+		for number := range perLife {
+			key := fmt.Sprintf("life-%02d-%02d", life, number)
+			if err := store.PutArtifacts(t.Context(), map[string][]byte{key: payloadFor(key, payloadSize)}); err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(time.Second)
+		}
+		closeStore(t, store)
+		if life >= lives/2 {
+			// Measured after the previous store closed.
+			largest = max(largest, result.FileBytes)
+		}
+	}
+	// Twelve lives wrote 6 MiB past the 256 KiB limit, 512 KiB each; the
+	// files stay below twice the limit only if saves keep to it too.
+	if largest > 2*maxBytes {
+		t.Fatalf("database and WAL reached %d bytes with a %d-byte limit", largest, maxBytes)
+	}
+}
+
+// A database entry that is a symbolic link is not followed: the database it
+// names, and its WAL, stay as they were.
+func TestStoreDoesNotPruneThroughALink(t *testing.T) {
+	outside, dir := privateDir(t), privateDir(t)
+	store := openStore(t, outside, "old")
+	put(t, store, "committed")
+	name := filepath.Base(store.base)
+	target := store.base + ".db"
+	before, err := os.ReadFile(target) // #nosec G304 -- the test's own store file.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, name+".db")); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	lock, err := openPrivateFile(filepath.Join(dir, name+".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wal, err := os.Stat(target + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	current := openStore(t, dir, "current")
+	removed, err := current.PruneNamespaces(t.Context(), 0)
+	closeStore(t, current)
+	if err == nil || len(removed) != 0 {
+		t.Fatalf("pruned %q with error %v, want the link refused", removed, err)
+	}
+	after, err := os.ReadFile(target) // #nosec G304 -- the test's own store file.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("the linked database changed")
+	}
+	if info, err := os.Stat(target + "-wal"); err != nil || info.Size() != wal.Size() {
+		t.Errorf("the linked database's WAL changed: %v", err)
+	}
+	closeStore(t, store)
 }

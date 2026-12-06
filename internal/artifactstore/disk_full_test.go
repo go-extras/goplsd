@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -14,6 +15,20 @@ import (
 func TestStoreRollsBackFullSQLiteWrite(t *testing.T) {
 	dir := privateDir(t)
 	ctx := t.Context()
+	firstUse := time.Unix(1_800_000_000, 0)
+	now := firstUse
+	setClock(t, &now)
+	checkLedger := func(store *Store, wantCount int, wantUsed time.Time) {
+		t.Helper()
+		var count, size int
+		if err := store.db.QueryRowContext(ctx, `SELECT count(*), sum(size) FROM artifact_use`).Scan(&count, &size); err != nil || count != wantCount || size != 64*wantCount {
+			t.Fatalf("usage rows/bytes = %d/%d, %v, want %d/%d", count, size, err, wantCount, 64*wantCount)
+		}
+		var used int64
+		if err := store.db.QueryRowContext(ctx, `SELECT used FROM artifact_use WHERE key = 'victim'`).Scan(&used); err != nil || used != wantUsed.Unix() {
+			t.Fatalf("victim use = %d, %v, want %d", used, err, wantUsed.Unix())
+		}
+	}
 	wantRoot := Root{Generation: 1, Manifest: []byte("first manifest"), Keys: []string{"base"}}
 	checkPreviousState := func(store *Store) {
 		t.Helper()
@@ -33,7 +48,7 @@ func TestStoreRollsBackFullSQLiteWrite(t *testing.T) {
 	func() {
 		store := openStore(t, dir, "build")
 		defer closeStore(t, store)
-		put(t, store, "base")
+		put(t, store, "base", "victim")
 		if _, err := store.PublishRoot(ctx, "w01", wantRoot.Manifest, wantRoot.Keys); err != nil {
 			t.Fatal(err)
 		}
@@ -54,6 +69,12 @@ func TestStoreRollsBackFullSQLiteWrite(t *testing.T) {
 		if err := store.db.QueryRowContext(ctx, fmt.Sprintf("PRAGMA max_page_count = %d", limit)).Scan(&applied); err != nil || applied != limit {
 			t.Fatalf("page limit = %d, %v, want %d", applied, err, limit)
 		}
+		// Only the pinned base fits alongside the incoming batch.
+		store.SetMaxBytes(int64((limit+1)*pageSize + 128))
+		now = firstUse.Add(24 * time.Hour)
+		if _, err := store.Artifact(ctx, "victim"); err != nil {
+			t.Fatal(err)
+		}
 		err := store.PutArtifacts(ctx, map[string][]byte{
 			"a-small": payloadFor("a-small", 64),
 			"z-large": make([]byte, (limit+1)*pageSize),
@@ -65,6 +86,10 @@ func TestStoreRollsBackFullSQLiteWrite(t *testing.T) {
 			t.Fatalf("publication of failed batch = %v, want ErrMissingArtifact", err)
 		}
 		checkPreviousState(store)
+		checkLedger(store, 2, firstUse)
+		if _, err := store.Artifact(ctx, "victim"); err != nil {
+			t.Fatalf("victim of an uncommitted eviction: %v", err)
+		}
 		// A similarly sized artifact still fits under the same page limit.
 		put(t, store, "control")
 	}()
@@ -72,6 +97,7 @@ func TestStoreRollsBackFullSQLiteWrite(t *testing.T) {
 	store := openStore(t, dir, "build")
 	defer closeStore(t, store)
 	checkPreviousState(store)
+	checkLedger(store, 3, now)
 	if payload, err := store.Artifact(ctx, "control"); err != nil || !bytes.Equal(payload, payloadFor("control", 64)) {
 		t.Fatalf("reopened control artifact = %q, %v", payload, err)
 	}

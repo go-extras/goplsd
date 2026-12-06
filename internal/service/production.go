@@ -32,7 +32,7 @@ func Run(ctx context.Context, config Config, options supervisor.Options) (err er
 	if config.ArtifactStore != "" {
 		// openErr must not shadow the named result, which the deferred close
 		// below joins its error into.
-		persister, closeStore, openErr := openPersister(ctx, config.ArtifactStore)
+		persister, closeStore, openErr := openPersister(ctx, config.ArtifactStore, config.Logger)
 		if openErr != nil {
 			return openErr
 		}
