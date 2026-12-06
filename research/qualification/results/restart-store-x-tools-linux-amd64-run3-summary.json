@@ -32,6 +32,7 @@
     "wallMs": 0.3292620431468123,
     "cpuSeconds": 0.3516129032258065
   },
+  "steadyMemoryStatus": "measured",
   "steadyMemoryBytes": {
     "disabled": 122489856,
     "enabled": 71957504

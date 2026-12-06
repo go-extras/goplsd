@@ -104,21 +104,29 @@ def summarize(result):
     memory = {arm: [pair[arm].get("steadyMemoryBytes") for pair in pairs] for arm in (DISABLED, ENABLED)}
     measured = all(None not in values for values in memory.values())
     memory = {arm: statistics.median(values) for arm, values in memory.items()} if measured else None
+    # Format 1 predates memory sampling. From format 2 on, a missing sample
+    # leaves the memory criterion undecided, so the run cannot pass.
+    if measured:
+        memory_status = "measured"
+    elif result.get("format", 1) < 2:
+        memory_status = "not sampled by format 1"
+    else:
+        memory_status = "incomplete"
     criteria = {
         # Every observation was verified against the independent oracle.
         "answersMatchOracle": True,
         "storeRestores": all(index["storeHits"] > 0 and index["storeErrors"] == 0 for index in restored),
         "wallSaving": savings["wallMs"] >= MINIMUM_SAVING,
         "cpuSaving": savings["cpuSeconds"] >= MINIMUM_SAVING,
-        # None when the run predates memory sampling.
+        # None when memory was not measured; see memory_status.
         "steadyMemory": memory[ENABLED] <= MAXIMUM_MEMORY_RATIO * memory[DISABLED] if memory else None,
     }
-    if not criteria["storeRestores"]:
+    if not criteria["storeRestores"] or memory_status == "incomplete":
         verdict = "INVALID"
     else:
         verdict = "PASS" if all(criteria[key] is not False for key in criteria) else "FAIL"
     return {"corpus": result["fixture"]["corpus"], "platform": result["platform"], "pairs": len(pairs),
-            "medians": medians, "saving": savings, "steadyMemoryBytes": memory,
+            "medians": medians, "saving": savings, "steadyMemoryStatus": memory_status, "steadyMemoryBytes": memory,
             "steadyMemoryRatio": memory[ENABLED] / memory[DISABLED] if memory else None,
             "enabledTypeChecks": max(index["typeChecks"] for index in restored),
             "enabledStoreHits": min(index["storeHits"] for index in restored),

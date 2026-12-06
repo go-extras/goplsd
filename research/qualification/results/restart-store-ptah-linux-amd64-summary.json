@@ -32,13 +32,17 @@
     "wallMs": 0.4848852653878001,
     "cpuSeconds": 0.4477234401349073
   },
+  "steadyMemoryStatus": "not sampled by format 1",
+  "steadyMemoryBytes": null,
+  "steadyMemoryRatio": null,
   "enabledTypeChecks": 0,
   "enabledStoreHits": 829,
   "criteria": {
     "answersMatchOracle": true,
     "storeRestores": true,
     "wallSaving": true,
-    "cpuSaving": true
+    "cpuSaving": true,
+    "steadyMemory": null
   },
   "verdict": "PASS"
 }

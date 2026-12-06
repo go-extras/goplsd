@@ -54,12 +54,21 @@ class VerdictTests(unittest.TestCase):
         self.assertFalse(above["criteria"]["steadyMemory"])
         self.assertEqual(above["verdict"], "FAIL")
 
-    def test_runs_without_memory_samples_report_it_as_unmeasured(self):
+    def test_format_one_runs_report_memory_as_unsampled(self):
         rows = [pair((9000, 9.0), (3000, 3.0), memory=None)] * 5
         summary = store.summarize(result(rows))
         self.assertIsNone(summary["criteria"]["steadyMemory"])
         self.assertIsNone(summary["steadyMemoryBytes"])
+        self.assertEqual(summary["steadyMemoryStatus"], "not sampled by format 1")
         self.assertEqual(summary["verdict"], "PASS")
+
+    def test_one_missing_memory_sample_invalidates_a_current_run(self):
+        rows = [pair((9000, 9.0), (3000, 3.0)) for _ in range(5)]
+        rows[3][store.ENABLED]["steadyMemoryBytes"] = None
+        summary = store.summarize({**result(rows), "format": 2})
+        self.assertIsNone(summary["criteria"]["steadyMemory"])
+        self.assertEqual(summary["steadyMemoryStatus"], "incomplete")
+        self.assertEqual(summary["verdict"], "INVALID")
 
     def test_unreadable_memory_stops_the_run(self):
         class Tree:

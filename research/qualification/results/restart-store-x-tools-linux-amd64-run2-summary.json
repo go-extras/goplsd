@@ -32,6 +32,7 @@
     "wallMs": 0.3084707279843213,
     "cpuSeconds": 0.326797385620915
   },
+  "steadyMemoryStatus": "incomplete",
   "steadyMemoryBytes": null,
   "steadyMemoryRatio": null,
   "enabledTypeChecks": 0,
@@ -43,5 +44,5 @@
     "cpuSaving": true,
     "steadyMemory": null
   },
-  "verdict": "PASS"
+  "verdict": "INVALID"
 }

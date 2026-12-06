@@ -188,8 +188,10 @@ pairs, service start plus first attach:
 | Ptah | 2 | 0.24 + 8.60 s | 0.31 + 4.77 s | 42% / 42% | not recorded |
 | Ptah | 3 | 0.41 + 15.78 s | 0.52 + 10.50 s | 45% / 42% | 445 / 203 MiB |
 
-All three runs pass on both corpora, but the margin on `golang/tools` is
-small: runs 2 and 3 saved 31% and 33% of wall time against the 30% threshold.
+All three runs meet the wall and CPU criteria on both corpora, but the margin
+on `golang/tools` is small: runs 2 and 3 saved 31% and 33% of wall time
+against the 30% threshold. Runs 1 and 3 pass. Run 2's summary is invalid,
+because it recorded no memory (see below).
 Single pairs vary more than the medians. In run 3 one `golang/tools` pair
 saved nothing, and one Ptah pair was 33% slower with the store. Other
 workloads started on the host during run 3: its disabled Ptah attach ranged
@@ -212,8 +214,9 @@ inventory, which the store does not replace: 1.78 s and 0.97 s of Ptah's
 Steady memory follows the #44 method: 3 s after the first attach, the median
 of five PSS samples of the product tree, one second apart. Run 1 predates it.
 Run 2 recorded no memory, because the container's default AppArmor profile
-denied reading `/proc/<pid>/smaps_rollup` of the product processes; the
-harness now stops in that case. Run 3 used a container started with
+denied reading `/proc/<pid>/smaps_rollup` of the product processes. The
+harness now stops in that case, and the report marks a current-format run with
+any missing memory sample invalid; run 1's format did not sample memory. Run 3 used a container started with
 `--security-opt apparmor=unconfined`. With the store, steady memory was 59%
 of the disabled arm on `golang/tools` and 46% on Ptah. The sample does not
 separate live heap from heap that the Go runtime has not yet returned after
@@ -225,8 +228,9 @@ Raw pairs and the reduced summaries of all three runs are in
 
 ### End-to-end decision so far
 
-The prototype passes the restart criterion on Linux on both corpora in three
-runs, and steady memory stays within 110% in the run that measured it. This is
+The prototype meets the restart wall and CPU criteria on Linux on both
+corpora in three runs, and steady memory stays within 110% in the run that
+measured it. This is
 not yet the product decision. The study's end-to-end gate also requires all six
 #44 criteria to stay within 110%, which this harness does not measure, and the
 native qualification, lifecycle limits, and migration steps are open. A macOS
