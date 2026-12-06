@@ -22,6 +22,8 @@ type memoryStore struct {
 	payloads map[string][]byte
 	loadErr  error
 	lookups  int
+	// delay makes every save take at least this long.
+	delay time.Duration
 	// entered, when set, is closed by the first save, which then waits for
 	// release or for its context.
 	entered, release chan struct{}
@@ -47,6 +49,7 @@ func (s *memoryStore) LoadArtifact(ctx context.Context, key string) ([]byte, boo
 }
 
 func (s *memoryStore) SaveArtifacts(ctx context.Context, payloads map[string][]byte) error {
+	time.Sleep(s.delay)
 	if s.entered != nil {
 		s.once.Do(func() { close(s.entered) })
 		select {
@@ -311,6 +314,7 @@ func TestPersisterNeverBlocksABuild(t *testing.T) {
 
 func TestPersisterCountsPayloadsItCannotEncode(t *testing.T) {
 	store := newMemoryStore()
+	store.delay = 20 * time.Millisecond
 	persister := NewPersister(store, 1)
 	plain := goldenArtifact(t)
 	plain.key = "plain"
@@ -320,8 +324,10 @@ func TestPersisterCountsPayloadsItCannotEncode(t *testing.T) {
 	if counts := countsOf(got); counts != (PersisterStats{Saved: 1, Failed: 1}) {
 		t.Fatalf("stats: %+v", got)
 	}
-	if got.EncodeNanos <= 0 || got.WriteNanos <= 0 {
-		t.Fatalf("the writer's time was not counted: %+v", got)
+	// Encoding one payload can take less than the clock's resolution on
+	// Windows, so only the store's time is checked.
+	if got.WriteNanos < int64(10*time.Millisecond) {
+		t.Fatalf("the store's time was not counted: %+v", got)
 	}
 	if keys := store.keys(); len(keys) != 1 || keys[0] != goldenArtifact(t).key {
 		t.Fatalf("stored keys: %v", keys)
