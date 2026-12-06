@@ -1,0 +1,1291 @@
+{
+  "agents": 3,
+  "backendManifestSHA256": "e10d3a77bed6ba2bb6f76e7485a881872cc926dcb7a980cbe4e4302c191e03ea",
+  "backendSHA256": "e03dc7939186734c750779a3ed596b50165b91aefb17c8a9e7c0da8b59063a13",
+  "brokerBuild": [
+    "\tbuild\tvcs.revision=906435a68737a31edebaa8a58c79a27eee701c07",
+    "\tbuild\tvcs.time=2026-12-06T09:03:58Z",
+    "\tbuild\tvcs.modified=true"
+  ],
+  "brokerSHA256": "e8868d81447dc68d283ab94d14a0e004d2f15bae5f83ea28300672f316acd0ae",
+  "cells": [
+    {
+      "arm": "navigation",
+      "attachNavigationMs": [
+        34.669,
+        35.72425,
+        40.192583
+      ],
+      "beforeIdle": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 12,
+        "indexedProofAttempts": 12,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "cpuAfterEdits": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 129.209200875
+      },
+      "cpuAfterIdle": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 129.2112723333333
+      },
+      "cpuBeforeEdits": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 38.62636895833333
+      },
+      "cpuBeforeNative": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 38.62506691666666
+      },
+      "edits": [
+        {
+          "agent": 1,
+          "state": "syntax"
+        },
+        {
+          "agent": 2,
+          "state": "syntax"
+        },
+        {
+          "agent": 3,
+          "state": "syntax"
+        },
+        {
+          "agent": 1,
+          "navigationMs": 10967.109667,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "navigationMs": 8551.830958,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "navigationMs": 19514.721667,
+          "state": "clean"
+        },
+        {
+          "agent": 1,
+          "state": "type"
+        },
+        {
+          "agent": 2,
+          "state": "type"
+        },
+        {
+          "agent": 3,
+          "state": "type"
+        },
+        {
+          "agent": 1,
+          "navigationMs": 3929.275333,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "navigationMs": 2498.711167,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "navigationMs": 1562.924541,
+          "state": "clean"
+        },
+        {
+          "agent": 1,
+          "state": "import"
+        },
+        {
+          "agent": 2,
+          "state": "import"
+        },
+        {
+          "agent": 3,
+          "state": "import"
+        },
+        {
+          "agent": 1,
+          "navigationMs": 1563.865,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "navigationMs": 2550.161916,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "navigationMs": 3693.913125,
+          "state": "clean"
+        }
+      ],
+      "editsWallMs": 49550.562625,
+      "firstPhaseOverrunMs": 0,
+      "guard": {
+        "maximumDrop": 3072,
+        "minSampledFree": 200357,
+        "peakPerProcessFDRole": "broker",
+        "peakPerProcessFDs": 62,
+        "peakSampledProductFDs": 125,
+        "peakSampledProductFootprintBytes": 775448272,
+        "productFootprintLimitBytes": 3221225472,
+        "stopFloor": 4096,
+        "validProductSamples": 298
+      },
+      "idle": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 40,
+          "physicalFootprintByRoleBytes": {
+            "broker": 152241040,
+            "mcp-launcher": 21137664
+          },
+          "physicalFootprintBytes": 173378704,
+          "processCount": 4,
+          "rootProcessCount": 4
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 40,
+          "physicalFootprintByRoleBytes": {
+            "broker": 152241040,
+            "mcp-launcher": 21137664
+          },
+          "physicalFootprintBytes": 173378704,
+          "processCount": 4,
+          "rootProcessCount": 4
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 40,
+          "physicalFootprintByRoleBytes": {
+            "broker": 152241040,
+            "mcp-launcher": 21137664
+          },
+          "physicalFootprintBytes": 173378704,
+          "processCount": 4,
+          "rootProcessCount": 4
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 40,
+          "physicalFootprintByRoleBytes": {
+            "broker": 152257424,
+            "mcp-launcher": 21137664
+          },
+          "physicalFootprintBytes": 173395088,
+          "processCount": 4,
+          "rootProcessCount": 4
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 40,
+          "physicalFootprintByRoleBytes": {
+            "broker": 152257424,
+            "mcp-launcher": 21137664
+          },
+          "physicalFootprintBytes": 173395088,
+          "processCount": 4,
+          "rootProcessCount": 4
+        }
+      ],
+      "outcome": "verified",
+      "phaseOverrunMs": [
+        0,
+        13517.559,
+        0,
+        0,
+        0,
+        0
+      ],
+      "repetition": 1
+    },
+    {
+      "arm": "diagnostics",
+      "attachNavigationMs": [
+        39.191917,
+        38.716958,
+        30.916208
+      ],
+      "beforeIdle": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 12,
+        "indexedProofAttempts": 12,
+        "mcpClients": 6,
+        "nativeBackends": 1,
+        "nativeClients": 3,
+        "nativeContexts": 3,
+        "nativeSessions": 3
+      },
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "cpuAfterEdits": {
+        "nativeSelfCPUSeconds": 50.19987920833333,
+        "treeCPUSeconds": 103.82503970833332
+      },
+      "cpuAfterIdle": {
+        "nativeSelfCPUSeconds": 50.20012875,
+        "treeCPUSeconds": 106.64508391666665
+      },
+      "cpuBeforeEdits": {
+        "nativeSelfCPUSeconds": 46.19737620833333,
+        "treeCPUSeconds": 64.51154854166666
+      },
+      "cpuBeforeNative": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 5.227269874999999
+      },
+      "edits": [
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 914.802833,
+            "resultSHA256": "d6fb7877fa7f9513d1b9c54b38ed473f8b4fdd89b3b2a7b732b97ab22cb3686a",
+            "saveToAnswerMs": 915.54675,
+            "spans": [
+              [
+                "2",
+                "28",
+                "2",
+                "28",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 939.430084,
+            "resultSHA256": "91140e91cb0503382f478364b0192c13b256f5d2d6ba03fb91d0b56e05a1845c",
+            "saveToAnswerMs": 940.017792,
+            "spans": [
+              [
+                "2",
+                "28",
+                "2",
+                "28",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 877.409458,
+            "resultSHA256": "b762649526601f599a2f4bf8cbc8fdaf4f2aa9f42792521620b9cb8b47875c95",
+            "saveToAnswerMs": 878.054791,
+            "spans": [
+              [
+                "2",
+                "28",
+                "2",
+                "28",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 1342.364667,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 1343.682875,
+            "spans": []
+          },
+          "navigationMs": 166.190834,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 524.088917,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 525.406166,
+            "spans": []
+          },
+          "navigationMs": 188.264958,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 1139.649,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 1140.985333,
+            "spans": []
+          },
+          "navigationMs": 218.973541,
+          "state": "clean"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 1589.86525,
+            "resultSHA256": "9f7e35fcb694875982b5aa3bbee7af4792e550e2118e664e5b29350b96725702",
+            "saveToAnswerMs": 1590.289375,
+            "spans": [
+              [
+                "2",
+                "26",
+                "2",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "type"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 751.226458,
+            "resultSHA256": "0c809f71a3698c370fae6124d1767ca01a883510f45dcc783938368b34f64748",
+            "saveToAnswerMs": 754.050167,
+            "spans": [
+              [
+                "2",
+                "26",
+                "2",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "type"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 791.767917,
+            "resultSHA256": "db42b769fd37ca2d548c80c666ac8c0eb98178a1a85c0c7bb2f87d4588dde601",
+            "saveToAnswerMs": 794.282167,
+            "spans": [
+              [
+                "2",
+                "26",
+                "2",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "type"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 1067.714667,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 1068.173584,
+            "spans": []
+          },
+          "navigationMs": 316.954208,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 960.718375,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 961.2735,
+            "spans": []
+          },
+          "navigationMs": 359.657583,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 971.265625,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 971.7385,
+            "spans": []
+          },
+          "navigationMs": 279.236584,
+          "state": "clean"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 895.473459,
+            "resultSHA256": "5f03bafdebc457df36594a8c1d1cdefc0d23354d73fab6a60d5853be21caa96c",
+            "saveToAnswerMs": 896.244292,
+            "spans": [
+              [
+                "2",
+                "9",
+                "2",
+                "49",
+                "Error"
+              ]
+            ]
+          },
+          "state": "import"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 876.0655,
+            "resultSHA256": "d7d4540fd181fba482162fbacc25d090d34f6bce10508fd890e574ee92eb97c9",
+            "saveToAnswerMs": 877.250583,
+            "spans": [
+              [
+                "2",
+                "9",
+                "2",
+                "49",
+                "Error"
+              ]
+            ]
+          },
+          "state": "import"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 892.21225,
+            "resultSHA256": "20379f8cd5620df70bc9503e0400be0891c67c7f990d6b7495164b8cf4a3162a",
+            "saveToAnswerMs": 892.57825,
+            "spans": [
+              [
+                "2",
+                "9",
+                "2",
+                "49",
+                "Error"
+              ]
+            ]
+          },
+          "state": "import"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 1133.631083,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 1134.18275,
+            "spans": []
+          },
+          "navigationMs": 479.977041,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 1121.029542,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 1121.664708,
+            "spans": []
+          },
+          "navigationMs": 350.885708,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 1127.968917,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 1128.587459,
+            "spans": []
+          },
+          "navigationMs": 420.183375,
+          "state": "clean"
+        }
+      ],
+      "editsWallMs": 36028.659041,
+      "firstDiagnostics": [
+        {
+          "callMs": 438.103333,
+          "fromConnectMs": 4919.581291,
+          "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+          "spans": []
+        },
+        {
+          "callMs": 473.446,
+          "fromConnectMs": 4838.2105,
+          "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+          "spans": []
+        },
+        {
+          "callMs": 505.793792,
+          "fromConnectMs": 5159.041167,
+          "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+          "spans": []
+        }
+      ],
+      "firstPhaseOverrunMs": 0,
+      "guard": {
+        "maximumDrop": 3072,
+        "minSampledFree": 200328,
+        "peakPerProcessFDRole": "broker",
+        "peakPerProcessFDs": 95,
+        "peakSampledProductFDs": 159,
+        "peakSampledProductFootprintBytes": 1662885856,
+        "productFootprintLimitBytes": 3221225472,
+        "stopFloor": 4096,
+        "validProductSamples": 227
+      },
+      "idle": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 114,
+          "physicalFootprintByRoleBytes": {
+            "broker": 179192744,
+            "mcp-launcher": 43045280,
+            "native-backend": 1140164552,
+            "native-backend-descendants": 15614696
+          },
+          "physicalFootprintBytes": 1378017272,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 96,
+          "physicalFootprintByRoleBytes": {
+            "broker": 179192744,
+            "mcp-launcher": 43045280,
+            "native-backend": 1140164552,
+            "native-backend-descendants": 15614696
+          },
+          "physicalFootprintBytes": 1378017272,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 111,
+          "physicalFootprintByRoleBytes": {
+            "broker": 179454888,
+            "mcp-launcher": 43045280,
+            "native-backend": 1140164552,
+            "native-backend-descendants": 15614696
+          },
+          "physicalFootprintBytes": 1378279416,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 114,
+          "physicalFootprintByRoleBytes": {
+            "broker": 179454888,
+            "mcp-launcher": 43045280,
+            "native-backend": 1140164552,
+            "native-backend-descendants": 15614696
+          },
+          "physicalFootprintBytes": 1378279416,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 105,
+          "physicalFootprintByRoleBytes": {
+            "broker": 179454888,
+            "mcp-launcher": 43045280,
+            "native-backend": 1140164552,
+            "native-backend-descendants": 15614696
+          },
+          "physicalFootprintBytes": 1378279416,
+          "processCount": 9,
+          "rootProcessCount": 7
+        }
+      ],
+      "outcome": "verified",
+      "phaseOverrunMs": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "repetition": 1
+    },
+    {
+      "arm": "diagnostics",
+      "attachNavigationMs": [
+        31.998833,
+        36.504792,
+        28.898334
+      ],
+      "beforeIdle": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 12,
+        "indexedProofAttempts": 12,
+        "mcpClients": 6,
+        "nativeBackends": 1,
+        "nativeClients": 3,
+        "nativeContexts": 3,
+        "nativeSessions": 3
+      },
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "cpuAfterEdits": {
+        "nativeSelfCPUSeconds": 48.569362749999996,
+        "treeCPUSeconds": 103.15042870833332
+      },
+      "cpuAfterIdle": {
+        "nativeSelfCPUSeconds": 48.56959404166666,
+        "treeCPUSeconds": 105.96714666666665
+      },
+      "cpuBeforeEdits": {
+        "nativeSelfCPUSeconds": 44.784490625,
+        "treeCPUSeconds": 63.02433612499999
+      },
+      "cpuBeforeNative": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 4.441834916666666
+      },
+      "edits": [
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 1019.000875,
+            "resultSHA256": "d6fb7877fa7f9513d1b9c54b38ed473f8b4fdd89b3b2a7b732b97ab22cb3686a",
+            "saveToAnswerMs": 1020.653583,
+            "spans": [
+              [
+                "2",
+                "28",
+                "2",
+                "28",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 876.54775,
+            "resultSHA256": "91140e91cb0503382f478364b0192c13b256f5d2d6ba03fb91d0b56e05a1845c",
+            "saveToAnswerMs": 877.103292,
+            "spans": [
+              [
+                "2",
+                "28",
+                "2",
+                "28",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 917.518792,
+            "resultSHA256": "b762649526601f599a2f4bf8cbc8fdaf4f2aa9f42792521620b9cb8b47875c95",
+            "saveToAnswerMs": 917.979583,
+            "spans": [
+              [
+                "2",
+                "28",
+                "2",
+                "28",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 907.767,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 908.384583,
+            "spans": []
+          },
+          "navigationMs": 427.050959,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 856.909625,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 857.622583,
+            "spans": []
+          },
+          "navigationMs": 394.384167,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 921.629875,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 922.198417,
+            "spans": []
+          },
+          "navigationMs": 476.458084,
+          "state": "clean"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 878.996834,
+            "resultSHA256": "9f7e35fcb694875982b5aa3bbee7af4792e550e2118e664e5b29350b96725702",
+            "saveToAnswerMs": 879.976375,
+            "spans": [
+              [
+                "2",
+                "26",
+                "2",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "type"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 997.024833,
+            "resultSHA256": "0c809f71a3698c370fae6124d1767ca01a883510f45dcc783938368b34f64748",
+            "saveToAnswerMs": 997.532833,
+            "spans": [
+              [
+                "2",
+                "26",
+                "2",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "type"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 888.523667,
+            "resultSHA256": "db42b769fd37ca2d548c80c666ac8c0eb98178a1a85c0c7bb2f87d4588dde601",
+            "saveToAnswerMs": 888.934459,
+            "spans": [
+              [
+                "2",
+                "26",
+                "2",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "type"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 858.35475,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 859.059791,
+            "spans": []
+          },
+          "navigationMs": 471.825708,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 845.462667,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 845.991791,
+            "spans": []
+          },
+          "navigationMs": 412.067709,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 923.095667,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 923.614041,
+            "spans": []
+          },
+          "navigationMs": 474.904542,
+          "state": "clean"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 1213.705958,
+            "resultSHA256": "5f03bafdebc457df36594a8c1d1cdefc0d23354d73fab6a60d5853be21caa96c",
+            "saveToAnswerMs": 1214.527792,
+            "spans": [
+              [
+                "2",
+                "9",
+                "2",
+                "49",
+                "Error"
+              ]
+            ]
+          },
+          "state": "import"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 1048.422,
+            "resultSHA256": "d7d4540fd181fba482162fbacc25d090d34f6bce10508fd890e574ee92eb97c9",
+            "saveToAnswerMs": 1048.980584,
+            "spans": [
+              [
+                "2",
+                "9",
+                "2",
+                "49",
+                "Error"
+              ]
+            ]
+          },
+          "state": "import"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 1038.663709,
+            "resultSHA256": "20379f8cd5620df70bc9503e0400be0891c67c7f990d6b7495164b8cf4a3162a",
+            "saveToAnswerMs": 1039.431334,
+            "spans": [
+              [
+                "2",
+                "9",
+                "2",
+                "49",
+                "Error"
+              ]
+            ]
+          },
+          "state": "import"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 989.431625,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 990.999916,
+            "spans": []
+          },
+          "navigationMs": 411.891542,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 956.255,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 956.822041,
+            "spans": []
+          },
+          "navigationMs": 330.76225,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 922.056334,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 922.633541,
+            "spans": []
+          },
+          "navigationMs": 307.067625,
+          "state": "clean"
+        }
+      ],
+      "editsWallMs": 36028.827833,
+      "firstDiagnostics": [
+        {
+          "callMs": 384.129583,
+          "fromConnectMs": 4412.19525,
+          "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+          "spans": []
+        },
+        {
+          "callMs": 532.43725,
+          "fromConnectMs": 4247.971583,
+          "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+          "spans": []
+        },
+        {
+          "callMs": 453.663375,
+          "fromConnectMs": 4505.122083,
+          "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+          "spans": []
+        }
+      ],
+      "firstPhaseOverrunMs": 0,
+      "guard": {
+        "maximumDrop": 3072,
+        "minSampledFree": 200428,
+        "peakPerProcessFDRole": "broker",
+        "peakPerProcessFDs": 103,
+        "peakSampledProductFDs": 175,
+        "peakSampledProductFootprintBytes": 1506697976,
+        "productFootprintLimitBytes": 3221225472,
+        "stopFloor": 4096,
+        "validProductSamples": 226
+      },
+      "idle": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 103,
+          "physicalFootprintByRoleBytes": {
+            "broker": 166101904,
+            "mcp-launcher": 42471912,
+            "native-backend": 1021855736,
+            "native-backend-descendants": 15549160
+          },
+          "physicalFootprintBytes": 1245978712,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 108,
+          "physicalFootprintByRoleBytes": {
+            "broker": 166380432,
+            "mcp-launcher": 42471912,
+            "native-backend": 1021855736,
+            "native-backend-descendants": 15549160
+          },
+          "physicalFootprintBytes": 1246257240,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 97,
+          "physicalFootprintByRoleBytes": {
+            "broker": 166380432,
+            "mcp-launcher": 42471912,
+            "native-backend": 1021855736,
+            "native-backend-descendants": 15549160
+          },
+          "physicalFootprintBytes": 1246257240,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 107,
+          "physicalFootprintByRoleBytes": {
+            "broker": 166626192,
+            "mcp-launcher": 42471912,
+            "native-backend": 1183123448,
+            "native-backend-descendants": 15549160
+          },
+          "physicalFootprintBytes": 1407770712,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 95,
+          "physicalFootprintByRoleBytes": {
+            "broker": 167150480,
+            "mcp-launcher": 42471912,
+            "native-backend": 1183123448,
+            "native-backend-descendants": 15549160
+          },
+          "physicalFootprintBytes": 1408295000,
+          "processCount": 9,
+          "rootProcessCount": 7
+        }
+      ],
+      "outcome": "verified",
+      "phaseOverrunMs": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "repetition": 2
+    },
+    {
+      "arm": "navigation",
+      "attachNavigationMs": [
+        43.882125,
+        63.988417,
+        37.158708
+      ],
+      "beforeIdle": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 12,
+        "indexedProofAttempts": 12,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "cpuAfterEdits": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 28.049787874999996
+      },
+      "cpuAfterIdle": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 28.05211558333333
+      },
+      "cpuBeforeEdits": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 4.880399791666666
+      },
+      "cpuBeforeNative": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 4.87746925
+      },
+      "edits": [
+        {
+          "agent": 1,
+          "state": "syntax"
+        },
+        {
+          "agent": 2,
+          "state": "syntax"
+        },
+        {
+          "agent": 3,
+          "state": "syntax"
+        },
+        {
+          "agent": 1,
+          "navigationMs": 4480.268125,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "navigationMs": 3250.177833,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "navigationMs": 2063.565708,
+          "state": "clean"
+        },
+        {
+          "agent": 1,
+          "state": "type"
+        },
+        {
+          "agent": 2,
+          "state": "type"
+        },
+        {
+          "agent": 3,
+          "state": "type"
+        },
+        {
+          "agent": 1,
+          "navigationMs": 4282.452541,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "navigationMs": 5699.305333,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "navigationMs": 2316.421625,
+          "state": "clean"
+        },
+        {
+          "agent": 1,
+          "state": "import"
+        },
+        {
+          "agent": 2,
+          "state": "import"
+        },
+        {
+          "agent": 3,
+          "state": "import"
+        },
+        {
+          "agent": 1,
+          "navigationMs": 4759.674375,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "navigationMs": 3185.360166,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "navigationMs": 1735.918042,
+          "state": "clean"
+        }
+      ],
+      "editsWallMs": 36020.885208,
+      "firstPhaseOverrunMs": 0,
+      "guard": {
+        "maximumDrop": 3072,
+        "minSampledFree": 199969,
+        "peakPerProcessFDRole": "broker",
+        "peakPerProcessFDs": 66,
+        "peakSampledProductFDs": 88,
+        "peakSampledProductFootprintBytes": 231198488,
+        "productFootprintLimitBytes": 3221225472,
+        "stopFloor": 4096,
+        "validProductSamples": 240
+      },
+      "idle": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 40,
+          "physicalFootprintByRoleBytes": {
+            "broker": 148407184,
+            "mcp-launcher": 20990088
+          },
+          "physicalFootprintBytes": 169397272,
+          "processCount": 4,
+          "rootProcessCount": 4
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 40,
+          "physicalFootprintByRoleBytes": {
+            "broker": 148407184,
+            "mcp-launcher": 20990088
+          },
+          "physicalFootprintBytes": 169397272,
+          "processCount": 4,
+          "rootProcessCount": 4
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 40,
+          "physicalFootprintByRoleBytes": {
+            "broker": 148407184,
+            "mcp-launcher": 20990088
+          },
+          "physicalFootprintBytes": 169397272,
+          "processCount": 4,
+          "rootProcessCount": 4
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 40,
+          "physicalFootprintByRoleBytes": {
+            "broker": 148407184,
+            "mcp-launcher": 20990088
+          },
+          "physicalFootprintBytes": 169397272,
+          "processCount": 4,
+          "rootProcessCount": 4
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 40,
+          "physicalFootprintByRoleBytes": {
+            "broker": 148407184,
+            "mcp-launcher": 20990088
+          },
+          "physicalFootprintBytes": 169397272,
+          "processCount": 4,
+          "rootProcessCount": 4
+        }
+      ],
+      "outcome": "verified",
+      "phaseOverrunMs": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "repetition": 2
+    }
+  ],
+  "corpus": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+  "descriptorLimit": 512,
+  "diagnosticConnection": "split",
+  "freshNativeDiskCachePerCell": true,
+  "goSHA256": "05f88ad8cc1e19f455104bd936e255e9ac9acf7b7725df96fb59e7260b425252",
+  "goVersion": "go version go1.27.4 darwin/arm64",
+  "gomaxprocs": 2,
+  "initialPhaseSeconds": 15,
+  "machine": {
+    "logicalCPU": 11,
+    "physicalMemoryBytes": 38654705664
+  },
+  "profile": "linux/amd64, indexTests, GOWORK=off",
+  "publication": {
+    "redactedFields": [
+      "machine.osRelease"
+    ],
+    "sourceSHA256": "99ba9e6d362ca32660999306f894fef03cfe609805a732f31a0a95b1a1dcae10"
+  },
+  "repetitions": 2,
+  "savePhaseSeconds": 6,
+  "states": [
+    "syntax",
+    "clean",
+    "type",
+    "clean",
+    "import",
+    "clean"
+  ],
+  "tool": "go_file_diagnostics"
+}

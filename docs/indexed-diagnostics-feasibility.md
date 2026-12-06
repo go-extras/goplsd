@@ -95,3 +95,75 @@ the second navigation-only cell by 74.3 CPU-s. The direct native footprint
 and CPU attribution show substantial native residency and work in this
 scenario. Treat comparative latency and the total CPU difference as
 observations under host contention.
+
+## File-scoped native control
+
+Both split-connection pairs verified the same saved edits, indexed
+navigation after recovery, and diagnostic isolation. The file tool returned
+one error for each of the syntax, type, and missing-import edits and none
+after the corresponding clean save. The raw observations record its exact
+UTF-16 ranges. The diagnostic arms kept three native client leases during
+idle. The experiment included their additional launchers in the process tree.
+[File-scoped raw observations](../research/qualification/results/indexed-diagnostics-file-darwin-arm64.json)
+
+| Pair | Workload | Whole-tree CPU through edits, s | Backend self CPU, s | Median short-idle footprint, MiB | Backend portion, MiB | Native sessions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Navigation | 90.58 | 0 | 165.3 | 0 | 0 |
+| 1 | Navigation and file diagnostics | 98.60 | 50.20 | 1,314.4 | 1,087.3 | 3 |
+| 2 | Navigation and file diagnostics | 98.71 | 48.57 | 1,188.5 | 974.5 | 3 |
+| 2 | Navigation | 23.17 | 0 | 161.5 | 0 | 0 |
+
+The first file diagnostic including its native connection took 4.25–5.16 s
+across six launches. The 18 post-save calls per diagnostics cell had medians
+of 951 and 922 ms, with a combined range of 525–1,590 ms. One navigation-only
+save phase overran its schedule by 13.5 s. The two navigation-only CPU totals
+again varied considerably.
+
+Adding file-scoped diagnostics increased median short-idle footprint by
+1,149 and 1,027 MiB. The native backend itself accounted for 83% and 82% of
+the corresponding whole-tree footprint. Both pairs therefore pass the 20%
+resource prerequisite for prototyping on footprint. Native self CPU was
+about 49–50 CPU-s in both cells. The spread in navigation-only CPU leaves
+the net CPU contribution less certain. These figures characterize the
+measured sessions and short idle window.
+
+## Candidate boundary
+
+Start with parser and type-check errors for saved files in a package whose
+membership and dependency inputs can be established. Resolve immutable
+imports from the selected profile's previously verified package graph. Pin
+that graph during analysis and check the requested source with the existing
+freshness contract. Compare parse and type positions with native file
+diagnostics across the three linked worktrees and after recovery. Keep
+incomplete imports as an explicit outcome until the candidate can identify
+and position those errors against the same dependency selection. Use native
+fallback for unproved graphs, uncovered diagnostics, and requested fixes,
+and count those sessions in the candidate's resource measurements.
+
+The current index's package load requires a complete export graph, so
+invalid code must be diagnosed independently of a successful new index
+publication. The baseline establishes the case for testing reuse. A product
+recommendation requires the separate paired candidate comparison and its
+correctness checks.
+
+## Reproduce the native controls
+
+Prepare the pinned public checkout and the qualified backend from the
+[open-corpus manifest](../research/qualification/open-corpus.json) and
+[private backend guide](backend-patch.md). Build the broker from `906435a`.
+Prewarm the Go build and module caches for the selected target before opening
+the measured sessions. The executable hashes in the raw files identify the
+measured build. The native file route includes initialization of its separate
+connection in the first-answer sample.
+
+```sh
+ulimit -Sn 512
+GOWORK=off GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOMAXPROCS=2 \
+  "$go" -C "$corpus" list -deps -export -test ./... > "$prewarm_log"
+python3 scripts/scale_saved_diagnostics.py --source "$corpus" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --tool go_diagnostics --output "$workspace_raw"
+python3 scripts/scale_saved_diagnostics.py --source "$corpus" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --tool go_file_diagnostics --output "$file_raw"
+```
