@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 
@@ -80,7 +79,7 @@ func TestServiceRunsWithoutTheStoreWhenTheFileSystemIsFull(t *testing.T) {
 		for err = nil; err == nil; {
 			_, err = filler.Write(chunk)
 		}
-		c.Assert(errors.Is(err, syscall.ENOSPC), qt.IsTrue, qt.Commentf("%v", err))
+		c.Assert(err, qt.ErrorIs, syscall.ENOSPC)
 	}
 	if err := filler.Close(); err != nil && !errors.Is(err, syscall.ENOSPC) {
 		t.Fatal(err)
@@ -91,7 +90,7 @@ func TestServiceRunsWithoutTheStoreWhenTheFileSystemIsFull(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(persister == nil && closeStore == nil, qt.IsTrue)
 	c.Assert(unavailable, qt.Not(qt.Equals), "")
-	c.Assert(strings.Contains(log.String(), "running without the artifact store"), qt.IsTrue, qt.Commentf("%s", log.String()))
+	c.Assert(log.String(), qt.Contains, "running without the artifact store")
 
 	s, _ := testServiceConfigured(t, t.TempDir(), func(config *Config) { config.artifactStoreUnavailable = unavailable })
 	c.Assert(indexStatus(t, s).ArtifactStoreUnavailable, qt.Equals, unavailable)
