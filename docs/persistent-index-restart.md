@@ -628,14 +628,17 @@ with API edits. The rule was committed before any run with a filled store.
 The qualification decision covers macOS and Linux. Windows functional
 checks are informational.
 
-The prototype meets the restart wall and CPU criteria on Linux on both
-corpora in four runs, the last with the schema 2 store, and steady memory
-stays within 110% in the two runs that measured it. With the store enabled and empty at start, all six #44
-criteria stay within 110% on Linux amd64 with Ptah: five in the runs on the
-shared host, and single-operation latency in the deciding run under the rule
-fixed before it. On a store restored by a previous service, query latency,
-batch latency, and steady memory also stay within 110% under a rule fixed
-before that run, with schema 1 and with schema 2. This is not yet the
-product decision. The native qualification and migration steps are open,
-Windows accepts the flag but has no end-to-end run, and a macOS restart run
-is pending.
+| Gate | Evidence to date | Remaining evidence |
+| --- | --- | --- |
+| Cold daemon restart | Linux schema 2 passed on both pinned corpora. Wall time fell by 41% and 48%, CPU by 35% and 43%, with steady PSS within the 110% limit. The macOS arm64 harness restored five packages in the synthetic check. | Five macOS pairs per pinned corpus. |
+| Store on/off costs | The Linux empty-store comparisons cover steady PSS, clean first result, incremental 10-to-11 CPU, and batch latency. The deciding Linux run passed its per-cell single-operation rule. Schema 2 restored-store queries and PSS passed their own rule. | Schema 2 empty-store comparison, including the diverged first result. |
+| Frozen #44 product gates | The store-on/off reports measure the cost of enabling persistence relative to indexed goplsd. The absolute gates use shared gopls as the comparison and the fixed 300 ms limit for pooled single-operation p95. | Current-schema comparisons against shared gopls and the absolute p95 gate. |
+| Sustained writes | The hosted Linux control verifies two hours of edits and observes a 453.5 MiB file peak from an empty store. | Paired costs for comment and API edits, including observed eviction at the payload ceiling. |
+| Native recovery and compatibility | Linux and macOS arm64 have [packaged rollback and native recovery evidence](semantic-artifact-store.md#tests). | Qualification for the remaining shipping targets in scope. |
+
+The service restores individual package artifacts after checking current
+inputs. Transactional workspace-root publication and pinning are covered
+at the [store API level](semantic-artifact-store.md#publication-and-recovery).
+Service-level publication remains an open item in
+[#122](https://github.com/go-extras/goplsd/issues/122). The store remains
+opt-in while the qualification is open.
