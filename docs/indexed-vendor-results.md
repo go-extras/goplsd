@@ -245,23 +245,31 @@ numbers show the comparison for each operation.
 | Definition | 1 | 50 | 147.70 / 161.37 | 51.77 / 114.33 |
 | Definition | 8 | 400 | 141.48 / 161.22 | 374.97 / 713.95 |
 | References | 1 | 50 | 145.55 / 155.98 | 228.28 / 320.32 |
+| References | 8 | 400 | 143.13 / 163.52 | 1,113.36 / 1,952.21 |
 
-All recorded cohorts met the indexed p95 limit and matched the oracle. With
-one request per agent, each indexed warm cell performed ten proof attempts
-and ten full inventory scans. With eight concurrent definition requests per
-agent, each indexed cell performed 80 proof attempts and 10–11 full scans.
-Across the five concurrent cells, 53–63 requests per cell joined an in-flight
-proof and no waiter timed out. The one-minute host load moved from 37.01 to
-14.55 during one-request definitions, from 14.55 to 9.07 during concurrent
-definitions, and from 9.07 to 15.58 during one-request references.
-[Definition one-request raw cells](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64.json),
-[summary](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64-summary.json),
-[definition eight-request raw cells](../research/qualification/results/indexed-vendor-post-definition-r8-darwin-arm64.json),
-[summary](../research/qualification/results/indexed-vendor-post-definition-r8-darwin-arm64-summary.json),
-[references one-request raw cells](../research/qualification/results/indexed-vendor-post-references-r1-darwin-arm64.json),
-and [summary](../research/qualification/results/indexed-vendor-post-references-r1-darwin-arm64-summary.json).
+All four cohorts met the indexed p95 limit. All 1,800 warm answers matched the
+oracle. With one request per agent, each indexed cell performed ten proof
+attempts and ten full inventory scans. With eight concurrent requests per
+agent, each cell performed 80 proof attempts. The number of full scans was
+10–11 for definition and 10–12 for references. Each concurrent definition
+cell had 53–63 requests join an in-flight proof, and each concurrent
+references cell had 50–66. Every waiter completed within budget.
 
-The eight-request references series and the matched Linux cohorts remain in scope.
+One-minute host load began and ended at 37.01 and 14.55 for one-request
+definitions, 14.55 and 9.07 for concurrent definitions, 9.07 and 15.58 for
+one-request references, and 15.58 and 13.01 for concurrent references. See
+[definition at one request](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64.json),
+[definition at eight requests](../research/qualification/results/indexed-vendor-post-definition-r8-darwin-arm64.json),
+[references at one request](../research/qualification/results/indexed-vendor-post-references-r1-darwin-arm64.json),
+and [references at eight requests](../research/qualification/results/indexed-vendor-post-references-r8-darwin-arm64.json).
+The [evidence index](../research/qualification/results/README.md#evidence-map)
+links each validated summary.
+
+The macOS cohorts cover the original workload's memory, initialization, batch
+latency, individual latency, and 10-to-11 incremental CPU comparisons. Both
+initialization medians were within the limit. The first run on newly diverged
+paths exceeded the attach limit and remains visible in the per-round table.
+The matched Linux cohorts remain in scope.
 
 ## Reproduction
 
