@@ -20,6 +20,7 @@ STYLE = {
     "indexed-batch": ("goplsd indexed batch", "#946538", "X"),
     "indexed-snapshot": ("goplsd published snapshot", "#80509b", "s"),
     "indexed-batch-store": ("goplsd indexed batch, artifact store", "#5b7f2a", "P"),
+    "indexed-mcp-store": ("goplsd indexed MCP, artifact store", "#3f6fb0", "v"),
 }
 
 
@@ -179,7 +180,7 @@ def trace_attribution(raw, path):
         spans = [span for span in scale.trace_records(stream, start)
                  if 0 <= span["startMs"] and span["startMs"] + span["ms"] <= duration]
     calls = [span for span in spans if span["stage"] == "request.total"]
-    calls_per_pair = 2 if row["arm"] == benchmark.INDEXED else 1
+    calls_per_pair = 2 if row["arm"] in benchmark.SINGLE_QUERY_ARMS else 1
     if len(calls) != calls_per_pair * raw["samples"]["warmRoundsPerContext"]:
         raise ValueError("trace request spans do not cover all warm operations")
     durations = defaultdict(list)

@@ -21,10 +21,13 @@ import shared_index_oracle as oracle
 INDEXED = "indexed-mcp"
 INDEXED_BATCH = "indexed-batch"
 INDEXED_SNAPSHOT = "indexed-snapshot"
-# The batch workload with the experimental artifact store enabled and empty at
-# service start, for #122's regression criteria.
+# The single-query and batch workloads with the experimental artifact store
+# enabled and empty at service start, for #122's regression criteria.
 INDEXED_STORE = "indexed-batch-store"
-INDEXED_ARMS = (INDEXED, INDEXED_BATCH, INDEXED_SNAPSHOT, INDEXED_STORE)
+INDEXED_SINGLE_STORE = "indexed-mcp-store"
+STORE_ARMS = (INDEXED_STORE, INDEXED_SINGLE_STORE)
+SINGLE_QUERY_ARMS = (INDEXED, INDEXED_SINGLE_STORE)
+INDEXED_ARMS = (INDEXED, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS)
 SHARED = "shared-gopls"
 ARMS = (shared.INDEPENDENT, SHARED, INDEXED)
 SCENARIOS = ("saved", "mixed-editor")
@@ -74,7 +77,7 @@ class IndexedMCP:
 
     def query(self, probe):
         queries = {operation: self.query_arguments(probe, operation) for operation in oracle.OPERATIONS}
-        if self.arm != INDEXED:
+        if self.arm not in SINGLE_QUERY_ARMS:
             arguments = {"queries": [
                 {"operation": operation, **arguments} for operation, arguments in queries.items()
             ]}
@@ -145,7 +148,7 @@ def product(args, env, runtime, arm, tree, registration_root):
             yield
         return
 
-    if arm == INDEXED_STORE or arm in INDEXED_ARMS and getattr(args, "experimental_artifact_store", False):
+    if arm in STORE_ARMS or arm in INDEXED_ARMS and getattr(args, "experimental_artifact_store", False):
         store = runtime / "artifacts"
         store.mkdir(mode=0o700)
         args = copy.copy(args)
@@ -652,7 +655,7 @@ def main():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--go", default="go")
-    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT, INDEXED_STORE),
+    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS),
                         default=list(ARMS))
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--contexts", nargs="+", type=int, default=[1, 5, 10])
