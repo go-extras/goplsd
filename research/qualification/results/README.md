@@ -67,6 +67,8 @@ the raw file.
 | Watched-file progress fix, paired edit churn and acknowledgment control | Linux amd64 | [JSON](editor-progress-fence-linux-amd64.json) | per-edit timings, process-tree RSS and PSS in separate pairs, editor latency, callback replies, and per-role CPU |
 | `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | macOS arm64 | [JSON](churn-darwin-arm64.json) | [JSON](churn-darwin-arm64-summary.json) |
 | `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | Linux arm64 | [JSON](churn-linux-arm64.json) | [JSON](churn-linux-arm64-summary.json) |
+| `golang/tools`, editor lookups through goplsd versus the indexed MCP floor, warm and after a saved edit | Linux amd64 | [JSON](editor-index-floor-linux-amd64.json) | [JSON](editor-index-floor-linux-amd64-summary.json), [report](../../../docs/editor-index-fast-path.md) |
+| `golang/tools`, editor lookups through goplsd versus the indexed MCP floor, warm and after a saved edit, host under unrelated load | macOS arm64 | [JSON](editor-index-floor-darwin-arm64.json) | [JSON](editor-index-floor-darwin-arm64-summary.json), [report](../../../docs/editor-index-fast-path.md) |
 
 ## Reproduction
 
