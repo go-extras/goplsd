@@ -10,7 +10,7 @@ import (
 )
 
 func makePrivateStoreTestDir(dir string) error {
-	return os.Mkdir(dir, 0o700)
+	return os.Mkdir(dir, 0o700) // #nosec G703 -- dir is inside the test's own temporary directory.
 }
 
 func privateDir(t *testing.T) string {

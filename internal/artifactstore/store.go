@@ -192,8 +192,8 @@ func lockError(err error) error {
 // system: the platform's disk-full and quota errors from a file operation
 // (fullFileSystem), SQLITE_FULL when a write cannot grow a file, and
 // SQLITE_IOERR_SHMSIZE when SQLite cannot allocate the WAL index of a
-// database it opens. On Windows, Open can add a disk-full cause to a
-// SQLite truncate error after checking the available space.
+// database it opens. On Windows and macOS, Open can add a native
+// disk-full cause to an ambiguous SQLite error after checking the volume.
 func StorageFailure(err error) bool {
 	for _, full := range fullFileSystem {
 		if errors.Is(err, full) {

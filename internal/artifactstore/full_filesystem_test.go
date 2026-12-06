@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -141,15 +142,24 @@ func TestStoreKeepsItsStateWhenTheFileSystemIsFull(t *testing.T) {
 		storageFailure(t, "Close on a full file system", closeErr)
 	}
 
-	// The WAL and its index exist, so the database opens while the file
-	// system is still full.
-	reopened := openStore(t, dir, "build")
-	checkRoot(t, reopened)
-	if _, err := reopened.PrunePayloads(ctx, 14*24*time.Hour, 1<<30); err != nil && !StorageFailure(err) {
-		t.Fatalf("prune on a full file system = %v", err)
-	}
-	if err := reopened.Close(); err != nil && !StorageFailure(err) {
-		t.Fatalf("Close on a full file system = %v", err)
+	// Linux and Windows can reopen the existing WAL while full. APFS can
+	// still refuse to open the WAL index until its volume has space.
+	reopened, err := Open(ctx, dir, "build")
+	if err != nil {
+		if runtime.GOOS != "darwin" {
+			t.Fatal(err)
+		}
+		storageFailure(t, "open with an existing WAL on a full file system", err)
+	} else {
+		checkRoot(t, reopened)
+		_, pruneErr := reopened.PrunePayloads(ctx, 14*24*time.Hour, 1<<30)
+		closeErr := reopened.Close()
+		if pruneErr != nil {
+			storageFailure(t, "prune on a full file system", pruneErr)
+		}
+		if closeErr != nil {
+			storageFailure(t, "Close on a full file system", closeErr)
+		}
 	}
 
 	// A namespace without a database cannot be created.

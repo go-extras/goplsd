@@ -245,6 +245,16 @@ startup failures.
 [Windows baseline](https://github.com/go-extras/goplsd/actions/runs/47707244570/job/146264528830) ·
 [Windows regression run](https://github.com/go-extras/goplsd/actions/runs/47707851060/job/146266403943).
 
+A separate 64 MiB image on macOS ARM64 reproduced
+`SQLITE_IOERR_SHMOPEN` (4618) when reopening the store and
+`SQLITE_CANTOPEN` (14) when starting the service. APFS still reported
+442 available blocks. In both cases creating a file in the same store
+directory returned `ENOSPC`. The open path uses this direct check for
+those two SQLite codes on macOS and removes the probe if creation
+succeeds. The four targeted tests passed on the same APFS fixture after
+the change. They covered startup without the store and recovery of the
+committed root after freeing space.
+
 `StorageFailure` also recognizes `SQLITE_FULL` and the platform's
 disk-full and quota errors from file operations. Linux and macOS use
 `ENOSPC` or `EDQUOT`. Windows uses `ERROR_DISK_FULL`,
@@ -263,9 +273,9 @@ GOPLSD_TEST_SMALL_FILESYSTEM=/small go test -p=1 -count=1 ./internal/artifactsto
 
 Run the packages sequentially because each fills the same file system.
 Linux CI with the current Go SDK runs these tests on a dedicated 4 MiB
-tmpfs. The Windows qualification ran the same tests on a disposable
-NTFS image mounted by a one-off workflow. The normal Windows job still
-skips tests that need a full volume.
+tmpfs. Windows and macOS used disposable NTFS and APFS images,
+respectively. The normal Windows and macOS jobs skip tests that need a
+full volume.
 
 Payloads left by a root that was never published age out like any other.
 The interrupted-publication test kills a writer after its payload commit
@@ -303,9 +313,9 @@ restored that package with one hit and zero type checks, misses, errors,
 or saves. The restarted service matched direct gopls again. Its clean
 shutdown removed the WAL, and the database passed `quick_check`.
 
-Remaining #122 coverage includes a full file system on macOS,
-live file sizes under sustained edits, and native installed-service
-qualification, including locking, rollback, and crash recovery. CI runs
+Remaining #122 coverage includes live file sizes under sustained edits
+and native installed-service qualification, including locking, rollback,
+and crash recovery. CI runs
 the store package tests on Linux, macOS, and Windows.
 
 ## Driver version
