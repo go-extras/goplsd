@@ -128,6 +128,12 @@ func persistEngine(t *testing.T, persister *Persister) *Engine {
 	})
 }
 
+// countsOf drops the timings, which vary from run to run.
+func countsOf(stats PersisterStats) PersisterStats {
+	stats.EncodeNanos, stats.WriteNanos = 0, 0
+	return stats
+}
+
 func closePersister(t *testing.T, persister *Persister) PersisterStats {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -270,6 +276,9 @@ func TestPersisterNeverBlocksABuild(t *testing.T) {
 
 	persister.save(batch) // the writer takes it and waits in the store
 	<-store.entered
+	if got := persister.Stats().Pending; got != 1 {
+		t.Fatalf("pending while the store write runs: %d", got)
+	}
 	persister.save(batch) // fills the queue
 	done := make(chan struct{})
 	go func() {
@@ -281,6 +290,9 @@ func TestPersisterNeverBlocksABuild(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("save waited for the store")
 	}
+	if got := persister.Stats().Pending; got != 2 {
+		t.Fatalf("pending with one write running and one queued: %d", got)
+	}
 
 	expired, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -288,7 +300,7 @@ func TestPersisterNeverBlocksABuild(t *testing.T) {
 		t.Fatalf("Close with an expired context returned %v", err)
 	}
 	persister.save(batch) // after Close: dropped
-	if got := persister.Stats(); got != (PersisterStats{Dropped: 2, Failed: 2}) {
+	if got := countsOf(persister.Stats()); got != (PersisterStats{Dropped: 2, Failed: 2}) {
 		t.Fatalf("stats after a canceled close: %+v", got)
 	}
 	if len(store.keys()) != 0 {
@@ -304,8 +316,12 @@ func TestPersisterCountsPayloadsItCannotEncode(t *testing.T) {
 	plain.key = "plain"
 	plain.facts = &plainFacts{}
 	persister.save([]*artifact{plain, goldenArtifact(t)})
-	if got := closePersister(t, persister); got != (PersisterStats{Saved: 1, Failed: 1}) {
+	got := closePersister(t, persister)
+	if counts := countsOf(got); counts != (PersisterStats{Saved: 1, Failed: 1}) {
 		t.Fatalf("stats: %+v", got)
+	}
+	if got.EncodeNanos <= 0 || got.WriteNanos <= 0 {
+		t.Fatalf("the writer's time was not counted: %+v", got)
 	}
 	if keys := store.keys(); len(keys) != 1 || keys[0] != goldenArtifact(t).key {
 		t.Fatalf("stored keys: %v", keys)

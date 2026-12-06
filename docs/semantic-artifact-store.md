@@ -44,7 +44,9 @@ closes after the last engine.
 
 `goplsd status --json` reports `storeHits`, `storeMisses`, and `storeErrors`
 for resident index groups, and `artifactStore` with the saved, dropped, and
-failed payload counts. Nothing removes old databases or payloads yet; delete
+failed payload counts, `pending`, the payloads queued or being written, and
+`encodeNanos` and `writeNanos`, the writer's total time encoding payloads and
+committing them. Nothing removes old databases or payloads yet; delete
 the directory while the service is stopped to reset it.
 
 `TestIndexedMCPRestoresArtifactsAfterRestart` runs two service lifetimes over
