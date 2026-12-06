@@ -88,7 +88,7 @@ def diagnose(peer, path, state, agent, args, marker):
     if marker not in output or any(item in output for item in foreign):
         raise ValueError(f"native diagnostics disagreed with the {state} fixture for agent {agent}")
     normalized = output.replace(path.as_uri(), PROBE.as_posix()).replace(str(path), PROBE.as_posix())
-    spans = re.findall(r"^(\d+):(\d+)-(\d+):(\d+): \[([^\]]+)\]", output, re.MULTILINE)
+    spans = [list(span) for span in re.findall(r"^(\d+):(\d+)-(\d+):(\d+): \[([^\]]+)\]", output, re.MULTILINE)]
     return {"callMs": elapsed, "resultSHA256": scale.semantic_digest(normalized), "spans": spans}
 
 
@@ -154,6 +154,7 @@ def finish_phase(started, minimum_seconds):
 
 def cell(args, env, runtime, registration, roots, query, expected, row):
     tree = ProductTree(args.backend)
+    row["loadAverageBefore"] = os.getloadavg()
     free = descriptor_headroom()
     guard = {"stopFloor": 4_096, "maximumDrop": 3_072, "minSampledFree": free,
              "productFootprintLimitBytes": 3 * 2**30, "peakPerProcessFDs": 0,
@@ -225,6 +226,7 @@ def cell(args, env, runtime, registration, roots, query, expected, row):
     finally:
         stop.set()
         monitor.join()
+        row["loadAverageAfter"] = os.getloadavg()
 
 
 def run(args):
@@ -247,7 +249,7 @@ def run(args):
     if args.candidate_broker:
         report["candidateBrokerSHA256"] = scale.digest(args.candidate_broker)
         arms = ("diagnostics", "candidate")
-    with tempfile.TemporaryDirectory(prefix="goplsd-diag-", dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="gd-", dir="/private/tmp") as directory:
         temporary = Path(directory)
         registration = temporary / "main"
         scale.run("git", "clone", "--quiet", "--no-hardlinks", args.source, registration, env=env)

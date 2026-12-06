@@ -161,6 +161,14 @@ fixed. The driver checks the native and candidate ranges for each save.
 The prior native observations used a smaller probe, so the candidate
 comparison collects its own paired native control.
 
+On macOS ARM64, both the engine race test and the live native differential
+passed. The wire test verifies that the normal file diagnostic tool still
+works when an import replacement is outside the experiment's coverage.
+It also compares the ranges of the three supported error cases and checks
+recovery to clean source. The driver records the host load before and after
+each timed cell. Its short temporary runtime directory leaves room for the
+native backend's Unix socket path.
+
 ## Reproduce the native controls
 
 Prepare the pinned public checkout and the qualified backend from the
