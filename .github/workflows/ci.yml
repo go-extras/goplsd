@@ -12,8 +12,8 @@ env:
 
 jobs:
   artifact-schema-roundtrip:
-    name: Verify artifact store schema upgrade and rollback on Linux amd64
-    runs-on: ubuntu-24.04
+    name: Verify artifact store schema upgrade and rollback on Linux ARM64
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -25,13 +25,13 @@ jobs:
           cache: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: portable-input-linux-amd64
+          name: portable-input-linux-arm64
           run-id: 47685582987
           github-token: ${{ github.token }}
           path: dist/older
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: portable-input-linux-amd64
+          name: portable-input-linux-arm64
           run-id: 47696227452
           github-token: ${{ github.token }}
           path: dist/newer
@@ -43,8 +43,8 @@ jobs:
 
           for label in ('older', 'newer'):
               dist = Path('dist') / label
-              meta = json.loads((dist / 'package-linux-amd64.json').read_text(encoding='utf-8'))
-              assert meta['target'].replace('/', '-') == 'linux-amd64'
+              meta = json.loads((dist / 'package-linux-arm64.json').read_text(encoding='utf-8'))
+              assert meta['target'].replace('/', '-') == 'linux-arm64'
               subprocess.run(['python3', 'scripts/release.py', 'extract', '--archive',
                               str(dist / Path(meta['archive']).name), '--sha256', meta['sha256'],
                               '--destination', str(Path(os.environ['RUNNER_TEMP']) / label)], check=True)
@@ -57,7 +57,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: artifact-schema-roundtrip-linux-amd64
+          name: artifact-schema-roundtrip-linux-arm64
           path: dist/artifact-roundtrip.jsonl
           if-no-files-found: warn
           retention-days: 30

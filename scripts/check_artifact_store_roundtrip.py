@@ -40,7 +40,7 @@ def lifetime(args, runtime, env, root, probe, register):
         if register:
             config = runtime / "project.json"
             scale.dump(config, {"root": str(root), "discovery": "none", "profiles": {"default": {
-                "goos": "linux", "goarch": "amd64", "cgo": "0", "gowork": "off",
+                "goos": "linux", "goarch": args.goarch, "cgo": "0", "gowork": "off",
             }}})
             wire.control(args, runtime, env, "project", "add", "--config", config)
         with mcp.agent(args, env, runtime, mcp.INDEXED, root, None) as client:
@@ -68,6 +68,7 @@ def main():
     parser.add_argument("--go", default="go")
     args = parser.parse_args()
     args.go = scale.resolve_go(args.go)
+    args.goarch = {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
     args.manifest = Path(str(args.backend) + ".manifest.json")
     args.timeout = 90
     args.extended = args.index_tests = False
