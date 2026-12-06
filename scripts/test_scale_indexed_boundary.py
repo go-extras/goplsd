@@ -3,6 +3,8 @@
 from contextlib import nullcontext
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 from types import SimpleNamespace
@@ -133,6 +135,32 @@ class BoundaryReportTests(unittest.TestCase):
             -0.5,
         )
         self.assertIsNone(summary["incrementalRatios"]["identical"])
+
+    def test_schema2_store_gate_uses_incremental_cpu(self):
+        reducer = Path(__file__).resolve().parents[1] / "research/qualification/store_44_gates.py"
+        values = {
+            "off": {"indexed-mcp": (2, 10, 7), "shared-gopls": (95, 100, 120)},
+            "on": {"indexed-mcp": (2, 10, 7)},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            for mode, arms in values.items():
+                observations = [
+                    {"arm": arm, "scenario": scenario, "complete": True,
+                     "boundary": {"cpuSeconds": seconds}}
+                    for arm, timings in arms.items()
+                    for scenario, seconds in zip(("ten-only", "identical", "body"), timings, strict=True)
+                ]
+                raw = {"experimentalArtifactStore": mode == "on", "observations": observations}
+                for repeat in range(1, 6):
+                    path = Path(directory) / f"store-s2-boundary-{mode}-{repeat}-ptah-linux-amd64.json"
+                    path.write_text(json.dumps(raw), encoding="utf-8")
+            data = json.loads(subprocess.check_output([sys.executable, reducer, directory]))["boundary"]
+
+        self.assertEqual(data["identical"]["sharedRatio"], 0.1)
+        self.assertFalse(data["identical"]["frozenGate"])
+        self.assertEqual(data["identical"]["incrementalSharedRatio"], 1.6)
+        self.assertEqual(data["body"]["incrementalSharedRatio"], 0.2)
+        self.assertTrue(data["body"]["frozenGate"])
 
     def test_initial_cpu_failure_releases_queued_work(self):
         class FailingTree:

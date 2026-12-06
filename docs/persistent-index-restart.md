@@ -495,6 +495,137 @@ keeps a transaction's pages in the WAL until a checkpoint copies them.
 After the service stopped, the WAL had been checkpointed and removed, and
 51.9 MB remained.
 
+### Decision rule for the #44 gates with the schema 2 store
+
+The empty-store runs above used schema 1. Schema 2 records each payload's
+use and may evict on every save, so the costs of saving can differ, and
+#122 also asks that the frozen #44 gates against shared gopls still hold
+with the store. This rule was committed before the run that applies it.
+
+- Workload: Ptah with ten contexts, the pass 2 harnesses and flags, and a
+  broker from 697e5c2 (schema 2). The batch cohort runs the arms
+  `shared-gopls`, `indexed-batch`, and `indexed-batch-store` with
+  `--scenarios saved --contexts 10 --repeats 5 --rounds 8 --extended
+  --pss-by-role --memory-settle-seconds 3 --shared-prepared-go-caches`;
+  the harness rotates their order. The 10-to-11 cohort runs five repeats
+  of `scale_indexed_boundary.py --scenarios ten-only identical body`, each
+  with one invocation of `indexed-mcp` and `shared-gopls` without the store
+  and one of `indexed-mcp` with it, alternating which goes first. The
+  single-operation cohorts run `indexed-mcp` and `indexed-mcp-store` with
+  `definition` and `references` at 1 and 8 requests per agent, five
+  repeats each. One Linux amd64 container with 6 CPUs and 24 GiB for every
+  arm, because shared gopls on Ptah needs more than 12 GiB, on a shared
+  host. The shared arm runs the same pinned private gopls binary that backs
+  the indexed arms, as one shared daemon, not an unpatched upstream build.
+- Diverged trees: #44 decides the first correct result for clean and for
+  diverged trees. A diverged cohort therefore runs the batch arms again
+  with `--worktree-state diverged` (four existing files in different
+  packages and one new file, unique in each worktree) and otherwise the
+  batch flags, five repeats, after the other cohorts, in a new container
+  from the same image with the same limits. It was added on review while
+  the batch cohort ran, before any diverged cell and before the batch
+  results were read.
+- Store criteria, each with the store at most 110% of the run without
+  it: steady PSS, first correct result for the ten attaches, 10-to-11 CPU
+  totals for the identical and body scenarios, and batch p50 and p95.
+- Frozen #44 gates, for the store arm against shared gopls: steady PSS at
+  least 30% lower; first correct result at most 110% for clean and for
+  diverged trees; incremental 10-to-11 CPU at most half for the identical
+  and body scenarios; batch p50 and p95 at most 110% of the two
+  shared-gopls calls;
+  individual-operation p95 at most 300 ms for both operations at 1 and 8
+  requests per agent; and every answer matching the oracle. The run
+  measures only a store that is empty at start; the restored store's
+  latency is in the run above.
+- Statistics, each for its own criterion; p50 and p95 by nearest rank.
+  Store against no store: the median over the five cells of each arm and
+  the ratio of these medians, as pass 2 reduced it, with batch latency per
+  cell over its 80 warm pairs. The frozen batch gates against shared gopls
+  use the median of the five per-repeat ratios; the memory reduction is
+  one minus that median for steady PSS. For the frozen CPU gate, subtract
+  each arm's same-repeat ten-only control and divide the two median
+  increments, as in the [original qualification](indexed-vendor-results.md#cpu-for-the-eleventh-worktree-on-macos).
+  The 300 ms gate uses
+  the pooled p95 over all 50 or 400 requests of the store arm
+  (`warmOperationMs.p95`), as #44 published it. This bullet was made exact
+  on review after the batch cohort and two 10-to-11 repeats ran, before any
+  single-operation cell and without reading results.
+- Validity: every cell completes and passes its harness checks, every
+  store cell saves with no failed or dropped save, and the shared arm keeps
+  its steady memory sample. A cell that the kernel stops for memory is
+  reported as censored, and no ratio is computed from its cohort. Each
+  10-to-11 invocation keeps its own ten-only control for every arm, and the
+  raw results stay paired.
+- Single-operation latency with the store against without it is reported
+  here but decided by the restored-store rule above, which needs ten cells
+  per arm.
+- The verdict is reduced from the raw results with the published reducers,
+  `scale_indexed_report.py` and the boundary harness's report, with the
+  ratios computed from their summaries.
+
+### The #44 gates with the schema 2 store
+
+The rule above was applied with a broker from 697e5c2. Every cell completed
+and passed its harness checks. The store saved 829 payloads per clean cell,
+837 in the boundary body-edit cells, and 952 in the diverged batch cells.
+No saves failed, dropped, or stayed pending. Shared gopls reached 12.8 GiB
+steady PSS in the clean batch cohort. All cells completed within the
+24 GiB container limit.
+
+| Criterion | Shared gopls | Store off | Store on | On / off | On / shared | Gate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Steady memory, PSS | 13,078 MiB | 411 MiB | 422 MiB | 102% | 3.2% | at most 70% |
+| First correct result, ten clean attaches | 42.75 s | 9.26 s | 9.29 s | 100% | 21.7% | at most 110% |
+| First correct result, ten diverged attaches | 44.60 s | 23.09 s | 23.13 s | 100% | 52.9% | at most 110% |
+| Batch pair p50 | 270.6 ms | 121.5 ms | 119.4 ms | 98% | 43% | at most 110% |
+| Batch pair p95 | 634.9 ms | 161.1 ms | 166.7 ms | 104% | 26% | at most 110% |
+| Incremental CPU, identical eleventh worktree | 16.35 s | 0.81 s | 0.80 s | 99% | 4.9% | at most 50% |
+| Incremental CPU, eleventh worktree with a body edit | 19.08 s | 3.29 s | 3.23 s | 98% | 16.9% | at most 50% |
+
+The values are medians of five repeats. On / off is the ratio of these
+medians. For CPU the table shows incremental ratios after subtracting the
+same-round ten-only control. The registered store-on/off comparison uses
+the CPU totals and gives 100% for the identical worktree and 99% for the
+body edit. For batch results, on / shared is the median of the five
+per-repeat ratios. The batch p50
+ratios against shared gopls range from 0.36 to 0.98, because in one repeat
+shared gopls answered at a p50 of 122 ms instead of 255 to 339 ms. Each
+10-to-11 invocation's ten-only control took a median of 1.45 s without the
+store, 1.49 s with it, and 1.93 s in shared gopls. With diverged trees, steady
+PSS was 506 MiB with the store, 103% of the run without it and 3.9% of
+shared gopls, and the batch p50 and p95 with the store were 99% and 101%
+of the run without it.
+
+| Operation | Requests per agent | Requests per arm | Pooled p95 with the store | Median cell p95, off / on | On / off |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `definition` | 1 | 50 | 150.0 ms | 153.1 / 150.0 ms | 98% |
+| `definition` | 8 | 400 | 137.3 ms | 142.3 / 129.6 ms | 91% |
+| `references` | 1 | 50 | 142.0 ms | 136.4 / 142.0 ms | 104% |
+| `references` | 8 | 400 | 138.4 ms | 131.7 / 130.1 ms | 99% |
+
+All four pooled p95 values are below the 300 ms gate; without the store
+they were 136.4 to 153.7 ms. Pass 2 measured 361 to 386 ms at 8 requests
+per agent in both arms, in a container of the same size on another shared
+host, so this absolute gate depends on the host as well as on the product.
+The cell ratios are reported, not decided; the restored-store rule decides
+single-operation latency with the store.
+
+The batch and individual-query cohorts used overlayfs with the snapshot
+journal unsupported. Each single-request store cell recorded ten proof
+attempts and ten inventory scans. With eight concurrent requests per
+agent, 80 proof attempts shared 10 to 13 scans. The separate
+[restored differential tests](semantic-artifact-store.md#enabling-the-experiment)
+cover semantic results after edits. The timing cohorts verified their
+answers against the independent oracle.
+
+With a store that is empty at start, schema 2 meets the measured #44
+performance gates on Linux amd64 and stays within 110% on the registered
+store-on/off comparisons. The macOS qualification is pending. Raw
+results, the reducer summaries, and the verdict are in
+[research/qualification/results](../research/qualification/results/README.md);
+`research/qualification/store_44_gates.py` computes the verdict from the
+raw results.
+
 ### Decision rule for sustained edits with the store
 
 The runs above measure attaches and queries. None keeps a service saving
@@ -631,8 +762,8 @@ checks are informational.
 | Gate | Evidence to date | Remaining evidence |
 | --- | --- | --- |
 | Cold daemon restart | Linux schema 2 passed on both pinned corpora. Wall time fell by 41% and 48%, CPU by 35% and 43%, with steady PSS within the 110% limit. The macOS arm64 harness restored five packages in the synthetic check. | Five macOS pairs per pinned corpus. |
-| Store on/off costs | The Linux empty-store comparisons cover steady PSS, clean first result, incremental 10-to-11 CPU, and batch latency. The deciding Linux run passed its per-cell single-operation rule. Schema 2 restored-store queries and PSS passed their own rule. | Schema 2 empty-store comparison, including the diverged first result. |
-| Frozen #44 product gates | The store-on/off reports measure the cost of enabling persistence relative to indexed goplsd. The absolute gates use shared gopls as the comparison and the fixed 300 ms limit for pooled single-operation p95. | Current-schema comparisons against shared gopls and the absolute p95 gate. |
+| Store on/off costs | The Linux schema 2 empty-store comparison stayed within 110% for steady PSS, first result on both tree states, total 10-to-11 CPU, and batch latency. Schema 2 restored-store queries and PSS passed their own rule. | Paired costs under sustained writes. |
+| Frozen #44 product gates | Linux amd64 with an initially empty schema 2 store passed the shared-gopls comparisons, including incremental CPU and diverged first results, and the 300 ms pooled single-operation p95 gate. | macOS qualification with the store enabled. |
 | Sustained writes | The hosted Linux control verifies two hours of edits and observes a 453.5 MiB file peak from an empty store. | Paired costs for comment and API edits, including observed eviction at the payload ceiling. |
 | Native recovery and compatibility | Linux and macOS arm64 have [packaged rollback and native recovery evidence](semantic-artifact-store.md#tests). | Qualification for the remaining shipping targets in scope. |
 
