@@ -7,6 +7,7 @@ import (
 	"debug/buildinfo"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -264,15 +265,33 @@ func probeVersion(ctx context.Context, path string, environment []string) (strin
 	cmd.Env = slices.Clone(environment)
 	cmd.Stdout, cmd.Stderr = output, output
 	cmd.WaitDelay = time.Second
-	runErr := cmd.Run()
+	deadline, _ := boundedCtx.Deadline()
+	start := time.Now()
+	runErr := cmd.Start()
+	startDuration := time.Since(start)
+	var waitDuration time.Duration
+	if runErr == nil {
+		wait := time.Now()
+		runErr = cmd.Wait()
+		waitDuration = time.Since(wait)
+	}
+	probeError := func(ctx context.Context, err error) error {
+		failure := executableError(ctx, contract.CodeBackendFailure, err)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return failure
+		}
+		budget := max(0, deadline.Sub(start))
+		return fmt.Errorf("version probe budget=%s start=%s wait=%s: %w",
+			budget.Round(time.Millisecond), startDuration.Round(time.Millisecond), waitDuration.Round(time.Millisecond), failure)
+	}
 	if err := ctx.Err(); err != nil {
-		return "", executableError(ctx, contract.CodeBackendFailure, err)
+		return "", probeError(ctx, err)
 	}
 	if output.exceeded {
 		return "", contract.NewError(contract.CodeResourceExhausted, contract.Identity{}, errVersionOutputLimit)
 	}
 	if err := boundedCtx.Err(); err != nil {
-		return "", executableError(boundedCtx, contract.CodeBackendFailure, err)
+		return "", probeError(boundedCtx, err)
 	}
 	if runErr != nil {
 		return "", contract.NewError(contract.CodeBackendFailure, contract.Identity{}, runErr)
