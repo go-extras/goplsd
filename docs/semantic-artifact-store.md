@@ -182,14 +182,17 @@ The limit is per build, so it does not bound the directory. The directory
 holds the running build's database, the two most recently opened databases
 of other builds, and any database another running service holds open, which
 does not count toward the two. A build without the byte limit, such as one
-from before it was added, can grow its database without bound. Each database
-stays near the largest size it reached, plus page overhead. While a store is
-open, its WAL also holds the pages of saves not yet checkpointed: one save
-stays below the limit, and a reader holding an old snapshot can keep the
-pages of several. With one service and the 1 GiB limit, the directory can
-reach about 3 GiB of databases at rest and about 4 GiB during a save that
-fills a store, if no reader holds an old snapshot, plus page overhead. Ptah's schema 2 database is 51.9 MB, and
-its WAL peaked at 52.3 MB.
+from before it was added, can grow its database without bound. With one
+service and the 1 GiB limit, the payloads of the three databases add up to
+3 GiB. Their files take more, and nothing bounds the total: a database
+stays near the largest size it reached, with page overhead and index
+pages, and a WAL holds every page a save changed, its indexes and evictions
+included, until a checkpoint copies them. One save's payloads stay below
+the limit, but a reader holding an old snapshot can keep the pages of
+several saves. A service that is killed leaves its WAL behind until a
+service opens and closes that database again or removes it, so each
+retained database can carry one. Ptah's schema 2 database is 51.9 MB, and
+its WAL peaked at 52.3 MB while the store was filled.
 
 ## Tests
 
