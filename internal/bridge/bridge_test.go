@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -190,43 +191,44 @@ func connectClientTestWithLimits(t *testing.T, router *testRouter, selection Sel
 
 func TestDeferredAttachUsesInitializationBudget(t *testing.T) {
 	t.Parallel()
-	c := qt.New(t)
-	requestTimeout := 20 * time.Millisecond
-	initializationTimeout := time.Second
-	started := make(chan struct{})
-	allow := make(chan struct{})
-	router := &testRouter{onInitialize: func(ctx context.Context) error {
-		deadline, ok := ctx.Deadline()
-		c.Assert(ok, qt.IsTrue)
-		c.Assert(time.Until(deadline) > 10*requestTimeout, qt.IsTrue)
-		close(started)
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		requestTimeout := 20 * time.Millisecond
+		initializationTimeout := time.Second
+		started := make(chan time.Time, 1)
+		allow := make(chan struct{})
+		router := &testRouter{onInitialize: func(ctx context.Context) error {
+			deadline, _ := ctx.Deadline()
+			started <- deadline
+			select {
+			case <-allow:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}}
+		client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, &mcp.ClientOptions{
+			Capabilities: &mcp.ClientCapabilities{
+				RootsV2: &mcp.RootCapabilities{}, //nolint:staticcheck // Exercise the pinned MCP 2025-11-25 deferred-roots contract.
+			},
+		})
+		client.AddRoots(&mcp.Root{URI: "file:///deferred"}) //nolint:staticcheck // Exercise the pinned MCP 2025-11-25 deferred-roots contract.
+		session, _ := connectClientTestWithLimits(t, router, Selection{Indexed: true}, client, nil,
+			requestTimeout, initializationTimeout)
 		select {
-		case <-allow:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
+		case deadline := <-started:
+			c.Check(deadline.IsZero(), qt.IsFalse)
+			c.Check(time.Until(deadline) > 10*requestTimeout, qt.IsTrue)
+		case <-time.After(time.Second):
+			t.Fatal("deferred attachment did not start")
 		}
-	}}
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, &mcp.ClientOptions{
-		Capabilities: &mcp.ClientCapabilities{
-			RootsV2: &mcp.RootCapabilities{}, //nolint:staticcheck // Exercise the pinned MCP 2025-11-25 deferred-roots contract.
-		},
+		// Hold initialization past the ordinary request budget on the virtual clock.
+		time.Sleep(3 * requestTimeout)
+		close(allow)
+		listed, err := session.ListTools(t.Context(), &mcp.ListToolsParams{})
+		c.Assert(err, qt.IsNil)
+		c.Assert(listed.Tools, qt.HasLen, 1)
 	})
-	client.AddRoots(&mcp.Root{URI: "file:///deferred"}) //nolint:staticcheck // Exercise the pinned MCP 2025-11-25 deferred-roots contract.
-	session, _ := connectClientTestWithLimits(t, router, Selection{Indexed: true}, client, nil,
-		requestTimeout, initializationTimeout)
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("deferred attachment did not start")
-	}
-	timer := time.NewTimer(3 * requestTimeout)
-	defer timer.Stop()
-	<-timer.C
-	close(allow)
-	listed, err := session.ListTools(t.Context(), &mcp.ListToolsParams{})
-	c.Assert(err, qt.IsNil)
-	c.Assert(listed.Tools, qt.HasLen, 1)
 }
 
 func TestIndexedInitializeTimeoutTellsAgentToRetry(t *testing.T) {

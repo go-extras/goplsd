@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -80,11 +81,11 @@ func InspectManagedExecutable(ctx context.Context, path, manifestPath string, en
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return nil, executableError(ctx, contract.CodeUnsupportedBackend, err)
+		return nil, fmt.Errorf("resolve private backend executable: %w", executableError(ctx, contract.CodeUnsupportedBackend, err))
 	}
 	snapshot, build, err := readExecutable(ctx, resolved, true)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read private backend executable: %w", err)
 	}
 	if build == nil || build.Path != goplsModulePath || build.Main.Path != goplsModulePath || build.Main.Replace != nil || build.Main.Version != "(devel)" || hex.EncodeToString(snapshot.digest[:]) != manifest.BinarySHA256 {
 		return nil, executableError(ctx, contract.CodeUnsupportedBackend, nil)
@@ -97,13 +98,13 @@ func InspectManagedExecutable(ctx context.Context, path, manifestPath string, en
 	executable := &Executable{path: resolved, release: release, digest: snapshot.digest, file: snapshot.file, private: true}
 	output, err := probeVersion(ctx, resolved, environment)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query private backend version: %w", err)
 	}
 	if strings.TrimSpace(output) != goplsModulePath+" "+PrivateVariant {
 		return nil, executableError(ctx, contract.CodeUnsupportedBackend, errors.New("private backend version mismatch"))
 	}
 	if err := executable.Verify(ctx, resolved); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("recheck private backend executable after the version probe: %w", err)
 	}
 	return executable, nil
 }
