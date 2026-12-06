@@ -202,6 +202,9 @@ func (p *indexPool) status() IndexStatus {
 		status.RetainedExternalSets += owned.RetainedExternalSets
 		status.RetainedExternalFiles += owned.RetainedExternalFiles
 		status.RetainedExternalBytes += owned.RetainedExternalBytes
+		status.DependencyDeclarationMemos += owned.DependencyDeclarationMemos
+		status.DependencyDeclarationSpans += owned.DependencyDeclarationSpans
+		status.DependencyCacheChargeBytes += owned.DependencyCacheChargeBytes
 		status.ArtifactHits += owned.ArtifactHits
 		status.TypeChecks += owned.TypeChecks
 		status.CompilerExportLoads += owned.CompilerExportLoads

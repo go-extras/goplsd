@@ -38,8 +38,8 @@ func attachDependencyFixture(t testing.TB, engine *Engine, root string) *snapsho
 }
 
 func TestDependencyDefinitionRefusesUnavailablePinnedSource(t *testing.T) {
-	for _, missing := range []bool{false, true} {
-		t.Run(map[bool]string{false: "changed bytes", true: "deleted file"}[missing], func(t *testing.T) {
+	for _, condition := range []string{"changed bytes", "deleted file", "input budget"} {
+		t.Run(condition, func(t *testing.T) {
 			root, engine := declarationTestIndex(t)
 			dependency, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
@@ -54,8 +54,12 @@ func TestDependencyDefinitionRefusesUnavailablePinnedSource(t *testing.T) {
 			writeDeclarationFixture(t, dependency, "provider.go", provider)
 			snapshot := attachDependencyFixture(t, engine, root)
 			payload := snapshot.base[path].artifact
-			if payload == nil || payload.compilerExport == "" || payload.dependency == nil || payload.dependency.declarations.Load() != nil {
+			if payload == nil || payload.compilerExport == "" || payload.dependency == nil {
 				t.Fatal("expected compiler exports with an unloaded dependency declaration memo")
+			}
+			navigator := snapshot.dependencyNavigation
+			if _, cached := navigator.cached(payload.key); cached {
+				t.Fatal("dependency declaration was loaded at attachment")
 			}
 			snapshot.dependencyNavigation.coldSlot <- struct{}{}
 			ctx, cancel := context.WithCancel(t.Context())
@@ -66,11 +70,14 @@ func TestDependencyDefinitionRefusesUnavailablePinnedSource(t *testing.T) {
 				t.Fatalf("cancelled dependency lookup returned %v", err)
 			}
 			sourcePath := filepath.Join(dependency, "provider.go")
-			if missing {
+			switch condition {
+			case "input budget":
+				navigator.maxBytes = 1
+			case "deleted file":
 				if err := os.Remove(sourcePath); err != nil {
 					t.Fatal(err)
 				}
-			} else {
+			case "changed bytes":
 				info, err := os.Stat(sourcePath)
 				if err != nil {
 					t.Fatal(err)
@@ -92,10 +99,35 @@ func TestDependencyDefinitionRefusesUnavailablePinnedSource(t *testing.T) {
 			if after := engine.Ownership().ExternalObservations; after != before {
 				t.Fatalf("dependency declaration triggered external inventory work: %d -> %d", before, after)
 			}
-			if payload.dependency.declarations.Load() != nil {
-				t.Fatal("unverified dependency declaration was retained")
+			memo, cached := navigator.cached(payload.key)
+			if cached != (condition == "input budget") || len(memo.declarations) != 0 {
+				t.Fatalf("unexpected dependency declaration memo: cached=%v declarations=%d", cached, len(memo.declarations))
+			}
+			if cached {
+				navigator.maxBytes = engine.maxBytes
+				if _, err := engine.Lookup(t.Context(), query, false); !errors.Is(err, ErrUnsupported) {
+					t.Fatalf("stable refusal repeated the cold check: %v", err)
+				}
 			}
 		})
+	}
+}
+
+func TestDependencyDefinitionMemoBounds(t *testing.T) {
+	navigator := &dependencyNavigator{}
+	for index := range maxDependencyMemoEntries + 1 {
+		navigator.cache(fmt.Sprint(index), map[string]Span{"Value": {File: "value.go"}})
+	}
+	if _, ok := navigator.cached("0"); ok {
+		t.Fatal("oldest declaration memo was retained")
+	}
+	if entries, spans, bytes := navigator.ownership(); entries != maxDependencyMemoEntries || spans != entries || bytes > maxDependencyMemoBytes {
+		t.Fatalf("unexpected declaration cache ownership: %d entries, %d spans, %d bytes", entries, spans, bytes)
+	}
+	large := map[string]Span{strings.Repeat("x", maxDependencyMemoBytes): {File: "value.go"}}
+	navigator.cache("large", large)
+	if _, ok := navigator.cached("large"); ok {
+		t.Fatal("oversized declaration memo was retained")
 	}
 }
 
@@ -118,7 +150,7 @@ func BenchmarkIndexedDependencyDeclaration(b *testing.B) {
 			}
 		}
 	}
-	dependency := snapshot.base["net/http"].artifact.dependency
+	navigator := snapshot.dependencyNavigation
 	for _, cold := range []bool{true, false} {
 		b.Run(map[bool]string{true: "cold", false: "warm"}[cold], func(b *testing.B) {
 			if _, err := engine.Lookup(b.Context(), query, false); err != nil {
@@ -127,7 +159,9 @@ func BenchmarkIndexedDependencyDeclaration(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				if cold {
-					dependency.declarations.Store(nil)
+					navigator.mu.Lock()
+					navigator.evictOldest()
+					navigator.mu.Unlock()
 				}
 				result, err := engine.Lookup(b.Context(), query, false)
 				if err != nil || len(result.Locations) != 1 || result.DependencyDeclaration == "" {
@@ -137,7 +171,9 @@ func BenchmarkIndexedDependencyDeclaration(b *testing.B) {
 			b.ReportMetric(float64(packages), "dependency-packages")
 			b.ReportMetric(float64(files), "dependency-files")
 			b.ReportMetric(float64(proofBytes), "proof-payload-B")
-			b.ReportMetric(float64(len(*dependency.declarations.Load())), "cached-declarations")
+			_, spans, bytes := navigator.ownership()
+			b.ReportMetric(float64(spans), "cached-declarations")
+			b.ReportMetric(float64(bytes), "declaration-cache-charge-B")
 		})
 	}
 }

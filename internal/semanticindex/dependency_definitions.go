@@ -9,7 +9,7 @@ import (
 	"go/types"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
+	"sync"
 
 	"golang.org/x/tools/go/types/objectpath"
 
@@ -24,13 +24,24 @@ type dependencyFile struct {
 }
 
 // dependencySource belongs to an artifact keyed by the full selected source
-// and dependency graph. Its memo holds physical spans, never compiler positions.
+// and dependency graph.
 type dependencySource struct {
-	dir          string
-	module       *module
-	importMap    map[string]string
-	files        []dependencyFile
-	declarations atomic.Pointer[map[string]Span]
+	dir       string
+	module    *module
+	importMap map[string]string
+	files     []dependencyFile
+}
+
+// Bound both declaration records and negative memos. Entries contain only
+// strings and coordinates, so eviction cannot keep an artifact live.
+const (
+	maxDependencyMemoBytes   = 2 << 20
+	maxDependencyMemoEntries = 128
+)
+
+type dependencyMemo struct {
+	declarations map[string]Span
+	bytes        int
 }
 
 type dependencyNavigator struct {
@@ -39,6 +50,65 @@ type dependencyNavigator struct {
 	coldSlot chan struct{}
 	sizes    types.Sizes
 	maxBytes int64
+
+	mu           sync.RWMutex
+	entries      map[string]dependencyMemo
+	order        []string
+	bytes, spans int
+}
+
+func (n *dependencyNavigator) cached(key string) (dependencyMemo, bool) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	memo, ok := n.entries[key]
+	return memo, ok
+}
+
+// cache accounts conservatively for table storage and owned strings. A single
+// larger declaration set can still answer its caller without being retained.
+func (n *dependencyNavigator) cache(key string, declarations map[string]Span) {
+	bytes := 64 + len(key)
+	for symbol, span := range declarations {
+		bytes += 96 + len(symbol) + len(span.File)
+	}
+	if bytes > maxDependencyMemoBytes {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if _, cached := n.entries[key]; cached {
+		return
+	}
+	for len(n.order) >= maxDependencyMemoEntries || n.bytes+bytes > maxDependencyMemoBytes {
+		n.evictOldest()
+	}
+	if n.entries == nil {
+		n.entries = make(map[string]dependencyMemo)
+	}
+	n.entries[key] = dependencyMemo{declarations: declarations, bytes: bytes}
+	n.order = append(n.order, key)
+	n.bytes += bytes
+	n.spans += len(declarations)
+}
+
+// evictOldest requires the cache lock.
+func (n *dependencyNavigator) evictOldest() {
+	key := n.order[0]
+	old := n.entries[key]
+	delete(n.entries, key)
+	n.order[0] = ""
+	n.order = n.order[1:]
+	n.bytes -= old.bytes
+	n.spans -= len(old.declarations)
+}
+
+func (n *dependencyNavigator) ownership() (entries, spans, bytes int) {
+	if n == nil {
+		return 0, 0, 0
+	}
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return len(n.entries), n.spans, n.bytes
 }
 
 func (b *keyBuilder) dependencySource(pkg packageInput) *dependencySource {
@@ -112,39 +182,43 @@ func (s *snapshot) dependencyDefinition(ctx context.Context, symbol string) (Spa
 	if pkg.artifact == nil || pkg.workspace || pkg.canonicalPath(path) != path || pkg.artifact.dependency == nil {
 		return Span{}, false, nil
 	}
-	dependency := pkg.artifact.dependency
-	if memo := dependency.declarations.Load(); memo != nil {
-		loc, ok := (*memo)[symbol]
-		return loc, ok, ctx.Err()
-	}
 	navigation := s.dependencyNavigation
+	key := pkg.artifact.key
+	if memo, ok := navigation.cached(key); ok {
+		return memo.find(symbol, ctx.Err())
+	}
 	select {
 	case navigation.coldSlot <- struct{}{}:
 		defer func() { <-navigation.coldSlot }()
 	case <-ctx.Done():
 		return Span{}, false, ctx.Err()
 	}
-	memo := dependency.declarations.Load()
-	if memo == nil {
-		locations, err := s.loadDependencyDeclarations(ctx, path, dependency)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return Span{}, false, ctxErr
-		}
-		if err != nil {
-			return Span{}, false, fmt.Errorf("%w: dependency declaration source could not be verified", ErrUnsupported)
-		}
-		memo = &locations
-		dependency.declarations.Store(memo)
+	if memo, ok := navigation.cached(key); ok {
+		return memo.find(symbol, ctx.Err())
 	}
-	loc, ok := (*memo)[symbol]
-	return loc, ok, ctx.Err()
+	locations, stableFailure, err := s.loadDependencyDeclarations(ctx, path, pkg.artifact.dependency)
+	if err == nil || stableFailure && ctx.Err() == nil {
+		navigation.cache(key, locations)
+	}
+	return (dependencyMemo{declarations: locations}).find(symbol, ctx.Err())
 }
 
-func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, dependency *dependencySource) (map[string]Span, error) {
+func (m dependencyMemo) find(symbol string, err error) (Span, bool, error) {
+	if err != nil {
+		return Span{}, false, err
+	}
+	if m.declarations == nil {
+		return Span{}, false, fmt.Errorf("%w: dependency declaration source could not be verified", ErrUnsupported)
+	}
+	loc, ok := m.declarations[symbol]
+	return loc, ok, nil
+}
+
+func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, dependency *dependencySource) (map[string]Span, bool, error) {
 	remaining := s.dependencyNavigation.maxBytes
 	version, err := dependency.read(ctx, path, &remaining)
 	if err != nil {
-		return nil, err
+		return nil, errors.Is(err, ErrInputBudget), err
 	}
 	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package),
 		artifacts: make(map[string]*artifact), packagePaths: make(map[string]string),
@@ -161,11 +235,13 @@ func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, 
 		return ctx.Err() == nil
 	})
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	_, info, err := batch.checkTypes(version, nil)
 	if err != nil {
-		return nil, err
+		// Parser and checker failures on verified source are stable, provided
+		// every import completed. An unavailable import can be transient.
+		return nil, !batch.importFailed, err
 	}
 	data := make(map[string][]byte, len(version.sources))
 	for _, src := range version.sources {
@@ -182,5 +258,5 @@ func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, 
 			}
 		}
 	}
-	return locations, nil
+	return locations, false, nil
 }

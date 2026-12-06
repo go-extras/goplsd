@@ -45,6 +45,12 @@ func TestNativeIndexedDependencyDefinitions(t *testing.T) {
 	localFile := filepath.Join(local, "replacement.go")
 	const localSource = "package replacement\n\n//line other.go:200\nvar Marker = 3\nfunc PrivateUse() int { return Marker }\n"
 	c.Assert(os.WriteFile(localFile, []byte(localSource), 0o600), qt.IsNil)
+	lastMethodFile := filepath.Join(local, "a_methods.go")
+	const lastMethod = "package replacement\ntype Box[T any] struct{ Value T }\nfunc (b Box[T]) Zed() T { return b.Value }\n"
+	c.Assert(os.WriteFile(lastMethodFile, []byte(lastMethod), 0o600), qt.IsNil)
+	firstMethodFile := filepath.Join(local, "z_methods.go")
+	const firstMethods = "package replacement\nfunc (b Box[T]) Alpha() T { return b.Value }\nfunc (b *Box[T]) Middle() T { return b.Value }\n"
+	c.Assert(os.WriteFile(firstMethodFile, []byte(firstMethods), 0o600), qt.IsNil)
 	moduleFile := installIndexedDependency(t, ctx, root, cache)
 	const caller = `package fixture
 
@@ -60,6 +66,10 @@ func Dependencies(p image.Point) int {
 	_ = p.X
 	_ = p.Y
 	_ = p.Add(image.Point{})
+	box := replacement.Box[int]{}
+	_ = box.Alpha()
+	_ = box.Zed()
+	_ = box.Middle()
 	return dependency.Value + replacement.Marker
 }
 
@@ -79,6 +89,9 @@ func Dependencies(p image.Point) int {
 		{"p.Add", "Add", ""},
 		{"dependency.Value", "Value", moduleFile},
 		{"replacement.Marker", "Marker", localFile},
+		{"box.Alpha", "Alpha", firstMethodFile},
+		{"box.Zed", "Zed", lastMethodFile},
+		{"box.Middle", "Middle", firstMethodFile},
 	}
 	for _, test := range probes {
 		t.Run(test.symbol, func(t *testing.T) {
@@ -93,7 +106,6 @@ func Dependencies(p image.Point) int {
 			nativeDefinition := nativeProbeLocations(t, ctx, oracle, root, probe, false)
 			c.Assert(definition, qt.DeepEquals, nativeDefinition)
 			references := callIndexedTool(t, ctx, client, indexReferences, args).Locations
-			c.Assert(references, qt.HasLen, 2)
 			nativeReferences := nativeProbeLocations(t, ctx, oracle, root, probe, true)
 			nativeReferences = slices.DeleteFunc(nativeReferences, func(location indexLocation) bool {
 				file, err := watch.URIPath(location.URI)
