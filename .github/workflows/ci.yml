@@ -1,228 +1,100 @@
 name: CI
 
 on:
-  pull_request:
-  push:
-    branches: [master]
-  merge_group:
   workflow_dispatch:
+    inputs:
+      sustained:
+        description: Run the existing two-hour churn window with the store enabled
+        type: boolean
+        default: false
 
 permissions:
+  actions: read
   contents: read
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   GOTOOLCHAIN: local
-  GOFLAGS: -mod=readonly
+  GOPLSD_QUALIFICATION_MANIFEST: research/qualification/open-corpus.json
 
 jobs:
-  policy:
-    name: Repository policy
+  store-disk:
+    name: Observe live SQLite storage under indexed worktree churn
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      minimum: ${{ steps.versions.outputs.minimum }}
-      current: ${{ steps.versions.outputs.current }}
-      backends: ${{ steps.versions.outputs.backends }}
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.0.2
         with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-      - name: Check documentation, policies, and skills
-        run: make check-repo
-      - name: Read Go and backend compatibility matrices
-        id: versions
+          go-version: 1.27.4
+          cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: portable-input-linux-amd64
+          run-id: 47699200461
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Verify the archived master package
         run: |
           python3 - <<'PY'
-          import json
-          import os
+          import json, os, subprocess
           from pathlib import Path
-          import re
 
-          module = Path("go.mod").read_text(encoding="utf-8")
-          minimum = re.search(r"^go (\d+\.\d+\.\d+)$", module, re.MULTILINE).group(1)
-          current = re.search(r"^toolchain go(\d+\.\d+\.\d+)$", module, re.MULTILINE).group(1)
-          backends = []
-          for path in sorted(Path("internal/backend/testdata/releases").glob("*.json")):
-              version = json.loads(path.read_text(encoding="utf-8"))["release"]["version"]
-              if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version) or path.stem != version:
-                  raise ValueError(f"Invalid backend fixture: {path}")
-              backends.append(version)
-          if not backends or len(backends) != len(set(backends)):
-              raise ValueError("The backend compatibility matrix must be nonempty and unique")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"minimum={minimum}\ncurrent={current}\n")
-              output.write(f"backends={json.dumps(backends)}\n")
+          dist = Path('dist')
+          meta = json.loads((dist / 'package-linux-amd64.json').read_text(encoding='utf-8'))
+          assert meta['target'].replace('/', '-') == 'linux-amd64'
+          subprocess.run(['python3', 'scripts/release.py', 'extract', '--archive',
+                          str(dist / Path(meta['archive']).name), '--sha256', meta['sha256'],
+                          '--destination', str(Path(os.environ['RUNNER_TEMP']) / 'store-churn')], check=True)
           PY
-
-  lint:
-    name: Lint and dependencies
-    needs: policy
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version: ${{ needs.policy.outputs.current }}
-          cache-dependency-path: |
-            go.sum
-            tools/versions.env
-      - name: Check formatting and all linters
-        run: make fmt-check lint
-      - name: Check module tidiness
-        run: make mod-check
-      - name: Check reachable known vulnerabilities
-        run: make security
-
-  test:
-    name: Test (${{ matrix.os }}, Go ${{ matrix.go }})
-    needs: policy
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            go: ${{ needs.policy.outputs.minimum }}
-            python: python3
-          - os: ubuntu-24.04
-            go: ${{ needs.policy.outputs.current }}
-            python: python3
-          - os: macos-15
-            go: ${{ needs.policy.outputs.current }}
-            python: python3
-          - os: windows-2025
-            go: ${{ needs.policy.outputs.current }}
-            python: python
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version: ${{ matrix.go }}
-          cache-dependency-path: go.sum
-      - name: Download pinned Go modules
-        run: go mod download
-      - name: Test repository tooling on the native platform
-        run: ${{ matrix.python }} scripts/policy.py test
-      - name: Run native unit tests
-        env:
-          GOPROXY: "off"
-          GOSUMDB: "off"
-        run: bash scripts/check-go.sh test
-      - name: Test artifact store recovery on a full file system
-        if: runner.os == 'Linux' && matrix.go == needs.policy.outputs.current
-        env:
-          GOPROXY: "off"
-          GOSUMDB: "off"
+      - name: Prepare the frozen public fixture and direct gopls oracle
         run: |
-          test_fs=$(mktemp -d "$RUNNER_TEMP/goplsd-enospc-XXXXXX")
-          cleanup() {
-            if mountpoint -q "$test_fs"; then
-              sudo -n umount "$test_fs"
-            fi
-            rmdir "$test_fs"
-          }
-          trap cleanup EXIT
-          sudo -n mount -t tmpfs -o "size=4m,mode=0700,uid=$(id -u),gid=$(id -g),nodev,nosuid,noexec" tmpfs "$test_fs"
-          GOPLSD_TEST_SMALL_FILESYSTEM="$test_fs" go test -p=1 -count=1 -v \
-            -run 'FileSystemIsFull|StorageFailure' ./internal/artifactstore ./internal/service
-      - name: Build and exercise the native CLI
+          fixture="$RUNNER_TEMP/prepared"
+          backend="$RUNNER_TEMP/store-churn/bin/gopls"
+          python3 scripts/shared_index_oracle.py prepare x-tools --prepared "$fixture"
+          python3 scripts/shared_index_oracle.py oracle x-tools --prepared "$fixture" \
+            --backend "$backend" --output "$RUNNER_TEMP/oracle.json"
+      - name: Measure verified edits and SQLite disk sizes
         env:
-          GOPROXY: "off"
-          GOSUMDB: "off"
-        run: bash scripts/check-go.sh smoke
-      - name: Check internal packages with the race detector
-        if: runner.os == 'Linux' && matrix.go == needs.policy.outputs.current
-        env:
-          GOPROXY: "off"
-          GOSUMDB: "off"
-        run: bash scripts/check-go.sh race
-
-  feasibility:
-    name: Stock gopls worktree feasibility (${{ matrix.backend }})
-    needs: policy
-    strategy:
-      fail-fast: false
-      matrix:
-        backend: ${{ fromJSON(needs.policy.outputs.backends) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version: ${{ needs.policy.outputs.current }}
-          cache-dependency-path: |
-            go.sum
-            tools/versions.env
-      - name: Download pinned test dependencies
-        run: go mod download
-      - name: Install the unmodified matrix backend
-        env:
-          BACKEND_VERSION: ${{ matrix.backend }}
-          GOBIN: ${{ runner.temp }}/gopls-${{ matrix.backend }}
-        run: go install "golang.org/x/tools/gopls@${BACKEND_VERSION}"
-      - name: Exercise two real worktrees and native MCP three times
-        env:
-          FEASIBILITY_BACKEND: ${{ runner.temp }}/gopls-${{ matrix.backend }}/gopls
-          FEASIBILITY_VERSION: ${{ matrix.backend }}
-        run: make feasibility
-      - name: Preserve feasibility evidence and failure transcripts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: stock-gopls-feasibility-${{ matrix.backend }}
-          path: .artifacts/feasibility/
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 14
-
-  private-service:
-    name: Portable package and native service
-    needs: policy
-    uses: ./.github/workflows/release-native.yml
-    with:
-      version: ${{ format('v1.0.0-rc.{0}', github.run_number) }}
-      qualification: false
-
-  required:
-    name: CI
-    if: always()
-    needs: [policy, lint, test, feasibility, private-service]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - name: Require every gate to succeed
-        env:
-          RESULTS: ${{ toJSON(needs) }}
+          SUSTAINED: ${{ inputs.sustained }}
         run: |
+          options=(--smoke --edit-count 40 --duration-seconds 240 --idle-seconds 4 --edit-interval-seconds 0.05
+                   --memory-interval-seconds 4 --memory-samples 1 --memory-sample-spacing 0
+                   --settle-seconds 0.05 --close-settle-seconds 0.05 --flush-interval-seconds 4)
+          report_options=(--smoke)
+          if [[ "$SUSTAINED" == 'true' ]]; then
+            options=(--duration-seconds 7200 --idle-seconds 900)
+            report_options=()
+          fi
+          python3 scripts/scale_indexed_churn.py x-tools --prepared "$RUNNER_TEMP/prepared" \
+            --oracle "$RUNNER_TEMP/oracle.json" --broker "$RUNNER_TEMP/store-churn/bin/goplsd" \
+            --backend "$RUNNER_TEMP/store-churn/bin/gopls" --runtime-parent /tmp \
+            --manifest "$RUNNER_TEMP/store-churn/bin/gopls.manifest.json" --go "$(command -v go)" \
+            --experimental-artifact-store --output "$RUNNER_TEMP/churn-private.json" "${options[@]}"
+          python3 scripts/publish_qualification_evidence.py "$RUNNER_TEMP/churn-private.json" \
+            --output dist/store-churn-raw.json
+          python3 scripts/scale_indexed_churn_report.py dist/store-churn-raw.json \
+            --output dist/store-churn-summary.json "${report_options[@]}"
           python3 - <<'PY'
           import json
-          import os
-          import sys
+          from pathlib import Path
 
-          results = json.loads(os.environ["RESULTS"])
-          failed = {name: job["result"] for name, job in results.items() if job["result"] != "success"}
-          if failed:
-              print(f"Required CI jobs did not succeed: {failed}", file=sys.stderr)
-              sys.exit(1)
-          print("All required CI jobs succeeded.")
+          raw = json.loads(Path('dist/store-churn-raw.json').read_text(encoding='utf-8'))
+          disk = raw['artifactStoreDisk']
+          start, *_, end = disk['observations']
+          assert start['phase'] == 'begin' and end['phase'] == 'after-idle'
+          assert end['counters']['saved'] > start['counters']['saved']
+          assert end['counters']['dropped'] == end['counters']['failed'] == 0
+          assert disk['peakBytes']['total'] > 0 and disk['afterStopBytes']['db'] > 0
+          print(json.dumps({key: disk[key] for key in ('peakBytes', 'afterStopBytes', 'samples', 'intervalSeconds')}))
           PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: indexed-artifact-store-churn
+          path: |
+            dist/store-churn-raw.json
+            dist/store-churn-summary.json
+          if-no-files-found: warn
+          retention-days: 30

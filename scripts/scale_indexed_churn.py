@@ -196,6 +196,20 @@ def validate_topology(state, clients, editor):
         raise ValueError("sustained run has an unexpected product topology")
 
 
+def record_store(result, files, phase, started, service):
+    if files is None:
+        return
+    counters = service.get("artifactStore")
+    if not isinstance(counters, dict) or service.get("artifactStoreUnavailable"):
+        raise ValueError("churn service did not open the requested artifact store")
+    result["artifactStoreDisk"]["observations"].append({
+        "phase": phase,
+        "elapsedSeconds": time.monotonic() - started,
+        "bytes": files.sizes(),
+        "counters": counters,
+    })
+
+
 def run(args):
     prepared = oracle.verify_prepared(args.prepared, args.corpus)
     expected = json.loads(args.oracle.read_text(encoding="utf-8"))
@@ -249,7 +263,13 @@ def run(args):
         runtime = Path(scratch).resolve()
         env = oracle.environment(runtime, args.go, args.prepared)
         env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
-        with disposable_worktrees(args, runtime, env) as roots:
+        sampler = nullcontext()
+        if args.experimental_artifact_store:
+            args.artifact_store = runtime / "artifacts"
+            args.artifact_store.mkdir(mode=0o700)
+            sampler = benchmark.StoreFiles(args.artifact_store)
+            result["artifactStoreDisk"] = {"observations": []}
+        with disposable_worktrees(args, runtime, env) as roots, sampler as store_files:
             probes = [shared.probes(root, fixture, expected["variants"]["identical"]) for root in roots]
             originals = [(root / churn["file"]).read_bytes() for root in roots]
             active = [False] * CONTEXTS
@@ -298,6 +318,7 @@ def run(args):
                     write_result(args.output, result)
                     print("lifecycle=reopened", flush=True)
                     churn_started = time.monotonic()
+                    record_store(result, store_files, "begin", churn_started, state)
                     result["memory"].append(memory_phase(args, tree, "begin", 0, state))
                     cpu_before = tree.cpu_seconds()
                     next_memory = churn_started + args.memory_interval_seconds
@@ -334,6 +355,7 @@ def run(args):
                                 args, tree, "churn", now - churn_started, state
                             ))
                             result["memory"][-1]["overlayQueryMs"] = overlay_ms
+                            record_store(result, store_files, "churn", churn_started, state)
                             next_memory = now + args.memory_interval_seconds
                         if now >= next_flush:
                             write_result(args.output, result)
@@ -364,6 +386,7 @@ def run(args):
                         args, tree, "end", time.monotonic() - churn_started, state
                     ))
 
+                    record_store(result, store_files, "end", churn_started, state)
                     idle_started = time.monotonic()
                     next_idle_sample = idle_started
                     while time.monotonic() - idle_started < args.idle_seconds:
@@ -383,15 +406,18 @@ def run(args):
                     result["memory"].append(memory_phase(
                         args, tree, "after-idle", time.monotonic() - churn_started, idle_state
                     ))
+                    record_store(result, store_files, "after-idle", churn_started, idle_state)
                     result["afterIdleQueries"] = [
                         benchmark.observe_query(client, selected[0])
                         for client, selected in zip(clients, probes, strict=True)
                     ]
                     result["afterIdleOverlayMs"] = editor.query()
                     result["finalService"] = benchmark.service_state(args, runtime, env)
-                    result["status"] = "complete"
-                    result["elapsedSeconds"] = time.monotonic() - started_run
-                    write_result(args.output, result)
+        if store_files is not None:
+            result["artifactStoreDisk"].update(store_files.report())
+        result["status"] = "complete"
+        result["elapsedSeconds"] = time.monotonic() - started_run
+        write_result(args.output, result)
     return result
 
 
@@ -418,6 +444,8 @@ def main():
     parser.add_argument("--runtime-parent", type=Path, default=Path(tempfile.gettempdir()))
     parser.add_argument("--trace-log", type=Path)
     parser.add_argument("--editor-log", type=Path)
+    parser.add_argument("--experimental-artifact-store", action="store_true",
+                        help="enable a private SQLite store and record its live and shutdown file sizes")
     parser.add_argument("--smoke", action="store_true")
     args = parser.parse_args()
     if args.output.exists():
