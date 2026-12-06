@@ -475,8 +475,8 @@ current outcome and the separate product-level workload check.
 `internal/artifactstore` is the experimental SQLite store of the #122
 prototype. `serve --experimental-artifact-store DIR` enables it; it is off by
 default. The [artifact store notes](semantic-artifact-store.md) describe
-enabling it, ownership, publication order, recovery, and what its tests do
-not cover yet.
+enabling it, ownership, publication order, recovery, the removal of other
+builds' databases, and what its tests do not cover yet.
 `internal/filelock` holds the advisory lock it shares with the project
 registry.
 

@@ -73,6 +73,17 @@ and the schema version are also recorded in the database; a database of
 another schema or namespace is refused with `ErrIncompatible`, never
 migrated in place.
 
+Because every build has its own database, each upgrade would otherwise
+leave one behind. Opening a store records the time in its namespace's lock
+file, and the service then calls `PruneNamespaces`, which keeps the two most
+recently opened databases of other builds and removes the rest. A database
+whose lock another open store holds is never removed and does not count
+toward the two. The journal files go before the database, so SQLite cannot
+replay a stale WAL into a new database at the same path. Lock files stay,
+because removing one that another process has open but not yet locked could
+give two processes the same database. A removal that fails is logged and
+tried again at the next start.
+
 One open store owns a database. It holds an exclusive advisory lock on the
 lock file for as long as it is open, through `flock` on Unix and `LockFileEx`
 on Windows. Another `Open`, in the same process or another, returns
@@ -111,9 +122,14 @@ different points. After each kill the database opens, `PRAGMA
 integrity_check` reports `ok`, and every payload of the published root is
 intact.
 
+The tests also cover removing other builds' databases: an open one is kept
+and does not use a slot, the most recent of the rest is kept, the others go
+with their journal files, and lock files and unrelated files stay.
+
 The following are not covered yet and belong to later steps of #122: disk
-full, size and age limits, orphan cleanup, WAL checkpoint policy, rollback to
-an older binary, and native qualification of locking and crash recovery on
+full, a size or age bound inside one build's database (payloads of changed
+packages are never removed), orphan cleanup, WAL checkpoint policy, rollback
+to an older binary, and native qualification of locking and crash recovery on
 every shipped platform. CI runs the tests on Linux, macOS, and Windows.
 
 ## Driver version
