@@ -482,6 +482,39 @@ keeps a transaction's pages in the WAL until a checkpoint copies them.
 After the service stopped, the WAL had been checkpointed and removed, and
 51.9 MB remained.
 
+### Decision rule for sustained edits with the store
+
+The runs above measure attaches and queries. None keeps a service saving
+while files change, so the bounds of schema 2 have not been watched under
+edits. This rule was committed before the runs that apply it.
+
+- Workload: the sustained churn harness on `golang/tools`
+  (`scale_indexed_churn.py`) with ten indexed worktrees, ten agents, and
+  one editor. Every second it edits `go/packages/visit.go` in the next
+  worktree and verifies the answer against the oracle, for two hours, then
+  idles for 15 minutes. Each edit's marker carries its iteration, so every
+  edit gives the package new content and a new artifact key. The store arm
+  adds `--experimental-artifact-store` with a new store; the other arm runs
+  without it. Both run one after the other, the store arm first, in one
+  Linux amd64 container with 6 CPUs and 12 GiB.
+- Bound: the store's files (database, WAL, and shared memory) stay below
+  2 GiB, twice the limit, in every 50 ms sample, and the writer ends with
+  no failed or pending save.
+- Costs: churn CPU per verified edit, median and nearest-rank p95 edit
+  time, and the median memory at the end of churn and after idle, each at
+  most 110% of the run without the store.
+- Validity: both runs complete under the harness's own checks: every edit
+  and post-idle query matches the oracle, generations increase, and the
+  topology holds.
+- One pair only: the cost ratios screen for a regression. If one exceeds
+  110%, the pair is repeated in the reverse order before anything is
+  concluded from it.
+- Broker and harness: from 5dfa705, which this rule does not change.
+  `scale_indexed_churn_report.py --baseline` computes the verdict.
+
+Dropped saves, saves per edit, the database's growth rate, and the WAL
+peak are reported beside the verdict.
+
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both

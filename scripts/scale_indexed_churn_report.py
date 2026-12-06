@@ -4,6 +4,7 @@
 import argparse
 from collections import Counter, defaultdict
 import json
+import math
 from pathlib import Path
 import statistics
 
@@ -14,6 +15,10 @@ import scale_indexed_churn as churn
 MIB = 1 << 20
 MIN_DURATION_SECONDS = 7200
 MIN_IDLE_SECONDS = 600
+# The sustained-edit store rule in docs/persistent-index-restart.md,
+# committed before the runs that apply it.
+STORE_FILE_LIMIT_BYTES = 2 << 30
+MAXIMUM_COST_RATIO = 1.10
 
 
 def topology(state, *, clients):
@@ -70,6 +75,43 @@ def store_summary(raw, phases, named, edits):
         "writer": writer,
         "restore": {key: raw["finalService"].get(key, 0) for key in ("storeHits", "storeMisses", "storeErrors")},
     }
+
+
+def nearest_rank(values, fraction):
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(len(ordered) * fraction) - 1)]
+
+
+def costs(raw):
+    edits = [edit["elapsedMs"] for edit in raw["edits"]]
+    memory = {phase["phase"]: phase["medianBytes"] for phase in raw["memory"]}
+    return {
+        "cpuSecondsPerEdit": raw["churnCPUSeconds"] / len(edits),
+        "editMedianMs": statistics.median(edits),
+        "editP95Ms": nearest_rank(edits, .95),
+        "endMemoryBytes": memory["end"],
+        "afterIdleMemoryBytes": memory["after-idle"],
+    }
+
+
+def compare(store_raw, baseline_raw, *, smoke=False):
+    """Apply the sustained-edit store rule to a store run and its baseline."""
+    store, baseline = summarize(store_raw, smoke=smoke), summarize(baseline_raw, smoke=smoke)
+    if "artifactStore" not in store or "artifactStore" in baseline:
+        raise ValueError("compare a store run with a run without the store")
+    if store_raw["workload"]["durationSeconds"] != baseline_raw["workload"]["durationSeconds"]:
+        raise ValueError("the runs have different workloads")
+    with_store, without = costs(store_raw), costs(baseline_raw)
+    ratios = {name: with_store[name] / without[name] for name in with_store}
+    files = store["artifactStore"]
+    writer = files["writer"]
+    criteria = {
+        "storeFilesBelowLimit": files["peakBytes"]["total"] < STORE_FILE_LIMIT_BYTES,
+        "writerClean": writer["failed"] == 0 and writer["pending"] == 0,
+        **{f"{name}WithinLimit": ratio <= MAXIMUM_COST_RATIO for name, ratio in ratios.items()},
+    }
+    return {"withStore": with_store, "withoutStore": without, "ratios": ratios, "criteria": criteria,
+            "dropped": writer["dropped"], "verdict": "PASS" if all(criteria.values()) else "FAIL"}
 
 
 def summarize(raw, *, smoke=False):
@@ -211,10 +253,15 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--baseline", type=Path, help="compare a store run with this run without the store")
     args = parser.parse_args()
     raw = json.loads(args.input.read_text(encoding="utf-8"))
     result = summarize(raw, smoke=args.smoke)
     result["observationSHA256"] = scale.digest(args.input)
+    if args.baseline:
+        baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+        result["storeComparison"] = compare(raw, baseline, smoke=args.smoke)
+        result["storeComparison"]["baselineSHA256"] = scale.digest(args.baseline)
     scale.dump(args.output, result)
 
 

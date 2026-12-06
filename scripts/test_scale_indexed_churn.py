@@ -1,6 +1,7 @@
 """Focused tests for sustained indexed-churn evidence."""
 
 from contextlib import contextmanager
+import copy
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -150,6 +151,25 @@ class ChurnTests(unittest.TestCase):
         self.assertEqual(store["savedPerEdit"], 2)
         self.assertEqual(store["peakBytes"]["db-wal"], 1 << 20)
         self.assertEqual(store["restore"], {"storeHits": 3, "storeMisses": 0, "storeErrors": 0})
+
+        baseline = copy.deepcopy(raw)
+        baseline["workload"]["artifactStore"] = False
+        baseline["churnCPUSeconds"] = 10
+        for edit in baseline["edits"]:
+            edit["elapsedMs"] = 100
+        raw["churnCPUSeconds"] = 10.5
+        for index, edit in enumerate(raw["edits"]):
+            edit["elapsedMs"] = 200 if index == 19 else 100
+        comparison = report.compare(raw, baseline, smoke=True)
+        self.assertEqual(comparison["withStore"]["editP95Ms"], 100)
+        self.assertAlmostEqual(comparison["ratios"]["cpuSecondsPerEdit"], 1.05)
+        self.assertEqual(comparison["verdict"], "PASS")
+        raw["churnCPUSeconds"] = 12
+        self.assertEqual(report.compare(raw, baseline, smoke=True)["verdict"], "FAIL")
+        raw["storeFiles"]["peakBytes"]["total"] = report.STORE_FILE_LIMIT_BYTES
+        self.assertFalse(report.compare(raw, baseline, smoke=True)["criteria"]["storeFilesBelowLimit"])
+        with self.assertRaisesRegex(ValueError, "without the store"):
+            report.compare(baseline, raw, smoke=True)
 
         raw["memory"][1] = {key: value for key, value in raw["memory"][1].items() if key != "storeFiles"}
         with self.assertRaisesRegex(ValueError, "file samples"):
