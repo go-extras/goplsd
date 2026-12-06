@@ -68,6 +68,17 @@ func (s *memoryStore) SaveArtifacts(ctx context.Context, payloads map[string][]b
 	return nil
 }
 
+func (s *memoryStore) DiscardArtifact(ctx context.Context, key string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, found := s.payloads[key]
+	delete(s.payloads, key)
+	return found, nil
+}
+
 func (s *memoryStore) keys() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -224,16 +235,24 @@ func TestPersisterChecksPackagesItCannotRestore(t *testing.T) {
 	store := newMemoryStore()
 	cold, _, want := lifetime(t, store, dir)
 
-	// A damaged payload fails its checksum; only its package is built again.
+	// A damaged payload fails its checksum; only its package is built again,
+	// and its save replaces the damaged payload.
 	stored := store.keys()
 	damaged := stored[0]
 	store.payloads[damaged][len(store.payloads[damaged])/2] ^= 0x40
-	work, _, got := lifetime(t, store, dir)
-	if work.StoreErrors != 1 || work.TypeChecks > 1 || work.StoreHits != len(stored)-1 {
-		t.Fatalf("damaged payload: %+v", work)
+	work, stats, got := lifetime(t, store, dir)
+	if work.StoreErrors != 1 || work.TypeChecks > 1 || work.StoreHits != len(stored)-1 || stats.Discarded != 1 {
+		t.Fatalf("damaged payload: %+v, %+v", work, stats)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("answers after a damaged payload differ:\n got %+v\nwant %+v", got, want)
+	}
+	work, _, got = lifetime(t, store, dir)
+	if work.StoreErrors != 0 || work.TypeChecks != 0 || work.StoreHits != len(stored) {
+		t.Fatalf("restart after the damaged payload was replaced: %+v", work)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("answers after the replacement differ:\n got %+v\nwant %+v", got, want)
 	}
 
 	// A failing store makes every memory miss a type check.

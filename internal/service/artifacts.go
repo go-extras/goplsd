@@ -58,6 +58,10 @@ func (a artifactStore) SaveArtifacts(ctx context.Context, payloads map[string][]
 	return a.store.PutArtifacts(ctx, payloads)
 }
 
+func (a artifactStore) DiscardArtifact(ctx context.Context, key string) (bool, error) {
+	return a.store.RemoveArtifact(ctx, key)
+}
+
 // openPersister opens the experimental artifact store in dir and starts
 // saving into it. The namespace is the digest of the running executable,
 // because an artifact key does not cover the goplsd build that extracted

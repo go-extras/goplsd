@@ -46,12 +46,15 @@ closes after the last engine.
 for resident index groups, and `artifactStore` with the saved, dropped, and
 failed payload counts, `pending`, the payloads queued or being written, and
 `encodeNanos` and `writeNanos`, the writer's total time encoding payloads and
-committing them. Other builds' databases and unused payloads are removed
+committing them, and `discarded`, the damaged payloads removed on restore. Other builds' databases and unused payloads are removed
 as described below; to reset the store, delete the directory while the
 service is stopped.
 
 `TestIndexedMCPRestoresArtifactsAfterRestart` runs two service lifetimes over
-one store and requires the second to answer without type checks. With the
+one store and requires the second to answer without type checks. It then
+damages one payload in SQLite: the third lifetime gives the same answers with
+one store error, one type check, and one discarded payload, and the fourth
+again answers without type checks. With the
 qualified backend selected through `GOPLSD_TEST_PRIVATE_GOPLS`,
 `TestIndexedMCPDifferentialEditsAfterStoreRestore` restarts the native
 differential fixture over a filled store, compares the restored answers of two

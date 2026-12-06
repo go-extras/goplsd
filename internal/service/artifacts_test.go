@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -142,6 +143,47 @@ func TestIndexedMCPRestoresArtifactsAfterRestart(t *testing.T) {
 	c.Assert(warm.StoreHits >= 2, qt.IsTrue, qt.Commentf("%+v", warm))
 	c.Assert(warm.StoreErrors, qt.Equals, 0)
 	c.Assert(*warm.ArtifactStore, qt.DeepEquals, semanticindex.PersisterStats{})
+
+	// A damaged payload fails its checksum: its package is checked again, the
+	// answers stay the same, and its save replaces the payload, so the next
+	// restart restores it.
+	damageOnePayload(t, dir)
+	got, damaged := lifetime()
+	c.Assert(got, qt.DeepEquals, want)
+	c.Assert(damaged.StoreErrors, qt.Equals, 1, qt.Commentf("%+v", damaged))
+	c.Assert(damaged.TypeChecks, qt.Equals, 1, qt.Commentf("%+v", damaged))
+	c.Assert(damaged.ArtifactStore.Discarded, qt.Equals, int64(1))
+	got, repaired := lifetime()
+	c.Assert(got, qt.DeepEquals, want)
+	c.Assert(repaired.StoreErrors, qt.Equals, 0, qt.Commentf("%+v", repaired))
+	c.Assert(repaired.TypeChecks, qt.Equals, 0, qt.Commentf("%+v", repaired))
+}
+
+// damageOnePayload appends a byte to one stored payload, through SQLite, as
+// a damaged disk might leave it.
+func damageOnePayload(t *testing.T, dir string) {
+	t.Helper()
+	databases, err := filepath.Glob(filepath.Join(dir, "artifacts-*.db"))
+	if err != nil || len(databases) != 1 {
+		t.Fatalf("artifact databases %q: %v", databases, err)
+	}
+	db, err := sql.Open("sqlite", databases[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	result, err := db.ExecContext(t.Context(),
+		`UPDATE artifacts SET payload = CAST(payload || x'00' AS BLOB) WHERE key = (SELECT min(key) FROM artifacts)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+		t.Fatalf("damaged %d payloads: %v", changed, err)
+	}
 }
 
 // openTestPersister opens the store with a fixed namespace, which keeps the

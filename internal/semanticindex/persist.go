@@ -15,13 +15,19 @@ type ArtifactStore interface {
 	// LoadArtifact returns the payload stored under key. found is false when
 	// the store has none.
 	LoadArtifact(ctx context.Context, key string) (payload []byte, found bool, err error)
-	// SaveArtifacts commits payloads by key. The store must not retain the
-	// map after it returns.
+	// SaveArtifacts commits payloads by key. A key the store already holds
+	// keeps its payload. The store must not retain the map after it returns.
 	SaveArtifacts(ctx context.Context, payloads map[string][]byte) error
+	// DiscardArtifact removes the payload stored under key, so a later save
+	// can store it again, and reports whether it did. A store may keep a
+	// payload it must not remove.
+	DiscardArtifact(ctx context.Context, key string) (bool, error)
 }
 
 // PersisterStats counts background saves since the persister started.
-// Pending is a gauge: the artifacts queued or being written now.
+// Pending is a gauge: the artifacts queued or being written now. Discarded
+// counts damaged payloads removed so that the rebuilt package's save
+// replaces them.
 // EncodeNanos and WriteNanos add up the writer's time encoding payloads and
 // in SaveArtifacts, so they tell whether a slow save is the format's or the
 // store's cost; WriteNanos grows only when a store call returns.
@@ -32,6 +38,7 @@ type PersisterStats struct {
 	Pending     int64 `json:"pending"`
 	EncodeNanos int64 `json:"encodeNanos"`
 	WriteNanos  int64 `json:"writeNanos"`
+	Discarded   int64 `json:"discarded"`
 }
 
 // Persister restores package artifacts from a store when an engine misses
@@ -53,8 +60,8 @@ type Persister struct {
 	closed bool
 	queue  chan []*artifact
 
-	saved, dropped, failed, pending atomic.Int64
-	encodeNanos, writeNanos         atomic.Int64
+	saved, dropped, failed, pending, discarded atomic.Int64
+	encodeNanos, writeNanos                    atomic.Int64
 }
 
 // NewPersister starts a persister whose queue holds up to depth batches.
@@ -154,6 +161,12 @@ func (p *Persister) restore(ctx context.Context, key string, stats *Work) *artif
 	if err != nil || result.compilerExport != "" {
 		// The engine never saves compiler export references.
 		stats.StoreErrors++
+		// A save keeps the payload a key already has, so a damaged one would
+		// fail on every restart. Removing it lets the rebuilt package's save
+		// store it again; if that fails, the next restart tries again.
+		if discarded, err := p.store.DiscardArtifact(ctx, key); err == nil && discarded {
+			p.discarded.Add(1)
+		}
 		return nil
 	}
 	stats.StoreHits++
@@ -163,7 +176,8 @@ func (p *Persister) restore(ctx context.Context, key string, stats *Work) *artif
 // Stats reports the background saves so far.
 func (p *Persister) Stats() PersisterStats {
 	return PersisterStats{Saved: p.saved.Load(), Dropped: p.dropped.Load(), Failed: p.failed.Load(),
-		Pending: p.pending.Load(), EncodeNanos: p.encodeNanos.Load(), WriteNanos: p.writeNanos.Load()}
+		Pending: p.pending.Load(), EncodeNanos: p.encodeNanos.Load(), WriteNanos: p.writeNanos.Load(),
+		Discarded: p.discarded.Load()}
 }
 
 // Close stops accepting artifacts and waits until the queued ones are

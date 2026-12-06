@@ -113,9 +113,13 @@ start, and the engine does not look up a package it loads from compiler
 export data. `Persister.Close` waits for queued saves until its context ends and
 then cancels the rest; the writer stops after the payload it is encoding.
 
-The store keeps the first payload of a key, so a payload damaged on disk stays
-until cleanup removes it, and its package is type-checked on every start.
-Removing payloads that fail to decode belongs to the lifecycle step.
+The store keeps the first payload of a key, so a payload damaged on disk
+would fail on every start, and since reading it counts as use, the age bound
+would never remove it. When a restored payload fails to decode, the
+persister therefore removes it through `DiscardArtifact` before its package
+is type-checked, and the save after the type check stores the key again. A
+payload that a root names is not removed. If the removal fails, the next
+start tries again.
 
 ## Changing the format
 
