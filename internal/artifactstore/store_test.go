@@ -559,10 +559,11 @@ func TestStoreKeepsANamespaceItCannotCheckpoint(t *testing.T) {
 	// Copied while open, the database's last transaction is only in the WAL.
 	name := filepath.Base(store.base)
 	for _, suffix := range []string{".db", ".db-wal"} {
-		data, err := os.ReadFile(store.base + suffix)
+		data, err := os.ReadFile(store.base + suffix) // #nosec G304 -- the test's own store files.
 		if err != nil {
 			t.Fatal(err)
 		}
+		// #nosec G703 -- a copy into the test's own directory.
 		if err := os.WriteFile(filepath.Join(dir, name+suffix), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -650,7 +651,7 @@ func TestStoreDoesNotPruneThroughALink(t *testing.T) {
 	put(t, store, "committed")
 	name := filepath.Base(store.base)
 	target := store.base + ".db"
-	before, err := os.ReadFile(target)
+	before, err := os.ReadFile(target) // #nosec G304 -- the test's own store file.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -675,7 +676,7 @@ func TestStoreDoesNotPruneThroughALink(t *testing.T) {
 	if err == nil || len(removed) != 0 {
 		t.Fatalf("pruned %q with error %v, want the link refused", removed, err)
 	}
-	after, err := os.ReadFile(target)
+	after, err := os.ReadFile(target) // #nosec G304 -- the test's own store file.
 	if err != nil {
 		t.Fatal(err)
 	}
