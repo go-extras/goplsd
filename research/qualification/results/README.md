@@ -73,6 +73,8 @@ the raw file.
 | `golang/tools`, editor lookups through goplsd versus the indexed MCP floor, warm and after a saved edit, host under unrelated load | macOS arm64 | [JSON](editor-index-floor-darwin-arm64.json) | [JSON](editor-index-floor-darwin-arm64-summary.json), [report](../../../docs/editor-index-fast-path.md) |
 | `golang/tools`, daemon restart floor for a persistent store: first attach versus an identical sibling | Linux amd64 | [JSON](restart-floor-x-tools-linux-amd64.json) | [JSON](restart-floor-x-tools-linux-amd64-summary.json), [report](../../../docs/persistent-index-restart.md) |
 | Ptah, daemon restart floor for a persistent store: first attach versus an identical sibling | Linux amd64 | [JSON](restart-floor-ptah-linux-amd64.json) | [JSON](restart-floor-ptah-linux-amd64-summary.json), [report](../../../docs/persistent-index-restart.md) |
+| `golang/tools`, daemon restart with the experimental artifact store disabled versus enabled, five pairs | Linux amd64 | [JSON](restart-store-x-tools-linux-amd64.json) | [JSON](restart-store-x-tools-linux-amd64-summary.json), [report](../../../docs/persistent-index-restart.md#end-to-end-restart-with-the-prototype-store) |
+| Ptah, daemon restart with the experimental artifact store disabled versus enabled, five pairs | Linux amd64 | [JSON](restart-store-ptah-linux-amd64.json) | [JSON](restart-store-ptah-linux-amd64-summary.json), [report](../../../docs/persistent-index-restart.md#end-to-end-restart-with-the-prototype-store) |
 
 ## Reproduction
 

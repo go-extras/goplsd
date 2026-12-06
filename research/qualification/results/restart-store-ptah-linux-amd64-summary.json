@@ -1,0 +1,44 @@
+{
+  "corpus": "ptah",
+  "platform": {
+    "arch": "x86_64",
+    "logicalCPU": 6,
+    "os": "Linux"
+  },
+  "pairs": 5,
+  "medians": {
+    "disabled": {
+      "start": {
+        "wallMs": 289.546029,
+        "cpuSeconds": 0.27
+      },
+      "first": {
+        "wallMs": 8213.803669,
+        "cpuSeconds": 11.440000000000001
+      }
+    },
+    "enabled": {
+      "start": {
+        "wallMs": 291.062319,
+        "cpuSeconds": 0.27
+      },
+      "first": {
+        "wallMs": 4088.368655,
+        "cpuSeconds": 6.199999999999999
+      }
+    }
+  },
+  "saving": {
+    "wallMs": 0.4848852653878001,
+    "cpuSeconds": 0.4477234401349073
+  },
+  "enabledTypeChecks": 0,
+  "enabledStoreHits": 829,
+  "criteria": {
+    "answersMatchOracle": true,
+    "storeRestores": true,
+    "wallSaving": true,
+    "cpuSaving": true
+  },
+  "verdict": "PASS"
+}

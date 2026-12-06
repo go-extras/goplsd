@@ -1,8 +1,10 @@
 # Persistent semantic artifacts: the restart floor
 
-Status: the floor passes for #122 and a prototype is authorized. This page
-fixed its decision criteria before any measurement was collected; the results
-and the decision are added below them.
+Status: the floor passes for #122 and a prototype is authorized. On Linux
+the prototype store also passes the 30% end-to-end restart criterion on both
+corpora; macOS and the memory and #44 criteria are still open. This page fixed
+its decision criteria before any measurement was collected; the results and
+the decision are added below them.
 
 ## Question
 
@@ -137,3 +139,70 @@ already uses 0.82 s and 0.80 s, and 1.75 s and 1.70 s. What remains, 1.10 s
 wall and 1.45 s CPU on `golang/tools`, must cover opening the store, validating the
 manifest and the module-cache proof, and reading, checking, and decoding the
 artifacts the first answers need. `golang/tools` is the tighter corpus.
+
+## End-to-end restart with the prototype store
+
+The prototype is the
+[experimental artifact store](semantic-artifact-store.md), enabled with
+`serve --experimental-artifact-store`. After a restart the service runs
+discovery and the full input proof as before. When a package's key is not in
+memory, the engine reads that key from the store and decodes it; any miss or
+error type-checks the package.
+
+### Method
+
+The [storage study](persistent-cache-storage-study.md#separately-authorized-implementation-plan)
+fixed the criterion before the prototype existed: five order-balanced pairs
+on both pinned corpora, persistence disabled versus enabled, through
+`goplsd mcp --indexed`. Cold restart wall time and owned-tree CPU must each
+improve by at least 30%. `scripts/scale_index_restart_store.py` implements
+it with the fixture, oracle, and binaries of the floor.
+
+A pair runs both arms; the first arm alternates between pairs. Each arm copies
+the prepared Go build cache and runs one unmeasured service over `w01`, which
+with the store enabled also fills the store. A fresh service then starts in
+the same runtime directory with the same caches and store, and the arm times
+its start and the first indexed attach to `w01` with all probes. The runtime
+directory stays the same because a restarted daemon keeps it, and the index
+profile includes the environment that points into it. The saving of a pair is
+`1 - (start + attach with the store) / (start + attach without it)`, and the
+verdict uses the median of five pairs. A run is invalid unless every enabled
+attach restored packages from the store without a store error.
+
+### Linux amd64
+
+A container with 6 CPUs and 12 GiB of memory. Unlike the floor run, the
+prepared worktrees, caches, and runtime directories are all on the container's
+disk, so absolute times differ from the floor table; each pair compares arms
+on the same disk. Every answer in every pair matched the oracle. Medians of
+five pairs:
+
+| Corpus | Arm | Start | First attach | Saving, wall / CPU |
+| --- | --- | --- | --- | --- |
+| `golang/tools` | disabled | 0.23 s, 0.21 s CPU | 2.05 s, 2.83 s CPU | |
+| `golang/tools` | enabled | 0.29 s, 0.26 s CPU | 1.16 s, 1.71 s CPU | 40% / 37% |
+| Ptah | disabled | 0.29 s, 0.27 s CPU | 8.21 s, 11.4 s CPU | |
+| Ptah | enabled | 0.29 s, 0.27 s CPU | 4.09 s, 6.20 s CPU | 48% / 45% |
+
+With the store, the first attach type-checked no package in any pair. It
+restored 216 packages on `golang/tools` and 829 on Ptah, one more than the
+disabled arm counted as type checks. The store held about 10.7 MB and
+51.8 MB. Starting with the store adds hashing the executable and opening the
+database: the start median rose by 61 ms on `golang/tools` and did not change
+on Ptah. In the first pair the store lookups took 77 ms and 374 ms in total.
+276 of the 492 lookups on `golang/tools` and 1,216 of the 2,045 on Ptah were
+for packages that reference compiler export data, which the engine never
+saves, so they could not hit. Most of the remaining time is discovery with
+`go list` and the module-cache inventory, which the store does not replace:
+1.78 s and 0.97 s of Ptah's 4.09 s in the first pair.
+
+Raw pairs and the reduced summaries are in
+[research/qualification/results](../research/qualification/results/README.md).
+
+### End-to-end decision so far
+
+The prototype passes the restart criterion on Linux on both corpora. This is
+not yet the product decision. The study's end-to-end gate also requires steady
+memory and all six #44 criteria to stay within 110%, which this harness does
+not measure, and the native qualification, lifecycle limits, and migration
+steps are open. A macOS run is pending.
