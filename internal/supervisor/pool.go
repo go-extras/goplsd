@@ -31,6 +31,9 @@ import (
 const (
 	startupTimeout = 45 * time.Second
 	stopTimeout    = 5 * time.Second
+	// exitTimeout is the part of stopTimeout that keeper shutdown cannot use:
+	// the backend always gets at least this long to exit after lifetime EOF.
+	exitTimeout = time.Second
 )
 
 type Options struct {
@@ -689,24 +692,24 @@ func (p *process) stopOwned() {
 	for _, session := range editors {
 		p.stopErr = errors.Join(p.stopErr, session.Close())
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
-	defer cancel()
-	for _, err := range closeSessions(ctx, sessions) {
-		if err == nil {
-			continue
-		}
-		select {
-		case <-p.done:
-		default:
-			p.stopErr = errors.Join(p.stopErr, err)
-		}
-	}
+	// LSP shutdown is a courtesy to each keeper. Lifetime EOF ends every
+	// session in the process, so a slow shutdown answer must not use up the
+	// time the backend needs to exit and turn a clean stop into a kill.
+	deadline := time.Now().Add(stopTimeout)
+	sessionCtx, cancelSessions := context.WithDeadline(context.Background(), deadline.Add(-exitTimeout))
+	sessionErrors := closeSessions(sessionCtx, sessions)
+	cancelSessions()
+	exitedFirst := channelClosed(p.done)
 	p.adapter.Retire()
 	// EOF is the graceful supervisor-lifetime stop signal in our pinned patch.
 	p.stopErr = errors.Join(p.stopErr, closeFile(p.owner))
+	exitCtx, cancelExit := context.WithDeadline(context.Background(), deadline)
+	defer cancelExit()
+	exited := true
 	select {
 	case <-p.done:
-	case <-ctx.Done():
+	case <-exitCtx.Done():
+		exited = false
 		// os.Process keeps the original child identity (pidfd on Linux). No PID
 		// read from a file or network response reaches this operation.
 		if err := p.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
@@ -717,6 +720,15 @@ func (p *process) stopOwned() {
 		case <-time.After(time.Second):
 			p.stopErr = errors.New("owned backend did not terminate")
 		}
+	}
+	for _, err := range sessionErrors {
+		// A keeper that ended with its process, or that ran out of time before
+		// the process exited on EOF, did not prevent the stop. An unanswered
+		// shutdown still fails the stop when the backend also ignores EOF.
+		if err == nil || exitedFirst || exited && errors.Is(err, context.DeadlineExceeded) {
+			continue
+		}
+		p.stopErr = errors.Join(p.stopErr, err)
 	}
 	select {
 	case <-p.done:

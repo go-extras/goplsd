@@ -518,6 +518,14 @@ keeper. Retirement closes native transports before keeper teardown. Process
 ownership uses an inherited lifetime pipe/handle; persisted PIDs never authorize
 attachment or signalling. Abrupt broker death closes the owned backend's lifeline.
 
+A restart, drain, or upgrade gives a backend a five-second stop budget. Each keeper
+first asks gopls to shut down its session; these requests can use at most four
+seconds. The supervisor then closes the lifetime pipe, and the backend exits.
+It always has at least one second to do so before the supervisor kills it. A
+shutdown request that gopls did not answer in time does not fail the restart
+when the backend exits on its own. If the backend also ignores the closed pipe,
+it is killed and the restart reports the unanswered shutdown.
+
 ```sh
 goplsd context close --id CONTEXT_ID --json
 goplsd context refresh --id CONTEXT_ID --json
