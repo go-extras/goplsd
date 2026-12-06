@@ -283,6 +283,10 @@ jobs:
               for key, value in {"GOPLSD_TEST_BINARY": binary, "GOPLSD_TEST_GOPLSD": binary, "GOPLSD_TEST_PRIVATE_GOPLS": destination / "bin" / ("gopls" + suffix), "GO": pathlib.Path(shutil.which("go")).resolve()}.items():
                   output.write(f"{key}={value}\n")
           PY
+      - name: Verify the Windows publisher checks against signed and unsigned executables
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-windows-publisher.ps1 -UnsignedExecutable "$env:GOPLSD_TEST_PRIVATE_GOPLS"
       - name: Prepare the isolated runner account's systemd user manager
         if: runner.os == 'Linux'
         run: |
