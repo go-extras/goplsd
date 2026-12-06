@@ -46,8 +46,9 @@ closes after the last engine.
 for resident index groups, and `artifactStore` with the saved, dropped, and
 failed payload counts, `pending`, the payloads queued or being written, and
 `encodeNanos` and `writeNanos`, the writer's total time encoding payloads and
-committing them. Nothing removes old databases or payloads yet; delete
-the directory while the service is stopped to reset it.
+committing them. Other builds' databases and unused payloads are removed
+as described below; to reset the store, delete the directory while the
+service is stopped.
 
 `TestIndexedMCPRestoresArtifactsAfterRestart` runs two service lifetimes over
 one store and requires the second to answer without type checks. With the
