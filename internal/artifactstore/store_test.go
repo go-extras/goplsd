@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -299,16 +300,25 @@ func TestStoreWritesWaitForTheWriteLock(t *testing.T) {
 }
 
 const killedWriterDir = "GOPLSD_ARTIFACTSTORE_KILLED_WRITER_DIR"
+const killedWriterBeforeRoot = "GOPLSD_ARTIFACTSTORE_KILLED_WRITER_BEFORE_ROOT"
 
-// TestKilledWriterHelper is the child process of TestStoreSurvivesAKilledWriter.
+// TestKilledWriterHelper is the child process used to interrupt a store writer.
 func TestKilledWriterHelper(t *testing.T) {
 	dir := os.Getenv(killedWriterDir)
 	if dir == "" {
-		t.Skip("runs only as the child of TestStoreSurvivesAKilledWriter")
+		t.Skip("runs only as the child of a store crash test")
 	}
 	store, err := Open(context.Background(), dir, "build")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv(killedWriterBeforeRoot) == "1" {
+		put(t, store, "pending")
+		fmt.Println("payload committed")
+		// The parent keeps the pipe open until it has killed the child. No
+		// root publication or graceful close can occur beyond this barrier.
+		_, err := io.Copy(io.Discard, os.Stdin)
+		t.Fatalf("writer resumed before it was killed: %v", err)
 	}
 	for i := 0; ; i++ {
 		payloads := make(map[string][]byte)
@@ -328,6 +338,82 @@ func TestKilledWriterHelper(t *testing.T) {
 			fmt.Println("writing")
 		}
 	}
+}
+
+func TestStorePreservesRootWhenWriterDiesBeforePublishing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a child process")
+	}
+	dir := privateDir(t)
+	store := openStore(t, dir, "build")
+	put(t, store, "base")
+	if _, err := store.PublishRoot(t.Context(), "w01", []byte("manifest"), []string{"base"}); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, store)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestKilledWriterHelper$") // #nosec G204 G702 -- the test binary runs itself.
+	child.Env = append(os.Environ(), killedWriterDir+"="+dir, killedWriterBeforeRoot+"=1")
+	closePipe := func(pipe io.Closer) {
+		t.Helper()
+		if err := pipe.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Error(err)
+		}
+	}
+	stdin, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closePipe(stdin)
+	stdout, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closePipe(stdout)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	joined := false
+	defer func() {
+		if !joined {
+			if err := child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				t.Error(err)
+			}
+			if err := child.Wait(); err != nil {
+				if _, ok := errors.AsType[*exec.ExitError](err); !ok {
+					t.Error(err)
+				}
+			}
+		}
+	}()
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "payload committed\n" {
+		t.Fatalf("writer did not commit the unpublished payload: %q, %v", line, err)
+	}
+	if err := child.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	waitErr := child.Wait()
+	joined = true
+	if _, ok := errors.AsType[*exec.ExitError](waitErr); !ok {
+		t.Fatalf("writer did not exit after being killed: %v", waitErr)
+	}
+
+	store = openStore(t, dir, "build")
+	defer closeStore(t, store)
+	checkRoot(t, store)
+	if payload, err := store.Artifact(t.Context(), "pending"); err != nil || !bytes.Equal(payload, payloadFor("pending", 64)) {
+		t.Fatalf("unpublished payload not recovered: %q, %v", payload, err)
+	}
+	const maxAge = 24 * time.Hour
+	now := time.Now().Add(2 * maxAge)
+	setClock(t, &now)
+	prune(t, store, maxAge, 1<<20, PruneResult{Removed: 1, RemovedBytes: 64, KeptBytes: 64})
+	if _, err := store.Artifact(t.Context(), "pending"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unpublished payload after pruning: %v, want ErrNotFound", err)
+	}
+	checkRoot(t, store)
 }
 
 // A process killed at an arbitrary point of its writes leaves a database
