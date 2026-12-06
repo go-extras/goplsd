@@ -29,11 +29,11 @@ func (m *Manager) Install(parent context.Context) (status Status, err error) {
 	}
 	options.Environment, err = m.capture(ctx, options.Go, options.Environment)
 	if err != nil {
-		return status, err
+		return status, fmt.Errorf("capture install environment: %w", err)
 	}
 	snapshot, err := m.qualify(ctx, options)
 	if err != nil {
-		return status, err
+		return status, fmt.Errorf("qualify install inputs: %w", err)
 	}
 	lock, err := m.lock()
 	if err != nil {
