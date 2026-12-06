@@ -7,6 +7,7 @@ import (
 	"debug/buildinfo"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -265,14 +266,27 @@ func probeVersion(ctx context.Context, path string, environment []string) (strin
 	cmd.Stdout, cmd.Stderr = output, output
 	cmd.WaitDelay = time.Second
 	runErr := cmd.Run()
+	probeError := func(ctx context.Context, err error) error {
+		failure := executableError(ctx, contract.CodeBackendFailure, err)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return failure
+		}
+		pid := 0
+		if cmd.Process != nil {
+			pid = cmd.Process.Pid
+		}
+		versionSeen := bytes.Contains(output.buffer.Bytes(), []byte(goplsModulePath+" "+PrivateVariant))
+		return fmt.Errorf("version probe diagnostic pid=%d output_bytes=%d version_seen=%t run_error=%T: %w",
+			pid, output.buffer.Len(), versionSeen, runErr, failure)
+	}
 	if err := ctx.Err(); err != nil {
-		return "", executableError(ctx, contract.CodeBackendFailure, err)
+		return "", probeError(ctx, err)
 	}
 	if output.exceeded {
 		return "", contract.NewError(contract.CodeResourceExhausted, contract.Identity{}, errVersionOutputLimit)
 	}
 	if err := boundedCtx.Err(); err != nil {
-		return "", executableError(boundedCtx, contract.CodeBackendFailure, err)
+		return "", probeError(boundedCtx, err)
 	}
 	if runErr != nil {
 		return "", contract.NewError(contract.CodeBackendFailure, contract.Identity{}, runErr)
