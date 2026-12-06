@@ -174,7 +174,7 @@ func Open(ctx context.Context, dir, namespace string) (_ *Store, err error) {
 	}
 	store := &Store{db: db, lock: lock, dir: dir, base: base, read: map[string]int64{}}
 	if err := store.init(ctx, namespace); err != nil {
-		return nil, errors.Join(err, db.Close())
+		return nil, errors.Join(classifyStoreOpenError(dir, err), db.Close())
 	}
 	return store, nil
 }
