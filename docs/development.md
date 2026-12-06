@@ -60,6 +60,20 @@ python3 scripts/scale_editor_index_lookup.py measure x-tools --prepared "$fixtur
 python3 scripts/scale_editor_index_lookup.py report "$raw"
 ```
 
+`scripts/scale_index_restart_floor.py` measures the upper bound on what a
+persistent semantic store could save after a daemon restart, for #122. Each
+round warms the Go build cache with one unmeasured service run, then times a
+fresh service's first indexed attach to `w01` and an attach to the identical
+`w02`, which reuses every artifact from memory. It reduces the rounds to the
+criteria in the [restart floor report](persistent-index-restart.md):
+
+```sh
+python3 scripts/scale_index_restart_floor.py measure ptah --prepared "$fixture" \
+  --oracle "$oracle" --broker "$broker" --backend "$backend" \
+  --manifest "$backend_manifest" --go "$go" --rounds 5 --output "$raw"
+python3 scripts/scale_index_restart_floor.py report "$raw"
+```
+
 The service tests exercise the selected wire tools over local IPC, including
 divergent worktrees, ordinary saved-file changes, and dependency changes that
 force a new binding. Run them with

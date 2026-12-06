@@ -1,0 +1,35 @@
+{
+  "corpus": "x-tools",
+  "platform": {
+    "arch": "x86_64",
+    "logicalCPU": 6,
+    "os": "Linux"
+  },
+  "rounds": 5,
+  "medians": {
+    "start": {
+      "wallMs": 241.12935,
+      "cpuSeconds": 0.22
+    },
+    "first": {
+      "wallMs": 2503.232771,
+      "cpuSeconds": 2.99
+    },
+    "sibling": {
+      "wallMs": 581.749105,
+      "cpuSeconds": 0.5800000000000001
+    }
+  },
+  "floorSaving": {
+    "wallMs": 0.6748237964123529,
+    "cpuSeconds": 0.7206896551724138
+  },
+  "siblingTypeChecks": 0,
+  "criteria": {
+    "answersMatchOracle": true,
+    "siblingSkipsTypeChecks": true,
+    "wallSaving": true,
+    "cpuSaving": true
+  },
+  "verdict": "PASS"
+}
