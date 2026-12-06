@@ -83,6 +83,43 @@ def store_summary(raw, phases, named, edits):
     }
 
 
+# Present only in the store arm of the full-store pair.
+STORE_ONLY_WORKLOAD = ("artifactStore", "storePrefillBytes")
+
+
+def store_fill(raw):
+    """Check that a filled store was the broker's and lost filler during the edits.
+
+    These are the conditions the full-store rule sets before its timed pair.
+    """
+    fill = raw.get("storeFill")
+    if not fill:
+        return None
+    begin, end, closed = fill.get("begin"), fill.get("end"), fill["afterClose"]
+    if begin is None or end is None:
+        raise ValueError("a filled store run lacks its filler counts before or after the edits")
+    checks = {
+        "onlyTheFilledDatabase": fill.get("databases") == [fill["database"]],
+        "exactFillAfterClose": (closed["filler"]["bytes"] == fill["requestedBytes"]
+                                and closed["other"]["payloads"] == 0),
+        "fillerYoungerThanMaxAge": end["unixTime"] - closed["filler"]["oldestUse"] < churn.STORE_MAX_AGE_SECONDS,
+        "fillerOlderThanRunPayloads": (end["other"]["oldestUse"] is None
+                                       or closed["filler"]["newestUse"] <= end["other"]["oldestUse"]),
+        "fillerShrankDuringEdits": (end["filler"]["payloads"] < begin["filler"]["payloads"]
+                                    and end["filler"]["bytes"] < begin["filler"]["bytes"]),
+    }
+    return {
+        "afterCloseBytes": fill["afterCloseBytes"],
+        "fillerBytes": {"afterClose": closed["filler"]["bytes"], "begin": begin["filler"]["bytes"],
+                        "end": end["filler"]["bytes"]},
+        "fillerPayloads": {"afterClose": closed["filler"]["payloads"], "begin": begin["filler"]["payloads"],
+                           "end": end["filler"]["payloads"]},
+        "runPayloadBytes": {"begin": begin["other"]["bytes"], "end": end["other"]["bytes"]},
+        "checks": checks,
+        "proceed": all(checks.values()),
+    }
+
+
 def nearest_rank(values, fraction):
     ordered = sorted(values)
     return ordered[max(0, math.ceil(len(ordered) * fraction) - 1)]
@@ -109,8 +146,10 @@ def compare(store_raw, baseline_raw, *, smoke=False):
                 "brokerSHA256", "backendManifestSHA256", "harnessSHA256"):
         if store_raw.get(key) != baseline_raw.get(key):
             raise ValueError(f"the runs differ in {key}")
-    workload = {key: value for key, value in store_raw["workload"].items() if key != "artifactStore"}
-    if workload != {key: value for key, value in baseline_raw["workload"].items() if key != "artifactStore"}:
+    if any(key in baseline_raw["workload"] for key in STORE_ONLY_WORKLOAD[1:]):
+        raise ValueError("compare a store run with a run without the store")
+    workload = {key: value for key, value in store_raw["workload"].items() if key not in STORE_ONLY_WORKLOAD}
+    if workload != {key: value for key, value in baseline_raw["workload"].items() if key not in STORE_ONLY_WORKLOAD}:
         raise ValueError("the runs have different workloads")
     if store["memory"]["metric"] != baseline["memory"]["metric"]:
         raise ValueError("the runs use different memory metrics")
@@ -258,6 +297,8 @@ def summarize(raw, *, smoke=False):
     }
     if workload.get("artifactStore"):
         summary["artifactStore"] = store_summary(raw, phases, named, edits)
+        if "storePrefillBytes" in workload:
+            summary["storeFill"] = store_fill(raw)
     return summary
 
 
