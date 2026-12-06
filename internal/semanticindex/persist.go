@@ -69,13 +69,24 @@ func (p *Persister) run() {
 			continue
 		}
 		payloads := make(map[string][]byte, len(batch))
+		unencoded := 0
 		for _, value := range batch {
+			// After Close cancels, stop before the next payload rather than
+			// encoding the rest of a large batch.
+			if p.ctx.Err() != nil {
+				break
+			}
 			data, err := encodeArtifact(value)
 			if err != nil {
 				p.failed.Add(1)
+				unencoded++
 				continue
 			}
 			payloads[value.key] = data
+		}
+		if p.ctx.Err() != nil {
+			p.failed.Add(int64(len(batch) - unencoded))
+			continue
 		}
 		if err := p.store.SaveArtifacts(p.ctx, payloads); err != nil {
 			p.failed.Add(int64(len(payloads)))

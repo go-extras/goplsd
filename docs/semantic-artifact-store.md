@@ -37,8 +37,10 @@ the running program.
 All index engines of the service share one persister: they restore
 a package from the store when it is missing from memory and save the packages
 they type-check, as the [artifact format notes](semantic-artifact-format.md#restoring-in-the-engine)
-describe. When the service stops, the persister finishes queued saves for up
-to 10 seconds and the store closes after the last engine.
+describe. When the service stops, the persister keeps saving queued payloads
+for up to 10 seconds. Then it cancels: the payload being encoded finishes, the
+open transaction rolls back, the rest are counted as failed, and the store
+closes after the last engine.
 
 `goplsd status --json` reports `storeHits`, `storeMisses`, and `storeErrors`
 for resident index groups, and `artifactStore` with the saved, dropped, and

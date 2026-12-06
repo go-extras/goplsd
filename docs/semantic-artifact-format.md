@@ -111,7 +111,7 @@ the next restart. Payloads that reference a compiler export are never saved,
 because they name a build cache file that may be trimmed before the next
 start, and the engine does not look up a package it loads from compiler
 export data. `Persister.Close` waits for queued saves until its context ends and
-then cancels the rest.
+then cancels the rest; the writer stops after the payload it is encoding.
 
 The store keeps the first payload of a key, so a payload damaged on disk stays
 until cleanup removes it, and its package is type-checked on every start.
