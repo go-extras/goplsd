@@ -154,18 +154,23 @@ correctness checks.
 
 The [experimental broker patch](../research/goplsd-patches/experimental-file-diagnostics.patch)
 implements this probe on `906435a`. It checks syntax errors and undefined
-identifiers in a single selected file. For a single added import, it reports
-an error only when the pinned Go SDK confirms that the module graph cannot
-supply that exact path. Other import changes, package membership changes,
-and uncovered type errors return an explicit refusal. The file query
+identifiers in a single selected file. For a standalone blank import added
+on its own line, it confirms that removing the line restores the verified
+header and leaves a type-correct file. The pinned Go SDK must confirm that
+the module graph cannot supply the added path. Other import changes, package
+membership changes, and uncovered type errors return an explicit refusal. The file query
 borrows dependency exports from the last valid graph and verifies the live
-checkout before checking the file and before handing off its result.
+checkout before checking the file and before handing off its result. Delivery
+cannot begin during a refresh.
 
 The matched candidate comparison adds the same `go/token` import to both arms.
 The experimental arm must borrow that export even after a syntax error is
-fixed. The driver checks the native and candidate ranges for each save.
-The prior native observations used a smaller probe, so the candidate
-comparison collects its own paired native control.
+fixed. The driver checks native and candidate ranges only when both cells
+complete. Neither timed pair reached that check. The partial records match
+native ranges for six syntax errors and four recoveries. The live
+native differential covers all three supported error classes. The timed
+observations used the [original experimental patch](https://github.com/go-extras/goplsd/blob/2e317d3d03a22f6413fcd5a16b91fa411a2a1bb8/research/goplsd-patches/experimental-file-diagnostics.patch).
+Review changes to the retained patch were checked separately.
 
 On macOS ARM64, both the engine race test and the live native differential
 passed. The wire test verifies that the normal file diagnostic tool still
@@ -241,14 +246,15 @@ python3 scripts/scale_saved_diagnostics.py --source "$corpus" --go "$go" \
   --tool go_file_diagnostics --output "$file_raw"
 ```
 
-Apply the experimental patch in a separate checkout at `906435a`. Build that
+Apply the experimental patch in a separate checkout at `906435a`. To replay
+the recorded timed comparison, use the original patch linked above. Build that
 broker with the same Go SDK and compile flags as the control. Run its unit
 check and its qualified native differential before the timed comparison.
 
 ```sh
 git -C "$candidate_source" apply "$experiment_patch"
-"$go" -C "$candidate_source" test -race ./internal/semanticindex \
-  -run '^TestExperimentalDiagnosticsFromLastValidGraph$'
+"$go" -C "$candidate_source" test -race ./internal/manager ./internal/semanticindex \
+  -run '^(TestExperimentalDiagnosticsFromLastValidGraph|TestDeliveryPinBlocksRefreshAndIgnoresHandlerReturnCancellation)$'
 GOPLSD_TEST_PRIVATE_GOPLS="$backend" \
   "$go" -C "$candidate_source" test ./internal/service \
   -run '^TestNativeExperimentalFileDiagnostics$'

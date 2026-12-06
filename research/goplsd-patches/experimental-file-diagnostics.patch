@@ -1,8 +1,8 @@
 diff --git a/internal/manager/delivery.go b/internal/manager/delivery.go
-index 5c4a762..0d6197a 100644
+index 5c4a762..bdcf0cf 100644
 --- a/internal/manager/delivery.go
 +++ b/internal/manager/delivery.go
-@@ -35,12 +35,16 @@ func (l *Lease) PinDelivery(parent context.Context, metadata Metadata) (context.
+@@ -35,12 +35,17 @@ func (l *Lease) PinDelivery(parent context.Context, metadata Metadata) (context.
  	}
  	ctx, cancel := context.WithDeadline(context.WithoutCancel(parent), deadline)
  	pin := &deliveryPin{manager: m, entry: e, clientID: l.clientID, cancel: cancel}
@@ -16,7 +16,8 @@ index 5c4a762..0d6197a 100644
  	case m.closed || m.entries[e.spec.Key] != e || e.identity != metadata.Identity || l.ctx.Err() != nil:
  		code = contract.CodeStaleGeneration
 -	case !e.fresh || e.inventory.Revision != metadata.Revision || e.sequence != metadata.Sequence || m.draining[e.spec.ShardKey]:
-+	case !e.fresh && metadata.ExperimentDiagnosticBase == "" || e.inventory.Revision != baseRevision || e.sequence != metadata.Sequence || m.draining[e.spec.ShardKey]:
++	case !e.fresh && (metadata.ExperimentDiagnosticBase == "" || e.state != "degraded") ||
++		e.inventory.Revision != baseRevision || e.sequence != metadata.Sequence || m.draining[e.spec.ShardKey]:
  		code = contract.CodeNotReady
  	case metadata.ProfileKey != e.spec.ProfileKey || metadata.OriginClient != l.clientID:
  		code = contract.CodeConflict
@@ -118,6 +119,24 @@ index 0000000..8bf2e33
 +	meta.Revision, meta.Fresh, meta.ExperimentDiagnosticBase = before.Revision, true, base.Revision
 +	return result, meta, nil
 +}
+diff --git a/internal/manager/manager_test.go b/internal/manager/manager_test.go
+index 6a37c3e..14f84c2 100644
+--- a/internal/manager/manager_test.go
++++ b/internal/manager/manager_test.go
+@@ -753,6 +753,13 @@ func TestDeliveryPinBlocksRefreshAndIgnoresHandlerReturnCancellation(t *testing.
+ 			lateRelease()
+ 		}
+ 		code(t, err, contract.CodeNotReady)
++		diagnostic := metadata
++		diagnostic.ExperimentDiagnosticBase = metadata.Revision
++		_, lateRelease, err = lease.PinDelivery(t.Context(), diagnostic)
++		if lateRelease != nil {
++			lateRelease()
++		}
++		code(t, err, contract.CodeNotReady)
+ 		release()
+ 		c.Assert(<-finished, qt.IsNil)
+ 		c.Assert(m.Status().Deliveries, qt.Equals, 0)
 diff --git a/internal/manager/types.go b/internal/manager/types.go
 index 0dddbfe..de8ba7b 100644
 --- a/internal/manager/types.go
@@ -156,10 +175,10 @@ index 0dddbfe..de8ba7b 100644
  type ContextStatus struct {
 diff --git a/internal/semanticindex/experiment_diagnostics.go b/internal/semanticindex/experiment_diagnostics.go
 new file mode 100644
-index 0000000..89c505f
+index 0000000..958639e
 --- /dev/null
 +++ b/internal/semanticindex/experiment_diagnostics.go
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,305 @@
 +package semanticindex
 +
 +import (
@@ -263,16 +282,24 @@ index 0000000..89c505f
 +	result := ExperimentDiagnosticResult{Diagnostics: []ExperimentDiagnostic{}, DependencySnapshot: s.number}
 +	set := token.NewFileSet()
 +	file, parseErr := parser.ParseFile(set, logicalName, source, parser.SkipObjectResolution)
++	var missing ExperimentDiagnostic
 +	if watch.ProveGoHeader(source) != previousHeader {
 +		if parseErr != nil {
 +			return zero, ErrUnsupported
 +		}
-+		missing, err := e.experimentMissingImport(ctx, s.root, *selected, set, file, source)
++		var remaining []byte
++		missing, remaining, err = e.experimentMissingImport(ctx, s.root, *selected, set, file, source, previousHeader)
 +		if err != nil {
 +			return zero, err
 +		}
-+		result.Diagnostics = append(result.Diagnostics, missing)
-+		return result, nil
++		// Check the remaining file against the same dependency graph. Any other
++		// type error makes the standalone missing-import diagnosis incomplete.
++		source = remaining
++		set = token.NewFileSet()
++		file, parseErr = parser.ParseFile(set, logicalName, source, parser.SkipObjectResolution)
++		if parseErr != nil {
++			return zero, ErrUnsupported
++		}
 +	}
 +	if parseErr != nil {
 +		var list scanner.ErrorList
@@ -328,18 +355,24 @@ index 0000000..89c505f
 +	if loader.failed || unmapped || typeErr != nil && len(result.Diagnostics) == 0 {
 +		return zero, ErrUnsupported
 +	}
++	if missing.Kind != "" {
++		if typeErr != nil || len(result.Diagnostics) != 0 {
++			return zero, ErrUnsupported
++		}
++		result.Diagnostics = append(result.Diagnostics, missing)
++	}
 +	result.BorrowedImports = loader.borrowed
 +	result.CompilerExports = loader.batch.stats.CompilerExportLoads
 +	return result, nil
 +}
 +
-+// experimentMissingImport admits a single added, unresolved import. It uses
-+// the same checkout and compiler environment as the pinned package graph.
-+func (e *Engine) experimentMissingImport(ctx context.Context, root string, selected packageInput, set *token.FileSet, file *ast.File, source []byte) (ExperimentDiagnostic, error) {
++// experimentMissingImport admits a single unresolved blank import on its own
++// line. Removing that line must restore the exact verified package header.
++func (e *Engine) experimentMissingImport(ctx context.Context, root string, selected packageInput, set *token.FileSet, file *ast.File, source []byte, header watch.GoHeader) (ExperimentDiagnostic, []byte, error) {
 +	var zero ExperimentDiagnostic
 +	if file.Name.Name != selected.Name || bytes.Contains(source, []byte("//go:")) ||
-+		bytes.Contains(source, []byte("// +build")) || len(file.Imports) != len(selected.Imports)+1 {
-+		return zero, ErrUnsupported
++		bytes.Contains(source, []byte("// +build")) || header.Bytes == 0 || len(file.Imports) != len(selected.Imports)+1 {
++		return zero, nil, ErrUnsupported
 +	}
 +	old := make(map[string]bool, len(selected.Imports))
 +	for _, path := range selected.Imports {
@@ -350,19 +383,35 @@ index 0000000..89c505f
 +	for _, spec := range file.Imports {
 +		path, err := strconv.Unquote(spec.Path.Value)
 +		if err != nil || path == "C" || path == "embed" {
-+			return zero, ErrUnsupported
++			return zero, nil, ErrUnsupported
 +		}
 +		if old[effectiveImport(selected, path)] {
 +			delete(old, effectiveImport(selected, path))
 +			continue
 +		}
-+		if missing != nil || modulepath.CheckImportPath(path) != nil {
-+			return zero, ErrUnsupported
++		if missing != nil || spec.Name == nil || spec.Name.Name != "_" || modulepath.CheckImportPath(path) != nil {
++			return zero, nil, ErrUnsupported
 +		}
 +		missing, imported = spec, path
 +	}
 +	if missing == nil || len(old) != 0 {
-+		return zero, ErrUnsupported
++		return zero, nil, ErrUnsupported
++	}
++	start := set.PositionFor(missing.Pos(), false).Offset
++	end := set.PositionFor(missing.End(), false).Offset
++	lineStart := bytes.LastIndexByte(source[:start], '\n') + 1
++	lineEnd := bytes.IndexByte(source[end:], '\n')
++	if lineEnd < 0 || !bytes.Equal(bytes.TrimSpace(source[lineStart:start]), []byte("import")) ||
++		len(bytes.TrimSpace(source[end:end+lineEnd])) != 0 {
++		return zero, nil, ErrUnsupported
++	}
++	remaining := append(bytes.Clone(source[:lineStart]), source[end+lineEnd+1:]...)
++	if watch.ProveGoHeader(remaining) != header {
++		return zero, nil, ErrUnsupported
++	}
++	span, ok := experimentSpan(set.PositionFor(missing.Path.Pos(), false), end, source)
++	if !ok {
++		return zero, nil, ErrUnsupported
 +	}
 +	command := exec.CommandContext(ctx, e.goPath, "list", "-mod=readonly", "-e", "-json=ImportPath,Error", imported)
 +	command.Dir = root
@@ -372,29 +421,24 @@ index 0000000..89c505f
 +	command.Stdout = output
 +	if err := command.Run(); err != nil {
 +		if ctx.Err() != nil {
-+			return zero, ctx.Err()
++			return zero, nil, ctx.Err()
 +		}
-+		return zero, ErrUnsupported
++		return zero, nil, ErrUnsupported
 +	}
 +	var response struct {
 +		ImportPath string
 +		Error      *struct{ Err string }
 +	}
 +	if err := json.Unmarshal(output.buffer.Bytes(), &response); err != nil || response.ImportPath != imported || response.Error == nil {
-+		return zero, ErrUnsupported
++		return zero, nil, ErrUnsupported
 +	}
 +	message, _, _ := strings.Cut(response.Error.Err, "\n")
 +	unavailable := "no required module provides package " + imported
 +	readonly := "cannot find module providing package " + imported + ": import lookup disabled by -mod=readonly"
 +	if message != unavailable && !strings.HasPrefix(message, unavailable+";") && message != readonly {
-+		return zero, ErrUnsupported
++		return zero, nil, ErrUnsupported
 +	}
-+	end := set.PositionFor(missing.Path.End(), false)
-+	span, ok := experimentSpan(set.PositionFor(missing.Path.Pos(), false), end.Offset, source)
-+	if !ok {
-+		return zero, ErrUnsupported
-+	}
-+	return ExperimentDiagnostic{Kind: "missing-import", Message: fmt.Sprintf("could not import %s (%s)", imported, message), Span: span}, nil
++	return ExperimentDiagnostic{Kind: "missing-import", Message: fmt.Sprintf("could not import %s (%s)", imported, message), Span: span}, remaining, nil
 +}
 +
 +type experimentImporter struct {
@@ -442,10 +486,10 @@ index 0000000..89c505f
 +}
 diff --git a/internal/semanticindex/experiment_diagnostics_test.go b/internal/semanticindex/experiment_diagnostics_test.go
 new file mode 100644
-index 0000000..f8e51ac
+index 0000000..466c745
 --- /dev/null
 +++ b/internal/semanticindex/experiment_diagnostics_test.go
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,74 @@
 +package semanticindex
 +
 +import (
@@ -464,14 +508,20 @@ index 0000000..f8e51ac
 +	writeDeclarationFixture(t, root, "go.mod", "module example.test/diagnosticfixture\n\ngo 1.26.11\n")
 +	writeDeclarationFixture(t, root, name, clean)
 +	base := attachDependencyFixture(t, engine, root)
++	missingImport := strings.Replace(clean, "import \"go/token\"", "import \"go/token\"\nimport _ \"example.invalid/missing\"", 1)
 +	for _, row := range []struct {
 +		name, source, kind, message string
++		unsupported                 bool
 +	}{
-+		{"syntax", strings.Replace(clean, " }", " Unexpected }", 1), "syntax", "Unexpected"},
-+		{"type", strings.Replace(clean, " }", " + Undefined }", 1), "type", "undefined: Undefined"},
-+		{"missing import", strings.Replace(clean, "import \"go/token\"", "import \"go/token\"\nimport _ \"example.invalid/missing\"", 1), "missing-import", "example.invalid/missing"},
-+		{"unproved import", strings.Replace(clean, "go/token", "example.invalid/missing", 1), "", ""},
-+		{"recovered", clean, "", ""},
++		{"syntax", strings.Replace(clean, " }", " Unexpected }", 1), "syntax", "Unexpected", false},
++		{"type", strings.Replace(clean, " }", " + Undefined }", 1), "type", "undefined: Undefined", false},
++		{"missing import", missingImport, "missing-import", "example.invalid/missing", false},
++		{"unproved import", strings.Replace(clean, "go/token", "example.invalid/missing", 1), "", "", true},
++		{"changed alias", strings.Replace(missingImport, `import "go/token"`, `import tok "go/token"`, 1), "", "", true},
++		{"independent type error", strings.Replace(missingImport, "return int(token.Pos(1))", `return int(token.Pos(1)) + "wrong"`, 1), "", "", true},
++		{"independent undefined identifier", strings.Replace(missingImport, " }", " + Undefined }", 1), "", "", true},
++		{"nonblank missing import", strings.Replace(missingImport, "import _", "import missing", 1), "", "", true},
++		{"recovered", clean, "", "", false},
 +	} {
 +		t.Run(row.name, func(t *testing.T) {
 +			writeDeclarationFixture(t, root, name, row.source)
@@ -482,9 +532,9 @@ index 0000000..f8e51ac
 +				t.Fatal(err)
 +			}
 +			result, err := engine.ExperimentFileDiagnostics(t.Context(), base.checkout, base.number, filepath.Join(root, name), current)
-+			if row.name == "unproved import" {
++			if row.unsupported {
 +				if !errors.Is(err, ErrUnsupported) {
-+					t.Fatalf("changed import returned %v", err)
++					t.Fatalf("expected an unsupported diagnostic, got %+v and %v", result, err)
 +				}
 +				return
 +			}
