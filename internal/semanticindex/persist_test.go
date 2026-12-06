@@ -21,6 +21,7 @@ type memoryStore struct {
 	mu       sync.Mutex
 	payloads map[string][]byte
 	loadErr  error
+	lookups  int
 	// entered, when set, is closed by the first save, which then waits for
 	// release or for its context.
 	entered, release chan struct{}
@@ -37,6 +38,7 @@ func (s *memoryStore) LoadArtifact(ctx context.Context, key string) ([]byte, boo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.lookups++
 	if s.loadErr != nil {
 		return nil, false, s.loadErr
 	}
@@ -184,16 +186,21 @@ func TestPersisterRestoresCheckedPackagesAfterRestart(t *testing.T) {
 	store := newMemoryStore()
 	cold, saved, want := lifetime(t, store, dir)
 	stored := store.keys()
-	if cold.TypeChecks < 2 || cold.StoreHits != 0 || cold.StoreMisses != cold.Misses || cold.StoreErrors != 0 {
-		t.Fatalf("cold lifetime work: %+v", cold)
+	// The fixture imports the standard library, whose packages the engine
+	// loads from compiler export data and never looks up.
+	if cold.TypeChecks < 2 || cold.StoreHits != 0 || cold.StoreMisses != len(stored) ||
+		cold.StoreMisses >= cold.Misses || cold.StoreErrors != 0 || store.lookups != len(stored) {
+		t.Fatalf("cold lifetime work: %+v after %d lookups; the store holds %d payloads", cold, store.lookups, len(stored))
 	}
 	if saved.Saved != int64(len(stored)) || len(stored) < cold.TypeChecks || saved.Dropped != 0 || saved.Failed != 0 {
 		t.Fatalf("cold lifetime saved %+v; the store holds %d payloads after %d type checks", saved, len(stored), cold.TypeChecks)
 	}
 
+	store.lookups = 0
 	warm, resaved, got := lifetime(t, store, dir)
-	if warm.TypeChecks != 0 || warm.Parses != 0 || warm.StoreHits != len(stored) || warm.StoreErrors != 0 {
-		t.Fatalf("restarted lifetime did not restore every checked package: %+v", warm)
+	if warm.TypeChecks != 0 || warm.Parses != 0 || warm.StoreHits != len(stored) || warm.StoreMisses != 0 ||
+		warm.StoreErrors != 0 || store.lookups != len(stored) {
+		t.Fatalf("restarted lifetime did not restore exactly the checked packages: %+v after %d lookups", warm, store.lookups)
 	}
 	if resaved != (PersisterStats{}) {
 		t.Fatalf("restarted lifetime saved again: %+v", resaved)
@@ -223,7 +230,7 @@ func TestPersisterChecksPackagesItCannotRestore(t *testing.T) {
 	// A failing store makes every memory miss a type check.
 	store.loadErr = errors.New("disk failure")
 	work, _, got = lifetime(t, store, dir)
-	if work.StoreErrors != cold.Misses || work.TypeChecks != cold.TypeChecks || work.StoreHits != 0 {
+	if work.StoreErrors != len(stored) || work.TypeChecks != cold.TypeChecks || work.StoreHits != 0 {
 		t.Fatalf("failing store: %+v, cold %+v", work, cold)
 	}
 	if !reflect.DeepEqual(got, want) {
