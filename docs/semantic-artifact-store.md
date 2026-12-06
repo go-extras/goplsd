@@ -47,8 +47,9 @@ running program.
 `TestExecutableNamespaceFollowsTheRunningImage` replaces the path of a
 running copy of the test binary: on Linux and Windows the copy keeps its
 namespace, and on macOS it refuses. On Windows the test first renames the
-running copy, as an upgrade must. Windows accepts the flag, but no
-end-to-end restart run has measured the store there.
+running copy, as an upgrade must. The packaged Windows smoke verifies
+foreground restart and rollback. Restart latency and CPU on Windows remain
+unmeasured.
 
 All index engines of the service share one persister: they restore
 a package from the store when it is missing from memory and save the packages
@@ -108,6 +109,14 @@ stale WAL into a new database at the same path. Lock files stay,
 because removing one that another process has open but not yet locked could
 give two processes the same database. A removal that fails is logged and
 tried again at the next start.
+
+Builds from before [#192](https://github.com/go-extras/goplsd/pull/192)
+neither update the opening time nor prune other databases. A rollback to
+one of those builds can still restore its database. At the next upgrade,
+the older timestamp can put that database outside the two retained slots.
+If it was evicted, the old build recomputes when started again. The directory
+can then contain an extra database until a newer build prunes it.
+[Legacy rollback smoke](https://github.com/go-extras/goplsd/actions/runs/47702575285/job/146249752946).
 
 One open store owns a database. It holds an exclusive advisory lock on the
 lock file for as long as it is open, through `flock` on Unix and `LockFileEx`
@@ -249,11 +258,19 @@ The interrupted-publication test kills a writer after its payload commit
 and before it publishes a root. Reopening retains the previous root, and
 age-based pruning removes the unpublished payload while keeping the
 payload referenced by that root.
-The following are not covered yet and belong to later steps of #122: a full
-file system on macOS and Windows, file sizes under a real workload's churn,
-rollback to an older binary, and native qualification of
-locking and crash recovery on every shipped platform. CI runs the tests on
-Linux, macOS, and Windows.
+Packaged foreground tests verified a return to the older cache after a
+schema 1 to schema 2 upgrade on Linux AMD64 and ARM64. Both builds restored
+their own cached artifacts after the switch back. Windows AMD64 passed the
+same build-switch check with two schema 2 builds and rejected a second
+process attempting to own the live store.
+[Linux AMD64](https://github.com/go-extras/goplsd/actions/runs/47698399057/job/146236562606) ·
+[Linux ARM64](https://github.com/go-extras/goplsd/actions/runs/47698836419/job/146237953343) ·
+[Windows AMD64](https://github.com/go-extras/goplsd/actions/runs/47700955355/job/146244677770).
+
+Remaining #122 coverage includes a full file system on macOS and Windows,
+live file sizes under sustained edits, and native installed-service
+qualification, including locking, rollback, and crash recovery. CI runs
+the store package tests on Linux, macOS, and Windows.
 
 ## Driver version
 
