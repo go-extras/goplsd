@@ -60,6 +60,16 @@ def restored(row):
             and service.get("storeHits", 0) > 0 and service.get("storeErrors") == 0)
 
 
+def store_in_use(row):
+    """Report whether a store cell's service ran with its store.
+
+    A service whose file system cannot hold the store starts without one and
+    says so in status; such a cell measured the control arm.
+    """
+    service = row.get("service") or {}
+    return service.get("artifactStore") is not None and not service.get("artifactStoreUnavailable")
+
+
 # The artifact store's latency criteria, fixed before their runs: the median
 # over cells of each cell's p95 with the store enabled must stay within 110%
 # of the same statistic with the store disabled. Batch cells also compare the
@@ -76,9 +86,10 @@ def store_comparison(rows, repeats, after_restart=False):
     """Compare each store arm with its control.
 
     A comparison is valid only if both arms completed every requested repeat
-    without a failed attempt; summarize already rejects duplicate repeats.
-    After a restart, every store cell must also have read its artifacts from
-    the store, or the run measured an empty one.
+    without a failed attempt and every store cell ran with its store;
+    summarize already rejects duplicate repeats. After a restart, every store
+    cell must also have read its artifacts from the store, or the run
+    measured an empty one.
     """
     by_key = {(row["scenario"], row["contexts"], row["arm"]): row for row in rows}
     comparisons = []
@@ -89,7 +100,7 @@ def store_comparison(rows, repeats, after_restart=False):
             continue
         valid = repeats > 0 and all(
             row["completeTrials"] == row["attempts"] == repeats and not row["failures"]
-            for row in (enabled, disabled))
+            for row in (enabled, disabled)) and enabled.get("storeCells") == repeats
         if after_restart:
             # The restored-store rule includes steady memory, so every cell
             # needs a memory sample.
@@ -213,6 +224,8 @@ def summarize(raw):
             if passed:
                 summary["warmPairCellP95Ms"] = distribution(cell_p95(row) for row in passed)
                 summary["warmPairCellP50Ms"] = distribution(cell_percentile(row, .5) for row in passed)
+        if arm in benchmark.STORE_ARMS:
+            summary["storeCells"] = sum(store_in_use(row) for row in passed)
         if arm in benchmark.STORE_ARMS and raw.get("afterRestart"):
             summary["restoredCells"] = sum(restored(row) for row in passed)
             summary["storeHits"] = distribution(row["service"].get("storeHits") for row in passed if "service" in row)

@@ -41,6 +41,9 @@ type Config struct {
 	ArtifactStore string
 
 	persister *semanticindex.Persister
+	// artifactStoreUnavailable says why the service runs without the
+	// configured artifact store.
+	artifactStoreUnavailable string
 }
 
 // Request is the bounded management envelope. MCP uses it only to select a
@@ -127,6 +130,7 @@ func New(config Config, factory manager.Factory) (*Service, error) {
 	}
 	observer := NewObserver(config.Logger)
 	index := newIndexPool(config.Limits, config.persister)
+	index.storeUnavailable = config.artifactStoreUnavailable
 	contexts, err := manager.New(&observedFactory{Factory: factory, observer: observer, index: index}, config.Limits)
 	if err != nil {
 		return nil, err

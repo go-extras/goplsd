@@ -62,17 +62,35 @@ func (a artifactStore) DiscardArtifact(ctx context.Context, key string) (bool, e
 	return a.store.RemoveArtifact(ctx, key)
 }
 
-// openPersister opens the experimental artifact store in dir and starts
-// saving into it. The namespace is the digest of the running executable,
-// because an artifact key does not cover the goplsd build that extracted
-// its facts. The returned function waits for queued saves, up to a bound,
-// and closes the store.
-func openPersister(ctx context.Context, dir string, logger *slog.Logger) (*semanticindex.Persister, func() error, error) {
+// openPersister opens the experimental artifact store in dir for the
+// service, as startPersister does. The namespace is the digest of the
+// running executable, because an artifact key does not cover the goplsd
+// build that extracted its facts.
+func openPersister(ctx context.Context, dir string, logger *slog.Logger) (*semanticindex.Persister, func() error, string, error) {
 	namespace, err := executableNamespace()
 	if err != nil {
-		return nil, nil, fmt.Errorf("identify the executable for the artifact store: %w", err)
+		return nil, nil, "", fmt.Errorf("identify the executable for the artifact store: %w", err)
 	}
-	return openPersisterIn(ctx, dir, namespace, logger)
+	return startPersister(ctx, dir, namespace, logger)
+}
+
+// startPersister opens the store as openPersisterIn does. When the file
+// system cannot hold the store, because it is full or failing, it returns
+// no persister and the reason, and the service runs without the store: the
+// store only saves work, and after a clean stop SQLite must create the WAL
+// index again, so a full disk would otherwise keep the service from
+// starting at all. Any other failure, such as another service owning the
+// store, is returned.
+func startPersister(ctx context.Context, dir, namespace string, logger *slog.Logger) (*semanticindex.Persister, func() error, string, error) {
+	persister, closeStore, err := openPersisterIn(ctx, dir, namespace, logger)
+	if artifactstore.StorageFailure(err) {
+		if logger == nil {
+			logger = slog.New(slog.DiscardHandler)
+		}
+		logger.Warn("running without the artifact store", "error", err)
+		return nil, nil, err.Error(), nil
+	}
+	return persister, closeStore, "", err
 }
 
 func openPersisterIn(ctx context.Context, dir, namespace string, logger *slog.Logger) (*semanticindex.Persister, func() error, error) {

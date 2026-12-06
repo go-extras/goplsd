@@ -166,14 +166,16 @@ type indexGroup struct {
 // The manager owns all indexed leases. Groups live while they have a session
 // or a bounded replacement handoff.
 type indexPool struct {
-	persister      *semanticindex.Persister
-	mu             sync.Mutex
-	groups         map[string]*indexGroup
-	handoffSlots   chan struct{}
-	epoch          uint64
-	maxBytes       int64
-	maxFiles       int
-	maxResultBytes int
+	persister *semanticindex.Persister
+	// storeUnavailable says why the configured artifact store is not used.
+	storeUnavailable string
+	mu               sync.Mutex
+	groups           map[string]*indexGroup
+	handoffSlots     chan struct{}
+	epoch            uint64
+	maxBytes         int64
+	maxFiles         int
+	maxResultBytes   int
 }
 
 type IndexStatus struct {
@@ -182,6 +184,9 @@ type IndexStatus struct {
 	// ArtifactStore reports background saves when the experimental store
 	// is enabled.
 	ArtifactStore *semanticindex.PersisterStats `json:"artifactStore,omitempty"`
+	// ArtifactStoreUnavailable says why the service runs without the
+	// configured store, because the file system could not hold it.
+	ArtifactStoreUnavailable string `json:"artifactStoreUnavailable,omitempty"`
 }
 
 // status samples resident shards. Build counters expire with their shard.
@@ -189,7 +194,7 @@ func (p *indexPool) status() IndexStatus {
 	p.mu.Lock()
 	groups := slices.Collect(maps.Values(p.groups))
 	p.mu.Unlock()
-	status := IndexStatus{Groups: len(groups)}
+	status := IndexStatus{Groups: len(groups), ArtifactStoreUnavailable: p.storeUnavailable}
 	if p.persister != nil {
 		saved := p.persister.Stats()
 		status.ArtifactStore = &saved

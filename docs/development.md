@@ -476,7 +476,9 @@ current outcome and the separate product-level workload check.
 prototype. `serve --experimental-artifact-store DIR` enables it; it is off by
 default. The [artifact store notes](semantic-artifact-store.md) describe
 enabling it, ownership, publication order, recovery, the removal of other
-builds' databases, and what its tests do not cover yet.
+builds' databases, a full file system, and what its tests do not cover yet.
+Its full-file-system tests skip unless `GOPLSD_TEST_SMALL_FILESYSTEM` names
+a directory on a small file system that they may fill.
 `internal/filelock` holds the advisory lock it shares with the project
 registry.
 

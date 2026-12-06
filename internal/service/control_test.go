@@ -42,11 +42,20 @@ func testService(t *testing.T) (*Service, *coldFactory) {
 // services that share base also share their index profiles.
 func testServiceWith(t *testing.T, base string, persister *semanticindex.Persister) (*Service, *coldFactory) {
 	t.Helper()
+	return testServiceConfigured(t, base, func(config *Config) { config.persister = persister })
+}
+
+// testServiceConfigured is testServiceWith with configure applied to the
+// test configuration before the service starts.
+func testServiceConfigured(t *testing.T, base string, configure func(*Config)) (*Service, *coldFactory) {
+	t.Helper()
 	c := qt.New(t)
 	factory := &coldFactory{}
 	environment := append([]string{}, os.Environ()...)
 	environment = append(environment, "GOPATH="+filepath.Join(base, "go-path"), "GOMODCACHE="+filepath.Join(base, "module-cache"), "GOCACHE="+filepath.Join(base, "build-cache"))
-	s, err := New(Config{RuntimeDir: filepath.Join(base, "run"), ConfigDir: filepath.Join(base, "config"), Go: testGo(t), Environment: environment, BackendIdentity: "qualified-test", Limits: manager.DefaultOptions(), Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), persister: persister}, factory)
+	config := Config{RuntimeDir: filepath.Join(base, "run"), ConfigDir: filepath.Join(base, "config"), Go: testGo(t), Environment: environment, BackendIdentity: "qualified-test", Limits: manager.DefaultOptions(), Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
+	configure(&config)
+	s, err := New(config, factory)
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)

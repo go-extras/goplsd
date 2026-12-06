@@ -27,10 +27,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	// Registers the pure-Go "sqlite" driver selected by the storage study.
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/go-extras/goplsd/internal/filelock"
 )
@@ -183,6 +185,25 @@ func lockError(err error) error {
 		return fmt.Errorf("lock artifact store: %w", err)
 	}
 	return ErrOwned
+}
+
+// StorageFailure reports whether err comes from the file system failing to
+// hold the store, because it is full, over quota, or failing, rather than
+// from a refusal such as ErrOwned or ErrIncompatible. SQLite reports a full
+// file system as SQLITE_FULL when a write cannot grow a file, and as an
+// SQLITE_IOERR code when it cannot create the WAL index of a database it
+// opens.
+func StorageFailure(err error) bool {
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		return true
+	}
+	if failure, ok := errors.AsType[*sqlite.Error](err); ok {
+		switch failure.Code() & 0xff {
+		case sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR:
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) init(ctx context.Context, namespace string) error {
