@@ -27,7 +27,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	// Registers the pure-Go "sqlite" driver selected by the storage study.
@@ -190,13 +189,16 @@ func lockError(err error) error {
 // StorageFailure reports whether err says that the file system has no room
 // for the store, rather than a refusal such as ErrOwned or ErrIncompatible
 // or another I/O error. It covers the errors observed on a full file
-// system: ENOSPC or EDQUOT from a file operation, SQLITE_FULL when a write
-// cannot grow a file, and SQLITE_IOERR_SHMSIZE when SQLite cannot allocate
-// the WAL index of a database it opens. Other SQLITE_IOERR codes, such as a
-// denied access or a failing lock, are not included.
+// system: the platform's disk-full and quota errors from a file operation
+// (fullFileSystem), SQLITE_FULL when a write cannot grow a file, and
+// SQLITE_IOERR_SHMSIZE when SQLite cannot allocate the WAL index of a
+// database it opens. Other SQLITE_IOERR codes, such as a denied access or a
+// failing lock, are not included.
 func StorageFailure(err error) bool {
-	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
-		return true
+	for _, full := range fullFileSystem {
+		if errors.Is(err, full) {
+			return true
+		}
 	}
 	if failure, ok := errors.AsType[*sqlite.Error](err); ok {
 		code := failure.Code()
