@@ -1,110 +1,21 @@
 name: CI
 
 on:
-  pull_request:
-  push:
-    branches: [master]
-  merge_group:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   GOTOOLCHAIN: local
   GOFLAGS: -mod=readonly
 
 jobs:
-  policy:
-    name: Repository policy
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      minimum: ${{ steps.versions.outputs.minimum }}
-      current: ${{ steps.versions.outputs.current }}
-      backends: ${{ steps.versions.outputs.backends }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-      - name: Check documentation, policies, and skills
-        run: make check-repo
-      - name: Read Go and backend compatibility matrices
-        id: versions
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import re
-
-          module = Path("go.mod").read_text(encoding="utf-8")
-          minimum = re.search(r"^go (\d+\.\d+\.\d+)$", module, re.MULTILINE).group(1)
-          current = re.search(r"^toolchain go(\d+\.\d+\.\d+)$", module, re.MULTILINE).group(1)
-          backends = []
-          for path in sorted(Path("internal/backend/testdata/releases").glob("*.json")):
-              version = json.loads(path.read_text(encoding="utf-8"))["release"]["version"]
-              if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version) or path.stem != version:
-                  raise ValueError(f"Invalid backend fixture: {path}")
-              backends.append(version)
-          if not backends or len(backends) != len(set(backends)):
-              raise ValueError("The backend compatibility matrix must be nonempty and unique")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"minimum={minimum}\ncurrent={current}\n")
-              output.write(f"backends={json.dumps(backends)}\n")
-          PY
-
-  lint:
-    name: Lint and dependencies
-    needs: policy
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version: ${{ needs.policy.outputs.current }}
-          cache-dependency-path: |
-            go.sum
-            tools/versions.env
-      - name: Check formatting and all linters
-        run: make fmt-check lint
-      - name: Check module tidiness
-        run: make mod-check
-      - name: Check reachable known vulnerabilities
-        run: make security
-
-  test:
-    name: Test (${{ matrix.os }}, Go ${{ matrix.go }})
-    needs: policy
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            go: ${{ needs.policy.outputs.minimum }}
-            python: python3
-          - os: ubuntu-24.04
-            go: ${{ needs.policy.outputs.current }}
-            python: python3
-          - os: macos-15
-            go: ${{ needs.policy.outputs.current }}
-            python: python3
-          - os: windows-2025
-            go: ${{ needs.policy.outputs.current }}
-            python: python
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+  trace-processes:
+    name: Trace the Windows editor initialize failure
+    runs-on: windows-2025
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -114,98 +25,74 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: ${{ matrix.go }}
+          go-version: 1.27.4
           cache-dependency-path: go.sum
-      - name: Download pinned Go modules
-        run: go mod download
-      - name: Test repository tooling on the native platform
-        run: ${{ matrix.python }} scripts/policy.py test
-      - name: Run native unit tests
-        env:
-          GOPROXY: "off"
-          GOSUMDB: "off"
-        run: bash scripts/check-go.sh test
-      - name: Build and exercise the native CLI
-        env:
-          GOPROXY: "off"
-          GOSUMDB: "off"
-        run: bash scripts/check-go.sh smoke
-      - name: Check internal packages with the race detector
-        if: runner.os == 'Linux' && matrix.go == needs.policy.outputs.current
-        env:
-          GOPROXY: "off"
-          GOSUMDB: "off"
-        run: bash scripts/check-go.sh race
-
-  feasibility:
-    name: Stock gopls worktree feasibility (${{ matrix.backend }})
-    needs: policy
-    strategy:
-      fail-fast: false
-      matrix:
-        backend: ${{ fromJSON(needs.policy.outputs.backends) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version: ${{ needs.policy.outputs.current }}
-          cache-dependency-path: |
-            go.sum
-            tools/versions.env
       - name: Download pinned test dependencies
         run: go mod download
-      - name: Install the unmodified matrix backend
+      - name: Require real foreign-user IPC denial
+        shell: pwsh
         env:
-          BACKEND_VERSION: ${{ matrix.backend }}
-          GOBIN: ${{ runner.temp }}/gopls-${{ matrix.backend }}
-        run: go install "golang.org/x/tools/gopls@${BACKEND_VERSION}"
-      - name: Exercise two real worktrees and native MCP three times
-        env:
-          FEASIBILITY_BACKEND: ${{ runner.temp }}/gopls-${{ matrix.backend }}/gopls
-          FEASIBILITY_VERSION: ${{ matrix.backend }}
-        run: make feasibility
-      - name: Preserve feasibility evidence and failure transcripts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          GOPROXY: 'off'
+          GOSUMDB: 'off'
+        run: ./scripts/test-windows-foreign-user.ps1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: stock-gopls-feasibility-${{ matrix.backend }}
-          path: .artifacts/feasibility/
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 14
-
-  private-service:
-    name: Portable package and native service
-    needs: policy
-    uses: ./.github/workflows/release-native.yml
-    with:
-      version: ${{ format('v1.0.0-rc.{0}', github.run_number) }}
-      qualification: false
-
-  required:
-    name: CI
-    if: always()
-    needs: [policy, lint, test, feasibility, private-service]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - name: Require every gate to succeed
-        env:
-          RESULTS: ${{ toJSON(needs) }}
+          name: portable-input-windows-amd64
+          run-id: 47676598338
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Verify and extract the original native package
         run: |
-          python3 - <<'PY'
-          import json
-          import os
-          import sys
-
-          results = json.loads(os.environ["RESULTS"])
-          failed = {name: job["result"] for name, job in results.items() if job["result"] != "success"}
-          if failed:
-              print(f"Required CI jobs did not succeed: {failed}", file=sys.stderr)
-              sys.exit(1)
-          print("All required CI jobs succeeded.")
+          python - <<'PY'
+          import json, os, pathlib, shutil, subprocess
+          dist = pathlib.Path('dist')
+          metadata = json.loads((dist / 'package-windows-amd64.json').read_text(encoding='utf-8'))
+          assert metadata['target'].replace('/', '-') == 'windows-amd64'
+          archive = (dist / pathlib.Path(metadata['archive']).name).resolve()
+          destination = pathlib.Path(os.environ['RUNNER_TEMP']) / 'goplsd package žluťoučký-windows-amd64'
+          subprocess.run(['python', 'scripts/release.py', 'extract', '--archive', str(archive),
+                          '--sha256', metadata['sha256'], '--destination', str(destination)], check=True)
+          binary = destination / 'bin' / 'goplsd.exe'
+          backend = destination / 'bin' / 'gopls.exe'
+          subprocess.run([str(binary), 'version'], check=True)
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
+              for name, value in {'GOPLSD_TEST_BINARY': binary, 'GOPLSD_TEST_GOPLSD': binary,
+                                  'GOPLSD_TEST_PRIVATE_GOPLS': backend, 'GO': pathlib.Path(shutil.which('go')).resolve()}.items():
+                  print(f'{name}={value}', file=output)
           PY
+      - name: Verify the Windows publisher checks against signed and unsigned executables
+        shell: pwsh
+        run: |
+          ./scripts/test-windows-publisher.ps1 -UnsignedExecutable "$env:GOPLSD_TEST_PRIVATE_GOPLS"
+          $env:GOPLSD_TEST_SIGNED_PE = Join-Path $PSHOME 'pwsh.exe'
+          python -m unittest discover -s scripts -p test_release.py -k test_windows_signing_delta_with_native_signed_fixture
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows signature layout check failed.' }
+      - name: Start process-only ETW trace
+        id: capture
+        shell: pwsh
+        run: ./scripts/trace-windows-native-processes.ps1 -Phase Start
+      - name: Exercise packaged CLI, editor isolation, ownership, migration and native lifecycle
+        env:
+          GOPROXY: 'off'
+          GOSUMDB: 'off'
+          GOPLSD_TEST_PLATFORM_LIFECYCLE: '1'
+        run: |
+          status=0
+          go test -json -count=1 -timeout=12m -skip '^TestNativeSoak$' ./internal/... >dist/native-windows-amd64.jsonl || status=$?
+          if [[ "$status" != 0 ]]; then
+            python scripts/report-native-test-failure.py dist/native-windows-amd64.jsonl || tail -100 dist/native-windows-amd64.jsonl || true
+          fi
+          exit "$status"
+      - name: Export allowlisted process events
+        if: ${{ always() && steps.capture.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/trace-windows-native-processes.ps1 -Phase Finish
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-native-process-events
+          path: |
+            dist/native-windows-amd64.jsonl
+            dist/native-windows-processes.json
+          if-no-files-found: warn
+          retention-days: 30

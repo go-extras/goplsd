@@ -5,8 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"os"
+	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/backend"
@@ -32,17 +37,44 @@ type EditorSession struct {
 	ready    bool // guarded by process.mu
 }
 
-func (p *Pool) OpenEditor(ctx context.Context, spec SessionSpec) (*EditorSession, error) {
+func traceStartupFailure(stage string, started time.Time, err error) {
+	if err == nil {
+		return
+	}
+	var operation string
+	if backendErr, ok := errors.AsType[*backend.Error](err); ok {
+		operation = backendErr.Operation()
+	}
+	cause := err
+	if contractErr, ok := errors.AsType[*contract.Error](err); ok {
+		cause = contractErr.Unwrap()
+	}
+	errno, _ := errors.AsType[syscall.Errno](err)
+	exit := -1
+	if processErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		exit = processErr.ExitCode()
+	}
+	fmt.Fprintf(os.Stderr, "editor-startup-diagnostic stage=%s elapsed_ms=%d type=%T cause_type=%T errno=%d exit=%d backend_operation=%q deadline=%t eof=%t\n",
+		stage, time.Since(started).Milliseconds(), err, cause, errno, exit, operation,
+		errors.Is(err, context.DeadlineExceeded), errors.Is(err, io.EOF))
+}
+
+func (p *Pool) OpenEditor(ctx context.Context, spec SessionSpec) (_ *EditorSession, resultErr error) {
+	started := time.Now()
+	stage := "clone-spec"
+	defer func() { traceStartupFailure(stage, started, resultErr) }()
 	spec, err := cloneSpec(spec)
 	if err != nil {
 		return nil, err
 	}
+	stage = "reserve-process"
 	proc, release, err := p.reserveProcess(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 	spec.Identity.BackendEpoch = proc.epoch
+	stage = "take-connection"
 	conn, err := proc.takeConnection(ctx)
 	if err != nil {
 		return nil, err
@@ -58,6 +90,7 @@ func (p *Pool) OpenEditor(ctx context.Context, spec SessionSpec) (*EditorSession
 	}
 	proc.editors[s] = struct{}{}
 	proc.mu.Unlock()
+	stage = "private-editor-handshake"
 	startup, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 	peer := &editorHandshake{session: s}

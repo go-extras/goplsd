@@ -337,6 +337,9 @@ func randomMaterial() (uint64, string, error) {
 }
 
 func launch(ctx context.Context, options Options, spec SessionSpec, executable *backend.Executable, epoch uint64) (proc *process, resultErr error) {
+	started := time.Now()
+	stage := "verify-executable"
+	defer func() { traceStartupFailure(stage, started, resultErr) }()
 	if err := executable.Verify(ctx, options.Executable); err != nil {
 		return nil, err
 	}
@@ -344,6 +347,7 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 	if err != nil {
 		return nil, err
 	}
+	stage = "prepare-endpoint"
 	dir, err := localipc.TempDir(options.RuntimeDir, epochPrefix)
 	if err != nil {
 		return nil, err
@@ -390,18 +394,21 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 	if len(launchEnvironment) == 0 {
 		launchEnvironment = spec.Environment
 	}
+	stage = "configure-owner-pipe"
 	ownerHandle, err := configureOwnerPipe(cmd, reader)
 	if err != nil {
 		return nil, err
 	}
 	cmd.Env = privateEnvironment(launchEnvironment, tokenFile, ownerHandle)
 	cmd.Stdout, cmd.Stderr = adapter.StartupLog(), adapter.StartupLog()
+	stage = "reverify-executable"
 	if err := executable.Verify(ctx, executable.Path()); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	stage = "start-process"
 	if err := cmd.Start(); err != nil {
 		return nil, failure(contract.CodeBackendFailure, spec.Identity, err)
 	}
@@ -415,12 +422,14 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 			resultErr = errors.Join(resultErr, proc.stop(cleanup))
 		}
 	}()
+	stage = "discover-endpoint"
 	if err := adapter.ProcessStarted(); err != nil {
 		return proc, err
 	}
 	if _, err := adapter.Discovery().Endpoints(ctx); err != nil {
 		return proc, err
 	}
+	stage = "locate-endpoint"
 	// The raw socket is private by parent directory from its first instant.
 	// Tighten the inode mode before any connection is admitted by our adapter.
 	for {
@@ -437,12 +446,14 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+	stage = "secure-endpoint"
 	if err := localipc.SecureSocket(socket); err != nil {
 		return proc, err
 	}
 	// bind creates the socket inode before listen makes it connectable. Retain
 	// an authenticated connection as readiness evidence and as the first real
 	// LSP session, rather than creating a throwaway session in the native cache.
+	stage = "dial-endpoint"
 	initial, err := waitPrivateListener(ctx, proc.done, socket, localipc.Dial)
 	if err != nil {
 		return proc, err

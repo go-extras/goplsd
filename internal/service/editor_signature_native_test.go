@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path"
@@ -107,7 +108,7 @@ func openLazyEditor(t *testing.T, ctx context.Context, f *editorFixture, name st
 	c.Assert(err, qt.IsNil)
 	ownFixtureCleanup(t, client.Abort)
 	var initialized json.RawMessage
-	c.Assert(client.Call(ctx, "initialize", map[string]any{
+	err = client.Call(ctx, "initialize", map[string]any{
 		"processId": os.Getpid(), "clientInfo": map[string]any{"name": name},
 		"rootUri": keeper.FileURI(f.root), "workspaceFolders": []map[string]string{{"uri": keeper.FileURI(f.root), "name": name}},
 		"capabilities": map[string]any{
@@ -117,7 +118,13 @@ func openLazyEditor(t *testing.T, ctx context.Context, f *editorFixture, name st
 				"codeActionLiteralSupport": map[string]any{"codeActionKind": map[string]any{"valueSet": []string{"quickfix", "refactor", "refactor.rewrite", "source"}}}}},
 		},
 		"initializationOptions": map[string]any{"verboseWorkDoneProgress": true},
-	}, &initialized), qt.IsNil)
+	}, &initialized)
+	cause := err
+	for next := errors.Unwrap(cause); next != nil; next = errors.Unwrap(cause) {
+		cause = next
+	}
+	c.Assert(err, qt.IsNil, qt.Commentf("initialize leaf=%T eof=%t deadline=%t",
+		cause, errors.Is(err, io.EOF), errors.Is(err, context.DeadlineExceeded)))
 	c.Assert(client.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
 	c.Assert(client.AwaitInitialLoad(ctx), qt.IsNil)
 	waitEditor(t, ctx, f.s, name)
