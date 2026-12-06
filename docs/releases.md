@@ -303,8 +303,13 @@ The reusable organization action lives in
 is pinned in `release-native.yml`. Configure organization Actions secrets
 `APPLE_CERTIFICATE_BASE64` (exported Developer ID Application certificate **and
 private key** in password-protected PKCS#12, Base64 encoded),
-`APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
-`APPLE_TEAM_ID`. Set `APPLE_SIGNING_IDENTITY` as an Actions variable. The expected
+`APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY`, `APPLE_API_KEY_ID`,
+`APPLE_API_ISSUER_ID` and `APPLE_TEAM_ID`. `APPLE_API_KEY` is the complete raw
+App Store Connect `.p8` PEM private key, including its BEGIN/END lines and actual
+line breaks; do not Base64-encode it. `APPLE_API_KEY_ID` and
+`APPLE_API_ISSUER_ID` identify that key and its issuer. This uses App Store
+Connect API authentication for notarization and does not require an Apple ID or
+an app-specific password. Set `APPLE_SIGNING_IDENTITY` as an Actions variable. The expected
 publisher is the identity and Team ID above. Grant this repository access to
 those organization values; repository or environment values with the same names
 override organization values and must not contain stale credentials.
@@ -320,10 +325,11 @@ account. Before expiry, issue/export a replacement Developer ID Application
 certificate for the same Apple team, replace the organization certificate and
 password, and prepare a signed release. Update the identity variable only if its
 common name changes; a publisher/team change additionally requires a reviewed
-change to the expected identity in `release.py`. Renew the notarization
-app-specific password separately when revoked. Credential rotation does not
-require changing binaries of an already published version. If a key is
-compromised, revoke it through Apple, rotate the organization secrets, and ship
+change to the expected identity in `release.py`. Rotate the notarization API key
+and its key ID separately when revoked; update the issuer ID if its Apple team
+changes. Credential rotation does not require changing binaries of an already
+published version. If the Developer ID signing private key is compromised,
+revoke its certificate through Apple, rotate the certificate secrets, and ship
 a newly qualified version; previously signed products may then fail trust
 checks, so do not promise rollback to a revoked identity.
 
