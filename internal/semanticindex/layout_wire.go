@@ -20,7 +20,6 @@ type plainWire struct {
 	Sites               map[string][]wireOccurrence
 	Defs                map[string]Span
 	Refs                map[string][]Span
-	Mapped              []string
 	DefinitionOverrides map[string]map[int]string
 	Methods             methodWire
 }
@@ -34,7 +33,6 @@ type denseWire struct {
 	ReferenceRows       [][2]uint32
 	References          []coordinate
 	Postings            []byte
-	Mapped              []string
 	Methods             methodWire
 }
 
@@ -113,7 +111,7 @@ func wireFacts(facts factIndex) any {
 	switch facts := facts.(type) {
 	case *plainFacts:
 		record := plainWire{make(map[string][]wireOccurrence, len(facts.byFile)), facts.defs, facts.refs,
-			slices.Sorted(maps.Keys(facts.mapped)), facts.definitionOverrides, wireMethods(facts.methods)}
+			facts.definitionOverrides, wireMethods(facts.methods)}
 		for file, sites := range facts.byFile {
 			values := make([]wireOccurrence, len(sites))
 			for i, site := range sites {
@@ -127,8 +125,7 @@ func wireFacts(facts factIndex) any {
 			Files: facts.files, Symbols: facts.symbols, Defs: facts.defs,
 			FileRows: wireRows(facts.fileRows), ReferenceRows: wireRows(facts.refRows),
 			References: facts.refs, Postings: facts.postings, Sites: make([][4]uint32, len(facts.sites)),
-			DefinitionOverrides: facts.definitionOverrides,
-			Mapped:              slices.Sorted(maps.Keys(facts.mapped)), Methods: wireMethods(facts.methods),
+			DefinitionOverrides: facts.definitionOverrides, Methods: wireMethods(facts.methods),
 		}
 		for i, site := range facts.sites {
 			var instantiated uint32

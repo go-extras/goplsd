@@ -238,8 +238,15 @@ supports aliases, generic receiver instantiations, and anonymous structural
 interfaces whose complete method sets can be serialized. Constraint interfaces
 and signatures that depend on function-local named types remain
 `unsupported_index_query`; the index does not substitute printed type names for
-semantic identity. Definitions outside the selected checkout and source-mapped positions can also return
-`unsupported_index_query`. Unsupported profiles return
+semantic identity. Definitions outside the selected checkout can also return
+`unsupported_index_query`. Like native gopls, the index ignores `//line` and
+`/*line*/` directives: a result names the physical file that contains the
+identifier, with its physical line and UTF-16 range. A directive cannot move a
+result to another file or grant access to the path it names, whether that path
+is relative, absolute, missing or malformed. The directive is part of the saved
+file's bytes, so changing it rebuilds that file's package like any other edit.
+Packages with cgo files, whose generated sources map back to the original
+files, remain outside the index. Unsupported profiles return
 `unsupported_index_profile`. A changing, unreadable, or over-budget graph can
 return a readiness, load, or resource error. Save edits to include them in an
 indexed generation.

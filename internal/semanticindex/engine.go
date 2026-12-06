@@ -726,7 +726,7 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 				})
 				acceptCorrespondence = func(symbol string) bool {
 					for _, facts := range originFacts {
-						if len(facts.references(symbol)) != 0 || facts.hasMappedLocation(symbol) {
+						if len(facts.references(symbol)) != 0 {
 							return true
 						}
 					}
@@ -759,7 +759,6 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 	}
 	var matches []Span
 	var def *Span
-	mapped := false
 	s.eachPackage(func(name string, pkg binding) bool {
 		if ctx.Err() != nil {
 			return false
@@ -767,19 +766,11 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		if pkg.artifact.facts == nil {
 			return true
 		}
-		if pkg.artifact.facts.hasMappedLocation(definitionSymbol) {
-			mapped = true
-			return false
-		}
 		if loc, ok := pkg.artifact.facts.definition(definitionSymbol); ok {
 			def = &loc
 		}
 		if references && pkg.workspace && (originOnlyPackage == "" || pkg.canonicalPath(name) == originOnlyPackage) {
 			for symbol := range targets {
-				if pkg.artifact.facts.hasMappedLocation(symbol) {
-					mapped = true
-					return false
-				}
 				matches = append(matches, pkg.artifact.facts.references(symbol)...)
 			}
 		}
@@ -787,9 +778,6 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 	})
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
-	}
-	if mapped {
-		return Result{}, fmt.Errorf("%w: source-mapped symbol", ErrUnsupported)
 	}
 	if def == nil && (!references || p.IncludeDeclaration) {
 		return Result{}, fmt.Errorf("%w: definition is outside the indexed source", ErrUnsupported)
