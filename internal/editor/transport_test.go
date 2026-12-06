@@ -235,7 +235,7 @@ func TestEffectfulCommandsRefusedBeforeNativeDispatch(t *testing.T) {
 		{"generate", "workspace/executeCommand", map[string]any{"command": "gopls.generate"}},
 		{"test execution", "workspace/executeCommand", map[string]any{"command": "gopls.run_tests"}},
 		{"nested dispatch", "workspace/executeCommand", map[string]any{"command": "gopls.lsp"}},
-		{"unsupported ordered resource edits", "workspace/executeCommand", map[string]any{"command": "gopls.extract_to_new_file"}},
+		{"extract to new file without its location", "workspace/executeCommand", map[string]any{"command": "gopls.extract_to_new_file"}},
 		{"code action dispatch", "codeAction/resolve", map[string]any{"title": "forged action", "data": map[string]any{"command": "gopls.start_debugging"}}},
 		{"interactive dispatch", "command/resolve", map[string]any{"command": "gopls.generate"}},
 		{"unsafe fix subtype", "workspace/executeCommand", map[string]any{"command": "gopls.apply_fix", "arguments": []any{map[string]any{"Fix": "extract_to_new_file"}}}},

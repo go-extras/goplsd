@@ -14,11 +14,14 @@ import (
 // change_signature, and the unusedparams fix that calls it, format the
 // declaring file with imports resolved from the type-checked package. That step
 // is patch P6 of the private backend; stock gopls starts its own Go command.
+// extract_to_new_file formats the moved declarations with go/format, picks a
+// missing file name in the source directory, and sends a create followed by
+// edits of the new file through the validated workspace/applyEdit callback.
 func safeCommand(command string) bool {
 	switch command {
 	case "gopls.views", "gopls.mem_stats", "gopls.workspace_stats", "gopls.list_imports",
 		"gopls.add_import", "gopls.modify_tags", "gopls.implement_interface", "gopls.add_test", "gopls.apply_fix",
-		"gopls.change_signature":
+		"gopls.change_signature", "gopls.extract_to_new_file":
 		return true
 	default:
 		return false
@@ -34,13 +37,15 @@ func safeInvocation(command commandInvocation) bool {
 	if !safeCommand(command.Command) {
 		return false
 	}
-	if command.Command != "gopls.apply_fix" && command.Command != "gopls.change_signature" {
+	switch command.Command {
+	case "gopls.apply_fix", "gopls.change_signature", "gopls.extract_to_new_file":
+	default:
 		return true
 	}
 	if len(command.Arguments) != 1 {
 		return false
 	}
-	if command.Command == "gopls.change_signature" {
+	if command.Command != "gopls.apply_fix" {
 		return true
 	}
 	var args struct{ Fix string }
