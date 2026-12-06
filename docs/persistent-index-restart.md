@@ -1,7 +1,8 @@
 # Persistent semantic artifacts: the restart floor
 
-Status: experiment in progress for #122. This page fixed its decision criteria
-before any measurement was collected, and results are added below them.
+Status: the floor passes for #122 and a prototype is authorized. This page
+fixed its decision criteria before any measurement was collected; the results
+and the decision are added below them.
 
 ## Question
 
@@ -120,8 +121,19 @@ Raw rounds and the reduced summaries are in
 
 ### macOS arm64
 
-Pending.
+Pending. Under criterion 3 a macOS result cannot reverse the decision below,
+because neither corpus can now fail on every measured platform. It shows the
+margin on a platform without the event journal.
 
 ## Decision
 
-Pending the macOS run.
+The floor passes on both corpora, so a store is not ruled out and the
+prototype is authorized. This is not a product decision.
+
+The margin bounds what the prototype may spend. On Linux, a restored restart
+must stay at or below 70% of the measured restart: 1.92 s wall and 2.25 s
+CPU on `golang/tools`, and 6.85 s wall and 8.35 s CPU on Ptah. The floor
+already uses 0.82 s and 0.80 s, and 1.75 s and 1.70 s. What remains, 1.10 s
+wall and 1.45 s CPU on `golang/tools`, must cover opening the store, validating the
+manifest and the module-cache proof, and reading, checking, and decoding the
+artifacts the first answers need. `golang/tools` is the tighter corpus.
