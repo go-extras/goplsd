@@ -482,6 +482,47 @@ keeps a transaction's pages in the WAL until a checkpoint copies them.
 After the service stopped, the WAL had been checkpointed and removed, and
 51.9 MB remained.
 
+### Decision rule for the #44 gates with the schema 2 store
+
+The empty-store runs above used schema 1. Schema 2 records each payload's
+use and may evict on every save, so the costs of saving can differ, and
+#122 also asks that the frozen #44 gates against shared gopls still hold
+with the store. This rule was committed before the run that applies it.
+
+- Workload: Ptah with ten contexts, the pass 2 harnesses and flags, and a
+  broker from 697e5c2 (schema 2). The batch cohort runs the arms
+  `shared-gopls`, `indexed-batch`, and `indexed-batch-store` with
+  `--scenarios saved --contexts 10 --repeats 5 --rounds 8 --extended
+  --pss-by-role --memory-settle-seconds 3 --shared-prepared-go-caches`;
+  the harness rotates their order. The 10-to-11 cohort runs five repeats
+  of `scale_indexed_boundary.py --scenarios ten-only identical body`, each
+  with one invocation of `indexed-mcp` and `shared-gopls` without the store
+  and one of `indexed-mcp` with it, alternating which goes first. The
+  single-operation cohorts run `indexed-mcp` and `indexed-mcp-store` with
+  `definition` and `references` at 1 and 8 requests per agent, five
+  repeats each. One Linux amd64 container with 6 CPUs and 24 GiB, because
+  shared gopls on Ptah needs more than 12 GiB, on a shared host.
+- Store criteria, each with the store at most 110% of the run without
+  it: steady PSS, first correct result for the ten attaches, 10-to-11 CPU
+  for the identical and body scenarios, and batch p50 and p95.
+- Frozen #44 gates, for the store arm against shared gopls: steady PSS at
+  least 30% lower; first correct result at most 110%; 10-to-11 CPU at most
+  half for the identical and body scenarios; batch p50 and p95 at most
+  110% of the two shared-gopls calls; individual-operation p95 at most
+  300 ms for both operations at 1 and 8 requests per agent; and every
+  answer matching the oracle.
+- Statistic: the median of the five repeats for each value, as in pass 2
+  and the frozen aggregation; p95 by nearest rank.
+- Validity: every cell completes and passes its harness checks, every
+  store cell saves with no failed or dropped save, and the shared arm keeps
+  its steady memory sample.
+- Single-operation latency with the store against without it is reported
+  here but decided by the restored-store rule above, which needs ten cells
+  per arm.
+- The verdict is reduced from the raw results with the published reducers,
+  `scale_indexed_report.py` and the boundary harness's report, with the
+  ratios computed from their summaries.
+
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both
