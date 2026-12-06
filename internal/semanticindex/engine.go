@@ -135,6 +135,7 @@ type checkout struct {
 type Engine struct {
 	goPath      string
 	buildKey    string
+	persister   *Persister
 	reuse       bool
 	tests       bool
 	layout      string
@@ -186,6 +187,10 @@ type Config struct {
 	Reuse         bool
 	Tests         bool
 	Layout        string
+	// Persister, when set on a reusing engine, restores package artifacts
+	// that are missing from memory and saves the ones this engine checks.
+	// The caller closes it after the engine is no longer used.
+	Persister *Persister
 }
 
 // New constructs an empty index and takes a copy of the launch environment.
@@ -196,6 +201,7 @@ func New(config Config) *Engine {
 	}
 	return &Engine{
 		goPath: config.GoExecutable, buildKey: config.BuildKey, layout: config.Layout, reuse: config.Reuse, tests: config.Tests,
+		persister:   config.Persister,
 		environment: environment, maxBytes: config.MaxInputBytes, maxFiles: config.MaxInputFiles, buildSlot: make(chan struct{}, 1),
 		artifacts: make(map[string]*artifact), checkouts: make(map[string]*checkout),
 		totals: Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)},
@@ -456,7 +462,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}()
 	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
 	builder.external = discovery.inputs.Entries
-	built, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && !p.inputAliases)
+	built, checked, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && !p.inputAliases)
 	if err != nil {
 		return Publication{}, err
 	}
@@ -494,6 +500,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	for _, pkg := range built {
 		e.artifacts[pkg.artifact.key] = pkg.artifact
 	}
+	if len(checked) > 0 {
+		e.persister.save(checked)
+	}
 	e.base = base
 	e.number = next.number
 	if live == nil {
@@ -513,22 +522,24 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	return Publication{Checkout: p.Checkout, Generation: e.number, Tags: slices.Clone(p.Tags), Work: stats}, nil
 }
 
-func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder, goHeaders bool) (packageSet, error) {
+// build returns the package set and the artifacts it type-checked that a
+// persister may save.
+func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder, goHeaders bool) (packageSet, []*artifact, error) {
 	declaration, sum := filepath.Join(builder.root, "go.mod"), filepath.Join(builder.root, "go.sum")
 	if builder.workspaceFile != "" {
 		declaration, sum = builder.workspaceDeclaration, builder.workspaceFile+".sum"
 	}
 	if err := builder.verifyDeclaration(declaration, false); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := builder.verifyDeclaration(sum, true); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if builder.vendorRoot != "" {
 		// Go checks the marker against the module declarations before returning
 		// a graph. Verify its observed bytes or absence before publication.
 		if err := builder.verifyDeclaration(filepath.Join(builder.vendorRoot, "modules.txt"), true); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	stats := builder.stats
@@ -539,24 +550,29 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	for _, input := range order {
 		path, err := packagePath(input)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		batch.packagePaths[input.ImportPath] = path
 	}
 	keys := make(map[string]string, len(order))
 	set := make(packageSet, len(order))
+	var checked []*artifact
 	for _, input := range order {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		version, err := builder.version(input, keys)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		key := version.key
 		payload := e.artifacts[key]
 		if payload == nil {
 			payload = handoffArtifact(handoffs, input.ImportPath, key)
+		}
+		persist := e.persister != nil && e.reuse
+		if payload == nil && persist {
+			payload = e.persister.restore(ctx, key, stats)
 		}
 		if payload == nil {
 			stats.Misses++
@@ -575,17 +591,22 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 				batch.sourceImports[input.ImportPath] = version
 			} else {
 				if err := builder.readSources(version.sources); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				payload, err = batch.check(version)
 				if err != nil {
-					return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
+					return nil, nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
 				}
 			}
 			payload.dependency = builder.dependencySource(input)
 			payload.importerKey, err = version.importerKey(payload.exports, stats)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
+			}
+			// A compiler export names a build cache file that may be trimmed
+			// before the next daemon starts, so only checked facts persist.
+			if persist && payload.compilerExport == "" {
+				checked = append(checked, payload)
 			}
 		} else {
 			stats.Hits++
@@ -599,7 +620,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		set[input.ImportPath] = binding{artifact: payload, workspace: !input.DepOnly,
 			packagePath: batch.packagePaths[input.ImportPath]}
 	}
-	return set, nil
+	return set, checked, nil
 }
 
 func handoffArtifact(handoffs []*snapshot, importPath, key string) *artifact {
@@ -634,6 +655,9 @@ func (e *Engine) addMetrics(stats Work) {
 	e.totals.CompilerExportBytes += stats.CompilerExportBytes
 	e.totals.Hits += stats.Hits
 	e.totals.Misses += stats.Misses
+	e.totals.StoreHits += stats.StoreHits
+	e.totals.StoreMisses += stats.StoreMisses
+	e.totals.StoreErrors += stats.StoreErrors
 	e.totals.SerialBytes += stats.SerialBytes
 	e.totals.FactBytes += stats.FactBytes
 	for reason, count := range stats.MissReasons {
@@ -967,6 +991,9 @@ type Ownership struct {
 	DependencyDeclarationSpans  int              `json:"dependencyDeclarationSpans"`
 	DependencyCacheChargeBytes  int              `json:"dependencyDeclarationCacheChargeBytes"`
 	ArtifactHits                int              `json:"artifactHits"`
+	StoreHits                   int              `json:"storeHits"`
+	StoreMisses                 int              `json:"storeMisses"`
+	StoreErrors                 int              `json:"storeErrors"`
 	TypeChecks                  int              `json:"typeChecks"`
 	CompilerExportLoads         int              `json:"compilerExportLoads"`
 	CompilerExportBytes         int64            `json:"compilerExportBytes"`
@@ -989,6 +1016,7 @@ func (e *Engine) Ownership() Ownership {
 		SpeculativeReuses:    e.totals.SpeculativeReuses,
 		ExternalInputBorrows: e.totals.ExternalInputBorrows,
 		ArtifactHits:         e.totals.Hits, TypeChecks: e.totals.TypeChecks,
+		StoreHits: e.totals.StoreHits, StoreMisses: e.totals.StoreMisses, StoreErrors: e.totals.StoreErrors,
 		CompilerExportLoads: e.totals.CompilerExportLoads, CompilerExportBytes: e.totals.CompilerExportBytes,
 		ExternalReuses: e.totals.ExternalReuses,
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}

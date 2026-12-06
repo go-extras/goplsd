@@ -48,9 +48,13 @@ the native comparisons, pinned-source checks, and lookup benchmark for SDK
 sources, downloaded modules, and local replacements.
 `internal/semanticindex/artifact_format.go` encodes one package artifact in
 the versioned [semantic artifact format](semantic-artifact-format.md) for the
-#122 prototype; nothing stores or reads it yet. Its tests pin a golden
-payload, refuse damaged payloads and other versions, round-trip the artifacts
-of an attached module, and fuzz the parser with signed bodies.
+#122 prototype. Its tests pin a golden payload, refuse damaged payloads and
+other versions, round-trip the artifacts of an attached module, and fuzz the
+parser with signed bodies. `internal/semanticindex/persist.go` lets an engine
+restore payloads by key after a memory miss and save the packages it checks in
+the background; the service does not configure a persister yet. Its tests
+restart an engine over one store and compare answers after a restore, a
+damaged payload, a failing store, and an edit between lifetimes.
 `scripts/scale_editor_index_lookup.py` measures the floor of an editor fast
 path for #125. It attaches one editor through goplsd and times definition and
 references on the open corpus, then times the same probes through an indexed
