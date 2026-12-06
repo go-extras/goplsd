@@ -56,6 +56,10 @@ func Prepare(directory string) error {
 	return nil
 }
 
+// TempDirSuffixMax is the length of the random name TempDir appends to its
+// prefix.
+const TempDirSuffixMax = 16
+
 // TempDir creates an explicitly owned private child even when the process's
 // default Windows token owner is the Administrators group.
 func TempDir(parent, prefix string) (string, error) {

@@ -33,8 +33,10 @@ See [editor integration](editors.md) for independent LSP and unsaved-state acces
 The default configuration directory is `os.UserConfigDir()/goplsd`; transient
 state is `os.UserCacheDir()/goplsd/run`. Override them using `--config-dir` and
 `--runtime-dir`. Every client must use the same runtime directory. Keep its path
-short enough for pathname sockets: the generated backend socket must fit 100
-bytes. The service creates private leaf directories and refuses insecure or
+short enough for pathname sockets: every generated backend socket must fit 100
+bytes, which allows a runtime directory of at most 74 bytes on Linux and macOS
+and 68 bytes on Windows. The service refuses a longer runtime directory when it
+starts and names the allowed length. The service creates private leaf directories and refuses insecure or
 substituted paths; it never repairs permissions on unrelated directories.
 
 In another terminal, register a repository:

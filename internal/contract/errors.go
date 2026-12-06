@@ -4,6 +4,7 @@ package contract
 
 import (
 	"encoding/json"
+	"strconv"
 	"time"
 )
 
@@ -103,6 +104,15 @@ func NewInitializationTimeout(identity Identity, cause error) *Error {
 func NewIndexProfileError(reason string) *Error {
 	err := NewError(CodeIndexProfile, Identity{}, nil)
 	err.failure.Message = reason + "; select a supported indexed profile or use native MCP"
+	return err
+}
+
+// NewRuntimeDirectoryError refuses a runtime directory whose backend sockets
+// would exceed the pathname socket limit. The message carries only the
+// allowed length, never the path.
+func NewRuntimeDirectoryError(identity Identity, limit int) *Error {
+	err := NewError(CodeInvalidConfiguration, identity, nil)
+	err.failure.Message = "the runtime directory path is too long for backend sockets; use a runtime directory of at most " + strconv.Itoa(max(limit, 0)) + " bytes"
 	return err
 }
 
