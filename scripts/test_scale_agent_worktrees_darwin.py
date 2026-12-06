@@ -51,7 +51,9 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
     def failing_agent(self, *_args, **_kwargs):
         yield self.Client()
 
-    def run_failure(self, seed):
+    def run_failure(self, seed, product=None):
+        if product is None:
+            product = contextlib.nullcontext()
         with tempfile.TemporaryDirectory() as directory:
             prepared = Path(directory)
             config = prepared / "repository" / ".git" / "config"
@@ -73,7 +75,7 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 mock.patch.object(agent_scale, "ProductTree", self.Tree),
                 mock.patch.object(agent_scale.threading, "Thread", self.Thread),
                 mock.patch.object(agent_scale.oracle, "environment", return_value={}),
-                mock.patch.object(agent_scale.benchmark, "product", return_value=contextlib.nullcontext()),
+                mock.patch.object(agent_scale.benchmark, "product", return_value=product),
                 mock.patch.object(agent_scale.benchmark, "agent", side_effect=self.failing_agent),
             )
             with contextlib.ExitStack() as stack:
@@ -94,6 +96,15 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
         row = self.run_failure(seed=False)
         self.assertEqual(row["failurePhase"], "client-initialize")
         self.assertEqual(row["failure"], "initialize failed")
+        self.assertEqual(row["descriptorGuard"]["validProductSamples"], 0)
+        self.assertEqual(row["agentClients"], 0)
+
+    def test_product_start_failure_is_preserved_without_guard_sample(self):
+        product = mock.MagicMock()
+        product.__enter__.side_effect = RuntimeError("daemon exited before binding its socket")
+        row = self.run_failure(seed=False, product=product)
+        self.assertEqual(row["failurePhase"], "product-start")
+        self.assertEqual(row["failure"], "daemon exited before binding its socket")
         self.assertEqual(row["descriptorGuard"]["validProductSamples"], 0)
         self.assertEqual(row["agentClients"], 0)
 
