@@ -21,6 +21,8 @@ class MacOSReleaseTests(unittest.TestCase):
     def metadata(self, signed=False):
         create = self.fixture.signed_bundle if signed else self.fixture.bundle
         archive, _, manifest = create("darwin/arm64")
+        # Match production path resolution, including Windows 8.3 temp paths.
+        archive = archive.resolve(strict=True)
         package = self.root / "package-darwin-arm64.json"
         package.write_bytes(release.encoded({"archive": str(archive), "sha256": release.digest(archive), "target": "darwin/arm64"}))
         return package, archive, manifest
