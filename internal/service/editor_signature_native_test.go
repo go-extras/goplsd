@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
@@ -79,6 +80,17 @@ func (e signatureEdit) apply(t *testing.T, before map[string]string) (map[string
 // openSignatureEditor is an editor that resolves code-action edits lazily.
 func openSignatureEditor(t *testing.T, ctx context.Context, f *editorFixture, name string) *keeper.Client {
 	t.Helper()
+	client, initialized := openLazyEditor(t, ctx, f, name, func(conn net.Conn) net.Conn { return conn })
+	// Both refactorings are advertised only because the backend's import step
+	// stays inside the managed environment.
+	qt.New(t).Assert(string(initialized), qt.Contains, `"gopls.change_signature"`)
+	return client
+}
+
+// openLazyEditor opens an initialized editor whose connection passes through
+// wrap. It returns the initialize result.
+func openLazyEditor(t *testing.T, ctx context.Context, f *editorFixture, name string, wrap func(net.Conn) net.Conn) (*keeper.Client, json.RawMessage) {
+	t.Helper()
 	c := qt.New(t)
 	conn, err := Dial(ctx, f.runtimeDir)
 	c.Assert(err, qt.IsNil)
@@ -91,7 +103,7 @@ func openSignatureEditor(t *testing.T, ctx context.Context, f *editorFixture, na
 	c.Assert(json.Unmarshal(line, &ack), qt.IsNil)
 	c.Assert(ack.Error, qt.IsNil)
 	c.Assert(conn.SetDeadline(time.Time{}), qt.IsNil)
-	client, err := keeper.New(&bufferedConnection{Conn: conn, reader: reader}, keeper.Options{Identity: contract.Identity{ContextID: "signature-editor", BackendEpoch: 1}, Root: f.root})
+	client, err := keeper.New(wrap(&bufferedConnection{Conn: conn, reader: reader}), keeper.Options{Identity: contract.Identity{ContextID: "signature-editor", BackendEpoch: 1}, Root: f.root})
 	c.Assert(err, qt.IsNil)
 	ownFixtureCleanup(t, client.Abort)
 	var initialized json.RawMessage
@@ -106,13 +118,10 @@ func openSignatureEditor(t *testing.T, ctx context.Context, f *editorFixture, na
 		},
 		"initializationOptions": map[string]any{"verboseWorkDoneProgress": true},
 	}, &initialized), qt.IsNil)
-	// Both refactorings are advertised only because the backend's import step
-	// stays inside the managed environment.
-	c.Assert(string(initialized), qt.Contains, `"gopls.change_signature"`)
 	c.Assert(client.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
 	c.Assert(client.AwaitInitialLoad(ctx), qt.IsNil)
 	waitEditor(t, ctx, f.s, name)
-	return client
+	return client, initialized
 }
 
 func TestNativeEditorSignatureRefactorings(t *testing.T) {

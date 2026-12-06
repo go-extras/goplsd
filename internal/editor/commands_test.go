@@ -15,7 +15,11 @@ func TestAuditedProposalCommandsAndFixSubtypes(t *testing.T) {
 	for _, command := range []string{"gopls.add_import", "gopls.modify_tags", "gopls.implement_interface", "gopls.add_test", "gopls.list_imports"} {
 		c.Assert(safeInvocation(commandInvocation{Command: command}), qt.IsTrue)
 	}
-	c.Assert(safeInvocation(commandInvocation{Command: "gopls.extract_to_new_file"}), qt.IsFalse)
+	location := encoded(t, map[string]any{"uri": "file:///p/a.go", "range": map[string]any{}})
+	c.Assert(safeInvocation(commandInvocation{Command: "gopls.extract_to_new_file", Arguments: []json.RawMessage{location}}), qt.IsTrue)
+	for _, args := range [][]json.RawMessage{nil, {location, location}} {
+		c.Assert(safeInvocation(commandInvocation{Command: "gopls.extract_to_new_file", Arguments: args}), qt.IsFalse)
+	}
 	signature := encoded(t, map[string]any{"Location": map[string]any{}, "NewParams": []any{1}, "ResolveEdits": true})
 	c.Assert(safeInvocation(commandInvocation{Command: "gopls.change_signature", Arguments: []json.RawMessage{signature}}), qt.IsTrue)
 	for _, args := range [][]json.RawMessage{nil, {signature, signature}} {
