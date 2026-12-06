@@ -58,13 +58,15 @@ def verify_staged(staged, bundle, repository, branch, revision):
             raise ValueError(f"Staged provenance subject changed: {name}")
     with snapshot.open("xb") as stream:
         stream.write(Path(bundle).read_bytes())
+    ref = f"refs/heads/{branch}"
+    identity = f"https://github.com/{repository}/{WORKFLOW}@{ref}"
     try:
         for name in sorted(subjects):
             subprocess.run(
                 ["gh", "attestation", "verify", str(assets / name),
                  "--bundle", str(snapshot), "--repo", repository,
-                 "--signer-workflow", f"{repository}/{WORKFLOW}",
-                 "--source-ref", f"refs/heads/{branch}", "--source-digest", revision,
+                 "--cert-identity", identity,
+                 "--source-ref", ref, "--source-digest", revision,
                  "--signer-digest", revision, "--deny-self-hosted-runners"],
                 check=True,
             )

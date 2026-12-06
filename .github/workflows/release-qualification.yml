@@ -155,7 +155,7 @@ jobs:
         run: |
           gh attestation verify "$RUNNER_TEMP/inventory/acceptance.json" \
             --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
-            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-qualification.yml" \
+            --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release-qualification.yml@$GITHUB_REF" \
             --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
             --signer-digest "$GITHUB_SHA" --deny-self-hosted-runners
           cp "$BUNDLE" "$RUNNER_TEMP/qualification.intoto.jsonl"

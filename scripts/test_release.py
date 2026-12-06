@@ -79,8 +79,8 @@ class ReleaseProvenanceTests(unittest.TestCase):
         with mock.patch.object(release_provenance.subprocess, "run") as verify:
             self.verify()
         snapshot = self.assets / release_provenance.BUNDLE
-        policy = ["--bundle", str(snapshot), "--repo", self.repo, "--signer-workflow",
-                  self.repo + "/.github/workflows/release-qualification.yml",
+        identity = f"https://github.com/{self.repo}/.github/workflows/release-qualification.yml@refs/heads/master"
+        policy = ["--bundle", str(snapshot), "--repo", self.repo, "--cert-identity", identity,
                   "--source-ref", "refs/heads/master", "--source-digest", self.revision,
                   "--signer-digest", self.revision, "--deny-self-hosted-runners"]
         subjects = sorted(set(self.accepted["artifacts"]) | {self.inventory.name, self.checksums.name})

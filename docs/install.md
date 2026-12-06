@@ -38,7 +38,7 @@ archive=goplsd_v0.1.1_darwin_arm64.zip
 for asset in "$archive" acceptance.json; do
   gh attestation verify "$asset" --bundle qualification.intoto.jsonl \
     --repo go-extras/goplsd \
-    --signer-workflow go-extras/goplsd/.github/workflows/release-qualification.yml \
+    --cert-identity 'https://github.com/go-extras/goplsd/.github/workflows/release-qualification.yml@refs/heads/master' \
     --source-ref refs/heads/master --source-digest "$revision" \
     --signer-digest "$revision" --deny-self-hosted-runners || exit 1
 done
