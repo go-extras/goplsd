@@ -495,4 +495,5 @@ fixed before it. On a store restored by a previous service, query latency,
 batch latency, and steady memory also stay within 110% under a rule fixed
 before that run, with schema 1 and with schema 2. This is not yet the
 product decision. The native qualification and migration steps are open,
-Windows refuses the flag, and a macOS restart run is pending.
+Windows accepts the flag but has no end-to-end run, and a macOS restart run
+is pending.
