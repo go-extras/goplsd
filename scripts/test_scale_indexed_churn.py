@@ -19,8 +19,11 @@ class ChurnTests(unittest.TestCase):
             class Daemon:
                 pid = 123
 
+                code = 0
+
                 def wait(self, *, timeout):
                     order.append(("wait", timeout))
+                    return self.code
 
             order.append("start")
             yield Daemon()
@@ -42,11 +45,30 @@ class ChurnTests(unittest.TestCase):
         self.assertEqual(order, ["start", "add", "config", "project", "body", "shutdown",
                                  ("wait", 30), "removed", "exit"])
 
+        # A broker that fails its shutdown does not complete the run.
+        serve_failing = serve
+
+        @contextmanager
+        def serve(*args):
+            with serve_failing(*args) as daemon:
+                daemon.code = 1
+                yield daemon
+
+        with patch.object(churn.scale_request_path, "serve", serve), patch.object(
+            churn.scale_request_path, "control", side_effect=lambda *_args: None
+        ), patch.object(churn.scale, "dump"):
+            with self.assertRaisesRegex(RuntimeError, "status 1"):
+                with churn.graceful_product(args, {}, Path("/runtime"), Tree(), Path("/repository")):
+                    pass
+
     def test_edit_bytes_alternates_without_accumulating_markers(self):
         original = b"package sample\n"
         changed = churn.edit_bytes(original, "// marker", 7, True)
         self.assertEqual(changed, b"package sample\n// marker 7\n")
         self.assertEqual(churn.edit_bytes(original, "// marker", 8, False), original)
+        self.assertEqual(churn.edit_bytes(original, "// marker", 7, True, "api"),
+                         b"package sample\n// marker 7\nfunc GoplsdSustainedEdit7() {}\n")
+        self.assertEqual(churn.edit_bytes(original, "// marker", 8, False, "api"), original)
 
     def test_generation_requires_same_context_and_a_successor(self):
         class Client:
@@ -166,8 +188,24 @@ class ChurnTests(unittest.TestCase):
         self.assertEqual(comparison["verdict"], "PASS")
         raw["churnCPUSeconds"] = 12
         self.assertEqual(report.compare(raw, baseline, smoke=True)["verdict"], "FAIL")
-        raw["storeFiles"]["peakBytes"]["total"] = report.STORE_FILE_LIMIT_BYTES
+        # A memory phase above the limit counts even when the sampled peak is lower.
+        raw["memory"][3]["storeFiles"]["total"] = report.STORE_FILE_LIMIT_BYTES
         self.assertFalse(report.compare(raw, baseline, smoke=True)["criteria"]["storeFilesBelowLimit"])
+        for key, value in (("corpus", "other"), ("platform", {"os": "Other"}), ("harnessSHA256", "b" * 64)):
+            different = copy.deepcopy(baseline)
+            different[key] = value
+            with self.assertRaisesRegex(ValueError, f"differ in {key}"):
+                report.compare(raw, different, smoke=True)
+        different = copy.deepcopy(baseline)
+        different["workload"]["editIntervalSeconds"] = 2
+        with self.assertRaisesRegex(ValueError, "different workloads"):
+            report.compare(raw, different, smoke=True)
+        different = copy.deepcopy(baseline)
+        for phase in different["memory"]:
+            phase["metric"] = "physicalFootprintBytes"
+        different["idle"][0]["memory"]["metric"] = "physicalFootprintBytes"
+        with self.assertRaisesRegex(ValueError, "memory metrics"):
+            report.compare(raw, different, smoke=True)
         with self.assertRaisesRegex(ValueError, "without the store"):
             report.compare(baseline, raw, smoke=True)
 

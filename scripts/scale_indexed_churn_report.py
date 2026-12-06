@@ -62,12 +62,18 @@ def store_summary(raw, phases, named, edits):
     halfway = len(points) // 2
     whole, late = slope(points), slope(points[halfway:])
     saved = writer["saved"] - begin_writer["saved"]
+    # Every directory total actually observed: the 50 ms samples' peak, the
+    # memory phases, the idle samples, and the files after the stop.
+    observed = [raw["storeFiles"]["peakBytes"]["total"], raw["storeFiles"]["afterStopBytes"]["total"]]
+    observed.extend(phase["storeFiles"]["total"] for phase in phases)
+    observed.extend(sample["storeFiles"]["total"] for sample in raw.get("idle", []) if "storeFiles" in sample)
     return {
         "beginBytes": named["begin"]["storeFiles"],
         "endBytes": named["end"]["storeFiles"],
         "afterIdleBytes": named["after-idle"]["storeFiles"],
         "peakBytes": raw["storeFiles"]["peakBytes"],
         "afterStopBytes": raw["storeFiles"]["afterStopBytes"],
+        "maxObservedTotalBytes": max(observed),
         "databaseSlopeMiBPerHour": whole * 3600 / MIB if whole is not None else None,
         "lateDatabaseSlopeMiBPerHour": late * 3600 / MIB if late is not None else None,
         "savedDuringChurn": saved,
@@ -99,14 +105,21 @@ def compare(store_raw, baseline_raw, *, smoke=False):
     store, baseline = summarize(store_raw, smoke=smoke), summarize(baseline_raw, smoke=smoke)
     if "artifactStore" not in store or "artifactStore" in baseline:
         raise ValueError("compare a store run with a run without the store")
-    if store_raw["workload"]["durationSeconds"] != baseline_raw["workload"]["durationSeconds"]:
+    for key in ("corpus", "fixture", "manifestSHA256", "baseManifestSHA256", "platform", "tools",
+                "brokerSHA256", "backendManifestSHA256", "harnessSHA256"):
+        if store_raw.get(key) != baseline_raw.get(key):
+            raise ValueError(f"the runs differ in {key}")
+    workload = {key: value for key, value in store_raw["workload"].items() if key != "artifactStore"}
+    if workload != {key: value for key, value in baseline_raw["workload"].items() if key != "artifactStore"}:
         raise ValueError("the runs have different workloads")
+    if store["memory"]["metric"] != baseline["memory"]["metric"]:
+        raise ValueError("the runs use different memory metrics")
     with_store, without = costs(store_raw), costs(baseline_raw)
     ratios = {name: with_store[name] / without[name] for name in with_store}
     files = store["artifactStore"]
     writer = files["writer"]
     criteria = {
-        "storeFilesBelowLimit": files["peakBytes"]["total"] < STORE_FILE_LIMIT_BYTES,
+        "storeFilesBelowLimit": files["maxObservedTotalBytes"] < STORE_FILE_LIMIT_BYTES,
         "writerClean": writer["failed"] == 0 and writer["pending"] == 0,
         **{f"{name}WithinLimit": ratio <= MAXIMUM_COST_RATIO for name, ratio in ratios.items()},
     }

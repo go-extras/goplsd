@@ -115,7 +115,10 @@ def graceful_product(args, env, runtime, tree, registration_root):
         finally:
             try:
                 scale_request_path.control(args, runtime, env, "shutdown")
-                daemon.wait(timeout=30)
+                # A failed shutdown, such as a store that could not close,
+                # exits non-zero; the run is not complete then.
+                if (code := daemon.wait(timeout=30)) != 0:
+                    raise RuntimeError(f"broker exited with status {code}")
             finally:
                 tree.exited(daemon.pid, "broker")
 
@@ -169,16 +172,25 @@ def write_result(path, result):
     temporary.replace(path)
 
 
-def edit_bytes(original, marker, iteration, active):
+def edit_bytes(original, marker, iteration, active, kind="comment"):
+    """Return the churn file's content for one edit.
+
+    A worktree alternates between its original file and a marked one. A
+    comment leaves the package's export data unchanged, so only the package
+    itself is checked again. An exported function changes it, so every
+    package that imports it is checked again too.
+    """
     if not active:
         return original
-    suffix = f"\n{marker} {iteration}\n".encode()
-    return original.rstrip(b"\n") + suffix
+    suffix = f"\n{marker} {iteration}\n"
+    if kind == "api":
+        suffix += f"func GoplsdSustainedEdit{iteration}() {{}}\n"
+    return original.rstrip(b"\n") + suffix.encode()
 
 
-def apply_edit(root, relative, original, marker, iteration, active):
+def apply_edit(root, relative, original, marker, iteration, active, kind="comment"):
     path = root / relative
-    path.write_bytes(edit_bytes(original, marker, iteration, active))
+    path.write_bytes(edit_bytes(original, marker, iteration, active, kind))
 
 
 def check_generation(client, previous):
@@ -238,6 +250,7 @@ def run(args):
             "memorySampleIntervalSeconds": args.memory_interval_seconds,
             "freshness": "latest saved source; notifications are scheduling hints only",
             "artifactStore": args.experimental_artifact_store,
+            "editKind": args.edit_kind,
         },
         "lifecycle": {},
         "edits": [],
@@ -322,7 +335,7 @@ def run(args):
                         index = iteration % CONTEXTS
                         active[index] = not active[index]
                         apply_edit(roots[index], churn["file"], originals[index], churn["marker"],
-                                   iteration, active[index])
+                                   iteration, active[index], args.edit_kind)
                         previous = clients[index].identity
                         clients[index].identity = None
                         clients[index].snapshot = None
@@ -405,13 +418,14 @@ def run(args):
                     ]
                     result["afterIdleOverlayMs"] = editor.query()
                     result["finalService"] = benchmark.service_state(args, runtime, env)
-                    result["status"] = "complete"
-                    result["elapsedSeconds"] = time.monotonic() - started_run
                     write_result(args.output, result)
+        # The broker stopped with status 0, so the store closed and
+        # checkpointed its WAL.
         if files:
-            # The service has stopped, so the WAL was checkpointed at close.
             result["storeFiles"] = files.report()
-            write_result(args.output, result)
+        result["status"] = "complete"
+        result["elapsedSeconds"] = time.monotonic() - started_run
+        write_result(args.output, result)
     return result
 
 
@@ -441,6 +455,8 @@ def main():
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--experimental-artifact-store", action="store_true",
                         help="run the service with a new artifact store and sample its files")
+    parser.add_argument("--edit-kind", choices=("comment", "api"), default="comment",
+                        help="append a comment, or an exported function that changes the package's API")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("select a new output file")

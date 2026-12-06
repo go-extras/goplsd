@@ -183,8 +183,8 @@ holds the running build's database, the two most recently opened databases
 of other builds, and any database another running service holds open, which
 does not count toward the two. A build without the byte limit, such as one
 from before it was added, can grow its database without bound. With one
-service and the 1 GiB limit, the payloads of the three databases add up to
-3 GiB. Their files take more, and nothing bounds the total: a database
+service, the payloads reach up to 3 GiB if all three databases use the
+current 1 GiB limit. Their files take more, and nothing bounds the total: a database
 stays near the largest size it reached, with page overhead and index
 pages, and a WAL holds every page a save changed, its indexes and evictions
 included, until a checkpoint copies them. One save's payloads stay below
