@@ -11,6 +11,7 @@ See docs/persistent-index-restart.md.
 """
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -70,9 +71,12 @@ def run_arm(args, arm, fixture, answers):
         # index profile covers that environment, so a new directory would
         # give every package a new key.
         runtime, env = floor.service_environment(arm_args, base, "r")
-        row = {"arm": arm, "previousLifeAttempts": floor.previous_life(arm_args, env, runtime, fixture, answers)}
+        # The previous life fills the store; its WAL peaks while saves commit.
+        with mcp.StoreFiles(store) if store else nullcontext() as files:
+            row = {"arm": arm, "previousLifeAttempts": floor.previous_life(arm_args, env, runtime, fixture, answers)}
         if store:
             row["storeBytesBeforeRestart"] = store_bytes(store)
+            row["previousLifeStoreFiles"] = files.report()
         with floor.CPUTree() as tree:
             started = time.monotonic_ns()
             with mcp.product(arm_args, env, runtime, mcp.INDEXED, tree, args.prepared / "repository"):

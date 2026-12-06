@@ -90,7 +90,11 @@ the experimental artifact store disabled and enabled, in alternating order.
 Each arm warms its own build cache copy, and with the store fills the store,
 in one unmeasured service run. A fresh service in the same runtime directory
 then times its start and first indexed attach to `w01` and samples steady
-memory. The harness stops if it cannot read the product tree's memory; in a
+memory. While the store is filled, the harness samples the size of its files
+every 50 ms and records the largest database, WAL, and total, because the WAL
+is reset after the saves commit; `scale_indexed_mcp.py --after-restart`
+records the same for its previous life. The harness stops if it cannot read
+the product tree's memory; in a
 Linux container that usually needs `--security-opt apparmor=unconfined`. The
 `report` command reduces the pairs to the criteria in the
 [restart report](persistent-index-restart.md):

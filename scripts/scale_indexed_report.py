@@ -231,6 +231,12 @@ def summarize(raw):
             summary["storeHits"] = distribution(row["service"].get("storeHits") for row in passed if "service" in row)
             summary["storeMisses"] = distribution(row["service"].get("storeMisses") for row in passed if "service" in row)
             summary["typeChecks"] = distribution(row["service"].get("typeChecks") for row in passed if "service" in row)
+            files = [row["previousLife"]["storeFiles"] for row in passed if "storeFiles" in row.get("previousLife", {})]
+            if files and len(files) == len(passed):
+                # The previous life filled the store; its WAL peaks while saves commit.
+                summary["previousLifeStorePeakBytes"] = {
+                    kind: distribution(item["peakBytes"].get(kind, 0) for item in files) for kind in ("db", "db-wal", "total")}
+                summary["previousLifeStoreAfterStopBytes"] = distribution(item["afterStopBytes"]["total"] for item in files)
         scans = [row["warmService"]["indexedInventoryScanDelta"] for row in passed
                  if "warmService" in row]
         if scans:

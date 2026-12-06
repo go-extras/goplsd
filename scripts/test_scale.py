@@ -327,6 +327,25 @@ class ScaleTests(unittest.TestCase):
         self.assertFalse(comparison["valid"])
         self.assertFalse(comparison["withinLimit"])
 
+    def test_store_files_keep_the_peak_of_each_kind(self):
+        with TemporaryDirectory() as directory:
+            store = Path(directory) / "artifacts"
+            files = scale_indexed_mcp.StoreFiles(store)
+            # Before the service creates the directory there is nothing.
+            files.sample()
+            store.mkdir()
+            (store / "artifacts-a.db").write_bytes(b"d" * 100)
+            (store / "artifacts-a.db-wal").write_bytes(b"w" * 5000)
+            (store / "artifacts-b.db-wal").write_bytes(b"w" * 1000)
+            files.sample()
+            (store / "artifacts-a.db-wal").write_bytes(b"")
+            (store / "artifacts-b.db-wal").unlink()
+            files.sample()
+            report = files.report()
+        self.assertEqual(report["peakBytes"], {"db": 100, "db-wal": 6000, "total": 6100})
+        self.assertEqual(report["afterStopBytes"], {"db": 100, "db-wal": 0, "total": 100})
+        self.assertEqual(report["samples"], 3)
+
     def test_restored_store_comparison_checks_restoration_and_batch_p50(self):
         def cell(arm, repeat, low, hits=829, pss=1, failed=0):
             # Ten requests at low and ten at 120 ms: p50 is low, p95 is 120.
