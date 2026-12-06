@@ -131,9 +131,27 @@ any target in this table on any supported broker host.
 | `darwin` | `amd64`, `arm64` |
 | `windows` | `amd64` |
 
-Indexed profiles require `CGO_ENABLED=0`, `GOWORK=off`, and read-only module
-resolution for a single module rooted at the checkout. Set `GOAMD64` or
-`GOARM64` in the profile's `env` to select an architecture feature level.
+Indexed profiles require `CGO_ENABLED=0` and offline, read-only module
+resolution. With `GOWORK=off`, select one main module at the checkout root.
+To index a workspace, omit `gowork` from the profile to discover the checkout's
+`go.work`, or set it to the absolute path of an explicit workspace file. The
+index loads the main modules selected by `use` and applies the workspace's
+`replace` declarations. At least one selected main module must belong to the
+checkout. In Git-discovered projects, selecting a module in a sibling
+worktree returns `unsupported_index_profile`. An explicitly selected external main module can
+contribute definitions and references. Edit authority follows the registered
+checkout and its explicit permitted edit roots.
+
+Workspace profiles accept the `directoryFilters` gopls setting. Nested checkout
+boundaries apply even when a filter admits the directory. A required package
+outside the allowed source scope causes a load error. A workspace membership
+or configuration change invalidates the previous attachment. Reconnect to
+query the new workspace selection. Missing workspace checksums surface as a
+load error with `workspace_checksum_missing`. Populate the checksum file
+outside the broker and reconnect.
+
+Set `GOAMD64` or `GOARM64` in the profile's `env` to select an architecture
+feature level.
 Otherwise the resolved Go SDK supplies the default. Supported levels are
 `GOAMD64=v1` through `v4` and `GOARM64=v8.0` through `v8.9` or `v9.0` through
 `v9.5`, with the optional `lse` and `crypto` suffixes. Equivalent feature
@@ -145,8 +163,8 @@ batch responses report the effective `scope.goos` and `scope.goarch`.
 A target or feature level accepted by the Go SDK can still fall outside the
 indexed profile and return `unsupported_index_profile`. A feature value the
 SDK rejects during resolution returns `invalid_configuration`.
-Other build flags, gopls settings, and excluded checkout roots remain outside
-this scope.
+The single-module profile keeps its existing settings and directory-exclusion
+restrictions. Build flags are limited to tags and `-mod=readonly`.
 `--indexed` is exclusive with `--editor-session` and `--multi`.
 
 For one connection that can also use native tools, select
@@ -186,8 +204,8 @@ UTF-8 `byteOffset` into an identifier for each lookup.
 
 | Tool | Result |
 | --- | --- |
-| `goplsd_index_definition` | Definition of a supported symbol in the selected checkout |
-| `goplsd_index_references` | References in the selected module's loaded packages, with `includeDeclaration` defaulting to `true` |
+| `goplsd_index_definition` | Definition of a supported symbol in the selected source scope |
+| `goplsd_index_references` | References in the loaded packages of the selected main modules, with `includeDeclaration` defaulting to `true` |
 | `goplsd_index_batch` | Definitions and references from one verified saved-file snapshot |
 
 The batch tool accepts one to 16 entries in a `queries` array. Each entry
@@ -202,9 +220,10 @@ are intended for tasks that need only one query.
 Single-tool results carry `engine`, `coverage`, `scope`, and `locations` in
 `structuredContent`. Batch results carry `engine`, `coverage`, `scope`, and
 `results`. `scope` declares `savedFiles`, `mainModules`, `tests`, `goos`,
-`goarch`, `cgoEnabled`, and `buildTags`; clients must not infer test coverage
-from a successful ordinary-package lookup. `coverage: "complete"` applies only
-to that declared scope. Profiles that do not satisfy the indexed contract are
+`goarch`, `cgoEnabled`, and `buildTags`. `mainModules` counts the main modules
+selected by the workspace, or one for a single-module profile. The `tests`
+field declares whether test variants participate. `coverage: "complete"`
+applies only to that declared scope. Profiles that do not satisfy the indexed contract are
 rejected with `unsupported_index_profile` rather than returning a narrower
 result silently.
 Locations use zero-based UTF-16 line and character ranges. The broker attaches

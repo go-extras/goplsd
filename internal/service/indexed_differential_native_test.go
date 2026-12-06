@@ -459,11 +459,11 @@ func readIndexedLocations(t *testing.T, ctx context.Context, indexed *mcp.Client
 }
 
 func compareIndexedResultsWithNative(t *testing.T, ctx context.Context, fixture *editorFixture,
-	root string, probes []differentialProbe, results map[string][][]indexLocation,
+	root string, probes []differentialProbe, results map[string][][]indexLocation, openedFiles ...string,
 ) {
 	t.Helper()
 	c := qt.New(t)
-	oracle, closeOracle := openDifferentialOracle(t, ctx, fixture, root)
+	oracle, closeOracle := openDifferentialProfileOracle(t, ctx, fixture, root, "", openedFiles)
 	defer closeOracle()
 	for _, probe := range probes {
 		definition := results[probe.name][0]

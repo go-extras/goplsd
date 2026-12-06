@@ -97,7 +97,7 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, err := engine.AttachObserved(ctx, "fixture", root, nil, inputs, true)
+	pub, err := engine.AttachObserved(ctx, "fixture", root, nil, inputs, true, Workspace{})
 	if err != nil || pub.Work.ExternalBytes-pub.Work.ExternalHashedBytes < 9000 {
 		t.Fatalf("publication did not skip large test body: work=%+v error=%v", pub.Work, err)
 	}
@@ -166,7 +166,7 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) 
 	}
 	attach := func(id string, wantJobs, wantMatches int) Publication {
 		t.Helper()
-		result, err := engine.AttachObserved(ctx, id, root, nil, observe(), false)
+		result, err := engine.AttachObserved(ctx, id, root, nil, observe(), false, Workspace{})
 		if err != nil || result.Work.MetadataJobs != wantJobs || result.Work.MetadataMatches != wantMatches {
 			t.Fatalf("attach %s got work %+v and error %v", id, result.Work, err)
 		}
@@ -260,7 +260,7 @@ func TestReconcileReusesOnlyMatchingObservedExternalInputs(t *testing.T) {
 		}
 		return inputs
 	}
-	published, err := engine.AttachObserved(ctx, "app", root, nil, checkoutInputs(), true)
+	published, err := engine.AttachObserved(ctx, "app", root, nil, checkoutInputs(), true, Workspace{})
 	if err != nil {
 		t.Fatal(err)
 	}

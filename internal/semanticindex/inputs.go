@@ -144,16 +144,43 @@ func (w *limitedOutput) Write(data []byte) (int, error) {
 	return w.buffer.Write(data)
 }
 
-func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, tests bool, maxBytes int64, stats *Work) ([]packageInput, error) {
+func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, tests bool, maxBytes int64, stats *Work,
+	workspace Workspace, observed map[string]watch.Fingerprint,
+) (_ []packageInput, resultErr error) {
 	start := time.Now()
 	defer stats.elapsed("metadata-load", start)
 	stats.MetadataJobs++
 	// #nosec G204 -- Callers verify the Go SDK executable; package metadata is queried with explicit arguments and no shell.
 	arguments := []string{"list", "-deps", "-export", "-json=Name,ImportPath,ForTest,Dir,Export,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors"}
+	filtered := workspace.FilterDirectories || len(workspace.ExcludedRoots) != 0
+	if filtered {
+		arguments = append(arguments, "-e")
+	}
 	if tests {
 		arguments = append(arguments, "-test")
 	}
-	arguments = append(arguments, "-tags="+strings.Join(tags, ","), "./...")
+	arguments = append(arguments, "-tags="+strings.Join(tags, ","))
+	if workspace.File == "" {
+		arguments = append(arguments, "./...")
+	} else {
+		environment = append(slices.Clone(environment), "GOWORK="+workspace.File)
+		overlay, cleanup, err := gocommandguard.WorkspaceChecksumOverlay(ctx, "", environment)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
+		arguments = append(arguments, "-overlay="+overlay)
+		paths := workspace.ModuleRoots
+		if len(workspace.ModulePaths) != 0 {
+			paths = workspace.ModulePaths
+		}
+		for _, dir := range paths {
+			if !filepath.IsAbs(dir) || strings.Contains(dir, "...") {
+				return nil, errors.New("workspace module directory cannot be selected exactly")
+			}
+			arguments = append(arguments, filepath.Join(dir, "..."))
+		}
+	}
 	command := exec.CommandContext(ctx, goPath, arguments...)
 	command.Dir = root
 	command.Env = environment
@@ -179,22 +206,68 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	}
 	decodeStart := time.Now()
 	defer stats.elapsed("metadata-decode", decodeStart)
-	order, err := decodePackageOrder(&stdout.buffer)
+	order, err := readPackageOrder(&stdout.buffer, filtered)
 	if err != nil {
 		return nil, err
+	}
+	if len(workspace.ModulePaths) != 0 {
+		for i := range order {
+			pkg := &order[i]
+			pkg.Dir = workspace.canonicalGoPath(pkg.Dir)
+			for module := pkg.Module; module != nil; module = module.Replace {
+				module.Dir = workspace.canonicalGoPath(module.Dir)
+				module.GoMod = workspace.canonicalGoPath(module.GoMod)
+			}
+		}
 	}
 	if tests {
 		order = navigationPackageOrder(order)
 	}
+	if filtered {
+		order, err = filterWorkspacePackages(order, workspace, observed)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for i := range order {
+		pkg := &order[i]
+		if workspace.File != "" {
+			if !pkg.DepOnly && (pkg.Module == nil || !pkg.Module.Main) {
+				return nil, ErrInputsChanged
+			}
+			if pkg.Module != nil && pkg.Module.Main && !slices.ContainsFunc(workspace.ModuleRoots, func(dir string) bool {
+				return sameModuleDirectory(dir, pkg.Module.Dir)
+			}) {
+				return nil, ErrInputsChanged
+			}
+		}
 		// Export files are an implementation input only for dependency-only
 		// packages outside the indexed workspace. Keeping workspace export paths
 		// would make an ordinary body edit look like a package-graph change.
-		if !order[i].DepOnly || watch.Within(root, order[i].Dir) {
-			order[i].Export = ""
+		if !pkg.DepOnly || watch.Within(root, pkg.Dir) {
+			pkg.Export = ""
 		}
 	}
 	return order, nil
+}
+
+// Go selects workspace packages using the literal use paths. Inventory and
+// artifact identities use the physical module roots resolved at attachment.
+func (w Workspace) canonicalGoPath(path string) string {
+	best := -1
+	for i, dir := range w.ModulePaths {
+		if watch.Within(dir, path) && (best < 0 || len(dir) > len(w.ModulePaths[best])) {
+			best = i
+		}
+	}
+	if best >= 0 && w.ModulePaths[best] != w.ModuleRoots[best] {
+		return rebasePath(w.ModulePaths[best], w.ModuleRoots[best], path)
+	}
+	return path
+}
+
+func sameModuleDirectory(left, right string) bool {
+	return watch.Within(left, right) && watch.Within(right, left)
 }
 
 // navigationPackageOrder drops only the generated test-main packages. The
@@ -233,6 +306,10 @@ func packagePath(pkg packageInput) (string, error) {
 }
 
 func decodePackageOrder(input io.Reader) ([]packageInput, error) {
+	return readPackageOrder(input, false)
+}
+
+func readPackageOrder(input io.Reader, partial bool) ([]packageInput, error) {
 	decoder := json.NewDecoder(input)
 	var packages []packageInput
 	for {
@@ -244,11 +321,58 @@ func decodePackageOrder(input io.Reader) ([]packageInput, error) {
 		if err != nil {
 			return nil, err
 		}
-		if pkg.Incomplete || pkg.Error != nil || len(pkg.DepsErrors) != 0 || len(pkg.CgoFiles) != 0 {
-			return nil, fmt.Errorf("unsupported package graph for %s", pkg.ImportPath)
+		if !partial {
+			if err := validatePackageInput(pkg); err != nil {
+				return nil, err
+			}
 		}
 		packages = append(packages, pkg)
 	}
+}
+
+func validatePackageInput(pkg packageInput) error {
+	if pkg.Incomplete || pkg.Error != nil || len(pkg.DepsErrors) != 0 || len(pkg.CgoFiles) != 0 {
+		return fmt.Errorf("unsupported package graph for %s", pkg.ImportPath)
+	}
+	return nil
+}
+
+// Go emits dependencies before their importers. Follow the selected packages
+// backward so excluded packages and their private dependencies never enter
+// the index. A selected package that needs excluded inputs fails closed.
+func filterWorkspacePackages(order []packageInput, workspace Workspace, observed map[string]watch.Fingerprint) ([]packageInput, error) {
+	required := make(map[string]bool)
+	selected := make([]packageInput, 0, len(order))
+	for _, pkg := range slices.Backward(order) {
+		needed := required[pkg.ImportPath]
+		if pkg.DepOnly && !needed {
+			continue
+		}
+		excluded := pkg.Dir != "" && (slices.ContainsFunc(workspace.ExcludedRoots, func(root string) bool { return watch.Within(root, pkg.Dir) }) ||
+			slices.ContainsFunc(workspace.SourceRoots, func(root string) bool { return watch.Within(root, pkg.Dir) }) && !observed[pkg.Dir].Mode.IsDir())
+		if excluded {
+			if needed {
+				return nil, errors.New("selected package imports an excluded directory")
+			}
+			continue
+		}
+		if err := validatePackageInput(pkg); err != nil {
+			return nil, err
+		}
+		delete(required, pkg.ImportPath)
+		for _, imported := range pkg.Imports {
+			required[effectiveImport(pkg, imported)] = true
+		}
+		for _, imported := range pkg.ImportMap {
+			required[imported] = true
+		}
+		selected = append(selected, pkg)
+	}
+	if len(required) != 0 {
+		return nil, errors.New("selected package graph is incomplete")
+	}
+	slices.Reverse(selected)
+	return selected, nil
 }
 
 type moduleKey struct {
@@ -258,30 +382,38 @@ type moduleKey struct {
 }
 
 type keyBuilder struct {
-	ctx             context.Context
-	maxBytes        int64
-	inputBytes      int64
-	root            string
-	stats           *Work
-	checked         map[string]struct{}
-	verifiedSources map[string][]byte
-	workspace       map[string]watch.Fingerprint
-	external        map[string]watch.Fingerprint
-	toolchain       string
-	namespace       string
-	tags            []string
+	ctx                  context.Context
+	maxBytes             int64
+	inputBytes           int64
+	root                 string
+	workspaceFile        string
+	workspaceDeclaration string
+	moduleRoots          []string
+	stats                *Work
+	checked              map[string]struct{}
+	verifiedSources      map[string][]byte
+	workspace            map[string]watch.Fingerprint
+	external             map[string]watch.Fingerprint
+	toolchain            string
+	namespace            string
+	tags                 []string
 }
 
 // workspaceMetadataDigest compares the observed checkout with the prior
 // checkout. Whole-line ASCII comments and blank lines after the last go.mod
 // directive have no metadata effect. File keys still use their actual bytes.
 func (b *keyBuilder) workspaceMetadataDigest() ([sha256.Size]byte, error) {
-	mod := filepath.Join(b.root, "go.mod")
-	data, err := b.read(mod)
-	if err != nil {
-		return [sha256.Size]byte{}, err
+	var mod string
+	var data []byte
+	if b.workspaceFile == "" {
+		mod = filepath.Join(b.root, "go.mod")
+		var err error
+		data, err = b.read(mod)
+		if err != nil {
+			return [sha256.Size]byte{}, err
+		}
+		b.checked[mod] = struct{}{}
 	}
-	b.checked[mod] = struct{}{}
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
 	for _, path := range slices.Sorted(maps.Keys(b.workspace)) {
@@ -318,7 +450,8 @@ func trimModuleTrailer(data []byte) []byte {
 }
 
 func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
-	if watch.Within(b.root, path) {
+	if watch.Within(b.root, path) || b.workspaceFile != "" && (path == b.workspaceFile || path == b.workspaceDeclaration || path == b.workspaceFile+".sum" ||
+		slices.ContainsFunc(b.moduleRoots, func(root string) bool { return watch.Within(root, path) })) {
 		return b.workspace
 	}
 	return b.external
@@ -471,6 +604,13 @@ func (b *keyBuilder) module(m *module) (*moduleKey, error) {
 		GoVersion: m.GoVersion, Main: m.Main, Replace: replacement}, nil
 }
 
+func effectiveImport(pkg packageInput, name string) string {
+	if mapped, ok := pkg.ImportMap[name]; ok {
+		return mapped
+	}
+	return name
+}
+
 func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (packageVersion, error) {
 	start := time.Now()
 	defer b.stats.elapsed("verified-input-hashing", start)
@@ -501,6 +641,7 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 	}
 	imports := make(map[string]string, len(pkg.Imports)+len(pkg.ImportMap))
 	for _, imported := range pkg.Imports {
+		imported = effectiveImport(pkg, imported)
 		key, ok := dependencies[imported]
 		if !ok {
 			return packageVersion{}, fmt.Errorf("dependency order is incomplete for %s", imported)

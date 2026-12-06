@@ -55,11 +55,11 @@ func TestObservedSiblingReusesRebasedGraphWithoutGoList(t *testing.T) {
 		}
 		return inputs
 	}
-	first, err := engine.AttachObserved(t.Context(), "left", left, nil, observe(left), true)
+	first, err := engine.AttachObserved(t.Context(), "left", left, nil, observe(left), true, Workspace{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := engine.AttachObserved(t.Context(), "right", right, nil, observe(right), true)
+	second, err := engine.AttachObserved(t.Context(), "right", right, nil, observe(right), true, Workspace{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestObservedSiblingReusesRebasedGraphWithoutGoList(t *testing.T) {
 	}
 	writeDeclarationFixture(t, different, "go.mod", declaration)
 	writeDeclarationFixture(t, different, "sibling.go", strings.Replace(source, "return 1", "return 2", 1))
-	changed, err := engine.AttachObserved(t.Context(), "different", different, nil, observe(different), true)
+	changed, err := engine.AttachObserved(t.Context(), "different", different, nil, observe(different), true, Workspace{})
 	if err != nil {
 		t.Fatal(err)
 	}

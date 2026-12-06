@@ -83,7 +83,20 @@ def replace(root, mutation):
 
 def write_small_files(root, fixture):
     root.mkdir()
-    for relative, content in fixture["files"].items():
+    files = dict(fixture["files"])
+    for package in range(fixture.get("workspacePackagePairs", 0)):
+        name = f"pkg{package:02}"
+        files[f"library/{name}/value.go"] = (
+            f"package {name}\n\n"
+            "type Entry struct { Value int }\n"
+            f"func New() Entry {{ return Entry{{Value: {package}}} }}\n"
+            "func (entry Entry) Next() int { return entry.Value + 1 }\n"
+        )
+        files[f"app/{name}/use.go"] = (
+            f'package {name}\n\nimport "example.test/workspace-library/{name}"\n'
+            f"func Next() int {{ return {name}.New().Next() }}\n"
+        )
+    for relative, content in files.items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
@@ -152,15 +165,33 @@ def diverged_worktrees(prepared, go, revision, count):
                 scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
 
 
+def workspace_patterns(go, root, env, timeout, workspace):
+    if not workspace:
+        return env, manifest()["profile"]["workspacePatterns"]
+    env = dict(env, **scale.profile(root))
+    if env["GOWORK"] == "off":
+        raise ValueError("workspace fixture has no go.work")
+    data = scale.run(go, "work", "edit", "-json", cwd=root, env=env, timeout=timeout)
+    modules = [(root / module["DiskPath"]).resolve() for module in json.loads(data)["Use"]]
+    if not modules or any(not module.is_relative_to(root) for module in modules):
+        raise ValueError("workspace fixture selected a module outside its worktree")
+    return env, [str(module / "...") for module in modules]
+
+
 def prepare(args):
     protocol = manifest()
     fixture = protocol["corpora"][args.corpus]
     prepared = args.prepared
     prepared.mkdir(parents=True)
+    workspace = fixture.get("workspace", False)
     analysis_target = getattr(args, "analysis_target", None)
-    env = environment(prepared, args.go, prepared, offline=False, analysis_target=analysis_target)
+    env = environment(prepared, args.go, prepared, offline=workspace, analysis_target=analysis_target)
     repository = prepared / "repository"
-    if args.corpus == "small":
+    if "files" in fixture:
+        if workspace:
+            timestamp = "2026-01-01T00:00:00Z"
+            env.update(GIT_AUTHOR_DATE=timestamp, GIT_COMMITTER_DATE=timestamp, GIT_DEFAULT_HASH="sha1")
+            (prepared / "modcache").mkdir()
         create_small(repository, fixture, env)
         revision = scale.git(repository, "rev-parse", "HEAD", env=env)
     else:
@@ -172,12 +203,16 @@ def prepare(args):
         scale.git(repository, "checkout", "--quiet", "--detach", "FETCH_HEAD", env=env)
         if scale.git(repository, "rev-parse", "HEAD", env=env) != revision:
             raise ValueError("prepared repository differs from the frozen revision")
-    pattern = protocol["profile"]["workspacePatterns"]
-    scale.run(args.go, "mod", "download", cwd=repository, env=env, timeout=args.timeout)
-    scale.run(args.go, "list", "-deps", "-export", *pattern, cwd=repository, env=env, timeout=args.timeout)
-    if args.index_tests:
-        scale.run(args.go, "list", "-deps", "-test", "-export", *pattern,
-                  cwd=repository, env=env, timeout=args.timeout)
+    def prepare_exports(root):
+        selected_env, pattern = workspace_patterns(args.go, root, env, args.timeout, workspace)
+        scale.run(args.go, "list", "-deps", "-export", *pattern, cwd=root, env=selected_env, timeout=args.timeout)
+        if args.index_tests:
+            scale.run(args.go, "list", "-deps", "-test", "-export", *pattern,
+                      cwd=root, env=selected_env, timeout=args.timeout)
+
+    if not workspace:
+        scale.run(args.go, "mod", "download", cwd=repository, env=env, timeout=args.timeout)
+    prepare_exports(repository)
     for number in range(1, protocol["comparison"]["initialWorktrees"] + 1):
         add_worktree(repository, prepared / f"w{number:02}", revision, env)
     for name, mutations in fixture["variants"].items():
@@ -185,10 +220,7 @@ def prepare(args):
         add_worktree(repository, root, revision, env)
         for mutation in mutations:
             replace(root, mutation)
-        scale.run(args.go, "list", "-deps", "-export", *pattern, cwd=root, env=env, timeout=args.timeout)
-        if args.index_tests:
-            scale.run(args.go, "list", "-deps", "-test", "-export", *pattern,
-                      cwd=root, env=env, timeout=args.timeout)
+        prepare_exports(root)
     result = {"corpus": args.corpus, "revision": revision, "manifestSHA256": scale.digest(MANIFEST)}
     if analysis_target:
         result["analysisTarget"] = analysis_target
@@ -225,10 +257,11 @@ def verify_prepared(prepared, corpus, analysis_target=None):
     return info
 
 
-def source_files(go, root, env, tags, timeout, tests=False):
+def source_files(go, root, env, tags, timeout, tests=False, workspace=False):
     # Discovery is oracle setup. It does not warm a measured arm's build cache.
+    env, patterns = workspace_patterns(go, root, env, timeout, workspace)
     output = scale.run(go, "list", "-json=Dir,GoFiles,TestGoFiles,XTestGoFiles", "-tags=" + ",".join(tags),
-                       *manifest()["profile"]["workspacePatterns"], cwd=root, env=env, timeout=timeout)
+                       *patterns, cwd=root, env=env, timeout=timeout)
     decoder = json.JSONDecoder()
     files = set()
     while output:
@@ -313,14 +346,15 @@ def normalize(root, selected, items):
 
 
 class Native:
-    def __init__(self, peer, root, tags, include_tests=False):
+    def __init__(self, peer, root, tags, include_tests=False, workspace=False):
         self.peer = peer
         self.root = root
         self.tags = tags
         self.include_tests = include_tests
+        self.env = scale.profile(root) if workspace else None
 
     def initialize(self):
-        return self.peer.initialize(self.root, options={"buildFlags": ["-tags=" + ",".join(self.tags)]})
+        return self.peer.initialize(self.root, env=self.env, options={"buildFlags": ["-tags=" + ",".join(self.tags)]})
 
     def query(self, query, point):
         source = (self.root / query["file"]).as_uri()
@@ -372,16 +406,16 @@ def as_location(root, span):
 
 
 @contextmanager
-def oracle(args, env, root, tags):
+def oracle(args, env, root, tags, workspace=False):
     with scale.lsp(args, env, root, "independent", root, None) as peer:
-        native = Native(peer, root, tags, args.index_tests)
+        native = Native(peer, root, tags, args.index_tests, workspace)
         native.initialize()
         yield native
 
 
-def oracle_answers(args, env, root, queries, tags, extra_files=()):
-    selected = source_files(args.go, root, env, tags, args.timeout, args.index_tests) | set(extra_files)
-    with oracle(args, env, root, tags) as native:
+def oracle_answers(args, env, root, queries, tags, extra_files=(), workspace=False):
+    selected = source_files(args.go, root, env, tags, args.timeout, args.index_tests, workspace) | set(extra_files)
+    with oracle(args, env, root, tags, workspace) as native:
         answers = [comparable(root, selected, native.query(query, query_point(root, query)[1])) for query in queries]
     return selected, answers
 
@@ -427,7 +461,7 @@ def precompute(args, run):
     result = {}
     for variant in fixture["variants"]:
         root = args.prepared / variant
-        selected, answers = oracle_answers(args, env, root, fixture["queries"], ())
+        selected, answers = oracle_answers(args, env, root, fixture["queries"], (), workspace=fixture.get("workspace", False))
         result[variant] = {"selected": sorted(selected), "answers": answers}
         negative_verifier_controls(root, selected, answers[0], args.prepared / "w01")
     return result

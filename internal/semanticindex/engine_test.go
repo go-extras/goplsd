@@ -238,16 +238,16 @@ func TestObservedAttachReadsMissesAndUsesDigestsForHits(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeIndexedFile(t, root, strings.Replace(source, "return 1", "return 2", 1))
-	_, err = engine.AttachObserved(t.Context(), "changed-miss", root, nil, inputs, false)
+	_, err = engine.AttachObserved(t.Context(), "changed-miss", root, nil, inputs, false, Workspace{})
 	if !errors.Is(err, ErrInputsChanged) {
 		t.Fatalf("cache miss parsed input that differed from the observation: %v", err)
 	}
 	writeIndexedFile(t, root, source)
-	cold, err := engine.AttachObserved(t.Context(), "cold", root, nil, inputs, false)
+	cold, err := engine.AttachObserved(t.Context(), "cold", root, nil, inputs, false, Workspace{})
 	if err != nil || cold.Work.TypeChecks != 1 || cold.Work.LogicalBytesRead != int64(len(source)+len(declaration)) {
 		t.Fatalf("cache miss did not read and verify source bytes: work=%+v, error=%v", cold.Work, err)
 	}
-	warm, err := engine.AttachObserved(t.Context(), "warm", root, nil, inputs, false)
+	warm, err := engine.AttachObserved(t.Context(), "warm", root, nil, inputs, false, Workspace{})
 	if err != nil || warm.Work.Hits != 1 || warm.Work.TypeChecks != 0 || warm.Work.ObservedKeyBytes != int64(len(source)) || warm.Work.LogicalBytesRead != int64(len(declaration)) {
 		t.Fatalf("cache hit reread selected source bytes: work=%+v, error=%v", warm.Work, err)
 	}

@@ -70,6 +70,13 @@ oracle record the target, and the benchmark checks the reported scope of each
 indexed response. The default commands retain the frozen Linux-amd64 profile.
 The [analysis target measurements](indexed-target-measurements.md) document a
 matched-scope small fixture run for all five targets.
+Indexed MCP also supports explicit and discovered `go.work` selections with
+multiple main modules. For workspace-specific reproduction, set
+`GOPLSD_QUALIFICATION_MANIFEST=research/qualification/go-work-corpus.json`
+for the fixture, independent oracle, and replay commands. Select
+`--variant membership` to replace the last identical worktree with one that
+selects an extra module. The frozen single-module qualification uses its original
+manifest. See the [indexed workspace measurements](indexed-go-work-results.md).
 Add `--index-tests` to register a test-inclusive indexed profile. Direct gopls
 arms keep their ordinary unfiltered test scope, so attach, memory, and edit
 costs are comparable to the expanded indexed graph. Omit the flag for the
