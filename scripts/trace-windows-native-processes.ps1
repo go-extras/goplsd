@@ -25,6 +25,7 @@ if ($Phase -eq 'Start') {
 $probePID = 0
 $probeExit = $null
 try {
+    $env:APPDATA = Join-Path $env:RUNNER_TEMP 'goplsd-probe-appdata'
     $probe = Start-Process -FilePath $env:GOPLSD_TEST_PRIVATE_GOPLS -ArgumentList 'version' -PassThru -NoNewWindow `
         -RedirectStandardOutput (Join-Path $traceDirectory 'probe.out') `
         -RedirectStandardError (Join-Path $traceDirectory 'probe.err')
@@ -76,14 +77,18 @@ try {
             $started[$processID] = $role
             $rows.Add([ordered] @{ at = $utc; event = 'start'; pid = $processID; parent = $parentID; role = $role })
         } elseif ($started.ContainsKey($processID)) {
-            $rows.Add([ordered] @{ at = $utc; event = 'stop'; pid = $processID; role = $started[$processID] })
+            $item = [ordered] @{ at = $utc; event = 'stop'; pid = $processID; role = $started[$processID] }
+            if ($fields['ExitCode'] -match '^(?:-?[0-9]+|0x[0-9a-f]+)$') {
+                $item['exitCode'] = $fields['ExitCode']
+            }
+            $rows.Add($item)
             $started.Remove($processID)
         }
     }
 
     # Publish only the allowlisted roles and process relationships. Raw ETL
     # and command lines never leave the ephemeral runner.
-    [ordered] @{ calibrationPID = $probePID; calibrationExit = $probeExit; events = $rows } |
+    [ordered] @{ mode = $env:PROBE_TELEMETRY_MODE; calibrationPID = $probePID; calibrationExit = $probeExit; events = $rows } |
         ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8NoBOM 'dist/native-windows-processes.json'
     $probeEvents = @($rows | Where-Object { $_.pid -eq $probePID -and $_.role -eq 'backend' })
     if ($probeExit -ne 0 -or @($probeEvents | Where-Object event -eq 'start').Count -ne 1 -or
