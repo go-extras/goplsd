@@ -72,10 +72,10 @@ The [reduced observations](../research/qualification/results/editor-progress-fen
 retain per-edit timings, semantic digests, resource samples, and stage
 durations.
 
-The native regressions passed with the macOS ARM64 qualified backend.
-The full macOS pair was stopped before the broker launched because the
-machine had fewer than 2,500 available system file descriptors. Its
-before-and-after latency, CPU, and memory results remain pending.
+The native regressions passed with the macOS ARM64 qualified backend. An early
+macOS attempt stopped before launch because fewer than 2,500 system file
+descriptors were available. The [completed macOS pair](#macos-physical-footprint-pair)
+used a guarded local run with sufficient descriptor headroom.
 
 ### Linux proportional memory, reverse order
 
@@ -208,6 +208,54 @@ remains unknown. This series covered only the second public corpus and used
 the prior goplsd build as its control. The [reduced observations](../research/qualification/results/editor-progress-fence-linux-amd64.json)
 include each batch latency and the observed proof counts.
 
+### macOS physical footprint pair
+
+The five-minute macOS ARM64 pair ran on the same pinned `golang/tools` fixture
+with ten indexed agents and one editor holding an unsaved overlay. The
+[baseline package](https://github.com/go-extras/goplsd/actions/runs/47538922711/artifacts/15941537166)
+at `d791310` used backend `.2`. The
+[candidate package](https://github.com/go-extras/goplsd/actions/runs/47550752623/artifacts/15945778226)
+at `f11b569` used `.3`. Both used Go 1.27.4, `GOMAXPROCS=3`, and a soft and hard
+limit of 224 descriptors per process. The worktrees were on APFS. The baseline
+ran first, and both cells used prepared Go caches and fresh native runtime
+caches. Host load was uncontrolled.
+
+| Observation | `.2` baseline | `.3` candidate |
+| --- | ---: | ---: |
+| Reconciliation timeouts | 6 | 0 |
+| Successful reconciliations recorded at or above 1 s | 1 | 0 |
+| Interactive editor lookup, median (range), 9 observations | 65.66 ms (6.55–333.36) | 0.68 ms (0.41–24.92) |
+| Editor lookup after idle | 60.17 ms | 10.03 ms |
+| Verified source edits | 1,740 | 1,830 |
+| Median verified agent edit query | 134.61 ms | 139.54 ms |
+| Product process-tree CPU during churn | 289.88 CPU-s | 419.74 CPU-s |
+| Median physical footprint at start | 1,013.4 MiB | 1,008.5 MiB |
+| Median physical footprint at end | 683.6 MiB | 829.9 MiB |
+| Median physical footprint after 5 s idle | 685.6 MiB | 830.4 MiB |
+| Peak sampled physical footprint | 1,367.5 MiB | 1,219.4 MiB |
+| Median native backend footprint after 5 s idle | 448.6 MiB | 607.0 MiB |
+| Peak sampled product-tree open descriptors | 161 | 187 |
+
+The native fence consumed 29,784–29,930 ms in all six timed-out reconciliations.
+Five surfaced in that stage and one surfaced during final observation. The
+candidate recorded zero timeouts and zero successful reconciliations at or above
+one second. Both arms completed without a semantic or harness failure. Every
+verified edit retained its index epoch, all ten agents matched their independent
+oracle after idle, and the editor still resolved its unsaved declaration.
+
+The candidate used 44.8% more CPU while completing 5.2% more edits. Indexed
+work from reopen through idle rose from 1,740 to 1,840 inventory scans and from
+991 to 1,046 type checks. There were zero new metadata jobs in either arm. These
+counts describe the completed workload and leave the CPU increase unattributed.
+Most of the difference in after-idle footprint was in the native backend. Its
+footprint rose by 158.4 MiB while the broker's footprint fell by 13.7 MiB.
+The after-idle values use two samples per arm. The resource guard recorded at
+least 265,145 free system descriptors throughout the measured pair.
+
+The [reduced macOS observations](../research/qualification/results/editor-progress-fence-darwin-arm64.json.gz)
+retain per-edit timings, the foreground overlay samples, stage timings, guard
+samples, and physical footprint by process role. This is one matched pair.
+
 ### Linux frozen agent qualification with backend `.3`
 
 The later Linux amd64 primary-corpus measurements for #146 used the qualified
@@ -223,9 +271,8 @@ measures a separate workload with a live overlay.
 | Individual queries | All four definition and references cohorts were below the 300 ms limit. Indexed p95 ranged from 160.00 to 203.79 ms. |
 
 Every compared answer matched the independent native oracle. The qualification
-records the filesystem proof modes and retained raw cohorts. The matched
-macOS editor churn rerun and its CPU and physical footprint comparison remain
-pending. [Primary-corpus qualification](indexed-target-measurements.md#ten-clean-worktrees-against-retained-shared-gopls).
+records the filesystem proof modes and retained raw cohorts.
+[Primary-corpus qualification](indexed-target-measurements.md#ten-clean-worktrees-against-retained-shared-gopls).
 
 ## Original stage attribution
 
@@ -326,8 +373,14 @@ python3 scripts/scale_indexed_churn.py x-tools \
   --editor-log "$editor_log" --output "$raw" --smoke
 ```
 
-The five-minute run is a bounded diagnostic, not the two-hour retention
-qualification. It deliberately removes the one-second edit pacing to make the
+On macOS, use `--runtime-parent` with a short, owned directory so native Unix
+socket paths fit the platform limit. Use the same prepared Go caches for both
+arms. The macOS pair used a product-tree guard sampled every 250 ms, a start
+floor of 30,000 system descriptors, a stop floor of 25,000, a maximum drop of
+1,000, and a 3 GiB footprint stop.
+
+The five-minute run is a bounded diagnostic for the synchronization fence.
+The two-hour retention qualification is a separate workload. It deliberately removes the one-second edit pacing to make the
 queueing failure repeatable. Heavy profiling was not enabled, and the stage
 timers use the ordinary production calls.
 
