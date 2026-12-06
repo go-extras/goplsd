@@ -321,9 +321,10 @@ func (s *Store) Root(ctx context.Context, name string) (result Root, err error) 
 // databases and keeps going after an error.
 //
 // A namespace's lock file stays, and so does a database whose lock cannot
-// be taken. Removing a lock file while another process has it open but not
-// yet locked could give two processes the same database.
-func (s *Store) PruneNamespaces(keep int) (removed []string, err error) {
+// be taken or whose journal cannot be checkpointed. Removing a lock file
+// while another process has it open but not yet locked could give two
+// processes the same database.
+func (s *Store) PruneNamespaces(ctx context.Context, keep int) (removed []string, err error) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return nil, err
@@ -358,7 +359,7 @@ func (s *Store) PruneNamespaces(keep int) (removed []string, err error) {
 		return cmp.Or(b.opened.Compare(a.opened), strings.Compare(a.base, b.base))
 	})
 	for _, other := range others {
-		gone, err := pruneNamespace(other.base, &keep)
+		gone, err := pruneNamespace(ctx, other.base, other.opened, &keep)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("prune %s: %w", filepath.Base(other.base), err))
 		}
@@ -370,8 +371,9 @@ func (s *Store) PruneNamespaces(keep int) (removed []string, err error) {
 }
 
 // pruneNamespace removes the database of one unused namespace once keep
-// other unused namespaces have been kept.
-func pruneNamespace(base string, keep *int) (gone bool, err error) {
+// other unused namespaces have been kept. opened is the namespace's last
+// opening as listed.
+func pruneNamespace(ctx context.Context, base string, opened time.Time, keep *int) (gone bool, err error) {
 	lock, err := openPrivateFile(base + ".lock")
 	if err != nil {
 		return false, err
@@ -383,9 +385,21 @@ func pruneNamespace(base string, keep *int) (gone bool, err error) {
 		return false, err
 	}
 	defer func() { err = errors.Join(err, filelock.Unlock(lock)) }()
+	if info, err := lock.Stat(); err != nil || !info.ModTime().Equal(opened) {
+		// Opened since it was listed, so its rank is stale: keep it until
+		// the next prune.
+		return false, err
+	}
 	if *keep > 0 {
 		*keep--
 		return false, nil
+	}
+	// A WAL left by a killed owner holds committed transactions, and an
+	// interrupted checkpoint leaves the database incomplete without it.
+	// Checkpointing first makes the database whole on its own, so a removal
+	// that stops partway cannot leave a damaged database behind.
+	if err := checkpoint(ctx, base+".db"); err != nil {
+		return false, err
 	}
 	// The journal goes first: SQLite could replay a stale WAL into a new
 	// database created at the same path.
@@ -395,6 +409,23 @@ func pruneNamespace(base string, keep *int) (gone bool, err error) {
 		}
 	}
 	return true, nil
+}
+
+// checkpoint moves a database's WAL into the database and truncates it.
+func checkpoint(ctx context.Context, path string) (err error) {
+	db, err := sql.Open("sqlite", path+"?_busy_timeout=1000")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	var busy, frames, moved int
+	if err := db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &moved); err != nil {
+		return fmt.Errorf("checkpoint: %w", err)
+	}
+	if busy != 0 {
+		return errors.New("checkpoint: the database is busy")
+	}
+	return nil
 }
 
 // Close closes the database and releases ownership.

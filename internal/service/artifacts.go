@@ -70,7 +70,7 @@ func openPersisterIn(ctx context.Context, dir, namespace string, logger *slog.Lo
 	}
 	// A database that cannot be removed now is tried again at the next
 	// start; it does not stop this build from using its own.
-	removed, err := store.PruneNamespaces(retainedNamespaces)
+	removed, err := store.PruneNamespaces(ctx, retainedNamespaces)
 	if len(removed) > 0 {
 		names := make([]string, len(removed))
 		for i, path := range removed {
