@@ -308,7 +308,7 @@ jobs:
           # Leave no intentional skip for that test in the native smoke log.
           go test "${race[@]}" -json -count=1 -timeout=12m -skip '^TestNativeSoak$' ./internal/... >"dist/native-$TARGET.jsonl" || status=$?
           if [[ "$status" != 0 ]]; then
-            tail -100 "dist/native-$TARGET.jsonl"
+            python scripts/report-native-test-failure.py "dist/native-$TARGET.jsonl" || tail -100 "dist/native-$TARGET.jsonl" || true
             exit "$status"
           fi
       - name: Run the sustained workload for one minute
@@ -332,7 +332,7 @@ jobs:
           echo "seed $GOPLSD_SOAK_SEED"
           go test "${race[@]}" -json -count=1 -timeout=10m -run '^TestNativeSoak$' ./internal/service >"$RUNNER_TEMP/soak-smoke-$TARGET.jsonl" || status=$?
           if [[ "$status" != 0 ]]; then
-            tail -100 "$RUNNER_TEMP/soak-smoke-$TARGET.jsonl"
+            python scripts/report-native-test-failure.py "$RUNNER_TEMP/soak-smoke-$TARGET.jsonl" || tail -100 "$RUNNER_TEMP/soak-smoke-$TARGET.jsonl" || true
             exit "$status"
           fi
       - name: Run the recorded-seed sustained workload
@@ -365,7 +365,7 @@ jobs:
           fi
           go test "${race[@]}" -json -count=1 -timeout=35m -run '^TestNativeSoak$' ./internal/service >"dist/soak-tests-$TARGET.jsonl" || status=$?
           if [[ "$status" != 0 ]]; then
-            tail -100 "dist/soak-tests-$TARGET.jsonl"
+            python scripts/report-native-test-failure.py "dist/soak-tests-$TARGET.jsonl" || tail -100 "dist/soak-tests-$TARGET.jsonl" || true
             exit "$status"
           fi
       - name: Record immutable package evidence and reject missing native gates
