@@ -15,6 +15,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/filelock"
 )
 
 func registryFixture(t *testing.T) (*Registry, string) {
@@ -293,10 +294,10 @@ func TestRegistryHeldLockHonorsDeadlineAndLeavesPriorState(t *testing.T) {
 	file, err := os.OpenFile(filepath.Join(directory, "registry.lock"), os.O_RDWR, 0)
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() { c.Check(file.Close(), qt.IsNil) })
-	locked, err := tryLock(file)
+	locked, err := filelock.TryLock(file)
 	c.Assert(err, qt.IsNil)
 	c.Assert(locked, qt.IsTrue)
-	t.Cleanup(func() { c.Check(unlock(file), qt.IsNil) })
+	t.Cleanup(func() { c.Check(filelock.Unlock(file), qt.IsNil) })
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	_, err = r.Remove(ctx, p.ID, p.Revision)
