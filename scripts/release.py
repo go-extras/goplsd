@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import uuid
 import zipfile
 
 
@@ -290,6 +291,21 @@ def sibling(directory, name):
     return Path(directory) / name
 
 
+def notarization_uuid(value):
+    # Apple may use different letter case in the submit response and job log.
+    # Compare parsed UUIDs, accepting only canonical 8-4-4-4-12 text, without
+    # rewriting either retained response or its digest-bound log bytes.
+    if not isinstance(value, str):
+        raise ValueError("Apple notarization ID must be a canonical UUID")
+    try:
+        parsed = uuid.UUID(value)
+    except ValueError as error:
+        raise ValueError("Apple notarization ID must be a canonical UUID") from error
+    if str(parsed) != value.lower():
+        raise ValueError("Apple notarization ID must be a canonical UUID")
+    return parsed
+
+
 def verify_macos_evidence(directory, manifest, archive_name, checksum, evidence):
     """Check retained unsigned input and native checks of the exact signed ZIP.
 
@@ -321,14 +337,14 @@ def verify_macos_evidence(directory, manifest, archive_name, checksum, evidence)
             or evidence.get("teamID") != APPLE_TEAM_ID or evidence.get("identity") != APPLE_IDENTITY):
         raise ValueError("macOS authentication evidence does not identify this archive/publisher")
     notary = evidence.get("notarization", {})
-    submission = notary.get("id", "")
-    if not re.fullmatch(r"[0-9a-fA-F-]{36}", submission) or notary.get("status") != "Accepted":
+    submission = notarization_uuid(notary.get("id", ""))
+    if notary.get("status") != "Accepted":
         raise ValueError("macOS notarization did not finish with Accepted")
     log_path = sibling(directory, notary.get("log", ""))
     if digest(log_path) != notary.get("logSHA256"):
         raise ValueError("Notarization log digest mismatch")
     log = read_json(log_path)
-    if (log.get("jobId") != submission or log.get("status") != "Accepted"
+    if (notarization_uuid(log.get("jobId", "")) != submission or log.get("status") != "Accepted"
             or log.get("sha256") != checksum or log.get("archiveFilename") != archive_name):
         raise ValueError("Apple notarization log does not describe the final signed ZIP")
     tickets = log.get("ticketContents", [])

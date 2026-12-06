@@ -316,6 +316,47 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 release.verify_macos_evidence(self.root, manifest, archive.name, release.digest(archive), changed)
 
+    def test_notary_submission_uuid_ignores_case_without_changing_raw_evidence(self):
+        archive, _, manifest = self.signed_bundle("darwin/arm64")
+        evidence = release.read_json(self.root / "macos-auth-darwin-arm64.json")
+        log_path = self.root / evidence["notarization"]["log"]
+        log = release.read_json(log_path)
+        submission = "2efe2940-efaf-4f2a-8f5a-8f77715f7a95"
+        evidence["notarization"]["id"] = submission
+        log["jobId"] = submission.upper()
+        raw_log = release.encoded(log)
+        log_path.write_bytes(raw_log)
+        evidence["notarization"]["logSHA256"] = release.digest(log_path)
+        original_evidence = copy.deepcopy(evidence)
+        release.verify_macos_evidence(self.root, manifest, archive.name, release.digest(archive), evidence)
+        self.assertEqual(log_path.read_bytes(), raw_log)
+        self.assertEqual(evidence, original_evidence)
+
+    def test_notary_submission_uuid_rejects_malformed_and_different_ids(self):
+        archive, _, manifest = self.signed_bundle("darwin/arm64")
+        original = release.read_json(self.root / "macos-auth-darwin-arm64.json")
+        log_path = self.root / original["notarization"]["log"]
+        original_log = release.read_json(log_path)
+        malformed = ("-" * 36, "1" * 36, "11111111222233334444555555555555", "{11111111-2222-3333-4444-555555555555}", None)
+        for field in ("submission", "log", "both"):
+            for value in malformed:
+                evidence = copy.deepcopy(original)
+                log = copy.deepcopy(original_log)
+                if field in ("submission", "both"):
+                    evidence["notarization"]["id"] = value
+                if field in ("log", "both"):
+                    log["jobId"] = value
+                log_path.write_bytes(release.encoded(log))
+                evidence["notarization"]["logSHA256"] = release.digest(log_path)
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    release.verify_macos_evidence(self.root, manifest, archive.name, release.digest(archive), evidence)
+        evidence = copy.deepcopy(original)
+        log = dict(original_log, jobId="AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE")
+        log_path.write_bytes(release.encoded(log))
+        evidence["notarization"]["logSHA256"] = release.digest(log_path)
+        with self.assertRaisesRegex(ValueError, "does not describe"):
+            release.verify_macos_evidence(self.root, manifest, archive.name, release.digest(archive), evidence)
+
     def test_signed_manifest_rejects_another_publisher_and_reproducibility_claim(self):
         _, _, original = self.signed_bundle("darwin/arm64")
         for field, value in (("teamID", "AAAAAAAAAA"), ("identity", "Developer ID Application: Another company")):

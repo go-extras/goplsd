@@ -137,8 +137,7 @@ def notarize(package, keychain, profile):
     response_path.write_text(completed.stdout, encoding="utf-8")
     response = release.strict_json(completed.stdout)
     submission = response.get("id", "")
-    if not re.fullmatch(r"[0-9a-fA-F-]{36}", submission):
-        raise ValueError("Apple did not return a notarization submission ID")
+    release.notarization_uuid(submission)
     log_path = archive.parent / f"notary-log-{tag}.json"
     if response.get("status") in ("Accepted", "Invalid", "Rejected"):
         log_path.write_text(command("xcrun", "notarytool", "log", submission, *authentication), encoding="utf-8")
