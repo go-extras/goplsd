@@ -27,20 +27,26 @@ SAVE_PHASE_SECONDS = 6
 PROBE = Path("goplsddiagnosticprobe/probe.go")
 CORPUS = Path(__file__).resolve().parents[1] / "research/qualification/open-corpus.json"
 CLEAN = "package goplsddiagnosticprobe\n\nfunc Value() int { return 1 }\n"
+IMPORTED_CLEAN = ('package goplsddiagnosticprobe\n\nimport "go/token"\n\n'
+                  'func Value() int { return int(token.Pos(1)) }\n')
+EXPERIMENT_TOOL = "goplsd_experiment_file_diagnostics"
 
 
-def variant(state, agent):
+def variant(state, agent, use_import=False):
+    clean = IMPORTED_CLEAN if use_import else CLEAN
+    expression = "int(token.Pos(1))" if use_import else "1"
     if state == "syntax":
         marker = f"SyntaxWorktree{agent}"
-        return CLEAN.replace("return 1", f"return 1 {marker}"), marker
+        return clean.replace(f"return {expression}", f"return {expression} {marker}"), marker
     if state == "type":
         marker = f"UndefinedWorktree{agent}"
-        return CLEAN.replace("return 1", f"return {marker}"), marker
+        replacement = f"{expression} + {marker}" if use_import else marker
+        return clean.replace(f"return {expression}", f"return {replacement}"), marker
     if state == "import":
         marker = f"goplsd-probe-worktree{agent}"
-        source = CLEAN.replace("\n\n", f'\n\nimport _ "example.invalid/{marker}"\n\n', 1)
+        source = clean.replace("\n\n", f'\n\nimport _ "example.invalid/{marker}"\n\n', 1)
         return source, marker
-    return CLEAN, "No diagnostics"
+    return clean, "No diagnostics"
 
 
 def definition_oracle(args, env, runtime, root, query):
@@ -70,6 +76,8 @@ def navigate(peer, root, query, expected):
 
 
 def diagnose(peer, path, state, agent, args, marker):
+    if args.tool == EXPERIMENT_TOOL:
+        return diagnose_candidate(peer, path, state, marker)
     started = time.monotonic_ns()
     arguments = {"file": str(path)} if args.tool == "go_file_diagnostics" else {"files": [str(path)]}
     result = call(peer, args.tool, arguments)
@@ -84,8 +92,36 @@ def diagnose(peer, path, state, agent, args, marker):
     return {"callMs": elapsed, "resultSHA256": scale.semantic_digest(normalized), "spans": spans}
 
 
+def diagnose_candidate(peer, path, state, marker):
+    started = time.monotonic_ns()
+    result = call(peer, EXPERIMENT_TOOL, {"uri": path.as_uri()})
+    elapsed = request_path.millis(started)
+    body = result["structuredContent"]
+    if body["engine"] != "shared-index" or body["coverage"] != "syntax-undefined-and-missing-import":
+        raise ValueError(f"unexpected experimental diagnostics route for {state}")
+    payload = body["result"]
+    diagnostics = payload["diagnostics"]
+    kind = {"syntax": "syntax", "type": "type", "import": "missing-import"}.get(state)
+    if kind is None:
+        if diagnostics:
+            raise ValueError("the candidate reported a diagnostic after recovery")
+    elif len(diagnostics) != 1 or diagnostics[0]["kind"] != kind or marker not in diagnostics[0]["message"]:
+        raise ValueError(f"the candidate returned the wrong {state} diagnostic")
+    if state in ("clean", "type") and payload["borrowedImports"] != 1:
+        raise ValueError("the candidate did not borrow the selected dependency export")
+    spans = []
+    for diagnostic in diagnostics:
+        span = diagnostic["span"]
+        if span["File"] != PROBE.as_posix():
+            raise ValueError("the candidate returned a diagnostic outside the requested file")
+        spans.append([str(span[key]) for key in ("StartLine", "StartColumn", "EndLine", "EndColumn")] + ["Error"])
+    return {"callMs": elapsed, "resultSHA256": scale.semantic_digest(payload),
+            "spans": spans, "borrowedImports": payload["borrowedImports"],
+            "compilerExports": payload["compilerExports"]}
+
+
 def edit(peer, diagnostic_peer, root, query, expected, state, agent, args):
-    source, marker = variant(state, agent)
+    source, marker = variant(state, agent, args.candidate_broker is not None)
     path = root / PROBE
     started = time.monotonic_ns()
     path.write_text(source, encoding="utf-8")
@@ -146,7 +182,7 @@ def cell(args, env, runtime, registration, roots, query, expected, row):
             if row["beforeNative"]["nativeSessions"] or row["beforeNative"]["indexedContexts"] != len(roots):
                 raise ValueError("unexpected initial hybrid topology")
             row["cpuBeforeNative"] = cpu_sample(tree)
-            diagnostics = row["arm"] == "diagnostics"
+            diagnostics = row["arm"] != "navigation"
             diagnostic_clients = [None] * len(roots)
             started = time.monotonic_ns()
             if diagnostics:
@@ -174,8 +210,9 @@ def cell(args, env, runtime, registration, roots, query, expected, row):
             row["editsWallMs"] = request_path.millis(started)
             row["cpuAfterEdits"] = cpu_sample(tree)
             row["beforeIdle"] = topology(args, runtime, env)
-            if (row["beforeIdle"]["nativeSessions"] != len(roots) * diagnostics
-                    or row["beforeIdle"]["nativeClients"] != len(roots) * diagnostics * split):
+            native = diagnostics and args.tool != EXPERIMENT_TOOL
+            if (row["beforeIdle"]["nativeSessions"] != len(roots) * native
+                    or row["beforeIdle"]["nativeClients"] != len(roots) * native * split):
                 raise ValueError("unexpected native session or client count after churn")
             row["idle"] = []
             for _ in range(5):
@@ -206,6 +243,10 @@ def run(args):
               "tool": args.tool, "diagnosticConnection": "split" if args.tool == "go_file_diagnostics" else "hybrid",
               "initialPhaseSeconds": INITIAL_PHASE_SECONDS, "savePhaseSeconds": SAVE_PHASE_SECONDS,
               "freshNativeDiskCachePerCell": True, "profile": "linux/amd64, indexTests, GOWORK=off", "cells": []}
+    arms = ARMS
+    if args.candidate_broker:
+        report["candidateBrokerSHA256"] = scale.digest(args.candidate_broker)
+        arms = ("diagnostics", "candidate")
     with tempfile.TemporaryDirectory(prefix="goplsd-diag-", dir="/private/tmp") as directory:
         temporary = Path(directory)
         registration = temporary / "main"
@@ -214,25 +255,34 @@ def run(args):
         for root in roots:
             scale.git(registration, "worktree", "add", "--quiet", "--detach", root, corpus["revision"], env=env)
             (root / PROBE).parent.mkdir()
-            (root / PROBE).write_text(CLEAN, encoding="utf-8")
+            (root / PROBE).write_text(variant("clean", 1, args.candidate_broker is not None)[0], encoding="utf-8")
         oracle_runtime = temporary / "oracle"
         oracle_runtime.mkdir(mode=0o700)
         query = corpus["queries"][0]
         expected = definition_oracle(args, isolated_home(env, oracle_runtime), oracle_runtime, roots[0], query)
         for repetition in range(args.repetitions):
-            for arm in (ARMS if repetition % 2 == 0 else ARMS[::-1]):
+            for arm in (arms if repetition % 2 == 0 else arms[::-1]):
                 runtime = temporary / f"{repetition}-{arm}"
                 runtime.mkdir(mode=0o700)
                 row = {"arm": arm, "repetition": repetition + 1}
                 report["cells"].append(row)
                 print(f"round {repetition + 1}: {arm}", flush=True)
                 try:
-                    cell(args, isolated_home(env, runtime), runtime, registration, roots, query, expected, row)
+                    selected = args
+                    if arm == "candidate":
+                        selected = argparse.Namespace(**(vars(args) | {"broker": args.candidate_broker, "tool": EXPERIMENT_TOOL}))
+                    cell(selected, isolated_home(env, runtime), runtime, registration, roots, query, expected, row)
                 except (*scale.MEASUREMENT_ERRORS, KeyboardInterrupt) as exc:
                     row.update(outcome="failed", failure=type(exc).__name__)
                     raise
                 finally:
                     scale.dump(args.output, report)
+            if args.candidate_broker:
+                first, second = report["cells"][-2:]
+                if [row["diagnostic"]["spans"] for row in first["edits"]] != [row["diagnostic"]["spans"] for row in second["edits"]]:
+                    report["oracleMismatch"] = repetition + 1
+                    scale.dump(args.output, report)
+                    raise ValueError("the candidate and the native diagnostic ranges differed")
 
 
 def main():
@@ -241,6 +291,7 @@ def main():
         parser.add_argument("--" + flag, type=Path, required=True)
     for flag in ("broker", "backend"):
         parser.add_argument("--" + flag, type=scale.absolute_program, required=True)
+    parser.add_argument("--candidate-broker", type=scale.absolute_program)
     parser.add_argument("--go", default="go")
     parser.add_argument("--agents", type=int, choices=(1, 3), default=3)
     parser.add_argument("--repetitions", type=int, choices=(1, 2), default=2)
@@ -250,6 +301,8 @@ def main():
         parser.error("requires the Darwin ARM64 process-tree sampler")
     if args.output.exists() or resource.getrlimit(resource.RLIMIT_NOFILE)[0] > 512:
         parser.error("select a new output file and set the soft descriptor limit to 512 or fewer")
+    if args.candidate_broker and args.tool != "go_file_diagnostics":
+        parser.error("compare the candidate against the file-scoped native control")
     args.source = args.source.resolve()
     args.manifest = args.manifest.resolve()
     args.go = scale.resolve_go(args.go)

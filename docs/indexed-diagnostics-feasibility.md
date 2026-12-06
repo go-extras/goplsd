@@ -146,6 +146,21 @@ publication. The baseline establishes the case for testing reuse. A product
 recommendation requires the separate paired candidate comparison and its
 correctness checks.
 
+The [experimental broker patch](../research/goplsd-patches/experimental-file-diagnostics.patch)
+implements this probe on `906435a`. It checks syntax errors and undefined
+identifiers in a single selected file. For a single added import, it reports
+an error only when the pinned Go SDK confirms that the module graph cannot
+supply that exact path. Other import changes, package membership changes,
+and uncovered type errors return an explicit refusal. The file query
+borrows dependency exports from the last valid graph and verifies the live
+checkout before checking the file and before handing off its result.
+
+The matched candidate comparison adds the same `go/token` import to both arms.
+The experimental arm must borrow that export even after a syntax error is
+fixed. The driver checks the native and candidate ranges for each save.
+The prior native observations used a smaller probe, so the candidate
+comparison collects its own paired native control.
+
 ## Reproduce the native controls
 
 Prepare the pinned public checkout and the qualified backend from the
@@ -166,4 +181,21 @@ python3 scripts/scale_saved_diagnostics.py --source "$corpus" --go "$go" \
 python3 scripts/scale_saved_diagnostics.py --source "$corpus" --go "$go" \
   --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
   --tool go_file_diagnostics --output "$file_raw"
+```
+
+Apply the experimental patch in a separate checkout at `906435a`. Build that
+broker with the same Go SDK and compile flags as the control. Run its unit
+check and its qualified native differential before the timed comparison.
+
+```sh
+git -C "$candidate_source" apply "$experiment_patch"
+"$go" -C "$candidate_source" test -race ./internal/semanticindex \
+  -run '^TestExperimentalDiagnosticsFromLastValidGraph$'
+GOPLSD_TEST_PRIVATE_GOPLS="$backend" \
+  "$go" -C "$candidate_source" test ./internal/service \
+  -run '^TestNativeExperimentalFileDiagnostics$'
+"$go" -C "$candidate_source" build -trimpath -o "$candidate_broker" ./cmd/goplsd
+python3 scripts/scale_saved_diagnostics.py --source "$corpus" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --tool go_file_diagnostics --candidate-broker "$candidate_broker" --output "$candidate_raw"
 ```

@@ -1,0 +1,735 @@
+diff --git a/internal/manager/delivery.go b/internal/manager/delivery.go
+index 5c4a762..0d6197a 100644
+--- a/internal/manager/delivery.go
++++ b/internal/manager/delivery.go
+@@ -35,12 +35,16 @@ func (l *Lease) PinDelivery(parent context.Context, metadata Metadata) (context.
+ 	}
+ 	ctx, cancel := context.WithDeadline(context.WithoutCancel(parent), deadline)
+ 	pin := &deliveryPin{manager: m, entry: e, clientID: l.clientID, cancel: cancel}
++	baseRevision := metadata.Revision
++	if metadata.ExperimentDiagnosticBase != "" {
++		baseRevision = metadata.ExperimentDiagnosticBase
++	}
+ 	m.mu.Lock()
+ 	code := contract.Code("")
+ 	switch {
+ 	case m.closed || m.entries[e.spec.Key] != e || e.identity != metadata.Identity || l.ctx.Err() != nil:
+ 		code = contract.CodeStaleGeneration
+-	case !e.fresh || e.inventory.Revision != metadata.Revision || e.sequence != metadata.Sequence || m.draining[e.spec.ShardKey]:
++	case !e.fresh && metadata.ExperimentDiagnosticBase == "" || e.inventory.Revision != baseRevision || e.sequence != metadata.Sequence || m.draining[e.spec.ShardKey]:
+ 		code = contract.CodeNotReady
+ 	case metadata.ProfileKey != e.spec.ProfileKey || metadata.OriginClient != l.clientID:
+ 		code = contract.CodeConflict
+diff --git a/internal/manager/experiment_diagnostics.go b/internal/manager/experiment_diagnostics.go
+new file mode 100644
+index 0000000..8bf2e33
+--- /dev/null
++++ b/internal/manager/experiment_diagnostics.go
+@@ -0,0 +1,92 @@
++package manager
++
++import (
++	"context"
++	"errors"
++
++	"github.com/modelcontextprotocol/go-sdk/mcp"
++
++	"github.com/go-extras/goplsd/internal/contract"
++	"github.com/go-extras/goplsd/internal/watch"
++)
++
++// ExperimentFileDiagnostics brackets a diagnostic result with checkout
++// observations while pinning the index generation and request lane.
++func (l *Lease) ExperimentFileDiagnostics(parent context.Context, bytes int64, path string) (*mcp.CallToolResult, Metadata, error) {
++	m, e := l.manager, l.entry
++	ctx, cancel := context.WithTimeout(parent, m.options.RequestTimeout)
++	defer cancel()
++	stop := context.AfterFunc(l.ctx, cancel)
++	defer stop()
++	permit, err := m.admitLane(ctx, l.clientID, bytes, e)
++	if err != nil {
++		return nil, Metadata{}, err
++	}
++	defer permit.release()
++
++	m.mu.Lock()
++	meta := Metadata{Identity: e.identity, Sequence: e.sequence, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID}
++	session := e.session
++	diagnose, ok := session.(interface {
++		ExperimentalDiagnostics(context.Context, string, watch.Snapshot) (*mcp.CallToolResult, error)
++	})
++	base, options := e.inventory, e.watchOptions
++	if !ok || !e.spec.Indexed || m.closed || m.entries[e.spec.Key] != e || m.draining[e.spec.ShardKey] ||
++		l.ctx.Err() != nil || session.Identity() != meta.Identity {
++		m.mu.Unlock()
++		return nil, meta, requestError(ctx, meta.Identity, contract.CodeStaleGeneration, nil)
++	}
++	if err := l.checkSessionAliveLocked(ctx); err != nil {
++		m.mu.Unlock()
++		return nil, meta, err
++	}
++	e.active++
++	m.mu.Unlock()
++	defer func() {
++		m.mu.Lock()
++		e.active--
++		e.lastUsed = m.now()
++		m.mu.Unlock()
++	}()
++
++	observe := func(previous watch.Snapshot) (watch.Snapshot, error) {
++		m.mu.Lock()
++		m.indexedInventoryScans++
++		e.indexedScans++
++		m.mu.Unlock()
++		return watch.ScanIndexedCheckout(ctx, options, previous)
++	}
++	before, err := observe(base)
++	if err != nil {
++		return nil, meta, err
++	}
++	if !declarationsMatch(e, before) {
++		return nil, meta, requestError(ctx, meta.Identity, contract.CodeStaleGeneration, nil)
++	}
++	uri := watch.PathURI(path)
++	for _, event := range watch.Diff(base, before) {
++		if event.URI != uri || event.Type != watch.Changed {
++			return nil, meta, requestError(ctx, meta.Identity, contract.CodeIndexQuery, errors.New("other workspace inputs changed"))
++		}
++	}
++	result, err := diagnose.ExperimentalDiagnostics(ctx, path, before)
++	if err != nil {
++		return nil, meta, err
++	}
++	after, err := observe(before)
++	if err != nil {
++		return nil, meta, err
++	}
++	if before.Revision != after.Revision {
++		return nil, meta, requestError(ctx, meta.Identity, contract.CodeNotReady, nil)
++	}
++	tooLarge, err := l.resultTooLarge(ctx, meta, result)
++	if err != nil {
++		return nil, meta, err
++	}
++	if tooLarge {
++		return nil, meta, requestError(ctx, meta.Identity, contract.CodeResourceExhausted, nil)
++	}
++	meta.Revision, meta.Fresh, meta.ExperimentDiagnosticBase = before.Revision, true, base.Revision
++	return result, meta, nil
++}
+diff --git a/internal/manager/types.go b/internal/manager/types.go
+index 0dddbfe..de8ba7b 100644
+--- a/internal/manager/types.go
++++ b/internal/manager/types.go
+@@ -167,18 +167,19 @@ func DefaultOptions() Options {
+ // Fresh means the result was verified against disk. Snapshot reads can require
+ // a published version and report it without making a fresh disk observation.
+ type Metadata struct {
+-	Identity         contract.Identity   `json:"identity"`
+-	Sequence         uint64              `json:"sequence"`
+-	Revision         string              `json:"revision"`
+-	Fresh            bool                `json:"fresh"`
+-	Snapshot         string              `json:"snapshot,omitempty"`
+-	ProfileKey       string              `json:"profileKey"`
+-	OriginClient     string              `json:"originClient"`
+-	EditorSession    string              `json:"editorSession,omitempty"`
+-	NativeSession    string              `json:"nativeSession,omitempty"`
+-	DocumentSequence uint64              `json:"documentSequence,omitempty"`
+-	Documents        map[string]int32    `json:"documents,omitempty"`
+-	Proposal         *editguard.Proposal `json:"proposal,omitempty"`
++	ExperimentDiagnosticBase string              `json:"-"`
++	Identity                 contract.Identity   `json:"identity"`
++	Sequence                 uint64              `json:"sequence"`
++	Revision                 string              `json:"revision"`
++	Fresh                    bool                `json:"fresh"`
++	Snapshot                 string              `json:"snapshot,omitempty"`
++	ProfileKey               string              `json:"profileKey"`
++	OriginClient             string              `json:"originClient"`
++	EditorSession            string              `json:"editorSession,omitempty"`
++	NativeSession            string              `json:"nativeSession,omitempty"`
++	DocumentSequence         uint64              `json:"documentSequence,omitempty"`
++	Documents                map[string]int32    `json:"documents,omitempty"`
++	Proposal                 *editguard.Proposal `json:"proposal,omitempty"`
+ }
+ 
+ type ContextStatus struct {
+diff --git a/internal/semanticindex/experiment_diagnostics.go b/internal/semanticindex/experiment_diagnostics.go
+new file mode 100644
+index 0000000..89c505f
+--- /dev/null
++++ b/internal/semanticindex/experiment_diagnostics.go
+@@ -0,0 +1,280 @@
++package semanticindex
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"go/ast"
++	"go/parser"
++	"go/scanner"
++	"go/token"
++	"go/types"
++	"os/exec"
++	"path/filepath"
++	"slices"
++	"strconv"
++	"strings"
++	"time"
++	"unicode/utf8"
++
++	modulepath "golang.org/x/mod/module"
++
++	"github.com/go-extras/goplsd/internal/safefs"
++	"github.com/go-extras/goplsd/internal/watch"
++)
++
++type ExperimentDiagnostic struct {
++	Kind    string `json:"kind"`
++	Message string `json:"message"`
++	Span    Span   `json:"span"`
++}
++
++type ExperimentDiagnosticResult struct {
++	Diagnostics        []ExperimentDiagnostic `json:"diagnostics"`
++	CompilerExports    int                    `json:"compilerExports"`
++	BorrowedImports    int                    `json:"borrowedImports"`
++	DependencySnapshot uint64                 `json:"dependencySnapshot"`
++}
++
++// ExperimentFileDiagnostics checks one selected source file against exports
++// from its last valid package graph. Observation and delivery are owned by the
++// experimental caller. The diagnostic operation never publishes a snapshot.
++func (e *Engine) ExperimentFileDiagnostics(ctx context.Context, checkout string, generation uint64, path string, observed watch.Snapshot) (ExperimentDiagnosticResult, error) {
++	var zero ExperimentDiagnosticResult
++	s, err := e.find(Query{Checkout: checkout, Generation: generation})
++	if err != nil {
++		return zero, err
++	}
++	name, err := filepath.Rel(s.root, path)
++	if err != nil || !filepath.IsLocal(name) || s.selection.File != "" ||
++		s.selection.VendorRoot != "" || observed.HasAliases {
++		return zero, ErrUnsupported
++	}
++	fingerprint, exists := observed.Entries[path]
++	if !exists || fingerprint.HeaderBytes != 0 || !fingerprint.Mode.IsRegular() {
++		return zero, ErrUnsupported
++	}
++	order, err := decodeRetainedMetadata(s.metadata)
++	if err != nil {
++		return zero, ErrUnsupported
++	}
++	var selected *packageInput
++	for i := range order {
++		pkg := &order[i]
++		if !pkg.DepOnly && pkg.Dir == filepath.Dir(path) && containsName(pkg.GoFiles, filepath.Base(path)) {
++			if selected != nil || pkg.ForTest != "" || len(pkg.GoFiles) != 1 || len(pkg.CgoFiles)+len(pkg.EmbedFiles)+len(pkg.SFiles)+len(pkg.SysoFiles) != 0 {
++				return zero, ErrUnsupported
++			}
++			selected = pkg
++		}
++	}
++	if selected == nil || selected.Module == nil || selected.Module.GoVersion == "" {
++		return zero, ErrUnsupported
++	}
++	packages := s.materialize()
++	target := packages[selected.ImportPath].artifact
++	logicalName := filepath.ToSlash(name)
++	if target == nil {
++		return zero, ErrUnsupported
++	}
++	previousHeader, exists := target.headers[logicalName]
++	if !exists {
++		return zero, ErrUnsupported
++	}
++	root, err := safefs.OpenRoot(s.root)
++	if err != nil {
++		return zero, err
++	}
++	source, info, readErr := safefs.ReadFile(ctx, root, name, 1<<20)
++	if err := errors.Join(readErr, root.Close()); err != nil {
++		return zero, err
++	}
++	if !fingerprint.MatchesSavedRead(info, source, time.Now()) {
++		return zero, ErrInputsChanged
++	}
++	if bytes.Contains(source, []byte("//line ")) || bytes.Contains(source, []byte("/*line ")) || !utf8.Valid(source) {
++		return zero, ErrUnsupported
++	}
++
++	result := ExperimentDiagnosticResult{Diagnostics: []ExperimentDiagnostic{}, DependencySnapshot: s.number}
++	set := token.NewFileSet()
++	file, parseErr := parser.ParseFile(set, logicalName, source, parser.SkipObjectResolution)
++	if watch.ProveGoHeader(source) != previousHeader {
++		if parseErr != nil {
++			return zero, ErrUnsupported
++		}
++		missing, err := e.experimentMissingImport(ctx, s.root, *selected, set, file, source)
++		if err != nil {
++			return zero, err
++		}
++		result.Diagnostics = append(result.Diagnostics, missing)
++		return result, nil
++	}
++	if parseErr != nil {
++		var list scanner.ErrorList
++		if !errors.As(parseErr, &list) {
++			return zero, ErrUnsupported
++		}
++		for _, entry := range list {
++			span, ok := experimentSpan(entry.Pos, entry.Pos.Offset, source)
++			if !ok {
++				return zero, ErrUnsupported
++			}
++			result.Diagnostics = append(result.Diagnostics, ExperimentDiagnostic{Kind: "syntax", Message: entry.Msg, Span: span})
++		}
++		return result, ctx.Err()
++	}
++
++	loader := &experimentImporter{batch: &packageBatch{
++		fset: set, packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact, len(packages)),
++		stats: &Work{StageNanos: make(map[string]int64)},
++	}, direct: make(map[string]bool), aliases: selected.ImportMap}
++	for path, pkg := range packages {
++		loader.batch.artifacts[path] = pkg.artifact
++	}
++	for _, path := range selected.Imports {
++		loader.direct[path] = true
++	}
++	cfg := types.Config{Importer: loader, Sizes: e.sizes, GoVersion: "go" + selected.Module.GoVersion}
++	unmapped := false
++	cfg.Error = func(cause error) {
++		var failure types.Error
++		if !errors.As(cause, &failure) {
++			unmapped = true
++			return
++		}
++		identifier, undefined := strings.CutPrefix(failure.Msg, "undefined: ")
++		pos := set.PositionFor(failure.Pos, false)
++		if !undefined || !token.IsIdentifier(identifier) || pos.Offset < 0 ||
++			pos.Offset >= len(source) || !bytes.HasPrefix(source[pos.Offset:], []byte(identifier)) {
++			unmapped = true
++			return
++		}
++		span, ok := experimentSpan(pos, pos.Offset+len(identifier), source)
++		if !ok {
++			unmapped = true
++			return
++		}
++		result.Diagnostics = append(result.Diagnostics, ExperimentDiagnostic{Kind: "type", Message: failure.Msg, Span: span})
++	}
++	_, typeErr := cfg.Check(selected.ImportPath, set, []*ast.File{file}, nil)
++	if err := ctx.Err(); err != nil {
++		return zero, err
++	}
++	if loader.failed || unmapped || typeErr != nil && len(result.Diagnostics) == 0 {
++		return zero, ErrUnsupported
++	}
++	result.BorrowedImports = loader.borrowed
++	result.CompilerExports = loader.batch.stats.CompilerExportLoads
++	return result, nil
++}
++
++// experimentMissingImport admits a single added, unresolved import. It uses
++// the same checkout and compiler environment as the pinned package graph.
++func (e *Engine) experimentMissingImport(ctx context.Context, root string, selected packageInput, set *token.FileSet, file *ast.File, source []byte) (ExperimentDiagnostic, error) {
++	var zero ExperimentDiagnostic
++	if file.Name.Name != selected.Name || bytes.Contains(source, []byte("//go:")) ||
++		bytes.Contains(source, []byte("// +build")) || len(file.Imports) != len(selected.Imports)+1 {
++		return zero, ErrUnsupported
++	}
++	old := make(map[string]bool, len(selected.Imports))
++	for _, path := range selected.Imports {
++		old[path] = true
++	}
++	var missing *ast.ImportSpec
++	var imported string
++	for _, spec := range file.Imports {
++		path, err := strconv.Unquote(spec.Path.Value)
++		if err != nil || path == "C" || path == "embed" {
++			return zero, ErrUnsupported
++		}
++		if old[effectiveImport(selected, path)] {
++			delete(old, effectiveImport(selected, path))
++			continue
++		}
++		if missing != nil || modulepath.CheckImportPath(path) != nil {
++			return zero, ErrUnsupported
++		}
++		missing, imported = spec, path
++	}
++	if missing == nil || len(old) != 0 {
++		return zero, ErrUnsupported
++	}
++	command := exec.CommandContext(ctx, e.goPath, "list", "-mod=readonly", "-e", "-json=ImportPath,Error", imported)
++	command.Dir = root
++	command.Env = append(slices.Clone(e.environment), "GOPROXY=off", "GOSUMDB=off")
++	command.WaitDelay = time.Second
++	output := &limitedOutput{max: 64 << 10}
++	command.Stdout = output
++	if err := command.Run(); err != nil {
++		if ctx.Err() != nil {
++			return zero, ctx.Err()
++		}
++		return zero, ErrUnsupported
++	}
++	var response struct {
++		ImportPath string
++		Error      *struct{ Err string }
++	}
++	if err := json.Unmarshal(output.buffer.Bytes(), &response); err != nil || response.ImportPath != imported || response.Error == nil {
++		return zero, ErrUnsupported
++	}
++	message, _, _ := strings.Cut(response.Error.Err, "\n")
++	unavailable := "no required module provides package " + imported
++	readonly := "cannot find module providing package " + imported + ": import lookup disabled by -mod=readonly"
++	if message != unavailable && !strings.HasPrefix(message, unavailable+";") && message != readonly {
++		return zero, ErrUnsupported
++	}
++	end := set.PositionFor(missing.Path.End(), false)
++	span, ok := experimentSpan(set.PositionFor(missing.Path.Pos(), false), end.Offset, source)
++	if !ok {
++		return zero, ErrUnsupported
++	}
++	return ExperimentDiagnostic{Kind: "missing-import", Message: fmt.Sprintf("could not import %s (%s)", imported, message), Span: span}, nil
++}
++
++type experimentImporter struct {
++	batch    *packageBatch
++	direct   map[string]bool
++	aliases  map[string]string
++	borrowed int
++	failed   bool
++}
++
++func (l *experimentImporter) Import(path string) (*types.Package, error) {
++	if alias, exists := l.aliases[path]; exists {
++		path = alias
++	}
++	if !l.direct[path] {
++		l.failed = true
++		return nil, ErrUnsupported
++	}
++	pkg, err := l.batch.load(path)
++	if err != nil {
++		l.failed = true
++		return nil, err
++	}
++	l.borrowed++
++	return pkg, nil
++}
++
++func containsName(names []string, name string) bool {
++	for _, candidate := range names {
++		if candidate == name {
++			return true
++		}
++	}
++	return false
++}
++
++func experimentSpan(start token.Position, end int, source []byte) (Span, bool) {
++	line := start.Offset - start.Column + 1
++	if start.Line < 1 || start.Column < 1 || line < 0 || start.Offset < line || end < start.Offset ||
++		end > len(source) || bytes.ContainsRune(source[line:end], '\n') {
++		return Span{}, false
++	}
++	return Span{File: start.Filename, StartLine: start.Line - 1, EndLine: start.Line - 1,
++		StartColumn: utf16Column(source[line:start.Offset]), EndColumn: utf16Column(source[line:end])}, true
++}
+diff --git a/internal/semanticindex/experiment_diagnostics_test.go b/internal/semanticindex/experiment_diagnostics_test.go
+new file mode 100644
+index 0000000..f8e51ac
+--- /dev/null
++++ b/internal/semanticindex/experiment_diagnostics_test.go
+@@ -0,0 +1,68 @@
++package semanticindex
++
++import (
++	"errors"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/go-extras/goplsd/internal/watch"
++)
++
++func TestExperimentalDiagnosticsFromLastValidGraph(t *testing.T) {
++	root, engine := declarationTestIndex(t)
++	const name = "fixture.go"
++	const clean = "package fixture\n\nimport \"go/token\"\n\nfunc Value() int { return int(token.Pos(1)) }\n"
++	writeDeclarationFixture(t, root, "go.mod", "module example.test/diagnosticfixture\n\ngo 1.26.11\n")
++	writeDeclarationFixture(t, root, name, clean)
++	base := attachDependencyFixture(t, engine, root)
++	for _, row := range []struct {
++		name, source, kind, message string
++	}{
++		{"syntax", strings.Replace(clean, " }", " Unexpected }", 1), "syntax", "Unexpected"},
++		{"type", strings.Replace(clean, " }", " + Undefined }", 1), "type", "undefined: Undefined"},
++		{"missing import", strings.Replace(clean, "import \"go/token\"", "import \"go/token\"\nimport _ \"example.invalid/missing\"", 1), "missing-import", "example.invalid/missing"},
++		{"unproved import", strings.Replace(clean, "go/token", "example.invalid/missing", 1), "", ""},
++		{"recovered", clean, "", ""},
++	} {
++		t.Run(row.name, func(t *testing.T) {
++			writeDeclarationFixture(t, root, name, row.source)
++			current, err := watch.Scan(t.Context(), watch.Options{
++				Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1,
++			})
++			if err != nil {
++				t.Fatal(err)
++			}
++			result, err := engine.ExperimentFileDiagnostics(t.Context(), base.checkout, base.number, filepath.Join(root, name), current)
++			if row.name == "unproved import" {
++				if !errors.Is(err, ErrUnsupported) {
++					t.Fatalf("changed import returned %v", err)
++				}
++				return
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			if result.DependencySnapshot != base.number {
++				t.Fatalf("diagnostic changed the published generation: %+v", result)
++			}
++			if row.kind == "" {
++				if len(result.Diagnostics) != 0 || result.BorrowedImports != 1 {
++					t.Fatalf("recovered diagnostics used the wrong inputs: %+v", result)
++				}
++				return
++			}
++			line := 4
++			if row.kind == "missing-import" {
++				line = 3
++			}
++			if len(result.Diagnostics) != 1 || result.Diagnostics[0].Kind != row.kind ||
++				!strings.Contains(result.Diagnostics[0].Message, row.message) || result.Diagnostics[0].Span.StartLine != line {
++				t.Fatalf("diagnostics: %+v", result)
++			}
++			if row.kind == "type" && (result.BorrowedImports != 1 || result.CompilerExports != 1) {
++				t.Fatalf("type checking did not reuse the selected export: %+v", result)
++			}
++		})
++	}
++}
+diff --git a/internal/service/experiment_diagnostics.go b/internal/service/experiment_diagnostics.go
+new file mode 100644
+index 0000000..34f4c92
+--- /dev/null
++++ b/internal/service/experiment_diagnostics.go
+@@ -0,0 +1,82 @@
++package service
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"path/filepath"
++
++	"github.com/modelcontextprotocol/go-sdk/mcp"
++
++	"github.com/go-extras/goplsd/internal/contract"
++	"github.com/go-extras/goplsd/internal/manager"
++	"github.com/go-extras/goplsd/internal/semanticindex"
++	"github.com/go-extras/goplsd/internal/watch"
++)
++
++const experimentalDiagnosticsTool = "goplsd_experiment_file_diagnostics"
++
++func experimentDiagnosticsDescriptor() *mcp.Tool {
++	return &mcp.Tool{Name: experimentalDiagnosticsTool,
++		Description: "Research tool for syntax, undefined identifiers, and unresolved imports in one saved Go file. Use native diagnostics for other cases.",
++		InputSchema: map[string]any{"type": "object", "required": []string{"uri"},
++			"properties": map[string]any{"uri": map[string]any{"type": "string"}}}}
++}
++
++func (b *hybridBinding) fileDiagnosticExperiment(ctx context.Context, params *mcp.CallToolParams, sequence uint64) (*mcp.CallToolResult, manager.Metadata, error) {
++	var zero manager.Metadata
++	if b.index == nil {
++		return nil, zero, failure(contract.CodeIndexProfile, nil)
++	}
++	if sequence != 0 {
++		return nil, zero, failure(contract.CodeInvalidConfiguration, nil)
++	}
++	var args struct {
++		URI string `json:"uri"`
++	}
++	payload, err := json.Marshal(params.Arguments)
++	if err == nil {
++		err = json.Unmarshal(payload, &args)
++	}
++	if err != nil {
++		return nil, zero, failure(contract.CodeInvalidConfiguration, err)
++	}
++	path, err := watch.URIPath(args.URI)
++	if err != nil || filepath.Ext(path) != ".go" || !watch.Within(b.resolved.Root, path) {
++		return nil, zero, failure(contract.CodeInvalidConfiguration, err)
++	}
++	finish, err := b.service.admitOperation(ctx)
++	if err != nil {
++		return nil, zero, err
++	}
++	defer finish()
++	if err := b.check(ctx); err != nil {
++		return nil, zero, err
++	}
++	release, err := b.service.holdResolution(b.resolved)
++	if err != nil {
++		return nil, zero, err
++	}
++	defer release()
++	result, meta, err := b.index.lease.ExperimentFileDiagnostics(ctx, int64(len(payload)), path)
++	if err == nil {
++		err = b.check(ctx)
++	}
++	return result, meta, err
++}
++
++func (s *indexedSession) ExperimentalDiagnostics(ctx context.Context, path string, observed watch.Snapshot) (*mcp.CallToolResult, error) {
++	prior := s.snapshot.Load()
++	diagnostics, err := s.group.engine.ExperimentFileDiagnostics(ctx, s.checkout, prior.generation, path, observed)
++	if err != nil {
++		if errors.Is(err, semanticindex.ErrUnsupported) {
++			return nil, contract.NewError(contract.CodeIndexQuery, prior.identity, err)
++		}
++		return nil, indexLoadError(prior.identity, err)
++	}
++	return &mcp.CallToolResult{Content: []mcp.Content{}, StructuredContent: struct {
++		Engine   string                                   `json:"engine"`
++		Coverage string                                   `json:"coverage"`
++		Result   semanticindex.ExperimentDiagnosticResult `json:"result"`
++	}{Engine: "shared-index", Coverage: "syntax-undefined-and-missing-import", Result: diagnostics}}, nil
++}
+diff --git a/internal/service/experiment_diagnostics_native_test.go b/internal/service/experiment_diagnostics_native_test.go
+new file mode 100644
+index 0000000..3e03918
+--- /dev/null
++++ b/internal/service/experiment_diagnostics_native_test.go
+@@ -0,0 +1,101 @@
++package service
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	qt "github.com/frankban/quicktest"
++	"github.com/modelcontextprotocol/go-sdk/mcp"
++
++	"github.com/go-extras/goplsd/internal/bridge"
++	"github.com/go-extras/goplsd/internal/contract"
++	"github.com/go-extras/goplsd/internal/manager"
++	"github.com/go-extras/goplsd/internal/project"
++	"github.com/go-extras/goplsd/internal/semanticindex"
++	"github.com/go-extras/goplsd/internal/watch"
++)
++
++func TestNativeExperimentalFileDiagnostics(t *testing.T) {
++	c := qt.New(t)
++	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
++	defer cancel()
++	profile := project.Profile{GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}
++	nativeProfile := profile
++	nativeProfile.Settings = map[string]json.RawMessage{"mcpTools": json.RawMessage(`{"go_file_diagnostics":true}`)}
++	fixture := newEditorFixtureWithProfiles(t, ctx, manager.DefaultOptions(), map[string]project.Profile{
++		"default": profile, "diagnostics": nativeProfile,
++	})
++	root, err := filepath.EvalSymlinks(fixture.root)
++	c.Assert(err, qt.IsNil)
++	dir := filepath.Join(root, "probe")
++	c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
++	path := filepath.Join(dir, "probe.go")
++	const clean = "package probe\n\nimport \"go/token\"\n\nfunc Value() int { return int(token.Pos(1)) }\n"
++	c.Assert(os.WriteFile(path, []byte(clean), 0o600), qt.IsNil)
++	hybrid, closeHybrid := selectedNativeClient(t, ctx, fixture.runtimeDir, bridge.Selection{Root: fixture.root, Hybrid: true})
++	defer closeHybrid()
++	native, closeNative := selectedNativeClient(t, ctx, fixture.runtimeDir, bridge.Selection{Root: fixture.root, Profile: "diagnostics"})
++	defer closeNative()
++
++	nativeDiagnostics := func(t *testing.T) string {
++		t.Helper()
++		return nativeText(t, ctx, native, "go_file_diagnostics", map[string]any{"file": path})
++	}
++	c.Assert(nativeDiagnostics(t), qt.Contains, "No diagnostics")
++	for _, row := range []struct {
++		name, source, kind, message string
++	}{
++		{"syntax", strings.Replace(clean, " }", " Unexpected }", 1), "syntax", "Unexpected"},
++		{"type", strings.Replace(clean, " }", " + Undefined }", 1), "type", "undefined: Undefined"},
++		{"missing import", strings.Replace(clean, "import \"go/token\"", "import \"go/token\"\nimport _ \"example.invalid/missing\"", 1), "missing-import", "example.invalid/missing"},
++		{"replaced import", strings.Replace(clean, "go/token", "example.invalid/missing", 1), "", "example.invalid/missing"},
++		{"recovered", clean, "", ""},
++	} {
++		t.Run(row.name, func(t *testing.T) {
++			c := qt.New(t)
++			c.Assert(os.WriteFile(path, []byte(row.source), 0o600), qt.IsNil)
++			result, err := hybrid.CallTool(ctx, &mcp.CallToolParams{
++				Name: experimentalDiagnosticsTool, Arguments: map[string]string{"uri": watch.PathURI(path)},
++			})
++			c.Assert(err, qt.IsNil)
++			oracle := nativeDiagnostics(t)
++			if row.name == "replaced import" {
++				c.Assert(result.IsError, qt.IsTrue)
++				encoded, err := json.Marshal(result.GetMeta()[contract.ErrorMetadataKey])
++				c.Assert(err, qt.IsNil)
++				c.Assert(string(encoded), qt.Contains, string(contract.CodeIndexQuery))
++				c.Assert(oracle, qt.Contains, row.message)
++				return
++			}
++			c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s", contentText(result)))
++			encoded, err := json.Marshal(result.StructuredContent)
++			c.Assert(err, qt.IsNil)
++			var body struct {
++				Engine   string
++				Coverage string
++				Result   semanticindex.ExperimentDiagnosticResult
++			}
++			c.Assert(json.Unmarshal(encoded, &body), qt.IsNil)
++			c.Assert(body.Engine, qt.Equals, "shared-index")
++			c.Assert(body.Coverage, qt.Equals, "syntax-undefined-and-missing-import")
++			if row.kind == "" {
++				c.Assert(body.Result.Diagnostics, qt.HasLen, 0)
++				c.Assert(oracle, qt.Contains, "No diagnostics")
++				return
++			}
++			c.Assert(body.Result.Diagnostics, qt.HasLen, 1)
++			diagnostic := body.Result.Diagnostics[0]
++			c.Assert(diagnostic.Kind, qt.Equals, row.kind)
++			c.Assert(diagnostic.Message, qt.Contains, row.message)
++			c.Assert(oracle, qt.Contains, row.message)
++			span := diagnostic.Span
++			c.Assert(oracle, qt.Contains, fmt.Sprintf("%d:%d-%d:%d: [Error]", span.StartLine, span.StartColumn, span.EndLine, span.EndColumn))
++		})
++	}
++}
+diff --git a/internal/service/hybrid.go b/internal/service/hybrid.go
+index aaa4fb8..3d07f02 100644
+--- a/internal/service/hybrid.go
++++ b/internal/service/hybrid.go
+@@ -107,7 +107,7 @@ func (b *hybridBinding) ListTools(ctx context.Context, params *mcp.ListToolsPara
+ 		{Name: hybridReferences, InputSchema: indexedQuerySchema("", true), Description: "Find latest saved-file references. A qualified native fallback runs only when it can preserve the requested scope."},
+ 	}
+ 	if b.index != nil {
+-		tools = append(tools, indexedBatchTool())
++		tools = append(tools, indexedBatchTool(), experimentDiagnosticsDescriptor())
+ 	}
+ 	return &mcp.ListToolsResult{Tools: append(tools, b.tools...)}, manager.Metadata{}, nil
+ }
+@@ -146,6 +146,10 @@ func (b *hybridBinding) CallScopedTool(ctx context.Context, params *mcp.CallTool
+ 		result, meta, err := b.index.CallTool(ctx, params, sequence)
+ 		return result, meta, nil, err
+ 	}
++	if params.Name == experimentalDiagnosticsTool {
++		result, meta, err := b.fileDiagnosticExperiment(ctx, params, sequence)
++		return result, meta, nil, err
++	}
+ 	if params.Name != hybridDefinition && params.Name != hybridReferences {
+ 		if _, err := editguard.Classify(params.Name); err != nil {
+ 			return nil, zero, nil, err
