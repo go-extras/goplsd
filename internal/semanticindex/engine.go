@@ -571,7 +571,10 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 			payload = handoffArtifact(handoffs, input.ImportPath, key)
 		}
 		persist := e.persister != nil && e.reuse
-		if payload == nil && persist {
+		// A dependency outside the checkout is loaded from its compiler
+		// export, which the store never holds, so looking it up could only miss.
+		compilerExport := input.DepOnly && input.Export != "" && !watch.Within(builder.root, input.Dir)
+		if payload == nil && persist && !compilerExport {
 			payload = e.persister.restore(ctx, key, stats)
 		}
 		if payload == nil {
@@ -586,7 +589,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 				}
 			}
 			stats.MissReasons[reason]++
-			if input.DepOnly && input.Export != "" && !watch.Within(builder.root, input.Dir) {
+			if compilerExport {
 				payload = &artifact{key: version.key, local: version.local, compilerExport: input.Export}
 				batch.sourceImports[input.ImportPath] = version
 			} else {
