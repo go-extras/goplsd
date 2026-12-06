@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import signal
+import sqlite3
 import statistics
 import subprocess
 import tempfile
@@ -166,6 +167,66 @@ def memory_phase(args, tree, name, elapsed, service=None, files=None):
     return phase
 
 
+FILLER_KEYS = ("storefill/", "storefill0")
+FULL_STORE_BYTES = 1 << 30
+# The service removes payloads unused this long when it opens the store.
+STORE_MAX_AGE_SECONDS = 14 * 24 * 3600
+
+
+def store_payloads(database, *, closed=False):
+    """Count the filler and the other payloads in a store database.
+
+    A short read-only connection holds no snapshot after it returns. A store
+    that no service has open is read as immutable, so that the read creates
+    no WAL or shared-memory file beside it.
+    """
+    mode = "ro&immutable=1" if closed else "ro"
+    connection = sqlite3.connect(f"{database.as_uri()}?mode={mode}", uri=True, timeout=10)
+    try:
+        query = """SELECT count(*), coalesce(sum(size), 0), min(used), max(used) FROM artifact_use
+            WHERE {} (key >= ? AND key < ?)"""
+        counts = {}
+        for name, negate in (("filler", ""), ("other", "NOT")):
+            payloads, size, oldest, newest = connection.execute(query.format(negate), FILLER_KEYS).fetchone()
+            counts[name] = {"payloads": payloads, "bytes": size, "oldestUse": oldest, "newestUse": newest}
+        return counts
+    finally:
+        connection.close()
+
+
+def physical_sizes(database):
+    sizes = {}
+    for suffix in ("", "-wal", "-shm"):
+        path = database.with_name(database.name + suffix)
+        sizes["db" + suffix] = path.stat().st_size if path.exists() else 0
+    return sizes
+
+
+def fill_store(args):
+    """Fill the new store to its payload limit before the service starts."""
+    completed = subprocess.run(
+        [args.prefill_store, "-dir", args.artifact_store, "-executable", args.broker,
+         "-bytes", str(args.prefill_store_bytes)],
+        capture_output=True, text=True, timeout=args.timeout, check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(f"the store fill failed: {completed.stderr.strip()[-500:]}")
+    filled = json.loads(completed.stdout)
+    database = Path(filled["database"])
+    if database.parent != args.artifact_store or not database.name.startswith("artifacts-"):
+        raise ValueError("the store fill wrote outside the run's store directory")
+    if filled["namespace"] != "goplsd-executable-sha256:" + scale.digest(args.broker):
+        raise ValueError("the store fill used another namespace than the broker's")
+    physical = physical_sizes(database)
+    counts = store_payloads(database, closed=True)
+    if counts["filler"]["bytes"] != args.prefill_store_bytes or counts["other"]["payloads"]:
+        raise ValueError("the filled store does not hold exactly the requested filler")
+    return database, {"tool": scale.digest(Path(args.prefill_store)), "namespace": filled["namespace"],
+                      "database": database.name, "requestedBytes": args.prefill_store_bytes,
+                      "payloads": filled["payloads"],
+                      "afterCloseBytes": physical, "afterClose": counts}
+
+
 def write_result(path, result):
     temporary = path.with_suffix(path.suffix + ".pending")
     scale.dump(temporary, result)
@@ -260,6 +321,8 @@ def run(args):
     }
     if args.edit_count is not None:
         result["workload"]["editCount"] = args.edit_count
+    if args.prefill_store:
+        result["workload"]["storePrefillBytes"] = args.prefill_store_bytes
     write_result(args.output, result)
     started_run = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="goplsd-churn-", dir=args.runtime_parent) as scratch:
@@ -274,6 +337,11 @@ def run(args):
             # included.
             args.artifact_store = runtime / "artifacts"
             args.artifact_store.mkdir(mode=0o700)
+            if args.prefill_store:
+                # Outside the measurement: the fill is no part of the product
+                # tree and ends before the store's files are sampled.
+                filled_database, result["storeFill"] = fill_store(args)
+                write_result(args.output, result)
             files = benchmark.StoreFiles(args.artifact_store)
         with disposable_worktrees(args, runtime, env) as roots, files or nullcontext():
             probes = [shared.probes(root, fixture, expected["variants"]["identical"]) for root in roots]
@@ -323,6 +391,13 @@ def run(args):
                     result["lifecycle"]["reopened"] = {"clients": reopened, "service": state}
                     write_result(args.output, result)
                     print("lifecycle=reopened", flush=True)
+                    if args.prefill_store:
+                        # The initial attach may still be evicting filler. Wait
+                        # for its saves before taking the pre-edit inventory.
+                        result["storeFill"]["writerBeforeEdits"] = benchmark.wait_for_saves(args, runtime, env)
+                        result["storeFill"]["begin"] = store_payloads(filled_database)
+                        result["storeFill"]["begin"]["unixTime"] = time.time()
+                        state = benchmark.service_state(args, runtime, env)
                     churn_started = time.monotonic()
                     result["memory"].append(memory_phase(args, tree, "begin", 0, state, files))
                     cpu_before = tree.cpu_seconds()
@@ -389,6 +464,18 @@ def run(args):
                     result["memory"].append(memory_phase(
                         args, tree, "end", time.monotonic() - churn_started, state, files
                     ))
+                    if args.prefill_store:
+                        # Finish observing the edits' saves before the idle
+                        # window. Keep this drain separate from the timed edits.
+                        drain_started = time.monotonic()
+                        drain_cpu = tree.cpu_seconds()
+                        result["storeFill"]["writerAfterEdits"] = benchmark.wait_for_saves(args, runtime, env)
+                        result["storeFill"]["endWriterDrain"] = {
+                            "wallSeconds": time.monotonic() - drain_started,
+                            "cpuSeconds": benchmark.cpu_change(drain_cpu, tree.cpu_seconds()),
+                        }
+                        result["storeFill"]["end"] = store_payloads(filled_database)
+                        result["storeFill"]["end"]["unixTime"] = time.time()
 
                     idle_started = time.monotonic()
                     next_idle_sample = idle_started
@@ -423,6 +510,11 @@ def run(args):
         # checkpointed its WAL.
         if files:
             result["storeFiles"] = files.report()
+        if args.prefill_store:
+            # A broker that named its store differently would have left a
+            # second database beside the filled one.
+            result["storeFill"]["databases"] = sorted(
+                path.name for path in args.artifact_store.glob("artifacts-*.db"))
         result["status"] = "complete"
         result["elapsedSeconds"] = time.monotonic() - started_run
         write_result(args.output, result)
@@ -457,9 +549,18 @@ def main():
                         help="run the service with a new artifact store and sample its files")
     parser.add_argument("--edit-kind", choices=("comment", "api"), default="comment",
                         help="append a comment, or an exported function that changes the package's API")
+    parser.add_argument("--prefill-store", type=scale.absolute_program,
+                        help="fill the new store with this build of research/storefill before the service starts")
+    parser.add_argument("--prefill-store-bytes", type=int, default=FULL_STORE_BYTES,
+                        help="filler payload bytes; the service keeps 1 GiB")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("select a new output file")
+    if args.prefill_store and (not args.experimental_artifact_store or args.prefill_store_bytes < 1):
+        parser.error("--prefill-store needs --experimental-artifact-store and a positive byte count")
+    if args.prefill_store and not args.smoke and (
+            args.prefill_store_bytes != FULL_STORE_BYTES or args.edit_kind != "api"):
+        parser.error("a full-store qualification needs 1 GiB of filler and --edit-kind api")
     if args.edit_count is not None and (not args.smoke or args.edit_count < 1):
         parser.error("a fixed edit count requires --smoke and a positive count")
     if args.smoke:

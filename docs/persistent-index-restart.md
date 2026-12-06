@@ -548,6 +548,45 @@ appends an exported function named `GoplsdSustainedEdit<n>` to the marked
 file. That workload changes the API of `go/packages` and needs a separate
 pair under the same criteria.
 
+### Decision rule for sustained edits with a full store
+
+The smoke run saves about 240 MB of payloads an hour with comment edits. At
+that rate the two-hour comment pair would stay below the 1 GiB limit.
+An insert that crosses the limit also removes the least recently used
+payloads, adding work for the writer. This third pair measures that path
+with API edits. The rule was committed before any run with a filled store.
+
+- Workload: the API-edit pair above, unchanged except that the store arm's
+  store holds 1 GiB of payload bytes before the service starts.
+  `research/storefill` writes them under the broker's own namespace, as
+  random 64 KiB payloads under keys no engine asks for, and closes the
+  store cleanly. The run without the store is the same as in the API pair.
+- The fill is outside the measurement: its process is not part of the
+  product tree, and it ends before the service starts and before the store
+  files are sampled. Its physical database, WAL, and shared-memory sizes
+  after the close are recorded separately from the peaks of the working
+  window.
+- A short smoke run with the fill comes first. The pair runs only if the
+  smoke shows all of these: the store directory holds only the database
+  named after the broker's namespace; exactly 1 GiB of filler payload bytes
+  after the fill's close; filler last used within 14 days and no later than
+  any payload of the run; and fewer filler payloads, and fewer filler
+  bytes, at the end of the edits than at their start, after the agents
+  attached. A save that adds a payload does not by itself show a removal,
+  because a small payload can fit the room left. If the filler does not
+  shrink during the edits, the pair is not run and the report says so.
+- The harness waits for pending saves to reach zero before reading both
+  filler inventories. The first wait isolates the initial attach's writes
+  from those caused by edits. The second runs after the edit window and
+  before idle sampling. Its wall time and product-tree CPU are reported
+  separately from the registered edit costs. Each inventory uses a short
+  read-only SQLite connection that closes before the next phase. The
+  reducer requires these checks and observed eviction for a valid pair.
+- Criteria, statistics, and validity: those of the first pair, unchanged.
+  The 2 GiB limit is the criterion of this observation, not a bound on the
+  files in general; the store's documentation states what bounds them.
+- One pair, with the reverse-order repeat of the first pair's rule.
+
 ### End-to-end decision so far
 
 The qualification decision covers macOS and Linux. Windows functional

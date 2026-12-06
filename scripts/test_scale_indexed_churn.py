@@ -2,7 +2,13 @@
 
 from contextlib import contextmanager
 import copy
+import hashlib
+import json
 from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+import types
 import unittest
 from unittest.mock import patch
 
@@ -222,6 +228,32 @@ class ChurnTests(unittest.TestCase):
         self.assertEqual(comparison["withStore"]["editP95Ms"], 100)
         self.assertAlmostEqual(comparison["ratios"]["cpuSecondsPerEdit"], 1.05)
         self.assertEqual(comparison["verdict"], "PASS")
+
+        full, full_baseline = copy.deepcopy(raw), copy.deepcopy(baseline)
+        full_bytes = churn.FULL_STORE_BYTES
+        full["workload"].update(editKind="api", storePrefillBytes=full_bytes)
+        full_baseline["workload"]["editKind"] = "api"
+        full["storeFill"] = {
+            "database": "store.db", "databases": ["store.db"], "requestedBytes": full_bytes,
+            "afterClose": {"filler": {"bytes": full_bytes, "payloads": 2, "oldestUse": 100, "newestUse": 100},
+                           "other": {"payloads": 0}},
+            "afterCloseBytes": {"db": full_bytes},
+            "begin": {"filler": {"bytes": full_bytes - 4, "payloads": 2},
+                      "other": {"bytes": 4, "oldestUse": 200}, "unixTime": 300},
+            "end": {"filler": {"bytes": full_bytes - 8, "payloads": 1},
+                    "other": {"bytes": 8, "oldestUse": 200}, "unixTime": 400},
+            "writerBeforeEdits": {"pending": 0}, "writerAfterEdits": {"pending": 0},
+        }
+        self.assertEqual(report.compare(full, full_baseline, smoke=True)["verdict"], "PASS")
+        full["storeFill"]["writerBeforeEdits"]["pending"] = 1
+        self.assertEqual(report.compare(full, full_baseline, smoke=True)["verdict"], "INVALID")
+        full["storeFill"]["writerBeforeEdits"]["pending"] = 0
+        full["storeFill"]["end"] = full["storeFill"]["begin"]
+        self.assertEqual(report.compare(full, full_baseline, smoke=True)["verdict"], "INVALID")
+        del full["storeFill"]
+        with self.assertRaisesRegex(ValueError, "lacks its prefill evidence"):
+            report.compare(full, full_baseline, smoke=True)
+
         raw["churnCPUSeconds"] = 12
         self.assertEqual(report.compare(raw, baseline, smoke=True)["verdict"], "FAIL")
         # A memory phase above the limit counts even when the sampled peak is lower.
@@ -257,6 +289,73 @@ class ChurnTests(unittest.TestCase):
         raw["memory"][1] = {key: value for key, value in raw["memory"][1].items() if key != "storeFiles"}
         with self.assertRaisesRegex(ValueError, "file samples"):
             report.summarize(raw, smoke=True)
+
+    def test_store_fill_is_checked_and_counted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            broker = root / "broker"
+            broker.write_bytes(b"broker")
+            store = root / "artifacts"
+            store.mkdir(mode=0o700)
+            database = store / "artifacts-0123456789abcdef.db"
+
+            def fake_tool(command, **_kwargs):
+                connection = sqlite3.connect(database)
+                connection.execute("CREATE TABLE artifact_use(key TEXT PRIMARY KEY, size INTEGER, used INTEGER)")
+                connection.executemany("INSERT INTO artifact_use VALUES (?, ?, ?)",
+                                       [(f"storefill/{n:09}", 4, 100) for n in range(3)])
+                connection.commit()
+                connection.close()
+                namespace = "goplsd-executable-sha256:" + hashlib.sha256(b"broker").hexdigest()
+                output = json.dumps({"namespace": namespace, "database": str(database),
+                                     "payloads": 3, "payloadBytes": 12})
+                return subprocess.CompletedProcess(command, 0, output, "")
+
+            args = types.SimpleNamespace(prefill_store=Path("/tool"), prefill_store_bytes=12,
+                                         artifact_store=store, broker=broker, timeout=10)
+            with patch.object(churn.subprocess, "run", fake_tool), patch.object(churn.scale, "digest",
+                    side_effect=lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+                    if Path(path) == broker else "tool"):
+                filled, record = churn.fill_store(args)
+            self.assertEqual(filled, database)
+            self.assertEqual(record["afterClose"]["filler"], {"payloads": 3, "bytes": 12,
+                                                              "oldestUse": 100, "newestUse": 100})
+            # The closed read leaves no WAL or shared-memory file.
+            self.assertEqual(sorted(path.name for path in store.iterdir()), [database.name])
+
+            # The initial attach has written a package before the timed edits.
+            with sqlite3.connect(database) as connection:
+                connection.execute("INSERT INTO artifact_use VALUES ('base', 9, 200)")
+            connection.close()
+            begin = churn.store_payloads(database)
+            with sqlite3.connect(database) as connection:
+                connection.execute("DELETE FROM artifact_use WHERE key = 'storefill/000000000'")
+                connection.execute("INSERT INTO artifact_use VALUES ('engine', 9, 350)")
+            connection.close()
+            end = churn.store_payloads(database)
+            raw = {"workload": {"editKind": "api", "storePrefillBytes": 12},
+                   "storeFill": dict(record, begin=dict(begin, unixTime=300), end=dict(end, unixTime=400),
+                                     writerBeforeEdits={"pending": 0}, writerAfterEdits={"pending": 0},
+                                     databases=[database.name])}
+            fill = report.store_fill(raw)
+            self.assertEqual([name for name, passed in fill["checks"].items() if not passed], ["exactFillAfterClose"])
+            self.assertFalse(fill["proceed"])
+            self.assertEqual(fill["fillerBytes"], {"afterClose": 12, "begin": 12, "end": 8})
+
+            # A second database means the broker named its store differently.
+            raw["storeFill"]["databases"] = [database.name, "artifacts-other.db"]
+            self.assertFalse(report.store_fill(raw)["checks"]["onlyTheFilledDatabase"])
+            raw["storeFill"]["databases"] = [database.name]
+            # No filler removed during the edits stops the pair.
+            raw["storeFill"]["end"] = dict(begin, unixTime=400)
+            self.assertFalse(report.store_fill(raw)["checks"]["fillerShrankDuringEdits"])
+
+            # A broker with another namespace is refused before the run.
+            with patch.object(churn.subprocess, "run", fake_tool), patch.object(churn.scale, "digest",
+                                                                               return_value="other"):
+                database.unlink()
+                with self.assertRaisesRegex(ValueError, "namespace"):
+                    churn.fill_store(args)
 
 
 if __name__ == "__main__":

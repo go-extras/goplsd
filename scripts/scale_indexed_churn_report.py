@@ -109,6 +109,54 @@ def standalone_store_summary(raw, edits):
     return store_summary(source, phases, {phase["phase"]: phase for phase in named}, edits)
 
 
+# Present only in the store arm of the full-store pair.
+STORE_ONLY_WORKLOAD = ("artifactStore", "storePrefillBytes")
+
+
+def store_fill(raw):
+    """Check that a filled store was the broker's and lost filler during the edits.
+
+    These are the conditions the full-store rule sets before its timed pair.
+    """
+    fill = raw.get("storeFill")
+    if not fill:
+        raise ValueError("a filled store run lacks its prefill evidence")
+    begin, end, closed = fill.get("begin"), fill.get("end"), fill["afterClose"]
+    if begin is None or end is None:
+        raise ValueError("a filled store run lacks its filler counts before or after the edits")
+    workload = raw["workload"]
+    closed_filler = closed["filler"]
+    oldest = closed_filler["oldestUse"]
+    newest = closed_filler["newestUse"]
+    oldest_used_by_run = begin["other"]["oldestUse"]
+    checks = {
+        "apiEdits": workload.get("editKind") == "api",
+        "onlyTheFilledDatabase": fill.get("databases") == [fill["database"]],
+        "exactFillAfterClose": (closed_filler["bytes"] == fill["requestedBytes"]
+                                == workload.get("storePrefillBytes") == churn.FULL_STORE_BYTES
+                                and closed["other"]["payloads"] == 0),
+        "fillerYoungerThanMaxAge": (oldest is not None
+                                     and 0 <= begin["unixTime"] - oldest < churn.STORE_MAX_AGE_SECONDS),
+        "fillerOlderThanRunPayloads": (newest is not None and oldest_used_by_run is not None
+                                       and newest <= oldest_used_by_run <= begin["unixTime"]),
+        "writerDrainedAtBothSnapshots": all(fill.get(key, {}).get("pending") == 0
+                                            for key in ("writerBeforeEdits", "writerAfterEdits")),
+        "fillerShrankDuringEdits": (end["filler"]["payloads"] < begin["filler"]["payloads"]
+                                    and end["filler"]["bytes"] < begin["filler"]["bytes"]),
+    }
+    return {
+        "afterCloseBytes": fill["afterCloseBytes"],
+        "fillerBytes": {"afterClose": closed["filler"]["bytes"], "begin": begin["filler"]["bytes"],
+                        "end": end["filler"]["bytes"]},
+        "fillerPayloads": {"afterClose": closed["filler"]["payloads"], "begin": begin["filler"]["payloads"],
+                           "end": end["filler"]["payloads"]},
+        "runPayloadBytes": {"begin": begin["other"]["bytes"], "end": end["other"]["bytes"]},
+        "endWriterDrain": fill.get("endWriterDrain"),
+        "checks": checks,
+        "proceed": all(checks.values()),
+    }
+
+
 def nearest_rank(values, fraction):
     ordered = sorted(values)
     return ordered[max(0, math.ceil(len(ordered) * fraction) - 1)]
@@ -139,8 +187,8 @@ def compare(store_raw, baseline_raw, *, smoke=False):
             raise ValueError(f"the runs lack comparison metadata for {key}")
         if store_raw[key] != baseline_raw[key]:
             raise ValueError(f"the runs differ in {key}")
-    workload = {key: value for key, value in store_raw["workload"].items() if key != "artifactStore"}
-    if workload != {key: value for key, value in baseline_raw["workload"].items() if key != "artifactStore"}:
+    workload = {key: value for key, value in store_raw["workload"].items() if key not in STORE_ONLY_WORKLOAD}
+    if workload != {key: value for key, value in baseline_raw["workload"].items() if key not in STORE_ONLY_WORKLOAD}:
         raise ValueError("the runs have different workloads")
     if store["memory"]["metric"] != baseline["memory"]["metric"]:
         raise ValueError("the runs use different memory metrics")
@@ -153,14 +201,23 @@ def compare(store_raw, baseline_raw, *, smoke=False):
         "writerClean": writer["failed"] == 0 and writer["pending"] == 0,
         **{f"{name}WithinLimit": ratio <= MAXIMUM_COST_RATIO for name, ratio in ratios.items()},
     }
+    filled = store.get("storeFill")
+    verdict = "PASS" if all(criteria.values()) else "FAIL"
+    if filled is not None:
+        criteria["fullStoreEvictionObserved"] = filled["proceed"]
+        if not filled["proceed"]:
+            verdict = "INVALID"
     return {"withStore": with_store, "withoutStore": without, "ratios": ratios, "criteria": criteria,
-            "dropped": writer["dropped"], "verdict": "PASS" if all(criteria.values()) else "FAIL"}
+            "dropped": writer["dropped"], "verdict": verdict}
 
 
 def summarize(raw, *, smoke=False):
     if raw.get("status") != "complete":
         raise ValueError("churn observation is not complete")
     workload = raw["workload"]
+    if ("storeFill" in raw or "storePrefillBytes" in workload) and (
+            not workload.get("artifactStore") or "artifactStoreDisk" in raw):
+        raise ValueError("prefill evidence needs a full-store pair arm")
     if (workload.get("contexts") != churn.CONTEXTS
             or workload.get("agents") != churn.CONTEXTS
             or workload.get("editors") != 1):
@@ -290,6 +347,8 @@ def summarize(raw, *, smoke=False):
         summary["artifactStore"] = standalone_store_summary(raw, edits)
     elif workload.get("artifactStore"):
         summary["artifactStore"] = store_summary(raw, phases, named, edits)
+        if "storePrefillBytes" in workload or "storeFill" in raw:
+            summary["storeFill"] = store_fill(raw)
     return summary
 
 
