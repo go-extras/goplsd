@@ -100,7 +100,7 @@ so a stale payload is not found.
 A restored payload counts as a memory hit in the build's work. `storeHits`,
 `storeMisses`, and `storeErrors` count the store lookups, and the
 `store-restore` stage times them. The lookup runs on the build goroutine, one
-query per package.
+query per package that the engine would otherwise type-check.
 
 After a successful publication the engine hands the payloads it type-checked
 to the persister. One goroutine encodes and saves them in the background, so a
@@ -108,7 +108,8 @@ build never waits for the store. Its queue is bounded: a batch that does not
 fit is dropped and counted, and those packages are type-checked again after
 the next restart. Payloads that reference a compiler export are never saved,
 because they name a build cache file that may be trimmed before the next
-start. `Persister.Close` waits for queued saves until its context ends and
+start, and the engine does not look up a package it loads from compiler
+export data. `Persister.Close` waits for queued saves until its context ends and
 then cancels the rest.
 
 The store keeps the first payload of a key, so a payload damaged on disk stays

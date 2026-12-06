@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/go-extras/goplsd/internal/contract"
 )
 
 func TestPrivateDiscoveryRequiresAuthenticatedRecord(t *testing.T) {
@@ -98,6 +101,13 @@ func TestManagedExecutableQualification(t *testing.T) {
 	}
 	if !executable.Private() || executable.SHA256() == "" {
 		t.Fatal("private identity not retained")
+	}
+	expired, stop := context.WithDeadline(t.Context(), time.Time{})
+	defer stop()
+	_, err = InspectManagedExecutable(expired, path, path+".manifest.json", nil)
+	assertExecutableCode(t, err, contract.CodeTimeout)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "read private backend executable") {
+		t.Fatalf("expected the read phase and the original deadline, got %v", err)
 	}
 	if _, err := New(1, executable); err == nil {
 		t.Fatal("private binary accepted as stock backend")
