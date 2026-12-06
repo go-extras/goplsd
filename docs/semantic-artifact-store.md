@@ -226,29 +226,31 @@ room with. The previous root and the evicted payload's last use survive a
 reopen, and a pending read is recorded by the next successful write. This
 uses SQLite's page quota.
 
-A file system that runs out of space gives the same result for an open
-store: a write fails with `SQLITE_FULL` and rolls back whole, reads go on,
-and `Close` closes the database and releases its lock even though the last
-reads cannot be recorded. The WAL keeps what was committed and is
-checkpointed once there is space. A database whose WAL exists also opens
-while the file system is full. After a clean close, however, SQLite has
-removed the WAL and its index, and `Open` fails with `SQLITE_IOERR_SHMSIZE`
-(4874) because it cannot allocate the index again; a new build's database
-fails with `SQLITE_FULL`. `StorageFailure` reports exactly the errors seen
-on a full file system: a file operation's disk-full or quota error,
-`SQLITE_FULL`, and `SQLITE_IOERR_SHMSIZE`, and the service then runs
-without the store, as described above. Other I/O errors, such as a denied
-access, a failing lock, or a failing disk, still stop the start. Once there is space, the
-database opens with its previous root, and none of the failed writes.
+On a full file system, a write that needs more space fails and rolls
+back. Reads of committed data continue, and `Close` releases the lock
+even if recording those reads fails. An open NTFS store accepted a 64-byte
+payload in already allocated space and rejected a 1 MiB payload. After
+freeing space, the test verified the previous root, the committed small
+payload, and the absence of the failed payload.
 
-The disk-full errors differ by platform. Linux and macOS return ENOSPC
-and EDQUOT. Windows returns `ERROR_DISK_FULL`, `ERROR_HANDLE_DISK_FULL`,
-or `ERROR_DISK_QUOTA_EXCEEDED`; Go's `syscall.ENOSPC` on Windows is a
-value Go defines for portability, which Windows never returns and
-`errors.Is` does not match. SQLite maps the first two to `SQLITE_FULL` in
-its own writes, but creating a new build's database or its lock file goes
-through Go, so only the Windows codes catch a full volume there. Their
-recognition is unit-tested on Windows; a full volume on Windows is not.
+After a clean close, SQLite has to recreate its WAL index. On a
+dedicated Linux tmpfs this failed with `SQLITE_IOERR_SHMSIZE` (4874).
+On a 64 MiB NTFS disk image it failed with `SQLITE_IOERR_TRUNCATE`
+(1546). On Windows, `Open` classifies that error as a capacity failure
+only if `GetDiskFreeSpaceEx` reports zero bytes available to the
+service account. The startup path then logs the reason and runs
+without the optional store. Other truncate errors still surface as
+startup failures.
+[SQLite result codes](https://sqlite.org/rescode.html#ioerr_truncate) ·
+[Windows baseline](https://github.com/go-extras/goplsd/actions/runs/47707244570/job/146264528830) ·
+[Windows regression run](https://github.com/go-extras/goplsd/actions/runs/47707851060/job/146266403943).
+
+`StorageFailure` also recognizes `SQLITE_FULL` and the platform's
+disk-full and quota errors from file operations. Linux and macOS use
+`ENOSPC` or `EDQUOT`. Windows uses `ERROR_DISK_FULL`,
+`ERROR_HANDLE_DISK_FULL`, or `ERROR_DISK_QUOTA_EXCEEDED`. SQLite
+maps the first two to `SQLITE_FULL` in writes. Creating a database or
+lock file goes through Go, which preserves the Windows error code.
 
 The tests for a full file system need a small one they may fill and skip
 without it. `GOPLSD_TEST_SMALL_FILESYSTEM` names a directory on it, for
@@ -261,7 +263,9 @@ GOPLSD_TEST_SMALL_FILESYSTEM=/small go test -p=1 -count=1 ./internal/artifactsto
 
 Run the packages sequentially because each fills the same file system.
 Linux CI with the current Go SDK runs these tests on a dedicated 4 MiB
-tmpfs. Other CI targets skip the tests that require the small file system.
+tmpfs. The Windows qualification ran the same tests on a disposable
+NTFS image mounted by a one-off workflow. The normal Windows job still
+skips tests that need a full volume.
 
 Payloads left by a root that was never published age out like any other.
 The interrupted-publication test kills a writer after its payload commit
@@ -299,7 +303,7 @@ restored that package with one hit and zero type checks, misses, errors,
 or saves. The restarted service matched direct gopls again. Its clean
 shutdown removed the WAL, and the database passed `quick_check`.
 
-Remaining #122 coverage includes a full file system on macOS and Windows,
+Remaining #122 coverage includes a full file system on macOS,
 live file sizes under sustained edits, and native installed-service
 qualification, including locking, rollback, and crash recovery. CI runs
 the store package tests on Linux, macOS, and Windows.

@@ -174,7 +174,7 @@ func Open(ctx context.Context, dir, namespace string) (_ *Store, err error) {
 	}
 	store := &Store{db: db, lock: lock, dir: dir, base: base, read: map[string]int64{}}
 	if err := store.init(ctx, namespace); err != nil {
-		return nil, errors.Join(err, db.Close())
+		return nil, errors.Join(classifyStoreOpenError(dir, err), db.Close())
 	}
 	return store, nil
 }
@@ -192,8 +192,8 @@ func lockError(err error) error {
 // system: the platform's disk-full and quota errors from a file operation
 // (fullFileSystem), SQLITE_FULL when a write cannot grow a file, and
 // SQLITE_IOERR_SHMSIZE when SQLite cannot allocate the WAL index of a
-// database it opens. Other SQLITE_IOERR codes, such as a denied access or a
-// failing lock, are not included.
+// database it opens. On Windows, Open can add a disk-full cause to a
+// SQLite truncate error after checking the available space.
 func StorageFailure(err error) bool {
 	for _, full := range fullFileSystem {
 		if errors.Is(err, full) {
