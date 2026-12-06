@@ -376,6 +376,23 @@ func (s *Store) Artifact(ctx context.Context, key string) ([]byte, error) {
 	return payload, nil
 }
 
+// RemoveArtifact removes the payload stored under key, unless a root names
+// it, so a later PutArtifacts can store the key again. It reports whether
+// a payload was removed.
+func (s *Store) RemoveArtifact(ctx context.Context, key string) (bool, error) {
+	var removed int64
+	err := s.update(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `DELETE FROM artifacts
+			WHERE key = ? AND key NOT IN (SELECT key FROM root_artifacts)`, key)
+		if err != nil {
+			return fmt.Errorf("remove artifact: %w", err)
+		}
+		removed, err = result.RowsAffected()
+		return err
+	})
+	return removed > 0, err
+}
+
 // PruneResult reports what a prune removed and what stays. KeptBytes counts
 // payload bytes; FileBytes is the database and its WAL on disk when the
 // prune ends, which do not shrink when payloads go, because SQLite reuses

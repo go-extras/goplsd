@@ -688,3 +688,30 @@ func TestStoreDoesNotPruneThroughALink(t *testing.T) {
 	}
 	closeStore(t, store)
 }
+
+// A removed payload can be stored again under its key; a root's payload is
+// not removed.
+func TestStoreRemovesAnArtifact(t *testing.T) {
+	store := openStore(t, privateDir(t), "build")
+	defer closeStore(t, store)
+	put(t, store, "damaged", "rooted")
+	if _, err := store.PublishRoot(t.Context(), "checkout", []byte("manifest"), []string{"rooted"}); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]bool{"damaged": true, "rooted": false, "absent": false} {
+		removed, err := store.RemoveArtifact(t.Context(), key)
+		if err != nil || removed != want {
+			t.Fatalf("RemoveArtifact(%s) = %v, %v, want %v", key, removed, err, want)
+		}
+	}
+	replacement := []byte("rebuilt payload")
+	if err := store.PutArtifacts(t.Context(), map[string][]byte{"damaged": replacement}); err != nil {
+		t.Fatal(err)
+	}
+	if payload, err := store.Artifact(t.Context(), "damaged"); err != nil || !bytes.Equal(payload, replacement) {
+		t.Fatalf("payload after removal and save = %q, %v", payload, err)
+	}
+	if _, err := store.Artifact(t.Context(), "rooted"); err != nil {
+		t.Fatalf("the root's payload was removed: %v", err)
+	}
+}
