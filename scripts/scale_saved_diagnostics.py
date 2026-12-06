@@ -120,6 +120,13 @@ def diagnose_candidate(peer, path, state, marker):
             "compilerExports": payload["compilerExports"]}
 
 
+def failed_request(stage, error, started):
+    failure = {"stage": stage, "type": type(error).__name__, "elapsedMs": request_path.millis(started)}
+    if match := re.fullmatch(r"[a-z0-9_]+ failed: ([a-z0-9_]+)", str(error)):
+        failure["code"] = match[1]
+    return failure
+
+
 def edit(peer, diagnostic_peer, root, query, expected, state, agent, args):
     source, marker = variant(state, agent, args.candidate_broker is not None)
     path = root / PROBE
@@ -127,10 +134,18 @@ def edit(peer, diagnostic_peer, root, query, expected, state, agent, args):
     path.write_text(source, encoding="utf-8")
     sample = {"agent": agent, "state": state}
     if diagnostic_peer is not None:
-        sample["diagnostic"] = diagnose(diagnostic_peer, path, state, agent, args, marker)
+        try:
+            sample["diagnostic"] = diagnose(diagnostic_peer, path, state, agent, args, marker)
+        except scale.MEASUREMENT_ERRORS as exc:
+            sample["failure"] = failed_request("diagnostics", exc, started)
+            return sample
         sample["diagnostic"]["saveToAnswerMs"] = request_path.millis(started)
     if state == "clean":
-        sample["navigationMs"] = navigate(peer, root, query, expected)
+        navigation_start = time.monotonic_ns()
+        try:
+            sample["navigationMs"] = navigate(peer, root, query, expected)
+        except scale.MEASUREMENT_ERRORS as exc:
+            sample["failure"] = failed_request("navigation", exc, navigation_start)
     return sample
 
 
@@ -206,7 +221,16 @@ def cell(args, env, runtime, registration, roots, query, expected, row):
                     phase = time.monotonic_ns()
                     jobs = [executor.submit(edit, peer, diagnostic_peer, root, query, expected, state, agent, args)
                             for agent, (peer, diagnostic_peer, root) in enumerate(zip(clients, diagnostic_clients, roots, strict=True), 1)]
-                    row["edits"].extend(job.result() for job in jobs)
+                    samples = [job.result() for job in jobs]
+                    row["edits"].extend(samples)
+                    if any("failure" in sample for sample in samples):
+                        row["failedPhase"] = state
+                        try:
+                            row["cpuAtFailure"] = cpu_sample(tree)
+                            row["topologyAtFailure"] = topology(args, runtime, env)
+                        except scale.MEASUREMENT_ERRORS as exc:
+                            row["failureSample"] = type(exc).__name__
+                        raise ValueError(f"saved-file phase failed: {state}")
                     row["phaseOverrunMs"].append(finish_phase(phase, SAVE_PHASE_SECONDS))
             row["editsWallMs"] = request_path.millis(started)
             row["cpuAfterEdits"] = cpu_sample(tree)
@@ -262,10 +286,17 @@ def run(args):
         oracle_runtime.mkdir(mode=0o700)
         query = corpus["queries"][0]
         expected = definition_oracle(args, isolated_home(env, oracle_runtime), oracle_runtime, roots[0], query)
+        if args.reverse_first:
+            arms = arms[::-1]
         for repetition in range(args.repetitions):
             for arm in (arms if repetition % 2 == 0 else arms[::-1]):
                 runtime = temporary / f"{repetition}-{arm}"
                 runtime.mkdir(mode=0o700)
+                clean = variant("clean", 1, args.candidate_broker is not None)[0]
+                for root in roots:
+                    path = root / PROBE
+                    if path.read_text(encoding="utf-8") != clean:
+                        path.write_text(clean, encoding="utf-8")
                 row = {"arm": arm, "repetition": repetition + 1}
                 report["cells"].append(row)
                 print(f"round {repetition + 1}: {arm}", flush=True)
@@ -274,17 +305,25 @@ def run(args):
                     if arm == "candidate":
                         selected = argparse.Namespace(**(vars(args) | {"broker": args.candidate_broker, "tool": EXPERIMENT_TOOL}))
                     cell(selected, isolated_home(env, runtime), runtime, registration, roots, query, expected, row)
-                except (*scale.MEASUREMENT_ERRORS, KeyboardInterrupt) as exc:
+                except KeyboardInterrupt as exc:
                     row.update(outcome="failed", failure=type(exc).__name__)
                     raise
+                except scale.MEASUREMENT_ERRORS as exc:
+                    row.update(outcome="failed", failure=type(exc).__name__)
+                    if not args.candidate_broker:
+                        raise
                 finally:
                     scale.dump(args.output, report)
             if args.candidate_broker:
                 first, second = report["cells"][-2:]
+                if any(row["outcome"] != "verified" for row in (first, second)):
+                    continue
                 if [row["diagnostic"]["spans"] for row in first["edits"]] != [row["diagnostic"]["spans"] for row in second["edits"]]:
                     report["oracleMismatch"] = repetition + 1
                     scale.dump(args.output, report)
                     raise ValueError("the candidate and the native diagnostic ranges differed")
+        if any(row["outcome"] != "verified" for row in report["cells"]):
+            raise ValueError("one or more measurements failed")
 
 
 def main():
@@ -297,6 +336,7 @@ def main():
     parser.add_argument("--go", default="go")
     parser.add_argument("--agents", type=int, choices=(1, 3), default=3)
     parser.add_argument("--repetitions", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--reverse-first", action="store_true", help="start with the second arm in the first pair")
     parser.add_argument("--tool", choices=("go_diagnostics", "go_file_diagnostics"), default="go_diagnostics")
     args = parser.parse_args()
     if (os.uname().sysname, os.uname().machine) != ("Darwin", "arm64"):

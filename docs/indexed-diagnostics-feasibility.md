@@ -1,5 +1,11 @@
 # Saved-file diagnostics feasibility
 
+**NO-GO for production integration.** The prototype matched native ranges
+for its three selected error classes. On three linked worktrees it returned
+diagnostics without native sessions, but an ordinary indexed definition
+timed out after the first clean save in both execution orders. The native
+control completed both workloads.
+
 ## Experiment design
 
 The production baseline is `906435a`, using the qualified private gopls
@@ -169,6 +175,50 @@ recovery to clean source. The driver records the host load before and after
 each timed cell. Its short temporary runtime directory leaves room for the
 native backend's Unix socket path.
 
+## Paired candidate comparison
+
+The one-agent pilot matched all six native diagnostic results and kept zero
+native sessions active in the candidate arm. An initial range comparison
+treated native tuples and candidate lists as unequal. The serialized
+observations matched exactly, and the timed driver normalizes the
+representations before comparing them.
+
+| Order | Workload | Recorded save diagnoses | Median save diagnosis, ms | Whole-tree CPU through all edits, s | Median short-idle footprint, MiB | Outcome |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Native first | Native file diagnostics | 18 | 3,872 | 105.63 | 2,237.6 | Verified |
+| Native first | Shared-index prototype | 4 | 1,161 | — | — | Navigation timeout |
+| Prototype first | Shared-index prototype | 6 | 690 | — | — | Navigation timeout |
+| Prototype first | Native file diagnostics | 18 | 2,060 | 95.89 | 2,093.9 | Verified |
+
+Both experimental cells failed at navigation after the first clean save and
+ended before idle sampling. The reverse-order cell recorded all three clean
+diagnostic answers in 651–1,561 ms. The matching definition calls took
+4.36 s, 19.91 s, and 30.03 s, with the last call timing out. It reported zero
+native sessions at failure. The candidate medians summarize partial cells.
+The native controls each retained three native sessions through idle.
+[Forward pair](../research/qualification/results/indexed-diagnostics-candidate-forward-darwin-arm64.json),
+[reverse pair](../research/qualification/results/indexed-diagnostics-candidate-reverse-darwin-arm64.json)
+
+The host was busy in both orders. The one-minute load averages at cell
+boundaries ranged from 74 to 132 on the 11-logical-CPU host. In the reverse
+pair, the native control completed with higher load readings than the
+experimental cell. The next navigation request follows the diagnostic
+response, so an earlier response changes when the request arrives at the
+broker. The experiment identifies a repeatable failure in the mixed
+workload. It leaves the cost of the navigation queue, checkout proof,
+metadata load, and publication to a separate attribution run.
+
+The acceptance gate requires two successful paired cells per route. The
+timed experiment exhausted its four-cell budget with two failed candidate
+cells. The early diagnostic answers justify a narrow feasibility conclusion
+about checking syntax, undefined identifiers, and missing imports against
+an attached graph. Full-workload savings and cold attachment to an already
+invalid workspace remain unverified. Keep native diagnostics and guarded
+edits on the normal route. Before revisiting integration, attribute the
+first clean recovery across the three worktrees and require every diagnostic
+and exact navigation result to meet the existing request deadline in both
+orders.
+
 ## Reproduce the native controls
 
 Prepare the pinned public checkout and the qualified backend from the
@@ -207,3 +257,7 @@ python3 scripts/scale_saved_diagnostics.py --source "$corpus" --go "$go" \
   --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
   --tool go_file_diagnostics --candidate-broker "$candidate_broker" --output "$candidate_raw"
 ```
+
+Use `--repetitions 1 --reverse-first` to reproduce the standalone
+reverse-order pair. The driver preserves request-level failures and attempts
+the other arm after an ordinary measurement failure.
