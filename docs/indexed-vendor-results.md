@@ -205,7 +205,33 @@ and [validated summary](../research/qualification/results/indexed-vendor-post-di
 
 ![Original-profile diverged worktree comparison on macOS](scale-figures/indexed-vendor-post-diverged-darwin-arm64.svg)
 
-Individual operation latency, incremental CPU, and Linux comparisons remain
+### CPU for the eleventh worktree on macOS
+
+Five alternating rounds measured a ten-worktree background control, one extra
+identical worktree, and one extra worktree with a function-body edit. Each
+cell started a fresh service. The ten initial agents stayed resident and each
+made one verified background query pair while the eleventh agent attached and
+made its two initial query pairs. The incremental CPU subtracts that arm's
+same-round ten-only control from its measured total. The table shows medians
+and ranges across five rounds in whole product-tree CPU seconds.
+
+| Scenario | Indexed MCP, CPU-s | Retained shared gopls, CPU-s | Indexed share |
+| --- | ---: | ---: | ---: |
+| Ten-only background control | 2.98 (2.56–3.59) | 0.97 (0.89–2.54) | — |
+| Increment for an identical worktree | 2.32 (1.85–2.49) | 37.40 (31.81–40.29) | **6.2%** |
+| Increment for a worktree with a body edit | 5.46 (4.39–5.63) | 40.29 (38.51–45.37) | **13.6%** |
+
+Both additions met the #44 limit of half of the shared daemon's incremental
+CPU. The 30 cells matched all 940 query pairs against the oracle, including
+300 background pairs and 40 initial probes from the added worktrees. The run
+used the same broker, backend, corpus, and analysis profile as the two Mac
+series above. Each process was capped at 224 descriptors. One-minute host load was
+39.41 at the start and 40.09 at the end.
+
+[Sanitized raw cells](../research/qualification/results/indexed-vendor-post-boundary-darwin-arm64.json)
+and [validated summary](../research/qualification/results/indexed-vendor-post-boundary-darwin-arm64-summary.json).
+
+Individual operation latency on macOS and the matched Linux cohorts remain
 separate parts of the full qualification.
 
 ## Reproduction
@@ -272,4 +298,19 @@ python3 scripts/scale_agent_worktrees_darwin.py ptah --prepared "$prepared" \
   --runtime-parent "$runtime_parent" --output "$raw"
 python3 scripts/publish_qualification_evidence.py "$raw" --output "$public_raw"
 python3 scripts/scale_agent_worktrees_report.py "$public_raw" --summary "$summary" --figure "$figure"
+```
+
+Use the same original-profile fixture and oracle for the 10-to-11 run:
+
+```sh
+(
+  ulimit -n 224
+  python3 scripts/scale_indexed_boundary.py ptah --prepared "$prepared" \
+    --oracle "$oracle" --go "$go" --broker "$broker" --backend "$backend" \
+    --manifest "$backend_manifest" --arms indexed-mcp shared-gopls \
+    --scenarios ten-only identical body --repeats 5 \
+    --runtime-parent "$runtime_parent" --output "$raw"
+)
+python3 scripts/publish_qualification_evidence.py "$raw" --output "$public_raw"
+python3 scripts/scale_indexed_boundary_report.py "$public_raw" --output "$summary"
 ```
