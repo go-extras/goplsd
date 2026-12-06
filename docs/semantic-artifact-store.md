@@ -176,8 +176,11 @@ times it without the limit on saves. Peak sizes while a store is open are
 not measured.
 
 When SQLite reaches its page limit, a write fails with `SQLITE_FULL` and
-rolls back whole, and the previous root survives a reopen; this uses
-SQLite's page quota, not a file system that runs out of space.
+rolls back whole: its payloads, their use rows, and the eviction it made
+room with. The previous root and the evicted payload's last use survive a
+reopen, and a pending read is recorded by the next successful write. This
+uses SQLite's page quota; a file system that runs out of space is not
+covered.
 
 Payloads left by a root that was never published age out like any other.
 The following are not covered yet and belong to later steps of #122: a file
