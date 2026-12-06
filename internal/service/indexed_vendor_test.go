@@ -44,8 +44,10 @@ func TestIndexedMCPVendorSelection(t *testing.T) {
 		c.Assert(files.WriteFile(name, []byte(content), 0o600), qt.IsNil)
 	}
 	s, _, runtimeDir := serveIndexedFixture(t, ctx)
-	automatic := project.Profile{GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}
+	// Keep module selection independent of the test runner's build flags.
+	automatic := project.Profile{GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off", Env: map[string]string{"GOFLAGS": ""}}
 	explicit := automatic
+	explicit.Env = map[string]string{"GOFLAGS": "-mod=readonly"}
 	explicit.BuildFlags = []string{"-mod=vendor"}
 	registration := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "project.add", Config: &project.Config{
 		Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": automatic, "vendor": explicit},
