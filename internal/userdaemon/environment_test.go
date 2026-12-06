@@ -130,6 +130,10 @@ func isolatedGoEnvironment(t *testing.T) (string, []string, map[string]string) {
 			c.Assert(os.MkdirAll(value, 0o700), qt.IsNil)
 		}
 	}
+	// Disable telemetry in the fixture's private profile before any other Go
+	// command can start a sidecar that outlives the command and races TempDir cleanup.
+	_, err = probeExecutable(t.Context(), goExecutable, append(slices.Clone(environment), "GOTOOLCHAIN=local"), "telemetry", "off")
+	c.Assert(err, qt.IsNil, qt.Commentf("disable telemetry in the isolated Go profile"))
 	configured := map[string]string{
 		"GOPATH":     filepath.Join(base, "go-path"),
 		"GOMODCACHE": filepath.Join(base, "module-cache"),
@@ -155,7 +159,7 @@ func writeIsolatedGoEnvironment(t *testing.T, goExecutable string, environment [
 	// #nosec G204 G702 -- The selected Go executable and all values belong to
 	// this isolated test fixture; the command writes only its private GOENV file.
 	command := exec.CommandContext(t.Context(), goExecutable, args...)
-	command.Env = append(slices.Clone(environment), "GOTOOLCHAIN=local", "GOTELEMETRY=off")
+	command.Env = append(slices.Clone(environment), "GOTOOLCHAIN=local")
 	output, err := command.CombinedOutput()
 	c.Assert(err, qt.IsNil, qt.Commentf("write isolated Go environment: %s", output))
 }
