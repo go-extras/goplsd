@@ -42,7 +42,7 @@ func TestExecutableNamespaceHelper(t *testing.T) {
 // That daemon must keep its own namespace or refuse to name one.
 func TestExecutableNamespaceFollowsTheRunningImage(t *testing.T) {
 	c := qt.New(t)
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		_, err := executableNamespace()
 		c.Assert(err, qt.ErrorIs, errUnidentifiedExecutable)
 		return
@@ -52,10 +52,14 @@ func TestExecutableNamespaceFollowsTheRunningImage(t *testing.T) {
 	image, err := os.ReadFile(self) // #nosec G304 -- the test binary.
 	c.Assert(err, qt.IsNil)
 	dir := t.TempDir()
-	running := filepath.Join(dir, "goplsd")
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	running := filepath.Join(dir, "goplsd"+suffix)
 	// #nosec G306 G703 -- an executable copy in this test's own directory.
 	c.Assert(os.WriteFile(running, image, 0o700), qt.IsNil)
-	replacement := filepath.Join(dir, "goplsd.new")
+	replacement := filepath.Join(dir, "goplsd-new"+suffix)
 	// #nosec G306 G703 -- another build's file in this test's own directory.
 	c.Assert(os.WriteFile(replacement, append(image, "another build"...), 0o700), qt.IsNil)
 	sum := sha256.Sum256(image)
@@ -81,11 +85,16 @@ func TestExecutableNamespaceFollowsTheRunningImage(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(next(), qt.Equals, want)
 
+	if runtime.GOOS == "windows" {
+		// Windows does not let an upgrade replace a running executable, but
+		// it may rename it first.
+		c.Assert(os.Rename(running, filepath.Join(dir, "goplsd-old"+suffix)), qt.IsNil)
+	}
 	c.Assert(os.Rename(replacement, running), qt.IsNil)
 	_, err = fmt.Fprintln(stdin)
 	c.Assert(err, qt.IsNil)
 	got := next()
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
 		c.Assert(got, qt.Equals, want)
 	} else {
 		c.Assert(strings.HasPrefix(got, "refused: "+errUnidentifiedExecutable.Error()), qt.IsTrue, qt.Commentf("%s", got))

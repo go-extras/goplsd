@@ -34,9 +34,21 @@ runs, and that service must not save under the new build's namespace. On
 Linux the service digests `/proc/self/exe`, which is the running image even
 after its path changed. On macOS it digests the file at the executable's path
 only if that file has the device and inode of the file mapping the program
-text, and fails to start otherwise. On Windows and other platforms the flag is
-refused, because the service cannot yet tell whether the file at that path is
-the running program.
+text, and fails to start otherwise. Windows does not let an upgrade overwrite
+a running executable, only rename it, and `os.Executable` keeps reporting the
+old path. There the service asks `GetMappedFileNameW` for the name of the file
+that maps the program text, which follows the rename, and digests the file it
+opens through that name. It keeps the file open without delete sharing, so
+the file cannot be renamed again meanwhile, and reads the name a second time
+to confirm that the open file is the image. On other platforms the flag is
+refused, because the service cannot tell whether the file at that path is the
+running program.
+
+`TestExecutableNamespaceFollowsTheRunningImage` replaces the path of a
+running copy of the test binary: on Linux and Windows the copy keeps its
+namespace, and on macOS it refuses. On Windows the test first renames the
+running copy, as an upgrade must. Windows accepts the flag, but no
+end-to-end restart run has measured the store there.
 
 All index engines of the service share one persister: they restore
 a package from the store when it is missing from memory and save the packages
