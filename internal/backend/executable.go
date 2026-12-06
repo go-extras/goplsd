@@ -259,13 +259,34 @@ func parseVersionOutput(output string) (Release, error) {
 func probeVersion(ctx context.Context, path string, environment []string) (string, error) {
 	boundedCtx, cancel := context.WithTimeout(ctx, executableTimeout)
 	defer cancel()
-	output := &versionOutput{cancel: cancel}
+	output := &versionOutput{cancel: cancel, limit: maxVersionOutput}
 	// #nosec G204 G702 -- The caller explicitly selected this build-qualified executable; the sole argument is fixed and no shell is used.
 	cmd := exec.CommandContext(boundedCtx, path, "version")
 	cmd.Env = slices.Clone(environment)
+	tracePath := os.Getenv("GOPLSD_TEST_VERSION_INITTRACE")
+	trace := tracePath != "" && strings.EqualFold(path, tracePath)
+	if trace {
+		// Keep stdout and stderr on the same os/exec pipe. Package markers
+		// can be larger than the version response and are filtered below.
+		output.limit += 64 << 10
+		env := cmd.Environ()
+		var flags string
+		for _, setting := range env {
+			key, value, _ := strings.Cut(setting, "=")
+			if strings.EqualFold(key, "GODEBUG") {
+				flags = value
+			}
+		}
+		cmd.Env = append(env, "GODEBUG="+strings.TrimPrefix(flags+",inittrace=1", ","))
+	}
 	cmd.Stdout, cmd.Stderr = output, output
 	cmd.WaitDelay = time.Second
 	runErr := cmd.Run()
+	var initCount int
+	var initLast string
+	if trace {
+		initCount, initLast = output.removeInitTrace()
+	}
 	probeError := func(ctx context.Context, err error) error {
 		failure := executableError(ctx, contract.CodeBackendFailure, err)
 		if !errors.Is(err, context.DeadlineExceeded) {
@@ -276,8 +297,8 @@ func probeVersion(ctx context.Context, path string, environment []string) (strin
 			pid = cmd.Process.Pid
 		}
 		versionSeen := bytes.Contains(output.buffer.Bytes(), []byte(goplsModulePath+" "+PrivateVariant))
-		return fmt.Errorf("version probe diagnostic pid=%d output_bytes=%d version_seen=%t run_error=%T: %w",
-			pid, output.buffer.Len(), versionSeen, runErr, failure)
+		return fmt.Errorf("version probe diagnostic pid=%d output_bytes=%d version_seen=%t run_error=%T inittrace=%t init_count=%d init_last=%q: %w",
+			pid, output.buffer.Len(), versionSeen, runErr, trace, initCount, initLast, failure)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", probeError(ctx, err)
@@ -299,18 +320,39 @@ type versionOutput struct {
 	buffer   bytes.Buffer
 	exceeded bool
 	cancel   context.CancelFunc
+	limit    int
 }
 
 func (w *versionOutput) Write(data []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	remaining := maxVersionOutput - w.buffer.Len()
+	remaining := w.limit - w.buffer.Len()
 	if len(data) > remaining {
 		w.exceeded = true
 		w.cancel()
 		return 0, errVersionOutputLimit
 	}
 	return w.buffer.Write(data)
+}
+
+func (w *versionOutput) removeInitTrace() (count int, last string) {
+	var version bytes.Buffer
+	for line := range bytes.Lines(w.buffer.Bytes()) {
+		marker, prefix := bytes.CutPrefix(line, []byte("init "))
+		name, timing, split := bytes.Cut(marker, []byte(" @"))
+		if prefix && split && len(name) > 0 && len(name) <= 150 && bytes.HasSuffix(timing, []byte(" allocs\n")) &&
+			bytes.IndexFunc(name, func(r rune) bool {
+				return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-", r))
+			}) < 0 {
+			count++
+			last = string(name)
+			continue
+		}
+		version.Write(line)
+	}
+	w.buffer = version
+	w.exceeded = w.exceeded || version.Len() > maxVersionOutput
+	return count, last
 }
 
 func executableError(ctx context.Context, code contract.Code, cause error) error {

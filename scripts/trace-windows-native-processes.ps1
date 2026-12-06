@@ -24,7 +24,9 @@ if ($Phase -eq 'Start') {
 # without warming the test's backend first.
 $probePID = 0
 $probeExit = $null
+$savedGoDebug = $env:GODEBUG
 try {
+    $env:GODEBUG = 'inittrace=1'
     $probe = Start-Process -FilePath $env:GOPLSD_TEST_PRIVATE_GOPLS -ArgumentList 'version' -PassThru -NoNewWindow `
         -RedirectStandardOutput (Join-Path $traceDirectory 'probe.out') `
         -RedirectStandardError (Join-Path $traceDirectory 'probe.err')
@@ -36,11 +38,13 @@ try {
         $probe.WaitForExit(1000) | Out-Null
     }
 } finally {
+    $env:GODEBUG = $savedGoDebug
     & logman.exe stop $traceSession -ets
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not stop the native process trace.'
     }
 }
+$packageMarkers = @(Select-String -LiteralPath (Join-Path $traceDirectory 'probe.err') -Pattern '^init [A-Za-z0-9._/-]+ @').Count
 
 $roles = @{
     'userdaemon.test.exe' = 'userdaemon-test'
@@ -84,10 +88,10 @@ try {
 
     # Publish only the allowlisted roles and process relationships. Raw ETL
     # and command lines never leave the ephemeral runner.
-    [ordered] @{ calibrationPID = $probePID; calibrationExit = $probeExit; events = $rows } |
+    [ordered] @{ calibrationPID = $probePID; calibrationExit = $probeExit; calibrationInitMarkers = $packageMarkers; events = $rows } |
         ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8NoBOM 'dist/native-windows-processes.json'
     $probeEvents = @($rows | Where-Object { $_.pid -eq $probePID -and $_.role -eq 'backend' })
-    if ($probeExit -ne 0 -or @($probeEvents | Where-Object event -eq 'start').Count -ne 1 -or
+    if ($probeExit -ne 0 -or $packageMarkers -eq 0 -or @($probeEvents | Where-Object event -eq 'start').Count -ne 1 -or
         @($probeEvents | Where-Object event -eq 'stop').Count -ne 1) {
         throw 'The post-test calibration did not produce both expected backend events.'
     }

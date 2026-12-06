@@ -13,7 +13,7 @@ env:
 
 jobs:
   trace-processes:
-    name: Capture Windows version output progress at the installer timeout
+    name: Capture Go package initialization progress at the Windows installer timeout
     runs-on: windows-2025
     timeout-minutes: 20
     defaults:
@@ -85,6 +85,7 @@ jobs:
           GOPLSD_TEST_PLATFORM_LIFECYCLE: '1'
         run: |
           status=0
+          export GOPLSD_TEST_VERSION_INITTRACE="$GOPLSD_TEST_PRIVATE_GOPLS"
           go test -json -count=1 -timeout=12m -skip '^TestNativeSoak$' ./internal/... >dist/native-windows-amd64.jsonl || status=$?
           if [[ "$status" != 0 ]]; then
             python scripts/report-native-test-failure.py dist/native-windows-amd64.jsonl || tail -100 dist/native-windows-amd64.jsonl || true
@@ -97,7 +98,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: windows-native-version-progress
+          name: windows-native-version-inittrace
           path: |
             dist/native-windows-amd64.jsonl
             dist/native-windows-processes.json
