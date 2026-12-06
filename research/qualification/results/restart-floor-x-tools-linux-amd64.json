@@ -1,0 +1,349 @@
+{
+  "backendManifestSHA256": "a6e82134959297186a41750588d60240a0fd114988e0d49238393786a8281f5f",
+  "brokerSHA256": "03d5715c8810aa63c0389dd35ec2fee472fb70ec72da764bdef83d8968f293c2",
+  "cache": {
+    "goBuild": "per-round copy of the prepared cache, warmed by one unmeasured service run",
+    "goModule": "prepared cache, read-only",
+    "os": "uncontrolled",
+    "semantic": "empty service"
+  },
+  "fixture": {
+    "corpus": "x-tools",
+    "manifestSHA256": "e841fecd319372d3c91243a4409438fad63b3814cd604806e35a6a3833540c44",
+    "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
+  },
+  "format": 1,
+  "harnessSHA256": "591af04104981ea880618b71217e31d59ee8340111e50bbf46b7ec6c078be08a",
+  "oracleSHA256": "8cd58e29d34a4fc5c4e2b040ad2ad259974cf965beb4e96dccff840f66c0a09b",
+  "platform": {
+    "arch": "x86_64",
+    "logicalCPU": 6,
+    "os": "Linux"
+  },
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "1f363acf3ddb2540f68bd1518b61836802d28cbceff0d435fcb1538bcb9e6e27"
+  },
+  "rounds": [
+    {
+      "elapsedMs": 15548.773629,
+      "first": {
+        "cpuSeconds": 3.01,
+        "index": {
+          "artifactHits": 0,
+          "compilerExportLoads": 88,
+          "metadataJobs": 1,
+          "metadataReuses": 0,
+          "stageMs": {
+            "compiler-export-load": 59.618479,
+            "discovery": 397.834064,
+            "export-serialization": 179.26575,
+            "external-inventory": 265.616158,
+            "fact-index": 396.475319,
+            "go-list-command": 394.788583,
+            "layout-encoding": 69.738348,
+            "metadata-decode": 3.036902,
+            "metadata-fingerprint": 18.289008,
+            "metadata-load": 397.833302,
+            "parse": 153.495321,
+            "retain-metadata": 2.340921,
+            "sha256-and-encoding": 13.122089,
+            "type-check": 448.856939,
+            "verified-input-hashing": 18.730791,
+            "verified-input-read": 45.568792
+          },
+          "typeChecks": 215
+        },
+        "initializeMs": 2228.34225,
+        "probes": 2,
+        "wallMs": 2449.414578,
+        "workspaceReadyMs": null
+      },
+      "previousLifeAttempts": 1,
+      "round": 1,
+      "sibling": {
+        "cpuSeconds": 0.6900000000000004,
+        "index": {
+          "artifactHits": 492,
+          "compilerExportLoads": 0,
+          "metadataJobs": 0,
+          "metadataReuses": 1,
+          "stageMs": {
+            "sha256-and-encoding": 2.416663,
+            "sibling-external-proof": 38.168648,
+            "sibling-graph-rebase": 19.766194,
+            "sibling-graph-reuse": 57.937543,
+            "verified-input-hashing": 10.991166,
+            "verified-input-read": 0.434692
+          },
+          "typeChecks": 0
+        },
+        "initializeMs": 695.324744,
+        "probes": 2,
+        "wallMs": 953.649256,
+        "workspaceReadyMs": null
+      },
+      "start": {
+        "cpuSeconds": 0.26,
+        "wallMs": 283.295734
+      }
+    },
+    {
+      "elapsedMs": 14070.229402,
+      "first": {
+        "cpuSeconds": 2.99,
+        "index": {
+          "artifactHits": 0,
+          "compilerExportLoads": 88,
+          "metadataJobs": 1,
+          "metadataReuses": 0,
+          "stageMs": {
+            "compiler-export-load": 37.603943,
+            "discovery": 380.883015,
+            "export-serialization": 201.295197,
+            "external-inventory": 216.57199,
+            "fact-index": 406.111238,
+            "go-list-command": 376.579367,
+            "layout-encoding": 69.016307,
+            "metadata-decode": 4.294004,
+            "metadata-fingerprint": 16.345431,
+            "metadata-load": 380.882403,
+            "parse": 128.667638,
+            "retain-metadata": 2.182445,
+            "sha256-and-encoding": 12.648805,
+            "type-check": 377.40622,
+            "verified-input-hashing": 15.503783,
+            "verified-input-read": 44.906343
+          },
+          "typeChecks": 215
+        },
+        "initializeMs": 2123.013348,
+        "probes": 2,
+        "wallMs": 2503.232771,
+        "workspaceReadyMs": null
+      },
+      "previousLifeAttempts": 1,
+      "round": 2,
+      "sibling": {
+        "cpuSeconds": 0.7999999999999994,
+        "index": {
+          "artifactHits": 492,
+          "compilerExportLoads": 0,
+          "metadataJobs": 0,
+          "metadataReuses": 1,
+          "stageMs": {
+            "sha256-and-encoding": 2.670295,
+            "sibling-external-proof": 55.254892,
+            "sibling-graph-rebase": 32.328291,
+            "sibling-graph-reuse": 87.606298,
+            "verified-input-hashing": 15.069959,
+            "verified-input-read": 2.88016
+          },
+          "typeChecks": 0
+        },
+        "initializeMs": 491.382363,
+        "probes": 2,
+        "wallMs": 901.129419,
+        "workspaceReadyMs": null
+      },
+      "start": {
+        "cpuSeconds": 0.2,
+        "wallMs": 231.224787
+      }
+    },
+    {
+      "elapsedMs": 12937.157875,
+      "first": {
+        "cpuSeconds": 2.65,
+        "index": {
+          "artifactHits": 0,
+          "compilerExportLoads": 88,
+          "metadataJobs": 1,
+          "metadataReuses": 0,
+          "stageMs": {
+            "compiler-export-load": 35.26955,
+            "discovery": 376.678081,
+            "export-serialization": 151.909976,
+            "external-inventory": 205.456033,
+            "fact-index": 315.685299,
+            "go-list-command": 372.513395,
+            "layout-encoding": 56.460041,
+            "metadata-decode": 4.15739,
+            "metadata-fingerprint": 13.053514,
+            "metadata-load": 376.677365,
+            "parse": 109.374645,
+            "retain-metadata": 2.503417,
+            "sha256-and-encoding": 11.444461,
+            "type-check": 300.27126,
+            "verified-input-hashing": 13.848849,
+            "verified-input-read": 36.711664
+          },
+          "typeChecks": 215
+        },
+        "initializeMs": 1803.50978,
+        "probes": 2,
+        "wallMs": 2037.14719,
+        "workspaceReadyMs": null
+      },
+      "previousLifeAttempts": 1,
+      "round": 3,
+      "sibling": {
+        "cpuSeconds": 0.5300000000000002,
+        "index": {
+          "artifactHits": 492,
+          "compilerExportLoads": 0,
+          "metadataJobs": 0,
+          "metadataReuses": 1,
+          "stageMs": {
+            "sha256-and-encoding": 2.296867,
+            "sibling-external-proof": 35.644398,
+            "sibling-graph-rebase": 22.316614,
+            "sibling-graph-reuse": 57.963546,
+            "verified-input-hashing": 12.168839,
+            "verified-input-read": 0.394625
+          },
+          "typeChecks": 0
+        },
+        "initializeMs": 268.429725,
+        "probes": 2,
+        "wallMs": 499.711966,
+        "workspaceReadyMs": null
+      },
+      "start": {
+        "cpuSeconds": 0.22,
+        "wallMs": 241.12935
+      }
+    },
+    {
+      "elapsedMs": 11853.529433,
+      "first": {
+        "cpuSeconds": 3.32,
+        "index": {
+          "artifactHits": 0,
+          "compilerExportLoads": 88,
+          "metadataJobs": 1,
+          "metadataReuses": 0,
+          "stageMs": {
+            "compiler-export-load": 88.566631,
+            "discovery": 480.818392,
+            "export-serialization": 234.999756,
+            "external-inventory": 256.471745,
+            "fact-index": 456.480684,
+            "go-list-command": 476.775589,
+            "layout-encoding": 80.89023,
+            "metadata-decode": 4.033581,
+            "metadata-fingerprint": 18.689619,
+            "metadata-load": 480.817462,
+            "parse": 159.414175,
+            "retain-metadata": 5.354358,
+            "sha256-and-encoding": 15.321769,
+            "type-check": 474.640607,
+            "verified-input-hashing": 28.788038,
+            "verified-input-read": 46.234616
+          },
+          "typeChecks": 215
+        },
+        "initializeMs": 2485.765208,
+        "probes": 2,
+        "wallMs": 2793.318972,
+        "workspaceReadyMs": null
+      },
+      "previousLifeAttempts": 1,
+      "round": 4,
+      "sibling": {
+        "cpuSeconds": 0.52,
+        "index": {
+          "artifactHits": 492,
+          "compilerExportLoads": 0,
+          "metadataJobs": 0,
+          "metadataReuses": 1,
+          "stageMs": {
+            "sha256-and-encoding": 2.449185,
+            "sibling-external-proof": 37.825964,
+            "sibling-graph-rebase": 18.971868,
+            "sibling-graph-reuse": 56.800759,
+            "verified-input-hashing": 9.94041,
+            "verified-input-read": 0.369978
+          },
+          "typeChecks": 0
+        },
+        "initializeMs": 287.716028,
+        "probes": 2,
+        "wallMs": 522.336379,
+        "workspaceReadyMs": null
+      },
+      "start": {
+        "cpuSeconds": 0.21,
+        "wallMs": 236.400079
+      }
+    },
+    {
+      "elapsedMs": 15257.107861,
+      "first": {
+        "cpuSeconds": 2.67,
+        "index": {
+          "artifactHits": 0,
+          "compilerExportLoads": 88,
+          "metadataJobs": 1,
+          "metadataReuses": 0,
+          "stageMs": {
+            "compiler-export-load": 44.674664,
+            "discovery": 619.975281,
+            "export-serialization": 146.891561,
+            "external-inventory": 257.430197,
+            "fact-index": 333.941073,
+            "go-list-command": 617.164913,
+            "layout-encoding": 55.973247,
+            "metadata-decode": 2.801807,
+            "metadata-fingerprint": 14.141972,
+            "metadata-load": 619.974463,
+            "parse": 112.996424,
+            "retain-metadata": 3.89201,
+            "sha256-and-encoding": 12.632072,
+            "type-check": 365.82207,
+            "verified-input-hashing": 14.722321,
+            "verified-input-read": 36.308911
+          },
+          "typeChecks": 215
+        },
+        "initializeMs": 2284.968649,
+        "probes": 2,
+        "wallMs": 2543.111176,
+        "workspaceReadyMs": null
+      },
+      "previousLifeAttempts": 1,
+      "round": 5,
+      "sibling": {
+        "cpuSeconds": 0.5800000000000001,
+        "index": {
+          "artifactHits": 492,
+          "compilerExportLoads": 0,
+          "metadataJobs": 0,
+          "metadataReuses": 1,
+          "stageMs": {
+            "sha256-and-encoding": 2.432759,
+            "sibling-external-proof": 34.91208,
+            "sibling-graph-rebase": 19.763641,
+            "sibling-graph-reuse": 54.678465,
+            "verified-input-hashing": 11.233793,
+            "verified-input-read": 0.370314
+          },
+          "typeChecks": 0
+        },
+        "initializeMs": 339.699781,
+        "probes": 2,
+        "wallMs": 581.749105,
+        "workspaceReadyMs": null
+      },
+      "start": {
+        "cpuSeconds": 0.23,
+        "wallMs": 330.469236
+      }
+    }
+  ],
+  "tools": {
+    "backendExecutableSHA256": "ddb19e954eec111d895c970d6db6fff1d33635dc3b26776a3f145b08da3f079b",
+    "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "goVersion": "go1.27.4"
+  }
+}

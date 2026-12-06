@@ -67,6 +67,8 @@ the raw file.
 | Watched-file progress fix, paired edit churn and acknowledgment control | Linux amd64 | [JSON](editor-progress-fence-linux-amd64.json) | per-edit timings, process-tree RSS and PSS in separate pairs, editor latency, callback replies, and per-role CPU |
 | `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | macOS arm64 | [JSON](churn-darwin-arm64.json) | [JSON](churn-darwin-arm64-summary.json) |
 | `golang/tools`, two-hour edit churn, close/reopen, mixed editor, and idle | Linux arm64 | [JSON](churn-linux-arm64.json) | [JSON](churn-linux-arm64-summary.json) |
+| `golang/tools`, daemon restart floor for a persistent store: first attach versus an identical sibling | Linux amd64 | [JSON](restart-floor-x-tools-linux-amd64.json) | [JSON](restart-floor-x-tools-linux-amd64-summary.json), [report](../../../docs/persistent-index-restart.md) |
+| Ptah, daemon restart floor for a persistent store: first attach versus an identical sibling | Linux amd64 | [JSON](restart-floor-ptah-linux-amd64.json) | [JSON](restart-floor-ptah-linux-amd64-summary.json), [report](../../../docs/persistent-index-restart.md) |
 
 ## Reproduction
 

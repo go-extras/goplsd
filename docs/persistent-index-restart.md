@@ -80,4 +80,48 @@ needs a new experiment with its own record.
 
 ## Results
 
+The harness is `scripts/scale_index_restart_floor.py`. Every answer in every
+round matched the oracle. In every round the `w02` attach performed no type
+check and no `go list`: it reused the `w01` metadata graph and every package
+artifact. The floor is therefore valid on both corpora.
+
+The Ptah oracle was recorded with `--smoke`. The frozen base manifest pins the
+`v0.24.0-goplsd.2` backend executable, while the measured service and the
+oracle use the current `v0.24.0-goplsd.4` build. Both record the same exact
+executable digests, and the harness refuses a mismatch.
+
+A first Linux run used only a copy of the prepared Go build cache. That cache
+lacked export data for the service's build configuration: one
+`go list -deps -export` over `golang/tools` took 5.2 s on that copy and 0.44 s
+when repeated. The first attach therefore rebuilt export data that a restarted
+daemon would find in its cache, which overstated the saving. That run was
+discarded and is not published. The workload above describes the corrected
+procedure, which runs one unmeasured service before each restart.
+
+### Linux amd64
+
+A container on a 6-CPU host. The prepared worktrees are on tmpfs, so the event
+journal applies; the runtime directories and the Go build cache copy are on
+the container's disk. Medians of five rounds:
+
+| Corpus | Start | First attach | `w02` attach | Floor saving, wall / CPU |
+| --- | --- | --- | --- | --- |
+| `golang/tools` | 0.24 s, 0.22 s CPU | 2.50 s, 2.99 s CPU | 0.58 s, 0.58 s CPU | 67% / 72% |
+| Ptah | 0.24 s, 0.22 s CPU | 9.54 s, 11.7 s CPU | 1.50 s, 1.48 s CPU | 82% / 86% |
+
+The first attach type-checked 215 packages on `golang/tools` and 828 on Ptah,
+and ran one `go list -deps -export`. Its largest recorded stages were type
+checking, fact indexing, `go list`, and the module-cache inventory. The `w02`
+attach spent its time on rebasing the retained graph, re-observing the
+module-cache proof, and hashing its own inputs.
+
+Raw rounds and the reduced summaries are in
+[research/qualification/results](../research/qualification/results/README.md).
+
+### macOS arm64
+
 Pending.
+
+## Decision
+
+Pending the macOS run.
