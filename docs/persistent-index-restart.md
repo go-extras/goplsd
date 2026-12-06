@@ -242,6 +242,19 @@ run had none.
 Raw pairs and the reduced summaries of all four runs are in
 [research/qualification/results](../research/qualification/results/README.md).
 
+### macOS arm64 harness check
+
+One synthetic pair exercised the packaged broker from `7b77ef8` with its
+`v0.24.0-goplsd.4` backend, separate APFS Go build caches, and SQLite under the
+private system runtime directory. Both arms matched the native definition
+and references oracle at both probes and reported product-tree physical
+footprint. The disabled arm type-checked five packages. The enabled arm
+restored five packages with zero type checks and zero store errors.
+
+The pair used `GOMAXPROCS=2` and reduced process priority under
+high host load. It checks the harness and restore path. The ten qualification
+pairs across the two pinned corpora are pending.
+
 ### The #44 criteria with the store enabled
 
 The end-to-end gate also requires the six #44 criteria to stay within 110%
