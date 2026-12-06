@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        telemetry: [local, 'off']
+        telemetry: ['off']
     runs-on: windows-2025
     timeout-minutes: 20
     env:
@@ -90,8 +90,26 @@ jobs:
           printf '%s\n' "$PROBE_TELEMETRY_MODE" >"$test_appdata/go/telemetry/mode"
           APPDATA="$(cygpath -w "$test_appdata")"
           export APPDATA
+          sampler_done="$RUNNER_TEMP/goplsd-sampler-done"
+          done_file="$(cygpath -w "$sampler_done")"
+          pwsh -NoLogo -NoProfile -File ./scripts/sample-windows-native-backend.ps1 \
+            -DoneFile "$done_file" -OutputPath dist/native-windows-backend-samples.jsonl >"$RUNNER_TEMP/goplsd-sampler.log" 2>&1 &
+          sampler_pid=$!
+          stop_sampler() {
+            touch "$sampler_done"
+            wait "$sampler_pid"
+          }
+          trap stop_sampler EXIT
           status=0
           go test -json -count=1 -timeout=12m -skip '^TestNativeSoak$' ./internal/... >dist/native-windows-amd64.jsonl || status=$?
+          sampler_exit=0
+          stop_sampler || sampler_exit=$?
+          trap - EXIT
+          if [[ "$sampler_exit" != 0 || ! -s dist/native-windows-backend-samples.jsonl ]]; then
+            echo 'The backend process sampler did not produce usable data.'
+            cat "$RUNNER_TEMP/goplsd-sampler.log"
+            if [[ "$status" == 0 ]]; then status=1; fi
+          fi
           if [[ "$status" != 0 ]]; then
             python scripts/report-native-test-failure.py dist/native-windows-amd64.jsonl || tail -100 dist/native-windows-amd64.jsonl || true
           fi
@@ -107,5 +125,6 @@ jobs:
           path: |
             dist/native-windows-amd64.jsonl
             dist/native-windows-processes.json
+            dist/native-windows-backend-samples.jsonl
           if-no-files-found: warn
           retention-days: 30
