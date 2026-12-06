@@ -42,6 +42,10 @@ def steady_memory(tree):
         if number:
             time.sleep(1)
         samples.append(tree.memory_bytes())
+    if all(sample is None for sample in samples):
+        # A confined container may deny /proc/<pid>/smaps_rollup. Stop at the
+        # first arm rather than record a run whose memory criterion is empty.
+        raise RuntimeError("cannot read the product tree's memory; on Linux, smaps_rollup must be readable")
     return samples, statistics.median(samples) if None not in samples else None
 
 

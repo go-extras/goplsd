@@ -2,6 +2,7 @@
 
 import copy
 import unittest
+from unittest import mock
 
 import scale_index_restart_store as store
 
@@ -59,6 +60,23 @@ class VerdictTests(unittest.TestCase):
         self.assertIsNone(summary["criteria"]["steadyMemory"])
         self.assertIsNone(summary["steadyMemoryBytes"])
         self.assertEqual(summary["verdict"], "PASS")
+
+    def test_unreadable_memory_stops_the_run(self):
+        class Tree:
+            def __init__(self, values):
+                self.values = iter(values)
+
+            def memory_bytes(self):
+                return next(self.values)
+
+        with mock.patch.object(store.time, "sleep"):
+            with self.assertRaises(RuntimeError):
+                store.steady_memory(Tree([None] * store.MEMORY_SAMPLES))
+            # A process that exits during one sample leaves the arm unmeasured.
+            samples, median = store.steady_memory(Tree([5, None, 5, 5, 5]))
+            self.assertEqual(len(samples), store.MEMORY_SAMPLES)
+            self.assertIsNone(median)
+            self.assertEqual(store.steady_memory(Tree([4, 6, 5, 7, 3]))[1], 5)
 
     def test_incomplete_measurements_are_refused(self):
         rows = [pair((9000, 9.0), (3000, 3.0))] * 5
