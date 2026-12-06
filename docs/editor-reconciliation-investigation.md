@@ -352,15 +352,9 @@ callback policy. This supports the explanation that the delayed `.2` arm
 spent less CPU because progress registration held back native work. The
 prompt pair still used 2.14 additional product-tree CPU seconds (+6.2%) on
 `.3`, concentrated in the broker process. One pair leaves the repeatability
-and source of that broker difference open. The diagnostic counts describe
-delivered messages for these edits. They do not measure canceled or
-coalesced diagnostics work.
-
-The matched post-GC heaps apply to the prompt arms. To resolve the
-delayed-arm footprint difference, repeat the natural idle comparison in
-both orders and collect a separate post-GC heap reading in those arms.
-Count completed editor reconciliations and native diagnostic passes before
-attributing any remaining CPU cost to avoidable work.
+and source of that broker difference open. The diagnostic counters cover
+delivered messages for these edits. Counting canceled or coalesced work
+requires native instrumentation.
 
 Repeat the prompt control with `GOPLSD_CALLBACK_MODE=prompt`,
 `GOPLSD_CALLBACK_POST_IDLE_GC=1`, and `--idle-seconds 12`. The output from
@@ -368,6 +362,49 @@ Repeat the prompt control with `GOPLSD_CALLBACK_MODE=prompt`,
 the post-GC sample. The first attempt stopped before churn when the system
 descriptor drop exceeded the guard. The reduced observations retain that
 attempt separately. The completed retry used the same guard limits.
+
+### macOS delayed callbacks and native heap after idle
+
+Two additional rounds used 120 verified edits and 120 s of natural idle per
+cell. Round 1 ran `.2` first and round 2 ran `.3` first. The harness measured
+physical footprint before forcing GC. It then rechecked all ten agents and
+the editor overlay and sampled the allocated native heap with
+`gopls.mem_stats`. All four cells performed the same indexed work and
+finished churn in 62.1–63.1 s.
+
+| Observation | Round 1 `.2` | Round 1 `.3` | Round 2 `.2` | Round 2 `.3` |
+| --- | ---: | ---: | ---: | ---: |
+| Product-tree physical footprint after 120 s idle | 702.2 MiB | 898.5 MiB | 1,255.6 MiB | 1,202.6 MiB |
+| Native gopls physical footprint after 120 s idle | 480.4 MiB | 683.2 MiB | 934.1 MiB | 878.2 MiB |
+| Native heap allocated after GC | 161.4 MiB | 166.8 MiB | 174.4 MiB | 165.1 MiB |
+| Native heap spans in use after GC | 271.6 MiB | 288.2 MiB | 295.2 MiB | 287.3 MiB |
+| Product-tree CPU during churn | 27.12 s | 37.40 s | 27.96 s | 33.26 s |
+| Broker CPU during churn | 26.07 s | 30.92 s | 27.77 s | 27.06 s |
+| Native gopls CPU during churn | 0.81 s | 4.12 s | 0.15 s | 3.66 s |
+| Diagnostic publications during churn | 1 | 12 | 2 | 12 |
+| Publications with changed diagnostic content | 1 | 1 | 1 | 1 |
+| Reconciliation timeouts through idle | 6 | 0 | 1 | 0 |
+
+The whole-tree footprint difference reversed from +196.3 to −53.0 MiB.
+The native allocated-heap difference after GC also reversed, from +5.4 to
+−9.3 MiB. The retained native Go heap stayed within 10 MiB between versions
+in both pairs. The physical-footprint samples cover additional runtime and
+operating-system memory. Attribution of that difference remains open.
+
+Under delayed callbacks, native gopls used 3.32 and 3.51 more CPU seconds
+and delivered more diagnostic publications in both rounds. Each cell
+delivered one publication with changed content. The prompt comparison
+above measured 12 publications from each version and similar native CPU
+when both could run without waiting for the editor. The broker CPU difference
+varied between rounds. Counters for editor reconciliations and native
+diagnostic passes would be needed to price any avoidable work.
+
+Repeat with `GOPLSD_CALLBACK_MODE=delayed`,
+`GOPLSD_CALLBACK_POST_IDLE_GC=1`, and `--idle-seconds 120` using the
+fixed-edit options above. The
+[reduced observations](../research/qualification/results/editor-progress-fence-fixed-edits-darwin-arm64.json.gz)
+include phase and idle footprint samples by role, callback and diagnostic
+counters, CPU, and the post-GC heap for each cell.
 
 ### Linux frozen agent qualification with backend `.3`
 
@@ -498,6 +535,12 @@ queueing failure repeatable. Heavy profiling was not enabled, and the stage
 timers use the ordinary production calls.
 
 ## Regression coverage
+
+The [native backend regressions](../patches/testdata/watch_progress_test.go)
+hold an editor's progress callback open during a watched-file change. They
+verify that a query from the unsaved overlay reaches the updated disk
+declaration, that repeated notifications share one pending progress report,
+and that shutdown cancels the outstanding callback.
 
 The deterministic regression stalls the native fence after a real saved-file
 change. It verifies that the warning names both `stage=native_fence` and
