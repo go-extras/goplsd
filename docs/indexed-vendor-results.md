@@ -269,7 +269,39 @@ The macOS cohorts cover the original workload's memory, initialization, batch
 latency, individual latency, and 10-to-11 incremental CPU comparisons. Both
 initialization medians were within the limit. The first run on newly diverged
 paths exceeded the attach limit and remains visible in the per-round table.
-The matched Linux cohorts remain in scope.
+
+## Original profile on Linux after vendor support
+
+### Ten clean worktrees on tmpfs
+
+Five alternating pairs compared the same qualified `v0.1.1-rc.3` broker source
+and private backend release as the macOS series. They ran as Linux AMD64
+binaries under Go 1.27.4. The container had 12 CPU equivalents, 44 GiB of
+memory, no swap, and a per-process limit of 4,096 descriptors. It shared
+prepared Go build and module caches across cells and used an empty gopls disk
+cache for each cell. The operating-system cache was uncontrolled. The
+one-minute host load after preparation was 14.46 on 16 logical CPUs.
+
+| Arm | Ten initializations and probes, median s | Pooled warm p50 / p95, ms | Steady tree PSS, median MiB | Warm product CPU, median s |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed batch | 13.61 | 109.37 / 207.34 | 552.19 | 7.45 |
+| Retained shared gopls | 36.23 | 229.61 / 438.94 | 13,496.36 | 19.20 |
+
+All ten cells completed without an out-of-memory kill. All 1,000 pairs
+matched the oracle, including 400 warm pairs per arm. Every cell had a valid
+steady PSS sample. For this clean cohort, indexed used 95.9% less steady PSS
+and 61.2% less warm CPU. The initial probes completed in 38% of shared-gopls
+median time, and warm p50 and p95 were both below half the shared baseline.
+
+The snapshot journal was eligible on tmpfs and actually avoided full scans
+for five out of ten contexts in every indexed cell. Each of those contexts
+recorded eight proof attempts with zero full scans. The other five each
+performed eight full scans. The table therefore reflects both proof paths
+within each cell. [Raw Linux cells](../research/qualification/results/indexed-vendor-post-clean-linux-amd64.json)
+and [validated summary](../research/qualification/results/indexed-vendor-post-clean-linux-amd64-summary.json).
+
+Diverged worktrees, the 10-to-11 incremental CPU and individual latency
+cohorts, and the filesystem fallback comparison remain in scope.
 
 ## Reproduction
 
