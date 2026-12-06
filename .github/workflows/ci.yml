@@ -20,7 +20,7 @@ jobs:
   store-disk:
     name: Observe live SQLite storage under indexed worktree churn
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 165
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -67,11 +67,28 @@ jobs:
             options=(--duration-seconds 7200 --idle-seconds 900)
             report_options=()
           fi
-          python3 scripts/scale_indexed_churn.py x-tools --prepared "$RUNNER_TEMP/prepared" \
+          status=0
+          timeout --signal=TERM --kill-after=90s 150m python3 scripts/scale_indexed_churn.py x-tools --prepared "$RUNNER_TEMP/prepared" \
             --oracle "$RUNNER_TEMP/oracle.json" --broker "$RUNNER_TEMP/store-churn/bin/goplsd" \
             --backend "$RUNNER_TEMP/store-churn/bin/gopls" --runtime-parent /tmp \
             --manifest "$RUNNER_TEMP/store-churn/bin/gopls.manifest.json" --go "$(command -v go)" \
-            --experimental-artifact-store --output "$RUNNER_TEMP/churn-private.json" "${options[@]}"
+            --experimental-artifact-store --output "$RUNNER_TEMP/churn-private.json" "${options[@]}" || status=$?
+          if [[ "$status" != 0 ]]; then
+            if [[ -s "$RUNNER_TEMP/churn-private.json" ]]; then
+              python3 - "$RUNNER_TEMP/churn-private.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+
+          raw = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+          disk = raw.get('artifactStoreDisk', {})
+          fields = ('phase', 'type')
+          failures = [{key: value for key, value in item.items() if key in fields} for item in raw['failures']]
+          partial = {'status': raw['status'], 'edits': len(raw['edits']), 'failures': failures, 'artifactStoreDisk': disk}
+          Path('dist/store-churn-partial.json').write_text(json.dumps(partial, indent=2), encoding='utf-8')
+          PY
+            fi
+            exit "$status"
+          fi
           python3 scripts/publish_qualification_evidence.py "$RUNNER_TEMP/churn-private.json" \
             --output dist/store-churn-raw.json
           python3 scripts/scale_indexed_churn_report.py dist/store-churn-raw.json \
@@ -86,6 +103,7 @@ jobs:
           assert start['phase'] == 'begin' and end['phase'] == 'after-idle'
           assert end['counters']['saved'] > start['counters']['saved']
           assert end['counters']['dropped'] == end['counters']['failed'] == 0
+          assert raw['finalService']['storeErrors'] == 0
           assert disk['peakBytes']['total'] > 0 and disk['afterStopBytes']['db'] > 0
           print(json.dumps({key: disk[key] for key in ('peakBytes', 'afterStopBytes', 'samples', 'intervalSeconds')}))
           PY
@@ -96,5 +114,6 @@ jobs:
           path: |
             dist/store-churn-raw.json
             dist/store-churn-summary.json
+            dist/store-churn-partial.json
           if-no-files-found: warn
           retention-days: 30
