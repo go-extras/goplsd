@@ -46,6 +46,11 @@ regression exercises 32-bit type sizes through the engine and compiler exports.
 The [dependency definition report](indexed-dependency-definitions.md) records
 the native comparisons, pinned-source checks, and lookup benchmark for SDK
 sources, downloaded modules, and local replacements.
+`internal/semanticindex/artifact_format.go` encodes one package artifact in
+the versioned [semantic artifact format](semantic-artifact-format.md) for the
+#122 prototype; nothing stores or reads it yet. Its tests pin a golden
+payload, refuse damaged payloads and other versions, round-trip the artifacts
+of an attached module, and fuzz the parser with signed bodies.
 `scripts/scale_editor_index_lookup.py` measures the floor of an editor fast
 path for #125. It attaches one editor through goplsd and times definition and
 references on the open corpus, then times the same probes through an indexed
