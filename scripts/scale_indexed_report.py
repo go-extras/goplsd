@@ -19,6 +19,7 @@ STYLE = {
     "indexed-mcp": ("goplsd indexed MCP", "#0b796e", "D"),
     "indexed-batch": ("goplsd indexed batch", "#946538", "X"),
     "indexed-snapshot": ("goplsd published snapshot", "#80509b", "s"),
+    "indexed-batch-store": ("goplsd indexed batch, artifact store", "#5b7f2a", "P"),
 }
 
 
