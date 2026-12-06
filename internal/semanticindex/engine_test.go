@@ -179,9 +179,7 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
 	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, watch.Snapshot{}, newInputs, ExternalObservation{}, func(ctx context.Context, lookup SnapshotLookup) {
 		inspect(ctx, lookup)
 		writeIndexedFile(t, root, strings.Replace(edited, "func Use", "func Run", 1))
-		if err := os.Chtimes(editedFile, fileInfo.ModTime(), fileInfo.ModTime()); err != nil {
-			t.Fatal(err)
-		}
+		restoreModTime(t, editedFile, fileInfo.ModTime())
 	}, validateEdited)
 	if !errors.Is(err, ErrInputsChanged) || engine.number != initial.Generation || len(engine.artifacts) != 2 {
 		t.Fatalf("failed validation changed live index: generation=%d, artifacts=%d, error=%v", engine.number, len(engine.artifacts), err)
