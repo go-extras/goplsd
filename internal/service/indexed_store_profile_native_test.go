@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -89,7 +90,9 @@ func TestIndexedMCPStoreRestoresOnlyMatchingDependencyAndProfile(t *testing.T) {
 				args := indexedProbeArguments(t, f.root, check.probe)
 				definition := callIndexedTool(t, ctx, client, indexDefinition, args).Locations
 				c.Assert(definition, qt.HasLen, 1)
-				c.Assert(definition[0].URI, qt.Equals, watch.PathURI(filepath.Join(f.root, filepath.FromSlash(check.file))))
+				expected, err := project.CanonicalPath(filepath.Join(f.root, filepath.FromSlash(check.file)))
+				c.Assert(err, qt.IsNil)
+				c.Assert(definition[0].URI, qt.Equals, watch.PathURI(expected))
 				c.Assert(definition, qt.DeepEquals, nativeProbeLocations(t, ctx, oracle, f.root, check.probe, false))
 			}
 			args := indexedProbeArguments(t, f.root, profileProbe)

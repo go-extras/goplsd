@@ -218,6 +218,10 @@ Linux CI with the current Go SDK runs these tests on a dedicated 4 MiB
 tmpfs. Other CI targets skip the tests that require the small file system.
 
 Payloads left by a root that was never published age out like any other.
+The interrupted-publication test kills a writer after its payload commit
+and before it publishes a root. Reopening retains the previous root, and
+age-based pruning removes the unpublished payload while keeping the
+payload referenced by that root.
 The following are not covered yet and belong to later steps of #122: a full
 file system on macOS and Windows, file sizes under a real workload's churn,
 the WAL's peak size while a store is open, rollback to an older binary, and native qualification of
