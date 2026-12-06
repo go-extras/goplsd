@@ -34,43 +34,71 @@ def distribution(values, *, latency=False):
     return summary
 
 
-def cell_p95(row):
-    """Return the nearest-rank p95 of one cell's warm requests.
+def cell_percentile(row, fraction):
+    """Return a nearest-rank percentile of one cell's warm requests.
 
-    At one request per agent a cell has ten requests, so this is its slowest.
+    At one request per agent a cell has ten requests, so its p95 is its slowest.
     """
     values = sorted(query["ms"] for client in row["warm"] for query in client)
-    return values[math.ceil(.95 * len(values)) - 1]
+    return values[math.ceil(fraction * len(values)) - 1]
 
 
-# The artifact store's single-operation criterion, fixed before its run:
-# the median over cells of each cell's p95 with the store enabled must stay
-# within 110% of the same statistic with the store disabled.
-STORE_CONTROLS = {benchmark.INDEXED_SINGLE_STORE: benchmark.INDEXED}
+def cell_p95(row):
+    return cell_percentile(row, .95)
+
+
+def restored(row):
+    """Report whether a measured service read the previous life's artifacts."""
+    service = row.get("service") or {}
+    return service.get("storeHits", 0) > 0 and service.get("storeErrors", 0) == 0
+
+
+# The artifact store's latency criteria, fixed before their runs: the median
+# over cells of each cell's p95 with the store enabled must stay within 110%
+# of the same statistic with the store disabled. Batch cells also compare the
+# median of each cell's p50.
+STORE_CONTROLS = {benchmark.INDEXED_SINGLE_STORE: benchmark.INDEXED,
+                  benchmark.INDEXED_STORE: benchmark.INDEXED_BATCH}
+CELL_STATISTICS = (("warmOperationCellP95Ms", "cellP95MedianMs", "ratio"),
+                   ("warmPairCellP95Ms", "cellP95MedianMs", "ratio"),
+                   ("warmPairCellP50Ms", "cellP50MedianMs", "p50Ratio"))
 MAXIMUM_STORE_RATIO = 1.10
 
 
-def store_comparison(rows, repeats):
+def store_comparison(rows, repeats, after_restart=False):
     """Compare each store arm with its control.
 
     A comparison is valid only if both arms completed every requested repeat
     without a failed attempt; summarize already rejects duplicate repeats.
+    After a restart, every store cell must also have read its artifacts from
+    the store, or the run measured an empty one.
     """
     by_key = {(row["scenario"], row["contexts"], row["arm"]): row for row in rows}
     comparisons = []
     for (scenario, contexts, arm), enabled in sorted(by_key.items()):
         disabled = by_key.get((scenario, contexts, STORE_CONTROLS.get(arm)))
-        if disabled is None or "warmOperationCellP95Ms" not in enabled:
+        measured = [item for item in CELL_STATISTICS if item[0] in enabled]
+        if disabled is None or not measured:
             continue
-        medians = {"disabled": disabled["warmOperationCellP95Ms"]["median"],
-                   "enabled": enabled["warmOperationCellP95Ms"]["median"]}
         valid = repeats > 0 and all(
             row["completeTrials"] == row["attempts"] == repeats and not row["failures"]
             for row in (enabled, disabled))
-        ratio = medians["enabled"] / medians["disabled"] if valid else None
-        comparisons.append({"scenario": scenario, "contexts": contexts, "cells": enabled["completeTrials"],
-                            "cellP95MedianMs": medians, "ratio": ratio, "valid": valid,
-                            "withinLimit": valid and ratio <= MAXIMUM_STORE_RATIO})
+        if after_restart:
+            valid = valid and enabled["restoredCells"] == repeats
+        comparison = {"scenario": scenario, "contexts": contexts, "cells": enabled["completeTrials"],
+                      "afterRestart": after_restart, "valid": valid}
+        within = valid
+        for summary_key, median_key, ratio_key in measured:
+            medians = {"disabled": disabled[summary_key]["median"], "enabled": enabled[summary_key]["median"]}
+            ratio = medians["enabled"] / medians["disabled"] if valid else None
+            comparison[median_key], comparison[ratio_key] = medians, ratio
+            within = within and ratio <= MAXIMUM_STORE_RATIO
+        memory = {"disabled": disabled["steadyPSSMiB"]["median"], "enabled": enabled["steadyPSSMiB"]["median"]}
+        if None not in memory.values():
+            comparison["steadyPSSMedianMiB"] = memory
+            comparison["memoryRatio"] = memory["enabled"] / memory["disabled"]
+        comparison["withinLimit"] = within
+        comparisons.append(comparison)
     return comparisons
 
 
@@ -170,6 +198,13 @@ def summarize(raw):
                 summary["warmProofAttempts"] = distribution(proofs)
         else:
             summary["warmPairMs"] = distribution(queries, latency=True)
+            if passed:
+                summary["warmPairCellP95Ms"] = distribution(cell_p95(row) for row in passed)
+                summary["warmPairCellP50Ms"] = distribution(cell_percentile(row, .5) for row in passed)
+        if arm in benchmark.STORE_ARMS and raw.get("afterRestart"):
+            summary["restoredCells"] = sum(restored(row) for row in passed)
+            summary["storeHits"] = distribution(row["service"].get("storeHits") for row in passed if "service" in row)
+            summary["typeChecks"] = distribution(row["service"].get("typeChecks") for row in passed if "service" in row)
         scans = [row["warmService"]["indexedInventoryScanDelta"] for row in passed
                  if "warmService" in row]
         if scans:
@@ -302,7 +337,7 @@ def main():
     data = json.loads(args.input.read_text(encoding="utf-8"))
     rows = summarize(data)
     result = {"observationsSHA256": scale.digest(args.input), "filesystem": data.get("filesystem"), "rows": rows}
-    comparisons = store_comparison(rows, data["repeats"])
+    comparisons = store_comparison(rows, data["repeats"], data.get("afterRestart", False))
     if comparisons:
         result["artifactStoreComparison"] = comparisons
     if args.trace_log:

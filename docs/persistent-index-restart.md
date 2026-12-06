@@ -363,6 +363,33 @@ The slowest cell p95 values were 151 / 161 ms, 167 / 165 ms, 151 / 148 ms,
 and 164 / 180 ms without and with the store. On this host the pooled p95 of
 #44 also stays within 110% in every cohort.
 
+
+### Decision rule for queries on a restored store
+
+Every cell above started with an empty store, so those runs price the saves
+but not queries answered from restored artifacts. This rule was committed
+before the run that applies it.
+
+- Workload: in every cell an unmeasured service attaches and queries all ten
+  worktrees, waits until its saves finish, and stops. A new service with the
+  same runtime directory, caches, and store is then measured as in the #44
+  harness (`scale_indexed_mcp.py --after-restart`). Both arms run the
+  previous life, so only the store differs. Cohorts: single `definition` and
+  `references` requests at 1 and 8 per agent, and the batch workload at 8
+  rounds per agent, ten cells per arm each.
+- Statistic: per-cell nearest-rank p95, then the median per arm, as in the
+  single-operation rule. Batch cells also compare the median of per-cell p50.
+- Criterion: every ratio at most 110%, and the median steady memory with the
+  store at most 110% of the median without it.
+- Validity: all ten cells of both arms complete without a failed attempt,
+  and every store cell reads artifacts from the store (store hits above zero,
+  no store errors). The reducer computes this as `artifactStoreComparison`
+  with `afterRestart`.
+- Host and load: as in the single-operation rule.
+- Broker: built from the commit that adds this rule.
+
+Cells above 110% of the store-disabled median and per-cell p95 values are
+reported beside the verdict, as before.
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both

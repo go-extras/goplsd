@@ -317,6 +317,44 @@ class ScaleTests(unittest.TestCase):
         self.assertFalse(comparison["valid"])
         self.assertFalse(comparison["withinLimit"])
 
+    def test_restored_store_comparison_checks_restoration_and_batch_p50(self):
+        def cell(arm, repeat, low, hits=829):
+            # Ten requests at low and ten at 120 ms: p50 is low, p95 is 120.
+            warm = [[{"ms": low if client < 5 else 120, "answerSHA256": "a"}] * 2 for client in range(10)]
+            return {
+                "scenario": "saved", "contexts": 10, "arm": arm, "complete": True, "repeat": repeat,
+                "initial": [{"elapsedMs": 100, "pairs": [{"answerSHA256": "a"}]}] * 10,
+                "warm": warm, "steady": [{"pssBytes": 1, "rootProcessCount": 11, "processCount": 11}],
+                "steadyPSSBytes": 1, "peakPSSBytes": 1, "attachCPUSeconds": 1, "warmWallMs": 30,
+                "warmCPUSeconds": 0.1, "oomKills": 0,
+                "service": {"storeHits": hits if arm == "indexed-batch-store" else 0, "storeErrors": 0,
+                            "typeChecks": 0},
+            }
+
+        def compare(store_low, hits=(829, 829, 829)):
+            raw = {"samples": {"warmRoundsPerContext": 2, "clientsPerWorktree": 1}, "afterRestart": True,
+                   "observations": [cell("indexed-batch", repeat, 50) for repeat in range(3)]
+                                   + [cell("indexed-batch-store", repeat, store_low, hit)
+                                      for repeat, hit in enumerate(hits)]}
+            comparison, = scale_indexed_report.store_comparison(scale_indexed_report.summarize(raw), 3, True)
+            return comparison
+
+        comparison = compare(52)
+        self.assertEqual(comparison["cellP50MedianMs"], {"disabled": 50, "enabled": 52})
+        self.assertEqual(comparison["cellP95MedianMs"], {"disabled": 120, "enabled": 120})
+        self.assertTrue(comparison["valid"])
+        self.assertTrue(comparison["withinLimit"])
+        # A slower median request fails even when the p95 is unchanged.
+        comparison = compare(60)
+        self.assertAlmostEqual(comparison["p50Ratio"], 1.2)
+        self.assertEqual(comparison["ratio"], 1)
+        self.assertTrue(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+        # A store cell that read nothing from the store measured an empty one.
+        comparison = compare(52, hits=(829, 0, 829))
+        self.assertFalse(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+
     def test_indexed_comparison_has_dependency_free_svg_renderer(self):
         with TemporaryDirectory() as directory:
             output = Path(directory) / "comparison.svg"
