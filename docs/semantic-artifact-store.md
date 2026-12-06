@@ -178,18 +178,19 @@ when they begin, so they wait for another connection's lock instead of failing
 with `SQLITE_BUSY`. Reads use read-only transactions and run concurrently with
 writes.
 
-The limit is per build, so it does not bound the directory. The directory
-holds the running build's database, the two most recently opened databases
-of other builds, and any database another running service holds open, which
-does not count toward the two. A build without the byte limit, such as one
-from before it was added, can grow its database without bound. Each database
-stays near the largest size it reached, plus page overhead. While a store is
-open, its WAL also holds the pages of saves not yet checkpointed: one save
-stays below the limit, and a reader holding an old snapshot can keep the
-pages of several. With one service and the 1 GiB limit, the directory can
-reach about 3 GiB of databases at rest and about 4 GiB during a save that
-fills a store, if no reader holds an old snapshot, plus page overhead. Ptah's schema 2 database is 51.9 MB, and
-its WAL peaked at 52.3 MB.
+After pruning, the directory holds the current database, up to two inactive
+databases, and any databases other running services hold open. With one
+service and three databases at the current budget, their payloads can total
+3 GiB. If the retained stores closed cleanly and the database files are
+close to their payload sizes, that is roughly 3 GiB of database files plus
+SQLite page overhead. A single fill near the payload limit can use about
+another GiB for its WAL.
+
+The byte limit covers payloads. WAL frames can also contain index, usage,
+and eviction changes. A retained database can still have a WAL after its
+owner exits without closing it, and an older build without the byte limit
+can leave a larger file. In the schema 2 fill measured on Ptah, the database
+reached 51.9 MB and the WAL peaked at 52.3 MB.
 
 ## Tests
 
