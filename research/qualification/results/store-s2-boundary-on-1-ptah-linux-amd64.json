@@ -1,0 +1,2127 @@
+{
+  "arms": [
+    "indexed-mcp"
+  ],
+  "backendManifestSHA256": "fdc8bae79050d08329f161c43ca20fa8cd126f157165c5711c457fa583ab7855",
+  "backgroundPairs": 10,
+  "broker": {
+    "sha256": "777ecf247a2378eb7a9e80bdeabf808214c342946c71f78915a1909370052e62"
+  },
+  "experimentalArtifactStore": true,
+  "fixture": {
+    "corpus": "ptah",
+    "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "format": 1,
+  "harnessSHA256": "1181df5232e2b02ed31c9a8385308aa8616f26c101faeb8bc0d5a0e88807f7bb",
+  "initialContexts": 10,
+  "observations": [
+    {
+      "arm": "indexed-mcp",
+      "boundary": {
+        "added": null,
+        "background": [
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 225.739727,
+            "operationMs": {
+              "definition": 110.529395,
+              "references": 115.17768
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 278.802076,
+            "operationMs": {
+              "definition": 213.928519,
+              "references": 64.803285
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 220.237172,
+            "operationMs": {
+              "definition": 82.288139,
+              "references": 137.919588
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 265.173185,
+            "operationMs": {
+              "definition": 140.752494,
+              "references": 124.361118
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 271.845773,
+            "operationMs": {
+              "definition": 196.21779,
+              "references": 75.570807
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 136.783748,
+            "operationMs": {
+              "definition": 38.096299,
+              "references": 98.627787
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 259.950978,
+            "operationMs": {
+              "definition": 149.617713,
+              "references": 110.267672
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 255.780954,
+            "operationMs": {
+              "definition": 69.086372,
+              "references": 186.640079
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 185.470375,
+            "operationMs": {
+              "definition": 50.199076,
+              "references": 135.241814
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 212.905031,
+            "operationMs": {
+              "definition": 106.037574,
+              "references": 106.840466
+            },
+            "referenceSpans": 2
+          }
+        ],
+        "cpuAfterSeconds": 16.36,
+        "cpuBeforeSeconds": 14.81,
+        "cpuSeconds": 1.549999999999999,
+        "elapsedMs": 286.422319
+      },
+      "complete": true,
+      "initial": [
+        {
+          "elapsedMs": 4847.221078,
+          "initializeMs": 4699.642166,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 71.868403,
+              "operationMs": {
+                "definition": 35.292337,
+                "references": 36.514299
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 73.711023,
+              "operationMs": {
+                "definition": 38.153357,
+                "references": 35.514296
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 583.422838,
+          "initializeMs": 439.041238,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 71.711227,
+              "operationMs": {
+                "definition": 35.539372,
+                "references": 36.09019
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 70.574475,
+              "operationMs": {
+                "definition": 35.664399,
+                "references": 34.873469
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 586.185411,
+          "initializeMs": 436.013194,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 73.62414,
+              "operationMs": {
+                "definition": 34.808155,
+                "references": 38.745382
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 74.536849,
+              "operationMs": {
+                "definition": 36.176452,
+                "references": 38.316544
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 579.577815,
+          "initializeMs": 435.58132,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 70.170114,
+              "operationMs": {
+                "definition": 36.326114,
+                "references": 33.786171
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 72.234653,
+              "operationMs": {
+                "definition": 36.116529,
+                "references": 36.076164
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 574.49518,
+          "initializeMs": 430.053186,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 70.601647,
+              "operationMs": {
+                "definition": 34.469056,
+                "references": 36.057889
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 72.564043,
+              "operationMs": {
+                "definition": 34.315297,
+                "references": 38.22404
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 580.950439,
+          "initializeMs": 432.319515,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 71.951219,
+              "operationMs": {
+                "definition": 34.192867,
+                "references": 37.706675
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 75.102355,
+              "operationMs": {
+                "definition": 36.059222,
+                "references": 39.005963
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 577.552589,
+          "initializeMs": 426.530611,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 73.519222,
+              "operationMs": {
+                "definition": 36.210296,
+                "references": 37.237642
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 75.741819,
+              "operationMs": {
+                "definition": 37.440123,
+                "references": 38.259286
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 567.956213,
+          "initializeMs": 422.919288,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 70.589053,
+              "operationMs": {
+                "definition": 35.56999,
+                "references": 34.946466
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 72.659403,
+              "operationMs": {
+                "definition": 35.51163,
+                "references": 37.121964
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 572.097633,
+          "initializeMs": 426.665715,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 73.299588,
+              "operationMs": {
+                "definition": 36.115137,
+                "references": 37.130149
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 70.260334,
+              "operationMs": {
+                "definition": 35.201566,
+                "references": 35.028891
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 571.440615,
+          "initializeMs": 428.111889,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 71.329086,
+              "operationMs": {
+                "definition": 35.281466,
+                "references": 35.996954
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 70.256286,
+              "operationMs": {
+                "definition": 34.233393,
+                "references": 35.986334
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        }
+      ],
+      "repeat": 0,
+      "scenario": "ten-only",
+      "serviceAfter": {
+        "artifactEntries": 2045,
+        "artifactHits": 18405,
+        "artifactStore": {
+          "discarded": 0,
+          "dropped": 0,
+          "encodeNanos": 119052214,
+          "failed": 0,
+          "pending": 0,
+          "saved": 829,
+          "writeNanos": 209265557
+        },
+        "compilerExportBytes": 24612292,
+        "compilerExportLoads": 177,
+        "editorSessions": 0,
+        "externalBytes": 2555019930,
+        "externalGoCandidates": 1080,
+        "externalHashedBytes": 1424357810,
+        "externalObservationReuses": 0,
+        "externalObservations": 9,
+        "externalObservedHashedBytes": 1281922029,
+        "externalObservedReusedBytes": 0,
+        "groups": 1,
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedContextProofs": {
+          "c-149f3a7832f76142af394c68e08cb3b20bb831e2": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-1a883ab4bc61b5d78330ab3cac6acd4071475a56": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-1bdbc62f2802f9e723e657cce138e1347e3317c5": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-441b180eff32bf79e25511c3d5f833cdccc9c0c4": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-4b3e13b595b2a96f05700fb7eea1ed1ac57894e7": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-4e15a0ab453e67be5975e956e77add5ebc8e9832": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-57f74cbf18186ec2c2887ea42923bfccfc6ec7d6": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-65935e45dcabe8454af71c1fca234c7e2e74e2eb": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-868b33f6cddd00586ae73726aebbd9e6fd17465c": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-f317ec86ce5d18bc0465a5a0434f1bdaf5656578": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          }
+        },
+        "indexedContexts": 10,
+        "indexedInventoryScans": 60,
+        "indexedInventorySeeds": 0,
+        "indexedProofAttempts": 60,
+        "mcpClients": 10,
+        "metadataJobs": 1,
+        "metadataReuses": 9,
+        "nativeBackends": 0,
+        "nativeSessions": 0,
+        "profileEvidenceHits": 9,
+        "profileEvidenceMisses": 1,
+        "retainedExternalBytes": 802816,
+        "retainedExternalFiles": 15072,
+        "retainedExternalInventories": 1,
+        "retainedGraphBytes": 2621440,
+        "speculativeMetadataReuses": 0,
+        "stageNanos": {
+          "compiler-export-load": 87523127,
+          "discovery": 1061397325,
+          "export-serialization": 396180074,
+          "external-inventory": 487971545,
+          "fact-index": 1012952146,
+          "go-list-command": 1051103394,
+          "layout-encoding": 191174478,
+          "metadata-decode": 10287157,
+          "metadata-fingerprint": 20978956,
+          "metadata-load": 1061396603,
+          "parse": 284248048,
+          "retain-metadata": 7963230,
+          "sha256-and-encoding": 35829976,
+          "sibling-external-proof": 856225203,
+          "sibling-graph-rebase": 353853073,
+          "sibling-graph-reuse": 1210096329,
+          "store-restore": 32423046,
+          "type-check": 758496347,
+          "verified-input-hashing": 326527783,
+          "verified-input-read": 145380033
+        },
+        "storeErrors": 0,
+        "storeHits": 0,
+        "storeMisses": 829,
+        "typeChecks": 828
+      },
+      "serviceBefore": {
+        "artifactEntries": 2045,
+        "artifactHits": 18405,
+        "artifactStore": {
+          "discarded": 0,
+          "dropped": 0,
+          "encodeNanos": 119052214,
+          "failed": 0,
+          "pending": 0,
+          "saved": 829,
+          "writeNanos": 209265557
+        },
+        "compilerExportBytes": 24612292,
+        "compilerExportLoads": 177,
+        "editorSessions": 0,
+        "externalBytes": 2555019930,
+        "externalGoCandidates": 1080,
+        "externalHashedBytes": 1424357810,
+        "externalObservationReuses": 0,
+        "externalObservations": 9,
+        "externalObservedHashedBytes": 1281922029,
+        "externalObservedReusedBytes": 0,
+        "groups": 1,
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedContextProofs": {
+          "c-149f3a7832f76142af394c68e08cb3b20bb831e2": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-1a883ab4bc61b5d78330ab3cac6acd4071475a56": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-1bdbc62f2802f9e723e657cce138e1347e3317c5": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-441b180eff32bf79e25511c3d5f833cdccc9c0c4": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-4b3e13b595b2a96f05700fb7eea1ed1ac57894e7": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-4e15a0ab453e67be5975e956e77add5ebc8e9832": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-57f74cbf18186ec2c2887ea42923bfccfc6ec7d6": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-65935e45dcabe8454af71c1fca234c7e2e74e2eb": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-868b33f6cddd00586ae73726aebbd9e6fd17465c": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-f317ec86ce5d18bc0465a5a0434f1bdaf5656578": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          }
+        },
+        "indexedContexts": 10,
+        "indexedInventoryScans": 40,
+        "indexedInventorySeeds": 0,
+        "indexedProofAttempts": 40,
+        "mcpClients": 10,
+        "metadataJobs": 1,
+        "metadataReuses": 9,
+        "nativeBackends": 0,
+        "nativeSessions": 0,
+        "profileEvidenceHits": 9,
+        "profileEvidenceMisses": 1,
+        "retainedExternalBytes": 802816,
+        "retainedExternalFiles": 15072,
+        "retainedExternalInventories": 1,
+        "retainedGraphBytes": 2621440,
+        "speculativeMetadataReuses": 0,
+        "stageNanos": {
+          "compiler-export-load": 87523127,
+          "discovery": 1061397325,
+          "export-serialization": 396180074,
+          "external-inventory": 487971545,
+          "fact-index": 1012952146,
+          "go-list-command": 1051103394,
+          "layout-encoding": 191174478,
+          "metadata-decode": 10287157,
+          "metadata-fingerprint": 20978956,
+          "metadata-load": 1061396603,
+          "parse": 284248048,
+          "retain-metadata": 7963230,
+          "sha256-and-encoding": 35829976,
+          "sibling-external-proof": 856225203,
+          "sibling-graph-rebase": 353853073,
+          "sibling-graph-reuse": 1210096329,
+          "store-restore": 32423046,
+          "type-check": 758496347,
+          "verified-input-hashing": 326527783,
+          "verified-input-read": 145380033
+        },
+        "storeErrors": 0,
+        "storeHits": 0,
+        "storeMisses": 829,
+        "typeChecks": 828
+      }
+    },
+    {
+      "arm": "indexed-mcp",
+      "boundary": {
+        "added": {
+          "elapsedMs": 689.034761,
+          "firstCorrectMs": 614.793981,
+          "initializeMs": 543.586634,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 69.905484,
+              "operationMs": {
+                "definition": 34.107615,
+                "references": 35.732857
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 73.43851,
+              "operationMs": {
+                "definition": 35.024002,
+                "references": 38.372158
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        "background": [
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 285.338937,
+            "operationMs": {
+              "definition": 193.534432,
+              "references": 91.772253
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 200.20081,
+            "operationMs": {
+              "definition": 79.169434,
+              "references": 121.003724
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 233.740816,
+            "operationMs": {
+              "definition": 76.220349,
+              "references": 157.4749
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 193.556845,
+            "operationMs": {
+              "definition": 77.581002,
+              "references": 115.941809
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 207.506661,
+            "operationMs": {
+              "definition": 118.347711,
+              "references": 89.10542
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 246.347692,
+            "operationMs": {
+              "definition": 143.974973,
+              "references": 102.319399
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 251.841431,
+            "operationMs": {
+              "definition": 102.605198,
+              "references": 149.182972
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 230.3611,
+            "operationMs": {
+              "definition": 92.022805,
+              "references": 138.309671
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 262.856508,
+            "operationMs": {
+              "definition": 103.798876,
+              "references": 158.999883
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 272.961943,
+            "operationMs": {
+              "definition": 134.457646,
+              "references": 138.45204
+            },
+            "referenceSpans": 2
+          }
+        ],
+        "cpuAfterSeconds": 17.1,
+        "cpuBeforeSeconds": 14.83,
+        "cpuSeconds": 2.2700000000000014,
+        "elapsedMs": 699.803205
+      },
+      "complete": true,
+      "initial": [
+        {
+          "elapsedMs": 4807.298727,
+          "initializeMs": 4656.989282,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 76.856909,
+              "operationMs": {
+                "definition": 37.560429,
+                "references": 39.244692
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 71.921612,
+              "operationMs": {
+                "definition": 36.318811,
+                "references": 35.577544
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 615.473103,
+          "initializeMs": 467.318507,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 73.340245,
+              "operationMs": {
+                "definition": 36.494682,
+                "references": 36.773688
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 73.195582,
+              "operationMs": {
+                "definition": 36.499642,
+                "references": 36.666235
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 578.881217,
+          "initializeMs": 436.474539,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 71.227885,
+              "operationMs": {
+                "definition": 34.982003,
+                "references": 36.173607
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 69.953946,
+              "operationMs": {
+                "definition": 34.488663,
+                "references": 35.442309
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 578.063388,
+          "initializeMs": 433.614631,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 69.561557,
+              "operationMs": {
+                "definition": 35.037467,
+                "references": 34.451663
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 72.946152,
+              "operationMs": {
+                "definition": 36.449216,
+                "references": 36.461049
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 572.122886,
+          "initializeMs": 423.284563,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 74.94137,
+              "operationMs": {
+                "definition": 38.029323,
+                "references": 36.869107
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 72.245202,
+              "operationMs": {
+                "definition": 35.94191,
+                "references": 36.267124
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 576.412147,
+          "initializeMs": 430.711954,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 70.972143,
+              "operationMs": {
+                "definition": 35.03908,
+                "references": 35.854596
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 72.757537,
+              "operationMs": {
+                "definition": 34.706504,
+                "references": 38.013232
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 574.458836,
+          "initializeMs": 427.745556,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 72.126067,
+              "operationMs": {
+                "definition": 36.254729,
+                "references": 35.817396
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 72.5413,
+              "operationMs": {
+                "definition": 36.660875,
+                "references": 35.840399
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 580.736982,
+          "initializeMs": 432.320923,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 70.357917,
+              "operationMs": {
+                "definition": 34.502219,
+                "references": 35.783462
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 76.253672,
+              "operationMs": {
+                "definition": 36.247657,
+                "references": 39.978794
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 580.541684,
+          "initializeMs": 436.958228,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 70.557142,
+              "operationMs": {
+                "definition": 34.835907,
+                "references": 35.67092
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 71.84078,
+              "operationMs": {
+                "definition": 35.307446,
+                "references": 36.509569
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 593.910676,
+          "initializeMs": 438.871693,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 76.919025,
+              "operationMs": {
+                "definition": 39.202322,
+                "references": 37.653814
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 76.165767,
+              "operationMs": {
+                "definition": 38.281808,
+                "references": 37.844083
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        }
+      ],
+      "repeat": 0,
+      "scenario": "identical",
+      "serviceAfter": {
+        "artifactEntries": 2045,
+        "artifactHits": 20450,
+        "artifactStore": {
+          "discarded": 0,
+          "dropped": 0,
+          "encodeNanos": 96527839,
+          "failed": 0,
+          "pending": 0,
+          "saved": 829,
+          "writeNanos": 209897996
+        },
+        "compilerExportBytes": 24612292,
+        "compilerExportLoads": 177,
+        "editorSessions": 0,
+        "externalBytes": 2810521923,
+        "externalGoCandidates": 1188,
+        "externalHashedBytes": 1566793591,
+        "externalObservationReuses": 0,
+        "externalObservations": 10,
+        "externalObservedHashedBytes": 1424357810,
+        "externalObservedReusedBytes": 0,
+        "groups": 1,
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedContextProofs": {
+          "c-0b22bf51f0afa8d6ce38de2a28bf3f79fe25d5b5": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-0eabc75bfede9615435b352036820cfa6323e9d8": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-29ce80a141e54454cbc216ac0e9cdb7e2c980e4d": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-2af292e4cfe24f4d55afbb1d1c7a251665357e76": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-784cc3b527237532e4dc2a54ed43d0a21277f37b": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-818a51dfb2dceb0c6b4a2f0703f68a57b111be49": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-8398de38bcfe6cb7a20e4f1b65858266dc392cbc": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-cd541223e7cfad6d5d6b2c90ac6b006f9d87d3b6": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-edaf51a081dd883a18ef6d30f26a3201cee6738d": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-f30833a0c6b5392c3df51d61dd496e5b28de9bff": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-fdcb1956dc4a30beedb168b0ad3bd020cbf076e1": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          }
+        },
+        "indexedContexts": 11,
+        "indexedInventoryScans": 64,
+        "indexedInventorySeeds": 0,
+        "indexedProofAttempts": 64,
+        "mcpClients": 10,
+        "metadataJobs": 1,
+        "metadataReuses": 10,
+        "nativeBackends": 0,
+        "nativeSessions": 0,
+        "profileEvidenceHits": 10,
+        "profileEvidenceMisses": 1,
+        "retainedExternalBytes": 802816,
+        "retainedExternalFiles": 15072,
+        "retainedExternalInventories": 1,
+        "retainedGraphBytes": 2883584,
+        "speculativeMetadataReuses": 0,
+        "stageNanos": {
+          "compiler-export-load": 85845155,
+          "discovery": 1029108014,
+          "export-serialization": 391574972,
+          "external-inventory": 471141019,
+          "fact-index": 1017715038,
+          "go-list-command": 1020840602,
+          "layout-encoding": 187389260,
+          "metadata-decode": 8261331,
+          "metadata-fingerprint": 20625802,
+          "metadata-load": 1029107112,
+          "parse": 283669786,
+          "retain-metadata": 7675187,
+          "sha256-and-encoding": 38510025,
+          "sibling-external-proof": 981514212,
+          "sibling-graph-rebase": 406959461,
+          "sibling-graph-reuse": 1388493601,
+          "store-restore": 31844452,
+          "type-check": 760651619,
+          "verified-input-hashing": 370104119,
+          "verified-input-read": 150162706
+        },
+        "storeErrors": 0,
+        "storeHits": 0,
+        "storeMisses": 829,
+        "typeChecks": 828
+      },
+      "serviceBefore": {
+        "artifactEntries": 2045,
+        "artifactHits": 18405,
+        "artifactStore": {
+          "discarded": 0,
+          "dropped": 0,
+          "encodeNanos": 96527839,
+          "failed": 0,
+          "pending": 0,
+          "saved": 829,
+          "writeNanos": 209897996
+        },
+        "compilerExportBytes": 24612292,
+        "compilerExportLoads": 177,
+        "editorSessions": 0,
+        "externalBytes": 2555019930,
+        "externalGoCandidates": 1080,
+        "externalHashedBytes": 1424357810,
+        "externalObservationReuses": 0,
+        "externalObservations": 9,
+        "externalObservedHashedBytes": 1281922029,
+        "externalObservedReusedBytes": 0,
+        "groups": 1,
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedContextProofs": {
+          "c-0b22bf51f0afa8d6ce38de2a28bf3f79fe25d5b5": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-29ce80a141e54454cbc216ac0e9cdb7e2c980e4d": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-2af292e4cfe24f4d55afbb1d1c7a251665357e76": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-784cc3b527237532e4dc2a54ed43d0a21277f37b": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-818a51dfb2dceb0c6b4a2f0703f68a57b111be49": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-8398de38bcfe6cb7a20e4f1b65858266dc392cbc": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-cd541223e7cfad6d5d6b2c90ac6b006f9d87d3b6": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-edaf51a081dd883a18ef6d30f26a3201cee6738d": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-f30833a0c6b5392c3df51d61dd496e5b28de9bff": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-fdcb1956dc4a30beedb168b0ad3bd020cbf076e1": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          }
+        },
+        "indexedContexts": 10,
+        "indexedInventoryScans": 40,
+        "indexedInventorySeeds": 0,
+        "indexedProofAttempts": 40,
+        "mcpClients": 10,
+        "metadataJobs": 1,
+        "metadataReuses": 9,
+        "nativeBackends": 0,
+        "nativeSessions": 0,
+        "profileEvidenceHits": 9,
+        "profileEvidenceMisses": 1,
+        "retainedExternalBytes": 802816,
+        "retainedExternalFiles": 15072,
+        "retainedExternalInventories": 1,
+        "retainedGraphBytes": 2621440,
+        "speculativeMetadataReuses": 0,
+        "stageNanos": {
+          "compiler-export-load": 85845155,
+          "discovery": 1029108014,
+          "export-serialization": 391574972,
+          "external-inventory": 471141019,
+          "fact-index": 1017715038,
+          "go-list-command": 1020840602,
+          "layout-encoding": 187389260,
+          "metadata-decode": 8261331,
+          "metadata-fingerprint": 20625802,
+          "metadata-load": 1029107112,
+          "parse": 283669786,
+          "retain-metadata": 7675187,
+          "sha256-and-encoding": 35846099,
+          "sibling-external-proof": 877953504,
+          "sibling-graph-rebase": 367902283,
+          "sibling-graph-reuse": 1245873220,
+          "store-restore": 31844452,
+          "type-check": 760651619,
+          "verified-input-hashing": 337832314,
+          "verified-input-read": 146262242
+        },
+        "storeErrors": 0,
+        "storeHits": 0,
+        "storeMisses": 829,
+        "typeChecks": 828
+      }
+    },
+    {
+      "arm": "indexed-mcp",
+      "boundary": {
+        "added": {
+          "elapsedMs": 2089.762183,
+          "firstCorrectMs": 2017.476566,
+          "initializeMs": 1946.37532,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 69.609887,
+              "operationMs": {
+                "definition": 34.874049,
+                "references": 34.685964
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "2d42642ea848959693986d337a1010dfed4ff5a4c377f442b8ae85b1d964d96b",
+              "ms": 71.853423,
+              "operationMs": {
+                "definition": 35.584908,
+                "references": 36.230664
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        "background": [
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 170.382913,
+            "operationMs": {
+              "definition": 70.773358,
+              "references": 99.561143
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 267.398322,
+            "operationMs": {
+              "definition": 147.725545,
+              "references": 119.642729
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 225.899103,
+            "operationMs": {
+              "definition": 64.305816,
+              "references": 161.543564
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 186.78054,
+            "operationMs": {
+              "definition": 69.560494,
+              "references": 117.179779
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 219.499509,
+            "operationMs": {
+              "definition": 114.603217,
+              "references": 104.837562
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 208.583477,
+            "operationMs": {
+              "definition": 74.239167,
+              "references": 134.251486
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 266.867291,
+            "operationMs": {
+              "definition": 146.187158,
+              "references": 120.640899
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 267.873085,
+            "operationMs": {
+              "definition": 91.493827,
+              "references": 176.343831
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 283.480734,
+            "operationMs": {
+              "definition": 150.79649,
+              "references": 132.626986
+            },
+            "referenceSpans": 2
+          },
+          {
+            "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+            "ms": 261.583418,
+            "operationMs": {
+              "definition": 105.763616,
+              "references": 155.765861
+            },
+            "referenceSpans": 2
+          }
+        ],
+        "cpuAfterSeconds": 19.48,
+        "cpuBeforeSeconds": 14.8,
+        "cpuSeconds": 4.68,
+        "elapsedMs": 2101.293103
+      },
+      "complete": true,
+      "initial": [
+        {
+          "elapsedMs": 4852.864824,
+          "initializeMs": 4700.349475,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 73.945284,
+              "operationMs": {
+                "definition": 36.298031,
+                "references": 37.561882
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 76.734868,
+              "operationMs": {
+                "definition": 35.76665,
+                "references": 40.928853
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 584.838294,
+          "initializeMs": 437.469008,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 69.746865,
+              "operationMs": {
+                "definition": 33.998299,
+                "references": 35.669367
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 75.632893,
+              "operationMs": {
+                "definition": 35.904069,
+                "references": 39.70554
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 576.840178,
+          "initializeMs": 428.895148,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 74.350256,
+              "operationMs": {
+                "definition": 37.280702,
+                "references": 37.000164
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 71.961276,
+              "operationMs": {
+                "definition": 34.974818,
+                "references": 36.947294
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 567.555479,
+          "initializeMs": 423.142362,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 72.422826,
+              "operationMs": {
+                "definition": 36.008916,
+                "references": 36.341092
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 70.619088,
+              "operationMs": {
+                "definition": 35.220692,
+                "references": 35.372818
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 579.031435,
+          "initializeMs": 434.275563,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 74.063827,
+              "operationMs": {
+                "definition": 36.164459,
+                "references": 37.816832
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 68.734027,
+              "operationMs": {
+                "definition": 33.620007,
+                "references": 35.07664
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 578.286832,
+          "initializeMs": 431.595133,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 69.815514,
+              "operationMs": {
+                "definition": 34.244433,
+                "references": 35.499156
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 75.208944,
+              "operationMs": {
+                "definition": 36.914221,
+                "references": 38.269715
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 582.374942,
+          "initializeMs": 438.577004,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 71.712407,
+              "operationMs": {
+                "definition": 36.121358,
+                "references": 35.509316
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 70.51362,
+              "operationMs": {
+                "definition": 34.957837,
+                "references": 35.518953
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 577.097502,
+          "initializeMs": 430.901817,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 74.053297,
+              "operationMs": {
+                "definition": 38.242063,
+                "references": 35.73988
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 70.594552,
+              "operationMs": {
+                "definition": 34.147981,
+                "references": 36.409701
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 575.556519,
+          "initializeMs": 423.923322,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 73.435904,
+              "operationMs": {
+                "definition": 37.199109,
+                "references": 36.18581
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 76.918724,
+              "operationMs": {
+                "definition": 41.676082,
+                "references": 35.218107
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        },
+        {
+          "elapsedMs": 584.670015,
+          "initializeMs": 436.481586,
+          "pairs": [
+            {
+              "answerSHA256": "52ee3f14ef3f8dc08b69acc5c0d2d18742f4c240c7853b8eb2f40b9f4e029aa7",
+              "ms": 73.776045,
+              "operationMs": {
+                "definition": 36.028603,
+                "references": 37.665657
+              },
+              "referenceSpans": 2
+            },
+            {
+              "answerSHA256": "d25f042d3d2dd84eb8321cc68e6f3c9cbbec876a9c3f6e5754b91b0b94b55e30",
+              "ms": 72.869156,
+              "operationMs": {
+                "definition": 35.40025,
+                "references": 37.443619
+              },
+              "referenceSpans": 3
+            }
+          ],
+          "workspaceReadyMs": null
+        }
+      ],
+      "repeat": 0,
+      "scenario": "body",
+      "serviceAfter": {
+        "artifactEntries": 2053,
+        "artifactHits": 20442,
+        "artifactStore": {
+          "discarded": 0,
+          "dropped": 0,
+          "encodeNanos": 118487915,
+          "failed": 0,
+          "pending": 0,
+          "saved": 837,
+          "writeNanos": 270656931
+        },
+        "compilerExportBytes": 25429164,
+        "compilerExportLoads": 189,
+        "editorSessions": 0,
+        "externalBytes": 2810521923,
+        "externalGoCandidates": 1188,
+        "externalHashedBytes": 1566793591,
+        "externalObservationReuses": 0,
+        "externalObservations": 9,
+        "externalObservedHashedBytes": 1281922029,
+        "externalObservedReusedBytes": 0,
+        "groups": 1,
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedContextProofs": {
+          "c-13457e8e1c424b4132d66709f616f9cd271c0140": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-3e6e99f32ab54b175f545f8e75710c7ac0d15c89": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-42486082ca4dcd8024e147a51c7092ca54550bde": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-5d7cb8dd39b389331c21248425e0fcad413aabfc": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-8eb8934c9263af535bf0624352ba6d98cb27e8ee": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-a37a05edb8f02e3d4a5ddf860110b0e99a0771e0": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-b5794ed7bb68a5b5b57a8d25b96499fe8a3eabe8": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-c78f437001f840e8061117ada9d9a14b8fcab33e": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-daa2d62eb9e2fe899e168f68cb312e55d536f33d": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-ec161e6bfccbd45da4ff68fac20b2b21a7d26d34": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          },
+          "c-ef3d900adac213785d77e2c0991361422eb9d302": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 6,
+            "indexedProofAttempts": 6
+          }
+        },
+        "indexedContexts": 11,
+        "indexedInventoryScans": 64,
+        "indexedInventorySeeds": 0,
+        "indexedProofAttempts": 64,
+        "mcpClients": 10,
+        "metadataJobs": 2,
+        "metadataReuses": 9,
+        "nativeBackends": 0,
+        "nativeSessions": 0,
+        "profileEvidenceHits": 10,
+        "profileEvidenceMisses": 1,
+        "retainedExternalBytes": 802816,
+        "retainedExternalFiles": 15072,
+        "retainedExternalInventories": 1,
+        "retainedGraphBytes": 2883584,
+        "speculativeMetadataReuses": 0,
+        "stageNanos": {
+          "compiler-export-load": 95812956,
+          "discovery": 2057342817,
+          "export-serialization": 391069467,
+          "external-inventory": 937452117,
+          "fact-index": 1002183441,
+          "go-list-command": 2038815719,
+          "layout-encoding": 192588385,
+          "metadata-decode": 18511157,
+          "metadata-fingerprint": 38844767,
+          "metadata-load": 2057341134,
+          "parse": 309354371,
+          "rehydration": 3213742,
+          "retain-metadata": 14480516,
+          "sha256-and-encoding": 38037598,
+          "sibling-external-proof": 851006537,
+          "sibling-graph-rebase": 349243846,
+          "sibling-graph-reuse": 1200266263,
+          "store-restore": 33551685,
+          "type-check": 784499540,
+          "verified-input-hashing": 348247487,
+          "verified-input-read": 150550598
+        },
+        "storeErrors": 0,
+        "storeHits": 0,
+        "storeMisses": 837,
+        "typeChecks": 836
+      },
+      "serviceBefore": {
+        "artifactEntries": 2045,
+        "artifactHits": 18405,
+        "artifactStore": {
+          "discarded": 0,
+          "dropped": 0,
+          "encodeNanos": 118194864,
+          "failed": 0,
+          "pending": 0,
+          "saved": 829,
+          "writeNanos": 242811992
+        },
+        "compilerExportBytes": 24612292,
+        "compilerExportLoads": 177,
+        "editorSessions": 0,
+        "externalBytes": 2555019930,
+        "externalGoCandidates": 1080,
+        "externalHashedBytes": 1424357810,
+        "externalObservationReuses": 0,
+        "externalObservations": 9,
+        "externalObservedHashedBytes": 1281922029,
+        "externalObservedReusedBytes": 0,
+        "groups": 1,
+        "indexedCohortJoins": 0,
+        "indexedCohortTimeouts": 0,
+        "indexedCohortWaits": 0,
+        "indexedContextProofs": {
+          "c-3e6e99f32ab54b175f545f8e75710c7ac0d15c89": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-42486082ca4dcd8024e147a51c7092ca54550bde": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-5d7cb8dd39b389331c21248425e0fcad413aabfc": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-8eb8934c9263af535bf0624352ba6d98cb27e8ee": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-a37a05edb8f02e3d4a5ddf860110b0e99a0771e0": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-b5794ed7bb68a5b5b57a8d25b96499fe8a3eabe8": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-c78f437001f840e8061117ada9d9a14b8fcab33e": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-daa2d62eb9e2fe899e168f68cb312e55d536f33d": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-ec161e6bfccbd45da4ff68fac20b2b21a7d26d34": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          },
+          "c-ef3d900adac213785d77e2c0991361422eb9d302": {
+            "indexedCohortJoins": 0,
+            "indexedCohortTimeouts": 0,
+            "indexedCohortWaits": 0,
+            "indexedInventoryScans": 4,
+            "indexedProofAttempts": 4
+          }
+        },
+        "indexedContexts": 10,
+        "indexedInventoryScans": 40,
+        "indexedInventorySeeds": 0,
+        "indexedProofAttempts": 40,
+        "mcpClients": 10,
+        "metadataJobs": 1,
+        "metadataReuses": 9,
+        "nativeBackends": 0,
+        "nativeSessions": 0,
+        "profileEvidenceHits": 9,
+        "profileEvidenceMisses": 1,
+        "retainedExternalBytes": 802816,
+        "retainedExternalFiles": 15072,
+        "retainedExternalInventories": 1,
+        "retainedGraphBytes": 2621440,
+        "speculativeMetadataReuses": 0,
+        "stageNanos": {
+          "compiler-export-load": 91111841,
+          "discovery": 1027189221,
+          "export-serialization": 388902896,
+          "external-inventory": 494429701,
+          "fact-index": 1001197504,
+          "go-list-command": 1017423796,
+          "layout-encoding": 192354073,
+          "metadata-decode": 9757288,
+          "metadata-fingerprint": 20064633,
+          "metadata-load": 1027188259,
+          "parse": 308871182,
+          "retain-metadata": 7738837,
+          "sha256-and-encoding": 35381164,
+          "sibling-external-proof": 851006537,
+          "sibling-graph-rebase": 349243846,
+          "sibling-graph-reuse": 1200266263,
+          "store-restore": 33131134,
+          "type-check": 775586332,
+          "verified-input-hashing": 318446687,
+          "verified-input-read": 146329899
+        },
+        "storeErrors": 0,
+        "storeHits": 0,
+        "storeMisses": 829,
+        "typeChecks": 828
+      }
+    }
+  ],
+  "oracleSHA256": "2792a40841cb71c750b16e68d77778155c5d31ba902f109217819e3d49b4b0be",
+  "platform": {
+    "arch": "x86_64",
+    "os": "Linux"
+  },
+  "publication": {
+    "redactedFields": [
+      "broker.build"
+    ],
+    "sourceSHA256": "e67c5be319f2c105368d2b66493fb6c0d3b881d2eb0ff50c79088b071a6f38b6"
+  },
+  "repeats": 1,
+  "scenarios": [
+    "ten-only",
+    "identical",
+    "body"
+  ],
+  "settleSeconds": 1.0,
+  "summary": {
+    "incrementalRatios": {
+      "api": null,
+      "body": null,
+      "identical": null
+    },
+    "indexed-mcp": {
+      "api": {
+        "incrementalCPUSeconds": {
+          "median": null,
+          "n": 0,
+          "range": null
+        },
+        "medianCPUSeconds": null,
+        "n": 0,
+        "rangeCPUSeconds": null
+      },
+      "body": {
+        "incrementalCPUSeconds": {
+          "median": 3.130000000000001,
+          "n": 1,
+          "range": [
+            3.130000000000001,
+            3.130000000000001
+          ]
+        },
+        "medianCPUSeconds": 4.68,
+        "n": 1,
+        "rangeCPUSeconds": [
+          4.68,
+          4.68
+        ]
+      },
+      "identical": {
+        "incrementalCPUSeconds": {
+          "median": 0.7200000000000024,
+          "n": 1,
+          "range": [
+            0.7200000000000024,
+            0.7200000000000024
+          ]
+        },
+        "medianCPUSeconds": 2.2700000000000014,
+        "n": 1,
+        "rangeCPUSeconds": [
+          2.2700000000000014,
+          2.2700000000000014
+        ]
+      },
+      "ten-only": {
+        "medianCPUSeconds": 1.549999999999999,
+        "n": 1,
+        "rangeCPUSeconds": [
+          1.549999999999999,
+          1.549999999999999
+        ]
+      }
+    },
+    "ratios": {
+      "api": null,
+      "body": null,
+      "identical": null
+    },
+    "shared-gopls": {
+      "api": {
+        "incrementalCPUSeconds": {
+          "median": null,
+          "n": 0,
+          "range": null
+        },
+        "medianCPUSeconds": null,
+        "n": 0,
+        "rangeCPUSeconds": null
+      },
+      "body": {
+        "incrementalCPUSeconds": {
+          "median": null,
+          "n": 0,
+          "range": null
+        },
+        "medianCPUSeconds": null,
+        "n": 0,
+        "rangeCPUSeconds": null
+      },
+      "identical": {
+        "incrementalCPUSeconds": {
+          "median": null,
+          "n": 0,
+          "range": null
+        },
+        "medianCPUSeconds": null,
+        "n": 0,
+        "rangeCPUSeconds": null
+      },
+      "ten-only": {
+        "medianCPUSeconds": null,
+        "n": 0,
+        "rangeCPUSeconds": null
+      }
+    }
+  },
+  "tools": {
+    "backendExecutableSHA256": "49a43fc17dd9193b06d6e34da3caf75e8b64e73898452b358511e791d5e430e6",
+    "goExecutableSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "goVersion": "go1.27.4"
+  }
+}

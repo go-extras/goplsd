@@ -547,6 +547,61 @@ with the store. This rule was committed before the run that applies it.
   `scale_indexed_report.py` and the boundary harness's report, with the
   ratios computed from their summaries.
 
+### The #44 gates with the schema 2 store
+
+The rule above was applied with a broker from 697e5c2. Every cell completed
+and passed its harness checks; every store cell saved its 829 payloads, 952
+with diverged trees, with none failed, dropped, or pending; and no cell was
+stopped for memory. Shared gopls held 13.1 GiB of steady PSS, more than the
+12 GiB container of the earlier runs.
+
+| Criterion | Shared gopls | Store off | Store on | On / off | On / shared | Gate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Steady memory, PSS | 13,078 MiB | 411 MiB | 422 MiB | 102% | 3.2% | at most 70% |
+| First correct result, ten clean attaches | 42.75 s | 9.26 s | 9.29 s | 100% | 21.7% | at most 110% |
+| First correct result, ten diverged attaches | 44.60 s | 23.09 s | 23.13 s | 100% | 52.9% | at most 110% |
+| Batch pair p50 | 270.6 ms | 121.5 ms | 119.4 ms | 98% | 43% | at most 110% |
+| Batch pair p95 | 634.9 ms | 161.1 ms | 166.7 ms | 104% | 26% | at most 110% |
+| 10-to-11 CPU, identical worktree | 18.42 s | 2.27 s | 2.28 s | 100% | 12% | at most 50% |
+| 10-to-11 CPU, function-body edit | 21.27 s | 4.79 s | 4.72 s | 99% | 22% | at most 50% |
+
+The values are medians of five repeats. On / off is the ratio of these
+medians, the statistic of the store criteria. On / shared is the median of
+the five per-repeat ratios, the statistic of the frozen gates; for every
+row it differs from the ratio of the medians by at most 0.012, so both
+statistics give the same verdicts. The batch p50
+ratios against shared gopls range from 0.36 to 0.98, because in one repeat
+shared gopls answered at a p50 of 122 ms instead of 255 to 339 ms. Each
+10-to-11 invocation's ten-only control took 1.45 s without the store,
+1.49 s with it, and 1.93 s in shared gopls; minus that control, the
+eleventh worktree cost 0.81, 0.80, and 16.35 s for the identical worktree
+and 3.29, 3.23, and 19.08 s for the body edit. With diverged trees, steady
+PSS was 506 MiB with the store, 103% of the run without it and 3.9% of
+shared gopls, and the batch p50 and p95 with the store were 99% and 101%
+of the run without it.
+
+| Operation | Requests per agent | Requests per arm | Pooled p95 with the store | Median cell p95, off / on | On / off |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `definition` | 1 | 50 | 150.0 ms | 153.1 / 150.0 ms | 98% |
+| `definition` | 8 | 400 | 137.3 ms | 142.3 / 129.6 ms | 91% |
+| `references` | 1 | 50 | 142.0 ms | 136.4 / 142.0 ms | 104% |
+| `references` | 8 | 400 | 138.4 ms | 131.7 / 130.1 ms | 99% |
+
+All four pooled p95 values are below the 300 ms gate; without the store
+they were 136.4 to 153.7 ms. Pass 2 measured 361 to 386 ms at 8 requests
+per agent in both arms, in a container of the same size on another shared
+host, so this absolute gate depends on the host as well as on the product.
+The cell ratios are reported, not decided; the restored-store rule decides
+single-operation latency with the store.
+
+With a store that is empty at start, schema 2 therefore meets every frozen
+#44 gate against shared gopls on Linux amd64 and stays within 110% of the
+run without the store in every criterion. macOS was not measured. Raw
+results, the reducer summaries, and the verdict are in
+[research/qualification/results](../research/qualification/results/README.md);
+`research/qualification/store_44_gates.py` computes the verdict from the
+raw results.
+
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both
@@ -554,7 +609,9 @@ corpora in four runs, the last with the schema 2 store, and steady memory
 stays within 110% in the two runs that measured it. With the store enabled and empty at start, all six #44
 criteria stay within 110% on Linux amd64 with Ptah: five in the runs on the
 shared host, and single-operation latency in the deciding run under the rule
-fixed before it. On a store restored by a previous service, query latency,
+fixed before it. With the schema 2 store, empty at start, the frozen #44
+gates against shared gopls also hold, for clean and diverged trees. On a
+store restored by a previous service, query latency,
 batch latency, and steady memory also stay within 110% under a rule fixed
 before that run, with schema 1 and with schema 2. This is not yet the
 product decision. The native qualification and migration steps are open,
