@@ -80,7 +80,8 @@ qualification with `macos-signing=true`. This signs **both** `bin/goplsd` and
 secure timestamp. It notarizes the exact final ZIP, then tests that ZIP on a
 fresh native runner with quarantine retained. Publication requires both macOS
 targets to pass this path. Missing or placeholder credentials fail explicitly.
-Linux and Windows executables remain unsigned.
+Linux executables remain unsigned. Windows signing requires the publisher setup
+described below.
 
 The signed manifest records the original unsigned archive and manifest digests,
 and limits its reproduction claim to `reproducible.scope=unsigned-input`.
@@ -375,14 +376,41 @@ that profile from the protected release job. Obtain the expected certificate
 subject from the approved publisher before configuring the verification policy.
 [Microsoft Artifact Signing trust models](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-trust-models)
 
+Run the native verifier in PowerShell 7 on Windows with the approved publisher
+subject and the extracted `bin` directory:
+
+```powershell
+./scripts/verify-windows-publisher.ps1 -BinDirectory $packageBin -PublisherSubject $approvedSubject
+```
+
+The verifier checks both executables using Windows Authenticode trust, requires
+an embedded signature and timestamp, and compares the full certificate subject.
+Its JSON evidence identifies the exact file and signer digests for each
+executable. The Windows CI check exercises it with a signed PowerShell fixture,
+a different expected publisher, and the unsigned backend from the
+candidate build. [Microsoft Authenticode verification](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature)
+
 A Windows qualification must sign and timestamp both `goplsd.exe` and
-`gopls.exe` after unsigned reproduction. Regenerate the backend manifest and archive
-digests from those bytes. A fresh Windows runner must verify both signatures
-under the Authenticode policy, match the approved publisher and verify the
-timestamps before executing the package. Bind the native evidence and unsigned
-reference to `acceptance.json`. Rotation must repeat native qualification with
-the replacement signing identity. Rollback is limited to previously qualified
-versions whose signer is still trusted.
+`gopls.exe` after unsigned reproduction. Once the signer is wired into the
+protected qualification, configure `WINDOWS_PUBLISHER_SUBJECT` with its approved
+certificate subject. Signed qualification and publication then require both
+Windows signatures. The signer may receive the exact reproduced files in a
+private staging directory. Seal the returned executables on Windows with:
+
+```powershell
+python scripts/windows_release.py seal --package $unsignedPackageJson `
+  --signed-bin $signedBin --publisher-subject $approvedSubject --output $newPackageDirectory
+```
+
+Sealing checks that the original PE32+ bytes are retained through signing. It
+permits updates to the PE checksum and certificate directory, zero alignment
+padding, and an appended certificate table. It regenerates the backend and
+archive manifests and preserves the exact unsigned ZIP. A fresh Windows runner
+verifies both signatures before running the native product tests. Acceptance and
+publication bind the native evidence and original ZIP to the final archives.
+Rotation requires a new native qualification. Use a previously qualified
+version with a currently trusted signer for rollback.
+[Microsoft PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only) ·
 [Microsoft SignTool verification](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
 
 ## Upgrade and registry compatibility

@@ -2,8 +2,8 @@
 
 Status: version 1. The engine restores and saves payloads through an
 optional persister, which the service configures only with the
-[experimental artifact store](semantic-artifact-store.md#enabling-the-experiment). It is the
-first step of the #122 prototype, the canonical artifact format in the
+[experimental artifact store](semantic-artifact-store.md#enabling-the-experiment).
+It is the first step of the #122 prototype, the canonical artifact format in the
 [storage study's implementation plan](persistent-cache-storage-study.md#separately-authorized-implementation-plan).
 The restart floor measurement for
 [#122](https://github.com/go-extras/goplsd/issues/122) authorized that
@@ -90,9 +90,10 @@ returned.
 ## Restoring in the engine
 
 `Config.Persister` gives a reusing engine an `ArtifactStore`, implemented by
-the [experimental store](semantic-artifact-store.md) or by a test double. The engine computes every package key from the current verified
-inputs as before. Only when a key is in neither the engine's memory nor a
-replacement handoff does it ask the store for that exact key. A payload that is
+the [experimental store](semantic-artifact-store.md) or by a test double. The
+engine computes every package key from the current verified inputs as before.
+Only when a key is in neither the engine's memory nor a replacement handoff
+does it ask the store for that exact key. A payload that is
 missing, fails to decode, or cannot be read makes the engine type-check the
 package as before. The store never decides freshness: an edit changes the key,
 so a stale payload is not found.

@@ -21,9 +21,10 @@ manifest next to `gopls`, the release manifest, license notices and this guide.
 Current release publication requires both macOS executables to carry a
 Developer ID Application signature from V-Media s.r.o., Team ID `G663WAP3L2`,
 and accepted Apple notarization. Check the release's `acceptance.json`; older
-releases, ordinary CI artifacts and local builds may be unsigned. Linux and
-Windows executables are unsigned. Release archive provenance is verified
-separately through GitHub.
+releases, ordinary CI artifacts and local builds may be unsigned. Linux
+executables are unsigned. Check the Windows executable signing status in the
+verified `acceptance.json`. Release archive provenance is verified through
+GitHub on every platform.
 
 ## Verify release provenance
 

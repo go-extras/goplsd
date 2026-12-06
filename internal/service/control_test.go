@@ -208,11 +208,15 @@ func TestDoctorDistinguishesSDKCacheAndOfflineModuleFailures(t *testing.T) {
 
 func testGo(t *testing.T) string {
 	t.Helper()
-	if configured := os.Getenv("GO"); configured != "" {
-		return configured
+	configured := os.Getenv("GO")
+	if configured == "" {
+		configured = "go"
 	}
-	path, err := exec.LookPath("go")
-	qt.New(t).Assert(err, qt.IsNil)
+	c := qt.New(t)
+	path, err := exec.LookPath(configured)
+	c.Assert(err, qt.IsNil)
+	path, err = filepath.Abs(path)
+	c.Assert(err, qt.IsNil)
 	return path
 }
 
