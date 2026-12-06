@@ -430,6 +430,13 @@ expected results were not validated. The
 [method-reference report](indexed-method-reference-results.md) records the
 current outcome and the separate product-level workload check.
 
+`internal/artifactstore` is the experimental SQLite store of the #122
+prototype; the service does not use it yet. The
+[artifact store notes](semantic-artifact-store.md) describe ownership,
+publication order, recovery, and what its tests do not cover yet.
+`internal/filelock` holds the advisory lock it shares with the project
+registry.
+
 `cmd/goplsd` owns signals and process exit. `internal/cli.RunContext` accepts
 context, arguments and streams; protocol invocations use private broker IPC.
 `internal/version` obtains
@@ -622,11 +629,13 @@ separate read-only GitHub Actions workflow.
 
 The baseline is [stokaro/ptah at
 0b573d7](https://github.com/stokaro/ptah/tree/0b573d72b54cba9f6d11ab1a67c7202e602901a4).
-The adapted [.golangci.yml](../.golangci.yml) enables 17 linters: `asciicheck`,
+The adapted [.golangci.yml](../.golangci.yml) enables 18 linters: `asciicheck`,
 `copyloopvar`, `depguard`, `errcheck`, `gochecknoinits`, `gocritic`, `gosec`,
 `govet`, `importas`, `ineffassign`, `modernize`, `nakedret`, `nolintlint`,
-`revive`, `staticcheck`, `unused`, and `whitespace`. Sixteen come from Ptah's
-25 enabled checks; `errcheck` is added for explicit handling of I/O failures.
+`revive`, `rowserrcheck`, `staticcheck`, `unused`, and `whitespace`. Seventeen
+come from Ptah's 25 enabled checks; `errcheck` is added for explicit handling
+of I/O failures. `rowserrcheck` was enabled with the experimental artifact
+store, the first SQL code.
 
 | Ptah check omitted | Reason for this repository |
 | --- | --- |
@@ -635,7 +644,6 @@ The adapted [.golangci.yml](../.golangci.yml) enables 17 linters: `asciicheck`,
 | `lll` | Avoid a hard line-length gate for source and test data |
 | `goprintffuncname` | Naming convention does not justify another initial blocking gate |
 | `forbidigo` | A global printing ban needs package-aware protocol policy; the CLI legitimately writes output |
-| `rowserrcheck` | No SQL implementation or dependency exists |
 
 The adaptation retains exact import aliases, Quicktest conventions, justified
 suppressions, obsolete-dependency restrictions, concurrency-related checks,
