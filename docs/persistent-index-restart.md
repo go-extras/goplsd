@@ -396,13 +396,46 @@ Cells above 110% of the store-disabled median and per-cell p95 values are
 reported beside the verdict, as before, with store hits, misses, and type
 checks per cell.
 
+### The restored-store run
+
+The run used a broker built from ddbb0e6, the commit that adds the rule. Its
+digest matches the deciding run's broker, since only scripts and documents
+changed between the two commits. It ran in the same container shape on the
+same fallback host, because the shared hosts were running other work. The
+reducer is the one from 3fd0bd5, which applies the memory criterion and the
+conditions on the previous life. The 1-minute load average peaked at 2.93.
+Every cell of both arms completed. In every store cell, the previous life
+saved all 829 payloads with none failed or dropped, and the measured service
+restored all 829, with no store miss, no type check, and no new save.
+
+| Cohort | Median cell p95, off / on | Ratio | Median cell p50, off / on | Ratio | Steady memory, off / on | Ratio | Cells above 110%, off / on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `definition`, 1 per agent | 138 / 139 ms | 101.2% | | | 380 / 347 MiB | 91.3% | 0 / 0 |
+| `definition`, 8 per agent | 137 / 134 ms | 97.5% | | | 380 / 347 MiB | 91.3% | 3 / 0 |
+| `references`, 1 per agent | 141 / 139 ms | 98.2% | | | 377 / 348 MiB | 92.2% | 0 / 0 |
+| `references`, 8 per agent | 138 / 137 ms | 98.8% | | | 379 / 348 MiB | 91.8% | 0 / 2 |
+| Batch, 8 rounds per agent | 166 / 166 ms | 100.2% | 122 / 118 ms | 97.1% | 412 / 376 MiB | 91.3% | 0 / 0 |
+
+Every ratio is within 110%, so queries on a restored store pass. The slowest
+cells of `references` at 8 per agent were 173 and 186 ms with the store and
+143 ms without it; the rule reports them but does not decide on them. With
+the store, ten attaches took 7.3 to 7.4 seconds in total instead of 10.0,
+and 10.7 CPU seconds instead of 14.2, for the single-request cohorts; the
+batch cohort took 6.7 instead of 9.3 seconds.
+
+This run used the schema 1 store. The size and age bounds of #192 add a use
+table and later saves; they were not measured end to end.
+
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both
 corpora in three runs, and steady memory stays within 110% in the run that
-measured it. With the store enabled, all six #44 criteria stay within 110%
-on Linux amd64 with Ptah: five in the runs on the shared host, and
-single-operation latency in the deciding run under the rule fixed before it.
-This is not yet the product decision. The native qualification, lifecycle
-limits, and migration steps are open, Windows refuses the flag, and a macOS
-restart run is pending.
+measured it. With the store enabled and empty at start, all six #44
+criteria stay within 110% on Linux amd64 with Ptah: five in the runs on the
+shared host, and single-operation latency in the deciding run under the rule
+fixed before it. On a store restored by a previous service, query latency,
+batch latency, and steady memory also stay within 110% under a rule fixed
+before that run. This is not yet the product decision. The native
+qualification and migration steps are open, the bounds of #192 were not
+measured end to end, Windows refuses the flag, and a macOS restart run is
+pending.
