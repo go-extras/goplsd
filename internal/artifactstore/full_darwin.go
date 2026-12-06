@@ -19,5 +19,5 @@ func classifyStoreOpenError(dir string, err error) error {
 	if probeErr != nil {
 		return errors.Join(err, probeErr)
 	}
-	return errors.Join(err, probe.Close(), os.Remove(probe.Name()))
+	return errors.Join(err, probe.Close(), os.Remove(probe.Name())) // #nosec G703 -- this invocation created the probe in the private store directory.
 }
