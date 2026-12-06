@@ -1,6 +1,7 @@
 # Semantic artifact format
 
-Status: version 1. Nothing in the product stores or reads it yet. It is the
+Status: version 1. The engine can restore and save payloads through an
+optional persister, but the service does not configure one yet. It is the
 first step of the #122 prototype, the canonical artifact format in the
 [storage study's implementation plan](persistent-cache-storage-study.md#separately-authorized-implementation-plan).
 The restart floor measurement for
@@ -84,6 +85,35 @@ whose digest matches from making a lookup index out of range or panic:
 The reader copies what it keeps and does not retain the payload. Any error
 means the package must be computed again. A partial artifact is never
 returned.
+
+## Restoring in the engine
+
+`Config.Persister` gives a reusing engine an `ArtifactStore`, implemented by
+the [experimental store](https://github.com/go-extras/goplsd/pull/174) or by a
+test double. The engine computes every package key from the current verified
+inputs as before. Only when a key is in neither the engine's memory nor a
+replacement handoff does it ask the store for that exact key. A payload that is
+missing, fails to decode, or cannot be read makes the engine type-check the
+package as before. The store never decides freshness: an edit changes the key,
+so a stale payload is not found.
+
+A restored payload counts as a memory hit in the build's work. `storeHits`,
+`storeMisses`, and `storeErrors` count the store lookups, and the
+`store-restore` stage times them. The lookup runs on the build goroutine, one
+query per package.
+
+After a successful publication the engine hands the payloads it type-checked
+to the persister. One goroutine encodes and saves them in the background, so a
+build never waits for the store. Its queue is bounded: a batch that does not
+fit is dropped and counted, and those packages are type-checked again after
+the next restart. Payloads that reference a compiler export are never saved,
+because they name a build cache file that may be trimmed before the next
+start. `Persister.Close` waits for queued saves until its context ends and
+then cancels the rest.
+
+The store keeps the first payload of a key, so a payload damaged on disk stays
+until cleanup removes it, and its package is type-checked on every start.
+Removing payloads that fail to decode belongs to the lifecycle step.
 
 ## Changing the format
 
