@@ -96,6 +96,13 @@ jobs:
           path: ${{ runner.temp }}/inventory
           run-id: ${{ inputs.qualification-run }}
           github-token: ${{ github.token }}
+      - name: Download the provenance bundle from the same qualification run
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: qualified-release-provenance
+          path: ${{ runner.temp }}/provenance
+          run-id: ${{ inputs.qualification-run }}
+          github-token: ${{ github.token }}
       - name: Verify the candidate again and stage the release files
         env:
           REVISION: ${{ steps.candidate.outputs.revision }}
@@ -106,6 +113,14 @@ jobs:
             --version "$VERSION" --revision "$REVISION" --require-macos-signing \
             --output "$RUNNER_TEMP/release" >"$RUNNER_TEMP/staged.json"
           jq . "$RUNNER_TEMP/staged.json"
+      - name: Require trusted provenance for the staged archives, checksums and inventory
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+        run: |
+          python3 scripts/release_provenance.py verify \
+            --staged "$RUNNER_TEMP/staged.json" \
+            --bundle "$RUNNER_TEMP/provenance/qualification.intoto.jsonl" \
+            --revision "$REVISION" --repository "$GH_REPO" --branch "$DEFAULT_BRANCH"
       - name: Create the tag and the release
         env:
           REVISION: ${{ steps.candidate.outputs.revision }}

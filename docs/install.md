@@ -22,8 +22,34 @@ Current release publication requires both macOS executables to carry a
 Developer ID Application signature from V-Media s.r.o., Team ID `G663WAP3L2`,
 and accepted Apple notarization. Check the release's `acceptance.json`; older
 releases, ordinary CI artifacts and local builds may be unsigned. Linux and
-Windows publisher signing is not yet implemented. Checksums establish integrity
-relative to the expected digest; they do not authenticate a publisher.
+Windows executables are unsigned. Release archive provenance is verified
+separately through GitHub.
+
+## Verify release provenance
+
+Download `qualification.intoto.jsonl` and `acceptance.json` alongside your ZIP
+from the expected GitHub release. Get the full commit SHA from the release tag
+in the repository. Use a current GitHub CLI to check the archive and inventory
+before extraction. For example, on macOS and Linux:
+
+```sh
+revision=FULL_RELEASE_COMMIT_SHA
+archive=goplsd_v0.1.1_darwin_arm64.zip
+for asset in "$archive" acceptance.json; do
+  gh attestation verify "$asset" --bundle qualification.intoto.jsonl \
+    --repo go-extras/goplsd \
+    --signer-workflow go-extras/goplsd/.github/workflows/release-qualification.yml \
+    --source-ref refs/heads/master --source-digest "$revision" \
+    --signer-digest "$revision" --deny-self-hosted-runners || exit 1
+done
+```
+
+On Windows, run `gh attestation verify` with the same options for the Windows
+ZIP and the inventory. Check the command's exit status for both files.
+For supporting files, compare SHA-256 digests with the verified inventory or
+verify `SHA256SUMS` with the same command before using it.
+Older releases predate this provenance bundle. macOS executable verification
+still uses the Apple checks below.
 
 ## Download a published release
 

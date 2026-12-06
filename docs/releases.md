@@ -79,10 +79,8 @@ qualification with `macos-signing=true`. This signs **both** `bin/goplsd` and
 `Developer ID Application: V-Media s.r.o. (G663WAP3L2)`, hardened runtime and a
 secure timestamp. It notarizes the exact final ZIP, then tests that ZIP on a
 fresh native runner with quarantine retained. Publication requires both macOS
-targets to pass this path. Missing or placeholder credentials fail explicitly;
-there is no unsigned fallback. Linux and Windows remain unsigned, and no
-cross-platform artifact attestation is claimed. Those parts of
-[#123](https://github.com/go-extras/goplsd/issues/123) remain separate work.
+targets to pass this path. Missing or placeholder credentials fail explicitly.
+Linux and Windows executables remain unsigned.
 
 The signed manifest records the original unsigned archive and manifest digests,
 and limits its reproduction claim to `reproducible.scope=unsigned-input`.
@@ -95,12 +93,21 @@ checksum alone is not proof of Apple's signature: the native verification uses
 the Apple trust anchor, Developer ID Application certificate type, expected Team
 ID and notarization requirement on each executable.
 
-A separately obtained SHA-256 protects against a corrupted or replaced archive
-relative to that digest. It does not authenticate the publisher when an attacker
-can replace both the archive and its expected checksum. Obtain the archive,
-checksum and immutable source revision through a trusted release channel.
-Published versions use the [GitHub releases](https://github.com/go-extras/goplsd/releases)
-of this repository; an unpublished candidate uses a known GitHub Actions run.
+After all native checks pass, the release qualification workflow attests each
+final installation ZIP, `SHA256SUMS`, and the exact `acceptance.json` with
+GitHub artifact attestations. The signed inventory binds archive and supporting artifact digests,
+including the unsigned references and native authentication evidence. The
+`signing.attestation=none` field inside an archive still describes that archive
+at build time. The signed provenance bundle is distributed alongside it as
+`qualification.intoto.jsonl`. It identifies the GitHub repository, qualification
+workflow and source revision. OS-level Windows publisher verification remains
+open in [#123](https://github.com/go-extras/goplsd/issues/123).
+
+See [installation verification](install.md#verify-release-provenance) for the
+verification command. Obtain the immutable source revision from the expected
+release tag. Use the verified inventory for expected digests of supporting
+files. A checksum distributed with an archive establishes integrity relative to
+that checksum. [GitHub artifact attestation documentation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)
 
 Each release lists the archive digests in its notes, in `SHA256SUMS`, and in a
 `.sha256` file per archive. The [installation guide](install.md) shows the
@@ -252,8 +259,8 @@ be published under another name.
    to the default branch. The section becomes the release notes.
 2. Dispatch `Release candidate qualification` on the default branch with the
    version intended for publication, for example `v0.1.0`, and enable
-   `macos-signing`. Wait for every job, Apple's notarization and the fresh native
-   checks to succeed. The same explicit path supports a release candidate or
+   `macos-signing`. Wait for every job, including provenance, to succeed.
+   The same explicit path supports a release candidate or
    prerelease version intended for publication.
 3. Dispatch `Publish qualified release` on the default branch with the same
    version and the run ID of that qualification.
@@ -282,11 +289,15 @@ The publishing workflow refuses to continue unless all of these hold:
   qualified digests;
 - both macOS targets have valid final-byte authentication evidence, Accepted
   notarization logs covering both executables, retained unsigned provenance and
-  successful native tests. An unsigned qualification cannot be published.
+  successful native tests;
+- the provenance bundle from that run independently verifies every staged ZIP,
+  `SHA256SUMS`, and the staged inventory. Verification requires this repository, the release
+  qualification workflow on the default branch at the selected revision, and
+  a GitHub-hosted runner.
 
 It then uploads the five installation archives with their manifests and checksums,
 the two unsigned macOS reference ZIPs, Apple logs, native authentication records,
-`SHA256SUMS` and `acceptance.json` to a draft, and publishes the draft. The tag
+`SHA256SUMS`, `acceptance.json` and `qualification.intoto.jsonl` to a draft, and publishes the draft. The tag
 is created at the qualified revision at that moment, so an interrupted upload
 leaves a draft and no tag. Delete such a draft before retrying. The final step
 downloads the published assets and compares them with the staged files.
@@ -353,6 +364,26 @@ Primary platform references:
 [Apple's notarization workflow](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution),
 [Testing a Notarised Product](https://developer.apple.com/forums/thread/130560),
 and [Developer ID certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/).
+
+## Windows publisher onboarding
+
+Windows publication currently authenticates the ZIP through GitHub provenance.
+Authenticode requires an approved public-trust code-signing identity. Azure
+Artifact Signing is one option. It requires a verified publisher identity, a
+public-trust certificate profile, and a workload identity permitted to sign with
+that profile from the protected release job. Obtain the expected certificate
+subject from the approved publisher before configuring the verification policy.
+[Microsoft Artifact Signing trust models](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-trust-models)
+
+A Windows qualification must sign and timestamp both `goplsd.exe` and
+`gopls.exe` after unsigned reproduction. Regenerate the backend manifest and archive
+digests from those bytes. A fresh Windows runner must verify both signatures
+under the Authenticode policy, match the approved publisher and verify the
+timestamps before executing the package. Bind the native evidence and unsigned
+reference to `acceptance.json`. Rotation must repeat native qualification with
+the replacement signing identity. Rollback is limited to previously qualified
+versions whose signer is still trusted.
+[Microsoft SignTool verification](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
 
 ## Upgrade and registry compatibility
 

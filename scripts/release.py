@@ -625,6 +625,11 @@ def changelog_section(text, version):
     return notes + "\n"
 
 
+def release_checksums(accepted):
+    checksums = {**accepted["artifacts"], **accepted["supportingArtifacts"]}
+    return "".join(f"{checksum}  {name}\n" for name, checksum in sorted(checksums.items())).encode()
+
+
 def stage_release(directory, acceptance_path, version, revision, changelog, output, require_macos_signing=False):
     """Verify a qualified candidate again and copy its public files.
 
@@ -684,8 +689,7 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
         shutil.copyfile(sibling(directory, name), assets / name)
         if digest(assets / name) != checksum:
             raise ValueError("Supporting evidence changed during staging")
-    checksums = {**accepted["artifacts"], **accepted["supportingArtifacts"]}
-    (assets / "SHA256SUMS").write_bytes("".join(f"{checksum}  {name}\n" for name, checksum in sorted(checksums.items())).encode())
+    (assets / "SHA256SUMS").write_bytes(release_checksums(accepted))
     (assets / "acceptance.json").write_bytes(encoded(accepted))
     # The copy is verified once more so a concurrent change of the evidence
     # directory cannot publish bytes that differ from the qualified digests.
@@ -695,8 +699,9 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
     (output / "notes.md").write_bytes((
         notes + f"\n## Archives\n\nSource revision `{revision}`. Publisher status is recorded per target in\n"
         "`acceptance.json`. macOS release executables require Developer ID signing and notarization;\n"
-        "Linux and Windows publisher authentication is not yet implemented. `unsigned-` archives\n"
-        "are reproducible build references, not the signed macOS downloads. See the\n"
+        "Linux and Windows executables are unsigned. Verify archive provenance with\n"
+        "`qualification.intoto.jsonl`. The `unsigned-` archives retain the reproducible inputs\n"
+        "to macOS signing. See the\n"
         f"[release policy](https://github.com/go-extras/goplsd/blob/{revision}/docs/releases.md).\n\n"
         "| Archive | SHA-256 |\n| --- | --- |\n" + rows
     ).encode())

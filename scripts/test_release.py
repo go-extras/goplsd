@@ -18,6 +18,94 @@ import warnings
 import zipfile
 
 import release
+import release_provenance
+
+
+class ReleaseProvenanceTests(unittest.TestCase):
+    revision = "a" * 40
+    version = "v0.1.1"
+    repo = "go-extras/goplsd"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="goplsd-release-provenance-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.assets = self.root / "assets"
+        self.assets.mkdir()
+        self.inventory = self.assets / "acceptance.json"
+        archives = {}
+        for target in release.TARGETS:
+            name = f"goplsd_{self.version}_{target.replace('/', '_')}.zip"
+            path = self.assets / name
+            path.write_bytes(target.encode())
+            archives[name] = release.digest(path)
+        self.accepted = {"qualified": True, "revision": self.revision,
+                         "version": self.version, "artifacts": archives,
+                         "supportingArtifacts": {"unsigned-reference.zip": "1" * 64}}
+        self.checksums = self.assets / "SHA256SUMS"
+        records = {**archives, **self.accepted["supportingArtifacts"]}
+        self.checksums.write_bytes("".join(f"{checksum}  {name}\n" for name, checksum in sorted(records.items())).encode())
+        self.inventory.write_bytes(release.encoded(self.accepted))
+        self.staged = self.root / "staged.json"
+        self.staged.write_bytes(release.encoded({"notes": str(self.root / "notes.md"),
+                                                "assets": sorted(str(path) for path in self.assets.iterdir())}))
+        self.bundle = self.root / release_provenance.BUNDLE
+        self.bundle.write_bytes(b"mock Sigstore bundle\n")
+
+    def verify(self):
+        release_provenance.verify_staged(self.staged, self.bundle, self.repo, "master", self.revision)
+
+    def test_selects_exact_archive_inventory_and_checksum_bytes(self):
+        output = self.root / "subjects.txt"
+        release_provenance.write_subjects(self.inventory, self.revision, output)
+        expected = {**self.accepted["artifacts"], self.inventory.name: release.digest(self.inventory),
+                    self.checksums.name: release.digest(self.checksums)}
+        self.assertEqual(output.read_bytes(), "".join(f"{checksum}  {name}\n" for name, checksum in sorted(expected.items())).encode())
+
+    def test_rejects_unqualified_wrong_revision_and_incomplete_inventories(self):
+        archives = self.accepted["artifacts"]
+        archive = next(iter(archives))
+        cases = ({"qualified": False}, {"revision": "b" * 40},
+                 {"artifacts": {key: value for key, value in archives.items() if key != archive}},
+                 {"artifacts": dict(archives, **{"../alternate.zip": "b" * 64})},
+                 {"artifacts": dict(archives, **{archive: "invalid-digest"})})
+        for change in cases:
+            with self.subTest(change=change):
+                self.inventory.write_bytes(release.encoded(dict(self.accepted, **change)))
+                with self.assertRaises(ValueError):
+                    release_provenance.qualified_subjects(self.inventory, self.revision)
+
+    def test_publication_requires_pinned_workflow_and_both_revision_claims(self):
+        with mock.patch.object(release_provenance.subprocess, "run") as verify:
+            self.verify()
+        snapshot = self.assets / release_provenance.BUNDLE
+        policy = ["--bundle", str(snapshot), "--repo", self.repo, "--signer-workflow",
+                  self.repo + "/.github/workflows/release-qualification.yml",
+                  "--source-ref", "refs/heads/master", "--source-digest", self.revision,
+                  "--signer-digest", self.revision, "--deny-self-hosted-runners"]
+        subjects = sorted(set(self.accepted["artifacts"]) | {self.inventory.name, self.checksums.name})
+        self.assertEqual(verify.call_args_list, [
+            mock.call(["gh", "attestation", "verify", str(self.assets / name), *policy], check=True)
+            for name in subjects
+        ])
+        self.assertEqual(snapshot.read_bytes(), self.bundle.read_bytes())
+        self.assertIn(str(snapshot), release.read_json(self.staged)["assets"])
+
+    def test_failed_attestation_preserves_original_publication_list(self):
+        original = self.staged.read_bytes()
+        refused = subprocess.CalledProcessError(1, "gh attestation verify")
+        with mock.patch.object(release_provenance.subprocess, "run", side_effect=[None, refused]):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.verify()
+        self.assertEqual(self.staged.read_bytes(), original)
+        self.assertFalse((self.assets / release_provenance.BUNDLE).exists())
+
+    def test_changed_staged_archive_fails_before_invoking_verifier(self):
+        (self.assets / next(iter(self.accepted["artifacts"]))).write_bytes(b"replacement")
+        with mock.patch.object(release_provenance.subprocess, "run") as verify:
+            with self.assertRaisesRegex(ValueError, "subject changed"):
+                self.verify()
+        verify.assert_not_called()
 
 
 class ReleaseTests(unittest.TestCase):
