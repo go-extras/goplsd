@@ -189,6 +189,65 @@ def agent(args, env, runtime, arm, root, tree):
                                 workspace=getattr(args, "workspace", False))
 
 
+class StoreFiles:
+    """Sample the artifact store's files while a service runs.
+
+    SQLite's WAL grows while a save commits and is reset or truncated later,
+    so its size after the service stops does not show its peak. Sizes are
+    summed per file kind (db, db-wal, db-shm, lock) over every database in
+    the directory, and the largest sum of each kind is kept.
+    """
+
+    def __init__(self, directory, interval=.05):
+        self.directory = Path(directory)
+        self.interval = interval
+        self.samples = 0
+        self.peak = {}
+        self.stopped = threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def sizes(self):
+        sizes = {}
+        try:
+            entries = list(os.scandir(self.directory))
+        except FileNotFoundError:
+            # The service creates the directory when it starts.
+            entries = []
+        for entry in entries:
+            kind = entry.name.partition(".")[2]
+            try:
+                size = entry.stat(follow_symlinks=False).st_size
+            except FileNotFoundError:
+                continue
+            sizes[kind] = sizes.get(kind, 0) + size
+        sizes["total"] = sum(sizes.values())
+        return sizes
+
+    def sample(self):
+        for kind, size in self.sizes().items():
+            self.peak[kind] = max(size, self.peak.get(kind, 0))
+        self.samples += 1
+
+    def run(self):
+        while not self.stopped.wait(self.interval):
+            self.sample()
+
+    def __enter__(self):
+        self.sample()
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.stopped.set()
+        self.thread.join()
+        self.sample()
+
+    def report(self):
+        """Return the peaks and the sizes now, after the service stopped."""
+        return {"peakBytes": dict(sorted(self.peak.items())), "afterStopBytes": dict(sorted(self.sizes().items())),
+                "samples": self.samples, "intervalSeconds": self.interval}
+
+
 def wait_for_saves(args, runtime, env):
     deadline = time.monotonic() + args.timeout
     while True:
@@ -208,7 +267,9 @@ def previous_life(args, env, runtime, arm, targets, registration_root):
     """
     started = time.monotonic_ns()
     life = {}
-    with shared.ProductTree() as tree, product(args, env, runtime, arm, tree, registration_root):
+    # Sampling covers the whole service, so the checkpoint at Close counts.
+    files = StoreFiles(runtime / "artifacts") if arm in STORE_ARMS else None
+    with files or nullcontext(), shared.ProductTree() as tree, product(args, env, runtime, arm, tree, registration_root):
         with ExitStack() as stack:
             for probes in targets:
                 client = stack.enter_context(agent(args, env, runtime, arm, probes[0].root, tree))
@@ -217,6 +278,8 @@ def previous_life(args, env, runtime, arm, targets, registration_root):
                     observe_query(client, probe)
         if arm in STORE_ARMS:
             life["artifactStore"] = wait_for_saves(args, runtime, env)
+    if files:
+        life["storeFiles"] = files.report()
     life["elapsedMs"] = scale_worktrees.ms(started)
     return life
 

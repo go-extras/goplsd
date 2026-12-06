@@ -1,0 +1,51 @@
+{
+  "corpus": "x-tools",
+  "platform": {
+    "arch": "x86_64",
+    "logicalCPU": 6,
+    "os": "Linux"
+  },
+  "pairs": 5,
+  "medians": {
+    "disabled": {
+      "start": {
+        "wallMs": 230.87613,
+        "cpuSeconds": 0.21
+      },
+      "first": {
+        "wallMs": 2217.6833,
+        "cpuSeconds": 2.89
+      }
+    },
+    "enabled": {
+      "start": {
+        "wallMs": 280.033741,
+        "cpuSeconds": 0.27
+      },
+      "first": {
+        "wallMs": 1090.469279,
+        "cpuSeconds": 1.63
+      }
+    }
+  },
+  "saving": {
+    "wallMs": 0.40808802448905723,
+    "cpuSeconds": 0.3516129032258065
+  },
+  "steadyMemoryStatus": "measured",
+  "steadyMemoryBytes": {
+    "disabled": 121026560,
+    "enabled": 68290560
+  },
+  "steadyMemoryRatio": 0.5642609357813689,
+  "enabledTypeChecks": 0,
+  "enabledStoreHits": 216,
+  "criteria": {
+    "answersMatchOracle": true,
+    "storeRestores": true,
+    "wallSaving": true,
+    "cpuSaving": true,
+    "steadyMemory": true
+  },
+  "verdict": "PASS"
+}
