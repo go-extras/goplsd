@@ -231,8 +231,26 @@ series above. Each process was capped at 224 descriptors. One-minute host load w
 [Sanitized raw cells](../research/qualification/results/indexed-vendor-post-boundary-darwin-arm64.json)
 and [validated summary](../research/qualification/results/indexed-vendor-post-boundary-darwin-arm64-summary.json).
 
-Individual operation latency on macOS and the matched Linux cohorts remain
-separate parts of the full qualification.
+### Individual operation latency on macOS
+
+The driver sends one operation directly via indexed MCP or the corresponding
+native LSP request. Ten agents each use a separate worktree. When a cell has
+eight requests per agent, the driver issues them concurrently. The five
+alternating pairs use the same frozen profile and binaries as the other Mac
+series. The #44 threshold for the indexed p95 is 300 ms. The shared daemon
+numbers show the comparison for each operation.
+
+| Operation | Requests per agent | Samples per arm | Indexed p50 / p95, ms | Shared gopls p50 / p95, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Definition | 1 | 50 | 147.70 / 161.37 | 51.77 / 114.33 |
+
+Every measured definition matched the oracle. Each indexed cell recorded ten
+proof attempts and ten full inventory scans in the warm phase. The one-minute
+host load moved from 37.01 to 14.55. [Raw definition cells](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64.json)
+and [validated summary](../research/qualification/results/indexed-vendor-post-definition-r1-darwin-arm64-summary.json).
+
+The definition series with eight requests per agent, both references series,
+and the matched Linux cohorts remain in scope.
 
 ## Reproduction
 
