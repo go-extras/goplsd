@@ -63,6 +63,10 @@ func Prepare(dir string) error {
 
 type LockFile struct{ file *os.File }
 
+// TempDirSuffixMax is the longest name TempDir appends to its prefix:
+// os.MkdirTemp appends a decimal uint32.
+const TempDirSuffixMax = 10
+
 // TempDir creates an owner-only child of an already validated runtime root.
 func TempDir(parent, prefix string) (string, error) {
 	if err := Prepare(parent); err != nil {

@@ -137,6 +137,9 @@ func New(options Options) (*Pool, error) {
 	if options.IdleTTL < 0 || options.MaxSessionsPerShard < 1 || options.MaxSessionsPerShard > 65536 {
 		return nil, failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
+	if err := CheckRuntimeDir(options.RuntimeDir); err != nil {
+		return nil, err
+	}
 	if err := localipc.Prepare(options.RuntimeDir); err != nil {
 		return nil, err
 	}
@@ -166,6 +169,26 @@ func New(options Options) (*Pool, error) {
 
 // Identity changes only after an explicitly qualified upgrade is published.
 func (p *Pool) Identity() string { p.mu.Lock(); defer p.mu.Unlock(); return p.identity }
+
+const (
+	// maxSocketPath is the longest backend socket pathname accepted on every
+	// platform: portable sockaddr limits are smaller than filesystem paths.
+	maxSocketPath = 100
+	epochPrefix   = "epoch-"
+	socketName    = "lsp.sock"
+)
+
+// CheckRuntimeDir refuses a runtime directory in which a backend socket
+// could exceed the pathname socket limit. A caller checks it before serving,
+// so a long directory fails at startup instead of on the first attachment.
+func CheckRuntimeDir(dir string) error {
+	dir = filepath.Clean(dir)
+	longest := filepath.Join(dir, epochPrefix+strings.Repeat("x", localipc.TempDirSuffixMax), socketName)
+	if len(longest) > maxSocketPath {
+		return contract.NewRuntimeDirectoryError(contract.Identity{}, maxSocketPath-(len(longest)-len(dir)))
+	}
+	return nil
+}
 
 func failure(code contract.Code, identity contract.Identity, err error) error {
 	return contract.NewError(code, identity, err)
@@ -321,7 +344,7 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 	if err != nil {
 		return nil, err
 	}
-	dir, err := localipc.TempDir(options.RuntimeDir, "epoch-")
+	dir, err := localipc.TempDir(options.RuntimeDir, epochPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -333,10 +356,11 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 	if err := localipc.Prepare(dir); err != nil {
 		return nil, err
 	}
-	socket := filepath.Join(dir, "lsp.sock")
-	// Portable Unix sockaddr limits are smaller than arbitrary filesystem paths.
-	if len(socket) > 100 {
-		return nil, failure(contract.CodeInvalidConfiguration, spec.Identity, errors.New("runtime directory is too long for a Unix socket"))
+	socket := filepath.Join(dir, socketName)
+	// New already applied CheckRuntimeDir; this keeps the limit if TempDir's
+	// names ever grow.
+	if len(socket) > maxSocketPath {
+		return nil, contract.NewRuntimeDirectoryError(spec.Identity, maxSocketPath-(len(socket)-len(options.RuntimeDir)))
 	}
 	tokenFile := filepath.Join(dir, "credential")
 	if err := os.WriteFile(tokenFile, []byte(token), 0o600); err != nil {

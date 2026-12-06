@@ -8,6 +8,10 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 )
 
+// TempDirSuffixMax matches the longest supported platform; TempDir itself is
+// unsupported here.
+const TempDirSuffixMax = 16
+
 type LockFile struct{}
 
 func TempDir(string, string) (string, error) { return "", unsupported() }
