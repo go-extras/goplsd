@@ -157,13 +157,21 @@ or escaping the service's invocation and write policies.
 file in the same directory and then fills that file. The edit guard checks the
 fill against the proposed content of the created file in memory, starting from
 an empty file. With `ignoreIfExists` and no `overwrite` it starts from the
-existing content. The create keeps its disk precondition, usually that the path
-is missing, and the source edit keeps its version or content precondition. The
-new file must not be open in the editor, and its edits must use version 0 or
-null and the same path spelling as the create. Nothing is written during
-validation, and application stays with the editor. A create followed by text
-edits is the only supported reuse of a path. A rename or delete after a create,
-or edits after a rename, are refused for the whole proposal.
+existing content. The source edit is checked against the editor's buffer
+version or the disk content, and the new path must be missing unless the
+create allows an existing file. The new file must not be open in the editor,
+also under another letter case, and its edits must use version 0 or null and
+the same path as the create. Nothing is written during validation, and
+application stays with the editor. A create followed by text edits is the only
+supported reuse of a path. A rename or delete after a create, or edits after a
+rename, are refused for the whole proposal. Every edit and resource operation
+is refused for a path with a `.git` component or a `.` or `..` segment.
+
+These checks describe the state when goplsd forwards the edit. The editor
+receives only the edit itself, not the disk digests goplsd computed. A closed
+file that changes between forwarding and application is therefore not
+detected by goplsd. For an open buffer, the document version in the edit lets
+the editor reject a stale change.
 
 ## Recovery and visibility
 

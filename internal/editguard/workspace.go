@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -116,7 +115,7 @@ func ValidateWorkspaceEdit(ctx context.Context, policy Policy, raw json.RawMessa
 			if err != nil {
 				return err
 			}
-			if open || version != nil && *version != 0 || filepath.Clean(spelling) != file.spelling {
+			if open || version != nil && *version != 0 || spelling != file.spelling || openFolded(documents, path, spelling) {
 				return v.failure(contract.CodeConflict, nil)
 			}
 			replacements, err := v.textEdits(file.content, edits, edit.ChangeAnnotations)
@@ -247,11 +246,31 @@ func ValidateWorkspaceEdit(ctx context.Context, policy Policy, raw json.RawMessa
 				if !precondition.Exists || operation.Options.Overwrite {
 					content = nil
 				}
-				created[path] = createdFile{spelling: filepath.Clean(spelling), content: content}
+				created[path] = createdFile{spelling: spelling, content: content}
 			}
 		}
 	}
 	return v.proposal(), nil
+}
+
+// openFolded reports whether the editor has a buffer whose path matches one of
+// paths when case is ignored. On a case-insensitive volume that buffer can be
+// the created file, and its content was not part of this validation.
+func openFolded(documents map[string]Document, paths ...string) bool {
+	for key, document := range documents {
+		for _, uri := range []string{key, document.URI} {
+			opened, err := watch.URIPath(uri)
+			if err != nil {
+				continue
+			}
+			for _, path := range paths {
+				if strings.EqualFold(opened, path) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // createdFile is the proposed state of a file created earlier in the same

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -159,6 +160,11 @@ func (v *validator) target(path string, edit bool) (string, error) {
 			return "", v.failure(contract.CodeUnavailableRoot, nil)
 		}
 		if (watch.Within(root, path) || withinPhysical(physical, path)) && watch.Within(physical, resolved) {
+			// Git control files are never source. A new hook, attributes or
+			// gitdir file there would change how Git treats the checkout.
+			if edit && (gitControlled(physical, resolved) || gitControlled(root, path)) {
+				return "", v.failure(contract.CodePermissionDenied, nil)
+			}
 			allowed = true
 		}
 	}
@@ -181,6 +187,24 @@ func (v *validator) target(path string, edit bool) (string, error) {
 
 // Filesystem identity closes the case-alias gap on case-insensitive volumes.
 // EvalSymlinks alone does not promise canonical spelling for every component.
+// gitControlled reports whether path below root has a .git component.
+// Windows ignores trailing dots and spaces in a name and reads a colon as the
+// start of a stream name, so ".git." and ".git::$INDEX_ALLOCATION" also name
+// the Git directory there. Case is ignored on every platform.
+func gitControlled(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	for component := range strings.SplitSeq(relative, string(filepath.Separator)) {
+		component, _, _ = strings.Cut(component, ":")
+		if strings.EqualFold(strings.TrimRight(component, ". "), ".git") {
+			return true
+		}
+	}
+	return false
+}
+
 func withinPhysical(root, path string) bool {
 	if watch.Within(root, path) {
 		return true
@@ -257,10 +281,28 @@ func (v *validator) openRootWithin(path string, roots []string) (*os.Root, strin
 
 func (v *validator) uri(value string, edit bool) (string, error) {
 	path, err := watch.URIPath(value)
+	if edit {
+		path, err = v.editURIPath(value)
+	}
 	if err != nil {
 		return "", err
 	}
 	return v.target(path, edit)
+}
+
+// editURIPath returns the path of a URI that an edit or resource operation
+// names. The validator cleans "." and ".." segments lexically, but the editor
+// that applies the edit resolves them through symbolic links, so the two could
+// name different files. Such a URI is refused.
+func (v *validator) editURIPath(value string) (string, error) {
+	if u, err := url.Parse(value); err == nil {
+		for segment := range strings.FieldsFuncSeq(u.Path, func(r rune) bool { return r == '/' || r == '\\' }) {
+			if segment == "." || segment == ".." {
+				return "", v.failure(contract.CodeInvalidConfiguration, nil)
+			}
+		}
+	}
+	return watch.URIPath(value)
 }
 
 func (v *validator) disk(ctx context.Context, path string, mayBeMissing bool) ([]byte, error) {
@@ -324,7 +366,7 @@ func (v *validator) diskFile(ctx context.Context, path string, mayBeMissing, nam
 // component. Resolve and check the parent, then inspect that entry without
 // following it. Symlink and directory resource operations are unsupported.
 func (v *validator) resourceTarget(uri string) (string, error) {
-	path, err := watch.URIPath(uri)
+	path, err := v.editURIPath(uri)
 	if err != nil {
 		return "", err
 	}

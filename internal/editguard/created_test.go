@@ -220,3 +220,61 @@ func TestCreateThenEditKeepsRootsSizeAndCancellation(t *testing.T) {
 		c.Assert(proposal, qt.IsNil)
 	})
 }
+
+func TestEditTargetsRefuseGitFilesDotSegmentsAndCaseAliases(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := reviewRoot(t)
+	source := filepath.Join(root, "a.go")
+	write(t, source, "package p\n")
+	for _, directory := range []string{filepath.Join(".git", "hooks"), "sub", filepath.Join("deep", "inner")} {
+		c.Assert(os.MkdirAll(filepath.Join(root, directory), 0o700), qt.IsNil)
+	}
+	write(t, filepath.Join(root, ".git", "config"), "[core]\n")
+	write(t, filepath.Join(root, "deep", "b.go"), "package p\n")
+	requireSymlink(t, filepath.Join(root, "deep", "inner"), filepath.Join(root, "link"))
+	policy := policyFor(t, root)
+	sourceURI := watch.PathURI(source)
+	fill := insertAt(0, 0, "#!/bin/sh\n")
+	createAndFill := func(uri string) []map[string]any {
+		return []map[string]any{createChange(uri, nil), textChange(uri, 0, fill)}
+	}
+	// URIs are built by hand where a path helper would clean the segments.
+	raw := func(relative string) string { return watch.PathURI(root) + "/" + relative }
+	for _, test := range []struct {
+		name      string
+		changes   []map[string]any
+		documents map[string]Document
+		code      contract.Code
+	}{
+		{"hook created and filled", createAndFill(raw(".git/hooks/pre-commit")), nil, contract.CodePermissionDenied},
+		{"source renamed into a hook", []map[string]any{{"kind": "rename", "oldUri": sourceURI, "newUri": raw(".git/hooks/pre-commit")}}, nil, contract.CodePermissionDenied},
+		{"gitdir file in a subdirectory", []map[string]any{createChange(raw("sub/.git"), nil)}, nil, contract.CodePermissionDenied},
+		{"existing Git configuration", []map[string]any{textChange(raw(".git/config"), nil, insertAt(0, 0, "x"))}, nil, contract.CodePermissionDenied},
+		{"Git directory in another case", createAndFill(raw(".GIT/hooks/pre-commit")), nil, contract.CodePermissionDenied},
+		{"Git directory with a trailing dot", createAndFill(raw(".git./hooks/pre-commit")), nil, contract.CodePermissionDenied},
+		// The kernel resolves link/.. to deep, so the editor would open the
+		// existing deep/b.go while the check saw a missing b.go.
+		{"parent segment through a link", []map[string]any{createChange(raw("link/../b.go"), nil), textChange(raw("b.go"), 0, fill)}, nil, contract.CodeInvalidConfiguration},
+		{"parent segment in a text edit", []map[string]any{textChange(raw("deep/../a.go"), nil, insertAt(0, 0, "x"))}, nil, contract.CodeInvalidConfiguration},
+		{"encoded parent segment", []map[string]any{createChange(raw("link/%2e%2e/b.go"), nil)}, nil, contract.CodeInvalidConfiguration},
+		{"current-directory segment", []map[string]any{createChange(raw("./c.go"), nil)}, nil, contract.CodeInvalidConfiguration},
+		{"buffer open under another case", createAndFill(raw("b.go")),
+			map[string]Document{raw("B.go"): {URI: raw("B.go"), Version: 1, Content: []byte("package p\n")}}, contract.CodeConflict},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			proposal, err := ValidateWorkspaceEdit(t.Context(), policy, documentChanges(t, test.changes...), test.documents)
+			assertCode(t, err, test.code)
+			c.Assert(proposal, qt.IsNil)
+		})
+	}
+	// An ordinary new file next to the Git directory is still accepted.
+	proposal, err := ValidateWorkspaceEdit(t.Context(), policy, documentChanges(t, createAndFill(raw("c.go"))...), nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(proposal.Preconditions, qt.DeepEquals, []Precondition{{URI: raw("c.go")}})
+	for _, name := range []string{filepath.Join(".git", "hooks", "pre-commit"), filepath.Join("sub", ".git"), "b.go", "c.go"} {
+		_, err := os.Lstat(filepath.Join(root, name))
+		c.Assert(err, qt.ErrorIs, os.ErrNotExist, qt.Commentf("%s", name))
+	}
+}
