@@ -78,8 +78,13 @@ leave one behind. Opening a store records the time in its namespace's lock
 file, and the service then calls `PruneNamespaces`, which keeps the two most
 recently opened databases of other builds and removes the rest. A database
 whose lock another open store holds is never removed and does not count
-toward the two. The journal files go before the database, so SQLite cannot
-replay a stale WAL into a new database at the same path. Lock files stay,
+toward the two, and one opened again since it was listed is kept until the
+next start. Before removing a database, the service checkpoints its WAL
+under the namespace's lock: a WAL left by a killed owner holds committed
+transactions, and after an interrupted checkpoint the database is
+incomplete without it. If the checkpoint fails, the namespace stays whole.
+The journal files then go before the database, so SQLite cannot replay a
+stale WAL into a new database at the same path. Lock files stay,
 because removing one that another process has open but not yet locked could
 give two processes the same database. A removal that fails is logged and
 tried again at the next start.
@@ -126,7 +131,9 @@ intact.
 
 The tests also cover removing other builds' databases: an open one is kept
 and does not use a slot, the most recent of the rest is kept, the others go
-with their journal files, and lock files and unrelated files stay.
+with their journal files, and lock files and unrelated files stay. A
+database whose only copy of a committed transaction is in its WAL keeps it
+when the checkpoint fails.
 
 The following are not covered yet and belong to later steps of #122: disk
 full, a size or age bound inside one build's database (payloads of changed

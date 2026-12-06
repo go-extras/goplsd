@@ -417,7 +417,7 @@ func TestStorePrunesOtherNamespaces(t *testing.T) {
 	current := openStore(t, dir, "current")
 	t.Cleanup(func() { closeStore(t, current) })
 
-	removed, err := current.PruneNamespaces(1)
+	removed, err := current.PruneNamespaces(t.Context(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,5 +447,53 @@ func TestStorePrunesOtherNamespaces(t *testing.T) {
 		if !errors.Is(err, want) {
 			t.Errorf("%s payload after pruning: %v, want %v", namespace, err, want)
 		}
+	}
+}
+
+// A database left with committed transactions in its WAL, as a killed owner
+// leaves it, is removed only after a checkpoint. If the checkpoint fails,
+// the namespace stays whole.
+func TestStoreKeepsANamespaceItCannotCheckpoint(t *testing.T) {
+	live, dir := privateDir(t), privateDir(t)
+	store := openStore(t, live, "old")
+	put(t, store, "committed")
+	// Copied while open, the database's last transaction is only in the WAL.
+	name := filepath.Base(store.base)
+	for _, suffix := range []string{".db", ".db-wal"} {
+		data, err := os.ReadFile(store.base + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name+suffix), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closeStore(t, store)
+	lock, err := openPrivateFile(filepath.Join(dir, name+".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// SQLite cannot open the shared-memory file, so it cannot checkpoint.
+	obstacle := filepath.Join(dir, name+".db-shm")
+	if err := os.MkdirAll(filepath.Join(obstacle, "entry"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	current := openStore(t, dir, "current")
+	removed, err := current.PruneNamespaces(t.Context(), 0)
+	closeStore(t, current)
+	if err == nil || len(removed) != 0 {
+		t.Fatalf("pruned %q with error %v, want the namespace kept with an error", removed, err)
+	}
+	if err := os.RemoveAll(obstacle); err != nil {
+		t.Fatal(err)
+	}
+	store = openStore(t, dir, "old")
+	defer closeStore(t, store)
+	if _, err := store.Artifact(t.Context(), "committed"); err != nil {
+		t.Fatalf("the WAL's transaction was lost: %v", err)
 	}
 }
