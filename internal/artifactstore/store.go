@@ -163,8 +163,9 @@ func Open(ctx context.Context, dir, namespace string) (_ *Store, err error) {
 	// when a reader upgrades to a writer, and in WAL mode a reader may hold
 	// the write lock briefly while it recovers the index header, so a write
 	// transaction that read first could fail at once with SQLITE_BUSY.
-	// journal_size_limit truncates the WAL back to 64 MiB after a checkpoint,
-	// so one large save does not leave a large journal behind.
+	// journal_size_limit truncates the WAL to 64 MiB when SQLite resets it,
+	// so one large save does not leave a large journal behind. While a
+	// reader holds an old snapshot the WAL cannot be reset and may grow.
 	db, err := sql.Open("sqlite", base+".db?_busy_timeout=10000&_journal_mode=WAL&_synchronous=FULL&_foreign_keys=1"+
 		"&_txlock=immediate&_pragma=journal_size_limit(67108864)")
 	if err != nil {
@@ -369,14 +370,16 @@ func (s *Store) Artifact(ctx context.Context, key string) ([]byte, error) {
 		return nil, fmt.Errorf("read artifact: %w", err)
 	}
 	s.readMu.Lock()
-	s.read[key] = clock().Unix()
+	// The latest read wins even if the clock stepped back since.
+	s.read[key] = max(s.read[key], clock().Unix())
 	s.readMu.Unlock()
 	return payload, nil
 }
 
 // PruneResult reports what a prune removed and what stays. KeptBytes counts
-// payload bytes; FileBytes is the database and its journal on disk, which
-// do not shrink when payloads go, because SQLite reuses freed pages.
+// payload bytes; FileBytes is the database and its WAL on disk when the
+// prune ends, which do not shrink when payloads go, because SQLite reuses
+// freed pages.
 type PruneResult struct {
 	Removed      int
 	RemovedBytes int64
@@ -628,6 +631,11 @@ func pruneNamespace(ctx context.Context, base string, opened time.Time, keep *in
 	if *keep > 0 {
 		*keep--
 		return false, nil
+	}
+	// SQLite follows a symbolic link and creates a missing file, so the
+	// checkpoint below could reach a database outside the store.
+	if info, err := os.Lstat(base + ".db"); err != nil || !info.Mode().IsRegular() {
+		return false, cmp.Or(err, errors.New("the database is not a regular file"))
 	}
 	// A WAL left by a killed owner holds committed transactions, and an
 	// interrupted checkpoint leaves the database incomplete without it.

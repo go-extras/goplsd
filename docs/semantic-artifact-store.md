@@ -99,7 +99,7 @@ killed daemon does not leave a stale owner.
 
 The database uses WAL mode with `synchronous=FULL` and foreign keys, as the
 storage study measured it, and `journal_size_limit` truncates the WAL to
-64 MiB after a checkpoint. Schema 2 has five tables: the metadata, payloads
+64 MiB when SQLite resets it. Schema 2 has five tables: the metadata, payloads
 by artifact key, each payload's size and last use, roots by name with their
 generation and manifest, and the payload keys each root needs. Size and use
 are a table of their own because SQLite rewrites a whole row on update,
@@ -133,11 +133,13 @@ look older than they are.
 
 The service sets 1 GiB and runs `PrunePayloads` with 14 days and 1 GiB when
 it opens the store, and logs what was removed with the payload bytes kept
-and the size of the database and WAL. The limit counts payload bytes. The
-file does not shrink when payloads go, because SQLite reuses freed pages,
-so on disk the database stays near its largest size, which the limit bounds,
-plus page overhead, and the WAL near its 64 MiB limit or the largest recent
-transaction.
+and the size of the database and WAL at that moment. The limit counts
+payload bytes. The database file does not shrink when payloads go, because
+SQLite reuses freed pages, so it stays near its largest size, which the limit
+now bounds, plus page overhead. `journal_size_limit` bounds the WAL that
+remains after SQLite resets it. While a store is open, the WAL can grow past
+that: a large transaction, or a reader holding an old snapshot, keeps
+frames that a checkpoint cannot reset yet.
 
 Payloads are committed before the root that names them, so a crash between
 the two transactions leaves the previous root and some unreferenced payloads.
@@ -167,12 +169,18 @@ when the checkpoint fails.
 For the bounds, the tests cover removal by age and then by size with a
 root's payload kept, reads counted from when they happened in a store open
 for weeks, a write that first removes the least recently used payload, and
-a write refused with `ErrFull` when a root's payloads leave no room.
+a write refused with `ErrFull` when a root's payloads leave no room. Over
+24 restarts that each write twice the limit, the database and WAL measured
+at each opening stay below twice the limit, and grow to more than three
+times it without the limit on saves. Peak sizes while a store is open are
+not measured.
 
+Payloads left by a root that was never published age out like any other.
 The following are not covered yet and belong to later steps of #122: disk
-full, measured file sizes under long churn, orphan payloads of a failed
-root publication beyond the size bound, rollback to an older binary, and native qualification of locking and crash recovery on
-every shipped platform. CI runs the tests on Linux, macOS, and Windows.
+full, file sizes under a real workload's churn, the WAL's peak size while a
+store is open, rollback to an older binary, and native qualification of
+locking and crash recovery on every shipped platform. CI runs the tests on
+Linux, macOS, and Windows.
 
 ## Driver version
 

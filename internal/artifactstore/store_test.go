@@ -597,9 +597,9 @@ func TestStoreKeepsANamespaceItCannotCheckpoint(t *testing.T) {
 	}
 }
 
-// Under repeated churn and restarts the payloads stay within the limit and
-// the files on disk stop growing: freed pages are reused, and the WAL is
-// truncated after checkpoints.
+// Under repeated churn and restarts the payloads stay within the limit, and
+// so does the footprint on disk after each restart: freed pages are reused.
+// This samples the files at opening, not their peak while a store is open.
 func TestStoreFilesStayBoundedUnderChurn(t *testing.T) {
 	const (
 		payloadSize = 16 << 10
@@ -631,6 +631,7 @@ func TestStoreFilesStayBoundedUnderChurn(t *testing.T) {
 		}
 		closeStore(t, store)
 		if life >= lives/2 {
+			// Measured after the previous store closed.
 			largest = max(largest, result.FileBytes)
 		}
 	}
@@ -639,4 +640,50 @@ func TestStoreFilesStayBoundedUnderChurn(t *testing.T) {
 	if largest > 2*maxBytes {
 		t.Fatalf("database and WAL reached %d bytes with a %d-byte limit", largest, maxBytes)
 	}
+}
+
+// A database entry that is a symbolic link is not followed: the database it
+// names, and its WAL, stay as they were.
+func TestStoreDoesNotPruneThroughALink(t *testing.T) {
+	outside, dir := privateDir(t), privateDir(t)
+	store := openStore(t, outside, "old")
+	put(t, store, "committed")
+	name := filepath.Base(store.base)
+	target := store.base + ".db"
+	before, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, name+".db")); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	lock, err := openPrivateFile(filepath.Join(dir, name+".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wal, err := os.Stat(target + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	current := openStore(t, dir, "current")
+	removed, err := current.PruneNamespaces(t.Context(), 0)
+	closeStore(t, current)
+	if err == nil || len(removed) != 0 {
+		t.Fatalf("pruned %q with error %v, want the link refused", removed, err)
+	}
+	after, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("the linked database changed")
+	}
+	if info, err := os.Stat(target + "-wal"); err != nil || info.Size() != wal.Size() {
+		t.Errorf("the linked database's WAL changed: %v", err)
+	}
+	closeStore(t, store)
 }
