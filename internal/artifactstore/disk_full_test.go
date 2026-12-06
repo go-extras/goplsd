@@ -79,7 +79,7 @@ func TestStoreRollsBackFullSQLiteWrite(t *testing.T) {
 			"a-small": payloadFor("a-small", 64),
 			"z-large": make([]byte, (limit+1)*pageSize),
 		})
-		if failure, ok := errors.AsType[*sqlite.Error](err); !ok || failure.Code() != sqlite3.SQLITE_FULL {
+		if failure, ok := errors.AsType[*sqlite.Error](err); !ok || failure.Code() != sqlite3.SQLITE_FULL || !StorageFailure(err) {
 			t.Fatalf("oversized batch = %v, want SQLITE_FULL", err)
 		}
 		if _, err := store.PublishRoot(ctx, "w01", []byte("failed batch"), []string{"base", "a-small"}); !errors.Is(err, ErrMissingArtifact) {

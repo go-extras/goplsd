@@ -32,14 +32,17 @@ func Run(ctx context.Context, config Config, options supervisor.Options) (err er
 	if config.ArtifactStore != "" {
 		// openErr must not shadow the named result, which the deferred close
 		// below joins its error into.
-		persister, closeStore, openErr := openPersister(ctx, config.ArtifactStore, config.Logger)
+		persister, closeStore, unavailable, openErr := openPersister(ctx, config.ArtifactStore, config.Logger)
 		if openErr != nil {
 			return openErr
 		}
-		// Deferred before the service closes, so it runs after the last
-		// build has stopped using the persister.
-		defer func() { err = errors.Join(err, closeStore()) }()
-		config.persister = persister
+		config.artifactStoreUnavailable = unavailable
+		if persister != nil {
+			// Deferred before the service closes, so it runs after the last
+			// build has stopped using the persister.
+			defer func() { err = errors.Join(err, closeStore()) }()
+			config.persister = persister
+		}
 	}
 	s, err := New(config, &poolFactory{pool: pool})
 	if err != nil {

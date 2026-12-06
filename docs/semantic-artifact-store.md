@@ -21,9 +21,13 @@ goplsd serve --backend /path/to/gopls --backend-manifest /path/to/gopls.manifest
 
 The flag takes an existing private directory. The service opens the store
 before it accepts connections and fails to start if the store cannot be
-opened, for example because another service owns it. Its namespace is the
-SHA-256 of the running executable, so every goplsd build gets its own
-database.
+opened, for example because another service owns it or the directory is not
+private. The exception is a file system that cannot hold the store, because
+it is full, over quota, or failing: the store only saves work, so the
+service then starts without it, logs a warning, and reports the reason as
+`artifactStoreUnavailable` in `goplsd status --json`. It tries the store
+again at the next start. Its namespace is the SHA-256 of the running
+executable, so every goplsd build gets its own database.
 
 An upgrade can replace the executable's path while an older service still
 runs, and that service must not save under the new build's namespace. On
@@ -183,13 +187,36 @@ When SQLite reaches its page limit, a write fails with `SQLITE_FULL` and
 rolls back whole: its payloads, their use rows, and the eviction it made
 room with. The previous root and the evicted payload's last use survive a
 reopen, and a pending read is recorded by the next successful write. This
-uses SQLite's page quota; a file system that runs out of space is not
-covered.
+uses SQLite's page quota.
+
+A file system that runs out of space gives the same result for an open
+store: a write fails with `SQLITE_FULL` and rolls back whole, reads go on,
+and `Close` closes the database and releases its lock even though the last
+reads cannot be recorded. The WAL keeps what was committed and is
+checkpointed once there is space. A database whose WAL exists also opens
+while the file system is full. After a clean close, however, SQLite has
+removed the WAL and its index, and `Open` fails with an `SQLITE_IOERR` code
+because it cannot create the index again; a new build's database cannot be
+created either. `StorageFailure` reports these errors, and the service then
+runs without the store, as described above. Once there is space, the
+database opens with its previous root, and none of the failed writes.
+
+The tests for a full file system need a small one they may fill and skip
+without it. `GOPLSD_TEST_SMALL_FILESYSTEM` names a directory on it, for
+example in a Linux container started with `--tmpfs /small:size=4m`:
+
+```sh
+GOPLSD_TEST_SMALL_FILESYSTEM=/small go test ./internal/artifactstore ./internal/service \
+  -run 'FileSystemIsFull|StorageFailure'
+```
+
+CI does not provide such a file system, so these tests skip there. They
+passed in a Linux container with a 4 MiB tmpfs.
 
 Payloads left by a root that was never published age out like any other.
-The following are not covered yet and belong to later steps of #122: a file
-system that runs out of space, file sizes under a real workload's churn, the WAL's peak size while a
-store is open, rollback to an older binary, and native qualification of
+The following are not covered yet and belong to later steps of #122: a full
+file system on macOS and Windows, file sizes under a real workload's churn,
+the WAL's peak size while a store is open, rollback to an older binary, and native qualification of
 locking and crash recovery on every shipped platform. CI runs the tests on
 Linux, macOS, and Windows.
 
