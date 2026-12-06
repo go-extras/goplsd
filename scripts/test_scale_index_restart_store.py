@@ -1,6 +1,10 @@
 """Regressions for the persistent index end-to-end verdict."""
 
+import argparse
 import copy
+import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 
@@ -87,11 +91,65 @@ class VerdictTests(unittest.TestCase):
             self.assertIsNone(median)
             self.assertEqual(store.steady_memory(Tree([4, 6, 5, 7, 3]))[1], 5)
 
+    def test_run_preserves_the_completed_arm_and_empty_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = argparse.Namespace(prepared=root, oracle=root / "oracle.json", corpus="ptah", broker=root / "broker",
+                                      manifest=root / "manifest", cache_parent=None, pairs=5, output=root / "raw.json")
+            store.scale.dump(args.oracle, {"tools": {}, "corpus": "ptah", "manifestSHA256": "fixture",
+                                           "variants": {"identical": {}}})
+            with (mock.patch.object(store.oracle, "verify_prepared", return_value={"manifestSHA256": "fixture"}),
+                  mock.patch.object(store.oracle, "validate_tools", return_value={}),
+                  mock.patch.object(store.oracle, "query_fixture", return_value={}),
+                  mock.patch.object(store.scale, "digest", return_value="digest"),
+                  mock.patch.object(store.os, "uname",
+                                    return_value=argparse.Namespace(sysname="Darwin", machine="arm64", release="test"),
+                                    create=True),
+                  mock.patch.object(store.os, "getloadavg", return_value=(1, 2, 3), create=True),
+                  mock.patch.object(store, "run_arm", side_effect=[arm((1, 1)), EOFError()])):
+                with self.assertRaises(EOFError):
+                    store.measure(args)
+            raw = json.loads(args.output.read_text(encoding="utf-8"))
+            self.assertEqual(raw["steadyMemoryMetric"], "physical-footprint")
+            self.assertEqual(len(raw["pairs"]), 1)
+            first = raw["pairs"][0]
+            self.assertIn("start", first[store.DISABLED])
+            self.assertEqual(first["failure"], store.ENABLED)
+            self.assertEqual(first[store.ENABLED]["failure"], "EOFError")
+            self.assertEqual(first[store.ENABLED]["hostLoadAverage"], {"before": [1, 2, 3], "after": [1, 2, 3]})
+
+    def test_build_cache_can_use_a_separate_owned_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            prepared = root / "prepared"
+            (prepared / "gocache").mkdir(parents=True)
+            (prepared / "gocache" / "seed").write_text("prepared", encoding="utf-8")
+            cache_parent = root / "cache"
+            cache_parent.mkdir()
+            args = argparse.Namespace(prepared=prepared, cache_parent=cache_parent, go=root / "go")
+            used = {}
+
+            def observe_previous_life(_args, env, runtime, _fixture, _answers):
+                build_cache = Path(env["GOCACHE"])
+                self.assertEqual(build_cache.parent.parent, cache_parent)
+                self.assertEqual((build_cache / "seed").read_text(encoding="utf-8"), "prepared")
+                self.assertFalse(runtime.is_relative_to(cache_parent))
+                used.update(cache=build_cache, runtime=runtime)
+                raise RuntimeError("stop after verifying fixture")
+
+            with mock.patch.object(store.floor, "previous_life", side_effect=observe_previous_life):
+                with self.assertRaisesRegex(RuntimeError, "stop after verifying fixture"):
+                    store.run_arm(args, store.DISABLED, {}, {})
+            self.assertFalse(used["cache"].exists())
+            self.assertFalse(used["runtime"].exists())
+            self.assertTrue((prepared / "gocache" / "seed").is_file())
+
     def test_incomplete_measurements_are_refused(self):
         rows = [pair((9000, 9.0), (3000, 3.0))] * 5
         failed = copy.deepcopy(rows)
         failed[2]["failure"] = "EOFError"
-        for name, item in (("four pairs", rows[:4]), ("failed pair", failed)):
+        interrupted = rows[:4] + [{store.DISABLED: rows[-1][store.DISABLED]}]
+        for name, item in (("four pairs", rows[:4]), ("failed pair", failed), ("interrupted pair", interrupted)):
             with self.subTest(name), self.assertRaises(ValueError):
                 store.summarize(result(item))
 

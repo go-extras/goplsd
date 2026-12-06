@@ -537,6 +537,9 @@ pair under the same criteria.
 
 ### End-to-end decision so far
 
+The qualification decision covers macOS and Linux. Windows functional
+checks are informational.
+
 The prototype meets the restart wall and CPU criteria on Linux on both
 corpora in four runs, the last with the schema 2 store, and steady memory
 stays within 110% in the two runs that measured it. With the store enabled and empty at start, all six #44

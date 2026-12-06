@@ -106,6 +106,15 @@ python3 scripts/scale_index_restart_store.py measure ptah --prepared "$fixture" 
 python3 scripts/scale_index_restart_store.py report "$raw"
 ```
 
+On macOS, set `TMPDIR=/private/tmp` for short, private socket paths.
+Use `--cache-parent "$cache_volume"` to place the per-arm Go build cache
+copies on a separate volume. Both service lifetimes use the same copy.
+The runtime directory and SQLite database stay under `TMPDIR`. Raw files
+record whether the build cache and runtime share a filesystem, label
+the memory metric (physical footprint on macOS, PSS on Linux), record
+the 1-, 5-, and 15-minute load averages around each arm, and keep an
+incomplete pair if an arm fails.
+
 The service tests exercise the selected wire tools over local IPC, including
 divergent worktrees, ordinary saved-file changes, and dependency changes that
 force a new binding. Run them with
