@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Exercise a real schema 1 -> schema 2 -> schema 1 service round trip."""
+"""Check legacy database recency and recomputation after pruning."""
 
 import argparse
 import copy
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import platform
 import sqlite3
@@ -30,8 +31,7 @@ def snapshot(store):
             schema, = db.execute("SELECT value FROM meta WHERE name = 'schema'").fetchone()
             payloads, = db.execute("SELECT count(*) FROM artifacts").fetchone()
             require(db.execute("PRAGMA quick_check").fetchone() == ("ok",), "invalid database after shutdown")
-        require(schema not in result, "duplicate database schema in the fixture")
-        result[schema] = {"sha256": scale.digest(path), "payloads": payloads}
+        result[path.stem] = {"schema": schema, "sha256": scale.digest(path), "payloads": payloads}
     return result
 
 
@@ -63,7 +63,7 @@ def lifetime(args, runtime, env, root, probe, register):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--older", type=scale.absolute_program, required=True)
-    parser.add_argument("--newer", type=scale.absolute_program, required=True)
+    parser.add_argument("--newer", type=scale.absolute_program, nargs=3, required=True)
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--go", default="go")
     args = parser.parse_args()
@@ -89,30 +89,60 @@ def main():
             expected = oracle.comparable(root, selected, native.query(query, point))
         require(len(expected["definition"]) == 1 and len(expected["references"]) == 2, "incomplete oracle")
         probe = Probe(root, query, selected, expected, offset, point)
+        first, second, third = args.newer
         results = []
-        snapshots = []
-        for label, binary in (("schema1-fill", args.older), ("schema2-upgrade", args.newer),
-                              ("schema1-rollback", args.older), ("schema2-return", args.newer)):
+        previous = {}
+        namespaces = {}
+        old_lock = None
+        old_mtime = None
+        for label, binary, restore in (
+            ("legacy-fill", args.older, False),
+            ("first-upgrade", first, False),
+            ("second-upgrade", second, False),
+            ("legacy-rollback", args.older, True),
+            ("third-upgrade", third, False),
+            ("legacy-recompute", args.older, False),
+        ):
             selected_args = copy.copy(args)
             selected_args.broker = binary
             row = lifetime(selected_args, runtime, env, root, probe, register=not results)
-            results.append({"phase": label, **row})
-            snapshots.append(snapshot(args.artifact_store))
+            current = snapshot(args.artifact_store)
+            added = current.keys() - previous.keys()
+            removed = previous.keys() - current.keys()
+            work = row["work"]
+            require(work["storeErrors"] == 0, f"unexpected store error in {label}")
+            if restore:
+                require(work["storeHits"] > 0 and work["typeChecks"] == work["storeMisses"] == row["saved"] == 0,
+                        "legacy rollback did not use its retained cache")
+                require(current == previous, "legacy rollback mutated a database")
+                require(old_lock.stat().st_mtime_ns == old_mtime, "legacy reopen unexpectedly refreshed lock recency")
+            else:
+                require(work["storeHits"] == 0 and work["typeChecks"] > 0 and row["saved"] > 0,
+                        f"expected a cold first use in {label}")
+                require(len(added) == 1, f"expected a new database in {label}")
+                name, = added
+                namespaces[label] = name
+                schema = "1" if binary == args.older else "2"
+                require(current[name]["schema"] == schema, f"unexpected schema in {label}")
+                if label == "legacy-fill":
+                    # Represent an existing cache from an earlier deployment.
+                    old_lock = args.artifact_store / (name + ".lock")
+                    stat = old_lock.stat()
+                    os.utime(old_lock, ns=(stat.st_atime_ns, stat.st_mtime_ns - 86_400_000_000_000))
+                    old_mtime = old_lock.stat().st_mtime_ns
+                if label == "legacy-recompute":
+                    require(name == namespaces["legacy-fill"], "legacy rebuild used another namespace")
+            expected_removed = {namespaces["legacy-fill"]} if label == "third-upgrade" else set()
+            require(removed == expected_removed, f"unexpected pruning in {label}")
+            for name in current.keys() & previous.keys():
+                require(current[name] == previous[name], f"another namespace changed in {label}")
+            results.append({"phase": label, **row, "added": len(added), "removed": len(removed),
+                            "databases": len(current)})
+            previous = current
             print(json.dumps(results[-1]), flush=True)
-        for row in results[:2]:
-            require(row["work"]["typeChecks"] > 0 and row["work"]["storeHits"] == 0 and row["saved"] > 0,
-                    f"expected a cold first use: {row['phase']}")
-        for row in results[2:]:
-            require(row["work"]["typeChecks"] == row["work"]["storeMisses"] == row["saved"] == 0
-                    and row["work"]["storeHits"] > 0, f"expected a complete restore: {row['phase']}")
-        require(all(row["work"]["storeErrors"] == 0 for row in results), "store read error")
-        require(set(snapshots[0]) == {"1"} and all(set(value) == {"1", "2"} for value in snapshots[1:]),
-                "the two schemas did not retain separate databases")
-        require(snapshots[0]["1"] == snapshots[1]["1"] and snapshots[1]["2"] == snapshots[2]["2"],
-                "one build changed the other build's database")
         print(json.dumps({"platform": platform.system() + " " + platform.machine(), "results": results,
-                          "schemas": snapshots, "olderSHA256": scale.digest(args.older),
-                          "newerSHA256": scale.digest(args.newer), "backendSHA256": scale.digest(args.backend)}))
+                          "legacyRollbackRefreshedTimestamp": False,
+                          "buildSHA256": [scale.digest(binary) for binary in (args.older, first, second, third)]}))
 
 
 if __name__ == "__main__":
