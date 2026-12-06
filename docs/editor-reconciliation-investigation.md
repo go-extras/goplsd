@@ -256,6 +256,119 @@ The [reduced macOS observations](../research/qualification/results/editor-progre
 retain per-edit timings, the foreground overlay samples, stage timings, guard
 samples, and physical footprint by process role. This is one matched pair.
 
+### macOS fixed-edit CPU attribution
+
+Two paired rounds used the same release packages, prepared fixture, and
+descriptor limit. Each cell verified exactly 120 round-robin source edits,
+with at least 0.5 s between edit starts and a 120 s duration cap. The
+foreground editor queried its overlay every 31 s during churn and answered
+pending progress callbacks then. The first round ran `.2` first. The second
+round ran `.3` first. All four cells preserved their index epochs and verified
+all ten saved-file answers and the editor overlay again after idle.
+
+| Observation | Round 1 `.2` | Round 1 `.3` | Round 2 `.2` | Round 2 `.3` |
+| --- | ---: | ---: | ---: | ---: |
+| Reconciliation timeouts | 2 | 0 | 2 | 0 |
+| Product-tree CPU | 30.83 s | 42.32 s | 32.94 s | 38.05 s |
+| Broker process CPU | 29.23 s | 35.80 s | 31.64 s | 32.05 s |
+| Native gopls process CPU | 1.10 s | 3.98 s | 1.03 s | 3.66 s |
+| Remaining product-tree CPU | 0.50 s | 2.54 s | 0.27 s | 2.34 s |
+| Median verified agent edit query | 166.61 ms | 208.03 ms | 240.10 ms | 177.54 ms |
+| Physical footprint before churn | 1,012.2 MiB | 1,229.8 MiB | 1,173.4 MiB | 1,019.8 MiB |
+| Physical footprint after 5 s idle | 1,140.8 MiB | 1,305.2 MiB | 1,300.6 MiB | 1,115.6 MiB |
+| Native gopls footprint after 5 s idle | 918.7 MiB | 982.6 MiB | 987.0 MiB | 902.8 MiB |
+
+Every cell recorded 120 inventory scans, 120 metadata reuses, zero fresh
+metadata jobs, 100 type checks, and 1,801 compiler export loads covering
+95,384,525 bytes. Candidate process-tree CPU still rose by 37.3% and 15.5%.
+Native gopls itself used an additional 2.88 and 2.62 CPU seconds. The broker
+contribution varied between rounds. The remaining CPU includes launchers
+and descendants, including waited children, and the samples cannot attribute
+that part to a single subsystem.
+
+This is a fixed saved-file edit workload. The earlier backend timed out
+while handling editor work in each round. The candidate could proceed while
+an editor callback was pending. The indexed counters exclude work on the
+editor's reconciliation lane. Cell durations ranged from 61.5 to 78.6 s,
+which also leaves different amounts of background polling in the totals.
+
+The candidate's after-idle footprint was higher in one round and lower
+in the other. The difference was already present before churn, with the
+second cell starting higher in both rounds. The five-minute pair's 158.4 MiB
+increase in native gopls after five seconds of idle remains an observation
+from that single pair.
+
+An additional pair ran `.3` first and extended the same fixed-edit workload
+to 120 s of natural idle. Both arms still matched the post-idle oracle.
+
+| Median physical footprint | `.2` | `.3` |
+| --- | ---: | ---: |
+| Product tree before churn | 1,031.7 MiB | 1,131.9 MiB |
+| Product tree at the end of churn | 1,152.0 MiB | 1,136.1 MiB |
+| Product tree after 120 s of idle | 630.7 MiB | 991.3 MiB |
+| Native gopls before churn | 831.0 MiB | 830.4 MiB |
+| Native gopls after 120 s of idle | 409.6 MiB | 660.6 MiB |
+
+Both trees released physical footprint during idle. Native gopls accounted
+for 251.0 MiB of the 360.6 MiB between-arm difference at the final sample.
+The result establishes a cost worth checking under matched editor work.
+Physical footprint includes memory outside the live Go heap, and a single
+pair leaves retained heap and run-to-run variance unresolved.
+
+Use the [callback control](../research/qualification/editor_callback_control.py)
+with `GOPLSD_CALLBACK_MODE=delayed` and the preparation and descriptor guards
+under [Reproduction](#reproduction). Add `--edit-count 120` to the diagnostic
+run, set `--duration-seconds 120 --edit-interval-seconds 0.5
+--memory-interval-seconds 31`, and reverse the order for the second round.
+The [reduced fixed-edit observations](../research/qualification/results/editor-progress-fence-fixed-edits-darwin-arm64.json.gz)
+retain work counters, raw edit timings, callback samples, and CPU and footprint
+by process role, including the 120 s idle pair. CPU boundaries use process
+incarnations and exclude the harness.
+
+### macOS fixed edits with prompt callback replies
+
+One pair repeated the fixed-edit workload with the editor answering
+progress requests immediately. The candidate ran first. Both cells
+processed the same indexed work as the delayed control and verified every
+answer. The idle window was 12 s. After recording the natural footprint
+and rechecking the post-idle answers, the harness called `gopls.mem_stats`
+to sample the native heap after three garbage collections.
+
+| Observation | `.2` prompt | `.3` prompt |
+| --- | ---: | ---: |
+| Churn elapsed time | 62.1 s | 62.2 s |
+| Median callback reply during churn | 0.04 ms | 0.05 ms |
+| Reconciliation timeouts | 0 | 0 |
+| Editor diagnostic publications | 12 | 12 |
+| Diagnostic publications with changed content | 1 | 1 |
+| Product-tree CPU | 34.68 s | 36.82 s |
+| Broker process CPU | 28.54 s | 30.82 s |
+| Native gopls process CPU | 3.72 s | 3.61 s |
+| Native heap allocated after GC | 171.9 MiB | 172.1 MiB |
+| Native heap spans in use after GC | 301.8 MiB | 298.9 MiB |
+
+With prompt responses, `.2` native CPU was comparable to `.3` under either
+callback policy. This supports the explanation that the delayed `.2` arm
+spent less CPU because progress registration held back native work. The
+prompt pair still used 2.14 additional product-tree CPU seconds (+6.2%) on
+`.3`, concentrated in the broker process. One pair leaves the repeatability
+and source of that broker difference open. The diagnostic counts describe
+delivered messages for these edits. They do not measure canceled or
+coalesced diagnostics work.
+
+The matched post-GC heaps apply to the prompt arms. To resolve the
+delayed-arm footprint difference, repeat the natural idle comparison in
+both orders and collect a separate post-GC heap reading in those arms.
+Count completed editor reconciliations and native diagnostic passes before
+attributing any remaining CPU cost to avoidable work.
+
+Repeat the prompt control with `GOPLSD_CALLBACK_MODE=prompt`,
+`GOPLSD_CALLBACK_POST_IDLE_GC=1`, and `--idle-seconds 12`. The output from
+`GOPLSD_CALLBACK_RESULT` includes the callback and diagnostics counters and
+the post-GC sample. The first attempt stopped before churn when the system
+descriptor drop exceeded the guard. The reduced observations retain that
+attempt separately. The completed retry used the same guard limits.
+
 ### Linux frozen agent qualification with backend `.3`
 
 The later Linux amd64 primary-corpus measurements for #146 used the qualified

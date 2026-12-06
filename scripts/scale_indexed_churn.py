@@ -241,6 +241,8 @@ def run(args):
         "idle": [],
         "failures": [],
     }
+    if args.edit_count is not None:
+        result["workload"]["editCount"] = args.edit_count
     write_result(args.output, result)
     started_run = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="goplsd-churn-", dir=args.runtime_parent) as scratch:
@@ -301,7 +303,8 @@ def run(args):
                     next_memory = churn_started + args.memory_interval_seconds
                     next_flush = churn_started + args.flush_interval_seconds
                     iteration = 0
-                    while time.monotonic() - churn_started < args.duration_seconds:
+                    while (time.monotonic() - churn_started < args.duration_seconds
+                           and (args.edit_count is None or iteration < args.edit_count)):
                         cycle_started = time.monotonic()
                         index = iteration % CONTEXTS
                         active[index] = not active[index]
@@ -339,6 +342,9 @@ def run(args):
                         if delay > 0:
                             time.sleep(delay)
 
+                    if args.edit_count is not None and iteration != args.edit_count:
+                        write_result(args.output, result)
+                        raise RuntimeError(f"edit budget expired after {iteration} of {args.edit_count} verified edits")
                     for index, is_active in enumerate(active):
                         if not is_active:
                             continue
@@ -400,6 +406,7 @@ def main():
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--go", type=scale.absolute_program, required=True)
     parser.add_argument("--duration-seconds", type=float, default=7200)
+    parser.add_argument("--edit-count", type=int, help="stop after this many verified edits in a diagnostic run")
     parser.add_argument("--idle-seconds", type=float, default=900)
     parser.add_argument("--edit-interval-seconds", type=float, default=1)
     parser.add_argument("--memory-interval-seconds", type=float, default=60)
@@ -415,6 +422,8 @@ def main():
     args = parser.parse_args()
     if args.output.exists():
         parser.error("select a new output file")
+    if args.edit_count is not None and (not args.smoke or args.edit_count < 1):
+        parser.error("a fixed edit count requires --smoke and a positive count")
     if args.smoke:
         if args.duration_seconds < 2 or args.idle_seconds < 1:
             parser.error("smoke duration and idle time are too short")
