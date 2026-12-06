@@ -1,0 +1,632 @@
+{
+  "agents": 3,
+  "backendManifestSHA256": "e10d3a77bed6ba2bb6f76e7485a881872cc926dcb7a980cbe4e4302c191e03ea",
+  "backendSHA256": "e03dc7939186734c750779a3ed596b50165b91aefb17c8a9e7c0da8b59063a13",
+  "brokerBuild": [
+    "\tbuild\tvcs.revision=906435a68737a31edebaa8a58c79a27eee701c07",
+    "\tbuild\tvcs.time=2026-12-06T09:03:58Z",
+    "\tbuild\tvcs.modified=true"
+  ],
+  "brokerSHA256": "e8868d81447dc68d283ab94d14a0e004d2f15bae5f83ea28300672f316acd0ae",
+  "candidateBrokerSHA256": "2b0a961f258a4fa624ea337859ae78fae272e1fc33413e42b4dde55972baf909",
+  "cells": [
+    {
+      "arm": "diagnostics",
+      "attachNavigationMs": [
+        377.061208,
+        181.903125,
+        360.03375
+      ],
+      "beforeIdle": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 12,
+        "indexedProofAttempts": 12,
+        "mcpClients": 6,
+        "nativeBackends": 1,
+        "nativeClients": 3,
+        "nativeContexts": 3,
+        "nativeSessions": 3
+      },
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "cpuAfterEdits": {
+        "nativeSelfCPUSeconds": 62.14633920833333,
+        "treeCPUSeconds": 148.937001625
+      },
+      "cpuAfterIdle": {
+        "nativeSelfCPUSeconds": 62.25787945833333,
+        "treeCPUSeconds": 150.3495639583333
+      },
+      "cpuBeforeEdits": {
+        "nativeSelfCPUSeconds": 60.08761129166666,
+        "treeCPUSeconds": 123.89509462499998
+      },
+      "cpuBeforeNative": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 43.31012870833333
+      },
+      "edits": [
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 3278.378791,
+            "resultSHA256": "bc9c471d717f18f878cc226898f73c6195859f14be1df52f7666a8bd8d8aa0e9",
+            "saveToAnswerMs": 3280.543209,
+            "spans": [
+              [
+                "4",
+                "44",
+                "4",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 4474.1765,
+            "resultSHA256": "0abd9e815715841ccd8462431aebbd32248038ff564d8d0b3d12e6fac1a30566",
+            "saveToAnswerMs": 4487.891084,
+            "spans": [
+              [
+                "4",
+                "44",
+                "4",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 4224.633459,
+            "resultSHA256": "eb46670142c28e3e90a1b562ad15bcbb99d3c508f8062d903686259ad211d7be",
+            "saveToAnswerMs": 4234.791875,
+            "spans": [
+              [
+                "4",
+                "44",
+                "4",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 3250.341125,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 3252.707958,
+            "spans": []
+          },
+          "navigationMs": 1438.570625,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 3007.903584,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 3010.766292,
+            "spans": []
+          },
+          "navigationMs": 1167.252209,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 4946.852,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 4949.059791,
+            "spans": []
+          },
+          "navigationMs": 1222.480167,
+          "state": "clean"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 3182.656209,
+            "resultSHA256": "5addf6c5861828cbbba4e561f6086ec81a4e5188a82ecef4a5e7bb827d250140",
+            "saveToAnswerMs": 3183.048125,
+            "spans": [
+              [
+                "4",
+                "46",
+                "4",
+                "64",
+                "Error"
+              ]
+            ]
+          },
+          "state": "type"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 3294.008209,
+            "resultSHA256": "ab6a06b726431c01d2328755c7ec6d2ac9f988f0d1427a64d063d352862b4d4f",
+            "saveToAnswerMs": 3294.321167,
+            "spans": [
+              [
+                "4",
+                "46",
+                "4",
+                "64",
+                "Error"
+              ]
+            ]
+          },
+          "state": "type"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 3489.464833,
+            "resultSHA256": "89380e01b898aa6e37ae555ccef5ad1b350dc833cfd9543fb54de4377faa665c",
+            "saveToAnswerMs": 3489.722042,
+            "spans": [
+              [
+                "4",
+                "46",
+                "4",
+                "64",
+                "Error"
+              ]
+            ]
+          },
+          "state": "type"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 2280.113458,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 2573.2975,
+            "spans": []
+          },
+          "navigationMs": 1271.233584,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 2191.278916,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 2484.546166,
+            "spans": []
+          },
+          "navigationMs": 1410.385542,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 3964.145708,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 4233.152666,
+            "spans": []
+          },
+          "navigationMs": 1049.764125,
+          "state": "clean"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 3507.58725,
+            "resultSHA256": "616283e3090e893da970d2238c4015f0695ef2fa42e55217fd55678d6460d29f",
+            "saveToAnswerMs": 3511.467042,
+            "spans": [
+              [
+                "2",
+                "9",
+                "2",
+                "49",
+                "Error"
+              ]
+            ]
+          },
+          "state": "import"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 6863.581959,
+            "resultSHA256": "716a67566c5277e07426ce17e6c891ce9e3546f892d3e583922e8993fd21250e",
+            "saveToAnswerMs": 6868.440667,
+            "spans": [
+              [
+                "2",
+                "9",
+                "2",
+                "49",
+                "Error"
+              ]
+            ]
+          },
+          "state": "import"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 4923.80975,
+            "resultSHA256": "20379f8cd5620df70bc9503e0400be0891c67c7f990d6b7495164b8cf4a3162a",
+            "saveToAnswerMs": 4928.666667,
+            "spans": [
+              [
+                "2",
+                "9",
+                "2",
+                "49",
+                "Error"
+              ]
+            ]
+          },
+          "state": "import"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "callMs": 4862.018875,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 4862.408292,
+            "spans": []
+          },
+          "navigationMs": 2406.189542,
+          "state": "clean"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "callMs": 4811.3985,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 4812.746917,
+            "spans": []
+          },
+          "navigationMs": 3034.985416,
+          "state": "clean"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "callMs": 6959.01275,
+            "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+            "saveToAnswerMs": 6959.435584,
+            "spans": []
+          },
+          "navigationMs": 1908.208667,
+          "state": "clean"
+        }
+      ],
+      "editsWallMs": 39920.706083,
+      "firstDiagnostics": [
+        {
+          "callMs": 9331.147042,
+          "fromConnectMs": 23350.940541,
+          "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+          "spans": []
+        },
+        {
+          "callMs": 2076.729541,
+          "fromConnectMs": 25730.999458,
+          "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+          "spans": []
+        },
+        {
+          "callMs": 2416.031791,
+          "fromConnectMs": 20404.67,
+          "resultSHA256": "b8d907f5ca864758b218b996a1442fd27649cf03790bb68b4a4f1bb302e8310f",
+          "spans": []
+        }
+      ],
+      "firstPhaseOverrunMs": 54486.644125,
+      "guard": {
+        "maximumDrop": 3072,
+        "minSampledFree": 202145,
+        "peakPerProcessFDRole": "broker",
+        "peakPerProcessFDs": 93,
+        "peakSampledProductFDs": 184,
+        "peakSampledProductFootprintBytes": 2387371008,
+        "productFootprintLimitBytes": 3221225472,
+        "stopFloor": 4096,
+        "validProductSamples": 531
+      },
+      "idle": [
+        {
+          "cpuSeconds": null,
+          "descriptors": 101,
+          "physicalFootprintByRoleBytes": {
+            "broker": 170689424,
+            "mcp-launcher": 43258296,
+            "native-backend": 2116274408,
+            "native-backend-descendants": 15975168
+          },
+          "physicalFootprintBytes": 2346197296,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 99,
+          "physicalFootprintByRoleBytes": {
+            "broker": 170804112,
+            "mcp-launcher": 43258296,
+            "native-backend": 2116274408,
+            "native-backend-descendants": 15975168
+          },
+          "physicalFootprintBytes": 2346311984,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 87,
+          "physicalFootprintByRoleBytes": {
+            "broker": 170804112,
+            "mcp-launcher": 43258296,
+            "native-backend": 2116274408,
+            "native-backend-descendants": 15975168
+          },
+          "physicalFootprintBytes": 2346311984,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 94,
+          "physicalFootprintByRoleBytes": {
+            "broker": 170886032,
+            "mcp-launcher": 43258296,
+            "native-backend": 2116274408,
+            "native-backend-descendants": 15975168
+          },
+          "physicalFootprintBytes": 2346393904,
+          "processCount": 9,
+          "rootProcessCount": 7
+        },
+        {
+          "cpuSeconds": null,
+          "descriptors": 149,
+          "physicalFootprintByRoleBytes": {
+            "broker": 170935184,
+            "mcp-launcher": 43258296,
+            "native-backend": 2116274408,
+            "native-backend-descendants": 15975168
+          },
+          "physicalFootprintBytes": 2346443056,
+          "processCount": 9,
+          "rootProcessCount": 7
+        }
+      ],
+      "loadAverageAfter": [
+        95.76025390625,
+        139.38427734375,
+        256.12451171875
+      ],
+      "loadAverageBefore": [
+        74.1640625,
+        162.02880859375,
+        284.47509765625
+      ],
+      "outcome": "verified",
+      "phaseOverrunMs": [
+        0,
+        173.70383400000034,
+        0,
+        0,
+        868.8990829999997,
+        2869.6938329999994
+      ],
+      "repetition": 1
+    },
+    {
+      "arm": "candidate",
+      "attachNavigationMs": [
+        100.280542,
+        135.045166,
+        217.905291
+      ],
+      "beforeNative": {
+        "indexedContexts": 3,
+        "indexedInventoryScans": 3,
+        "indexedProofAttempts": 3,
+        "mcpClients": 3,
+        "nativeBackends": 0,
+        "nativeClients": 0,
+        "nativeContexts": 0,
+        "nativeSessions": 0
+      },
+      "cpuBeforeEdits": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 6.960861458333333
+      },
+      "cpuBeforeNative": {
+        "nativeSelfCPUSeconds": 0,
+        "treeCPUSeconds": 6.641747958333332
+      },
+      "edits": [
+        {
+          "agent": 1,
+          "diagnostic": {
+            "borrowedImports": 0,
+            "callMs": 816.796959,
+            "compilerExports": 0,
+            "resultSHA256": "141dc542acf14f36630747816947a065456f7e5d028fd8bcda5130efb2c8e7ca",
+            "saveToAnswerMs": 819.335666,
+            "spans": [
+              [
+                "4",
+                "44",
+                "4",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 2,
+          "diagnostic": {
+            "borrowedImports": 0,
+            "callMs": 1212.379125,
+            "compilerExports": 0,
+            "resultSHA256": "1cf15a3a3ef1571e30d6fb820e282a19ded4d59a97ecc741fc0c05faffddb7e4",
+            "saveToAnswerMs": 1216.470125,
+            "spans": [
+              [
+                "4",
+                "44",
+                "4",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 3,
+          "diagnostic": {
+            "borrowedImports": 0,
+            "callMs": 1101.74325,
+            "compilerExports": 0,
+            "resultSHA256": "cfeb0f7d157307f4f815eb4c2ca707c09fbda04c0f857cfb03c0aa6139a6a564",
+            "saveToAnswerMs": 1106.283666,
+            "spans": [
+              [
+                "4",
+                "44",
+                "4",
+                "44",
+                "Error"
+              ]
+            ]
+          },
+          "state": "syntax"
+        },
+        {
+          "agent": 1,
+          "diagnostic": {
+            "borrowedImports": 1,
+            "callMs": 1275.800583,
+            "compilerExports": 1,
+            "resultSHA256": "e2017334bdcc677369f14ca782d6151456846fd9f44bfb177d826e7d5f52b2b1",
+            "saveToAnswerMs": 1276.712625,
+            "spans": []
+          },
+          "navigationMs": 28093.8155,
+          "state": "clean"
+        }
+      ],
+      "failure": "ValueError",
+      "firstDiagnostics": [
+        {
+          "borrowedImports": 1,
+          "callMs": 268.948417,
+          "compilerExports": 1,
+          "fromConnectMs": 269.208209,
+          "resultSHA256": "e2017334bdcc677369f14ca782d6151456846fd9f44bfb177d826e7d5f52b2b1",
+          "spans": []
+        },
+        {
+          "borrowedImports": 1,
+          "callMs": 344.227584,
+          "compilerExports": 1,
+          "fromConnectMs": 344.379875,
+          "resultSHA256": "7adfe5c0973a03f59dff04c72935e8648d734c8e21f0176afac0b32ca75e75f7",
+          "spans": []
+        },
+        {
+          "borrowedImports": 1,
+          "callMs": 468.473583,
+          "compilerExports": 1,
+          "fromConnectMs": 468.602,
+          "resultSHA256": "c1bcd1385ecf46535064be96ddfb6980c82a9cfd0ff800e7402be874780887ea",
+          "spans": []
+        }
+      ],
+      "firstPhaseOverrunMs": 0,
+      "guard": {
+        "maximumDrop": 3072,
+        "minSampledFree": 202075,
+        "peakPerProcessFDRole": "broker",
+        "peakPerProcessFDs": 73,
+        "peakSampledProductFDs": 123,
+        "peakSampledProductFootprintBytes": 840100664,
+        "productFootprintLimitBytes": 3221225472,
+        "stopFloor": 4096,
+        "validProductSamples": 317
+      },
+      "loadAverageAfter": [
+        87.59130859375,
+        126.5634765625,
+        240.134765625
+      ],
+      "loadAverageBefore": [
+        95.76025390625,
+        139.38427734375,
+        256.12451171875
+      ],
+      "outcome": "failed",
+      "phaseOverrunMs": [
+        0
+      ],
+      "repetition": 1
+    }
+  ],
+  "corpus": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+  "descriptorLimit": 512,
+  "diagnosticConnection": "split",
+  "failureContext": {
+    "arm": "candidate",
+    "code": "timeout",
+    "operation": "goplsd_definition",
+    "phase": "first clean recovery"
+  },
+  "freshNativeDiskCachePerCell": true,
+  "goSHA256": "05f88ad8cc1e19f455104bd936e255e9ac9acf7b7725df96fb59e7260b425252",
+  "goVersion": "go version go1.27.4 darwin/arm64",
+  "gomaxprocs": 2,
+  "initialPhaseSeconds": 15,
+  "machine": {
+    "logicalCPU": 11,
+    "physicalMemoryBytes": 38654705664
+  },
+  "profile": "linux/amd64, indexTests, GOWORK=off",
+  "publication": {
+    "redactedFields": [
+      "machine.osRelease"
+    ],
+    "sourceSHA256": "6368957151bc5c097d08081c213108fa26f95275308ec46b15023474cde975ac"
+  },
+  "repetitions": 2,
+  "savePhaseSeconds": 6,
+  "states": [
+    "syntax",
+    "clean",
+    "type",
+    "clean",
+    "import",
+    "clean"
+  ],
+  "tool": "go_file_diagnostics"
+}
