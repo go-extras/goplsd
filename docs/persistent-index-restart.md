@@ -482,6 +482,59 @@ keeps a transaction's pages in the WAL until a checkpoint copies them.
 After the service stopped, the WAL had been checkpointed and removed, and
 51.9 MB remained.
 
+### Decision rule for sustained edits with the store
+
+The runs above measure attaches and queries. None keeps a service saving
+while files change, so the bounds of schema 2 have not been watched under
+edits. This rule was committed before the runs that apply it.
+
+- Workload: the sustained churn harness on `golang/tools`
+  (`scale_indexed_churn.py`) with ten indexed worktrees, ten agents, and
+  one editor. Every second it edits `go/packages/visit.go` in the next
+  worktree and verifies the answer against the oracle, for two hours, then
+  idles for 15 minutes. Each worktree alternates between its original file
+  and one with a comment that carries the edit's iteration, so every other
+  edit gives the package new content and a new artifact key, and the edits
+  between restore content the store already holds. The store arm adds
+  `--experimental-artifact-store` with a new store; the other arm runs
+  without it. Both run one after the other, the store arm first, in one
+  Linux amd64 container with 6 CPUs and 12 GiB.
+- Bound: the store's files (database, WAL, and shared memory) stay below
+  2 GiB, twice the limit, in every 50 ms sample, and the writer ends with
+  no failed or pending save. The reducer takes the largest directory total
+  it has: the samples' peak, the memory phases, the idle samples, and the
+  files after the stop.
+- Costs: churn CPU per verified edit, median and nearest-rank p95 edit
+  time, and the median memory at the end of churn and after idle, each at
+  most 110% of the run without the store.
+- Validity: both runs complete under the harness's own checks: every edit
+  and post-idle query matches the oracle, generations increase, and the
+  topology holds.
+- One pair only: the cost ratios screen for a regression. If one exceeds
+  110%, the pair is repeated in the reverse order before anything is
+  concluded from it.
+- Broker and harness: from 5dfa705. [The registered rule](https://github.com/go-extras/goplsd/commit/738d475)
+  predates the paired runs.
+  `scale_indexed_churn_report.py --baseline` computes the verdict and
+  refuses two runs that differ in anything but the store: corpus, fixture,
+  tools, binaries, harness, platform, workload, or memory metric.
+
+Dropped saves, saves per edit, the database's growth rate, and the WAL
+peak are reported beside the verdict. The 5dfa705 harness does not check
+the broker's exit status after the stop. File samples can show whether a
+WAL remained after the process exited. Later harnesses require a zero exit
+status and mark the run complete only after the stop.
+
+A comment leaves the package's export data unchanged, so an edit checks
+and saves only `go/packages` itself, about 1.6 saves per edit in the smoke
+run. An edit that changes a signature or a type checks and saves every
+package that imports the edited one, so the store grows many times faster
+per edit, and that is where the limit and eviction act. This pair does not
+cover such edits. The harness also supports `--edit-kind api`, which
+appends an exported function named `GoplsdSustainedEdit<n>` to the marked
+file. That workload changes the API of `go/packages` and needs a separate
+pair under the same criteria.
+
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both

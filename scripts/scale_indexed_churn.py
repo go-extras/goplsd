@@ -115,7 +115,10 @@ def graceful_product(args, env, runtime, tree, registration_root):
         finally:
             try:
                 scale_request_path.control(args, runtime, env, "shutdown")
-                daemon.wait(timeout=30)
+                # A failed shutdown, such as a store that could not close,
+                # exits non-zero; the run is not complete then.
+                if (code := daemon.wait(timeout=30)) != 0:
+                    raise RuntimeError(f"broker exited with status {code}")
             finally:
                 tree.exited(daemon.pid, "broker")
 
@@ -138,7 +141,7 @@ def open_clients(stack, args, env, runtime, tree, probes):
     return clients, initial
 
 
-def memory_phase(args, tree, name, elapsed, service=None):
+def memory_phase(args, tree, name, elapsed, service=None, files=None):
     if args.settle_seconds:
         time.sleep(args.settle_seconds)
     samples = []
@@ -149,7 +152,7 @@ def memory_phase(args, tree, name, elapsed, service=None):
     values = [sample["bytes"] for sample in samples]
     if any(value is None for value in values):
         raise RuntimeError(f"{name} memory sample is incomplete")
-    return {
+    phase = {
         "phase": name,
         "elapsedSeconds": elapsed,
         "metric": samples[0]["metric"],
@@ -158,6 +161,9 @@ def memory_phase(args, tree, name, elapsed, service=None):
         "samples": samples,
         "service": service,
     }
+    if files:
+        phase["storeFiles"] = files.sizes()
+    return phase
 
 
 def write_result(path, result):
@@ -166,16 +172,25 @@ def write_result(path, result):
     temporary.replace(path)
 
 
-def edit_bytes(original, marker, iteration, active):
+def edit_bytes(original, marker, iteration, active, kind="comment"):
+    """Return the churn file's content for one edit.
+
+    A worktree alternates between its original file and a marked one. A
+    comment leaves the package's export data unchanged, so only the package
+    itself is checked again. An exported function changes it, so every
+    package that imports it is checked again too.
+    """
     if not active:
         return original
-    suffix = f"\n{marker} {iteration}\n".encode()
-    return original.rstrip(b"\n") + suffix
+    suffix = f"\n{marker} {iteration}\n"
+    if kind == "api":
+        suffix += f"func GoplsdSustainedEdit{iteration}() {{}}\n"
+    return original.rstrip(b"\n") + suffix.encode()
 
 
-def apply_edit(root, relative, original, marker, iteration, active):
+def apply_edit(root, relative, original, marker, iteration, active, kind="comment"):
     path = root / relative
-    path.write_bytes(edit_bytes(original, marker, iteration, active))
+    path.write_bytes(edit_bytes(original, marker, iteration, active, kind))
 
 
 def check_generation(client, previous):
@@ -194,20 +209,6 @@ def validate_topology(state, clients, editor):
             or state["nativeSessions"] != int(editor)
             or state["nativeBackends"] != int(editor)):
         raise ValueError("sustained run has an unexpected product topology")
-
-
-def record_store(result, files, phase, started, service):
-    if files is None:
-        return
-    counters = service.get("artifactStore")
-    if not isinstance(counters, dict) or service.get("artifactStoreUnavailable"):
-        raise ValueError("churn service did not open the requested artifact store")
-    result["artifactStoreDisk"]["observations"].append({
-        "phase": phase,
-        "elapsedSeconds": time.monotonic() - started,
-        "bytes": files.sizes(),
-        "counters": counters,
-    })
 
 
 def run(args):
@@ -248,6 +249,8 @@ def run(args):
             "editIntervalSeconds": args.edit_interval_seconds,
             "memorySampleIntervalSeconds": args.memory_interval_seconds,
             "freshness": "latest saved source; notifications are scheduling hints only",
+            "artifactStore": args.experimental_artifact_store,
+            "editKind": args.edit_kind,
         },
         "lifecycle": {},
         "edits": [],
@@ -263,13 +266,16 @@ def run(args):
         runtime = Path(scratch).resolve()
         env = oracle.environment(runtime, args.go, args.prepared)
         env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
-        sampler = nullcontext()
+        files = None
         if args.experimental_artifact_store:
+            # The service accepts only an existing private directory. Every
+            # edit saves the packages it type-checks, so the store's files
+            # are sampled for the whole service, its final checkpoint
+            # included.
             args.artifact_store = runtime / "artifacts"
             args.artifact_store.mkdir(mode=0o700)
-            sampler = benchmark.StoreFiles(args.artifact_store)
-            result["artifactStoreDisk"] = {"observations": []}
-        with disposable_worktrees(args, runtime, env) as roots, sampler as store_files:
+            files = benchmark.StoreFiles(args.artifact_store)
+        with disposable_worktrees(args, runtime, env) as roots, files or nullcontext():
             probes = [shared.probes(root, fixture, expected["variants"]["identical"]) for root in roots]
             originals = [(root / churn["file"]).read_bytes() for root in roots]
             active = [False] * CONTEXTS
@@ -304,7 +310,7 @@ def run(args):
                 result["lifecycle"]["closed"] = {
                     "service": closed,
                     "memory": memory_phase(
-                        args, tree, "agents-closed", time.monotonic() - started_run, closed
+                        args, tree, "agents-closed", time.monotonic() - started_run, closed, files
                     ),
                 }
                 write_result(args.output, result)
@@ -318,8 +324,7 @@ def run(args):
                     write_result(args.output, result)
                     print("lifecycle=reopened", flush=True)
                     churn_started = time.monotonic()
-                    record_store(result, store_files, "begin", churn_started, state)
-                    result["memory"].append(memory_phase(args, tree, "begin", 0, state))
+                    result["memory"].append(memory_phase(args, tree, "begin", 0, state, files))
                     cpu_before = tree.cpu_seconds()
                     next_memory = churn_started + args.memory_interval_seconds
                     next_flush = churn_started + args.flush_interval_seconds
@@ -330,7 +335,7 @@ def run(args):
                         index = iteration % CONTEXTS
                         active[index] = not active[index]
                         apply_edit(roots[index], churn["file"], originals[index], churn["marker"],
-                                   iteration, active[index])
+                                   iteration, active[index], args.edit_kind)
                         previous = clients[index].identity
                         clients[index].identity = None
                         clients[index].snapshot = None
@@ -352,10 +357,9 @@ def run(args):
                             state = benchmark.service_state(args, runtime, env)
                             validate_topology(state, len(clients), True)
                             result["memory"].append(memory_phase(
-                                args, tree, "churn", now - churn_started, state
+                                args, tree, "churn", now - churn_started, state, files
                             ))
                             result["memory"][-1]["overlayQueryMs"] = overlay_ms
-                            record_store(result, store_files, "churn", churn_started, state)
                             next_memory = now + args.memory_interval_seconds
                         if now >= next_flush:
                             write_result(args.output, result)
@@ -383,20 +387,22 @@ def run(args):
                     validate_topology(state, len(clients), True)
                     result["churnCPUSeconds"] = benchmark.cpu_change(cpu_before, cpu_after)
                     result["memory"].append(memory_phase(
-                        args, tree, "end", time.monotonic() - churn_started, state
+                        args, tree, "end", time.monotonic() - churn_started, state, files
                     ))
 
-                    record_store(result, store_files, "end", churn_started, state)
                     idle_started = time.monotonic()
                     next_idle_sample = idle_started
                     while time.monotonic() - idle_started < args.idle_seconds:
                         now = time.monotonic()
                         if now >= next_idle_sample:
-                            result["idle"].append({
+                            sample = {
                                 "elapsedSeconds": now - idle_started,
                                 "memory": tree.memory(),
                                 "service": benchmark.service_state(args, runtime, env),
-                            })
+                            }
+                            if files:
+                                sample["storeFiles"] = files.sizes()
+                            result["idle"].append(sample)
                             write_result(args.output, result)
                             next_idle_sample = now + args.memory_interval_seconds
                         time.sleep(min(1, max(0, args.idle_seconds - (time.monotonic() - idle_started))))
@@ -404,17 +410,19 @@ def run(args):
                     idle_state = benchmark.service_state(args, runtime, env)
                     validate_topology(idle_state, len(clients), True)
                     result["memory"].append(memory_phase(
-                        args, tree, "after-idle", time.monotonic() - churn_started, idle_state
+                        args, tree, "after-idle", time.monotonic() - churn_started, idle_state, files
                     ))
-                    record_store(result, store_files, "after-idle", churn_started, idle_state)
                     result["afterIdleQueries"] = [
                         benchmark.observe_query(client, selected[0])
                         for client, selected in zip(clients, probes, strict=True)
                     ]
                     result["afterIdleOverlayMs"] = editor.query()
                     result["finalService"] = benchmark.service_state(args, runtime, env)
-        if store_files is not None:
-            result["artifactStoreDisk"].update(store_files.report())
+                    write_result(args.output, result)
+        # The broker stopped with status 0, so the store closed and
+        # checkpointed its WAL.
+        if files:
+            result["storeFiles"] = files.report()
         result["status"] = "complete"
         result["elapsedSeconds"] = time.monotonic() - started_run
         write_result(args.output, result)
@@ -444,9 +452,11 @@ def main():
     parser.add_argument("--runtime-parent", type=Path, default=Path(tempfile.gettempdir()))
     parser.add_argument("--trace-log", type=Path)
     parser.add_argument("--editor-log", type=Path)
-    parser.add_argument("--experimental-artifact-store", action="store_true",
-                        help="enable a private SQLite store and record its live and shutdown file sizes")
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--experimental-artifact-store", action="store_true",
+                        help="run the service with a new artifact store and sample its files")
+    parser.add_argument("--edit-kind", choices=("comment", "api"), default="comment",
+                        help="append a comment, or an exported function that changes the package's API")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("select a new output file")
