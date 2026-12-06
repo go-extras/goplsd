@@ -1,8 +1,10 @@
 # Persistent semantic artifacts: the restart floor
 
-Status: the floor passes for #122 and a prototype is authorized. This page
-fixed its decision criteria before any measurement was collected; the results
-and the decision are added below them.
+Status: the floor passes for #122 and a prototype is authorized. On Linux
+the prototype store also passes the 30% end-to-end restart criterion on both
+corpora; macOS and the memory and #44 criteria are still open. This page fixed
+its decision criteria before any measurement was collected; the results and
+the decision are added below them.
 
 ## Question
 
@@ -137,3 +139,270 @@ already uses 0.82 s and 0.80 s, and 1.75 s and 1.70 s. What remains, 1.10 s
 wall and 1.45 s CPU on `golang/tools`, must cover opening the store, validating the
 manifest and the module-cache proof, and reading, checking, and decoding the
 artifacts the first answers need. `golang/tools` is the tighter corpus.
+
+## End-to-end restart with the prototype store
+
+The prototype is the
+[experimental artifact store](semantic-artifact-store.md), enabled with
+`serve --experimental-artifact-store`. After a restart the service runs
+discovery and the full input proof as before. When a package's key is not in
+memory, the engine reads that key from the store and decodes it; any miss or
+error type-checks the package.
+
+### Method
+
+The [storage study](persistent-cache-storage-study.md#separately-authorized-implementation-plan)
+fixed the criterion before the prototype existed: five order-balanced pairs
+on both pinned corpora, persistence disabled versus enabled, through
+`goplsd mcp --indexed`. Cold restart wall time and owned-tree CPU must each
+improve by at least 30%. `scripts/scale_index_restart_store.py` implements
+it with the fixture, oracle, and binaries of the floor.
+
+A pair runs both arms; the first arm alternates between pairs. Each arm copies
+the prepared Go build cache and runs one unmeasured service over `w01`, which
+with the store enabled also fills the store. A fresh service then starts in
+the same runtime directory with the same caches and store, and the arm times
+its start and the first indexed attach to `w01` with all probes. The runtime
+directory stays the same because a restarted daemon keeps it, and the index
+profile includes the environment that points into it. The saving of a pair is
+`1 - (start + attach with the store) / (start + attach without it)`, and the
+verdict uses the median of five pairs. A run is invalid unless every enabled
+attach restored packages from the store without a store error.
+
+### Linux amd64
+
+A container with 6 CPUs and 12 GiB of memory on a shared host. Unlike the
+floor run, the prepared worktrees, caches, and runtime directories are all on
+the container's disk, so absolute times differ from the floor table; each pair
+compares arms on the same disk. The three runs used the same fixtures and Go
+code; runs 2 and 3 rebuilt the broker from a later commit that changed only
+the harness. Every answer in every pair matched the oracle. Medians of five
+pairs, service start plus first attach:
+
+| Corpus | Run | Disabled | Enabled | Saving, wall / CPU | Steady memory, disabled / enabled |
+| --- | --- | --- | --- | --- | --- |
+| `golang/tools` | 1 | 0.23 + 2.05 s | 0.29 + 1.16 s | 40% / 37% | not measured |
+| `golang/tools` | 2 | 0.29 + 2.22 s | 0.34 + 1.44 s | 31% / 33% | not recorded |
+| `golang/tools` | 3 | 0.24 + 2.15 s | 0.30 + 1.35 s | 33% / 35% | 117 / 69 MiB |
+| Ptah | 1 | 0.29 + 8.21 s | 0.29 + 4.09 s | 48% / 45% | not measured |
+| Ptah | 2 | 0.24 + 8.60 s | 0.31 + 4.77 s | 42% / 42% | not recorded |
+| Ptah | 3 | 0.41 + 15.78 s | 0.52 + 10.50 s | 45% / 42% | 445 / 203 MiB |
+
+All three runs meet the wall and CPU criteria on both corpora, but the margin
+on `golang/tools` is small: runs 2 and 3 saved 31% and 33% of wall time
+against the 30% threshold. Run 1 passed the timing criteria before memory
+sampling was added. Run 3 passed both timing and memory. Run 2's summary is
+invalid, because it recorded no memory (see below).
+Single pairs vary more than the medians. In run 3 one `golang/tools` pair
+saved nothing, and one Ptah pair was 33% slower with the store. Other
+workloads started on the host during run 3: its disabled Ptah attach ranged
+from 9.2 s to 25.8 s, and discovery with `go list` varied by a similar factor
+in both arms. The store does not change discovery, so this points to host
+load.
+
+With the store, the first attach type-checked no package in any pair of any
+run. It restored 216 packages on `golang/tools` and 829 on Ptah, one more than
+the disabled arm counted as type checks. The store held about 10.7 MB and
+51.7 MB. Starting with the store adds hashing the executable and opening the
+database, 2 to 118 ms in the start medians. In the first pair of run 1 the
+store lookups took 77 ms and 374 ms in total. 276 of the 492 lookups on
+`golang/tools` and 1,216 of the 2,045 on Ptah were for packages that reference
+compiler export data, which the engine never saves, so they could not hit.
+Most of the remaining time is discovery with `go list` and the module-cache
+inventory, which the store does not replace: 1.78 s and 0.97 s of Ptah's
+4.09 s in the first pair of run 1.
+
+Steady memory follows the #44 method: 3 s after the first attach, the median
+of five PSS samples of the product tree, one second apart. Run 1 predates it.
+Run 2 recorded no memory, because the container's default AppArmor profile
+denied reading `/proc/<pid>/smaps_rollup` of the product processes. The
+harness now stops in that case, and the report marks a current-format run with
+any missing memory sample invalid; run 1's format did not sample memory. Run 3 used a container started with
+`--security-opt apparmor=unconfined`. With the store, steady memory was 59%
+of the disabled arm on `golang/tools` and 46% on Ptah. The sample does not
+separate live heap from heap that the Go runtime has not yet returned after
+type checking, so part of that difference may be timing. The criterion only
+requires the enabled arm to stay within 110%.
+
+Raw pairs and the reduced summaries of all three runs are in
+[research/qualification/results](../research/qualification/results/README.md).
+
+### The #44 criteria with the store enabled
+
+The end-to-end gate also requires the six #44 criteria to stay within 110%
+with the store enabled. These runs used the published #44 harnesses on Ptah
+with ten contexts, in the Linux amd64 container of the restart runs (6 CPUs,
+12 GiB, overlay filesystem without a snapshot journal, shared host). Every
+cell starts a new service with an empty store, so the store arms pay for
+saving each type-checked package and never restore; the restart runs above
+measure restoring. The two arms alternate their order between repeats.
+
+The batch cohort ran `scripts/scale_indexed_mcp.py` with the arms
+`indexed-batch` and `indexed-batch-store`, `--shared-prepared-go-caches
+--rounds 8 --pss-by-role --memory-settle-seconds 3 --extended`, and five
+repeats. The single-operation cohorts ran the arms `indexed-mcp` and
+`indexed-mcp-store` with `--operation definition` or `references` at 1 and 8
+requests per agent. The 10-to-11 cohort ran `scripts/scale_indexed_boundary.py`
+five times without and five times with `--experimental-artifact-store`,
+interleaved. Pass 1 used a broker built from the production sources of
+73b1510. Pass 2 used 27111eb, which also skips store lookups for packages
+loaded from compiler export (#187), names the store after the running image,
+and reports the persister's pending saves and its encode and store times.
+
+| Criterion | Store off | Store on | Ratio |
+| --- | ---: | ---: | ---: |
+| Steady memory, PSS median of five | 418 MiB | 428 MiB | 102% |
+| First correct result, ten attaches, median of five | 15.96 s | 16.00 s | 100% |
+| 10-to-11 CPU, identical worktree, median of five | 3.64 s | 3.66 s | 101% |
+| 10-to-11 CPU, function-body edit, median of five | 7.53 s | 7.78 s | 103% |
+| 10-to-11 CPU minus each pair's ten-only control, identical | 1.53 s | 1.50 s | 98% |
+| 10-to-11 CPU minus each pair's ten-only control, body edit | 5.42 s | 5.67 s | 105% |
+| Batch pair latency p50 / p95 | 194.7 / 245.3 ms | 196.4 / 261.3 ms | 101% / 107% |
+| Differential correctness | | | see below |
+
+`TestIndexedMCPDifferentialEditsAfterStoreRestore` covers differential
+correctness: it compares answers restored from the store with gopls across
+two worktrees and edits, and requires zero type checks after the restore.
+
+Single operations, p95 over 50 or 400 requests per arm:
+
+| Operation | Requests per agent | Run | p50 off / on | p95 off / on | p95 ratio |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `definition` | 1 | pass 1 | 236 / 221 ms | 346 / 671 ms | 194% |
+| `definition` | 1 | repeat | 209 / 210 ms | 338 / 262 ms | 78% |
+| `definition` | 1 | pass 2 | 207 / 231 ms | 239 / 259 ms | 108% |
+| `definition` | 8 | pass 1 | 246 / 256 ms | 448 / 442 ms | 99% |
+| `definition` | 8 | pass 2 | 236 / 225 ms | 361 / 386 ms | 107% |
+| `references` | 1 | pass 1 | 211 / 255 ms | 400 / 709 ms | 177% |
+| `references` | 1 | pass 2 | 206 / 211 ms | 306 / 233 ms | 76% |
+| `references` | 8 | pass 1 | 290 / 403 ms | 492 / 652 ms | 132% |
+| `references` | 8 | repeat | 294 / 333 ms | 462 / 506 ms | 110% |
+| `references` | 8 | pass 2 | 279 / 259 ms | 374 / 382 ms | 102% |
+
+Single pairs of 10-to-11 cells vary more: 83% to 148% for the identical
+worktree and 74% to 110% for the body edit.
+
+Pass 1 failed three of the four cohorts. The two repeats ran on the pass 1
+broker because of those failures, so they are not a balanced sample. Pass 2
+then ran all four cohorts again and all four stayed within 110%. In its
+`definition` cohort with one request per agent, though, the store cell's p95
+was higher in all five pairs, by 2% to 30%.
+
+The instrumented runs show no overlap between saving and queries. In each of
+the 20 store cells of pass 2, and in the 10 store cells of the repeats, all
+829 payloads were saved before the queries started; pass 2 also recorded no
+pending save at that point. Pass 1 predates these counters. Saving the 829 payloads, 52 MB, took 179 to 251 ms of encoding and
+253 to 306 ms in SQLite per cell. No query path reads the store: it is used
+only when a package is built.
+
+The tails come from whole cells. In a single-request cohort every agent
+queries at once, so the ten requests of a cell are slow or fast together, and
+the p95 over five cells is the slowest cell. The slow cells had elevated
+attach CPU in the same cell, which is consistent with other load on the
+shared host but does not prove it, and they occurred in both arms. In the pass 1 `definition` cohort the slow repeat was
+slow without the store too: attach took 32.8 CPU-seconds without the store
+and 39.0 with it, against about 24 elsewhere. In the pass 2 `references`
+cohort with one request per agent the slow cell was the one without the store
+(33.5 CPU-seconds). Pooling the passes does not help, because they used
+different brokers and host states.
+
+On this host the single-operation criterion is therefore not decided. Pass 1
+and pass 2 disagree by more than the 10% margin, and no mechanism ties the
+store to query latency.
+
+### Decision rule for the single-operation criterion
+
+This rule was fixed before the run that decides the criterion, after the
+passes above. It treats the cell, not the request, as the sample, because the
+requests of a cell are not independent.
+
+- Workload: Ptah, ten contexts, the arms `indexed-mcp` and
+  `indexed-mcp-store`, `--operation definition` and `references` at
+  `--rounds 1` and `8`, `--extended --shared-prepared-go-caches`, and
+  `--repeats 10`, so ten cells per arm and cohort with alternating order.
+- Statistic: for every cell, the nearest-rank p95 of its requests, which is
+  its slowest request at one request per agent; for each arm, the median of
+  these cell values.
+- Criterion: in each of the four cohorts, the store arm's statistic is at most
+  110% of the other arm's. All four must pass.
+- Validity: both arms complete all ten cells without a failure, and no cell is
+  excluded. `scripts/scale_indexed_report.py` computes the statistic and the
+  verdict as `artifactStoreComparison`.
+- Host: a Linux amd64 container with 6 CPUs and 12 GiB on a host without
+  other measurement work, recording the host's load average every 30
+  seconds. If the 1-minute load average exceeds 10 during a cohort, that whole
+  cohort runs again, and both runs are published.
+- Broker: built from the commit that adds this rule.
+
+The median ignores the slower half of the cells, so a slowdown confined to a
+few cells could pass. Added after the run had started and before its results
+were read, two more measures are reported for every cohort but do not change
+the verdict: how many cells of each arm have a p95 above 110% of the
+store-disabled arm's median, and how many store cells still had saves
+pending when their queries started.
+
+### The deciding run
+
+The run used a broker built from bd816ff, which adds the rule, in a Linux
+amd64 container with 6 CPUs and 12 GiB on a 16-CPU host. The usual shared host
+had other measurement work at the time, so this ran on the fallback host,
+whose other containers were idle. The 1-minute load average, sampled every 30
+seconds, peaked at 2.58, below the limit of 10, so no cohort ran again.
+Every cell of both arms completed, and in every store cell all 829 payloads
+were saved, with none pending, before the queries started.
+
+| Operation | Requests per agent | Median cell p95, off / on | Ratio | Cells above 110%, off / on | Pooled p95 off / on, for reference |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `definition` | 1 | 141 / 141 ms | 99.9% | 0 / 1 | 146 / 143 ms |
+| `definition` | 8 | 134 / 130 ms | 97.5% | 3 / 2 | 139 / 141 ms |
+| `references` | 1 | 139 / 140 ms | 100.4% | 0 / 0 | 139 / 140 ms |
+| `references` | 8 | 145 / 135 ms | 92.7% | 1 / 2 | 148 / 158 ms |
+
+All four cohorts are within 110%, so the single-operation criterion passes.
+The slowest cell p95 values were 151 / 161 ms, 167 / 165 ms, 151 / 148 ms,
+and 164 / 180 ms without and with the store. On this host the pooled p95 of
+#44 also stays within 110% in every cohort.
+
+
+### Decision rule for queries on a restored store
+
+Every cell above started with an empty store, so those runs price the saves
+but not queries answered from restored artifacts. This rule was committed
+before the run that applies it.
+
+- Workload: in every cell an unmeasured service attaches and queries all ten
+  worktrees, waits until its saves finish, and stops. A new service with the
+  same runtime directory, caches, and store is then measured as in the #44
+  harness (`scale_indexed_mcp.py --after-restart`). Both arms run the
+  previous life, so only the store differs. Cohorts: single `definition` and
+  `references` requests at 1 and 8 per agent, and the batch workload at 8
+  rounds per agent, ten cells per arm each.
+- Statistic: per-cell nearest-rank p95, then the median per arm, as in the
+  single-operation rule. Batch cells also compare the median of per-cell p50.
+- Criterion: every ratio at most 110%, and the median steady memory with the
+  store at most 110% of the median without it.
+- Validity: all ten cells of both arms complete without a failed attempt
+  and with a steady memory sample, and every store cell reopens a filled
+  store: its previous life saved artifacts and stopped with none pending,
+  failed, or dropped, and the measured service read from the store without
+  an error. The reducer computes this, and the memory criterion, as
+  `artifactStoreComparison` with `afterRestart`; the conditions on the
+  previous life and memory were made explicit while the run was being set
+  up, before any result was read.
+- Host and load: as in the single-operation rule.
+- Broker: built from the commit that adds this rule.
+
+Cells above 110% of the store-disabled median and per-cell p95 values are
+reported beside the verdict, as before, with store hits, misses, and type
+checks per cell.
+
+### End-to-end decision so far
+
+The prototype meets the restart wall and CPU criteria on Linux on both
+corpora in three runs, and steady memory stays within 110% in the run that
+measured it. With the store enabled, all six #44 criteria stay within 110%
+on Linux amd64 with Ptah: five in the runs on the shared host, and
+single-operation latency in the deciding run under the rule fixed before it.
+This is not yet the product decision. The native qualification, lifecycle
+limits, and migration steps are open, Windows refuses the flag, and a macOS
+restart run is pending.

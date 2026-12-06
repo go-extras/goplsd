@@ -37,6 +37,8 @@ def serve(args, runtime, env, log):
                "--backend", args.backend, "--backend-manifest", args.manifest, "--go", args.go]
     if timeout := getattr(args, "service_request_timeout", None):
         command.extend(("--request-timeout", f"{timeout}s"))
+    if store := getattr(args, "artifact_store", None):
+        command.extend(("--experimental-artifact-store", store))
     if args.extended:
         command.extend(("--max-contexts", "24", "--max-initializing", "6"))
     if args.mode == "syscalls":

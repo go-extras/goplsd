@@ -21,6 +21,7 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/semanticindex"
 	"github.com/go-extras/goplsd/internal/watch"
 	"github.com/go-extras/goplsd/internal/workspace"
 )
@@ -34,12 +35,18 @@ func (f *coldFactory) Open(context.Context, manager.Spec, uint64, *watch.Set) (m
 
 func testService(t *testing.T) (*Service, *coldFactory) {
 	t.Helper()
+	return testServiceWith(t, t.TempDir(), nil)
+}
+
+// testServiceWith keeps the service's directories and Go caches in base, so
+// services that share base also share their index profiles.
+func testServiceWith(t *testing.T, base string, persister *semanticindex.Persister) (*Service, *coldFactory) {
+	t.Helper()
 	c := qt.New(t)
-	base := t.TempDir()
 	factory := &coldFactory{}
 	environment := append([]string{}, os.Environ()...)
 	environment = append(environment, "GOPATH="+filepath.Join(base, "go-path"), "GOMODCACHE="+filepath.Join(base, "module-cache"), "GOCACHE="+filepath.Join(base, "build-cache"))
-	s, err := New(Config{RuntimeDir: filepath.Join(base, "run"), ConfigDir: filepath.Join(base, "config"), Go: testGo(t), Environment: environment, BackendIdentity: "qualified-test", Limits: manager.DefaultOptions(), Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}, factory)
+	s, err := New(Config{RuntimeDir: filepath.Join(base, "run"), ConfigDir: filepath.Join(base, "config"), Go: testGo(t), Environment: environment, BackendIdentity: "qualified-test", Limits: manager.DefaultOptions(), Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), persister: persister}, factory)
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)

@@ -274,6 +274,99 @@ class ScaleTests(unittest.TestCase):
         self.assertEqual(summary["warmInventoryScans"]["median"], 2)
         self.assertNotIn("warmPairMs", summary)
 
+    def test_store_comparison_uses_the_median_of_cell_p95(self):
+        def cell(arm, repeat, slowest):
+            warm = [[{"ms": slowest if client == 0 else 10, "operation": "definition", "probeIndex": 0,
+                      "operationMs": {"definition": slowest if client == 0 else 10}, "answerSHA256": "first"}]
+                    for client in range(10)]
+            return {
+                "scenario": "saved", "contexts": 10, "arm": arm, "complete": True, "repeat": repeat,
+                "initial": [{"elapsedMs": 100, "pairs": [], "operationDigests": [
+                    {"definition": "first", "references": "unused"}]}] * 10,
+                "warm": warm, "steady": [{"pssBytes": 1, "rootProcessCount": 11, "processCount": 11}],
+                "steadyPSSBytes": 1, "peakPSSBytes": 1, "attachCPUSeconds": 1, "warmWallMs": 30,
+                "warmCPUSeconds": 0.1, "oomKills": 0,
+            }
+
+        raw = {
+            "samples": {"warmRoundsPerContext": 1, "clientsPerWorktree": 1,
+                        "operation": "definition", "warmSchedule": "simultaneous-per-agent"},
+            # One slow store cell moves the pooled p95 but not the median of
+            # cell p95 values.
+            "observations": [cell("indexed-mcp", r, s) for r, s in enumerate((100, 110, 120))]
+                            + [cell("indexed-mcp-store", r, s) for r, s in enumerate((105, 900, 115))],
+        }
+        rows = scale_indexed_report.summarize(raw)
+        enabled = next(row for row in rows if row["arm"] == "indexed-mcp-store")
+        self.assertEqual(enabled["warmOperationCellP95Ms"]["median"], 115)
+        comparison, = scale_indexed_report.store_comparison(rows, 3)
+        self.assertEqual(comparison["cellP95MedianMs"], {"disabled": 110, "enabled": 115})
+        self.assertAlmostEqual(comparison["ratio"], 115 / 110)
+        self.assertTrue(comparison["valid"])
+        self.assertTrue(comparison["withinLimit"])
+
+        # Both arms short of the requested repeats in the same way.
+        partial = {**raw, "observations": [row for row in raw["observations"] if row["repeat"] != 0]}
+        comparison, = scale_indexed_report.store_comparison(scale_indexed_report.summarize(partial), 3)
+        self.assertFalse(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+
+        raw["observations"][-1]["complete"] = False
+        raw["observations"][-1]["failure"] = "timeout"
+        comparison, = scale_indexed_report.store_comparison(scale_indexed_report.summarize(raw), 3)
+        self.assertFalse(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+
+    def test_restored_store_comparison_checks_restoration_and_batch_p50(self):
+        def cell(arm, repeat, low, hits=829, pss=1, failed=0):
+            # Ten requests at low and ten at 120 ms: p50 is low, p95 is 120.
+            warm = [[{"ms": low if client < 5 else 120, "answerSHA256": "a"}] * 2 for client in range(10)]
+            return {
+                "scenario": "saved", "contexts": 10, "arm": arm, "complete": True, "repeat": repeat,
+                "initial": [{"elapsedMs": 100, "pairs": [{"answerSHA256": "a"}]}] * 10,
+                "warm": warm, "steady": [{"pssBytes": pss, "rootProcessCount": 11, "processCount": 11}],
+                "steadyPSSBytes": pss, "peakPSSBytes": pss or 1, "attachCPUSeconds": 1, "warmWallMs": 30,
+                "warmCPUSeconds": 0.1, "oomKills": 0,
+                "previousLife": {"artifactStore": {"saved": 829, "pending": 0, "failed": failed, "dropped": 0}},
+                "service": {"storeHits": hits if arm == "indexed-batch-store" else 0, "storeErrors": 0,
+                            "typeChecks": 0},
+            }
+
+        def compare(store_low, hits=(829, 829, 829), pss=(1, 1, 1), failed=(0, 0, 0)):
+            raw = {"samples": {"warmRoundsPerContext": 2, "clientsPerWorktree": 1}, "afterRestart": True,
+                   "observations": [cell("indexed-batch", repeat, 50) for repeat in range(3)]
+                                   + [cell("indexed-batch-store", repeat, store_low, hit, size, fail)
+                                      for repeat, (hit, size, fail) in enumerate(zip(hits, pss, failed))]}
+            comparison, = scale_indexed_report.store_comparison(scale_indexed_report.summarize(raw), 3, True)
+            return comparison
+
+        comparison = compare(52)
+        self.assertEqual(comparison["cellP50MedianMs"], {"disabled": 50, "enabled": 52})
+        self.assertEqual(comparison["cellP95MedianMs"], {"disabled": 120, "enabled": 120})
+        self.assertTrue(comparison["valid"])
+        self.assertTrue(comparison["withinLimit"])
+        # A slower median request fails even when the p95 is unchanged.
+        comparison = compare(60)
+        self.assertAlmostEqual(comparison["p50Ratio"], 1.2)
+        self.assertEqual(comparison["ratio"], 1)
+        self.assertTrue(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+        # A store cell that read nothing from the store measured an empty one.
+        comparison = compare(52, hits=(829, 0, 829))
+        self.assertFalse(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+        # So did one whose previous life failed to save part of its artifacts.
+        comparison = compare(52, failed=(0, 3, 0))
+        self.assertFalse(comparison["valid"])
+        # Memory is part of the restored-store criterion.
+        comparison = compare(52, pss=(2, 2, 2))
+        self.assertEqual(comparison["memoryRatio"], 2)
+        self.assertTrue(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+        comparison = compare(52, pss=(1, None, 1))
+        self.assertFalse(comparison["valid"])
+        self.assertFalse(comparison["withinLimit"])
+
     def test_indexed_comparison_has_dependency_free_svg_renderer(self):
         with TemporaryDirectory() as directory:
             output = Path(directory) / "comparison.svg"

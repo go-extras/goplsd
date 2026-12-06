@@ -25,6 +25,7 @@ import (
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/semanticindex"
 	"github.com/go-extras/goplsd/internal/supervisor"
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -46,28 +47,59 @@ func newEditorFixture(t *testing.T, ctx context.Context, limits manager.Options)
 
 func newEditorFixtureWithProfiles(t *testing.T, ctx context.Context, limits manager.Options, profiles map[string]project.Profile) *editorFixture {
 	t.Helper()
+	return newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{profiles: profiles})
+}
+
+// editorFixtureSetup selects how a native fixture starts.
+type editorFixtureSetup struct {
+	profiles  map[string]project.Profile
+	persister *semanticindex.Persister
+	// dirs, when set, outlive the fixture. With restart they already hold
+	// the registered checkout of an earlier fixture, as after a daemon
+	// restart.
+	dirs    *editorFixtureDirs
+	restart bool
+}
+
+type editorFixtureDirs struct{ runtime, config, root string }
+
+func newEditorFixtureDirs(t *testing.T) *editorFixtureDirs {
+	t.Helper()
+	c := qt.New(t)
+	parent, err := filepath.EvalSymlinks(os.TempDir())
+	c.Assert(err, qt.IsNil)
+	runtimeDir := filepath.Join(parent, "gde-"+rand.Text()[:12])
+	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
+	return &editorFixtureDirs{runtime: runtimeDir, config: filepath.Join(t.TempDir(), "config"), root: t.TempDir()}
+}
+
+func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Options, setup editorFixtureSetup) *editorFixture {
+	t.Helper()
 	c := qt.New(t)
 	backendPath := os.Getenv("GOPLSD_TEST_PRIVATE_GOPLS")
 	if backendPath == "" {
 		t.Skip("native private backend not selected")
 	}
-	parent, err := filepath.EvalSymlinks(os.TempDir())
-	c.Assert(err, qt.IsNil)
-	runtimeDir := filepath.Join(parent, "gde-"+rand.Text()[:12])
+	dirs := setup.dirs
+	if dirs == nil {
+		dirs = newEditorFixtureDirs(t)
+	}
+	runtimeDir := dirs.runtime
 	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
-	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
 	pool, err := supervisor.New(supervisor.Options{RuntimeDir: runtimeDir, Executable: backendPath, Manifest: backendPath + ".manifest.json", MaxBackends: 2, IdleTTL: limits.IdleTTL, MaxSessionsPerShard: limits.MaxSessionsPerShard})
 	c.Assert(err, qt.IsNil)
-	s, err := New(Config{RuntimeDir: runtimeDir, ConfigDir: filepath.Join(t.TempDir(), "config"), Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}, &poolFactory{pool: pool})
+	s, err := New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), persister: setup.persister}, &poolFactory{pool: pool})
 	c.Assert(err, qt.IsNil)
 	s.editors, err = editor.New(pool, limits, s.config.Logger)
 	c.Assert(err, qt.IsNil)
 	s.backendStatus = func() any { return pool.Status() }
 	s.backendIdentity = pool.Identity
-	root := t.TempDir()
-	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/editorfixture\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
-	writeEditorSource(t, root, "Disk")
-	c.Assert(os.WriteFile(filepath.Join(root, "external.go"), []byte("package fixture\nfunc BeforeSignal() {}\n"), 0o600), qt.IsNil)
+	root := dirs.root
+	if !setup.restart {
+		c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/editorfixture\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+		writeEditorSource(t, root, "Disk")
+		c.Assert(os.WriteFile(filepath.Join(root, "external.go"), []byte("package fixture\nfunc BeforeSignal() {}\n"), 0o600), qt.IsNil)
+	}
 	serveCtx, stop := context.WithCancel(ctx)
 	f := &editorFixture{s: s, pool: pool, root: root, runtimeDir: runtimeDir, stop: stop, served: make(chan error, 1)}
 	go func() { f.served <- s.Serve(serveCtx) }()
@@ -89,8 +121,10 @@ func newEditorFixtureWithProfiles(t *testing.T, ctx context.Context, limits mana
 		case <-ticker.C:
 		}
 	}
-	added := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: root, Discovery: "none", Profiles: profiles}})
-	c.Assert(added.Error, qt.IsNil)
+	if !setup.restart {
+		added := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: root, Discovery: "none", Profiles: setup.profiles}})
+		c.Assert(added.Error, qt.IsNil)
+	}
 	return f
 }
 

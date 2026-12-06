@@ -286,6 +286,7 @@ def evaluate(args):
         "settleSeconds": args.settle_seconds,
         "arms": args.arms,
         "scenarios": args.scenarios,
+        "experimentalArtifactStore": args.experimental_artifact_store,
         "observations": [],
     }
     result = header
@@ -341,6 +342,8 @@ def main():
     parser.add_argument("--settle-seconds", type=float, default=1.0)
     parser.add_argument("--runtime-parent", type=Path, default=Path(tempfile.gettempdir()))
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--experimental-artifact-store", action="store_true",
+                        help="start every indexed service with an empty experimental artifact store")
     args = parser.parse_args()
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")

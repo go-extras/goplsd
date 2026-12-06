@@ -166,6 +166,7 @@ type indexGroup struct {
 // The manager owns all indexed leases. Groups live while they have a session
 // or a bounded replacement handoff.
 type indexPool struct {
+	persister      *semanticindex.Persister
 	mu             sync.Mutex
 	groups         map[string]*indexGroup
 	handoffSlots   chan struct{}
@@ -178,6 +179,9 @@ type indexPool struct {
 type IndexStatus struct {
 	Groups int `json:"groups"`
 	semanticindex.Ownership
+	// ArtifactStore reports background saves when the experimental store
+	// is enabled.
+	ArtifactStore *semanticindex.PersisterStats `json:"artifactStore,omitempty"`
 }
 
 // status samples resident shards. Build counters expire with their shard.
@@ -186,6 +190,10 @@ func (p *indexPool) status() IndexStatus {
 	groups := slices.Collect(maps.Values(p.groups))
 	p.mu.Unlock()
 	status := IndexStatus{Groups: len(groups)}
+	if p.persister != nil {
+		saved := p.persister.Stats()
+		status.ArtifactStore = &saved
+	}
 	for _, group := range groups {
 		owned := group.engine.Ownership()
 		status.Checkouts += owned.Checkouts
@@ -206,6 +214,9 @@ func (p *indexPool) status() IndexStatus {
 		status.DependencyDeclarationSpans += owned.DependencyDeclarationSpans
 		status.DependencyCacheChargeBytes += owned.DependencyCacheChargeBytes
 		status.ArtifactHits += owned.ArtifactHits
+		status.StoreHits += owned.StoreHits
+		status.StoreMisses += owned.StoreMisses
+		status.StoreErrors += owned.StoreErrors
 		status.TypeChecks += owned.TypeChecks
 		status.CompilerExportLoads += owned.CompilerExportLoads
 		status.CompilerExportBytes += owned.CompilerExportBytes
@@ -226,8 +237,8 @@ func (p *indexPool) status() IndexStatus {
 	return status
 }
 
-func newIndexPool(limits manager.Options) *indexPool {
-	return &indexPool{groups: make(map[string]*indexGroup), handoffSlots: make(chan struct{}, max(0, limits.MaxInitializations)),
+func newIndexPool(limits manager.Options, persister *semanticindex.Persister) *indexPool {
+	return &indexPool{persister: persister, groups: make(map[string]*indexGroup), handoffSlots: make(chan struct{}, max(0, limits.MaxInitializations)),
 		maxFiles: limits.MaxFiles, maxBytes: limits.MaxInventoryBytes, maxResultBytes: limits.MaxResultBytes}
 }
 
@@ -245,6 +256,7 @@ func (p *indexPool) acquire(spec manager.Spec) *indexGroup {
 			GoExecutable: spec.GoExecutable, BuildKey: strings.TrimPrefix(spec.ShardKey, indexedPrefix),
 			Environment: append(append([]string{}, spec.Environment...), moduleFlag, "GOPACKAGESDRIVER=off"),
 			Reuse:       true, Layout: "postings", Tests: spec.IndexTests, MaxInputBytes: p.maxBytes, MaxInputFiles: p.maxFiles,
+			Persister: p.persister,
 		}), sessions: make(map[string]*indexedSession)}
 		p.groups[spec.ShardKey] = group
 	}

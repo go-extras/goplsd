@@ -68,6 +68,7 @@ func Run(args []string, stdout, stderr io.Writer, build version.Info) int {
 type options struct {
 	editorSession, clientName                                                                                   string
 	runtimeDir, configDir, goPath, backend, manifest, root, contextID, profile, configFile, name, discovery, id string
+	artifactStore                                                                                               string
 	json, multi, indexed, hybrid, includePaths                                                                  bool
 	revision                                                                                                    uint64
 	offset, limit, maxBackends, maxContexts, maxInitializing, maxPending, maxConcurrent, maxFiles               int
@@ -146,7 +147,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		// Workspace resolution still applies its existing environment allowlist
 		// and offline policy to foreground-specific build settings.
-		err = service.Run(ctx, service.Config{RuntimeDir: opt.runtimeDir, ConfigDir: opt.configDir, Go: goPath, Environment: append(environment, captured...), Limits: limits, Logger: slog.New(slog.NewJSONHandler(stderr, nil))}, supervisor.Options{RuntimeDir: opt.runtimeDir, Executable: opt.backend, Manifest: opt.manifest, MaxBackends: opt.maxBackends})
+		err = service.Run(ctx, service.Config{RuntimeDir: opt.runtimeDir, ConfigDir: opt.configDir, Go: goPath, Environment: append(environment, captured...), Limits: limits, Logger: slog.New(slog.NewJSONHandler(stderr, nil)), ArtifactStore: opt.artifactStore}, supervisor.Options{RuntimeDir: opt.runtimeDir, Executable: opt.backend, Manifest: opt.manifest, MaxBackends: opt.maxBackends})
 		if err != nil {
 			return fail(stderr, err, exitFailure)
 		}
@@ -256,6 +257,7 @@ func parse(operation string, args []string) (options, error) {
 	fs.DurationVar(&opt.idleTTL, "idle-ttl", 5*time.Minute, "unleased keeper TTL")
 	fs.DurationVar(&opt.requestTimeout, "request-timeout", 30*time.Second, "end-to-end request budget")
 	fs.DurationVar(&opt.pollInterval, "poll-interval", time.Second, "inventory reconciliation period")
+	fs.StringVar(&opt.artifactStore, "experimental-artifact-store", "", "existing private directory for persistent semantic artifacts")
 	if err := fs.Parse(args); err != nil {
 		return opt, err
 	}
@@ -280,7 +282,10 @@ func parse(operation string, args []string) (options, error) {
 	if opt.clientName != "" && (operation != "lsp" || len(opt.clientName) > 128 || strings.ContainsAny(opt.clientName, "\r\n\x00")) {
 		return opt, errors.New("--client-name requires lsp and a single-line name of at most 128 bytes")
 	}
-	for _, value := range []*string{&opt.runtimeDir, &opt.configDir, &opt.backend, &opt.manifest, &opt.root} {
+	if opt.artifactStore != "" && operation != "serve" {
+		return opt, errors.New("--experimental-artifact-store requires serve")
+	}
+	for _, value := range []*string{&opt.runtimeDir, &opt.configDir, &opt.backend, &opt.manifest, &opt.root, &opt.artifactStore} {
 		if *value != "" {
 			absolute, err := filepath.Abs(*value)
 			if err != nil {

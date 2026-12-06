@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
+import copy
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,14 @@ import shared_index_oracle as oracle
 INDEXED = "indexed-mcp"
 INDEXED_BATCH = "indexed-batch"
 INDEXED_SNAPSHOT = "indexed-snapshot"
-INDEXED_ARMS = (INDEXED, INDEXED_BATCH, INDEXED_SNAPSHOT)
+# The single-query and batch workloads with the experimental artifact store
+# enabled, for #122's regression criteria. The store is empty at service start
+# unless --after-restart fills it in a previous service life.
+INDEXED_STORE = "indexed-batch-store"
+INDEXED_SINGLE_STORE = "indexed-mcp-store"
+STORE_ARMS = (INDEXED_STORE, INDEXED_SINGLE_STORE)
+SINGLE_QUERY_ARMS = (INDEXED, INDEXED_SINGLE_STORE)
+INDEXED_ARMS = (INDEXED, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS)
 SHARED = "shared-gopls"
 ARMS = (shared.INDEPENDENT, SHARED, INDEXED)
 SCENARIOS = ("saved", "mixed-editor")
@@ -70,7 +78,7 @@ class IndexedMCP:
 
     def query(self, probe):
         queries = {operation: self.query_arguments(probe, operation) for operation in oracle.OPERATIONS}
-        if self.arm != INDEXED:
+        if self.arm not in SINGLE_QUERY_ARMS:
             arguments = {"queries": [
                 {"operation": operation, **arguments} for operation, arguments in queries.items()
             ]}
@@ -141,6 +149,12 @@ def product(args, env, runtime, arm, tree, registration_root):
             yield
         return
 
+    if arm in STORE_ARMS or arm in INDEXED_ARMS and getattr(args, "experimental_artifact_store", False):
+        store = runtime / "artifacts"
+        # After a restart the measured service reopens the previous life's store.
+        store.mkdir(mode=0o700, exist_ok=getattr(args, "after_restart", False))
+        args = copy.copy(args)
+        args.artifact_store = store
     output = args.trace_log.open("xb") if args.trace_log else tempfile.TemporaryFile()
     with output as log, scale_request_path.serve(args, runtime, env, log) as daemon:
         tree.add(daemon.pid, "broker")
@@ -173,6 +187,38 @@ def agent(args, env, runtime, arm, root, tree):
         with scale.lsp(args, env, root, mode, runtime, tree) as peer:
             yield oracle.Native(peer, root, (), getattr(args, "index_tests", False),
                                 workspace=getattr(args, "workspace", False))
+
+
+def wait_for_saves(args, runtime, env):
+    deadline = time.monotonic() + args.timeout
+    while True:
+        store = service_state(args, runtime, env).get("artifactStore") or {}
+        if store.get("pending", 0) == 0:
+            return store
+        if time.monotonic() > deadline:
+            raise TimeoutError("the artifact store did not finish saving")
+        time.sleep(.2)
+
+
+def previous_life(args, env, runtime, arm, targets, registration_root):
+    """Run and stop one unmeasured service, as the daemon before a restart.
+
+    Every worktree is attached and queried once, so a store arm saves the
+    artifacts of all contexts. The service stops only after its saves finish.
+    """
+    started = time.monotonic_ns()
+    life = {}
+    with shared.ProductTree() as tree, product(args, env, runtime, arm, tree, registration_root):
+        with ExitStack() as stack:
+            for probes in targets:
+                client = stack.enter_context(agent(args, env, runtime, arm, probes[0].root, tree))
+                client.initialize()
+                for probe in probes:
+                    observe_query(client, probe)
+        if arm in STORE_ARMS:
+            life["artifactStore"] = wait_for_saves(args, runtime, env)
+    life["elapsedMs"] = scale_worktrees.ms(started)
+    return life
 
 
 def observe_query(client, probe):
@@ -303,7 +349,8 @@ def service_state(args, runtime, env):
                 "externalObservations", "externalObservedHashedBytes", "externalObservedReusedBytes",
                 "metadataJobs", "metadataReuses", "speculativeMetadataReuses", "typeChecks", "artifactEntries", "artifactHits", "groups",
                 "compilerExportLoads", "compilerExportBytes", "retainedGraphBytes",
-                "retainedExternalInventories", "retainedExternalFiles", "retainedExternalBytes", "stageNanos"):
+                "retainedExternalInventories", "retainedExternalFiles", "retainedExternalBytes", "stageNanos",
+                "storeHits", "storeMisses", "storeErrors", "artifactStore"):
         if key in index:
             state[key] = index[key]
     return state
@@ -395,6 +442,10 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
         registration_root = checkout
         targets = [shared.probes(checkout, fixture, expected["identical"])]
     arm = row["arm"]
+    if getattr(args, "after_restart", False):
+        # Same runtime directory, environment, and caches: the index profile
+        # covers them, and a restarted daemon keeps them.
+        row["previousLife"] = previous_life(args, env, runtime, arm, targets, registration_root)
     with shared.ProductTree(pss_by_role=args.pss_by_role) as tree:
         try:
             started = time.monotonic_ns()
@@ -454,6 +505,13 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             deltas = {key + "Delta": warm_state_after[key] - warm_state_before[key]
                                       for key in counters}
                             deltas["indexedInventoryScanDelta"] = deltas.pop("indexedInventoryScansDelta")
+                            if arm in STORE_ARMS:
+                                # Saves run in the background after a publication;
+                                # these show whether they overlapped the warm phase.
+                                row["artifactStoreAroundWarm"] = {
+                                    "before": warm_state_before.get("artifactStore"),
+                                    "after": warm_state_after.get("artifactStore"),
+                                }
                             row["warmService"] = {
                                 "before": {key: warm_state_before[key] for key in counters},
                                 "after": {key: warm_state_after[key] for key in counters},
@@ -568,6 +626,8 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
               "variant": args.variant, "worktreeState": args.worktree_state,
               "smoke": args.smoke, "limits": "extended" if args.extended else "default",
               "serviceRequestTimeoutSeconds": args.service_request_timeout, "indexTests": args.index_tests}
+    if getattr(args, "after_restart", False):
+        header["afterRestart"] = True
     if args.trace_log:
         header["trace"] = {"profiles": bool(args.profiles)}
     if args.pss_by_role:
@@ -642,7 +702,8 @@ def main():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--go", default="go")
-    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT), default=list(ARMS))
+    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS),
+                        default=list(ARMS))
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--contexts", nargs="+", type=int, default=[1, 5, 10])
     parser.add_argument("--clients-per-worktree", type=int, default=1, metavar="N",
@@ -667,6 +728,8 @@ def main():
                         help="override the pre-sampling memory settle interval")
     parser.add_argument("--shared-prepared-go-caches", action="store_true",
                         help="reuse prepared Go build and module cache paths across cells")
+    parser.add_argument("--after-restart", action="store_true",
+                        help="run and stop one unmeasured service in each indexed cell before the measured one")
     parser.add_argument("--index-tests", action="store_true",
                         help="include ordinary, augmented internal-test, and external-test package variants in indexed arms")
     mutation = parser.add_mutually_exclusive_group()
@@ -688,13 +751,16 @@ def main():
         parser.error("select unique arms, scenarios, and context counts")
     if args.operation and (args.scenarios != ["saved"] or args.save_body or args.save_variant
                            or args.reconnect_module or args.trace_log
-                           or any(arm in (INDEXED_BATCH, INDEXED_SNAPSHOT) for arm in args.arms)):
+                           or any(arm in (INDEXED_BATCH, INDEXED_SNAPSHOT, INDEXED_STORE) for arm in args.arms)):
         parser.error("an operation cohort requires saved files, latest single-query arms, and no edit or trace workload")
     if not 1 <= args.clients_per_worktree <= 16 or (args.clients_per_worktree > 1 and
                                                    (any(arm not in INDEXED_ARMS for arm in args.arms)
                                                     or args.save_body or args.save_variant
                                                     or args.reconnect_module or args.trace_log)):
         parser.error("multiple clients require 2–16 clients per worktree and an indexed-only timing run")
+    if args.after_restart and (any(arm not in INDEXED_ARMS for arm in args.arms) or args.scenarios != ["saved"]
+                               or args.save_body or args.save_variant or args.reconnect_module or args.trace_log):
+        parser.error("--after-restart requires indexed arms, saved files, and no edit or trace workload")
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
     if args.shared_prepared_go_caches and any(not (args.prepared / name).is_dir() for name in ("gocache", "modcache")):
