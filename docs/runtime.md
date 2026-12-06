@@ -164,10 +164,10 @@ overlays, tool executors, and writable module modes are refused.
 Vendor mode reads `vendor/modules.txt` from the SDK-selected vendor tree and
 checks saved vendor sources within the attachment's allowed roots. The SDK
 rejects missing or inconsistent vendor metadata when the selected graph needs
-it. Repair the vendor tree before retrying. Workspace membership and profile
-changes require reconnecting to select the new graph. Missing workspace checksums
-surface as `workspace_checksum_missing`. Populate the checksum file outside the
-broker and reconnect.
+it. Repair the vendor tree before retrying. Reconnect after changes to workspace
+membership, the profile, or the target of a vendor alias. Missing workspace
+checksums surface as `workspace_checksum_missing`. Populate the checksum file
+outside the broker and reconnect.
 
 Set `GOAMD64` or `GOARM64` in the profile's `env` to select an architecture
 feature level.

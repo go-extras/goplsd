@@ -11,6 +11,8 @@ lists the supported profile options and refusal conditions.
   The failing cases leave the checkout as written by the test.
 - `TestIndexedMCPSymlinkedVendor` checks canonical locations and observes a
   saved change when the selected vendor directory points outside the checkout.
+  A changed alias target invalidates the old connection. Reconnecting selects
+  the new physical tree.
 - `TestNativeIndexedVendorMatchesNative` compares exact definition and
   reference locations with the qualified native gopls on a single module and
   a multi-module `go.work`. Each case applies the same vendor mode, settings,
@@ -35,10 +37,10 @@ one selected vendored dependency, and two probes. The probes cover a symbol in
 another main module and one in vendor. The timing cohort held one or five linked
 worktrees concurrently. Each arm ran with a fresh process tree in five paired
 rounds. Run order alternated between indexed MCP batch and retained shared gopls.
-Both arms used the same `v0.24.0-goplsd.3` backend build for the native comparison
-and the independent oracle. The indexed arm had no native gopls session.
+The native comparison and independent oracle used the same
+[`v0.24.0-goplsd.4` backend build](https://github.com/go-extras/goplsd/actions/runs/47620318228/artifacts/15975278203). The indexed arm had no native gopls session.
 
-The measured broker was `5c8efd5` with Go 1.27.4 on macOS arm64, 11 logical CPUs,
+The measured broker was `27eeb0d` with Go 1.27.4 on macOS arm64, 11 logical CPUs,
 and 36 GiB of physical memory. The worktrees and prepared Go caches were on APFS.
 The driver used `GOMAXPROCS=4`, a per-process limit of 224 descriptors, and a
 3 GiB product-tree footprint stop. It retained the prepared Go build cache and
@@ -55,22 +57,27 @@ p95 pool the 40 or 200 measured pairs per arm and context count.
 
 | Worktrees | Arm | Total attach median (range), ms | Warm p50 / p95, ms | Steady physical footprint median (range), MiB | Attach / warm CPU, s | Peak sampled product FDs |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 1 | Indexed batch | 691 (656–903) | 98.98 / 144.51 | 19.80 (17.89–21.00) | 0.53 / 0.60 | 48 |
-| 1 | Shared gopls | 148 (130–200) | 0.81 / 1.42 | 39.67 (38.41–134.02) | 0.31 / 0.02 | 13 |
-| 5 | Indexed batch | 2,952 (2,787–4,291) | 103.12 / 146.04 | 54.61 (53.68–56.29) | 2.32 / 2.86 | 126 |
-| 5 | Shared gopls | 646 (585–1,102) | 1.73 / 4.24 | 70.80 (69.88–168.85) | 1.26 / 0.09 | 37 |
+| 1 | Indexed batch | 820 (725–904) | 101.59 / 176.42 | 21.77 (19.20–22.05) | 0.57 / 0.58 | 48 |
+| 1 | Shared gopls | 162 (130–184) | 0.84 / 3.47 | 40.10 (38.67–137.47) | 0.29 / 0.02 | 13 |
+| 5 | Indexed batch | 2,890 (2,781–3,156) | 94.71 / 137.08 | 55.33 (54.44–55.69) | 2.23 / 2.76 | 106 |
+| 5 | Shared gopls | 572 (546–583) | 1.14 / 2.25 | 71.20 (70.58–166.20) | 1.15 / 0.06 | 35 |
 
-Indexed batch used 50% less median steady physical footprint with one worktree
-and 23% less with five. It took more CPU and had higher attach and warm latency
+Indexed batch used 46% less median steady physical footprint with one worktree
+and 22% less with five. It took more CPU and had higher attach and warm latency
 in both cohorts. In every indexed cell there were 10 proof attempts and 10
 inventory scans per worktree. Initial type checks stayed at 51 for both context
-counts. This fixture measures the vendor workspace scope. It does not extend
-the existing large-corpus Linux qualification to vendor mode.
+counts. This fixture measures vendor workspaces. The existing large-corpus Linux
+qualification covers the read-only module scope.
 
 The raw files preserve every observation and the tool and manifest identities.
-See [one worktree](../research/qualification/results/indexed-vendor-1-darwin-arm64.json),
-[five worktrees](../research/qualification/results/indexed-vendor-5-darwin-arm64.json),
-and the [independent oracle](../research/qualification/results/indexed-vendor-oracle-darwin-arm64.json).
+See [one worktree](../research/qualification/results/indexed-vendor-1-v4-darwin-arm64.json.gz),
+[five worktrees](../research/qualification/results/indexed-vendor-5-v4-darwin-arm64.json.gz),
+and the [independent oracle](../research/qualification/results/indexed-vendor-oracle-v4-darwin-arm64.json).
+The earlier `.3` pilot at `5c8efd5` showed the same memory and latency tradeoff.
+It also matched all 600 pairs. See the
+[one-worktree pilot](../research/qualification/results/indexed-vendor-1-darwin-arm64.json.gz),
+[five-worktree pilot](../research/qualification/results/indexed-vendor-5-darwin-arm64.json.gz),
+and [pilot oracle](../research/qualification/results/indexed-vendor-oracle-darwin-arm64.json).
 
 
 ## Read-only module regression control
@@ -81,8 +88,8 @@ agent. The binaries were the workspace baseline `06d3271` and vendor candidate
 `5c8efd5`. The prepared fixture, backend, and oracle were shared. Both binaries
 completed 400 warm and 100 initial pairs, with 80 proof attempts and 80 inventory
 scans in each warm cell. The Linux PSS counter is unavailable for this macOS
-control. The raw driver's volume-class label is fixed; both arms used the APFS
-benchmark volume. The driver's effective warm scheduling is recorded as
+control. Both arms used the APFS benchmark volume. The raw driver carries a
+fixed volume-class label. Its effective warm scheduling is recorded as
 `sequential-per-agent`.
 
 | Broker | Median total attach, ms | Pooled warm p50, ms | Pooled warm p95, ms |
@@ -91,9 +98,27 @@ benchmark volume. The driver's effective warm scheduling is recorded as
 | Vendor candidate | 6,543 | 217.96 | 379.41 |
 
 The first comparison recorded a higher warm tail in four of five pairs. The
-median paired p95 ratio was 1.27, with a range of 0.85–2.46. This result is an
-open regression check on the small control. Retain the
-[raw A/B file](../research/qualification/results/indexed-vendor-readonly-ab-darwin-arm64.json).
+median paired p95 ratio was 1.27, with a range of 0.85–2.46. See the
+[original A/B observations](../research/qualification/results/indexed-vendor-readonly-ab-darwin-arm64.json.gz).
+
+The follow-up used the same fixture, process cap, and work schedule. It used
+master `e8fd23b`, candidate `27eeb0d`, and the qualified `.4` backend. The A/A
+control ran the exact same master binary in both positions. Each row has 400
+warm pairs. Each indexed cell again recorded 80 proof attempts and 80 scans.
+
+| Control | Baseline / second-arm warm p50, ms | Baseline / second-arm warm p95, ms | Median paired p95 ratio (range) |
+| --- | ---: | ---: | ---: |
+| Master vs. the same master | 188.17 / 187.71 | 265.69 / 247.75 | 0.95 (0.65–1.28) |
+| Master vs. vendor candidate | 253.79 / 193.03 | 451.28 / 477.28 | 0.61 (0.58–0.88) |
+
+Every follow-up A/B pair had a lower candidate p95. Pooling all samples across
+rounds yielded a candidate p95 5.8% higher. The initial result was sensitive to
+round and host conditions. The one-minute load sampled before the follow-up A/B
+cells ranged from 11.95 to 30.24 on 11 logical CPUs. These controls describe the
+small read-only corpus and leave the large-corpus acceptance measurements scoped
+to their original workload. See the
+[same-binary observations](../research/qualification/results/indexed-vendor-readonly-aa-v4-darwin-arm64.json.gz)
+and [master and candidate observations](../research/qualification/results/indexed-vendor-readonly-ab-v4-darwin-arm64.json.gz).
 
 ## Reproduction
 
@@ -115,3 +140,26 @@ python3 scripts/scale_agent_worktrees_darwin.py vendor-workspace --prepared "$pr
 ```
 
 Run once with `count=1` and once with `count=5`. Use a separate output per run.
+
+For the read-only control, unset `GOPLSD_QUALIFICATION_MANIFEST` and prepare
+the `small` corpus using the same SDK. Pass `--smoke` when creating the native
+oracle so it records the current backend's executable digest. The replay still
+checks those digests. Both indexed arms run under the same descriptor limit.
+
+```sh
+unset GOPLSD_QUALIFICATION_MANIFEST
+python3 scripts/shared_index_oracle.py prepare small --prepared "$prepared" --go "$go"
+python3 scripts/shared_index_oracle.py oracle small --prepared "$prepared" --go "$go" \
+  --backend "$backend" --output "$oracle" --smoke
+(
+  ulimit -n 224
+  python3 scripts/scale_indexed_binary_ab.py small --prepared "$prepared" \
+    --oracle "$oracle" --go "$go" --baseline "$baseline" --candidate "$candidate" \
+    --backend "$backend" --manifest "$backend_manifest" --operation batch \
+    --contexts 10 --requests-per-agent 8 --repeats 5 \
+    --start-fd-floor 50000 --stop-fd-floor 40000 --timeout 120 --output "$raw"
+)
+```
+
+Run the control with `candidate` set to the baseline binary to measure variation
+between runs of identical code. Then use the candidate binary and a new output.

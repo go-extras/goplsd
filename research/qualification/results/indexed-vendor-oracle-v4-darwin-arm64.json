@@ -1,0 +1,251 @@
+{
+  "corpus": "vendor-workspace",
+  "indexTests": false,
+  "layoutProbeSHA256": null,
+  "manifestSHA256": "01f6fd49a67080e780dee0cf82a1d27edadce35ee85ee4b5cd5395835f9a2880",
+  "recordedToolQualification": true,
+  "smoke": false,
+  "tools": {
+    "backendExecutableSHA256": "e03dc7939186734c750779a3ed596b50165b91aefb17c8a9e7c0da8b59063a13",
+    "goExecutableSHA256": "05f88ad8cc1e19f455104bd936e255e9ac9acf7b7725df96fb59e7260b425252",
+    "goVersion": "go1.27.4"
+  },
+  "variants": {
+    "identical": {
+      "answers": [
+        {
+          "definition": [
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ]
+          ],
+          "references": [
+            [
+              "app/call.go",
+              7,
+              33,
+              7,
+              38
+            ],
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ],
+            [
+              "library/value.go",
+              3,
+              26,
+              3,
+              31
+            ]
+          ]
+        },
+        {
+          "definition": [
+            [
+              "vendor/example.test/vendored/offset.go",
+              2,
+              5,
+              2,
+              11
+            ]
+          ],
+          "references": [
+            [
+              "app/call.go",
+              7,
+              52,
+              7,
+              58
+            ],
+            [
+              "vendor/example.test/vendored/offset.go",
+              2,
+              5,
+              2,
+              11
+            ]
+          ]
+        }
+      ],
+      "selected": [
+        "app/call.go",
+        "app/pkg00/use.go",
+        "app/pkg01/use.go",
+        "app/pkg02/use.go",
+        "app/pkg03/use.go",
+        "app/pkg04/use.go",
+        "app/pkg05/use.go",
+        "app/pkg06/use.go",
+        "app/pkg07/use.go",
+        "app/pkg08/use.go",
+        "app/pkg09/use.go",
+        "app/pkg10/use.go",
+        "app/pkg11/use.go",
+        "app/pkg12/use.go",
+        "app/pkg13/use.go",
+        "app/pkg14/use.go",
+        "app/pkg15/use.go",
+        "app/pkg16/use.go",
+        "app/pkg17/use.go",
+        "app/pkg18/use.go",
+        "app/pkg19/use.go",
+        "app/pkg20/use.go",
+        "app/pkg21/use.go",
+        "app/pkg22/use.go",
+        "app/pkg23/use.go",
+        "library/pkg00/value.go",
+        "library/pkg01/value.go",
+        "library/pkg02/value.go",
+        "library/pkg03/value.go",
+        "library/pkg04/value.go",
+        "library/pkg05/value.go",
+        "library/pkg06/value.go",
+        "library/pkg07/value.go",
+        "library/pkg08/value.go",
+        "library/pkg09/value.go",
+        "library/pkg10/value.go",
+        "library/pkg11/value.go",
+        "library/pkg12/value.go",
+        "library/pkg13/value.go",
+        "library/pkg14/value.go",
+        "library/pkg15/value.go",
+        "library/pkg16/value.go",
+        "library/pkg17/value.go",
+        "library/pkg18/value.go",
+        "library/pkg19/value.go",
+        "library/pkg20/value.go",
+        "library/pkg21/value.go",
+        "library/pkg22/value.go",
+        "library/pkg23/value.go",
+        "library/value.go",
+        "vendor/example.test/vendored/offset.go"
+      ]
+    },
+    "vendor-save": {
+      "answers": [
+        {
+          "definition": [
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ]
+          ],
+          "references": [
+            [
+              "app/call.go",
+              7,
+              33,
+              7,
+              38
+            ],
+            [
+              "library/value.go",
+              2,
+              5,
+              2,
+              10
+            ],
+            [
+              "library/value.go",
+              3,
+              26,
+              3,
+              31
+            ]
+          ]
+        },
+        {
+          "definition": [
+            [
+              "vendor/example.test/vendored/offset.go",
+              3,
+              5,
+              3,
+              11
+            ]
+          ],
+          "references": [
+            [
+              "app/call.go",
+              7,
+              52,
+              7,
+              58
+            ],
+            [
+              "vendor/example.test/vendored/offset.go",
+              3,
+              5,
+              3,
+              11
+            ]
+          ]
+        }
+      ],
+      "selected": [
+        "app/call.go",
+        "app/pkg00/use.go",
+        "app/pkg01/use.go",
+        "app/pkg02/use.go",
+        "app/pkg03/use.go",
+        "app/pkg04/use.go",
+        "app/pkg05/use.go",
+        "app/pkg06/use.go",
+        "app/pkg07/use.go",
+        "app/pkg08/use.go",
+        "app/pkg09/use.go",
+        "app/pkg10/use.go",
+        "app/pkg11/use.go",
+        "app/pkg12/use.go",
+        "app/pkg13/use.go",
+        "app/pkg14/use.go",
+        "app/pkg15/use.go",
+        "app/pkg16/use.go",
+        "app/pkg17/use.go",
+        "app/pkg18/use.go",
+        "app/pkg19/use.go",
+        "app/pkg20/use.go",
+        "app/pkg21/use.go",
+        "app/pkg22/use.go",
+        "app/pkg23/use.go",
+        "library/pkg00/value.go",
+        "library/pkg01/value.go",
+        "library/pkg02/value.go",
+        "library/pkg03/value.go",
+        "library/pkg04/value.go",
+        "library/pkg05/value.go",
+        "library/pkg06/value.go",
+        "library/pkg07/value.go",
+        "library/pkg08/value.go",
+        "library/pkg09/value.go",
+        "library/pkg10/value.go",
+        "library/pkg11/value.go",
+        "library/pkg12/value.go",
+        "library/pkg13/value.go",
+        "library/pkg14/value.go",
+        "library/pkg15/value.go",
+        "library/pkg16/value.go",
+        "library/pkg17/value.go",
+        "library/pkg18/value.go",
+        "library/pkg19/value.go",
+        "library/pkg20/value.go",
+        "library/pkg21/value.go",
+        "library/pkg22/value.go",
+        "library/pkg23/value.go",
+        "library/value.go",
+        "vendor/example.test/vendored/offset.go"
+      ]
+    }
+  }
+}
