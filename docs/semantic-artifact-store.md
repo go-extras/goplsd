@@ -1,16 +1,38 @@
 # Experimental semantic artifact store
 
-Status: experimental, and nothing in the service uses it yet. It is the second
-step of the #122 prototype, the SQLite-inline store in the
+Status: experimental and disabled by default. It is the second step of the
+#122 prototype, the SQLite-inline store in the
 [storage study's implementation plan](persistent-cache-storage-study.md#separately-authorized-implementation-plan).
-Restore integration, lifecycle limits, and the end-to-end decision are later
-steps.
+Lifecycle limits and the end-to-end decision are later steps.
 
 [`internal/artifactstore`](../internal/artifactstore) keeps immutable package
 payloads and checkout roots in one SQLite database owned by one daemon. It
 stores bytes: it does not interpret payloads and does not prove that they are
 current. The semantic artifact format checks each payload, and the caller's
 freshness checks decide whether a root may be used.
+
+## Enabling the experiment
+
+```sh
+mkdir -m 700 ~/.cache/goplsd/artifacts
+goplsd serve --backend /path/to/gopls --backend-manifest /path/to/gopls.manifest.json \
+  --experimental-artifact-store ~/.cache/goplsd/artifacts
+```
+
+The flag takes an existing private directory. The service opens the store
+before it accepts connections and fails to start if the store cannot be
+opened, for example because another service owns it. Its namespace is the
+SHA-256 of the running executable, so every goplsd build gets its own
+database. All index engines of the service share one persister: they restore
+a package from the store when it is missing from memory and save the packages
+they type-check, as the [artifact format notes](semantic-artifact-format.md#restoring-in-the-engine)
+describe. When the service stops, the persister finishes queued saves for up
+to 10 seconds and the store closes after the last engine.
+
+`goplsd status --json` reports `storeHits`, `storeMisses`, and `storeErrors`
+for resident index groups, and `artifactStore` with the saved, dropped, and
+failed payload counts. Nothing removes old databases or payloads yet; delete
+the directory while the service is stopped to reset it.
 
 ## Files and ownership
 
