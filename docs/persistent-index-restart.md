@@ -334,6 +334,13 @@ requests of a cell are not independent.
   cohort runs again, and both runs are published.
 - Broker: built from the commit that adds this rule.
 
+The median ignores the slower half of the cells, so a slowdown confined to a
+few cells could pass. Added after the run had started and before its results
+were read, two more measures are reported for every cohort but do not change
+the verdict: how many cells of each arm have a p95 above 110% of the
+store-disabled arm's median, and how many store cells still had saves
+pending when their queries started.
+
 ### End-to-end decision so far
 
 The prototype meets the restart wall and CPU criteria on Linux on both
