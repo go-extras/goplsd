@@ -2,6 +2,7 @@
 """Run the churn driver with controllable editor progress acknowledgements."""
 
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,9 @@ class CallbackPeer:
         self.progress_lock = threading.Lock()
         self.progress = {}
         self.samples = []
+        self.diagnostic_payloads = {}
+        self.diagnostic_publications = 0
+        self.changed_diagnostic_publications = 0
         self.worker = threading.Thread(target=self.pump, daemon=True)
 
     def __enter__(self):
@@ -53,6 +57,16 @@ class CallbackPeer:
                     if self.prompt:
                         self.peer.observe(message)
                         continue
+                if message.get("method") == "textDocument/publishDiagnostics":
+                    params = message["params"]
+                    uri = params["uri"]
+                    payload = json.dumps(params["diagnostics"], sort_keys=True).encode()
+                    digest = hashlib.sha256(payload).digest()
+                    with self.progress_lock:
+                        self.diagnostic_publications += 1
+                        if self.diagnostic_payloads.get(uri) != digest:
+                            self.changed_diagnostic_publications += 1
+                            self.diagnostic_payloads[uri] = digest
                 self.messages.put(message)
         except Exception as error:
             self.messages.put(error)
@@ -82,7 +96,9 @@ class CallbackPeer:
 
     def snapshot(self):
         with self.progress_lock:
-            return {"callbackReplyMs": list(self.samples), "outstandingCallbacks": len(self.progress)}
+            return {"callbackReplyMs": list(self.samples), "outstandingCallbacks": len(self.progress),
+                    "diagnosticPublications": self.diagnostic_publications,
+                    "changedDiagnosticPublications": self.changed_diagnostic_publications}
 
 
 def descendants(pid):
@@ -125,9 +141,12 @@ def cpu_sample(broker):
 
 source_editor = churn.benchmark.editor
 source_memory_phase = churn.memory_phase
+source_cpu_seconds = churn.ProductTree.cpu_seconds
 prompt = os.environ.get("GOPLSD_CALLBACK_MODE") == "prompt"
 measurements = {}
 callback = None
+darwin_cpu_identities = None
+darwin_cpu_boundaries = []
 
 
 @contextmanager
@@ -137,14 +156,61 @@ def controlled_editor(*args, **kwargs):
         editor, _ = result
         with CallbackPeer(editor.peer, prompt) as callback:
             yield result
+            if os.environ.get("GOPLSD_CALLBACK_POST_IDLE_GC") == "1":
+                # The command forces GC. Keep it after all natural samples.
+                measurements["postIdleForcedGC"] = callback.peer.call("workspace/executeCommand", {
+                    "command": "gopls.mem_stats",
+                })
+                Path(os.environ["GOPLSD_CALLBACK_RESULT"]).write_text(json.dumps(measurements) + "\n")
+
+
+def capture_cpu_boundary(product):
+    if not product.darwin:
+        return source_cpu_seconds(product)
+
+    tree = product.tree
+    for _ in range(30):
+        with tree.lock:
+            roots = dict(tree.roots)
+        sample = tree.reader.sample(roots, memory=False)
+        if sample is not None:
+            break
+        time.sleep(0.01)
+    else:
+        raise RuntimeError("could not measure stable CPU counters at the churn boundary")
+
+    global darwin_cpu_identities
+    identities = {}
+    seconds = {}
+    role_names = {"broker": "brokerSelfCPUSeconds", "native-backend": "nativeSelfCPUSeconds"}
+    for incarnation, (role, cpu) in sample["cpuOwnByIncarnation"].items():
+        if role in role_names:
+            if role in identities:
+                raise ValueError(f"expected one persistent process for {role}")
+            identities[role] = incarnation
+            seconds[role_names[role]] = cpu
+    if identities.keys() != role_names.keys():
+        raise ValueError("a churn boundary lacks the broker or native backend")
+    if darwin_cpu_identities is not None and identities != darwin_cpu_identities:
+        raise ValueError("the broker or native backend changed process during churn")
+    darwin_cpu_identities = identities
+    total = sample["cpuSeconds"]
+    seconds["otherTreeCPUSeconds"] = total - sum(seconds.values())
+    seconds["productTreeCPUSeconds"] = total
+    darwin_cpu_boundaries.append(seconds)
+    return total
 
 
 def capture_phase(args, tree, name, elapsed, service=None):
     result = source_memory_phase(args, tree, name, elapsed, service)
     if name in {"begin", "end", "after-idle"}:
-        with tree.tree.lock:
-            broker, = (pid for pid, role in tree.tree.roots.items() if role == "broker")
-        measurements[name] = cpu_sample(broker) | callback.snapshot()
+        measurements[name] = callback.snapshot()
+        if tree.darwin:
+            measurements["churnCPUBoundaries"] = darwin_cpu_boundaries
+        else:
+            with tree.tree.lock:
+                broker, = (pid for pid, role in tree.tree.roots.items() if role == "broker")
+            measurements[name].update(cpu_sample(broker))
         Path(os.environ["GOPLSD_CALLBACK_RESULT"]).write_text(json.dumps(measurements) + "\n")
     return result
 
@@ -152,4 +218,5 @@ def capture_phase(args, tree, name, elapsed, service=None):
 if __name__ == "__main__":
     churn.benchmark.editor = controlled_editor
     churn.memory_phase = capture_phase
+    churn.ProductTree.cpu_seconds = capture_cpu_boundary
     churn.main()
