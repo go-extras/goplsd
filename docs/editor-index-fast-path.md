@@ -1,7 +1,7 @@
 # Shared-index fast path for editor lookups
 
-Status: experiment in progress for #125. This page fixed its decision criteria
-before any measurement was collected, and results are added below them.
+Status: NO-GO for #125. This page fixed its decision criteria before any
+measurement was collected; the results and the decision are added below them.
 
 ## Question
 
@@ -71,4 +71,72 @@ experiment with its own record.
 
 ## Results
 
-Pending.
+The harness is `scripts/scale_editor_index_lookup.py`. Each round measures
+both arms in alternating order on a fresh clone of the prepared corpus, with
+20 warm queries per probe and operation, then one saved edit. Every answer in
+both arms matched the oracle on every platform, so criterion 1 holds.
+
+The corpus's function-body edit in `go/packages/visit.go` does not change the
+probe answers. The harness therefore proves freshness after the edit by
+provenance instead of by a changed answer. The index arm must answer from a
+newer generation of the same context. The native arm relies on LSP order: the
+editor sends `workspace/didChangeWatchedFiles` before the request on the same
+connection. Both arms send the notification, because a fast path would run
+beside the editor's native session.
+
+### Linux amd64
+
+A container on a 6-CPU host, the checkout on tmpfs so the event journal
+applies, the service tree measured by PSS. Raw cells and the reduced summary
+are in [research/qualification/results](../research/qualification/results/README.md).
+
+| Measure | Native editor | Index floor | Criterion |
+| --- | --- | --- | --- |
+| Warm definition, median / p95 | 1.14 / 13.5 ms | 16.1 / 17.6 ms | fails |
+| Warm references, median / p95 | 2.23 / 17.7 ms | 15.7 / 16.7 ms | fails |
+| First lookup after the edit, median / p95 | 230 / 290 ms | 531 / 899 ms | fails |
+| Service memory, median of rounds | 972 MiB | 956 MiB | holds |
+| Service CPU over the warm queries, median of rounds | 3.68 s | 1.12 s | holds |
+
+The memory difference is smaller than the spread between native rounds
+(867 to 1064 MiB). The index floor uses less CPU because in the native arm
+gopls computes 40 definition and 40 reference queries per round, but it answers 7 to 14 times slower in
+the warm median and more than twice as slowly after an edit.
+
+### macOS arm64
+
+The host, no container, the service tree measured by physical footprint. The
+host was not idle: builds from unrelated work kept the load average between
+182 at the start and 110 at the end. The tail latencies of both arms carry
+that load. The medians separate by more than an order of magnitude, which the
+load does not explain.
+
+| Measure | Native editor | Index floor | Criterion |
+| --- | --- | --- | --- |
+| Warm definition, median / p95 | 0.83 / 25.2 ms | 51.6 / 135 ms | fails |
+| Warm references, median / p95 | 2.35 / 31.5 ms | 48.3 / 175 ms | fails |
+| First lookup after the edit, median / p95 | 211 / 489 ms | 703 / 1656 ms | fails |
+| Service memory, median of rounds | 965 MiB | 1073 MiB | holds |
+| Service CPU over the warm queries, median of rounds | 3.10 s | 5.15 s | fails |
+
+Unlike Linux, the index arm also uses more CPU than the native arm. macOS has
+no event journal, so freshness validation is the likely cause, but this
+experiment did not attribute the CPU to individual stages.
+
+The Linux run used the harness at commit `19b972c`, the macOS run used it at
+`1eadbe9`. The two revisions differ only in a comment.
+
+## Decision
+
+NO-GO. Criterion 2 fails for every operation and condition on both platforms,
+and criterion 4 also fails on macOS. Under the rule above, editors keep native
+routing and no prototype is built.
+
+The margin matters more than the exact numbers. A warm native session answers
+a saved-file lookup from state it already holds, with a median of one to two
+milliseconds on both platforms. The indexed lookup, including its transport
+and per-request freshness validation, has a median of 16 to 52 ms. A fast path
+would add its own routing and overlay checks on top. This experiment did not
+split the indexed cost between transport, validation and lookup. A future
+attempt would first need to show a full indexed request, freshness proof
+included, well below the native median.

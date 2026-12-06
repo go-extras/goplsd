@@ -1,0 +1,2711 @@
+{
+  "backendManifestSHA256": "b3715e7442a2095d3576f9ce21f1acf23ad430d5e6833cf51aeddbab078c84b2",
+  "brokerSHA256": "74b5775f98aa709ca0869844153425ce30b00a92ad44318395cb33eb28452c44",
+  "cells": [
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 217.900875
+      },
+      "arm": "editor-native",
+      "cpuSeconds": 3.4107654999999983,
+      "editor": {
+        "initializeMs": 1225.619792,
+        "workspaceReadyMs": 5984.594625
+      },
+      "elapsedMs": 28192.114208,
+      "memoryBytes": 1032818312,
+      "memorySamples": [
+        1032146568,
+        1032392328,
+        1032818312,
+        1033080456,
+        1033129608
+      ],
+      "round": 1,
+      "warm": [
+        {
+          "definition": 30.262625,
+          "probe": 0,
+          "references": 4.102666
+        },
+        {
+          "definition": 0.670083,
+          "probe": 1,
+          "references": 1.580416
+        },
+        {
+          "definition": 3.099,
+          "probe": 0,
+          "references": 7.517875
+        },
+        {
+          "definition": 0.664916,
+          "probe": 1,
+          "references": 1.015833
+        },
+        {
+          "definition": 27.515959,
+          "probe": 0,
+          "references": 3.697583
+        },
+        {
+          "definition": 1.295875,
+          "probe": 1,
+          "references": 2.065333
+        },
+        {
+          "definition": 0.639875,
+          "probe": 0,
+          "references": 1.999083
+        },
+        {
+          "definition": 0.714833,
+          "probe": 1,
+          "references": 1.685792
+        },
+        {
+          "definition": 0.484291,
+          "probe": 0,
+          "references": 2.15425
+        },
+        {
+          "definition": 0.492125,
+          "probe": 1,
+          "references": 1.362458
+        },
+        {
+          "definition": 0.513667,
+          "probe": 0,
+          "references": 4.138833
+        },
+        {
+          "definition": 0.824375,
+          "probe": 1,
+          "references": 1.785666
+        },
+        {
+          "definition": 1.805,
+          "probe": 0,
+          "references": 2.017375
+        },
+        {
+          "definition": 0.698916,
+          "probe": 1,
+          "references": 5.717959
+        },
+        {
+          "definition": 0.45675,
+          "probe": 0,
+          "references": 1.722709
+        },
+        {
+          "definition": 0.689417,
+          "probe": 1,
+          "references": 1.87125
+        },
+        {
+          "definition": 2.606542,
+          "probe": 0,
+          "references": 7.535458
+        },
+        {
+          "definition": 0.6965,
+          "probe": 1,
+          "references": 2.044916
+        },
+        {
+          "definition": 0.682708,
+          "probe": 0,
+          "references": 2.338417
+        },
+        {
+          "definition": 10.4115,
+          "probe": 1,
+          "references": 29.821542
+        },
+        {
+          "definition": 0.602833,
+          "probe": 0,
+          "references": 1.377916
+        },
+        {
+          "definition": 0.494083,
+          "probe": 1,
+          "references": 1.899333
+        },
+        {
+          "definition": 0.537917,
+          "probe": 0,
+          "references": 1.373875
+        },
+        {
+          "definition": 0.786084,
+          "probe": 1,
+          "references": 18.198417
+        },
+        {
+          "definition": 9.364875,
+          "probe": 0,
+          "references": 7.91575
+        },
+        {
+          "definition": 37.293667,
+          "probe": 1,
+          "references": 31.515834
+        },
+        {
+          "definition": 7.062,
+          "probe": 0,
+          "references": 70.46125
+        },
+        {
+          "definition": 3.6165,
+          "probe": 1,
+          "references": 62.866625
+        },
+        {
+          "definition": 21.921875,
+          "probe": 0,
+          "references": 2.412625
+        },
+        {
+          "definition": 0.765708,
+          "probe": 1,
+          "references": 2.151791
+        },
+        {
+          "definition": 0.73525,
+          "probe": 0,
+          "references": 12.278583
+        },
+        {
+          "definition": 12.924,
+          "probe": 1,
+          "references": 2.768041
+        },
+        {
+          "definition": 0.599583,
+          "probe": 0,
+          "references": 4.396583
+        },
+        {
+          "definition": 10.456042,
+          "probe": 1,
+          "references": 20.585209
+        },
+        {
+          "definition": 0.473792,
+          "probe": 0,
+          "references": 2.574167
+        },
+        {
+          "definition": 0.470417,
+          "probe": 1,
+          "references": 2.307584
+        },
+        {
+          "definition": 0.827666,
+          "probe": 0,
+          "references": 1.592084
+        },
+        {
+          "definition": 12.047333,
+          "probe": 1,
+          "references": 3.79625
+        },
+        {
+          "definition": 0.714958,
+          "probe": 0,
+          "references": 17.97925
+        },
+        {
+          "definition": 1.637417,
+          "probe": 1,
+          "references": 5.066292
+        }
+      ]
+    },
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 1656.392792
+      },
+      "arm": "editor-plus-index",
+      "cpuSeconds": 5.197711499999997,
+      "editor": {
+        "initializeMs": 1364.804666,
+        "workspaceReadyMs": 4746.355625
+      },
+      "elapsedMs": 47689.082958,
+      "indexAttachMs": 11962.4845,
+      "memoryBytes": 1115476600,
+      "memorySamples": [
+        1115476600,
+        1115476600,
+        1115607672,
+        1107219064,
+        1101959800
+      ],
+      "round": 1,
+      "warm": [
+        {
+          "definition": 185.208208,
+          "probe": 0,
+          "references": 174.562416
+        },
+        {
+          "definition": 58.510541,
+          "probe": 1,
+          "references": 121.143667
+        },
+        {
+          "definition": 66.511916,
+          "probe": 0,
+          "references": 50.614292
+        },
+        {
+          "definition": 49.308667,
+          "probe": 1,
+          "references": 122.390125
+        },
+        {
+          "definition": 83.776792,
+          "probe": 0,
+          "references": 234.169708
+        },
+        {
+          "definition": 98.225375,
+          "probe": 1,
+          "references": 77.075208
+        },
+        {
+          "definition": 35.500125,
+          "probe": 0,
+          "references": 88.490292
+        },
+        {
+          "definition": 110.823458,
+          "probe": 1,
+          "references": 137.428084
+        },
+        {
+          "definition": 81.905667,
+          "probe": 0,
+          "references": 70.425833
+        },
+        {
+          "definition": 96.333,
+          "probe": 1,
+          "references": 78.356959
+        },
+        {
+          "definition": 75.76775,
+          "probe": 0,
+          "references": 51.903708
+        },
+        {
+          "definition": 77.005834,
+          "probe": 1,
+          "references": 81.778042
+        },
+        {
+          "definition": 30.360125,
+          "probe": 0,
+          "references": 80.749458
+        },
+        {
+          "definition": 59.798791,
+          "probe": 1,
+          "references": 99.198875
+        },
+        {
+          "definition": 59.583542,
+          "probe": 0,
+          "references": 38.697708
+        },
+        {
+          "definition": 75.184416,
+          "probe": 1,
+          "references": 101.075583
+        },
+        {
+          "definition": 87.798,
+          "probe": 0,
+          "references": 216.086208
+        },
+        {
+          "definition": 139.047125,
+          "probe": 1,
+          "references": 127.067
+        },
+        {
+          "definition": 90.05925,
+          "probe": 0,
+          "references": 159.88475
+        },
+        {
+          "definition": 64.203708,
+          "probe": 1,
+          "references": 239.493375
+        },
+        {
+          "definition": 123.447916,
+          "probe": 0,
+          "references": 270.182958
+        },
+        {
+          "definition": 54.1445,
+          "probe": 1,
+          "references": 75.68525
+        },
+        {
+          "definition": 45.554709,
+          "probe": 0,
+          "references": 121.616
+        },
+        {
+          "definition": 50.94275,
+          "probe": 1,
+          "references": 147.818208
+        },
+        {
+          "definition": 90.67725,
+          "probe": 0,
+          "references": 125.104417
+        },
+        {
+          "definition": 101.046708,
+          "probe": 1,
+          "references": 170.195875
+        },
+        {
+          "definition": 254.12475,
+          "probe": 0,
+          "references": 47.633209
+        },
+        {
+          "definition": 211.302667,
+          "probe": 1,
+          "references": 140.824542
+        },
+        {
+          "definition": 166.691541,
+          "probe": 0,
+          "references": 184.528417
+        },
+        {
+          "definition": 210.955584,
+          "probe": 1,
+          "references": 54.361083
+        },
+        {
+          "definition": 80.983542,
+          "probe": 0,
+          "references": 317.458084
+        },
+        {
+          "definition": 100.83325,
+          "probe": 1,
+          "references": 146.954458
+        },
+        {
+          "definition": 85.823042,
+          "probe": 0,
+          "references": 182.862084
+        },
+        {
+          "definition": 51.608625,
+          "probe": 1,
+          "references": 39.830417
+        },
+        {
+          "definition": 85.963958,
+          "probe": 0,
+          "references": 238.2655
+        },
+        {
+          "definition": 79.47225,
+          "probe": 1,
+          "references": 348.331958
+        },
+        {
+          "definition": 109.058042,
+          "probe": 0,
+          "references": 296.588334
+        },
+        {
+          "definition": 169.989375,
+          "probe": 1,
+          "references": 140.466833
+        },
+        {
+          "definition": 31.081834,
+          "probe": 0,
+          "references": 277.404
+        },
+        {
+          "definition": 177.245417,
+          "probe": 1,
+          "references": 122.875583
+        }
+      ]
+    },
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 734.279459
+      },
+      "arm": "editor-plus-index",
+      "cpuSeconds": 5.128281125000001,
+      "editor": {
+        "initializeMs": 1730.766333,
+        "workspaceReadyMs": 5136.593916
+      },
+      "elapsedMs": 39820.353333,
+      "indexAttachMs": 9682.719708,
+      "memoryBytes": 1175736832,
+      "memorySamples": [
+        1175687680,
+        1175736832,
+        1175736832,
+        1175736832,
+        1175720448
+      ],
+      "round": 2,
+      "warm": [
+        {
+          "definition": 57.247792,
+          "probe": 0,
+          "references": 40.561209
+        },
+        {
+          "definition": 33.29275,
+          "probe": 1,
+          "references": 46.274625
+        },
+        {
+          "definition": 111.941208,
+          "probe": 0,
+          "references": 102.289375
+        },
+        {
+          "definition": 43.24125,
+          "probe": 1,
+          "references": 44.320375
+        },
+        {
+          "definition": 84.189625,
+          "probe": 0,
+          "references": 41.682
+        },
+        {
+          "definition": 40.270583,
+          "probe": 1,
+          "references": 45.309083
+        },
+        {
+          "definition": 44.234375,
+          "probe": 0,
+          "references": 84.551333
+        },
+        {
+          "definition": 84.114375,
+          "probe": 1,
+          "references": 55.30975
+        },
+        {
+          "definition": 71.270667,
+          "probe": 0,
+          "references": 87.160167
+        },
+        {
+          "definition": 43.524875,
+          "probe": 1,
+          "references": 40.626416
+        },
+        {
+          "definition": 203.230375,
+          "probe": 0,
+          "references": 90.996416
+        },
+        {
+          "definition": 51.664458,
+          "probe": 1,
+          "references": 47.04125
+        },
+        {
+          "definition": 73.979,
+          "probe": 0,
+          "references": 136.58225
+        },
+        {
+          "definition": 36.572875,
+          "probe": 1,
+          "references": 43.653667
+        },
+        {
+          "definition": 28.612875,
+          "probe": 0,
+          "references": 35.524583
+        },
+        {
+          "definition": 84.957167,
+          "probe": 1,
+          "references": 46.832167
+        },
+        {
+          "definition": 62.359167,
+          "probe": 0,
+          "references": 41.192375
+        },
+        {
+          "definition": 91.180125,
+          "probe": 1,
+          "references": 47.586333
+        },
+        {
+          "definition": 88.359125,
+          "probe": 0,
+          "references": 140.079125
+        },
+        {
+          "definition": 94.1525,
+          "probe": 1,
+          "references": 37.377833
+        },
+        {
+          "definition": 49.370375,
+          "probe": 0,
+          "references": 34.622375
+        },
+        {
+          "definition": 41.850583,
+          "probe": 1,
+          "references": 69.159292
+        },
+        {
+          "definition": 38.131625,
+          "probe": 0,
+          "references": 31.981459
+        },
+        {
+          "definition": 60.833291,
+          "probe": 1,
+          "references": 38.641542
+        },
+        {
+          "definition": 33.692666,
+          "probe": 0,
+          "references": 36.7765
+        },
+        {
+          "definition": 41.33,
+          "probe": 1,
+          "references": 42.320417
+        },
+        {
+          "definition": 64.947042,
+          "probe": 0,
+          "references": 74.284708
+        },
+        {
+          "definition": 75.366417,
+          "probe": 1,
+          "references": 39.349209
+        },
+        {
+          "definition": 38.463416,
+          "probe": 0,
+          "references": 95.399334
+        },
+        {
+          "definition": 37.580542,
+          "probe": 1,
+          "references": 35.044
+        },
+        {
+          "definition": 37.35275,
+          "probe": 0,
+          "references": 38.733167
+        },
+        {
+          "definition": 35.638417,
+          "probe": 1,
+          "references": 33.341417
+        },
+        {
+          "definition": 77.93925,
+          "probe": 0,
+          "references": 38.125584
+        },
+        {
+          "definition": 43.884708,
+          "probe": 1,
+          "references": 35.140833
+        },
+        {
+          "definition": 59.311959,
+          "probe": 0,
+          "references": 51.839
+        },
+        {
+          "definition": 40.116417,
+          "probe": 1,
+          "references": 40.385083
+        },
+        {
+          "definition": 34.667667,
+          "probe": 0,
+          "references": 33.898041
+        },
+        {
+          "definition": 32.338542,
+          "probe": 1,
+          "references": 89.953958
+        },
+        {
+          "definition": 64.915417,
+          "probe": 0,
+          "references": 47.507833
+        },
+        {
+          "definition": 38.01725,
+          "probe": 1,
+          "references": 36.333834
+        }
+      ]
+    },
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 173.60075
+      },
+      "arm": "editor-native",
+      "cpuSeconds": 3.4066118750000003,
+      "editor": {
+        "initializeMs": 904.332917,
+        "workspaceReadyMs": 3217.8395
+      },
+      "elapsedMs": 21259.879625,
+      "memoryBytes": 876793504,
+      "memorySamples": [
+        875433632,
+        876662432,
+        876957344,
+        876973728,
+        876793504
+      ],
+      "round": 2,
+      "warm": [
+        {
+          "definition": 0.459167,
+          "probe": 0,
+          "references": 1.865291
+        },
+        {
+          "definition": 1.500083,
+          "probe": 1,
+          "references": 1.051417
+        },
+        {
+          "definition": 0.694042,
+          "probe": 0,
+          "references": 1.527042
+        },
+        {
+          "definition": 0.705792,
+          "probe": 1,
+          "references": 2.416958
+        },
+        {
+          "definition": 0.507792,
+          "probe": 0,
+          "references": 1.281875
+        },
+        {
+          "definition": 0.642875,
+          "probe": 1,
+          "references": 2.005041
+        },
+        {
+          "definition": 0.755,
+          "probe": 0,
+          "references": 1.114875
+        },
+        {
+          "definition": 8.289708,
+          "probe": 1,
+          "references": 3.318666
+        },
+        {
+          "definition": 0.971083,
+          "probe": 0,
+          "references": 2.123917
+        },
+        {
+          "definition": 0.676167,
+          "probe": 1,
+          "references": 1.571083
+        },
+        {
+          "definition": 0.59875,
+          "probe": 0,
+          "references": 1.776167
+        },
+        {
+          "definition": 0.642541,
+          "probe": 1,
+          "references": 1.612083
+        },
+        {
+          "definition": 0.677042,
+          "probe": 0,
+          "references": 1.684333
+        },
+        {
+          "definition": 0.789083,
+          "probe": 1,
+          "references": 1.745208
+        },
+        {
+          "definition": 1.6695,
+          "probe": 0,
+          "references": 1.991458
+        },
+        {
+          "definition": 0.844917,
+          "probe": 1,
+          "references": 1.760417
+        },
+        {
+          "definition": 1.730917,
+          "probe": 0,
+          "references": 2.302917
+        },
+        {
+          "definition": 1.687417,
+          "probe": 1,
+          "references": 4.035041
+        },
+        {
+          "definition": 0.685041,
+          "probe": 0,
+          "references": 1.572125
+        },
+        {
+          "definition": 55.557334,
+          "probe": 1,
+          "references": 6.139417
+        },
+        {
+          "definition": 0.471875,
+          "probe": 0,
+          "references": 1.6295
+        },
+        {
+          "definition": 2.470292,
+          "probe": 1,
+          "references": 10.911208
+        },
+        {
+          "definition": 4.401583,
+          "probe": 0,
+          "references": 6.27575
+        },
+        {
+          "definition": 0.501458,
+          "probe": 1,
+          "references": 12.991542
+        },
+        {
+          "definition": 6.151792,
+          "probe": 0,
+          "references": 17.190708
+        },
+        {
+          "definition": 4.684958,
+          "probe": 1,
+          "references": 2.541875
+        },
+        {
+          "definition": 3.314083,
+          "probe": 0,
+          "references": 5.104584
+        },
+        {
+          "definition": 7.158042,
+          "probe": 1,
+          "references": 12.826459
+        },
+        {
+          "definition": 5.259542,
+          "probe": 0,
+          "references": 5.078833
+        },
+        {
+          "definition": 0.700667,
+          "probe": 1,
+          "references": 1.592375
+        },
+        {
+          "definition": 0.755166,
+          "probe": 0,
+          "references": 1.702375
+        },
+        {
+          "definition": 0.739166,
+          "probe": 1,
+          "references": 1.702417
+        },
+        {
+          "definition": 0.664792,
+          "probe": 0,
+          "references": 1.806292
+        },
+        {
+          "definition": 0.639042,
+          "probe": 1,
+          "references": 2.760208
+        },
+        {
+          "definition": 0.879541,
+          "probe": 0,
+          "references": 5.562958
+        },
+        {
+          "definition": 59.977459,
+          "probe": 1,
+          "references": 66.816917
+        },
+        {
+          "definition": 0.474584,
+          "probe": 0,
+          "references": 2.030458
+        },
+        {
+          "definition": 1.230166,
+          "probe": 1,
+          "references": 2.31275
+        },
+        {
+          "definition": 1.689417,
+          "probe": 0,
+          "references": 6.065041
+        },
+        {
+          "definition": 8.359917,
+          "probe": 1,
+          "references": 3.652709
+        }
+      ]
+    },
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 122.598834
+      },
+      "arm": "editor-native",
+      "cpuSeconds": 2.8845948749999994,
+      "editor": {
+        "initializeMs": 936.55425,
+        "workspaceReadyMs": 2810.792458
+      },
+      "elapsedMs": 18085.788667,
+      "memoryBytes": 1053658808,
+      "memorySamples": [
+        1053511352,
+        1053511352,
+        1053658808,
+        1053675192,
+        1053675192
+      ],
+      "round": 3,
+      "warm": [
+        {
+          "definition": 0.535958,
+          "probe": 0,
+          "references": 2.322917
+        },
+        {
+          "definition": 1.573417,
+          "probe": 1,
+          "references": 2.279917
+        },
+        {
+          "definition": 2.647916,
+          "probe": 0,
+          "references": 3.294417
+        },
+        {
+          "definition": 0.714792,
+          "probe": 1,
+          "references": 1.906
+        },
+        {
+          "definition": 0.893208,
+          "probe": 0,
+          "references": 1.528333
+        },
+        {
+          "definition": 0.505833,
+          "probe": 1,
+          "references": 1.766542
+        },
+        {
+          "definition": 1.090125,
+          "probe": 0,
+          "references": 1.796583
+        },
+        {
+          "definition": 0.675625,
+          "probe": 1,
+          "references": 2.071208
+        },
+        {
+          "definition": 0.714292,
+          "probe": 0,
+          "references": 1.916584
+        },
+        {
+          "definition": 0.762542,
+          "probe": 1,
+          "references": 1.7685
+        },
+        {
+          "definition": 0.77125,
+          "probe": 0,
+          "references": 1.825083
+        },
+        {
+          "definition": 0.685625,
+          "probe": 1,
+          "references": 2.071542
+        },
+        {
+          "definition": 2.813833,
+          "probe": 0,
+          "references": 3.004959
+        },
+        {
+          "definition": 2.446125,
+          "probe": 1,
+          "references": 2.583709
+        },
+        {
+          "definition": 0.666083,
+          "probe": 0,
+          "references": 1.846958
+        },
+        {
+          "definition": 0.729375,
+          "probe": 1,
+          "references": 2.62375
+        },
+        {
+          "definition": 0.899458,
+          "probe": 0,
+          "references": 5.212416
+        },
+        {
+          "definition": 6.53675,
+          "probe": 1,
+          "references": 3.817292
+        },
+        {
+          "definition": 0.795584,
+          "probe": 0,
+          "references": 2.384916
+        },
+        {
+          "definition": 0.666458,
+          "probe": 1,
+          "references": 2.041333
+        },
+        {
+          "definition": 2.158041,
+          "probe": 0,
+          "references": 4.294708
+        },
+        {
+          "definition": 17.711333,
+          "probe": 1,
+          "references": 9.088041
+        },
+        {
+          "definition": 0.680791,
+          "probe": 0,
+          "references": 1.416
+        },
+        {
+          "definition": 0.513209,
+          "probe": 1,
+          "references": 11.2455
+        },
+        {
+          "definition": 5.033416,
+          "probe": 0,
+          "references": 1.616541
+        },
+        {
+          "definition": 8.502666,
+          "probe": 1,
+          "references": 8.251583
+        },
+        {
+          "definition": 1.590166,
+          "probe": 0,
+          "references": 28.978541
+        },
+        {
+          "definition": 0.415,
+          "probe": 1,
+          "references": 1.663666
+        },
+        {
+          "definition": 0.429292,
+          "probe": 0,
+          "references": 1.011667
+        },
+        {
+          "definition": 0.453542,
+          "probe": 1,
+          "references": 1.392167
+        },
+        {
+          "definition": 0.860667,
+          "probe": 0,
+          "references": 5.003792
+        },
+        {
+          "definition": 3.431125,
+          "probe": 1,
+          "references": 2.770125
+        },
+        {
+          "definition": 5.210791,
+          "probe": 0,
+          "references": 10.588
+        },
+        {
+          "definition": 38.481375,
+          "probe": 1,
+          "references": 60.479833
+        },
+        {
+          "definition": 14.242834,
+          "probe": 0,
+          "references": 13.298541
+        },
+        {
+          "definition": 9.443625,
+          "probe": 1,
+          "references": 15.982208
+        },
+        {
+          "definition": 0.750834,
+          "probe": 0,
+          "references": 1.877542
+        },
+        {
+          "definition": 0.761875,
+          "probe": 1,
+          "references": 6.586916
+        },
+        {
+          "definition": 0.685,
+          "probe": 0,
+          "references": 3.997959
+        },
+        {
+          "definition": 0.70375,
+          "probe": 1,
+          "references": 6.586625
+        }
+      ]
+    },
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 458.029417
+      },
+      "arm": "editor-plus-index",
+      "cpuSeconds": 5.042341916666665,
+      "editor": {
+        "initializeMs": 778.405291,
+        "workspaceReadyMs": 2290.728291
+      },
+      "elapsedMs": 32160.455542,
+      "indexAttachMs": 9010.858125,
+      "memoryBytes": 983585232,
+      "memorySamples": [
+        983585232,
+        983585232,
+        983585232,
+        983585232,
+        983585232
+      ],
+      "round": 3,
+      "warm": [
+        {
+          "definition": 38.409875,
+          "probe": 0,
+          "references": 57.292625
+        },
+        {
+          "definition": 39.176542,
+          "probe": 1,
+          "references": 41.077875
+        },
+        {
+          "definition": 78.388458,
+          "probe": 0,
+          "references": 40.019625
+        },
+        {
+          "definition": 38.685875,
+          "probe": 1,
+          "references": 36.357333
+        },
+        {
+          "definition": 33.5095,
+          "probe": 0,
+          "references": 46.504875
+        },
+        {
+          "definition": 37.257125,
+          "probe": 1,
+          "references": 37.852292
+        },
+        {
+          "definition": 46.372541,
+          "probe": 0,
+          "references": 55.440458
+        },
+        {
+          "definition": 45.796208,
+          "probe": 1,
+          "references": 70.897958
+        },
+        {
+          "definition": 61.921,
+          "probe": 0,
+          "references": 36.4735
+        },
+        {
+          "definition": 36.819542,
+          "probe": 1,
+          "references": 46.860583
+        },
+        {
+          "definition": 29.710542,
+          "probe": 0,
+          "references": 33.153083
+        },
+        {
+          "definition": 51.578583,
+          "probe": 1,
+          "references": 30.326791
+        },
+        {
+          "definition": 36.198291,
+          "probe": 0,
+          "references": 169.006125
+        },
+        {
+          "definition": 72.4005,
+          "probe": 1,
+          "references": 43.045541
+        },
+        {
+          "definition": 40.6625,
+          "probe": 0,
+          "references": 34.968375
+        },
+        {
+          "definition": 43.088,
+          "probe": 1,
+          "references": 81.659042
+        },
+        {
+          "definition": 46.052667,
+          "probe": 0,
+          "references": 56.33475
+        },
+        {
+          "definition": 37.441542,
+          "probe": 1,
+          "references": 68.560916
+        },
+        {
+          "definition": 49.524459,
+          "probe": 0,
+          "references": 72.969167
+        },
+        {
+          "definition": 40.84575,
+          "probe": 1,
+          "references": 39.082917
+        },
+        {
+          "definition": 65.74875,
+          "probe": 0,
+          "references": 55.624083
+        },
+        {
+          "definition": 135.362666,
+          "probe": 1,
+          "references": 35.05625
+        },
+        {
+          "definition": 49.351375,
+          "probe": 0,
+          "references": 41.574958
+        },
+        {
+          "definition": 35.280333,
+          "probe": 1,
+          "references": 37.837583
+        },
+        {
+          "definition": 36.57175,
+          "probe": 0,
+          "references": 33.386083
+        },
+        {
+          "definition": 54.278792,
+          "probe": 1,
+          "references": 33.56375
+        },
+        {
+          "definition": 35.356084,
+          "probe": 0,
+          "references": 34.103375
+        },
+        {
+          "definition": 61.114041,
+          "probe": 1,
+          "references": 43.446583
+        },
+        {
+          "definition": 43.13825,
+          "probe": 0,
+          "references": 41.674291
+        },
+        {
+          "definition": 48.687625,
+          "probe": 1,
+          "references": 89.617625
+        },
+        {
+          "definition": 41.612,
+          "probe": 0,
+          "references": 43.269916
+        },
+        {
+          "definition": 45.440916,
+          "probe": 1,
+          "references": 46.4545
+        },
+        {
+          "definition": 77.825792,
+          "probe": 0,
+          "references": 37.610166
+        },
+        {
+          "definition": 33.391958,
+          "probe": 1,
+          "references": 39.540667
+        },
+        {
+          "definition": 37.945083,
+          "probe": 0,
+          "references": 62.418708
+        },
+        {
+          "definition": 56.320667,
+          "probe": 1,
+          "references": 50.450458
+        },
+        {
+          "definition": 41.758333,
+          "probe": 0,
+          "references": 55.883375
+        },
+        {
+          "definition": 40.319416,
+          "probe": 1,
+          "references": 46.365584
+        },
+        {
+          "definition": 42.37025,
+          "probe": 0,
+          "references": 52.176583
+        },
+        {
+          "definition": 34.926542,
+          "probe": 1,
+          "references": 42.57575
+        }
+      ]
+    },
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 592.038667
+      },
+      "arm": "editor-plus-index",
+      "cpuSeconds": 5.26411075,
+      "editor": {
+        "initializeMs": 1420.94175,
+        "workspaceReadyMs": 7613.296208
+      },
+      "elapsedMs": 54684.667917,
+      "indexAttachMs": 22384.561917,
+      "memoryBytes": 1134399952,
+      "memorySamples": [
+        1135546832,
+        1135546832,
+        1133711824,
+        1134399952,
+        1134383568
+      ],
+      "round": 4,
+      "warm": [
+        {
+          "definition": 158.501583,
+          "probe": 0,
+          "references": 115.389167
+        },
+        {
+          "definition": 38.265292,
+          "probe": 1,
+          "references": 71.780791
+        },
+        {
+          "definition": 128.089625,
+          "probe": 0,
+          "references": 98.117667
+        },
+        {
+          "definition": 92.228292,
+          "probe": 1,
+          "references": 71.328209
+        },
+        {
+          "definition": 36.469375,
+          "probe": 0,
+          "references": 90.568416
+        },
+        {
+          "definition": 79.544959,
+          "probe": 1,
+          "references": 46.105333
+        },
+        {
+          "definition": 208.4415,
+          "probe": 0,
+          "references": 95.643125
+        },
+        {
+          "definition": 103.519458,
+          "probe": 1,
+          "references": 42.215458
+        },
+        {
+          "definition": 87.259334,
+          "probe": 0,
+          "references": 43.738625
+        },
+        {
+          "definition": 68.989125,
+          "probe": 1,
+          "references": 64.178167
+        },
+        {
+          "definition": 125.941166,
+          "probe": 0,
+          "references": 86.922166
+        },
+        {
+          "definition": 70.963167,
+          "probe": 1,
+          "references": 110.079334
+        },
+        {
+          "definition": 116.732833,
+          "probe": 0,
+          "references": 37.576542
+        },
+        {
+          "definition": 87.29875,
+          "probe": 1,
+          "references": 66.401791
+        },
+        {
+          "definition": 205.585875,
+          "probe": 0,
+          "references": 84.82675
+        },
+        {
+          "definition": 60.900625,
+          "probe": 1,
+          "references": 31.696167
+        },
+        {
+          "definition": 61.877541,
+          "probe": 0,
+          "references": 40.481458
+        },
+        {
+          "definition": 56.012708,
+          "probe": 1,
+          "references": 34.729166
+        },
+        {
+          "definition": 41.314541,
+          "probe": 0,
+          "references": 62.814459
+        },
+        {
+          "definition": 118.265,
+          "probe": 1,
+          "references": 40.324042
+        },
+        {
+          "definition": 40.322792,
+          "probe": 0,
+          "references": 37.998375
+        },
+        {
+          "definition": 33.967541,
+          "probe": 1,
+          "references": 42.913042
+        },
+        {
+          "definition": 41.304875,
+          "probe": 0,
+          "references": 30.846125
+        },
+        {
+          "definition": 36.349334,
+          "probe": 1,
+          "references": 37.749875
+        },
+        {
+          "definition": 34.468292,
+          "probe": 0,
+          "references": 68.628083
+        },
+        {
+          "definition": 56.688458,
+          "probe": 1,
+          "references": 55.415958
+        },
+        {
+          "definition": 75.077916,
+          "probe": 0,
+          "references": 52.107333
+        },
+        {
+          "definition": 78.933375,
+          "probe": 1,
+          "references": 67.969042
+        },
+        {
+          "definition": 74.537916,
+          "probe": 0,
+          "references": 45.463667
+        },
+        {
+          "definition": 114.883,
+          "probe": 1,
+          "references": 122.280333
+        },
+        {
+          "definition": 51.591792,
+          "probe": 0,
+          "references": 60.7495
+        },
+        {
+          "definition": 102.773208,
+          "probe": 1,
+          "references": 79.390125
+        },
+        {
+          "definition": 55.0645,
+          "probe": 0,
+          "references": 40.736959
+        },
+        {
+          "definition": 43.295667,
+          "probe": 1,
+          "references": 48.776459
+        },
+        {
+          "definition": 64.747667,
+          "probe": 0,
+          "references": 41.489625
+        },
+        {
+          "definition": 58.980875,
+          "probe": 1,
+          "references": 69.147042
+        },
+        {
+          "definition": 65.958583,
+          "probe": 0,
+          "references": 79.253417
+        },
+        {
+          "definition": 67.361958,
+          "probe": 1,
+          "references": 54.480875
+        },
+        {
+          "definition": 51.702209,
+          "probe": 0,
+          "references": 69.73175
+        },
+        {
+          "definition": 46.603625,
+          "probe": 1,
+          "references": 42.375958
+        }
+      ]
+    },
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 489.064208
+      },
+      "arm": "editor-native",
+      "cpuSeconds": 3.1957370833333325,
+      "editor": {
+        "initializeMs": 1130.022792,
+        "workspaceReadyMs": 3424.28575
+      },
+      "elapsedMs": 23547.962459,
+      "memoryBytes": 879627840,
+      "memorySamples": [
+        880430656,
+        880610880,
+        879447616,
+        879627840,
+        879562304
+      ],
+      "round": 4,
+      "warm": [
+        {
+          "definition": 0.735125,
+          "probe": 0,
+          "references": 1.962292
+        },
+        {
+          "definition": 0.557791,
+          "probe": 1,
+          "references": 3.986417
+        },
+        {
+          "definition": 0.922708,
+          "probe": 0,
+          "references": 1.87325
+        },
+        {
+          "definition": 0.68425,
+          "probe": 1,
+          "references": 1.798584
+        },
+        {
+          "definition": 0.528708,
+          "probe": 0,
+          "references": 1.209834
+        },
+        {
+          "definition": 0.68525,
+          "probe": 1,
+          "references": 3.322417
+        },
+        {
+          "definition": 0.728,
+          "probe": 0,
+          "references": 2.235083
+        },
+        {
+          "definition": 0.725417,
+          "probe": 1,
+          "references": 2.392167
+        },
+        {
+          "definition": 0.595458,
+          "probe": 0,
+          "references": 1.77525
+        },
+        {
+          "definition": 2.810375,
+          "probe": 1,
+          "references": 2.190083
+        },
+        {
+          "definition": 0.741709,
+          "probe": 0,
+          "references": 1.877
+        },
+        {
+          "definition": 3.66325,
+          "probe": 1,
+          "references": 12.490833
+        },
+        {
+          "definition": 0.478208,
+          "probe": 0,
+          "references": 1.096583
+        },
+        {
+          "definition": 9.364916,
+          "probe": 1,
+          "references": 19.340875
+        },
+        {
+          "definition": 39.108416,
+          "probe": 0,
+          "references": 25.870917
+        },
+        {
+          "definition": 0.50075,
+          "probe": 1,
+          "references": 3.825417
+        },
+        {
+          "definition": 0.558417,
+          "probe": 0,
+          "references": 1.687583
+        },
+        {
+          "definition": 1.423542,
+          "probe": 1,
+          "references": 2.113917
+        },
+        {
+          "definition": 1.077166,
+          "probe": 0,
+          "references": 2.138791
+        },
+        {
+          "definition": 0.403792,
+          "probe": 1,
+          "references": 1.380458
+        },
+        {
+          "definition": 0.642125,
+          "probe": 0,
+          "references": 1.490625
+        },
+        {
+          "definition": 0.535375,
+          "probe": 1,
+          "references": 1.050708
+        },
+        {
+          "definition": 0.896583,
+          "probe": 0,
+          "references": 1.796291
+        },
+        {
+          "definition": 12.939834,
+          "probe": 1,
+          "references": 11.016
+        },
+        {
+          "definition": 0.809584,
+          "probe": 0,
+          "references": 30.086
+        },
+        {
+          "definition": 6.165209,
+          "probe": 1,
+          "references": 29.2585
+        },
+        {
+          "definition": 10.250333,
+          "probe": 0,
+          "references": 37.529667
+        },
+        {
+          "definition": 4.0685,
+          "probe": 1,
+          "references": 12.468792
+        },
+        {
+          "definition": 7.272125,
+          "probe": 0,
+          "references": 6.388416
+        },
+        {
+          "definition": 6.110833,
+          "probe": 1,
+          "references": 3.386
+        },
+        {
+          "definition": 25.237291,
+          "probe": 0,
+          "references": 23.701834
+        },
+        {
+          "definition": 8.798167,
+          "probe": 1,
+          "references": 4.064166
+        },
+        {
+          "definition": 6.905209,
+          "probe": 0,
+          "references": 2.859458
+        },
+        {
+          "definition": 1.302166,
+          "probe": 1,
+          "references": 2.407542
+        },
+        {
+          "definition": 5.255084,
+          "probe": 0,
+          "references": 6.457958
+        },
+        {
+          "definition": 0.796,
+          "probe": 1,
+          "references": 2.137042
+        },
+        {
+          "definition": 0.70525,
+          "probe": 0,
+          "references": 1.979125
+        },
+        {
+          "definition": 0.656334,
+          "probe": 1,
+          "references": 1.815584
+        },
+        {
+          "definition": 0.640125,
+          "probe": 0,
+          "references": 1.926209
+        },
+        {
+          "definition": 1.021458,
+          "probe": 1,
+          "references": 1.858625
+        }
+      ]
+    },
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 275.80075
+      },
+      "arm": "editor-native",
+      "cpuSeconds": 2.899093916666666,
+      "editor": {
+        "initializeMs": 1047.313833,
+        "workspaceReadyMs": 3796.699833
+      },
+      "elapsedMs": 23145.552042,
+      "memoryBytes": 991776368,
+      "memorySamples": [
+        991170160,
+        991776368,
+        991776368,
+        991907440,
+        992480880
+      ],
+      "round": 5,
+      "warm": [
+        {
+          "definition": 2.6825,
+          "probe": 0,
+          "references": 3.06
+        },
+        {
+          "definition": 1.26075,
+          "probe": 1,
+          "references": 2.050125
+        },
+        {
+          "definition": 2.103833,
+          "probe": 0,
+          "references": 1.359917
+        },
+        {
+          "definition": 3.066375,
+          "probe": 1,
+          "references": 6.844458
+        },
+        {
+          "definition": 1.166875,
+          "probe": 0,
+          "references": 3.84075
+        },
+        {
+          "definition": 0.750083,
+          "probe": 1,
+          "references": 4.381875
+        },
+        {
+          "definition": 4.883541,
+          "probe": 0,
+          "references": 3.396459
+        },
+        {
+          "definition": 4.382417,
+          "probe": 1,
+          "references": 2.720667
+        },
+        {
+          "definition": 1.109958,
+          "probe": 0,
+          "references": 3.748917
+        },
+        {
+          "definition": 0.737542,
+          "probe": 1,
+          "references": 1.404875
+        },
+        {
+          "definition": 0.666375,
+          "probe": 0,
+          "references": 2.269209
+        },
+        {
+          "definition": 0.698375,
+          "probe": 1,
+          "references": 1.629084
+        },
+        {
+          "definition": 0.74575,
+          "probe": 0,
+          "references": 1.90225
+        },
+        {
+          "definition": 5.073083,
+          "probe": 1,
+          "references": 16.513375
+        },
+        {
+          "definition": 0.684,
+          "probe": 0,
+          "references": 1.800125
+        },
+        {
+          "definition": 9.775083,
+          "probe": 1,
+          "references": 5.188875
+        },
+        {
+          "definition": 1.055791,
+          "probe": 0,
+          "references": 1.813791
+        },
+        {
+          "definition": 1.336541,
+          "probe": 1,
+          "references": 8.988083
+        },
+        {
+          "definition": 0.755208,
+          "probe": 0,
+          "references": 2.109792
+        },
+        {
+          "definition": 3.290875,
+          "probe": 1,
+          "references": 2.31175
+        },
+        {
+          "definition": 0.672458,
+          "probe": 0,
+          "references": 1.896291
+        },
+        {
+          "definition": 0.698208,
+          "probe": 1,
+          "references": 1.715125
+        },
+        {
+          "definition": 0.674834,
+          "probe": 0,
+          "references": 1.815291
+        },
+        {
+          "definition": 0.811208,
+          "probe": 1,
+          "references": 2.865166
+        },
+        {
+          "definition": 37.173459,
+          "probe": 0,
+          "references": 18.521917
+        },
+        {
+          "definition": 1.082083,
+          "probe": 1,
+          "references": 2.226292
+        },
+        {
+          "definition": 1.948542,
+          "probe": 0,
+          "references": 7.63375
+        },
+        {
+          "definition": 0.842041,
+          "probe": 1,
+          "references": 2.336167
+        },
+        {
+          "definition": 1.035,
+          "probe": 0,
+          "references": 2.611083
+        },
+        {
+          "definition": 0.843042,
+          "probe": 1,
+          "references": 6.820709
+        },
+        {
+          "definition": 19.140041,
+          "probe": 0,
+          "references": 8.241209
+        },
+        {
+          "definition": 4.485167,
+          "probe": 1,
+          "references": 11.477166
+        },
+        {
+          "definition": 21.963375,
+          "probe": 0,
+          "references": 33.587417
+        },
+        {
+          "definition": 2.11525,
+          "probe": 1,
+          "references": 2.705917
+        },
+        {
+          "definition": 5.028,
+          "probe": 0,
+          "references": 20.908166
+        },
+        {
+          "definition": 5.759291,
+          "probe": 1,
+          "references": 111.928167
+        },
+        {
+          "definition": 1.696209,
+          "probe": 0,
+          "references": 2.145333
+        },
+        {
+          "definition": 36.87275,
+          "probe": 1,
+          "references": 3.344625
+        },
+        {
+          "definition": 0.782667,
+          "probe": 0,
+          "references": 1.213334
+        },
+        {
+          "definition": 0.758834,
+          "probe": 1,
+          "references": 2.828625
+        }
+      ]
+    },
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 1415.392542
+      },
+      "arm": "editor-plus-index",
+      "cpuSeconds": 5.050541750000001,
+      "editor": {
+        "initializeMs": 1008.894625,
+        "workspaceReadyMs": 3275.157084
+      },
+      "elapsedMs": 38787.650041,
+      "indexAttachMs": 12300.737291,
+      "memoryBytes": 1017483752,
+      "memorySamples": [
+        1017483752,
+        1017483752,
+        1017483752,
+        1017483752,
+        1017483752
+      ],
+      "round": 5,
+      "warm": [
+        {
+          "definition": 51.7935,
+          "probe": 0,
+          "references": 35.439
+        },
+        {
+          "definition": 102.861459,
+          "probe": 1,
+          "references": 42.031958
+        },
+        {
+          "definition": 74.806917,
+          "probe": 0,
+          "references": 39.24225
+        },
+        {
+          "definition": 88.5925,
+          "probe": 1,
+          "references": 94.492958
+        },
+        {
+          "definition": 46.08375,
+          "probe": 0,
+          "references": 39.688125
+        },
+        {
+          "definition": 53.926084,
+          "probe": 1,
+          "references": 38.243375
+        },
+        {
+          "definition": 42.671834,
+          "probe": 0,
+          "references": 175.425958
+        },
+        {
+          "definition": 52.324166,
+          "probe": 1,
+          "references": 49.920958
+        },
+        {
+          "definition": 47.740083,
+          "probe": 0,
+          "references": 71.947
+        },
+        {
+          "definition": 35.494166,
+          "probe": 1,
+          "references": 42.800333
+        },
+        {
+          "definition": 74.206708,
+          "probe": 0,
+          "references": 36.758792
+        },
+        {
+          "definition": 40.159042,
+          "probe": 1,
+          "references": 42.7635
+        },
+        {
+          "definition": 71.842875,
+          "probe": 0,
+          "references": 45.321916
+        },
+        {
+          "definition": 45.872167,
+          "probe": 1,
+          "references": 39.999625
+        },
+        {
+          "definition": 54.110833,
+          "probe": 0,
+          "references": 83.309208
+        },
+        {
+          "definition": 43.864833,
+          "probe": 1,
+          "references": 46.064417
+        },
+        {
+          "definition": 74.378959,
+          "probe": 0,
+          "references": 57.808041
+        },
+        {
+          "definition": 41.575125,
+          "probe": 1,
+          "references": 59.044583
+        },
+        {
+          "definition": 47.916375,
+          "probe": 0,
+          "references": 62.005917
+        },
+        {
+          "definition": 37.53775,
+          "probe": 1,
+          "references": 45.915333
+        },
+        {
+          "definition": 43.406,
+          "probe": 0,
+          "references": 37.345833
+        },
+        {
+          "definition": 30.96475,
+          "probe": 1,
+          "references": 46.917542
+        },
+        {
+          "definition": 41.004125,
+          "probe": 0,
+          "references": 43.888042
+        },
+        {
+          "definition": 38.461208,
+          "probe": 1,
+          "references": 42.165792
+        },
+        {
+          "definition": 51.181375,
+          "probe": 0,
+          "references": 63.538125
+        },
+        {
+          "definition": 42.239458,
+          "probe": 1,
+          "references": 39.571583
+        },
+        {
+          "definition": 46.707208,
+          "probe": 0,
+          "references": 34.713708
+        },
+        {
+          "definition": 45.42425,
+          "probe": 1,
+          "references": 38.133875
+        },
+        {
+          "definition": 34.779334,
+          "probe": 0,
+          "references": 37.39075
+        },
+        {
+          "definition": 71.544917,
+          "probe": 1,
+          "references": 47.915209
+        },
+        {
+          "definition": 46.456792,
+          "probe": 0,
+          "references": 38.524584
+        },
+        {
+          "definition": 34.982375,
+          "probe": 1,
+          "references": 39.060417
+        },
+        {
+          "definition": 40.897,
+          "probe": 0,
+          "references": 38.072625
+        },
+        {
+          "definition": 38.668417,
+          "probe": 1,
+          "references": 36.188
+        },
+        {
+          "definition": 82.5365,
+          "probe": 0,
+          "references": 35.526584
+        },
+        {
+          "definition": 38.15125,
+          "probe": 1,
+          "references": 44.190875
+        },
+        {
+          "definition": 39.50975,
+          "probe": 0,
+          "references": 36.484375
+        },
+        {
+          "definition": 36.69625,
+          "probe": 1,
+          "references": 50.700583
+        },
+        {
+          "definition": 61.850125,
+          "probe": 0,
+          "references": 49.476917
+        },
+        {
+          "definition": 72.07175,
+          "probe": 1,
+          "references": 36.99925
+        }
+      ]
+    },
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 671.918959
+      },
+      "arm": "editor-plus-index",
+      "cpuSeconds": 5.1713914166666655,
+      "editor": {
+        "initializeMs": 1285.493708,
+        "workspaceReadyMs": 6836.853833
+      },
+      "elapsedMs": 45241.29825,
+      "indexAttachMs": 12358.287417,
+      "memoryBytes": 1248973408,
+      "memorySamples": [
+        1248973408,
+        1248973408,
+        1248973408,
+        1248973408,
+        1248973408
+      ],
+      "round": 6,
+      "warm": [
+        {
+          "definition": 32.555208,
+          "probe": 0,
+          "references": 103.709875
+        },
+        {
+          "definition": 49.020042,
+          "probe": 1,
+          "references": 33.9695
+        },
+        {
+          "definition": 41.324583,
+          "probe": 0,
+          "references": 56.287583
+        },
+        {
+          "definition": 62.981209,
+          "probe": 1,
+          "references": 48.205375
+        },
+        {
+          "definition": 34.416458,
+          "probe": 0,
+          "references": 137.8205
+        },
+        {
+          "definition": 46.971667,
+          "probe": 1,
+          "references": 29.565791
+        },
+        {
+          "definition": 59.858417,
+          "probe": 0,
+          "references": 37.278917
+        },
+        {
+          "definition": 55.651541,
+          "probe": 1,
+          "references": 43.576208
+        },
+        {
+          "definition": 37.703208,
+          "probe": 0,
+          "references": 77.34625
+        },
+        {
+          "definition": 108.175,
+          "probe": 1,
+          "references": 118.681333
+        },
+        {
+          "definition": 34.214708,
+          "probe": 0,
+          "references": 37.05575
+        },
+        {
+          "definition": 70.132833,
+          "probe": 1,
+          "references": 50.756125
+        },
+        {
+          "definition": 57.594,
+          "probe": 0,
+          "references": 67.242708
+        },
+        {
+          "definition": 123.858666,
+          "probe": 1,
+          "references": 81.680583
+        },
+        {
+          "definition": 39.844916,
+          "probe": 0,
+          "references": 68.057584
+        },
+        {
+          "definition": 34.9425,
+          "probe": 1,
+          "references": 35.55575
+        },
+        {
+          "definition": 36.709083,
+          "probe": 0,
+          "references": 38.292
+        },
+        {
+          "definition": 83.699125,
+          "probe": 1,
+          "references": 90.014542
+        },
+        {
+          "definition": 36.633166,
+          "probe": 0,
+          "references": 56.861583
+        },
+        {
+          "definition": 36.1885,
+          "probe": 1,
+          "references": 62.750292
+        },
+        {
+          "definition": 60.182667,
+          "probe": 0,
+          "references": 54.797583
+        },
+        {
+          "definition": 56.24425,
+          "probe": 1,
+          "references": 40.840833
+        },
+        {
+          "definition": 60.7645,
+          "probe": 0,
+          "references": 63.392166
+        },
+        {
+          "definition": 40.258667,
+          "probe": 1,
+          "references": 71.269208
+        },
+        {
+          "definition": 125.228208,
+          "probe": 0,
+          "references": 45.535459
+        },
+        {
+          "definition": 117.2295,
+          "probe": 1,
+          "references": 64.642791
+        },
+        {
+          "definition": 56.30625,
+          "probe": 0,
+          "references": 78.011584
+        },
+        {
+          "definition": 46.090917,
+          "probe": 1,
+          "references": 38.2765
+        },
+        {
+          "definition": 49.090542,
+          "probe": 0,
+          "references": 90.164916
+        },
+        {
+          "definition": 48.047917,
+          "probe": 1,
+          "references": 47.866375
+        },
+        {
+          "definition": 83.2835,
+          "probe": 0,
+          "references": 48.366667
+        },
+        {
+          "definition": 47.527208,
+          "probe": 1,
+          "references": 45.559625
+        },
+        {
+          "definition": 48.363833,
+          "probe": 0,
+          "references": 48.928416
+        },
+        {
+          "definition": 43.037459,
+          "probe": 1,
+          "references": 144.348708
+        },
+        {
+          "definition": 41.384417,
+          "probe": 0,
+          "references": 51.031917
+        },
+        {
+          "definition": 34.717375,
+          "probe": 1,
+          "references": 35.424
+        },
+        {
+          "definition": 44.869917,
+          "probe": 0,
+          "references": 41.55725
+        },
+        {
+          "definition": 48.181209,
+          "probe": 1,
+          "references": 45.911209
+        },
+        {
+          "definition": 43.519959,
+          "probe": 0,
+          "references": 41.489083
+        },
+        {
+          "definition": 37.294917,
+          "probe": 1,
+          "references": 38.791375
+        }
+      ]
+    },
+    {
+      "afterSave": {
+        "firstAfterSaveMs": 204.644333
+      },
+      "arm": "editor-native",
+      "cpuSeconds": 2.9995673333333333,
+      "editor": {
+        "initializeMs": 1181.643333,
+        "workspaceReadyMs": 4432.698125
+      },
+      "elapsedMs": 24217.284459,
+      "memoryBytes": 1145884440,
+      "memorySamples": [
+        1145868056,
+        1145851672,
+        1145884440,
+        1146359576,
+        1146392344
+      ],
+      "round": 6,
+      "warm": [
+        {
+          "definition": 3.104208,
+          "probe": 0,
+          "references": 21.584791
+        },
+        {
+          "definition": 0.774541,
+          "probe": 1,
+          "references": 2.363209
+        },
+        {
+          "definition": 0.739416,
+          "probe": 0,
+          "references": 7.121208
+        },
+        {
+          "definition": 0.695167,
+          "probe": 1,
+          "references": 1.692833
+        },
+        {
+          "definition": 0.977125,
+          "probe": 0,
+          "references": 2.275666
+        },
+        {
+          "definition": 0.713125,
+          "probe": 1,
+          "references": 1.84175
+        },
+        {
+          "definition": 5.619834,
+          "probe": 0,
+          "references": 2.604709
+        },
+        {
+          "definition": 0.44575,
+          "probe": 1,
+          "references": 1.711875
+        },
+        {
+          "definition": 0.625333,
+          "probe": 0,
+          "references": 1.325458
+        },
+        {
+          "definition": 0.42625,
+          "probe": 1,
+          "references": 1.646167
+        },
+        {
+          "definition": 0.638291,
+          "probe": 0,
+          "references": 1.588583
+        },
+        {
+          "definition": 2.079917,
+          "probe": 1,
+          "references": 7.963334
+        },
+        {
+          "definition": 0.447625,
+          "probe": 0,
+          "references": 0.782042
+        },
+        {
+          "definition": 1.374875,
+          "probe": 1,
+          "references": 19.44775
+        },
+        {
+          "definition": 0.643208,
+          "probe": 0,
+          "references": 2.002708
+        },
+        {
+          "definition": 0.730917,
+          "probe": 1,
+          "references": 1.664875
+        },
+        {
+          "definition": 14.476083,
+          "probe": 0,
+          "references": 21.031083
+        },
+        {
+          "definition": 0.73075,
+          "probe": 1,
+          "references": 1.888625
+        },
+        {
+          "definition": 0.476917,
+          "probe": 0,
+          "references": 1.306792
+        },
+        {
+          "definition": 0.676958,
+          "probe": 1,
+          "references": 1.812333
+        },
+        {
+          "definition": 0.468166,
+          "probe": 0,
+          "references": 1.36075
+        },
+        {
+          "definition": 0.492583,
+          "probe": 1,
+          "references": 1.098416
+        },
+        {
+          "definition": 0.509125,
+          "probe": 0,
+          "references": 1.828209
+        },
+        {
+          "definition": 0.796875,
+          "probe": 1,
+          "references": 2.467291
+        },
+        {
+          "definition": 0.465375,
+          "probe": 0,
+          "references": 0.835084
+        },
+        {
+          "definition": 0.405875,
+          "probe": 1,
+          "references": 0.859709
+        },
+        {
+          "definition": 0.808209,
+          "probe": 0,
+          "references": 1.708041
+        },
+        {
+          "definition": 0.477417,
+          "probe": 1,
+          "references": 0.937625
+        },
+        {
+          "definition": 8.197667,
+          "probe": 0,
+          "references": 32.949708
+        },
+        {
+          "definition": 3.659541,
+          "probe": 1,
+          "references": 13.290875
+        },
+        {
+          "definition": 5.450792,
+          "probe": 0,
+          "references": 5.69
+        },
+        {
+          "definition": 27.101833,
+          "probe": 1,
+          "references": 57.012125
+        },
+        {
+          "definition": 64.773333,
+          "probe": 0,
+          "references": 33.077709
+        },
+        {
+          "definition": 3.734667,
+          "probe": 1,
+          "references": 37.326
+        },
+        {
+          "definition": 26.3165,
+          "probe": 0,
+          "references": 28.006917
+        },
+        {
+          "definition": 1.674375,
+          "probe": 1,
+          "references": 2.321958
+        },
+        {
+          "definition": 1.040459,
+          "probe": 0,
+          "references": 35.729333
+        },
+        {
+          "definition": 1.277833,
+          "probe": 1,
+          "references": 4.415
+        },
+        {
+          "definition": 1.353875,
+          "probe": 0,
+          "references": 7.328333
+        },
+        {
+          "definition": 17.01625,
+          "probe": 1,
+          "references": 3.375834
+        }
+      ]
+    }
+  ],
+  "fixture": {
+    "corpus": "x-tools",
+    "manifestSHA256": "e841fecd319372d3c91243a4409438fad63b3814cd604806e35a6a3833540c44",
+    "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
+  },
+  "format": 1,
+  "harnessSHA256": "f224feb7ec89debb77a11aacec12275366b807ad9405894825bc9c499cc14f79",
+  "oracleSHA256": "1e7e89aa9dd37af1446c684f40518ede13205ea16b0e261783bd5ff1d15b4e8f",
+  "platform": {
+    "arch": "arm64",
+    "os": "Darwin"
+  },
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "07e6006ec4b3ecbe4644d1b75b06b76839979cfd649ada0a664bab06f689d638"
+  },
+  "queriesPerProbe": 20,
+  "rounds": 6,
+  "tools": {
+    "backendExecutableSHA256": "e03dc7939186734c750779a3ed596b50165b91aefb17c8a9e7c0da8b59063a13",
+    "goExecutableSHA256": "05f88ad8cc1e19f455104bd936e255e9ac9acf7b7725df96fb59e7260b425252",
+    "goVersion": "go1.27.4"
+  }
+}
