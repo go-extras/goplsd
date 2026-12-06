@@ -125,6 +125,23 @@ jobs:
           GOPROXY: "off"
           GOSUMDB: "off"
         run: bash scripts/check-go.sh test
+      - name: Test artifact store recovery on a full file system
+        if: runner.os == 'Linux' && matrix.go == needs.policy.outputs.current
+        env:
+          GOPROXY: "off"
+          GOSUMDB: "off"
+        run: |
+          test_fs=$(mktemp -d "$RUNNER_TEMP/goplsd-enospc-XXXXXX")
+          cleanup() {
+            if mountpoint -q "$test_fs"; then
+              sudo -n umount "$test_fs"
+            fi
+            rmdir "$test_fs"
+          }
+          trap cleanup EXIT
+          sudo -n mount -t tmpfs -o "size=4m,mode=0700,uid=$(id -u),gid=$(id -g),nodev,nosuid,noexec" tmpfs "$test_fs"
+          GOPLSD_TEST_SMALL_FILESYSTEM="$test_fs" go test -p=1 -count=1 -v \
+            -run 'FileSystemIsFull|StorageFailure' ./internal/artifactstore ./internal/service
       - name: Build and exercise the native CLI
         env:
           GOPROXY: "off"
