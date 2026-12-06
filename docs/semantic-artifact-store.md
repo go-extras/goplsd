@@ -45,6 +45,14 @@ for resident index groups, and `artifactStore` with the saved, dropped, and
 failed payload counts. Nothing removes old databases or payloads yet; delete
 the directory while the service is stopped to reset it.
 
+`TestIndexedMCPRestoresArtifactsAfterRestart` runs two service lifetimes over
+one store and requires the second to answer without type checks. With the
+qualified backend selected through `GOPLSD_TEST_PRIVATE_GOPLS`,
+`TestIndexedMCPDifferentialEditsAfterStoreRestore` restarts the native
+differential fixture over a filled store, compares the restored answers of two
+linked worktrees with gopls, and then repeats the package-body and dependency
+API edits of `TestIndexedMCPDifferentialEdits`.
+
 ## Files and ownership
 
 `Open` takes an absolute directory that must already be private to the
