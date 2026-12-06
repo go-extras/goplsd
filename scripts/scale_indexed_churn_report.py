@@ -42,6 +42,35 @@ def slope(points):
     return sum((x - x_mean) * (y - y_mean) for x, y in points) / denominator
 
 
+def summarize_store(disk, final_service):
+    observations = disk["observations"]
+    phases = [row for row in observations if row["phase"] != "churn"]
+    if [row["phase"] for row in phases] != ["begin", "end", "after-idle"]:
+        raise ValueError("store observation lacks ordered begin, end, and post-idle snapshots")
+    peak = disk["peakBytes"]
+    after_stop = disk["afterStopBytes"]
+    if disk["samples"] < 1 or disk["intervalSeconds"] <= 0 or peak.get("total", 0) <= 0:
+        raise ValueError("store observation lacks periodic file samples")
+    observed = [row["bytes"] for row in observations] + [after_stop]
+    for sizes in observed:
+        if sizes.get("total") != sum(size for kind, size in sizes.items() if kind != "total"):
+            raise ValueError("store file sample total does not match its components")
+    if after_stop.get("db", 0) <= 0:
+        raise ValueError("store observation lacks a database after shutdown")
+    return {
+        "sampleIntervalSeconds": disk["intervalSeconds"],
+        "periodicSamples": disk["samples"],
+        "periodicPeakBytes": peak,
+        "observedPeakTotalBytes": max(peak["total"], *(sizes["total"] for sizes in observed)),
+        "phaseFileBytes": {row["phase"]: row["bytes"] for row in phases},
+        "afterStopBytes": after_stop,
+        "beginSaved": phases[0]["counters"]["saved"],
+        "writerAfterIdle": phases[-1]["counters"],
+        "finalWriter": final_service["artifactStore"],
+        "finalStoreErrors": final_service["storeErrors"],
+    }
+
+
 def summarize(raw, *, smoke=False):
     if raw.get("status") != "complete":
         raise ValueError("churn observation is not complete")
@@ -122,7 +151,7 @@ def summarize(raw, *, smoke=False):
     observed_peaks.extend(sample["memory"]["bytes"] for sample in idle)
     retained = [phase["service"].get("retainedGraphBytes") for phase in phases]
     retained = [value for value in retained if value is not None]
-    return {
+    summary = {
         "qualified": not smoke,
         "observationSHA256": None,
         "corpus": raw["corpus"],
@@ -171,6 +200,9 @@ def summarize(raw, *, smoke=False):
             "mathematical absence of unbounded growth."
         ),
     }
+    if "artifactStoreDisk" in raw:
+        summary["artifactStoreDisk"] = summarize_store(raw["artifactStoreDisk"], raw["finalService"])
+    return summary
 
 
 def main():

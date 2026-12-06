@@ -57,6 +57,34 @@ class ChurnTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "successor generation"):
             churn.check_generation(Client(), previous)
 
+    def test_store_peak_uses_concurrent_file_sizes(self):
+        writer = {"saved": 12, "failed": 0, "dropped": 0, "pending": 0}
+        disk = {
+            "observations": [
+                {"phase": "begin", "bytes": {"db": 100, "db-wal": 50, "total": 150},
+                 "counters": {**writer, "saved": 6}},
+                {"phase": "end", "bytes": {"db": 130, "db-wal": 75, "total": 205}, "counters": writer},
+                {"phase": "after-idle", "bytes": {"db": 150, "db-wal": 60, "total": 210}, "counters": writer},
+            ],
+            "peakBytes": {"db": 150, "db-wal": 100, "total": 200},
+            "afterStopBytes": {"db": 150, "total": 150},
+            "samples": 20,
+            "intervalSeconds": 0.05,
+        }
+        service = {"artifactStore": writer, "storeErrors": 0}
+        summary = report.summarize_store(disk, service)
+        self.assertEqual(summary["observedPeakTotalBytes"], 210)
+        self.assertEqual(summary["periodicPeakBytes"]["total"], 200)
+        self.assertEqual(summary["beginSaved"], 6)
+        self.assertEqual(summary["afterStopBytes"], {"db": 150, "total": 150})
+
+        disk["observations"][1]["bytes"]["total"] = 250
+        with self.assertRaisesRegex(ValueError, "total does not match"):
+            report.summarize_store(disk, service)
+        disk["observations"].pop()
+        with self.assertRaisesRegex(ValueError, "ordered begin, end, and post-idle"):
+            report.summarize_store(disk, service)
+
     def test_report_requires_every_worktree_and_summarizes_memory(self):
         service = {
             "indexedContexts": 10,

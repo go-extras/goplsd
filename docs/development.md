@@ -204,6 +204,12 @@ python3 scripts/scale_indexed_churn_report.py "$churn_raw" \
   --output "$churn_summary"
 ```
 
+Add `--experimental-artifact-store` to the churn command to enable SQLite in
+the owned runtime directory. The driver samples database and WAL file sizes
+every 50 ms and records sizes and writer counters at each workload phase. The
+report gives the largest sampled directory total and the file sizes after
+shutdown.
+
 Both reducers reject incomplete topology, missing semantic digests, shortened
 windows, absent worktrees, inconsistent generations, and missing natural memory
 samples. Darwin reports total process-tree physical footprint; Linux reports
