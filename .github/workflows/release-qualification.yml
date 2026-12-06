@@ -118,3 +118,50 @@ jobs:
           path: dist/acceptance.json
           if-no-files-found: error
           retention-days: 90
+
+  provenance:
+    name: Attest the qualified release archives, checksums and inventory
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.macos-signing
+    needs: acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: qualified-release-inventory
+          path: ${{ runner.temp }}/inventory
+      - name: Select the exact accepted archive and inventory digests
+        run: |
+          python3 scripts/release_provenance.py subjects \
+            --inventory "$RUNNER_TEMP/inventory/acceptance.json" \
+            --revision "$GITHUB_SHA" --output "$RUNNER_TEMP/provenance-subjects.txt"
+      - name: Attest the qualified bytes
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/provenance-subjects.txt
+          create-storage-record: false
+      - name: Preserve the signed provenance bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify "$RUNNER_TEMP/inventory/acceptance.json" \
+            --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+            --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release-qualification.yml@$GITHUB_REF" \
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
+            --signer-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          cp "$BUNDLE" "$RUNNER_TEMP/qualification.intoto.jsonl"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualified-release-provenance
+          path: ${{ runner.temp }}/qualification.intoto.jsonl
+          if-no-files-found: error
+          retention-days: 90

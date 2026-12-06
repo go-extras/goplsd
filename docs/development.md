@@ -444,8 +444,10 @@ scheduled qualifications and local builds remain unsigned and do not contact
 Apple. The package job first reproduces unsigned bytes, then signs both macOS
 executables, regenerates the backend and archive inventories, and notarizes the
 final ZIP. Fresh native jobs validate publisher identity, Apple notarization,
-quarantined execution and installed lifecycle before acceptance. Publication
-uses those exact qualified bytes without rebuilding or signing again. The
+quarantined execution and installed lifecycle before acceptance. Release
+qualification then attests the five archives, the checksums, and the acceptance
+inventory. Publication verifies that provenance and uses those exact qualified
+bytes without rebuilding or signing again. The
 [release policy](releases.md) documents setup, rotation and the retained unsigned
 provenance; `scripts/macos_release.py` owns the native signing/verification stage.
 
