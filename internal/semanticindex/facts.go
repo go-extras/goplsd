@@ -358,11 +358,18 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 	result.sourceExports = result.sourceExports || needsSourceExports(pkg)
 	if !result.sourceExports {
 		var encoded bytes.Buffer
-		if err := writeLocalExport(&encoded, b.fset, pkg); err != nil {
+		err := writeLocalExport(&encoded, b.fset, pkg)
+		switch {
+		case errors.Is(err, errArtifactLayout):
+			// The package still has checked facts. If a future Go
+			// representation exceeds our bounds, import it from source.
+			result.sourceExports = true
+		case err != nil:
 			return nil, err
+		default:
+			result.exports = encoded.Bytes()
+			b.stats.SerialBytes += int64(len(result.exports))
 		}
-		result.exports = encoded.Bytes()
-		b.stats.SerialBytes += int64(len(result.exports))
 	}
 	b.stats.elapsed("export-serialization", start)
 	if info != nil {

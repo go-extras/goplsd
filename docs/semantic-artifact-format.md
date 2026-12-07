@@ -83,8 +83,12 @@ and one or two numeric components. A component records its representation
 as a decimal integer, a reduced fraction, or a hexadecimal binary float
 with its precision. The ordinary indexed export follows the records. The
 decoder inserts the precise constants in the incomplete package scope
-before decoding the remaining declarations into that same scope. The
-ordinary compiler archives are read directly.
+before decoding the remaining declarations into that same scope. If an
+exact number exceeds the record's bounds, the index keeps the package's
+checked facts and imports its types from source when needed.
+
+Compiler archives are read directly because Go's unified export format
+already preserves rational constants.
 
 The same local export bytes are used for in-memory reuse and SQLite
 restore. Indexed navigation still reads physical declaration ranges
