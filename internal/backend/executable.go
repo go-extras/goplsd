@@ -21,7 +21,16 @@ import (
 )
 
 const (
+	// executableTimeout bounds each recheck of the executable's identity.
 	executableTimeout = 5 * time.Second
+	// versionProbeTimeout bounds the version subprocess. On a host with every
+	// processor busy, a child can wait seconds to be scheduled while using
+	// almost no CPU, so it gets the bound of the daemon's other version
+	// probes rather than that of an in-process read.
+	versionProbeTimeout = 15 * time.Second
+	// inspectionTimeout bounds a whole inspection: the identity reads and the
+	// version subprocess.
+	inspectionTimeout = executableTimeout + versionProbeTimeout
 	maxExecutableSize = 256 << 20
 	maxVersionOutput  = 8 << 10
 	goplsModulePath   = "golang.org/x/tools/gopls"
@@ -65,7 +74,7 @@ func (e *Executable) SHA256() string { return hex.EncodeToString(e.digest[:]) }
 // process environment; a nonnil environment is copied for the version probe.
 // It does not start a backend service.
 func InspectExecutable(ctx context.Context, path string, environment []string) (*Executable, error) {
-	ctx, cancel := context.WithTimeout(ctx, executableTimeout)
+	ctx, cancel := context.WithTimeout(ctx, inspectionTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, executableError(ctx, contract.CodeBackendFailure, err)
@@ -256,7 +265,7 @@ func parseVersionOutput(output string) (Release, error) {
 }
 
 func probeVersion(ctx context.Context, path string, environment []string) (string, error) {
-	boundedCtx, cancel := context.WithTimeout(ctx, executableTimeout)
+	boundedCtx, cancel := context.WithTimeout(ctx, versionProbeTimeout)
 	defer cancel()
 	output := &versionOutput{cancel: cancel}
 	// #nosec G204 G702 -- The caller explicitly selected this build-qualified executable; the sole argument is fixed and no shell is used.

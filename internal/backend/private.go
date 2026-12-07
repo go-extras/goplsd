@@ -37,7 +37,7 @@ type Manifest struct {
 // InspectManagedExecutable accepts only the separately built, pinned private
 // variant. Stock qualification remains unchanged and cannot silently opt in.
 func InspectManagedExecutable(ctx context.Context, path, manifestPath string, environment []string) (*Executable, error) {
-	ctx, cancel := context.WithTimeout(ctx, executableTimeout)
+	ctx, cancel := context.WithTimeout(ctx, inspectionTimeout)
 	defer cancel()
 	if !filepath.IsAbs(path) || !filepath.IsAbs(manifestPath) {
 		return nil, executableError(ctx, contract.CodeInvalidConfiguration, nil)
