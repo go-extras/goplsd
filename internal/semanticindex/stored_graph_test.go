@@ -107,6 +107,49 @@ func graphAttach(t *testing.T, persister *Persister, root string) (*Engine, Publ
 	return engine, publication, err
 }
 
+// explainGraphScope logs which path of the stored graph falls outside the
+// fixture's scope, for a restart that did not use the graph.
+func explainGraphScope(t *testing.T, store *memoryStore, root, dependency string) {
+	t.Helper()
+	toolchain, err := toolchainEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := []string{dependency}
+	for _, entry := range toolchain {
+		roots = append(roots, entry[strings.Index(entry, "=")+1:])
+	}
+	resolved := make(physicalPaths)
+	for _, scope := range append([]string{root}, roots...) {
+		physical, ok := resolved.resolve(scope)
+		t.Logf("scope %q resolves to %q (%v)", scope, physical, ok)
+	}
+	for _, key := range storedGraphKeys(store) {
+		order, err := decodeStoredGraph(store.payloads[key], 0)
+		if err != nil {
+			t.Logf("graph %s: %v", key, err)
+			continue
+		}
+		if withinGraphScope(root, roots, order) {
+			t.Logf("graph %s lies within the fixture's scope", key)
+		}
+		for _, pkg := range order {
+			paths := []string{pkg.Dir}
+			for module := pkg.Module; module != nil; module = module.Replace {
+				paths = append(paths, module.GoMod)
+			}
+			for _, path := range paths {
+				if path == "" || withinGraphScope(root, roots, []packageInput{{Dir: path}}) {
+					continue
+				}
+				physical, ok := resolved.resolve(path)
+				t.Logf("%s: %q resolves to %q (%v), outside the scope", pkg.ImportPath, path, physical, ok)
+				return
+			}
+		}
+	}
+}
+
 func storedGraphKeys(store *memoryStore) []string {
 	var keys []string
 	for _, key := range store.keys() {
@@ -132,6 +175,7 @@ func TestRestartInventoriesTheStoredGraphBesideGoList(t *testing.T) {
 	restarted, saved, got := graphLifetime(t, store, root)
 	if restarted.StoredGraphs != 1 || restarted.StoredGraphMisses != 0 || restarted.MetadataJobs != 1 ||
 		restarted.TypeChecks != 0 || saved.GraphsSaved != 0 {
+		explainGraphScope(t, store, root, dependency)
 		t.Fatalf("restart from the stored graph %+v saved %+v", restarted, saved)
 	}
 	if !reflect.DeepEqual(got, want) {
