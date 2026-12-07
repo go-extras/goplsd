@@ -42,9 +42,11 @@ MAXIMUM_MEMORY_RATIO = 1.10
 # Steady memory follows the #44 harness: settle, then the median of samples.
 MEMORY_SETTLE_SECONDS, MEMORY_SAMPLES = 3, 5
 # What the measured restart finds in the store the previous life filled:
-# all of it; a deterministic half of the payloads removed, as eviction
-# would; the same half damaged, so its checksums fail; or every payload
-# under a key no package can have, as a store filled by another project.
+# all of it; about half of the payloads removed, as eviction would; that
+# half damaged, so its checksums fail; or every payload under a key no
+# package can have, as a store filled by another project. Artifact keys
+# include the profile, and with it each arm's own build cache path, so the
+# half is a different pseudo-random set of packages in every restart.
 FULL, EVICTED, CORRUPT, UNRELATED = "full", "evicted", "corrupt", "unrelated"
 STORE_STATES = (FULL, EVICTED, CORRUPT, UNRELATED)
 DAMAGED_FRACTION = 0.5
@@ -70,7 +72,7 @@ def store_bytes(path):
 
 
 def damaged(key, fraction=DAMAGED_FRACTION):
-    """Select a stable fraction of keys, the same in every arm and pair."""
+    """Select a fraction of keys by digest; a key is always selected alike."""
     return int.from_bytes(hashlib.sha256(key.encode()).digest()[:4], "big") < fraction * 2**32
 
 

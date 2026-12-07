@@ -107,12 +107,13 @@ python3 scripts/scale_index_restart_store.py report "$raw"
 ```
 
 `--store-state` changes the filled store before the measured restart:
-`evicted` removes a fixed half of the payloads with their use rows,
-`corrupt` flips one byte in the same half so their checksums fail, and
+`evicted` removes about half of the payloads with their use rows,
+`corrupt` flips one byte in that half so their checksums fail, and
 `unrelated` renames every key, as a store filled by another project. The
-half is chosen by key digest, so every pair and both builds lose the same
-payloads. Such a run reports the savings with the verdict `SUPPLEMENTAL`;
-only the default `full` decides the criteria.
+half is chosen by key digest. Keys include the profile, and with it the
+arm's own build cache path, so every restart loses a different
+pseudo-random half of the packages. Such a run reports the savings with the
+verdict `SUPPLEMENTAL`; only the default `full` decides the criteria.
 
 On macOS, set `TMPDIR=/private/tmp` for short, private socket paths.
 Use `--cache-parent "$cache_volume"` to place the per-arm Go build cache
