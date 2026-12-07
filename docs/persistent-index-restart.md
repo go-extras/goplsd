@@ -976,8 +976,9 @@ each cell.
 
 Both builds pass the restart rule. Every enabled observation recorded
 829 payload hits, one accepted stored graph, zero store errors, and
-zero type checks. The builds ran sequentially, with median one-minute
-load 9.83 and 2.91 in their respective run windows. The absolute
+zero type checks. The builds ran sequentially. The median one-minute
+load, from the `before` and `after` samples of each arm in the restart
+records, was 9.21 for `9022ab0` and 3.05 for `21df37f`. The absolute
 cross-build timings are descriptive.
 
 - `9022ab0` [raw](../research/qualification/results/restart-store-ptah-linux-amd64-9022ab0.json) and [summary](../research/qualification/results/restart-store-ptah-linux-amd64-9022ab0-summary.json).
