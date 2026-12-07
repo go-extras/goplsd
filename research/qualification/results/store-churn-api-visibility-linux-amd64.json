@@ -1,0 +1,42 @@
+{
+  "artifactStore": false,
+  "brokerSHA256": "5d3aa22dd2c26568dd3c6e9bbbd9a5f23d88f58e316bcc897e47f0139a113a99",
+  "checks": {
+    "definitionResolves": true,
+    "referencesIncludeDependent": true,
+    "sameContext": true,
+    "successorGeneration": true
+  },
+  "corpus": "x-tools",
+  "definition": [
+    [
+      "go/packages/visit.go",
+      109
+    ]
+  ],
+  "expected": {
+    "declaration": [
+      "go/packages/visit.go",
+      109
+    ],
+    "reference": [
+      "go/ssa/ssautil/load.go",
+      190
+    ]
+  },
+  "generationAfter": 2,
+  "generationBefore": 1,
+  "lineIndexBase": 0,
+  "passed": true,
+  "references": [
+    [
+      "go/packages/visit.go",
+      109
+    ],
+    [
+      "go/ssa/ssautil/load.go",
+      190
+    ]
+  ],
+  "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372"
+}

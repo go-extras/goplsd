@@ -765,8 +765,8 @@ summary to the same correctness, CPU, and memory results from Actions.
 
 This pair ran the enabled arm followed by the disabled arm in a Linux
 amd64 container with six CPUs and 12 GiB. Both used the same broker and
-harness from `5dfa705`, Go 1.27.4, and `golang/tools` at `1f9922d`. Ten agents and
-one editor completed the two-hour edit window and 15-minute idle. The
+harness from `5dfa705`, Go 1.27.4, and `golang/tools` at `1f9922d`.
+Ten agents and one editor completed the two-hour edit window and 15-minute idle. The
 enabled arm verified 6,433 edits and the disabled arm verified 6,428.
 Both verified all ten agents and the editor overlay again after idle.
 
@@ -790,6 +790,13 @@ instead used 580.5 MiB off and 543.3 MiB on. Both arms had one native
 backend at both phases. The role split shows where the gap appeared.
 Its cause remains open, and the decision still uses whole-tree PSS.
 
+The [load trace](../research/qualification/results/store-churn-comment-first-linux-amd64-load.json)
+contains 272 samples per arm at 30-second intervals, including setup
+and shutdown. The reported one-minute load median, nearest-rank p95, and
+peak were 1.92, 5.59, and 11.03 with the store on and 2.23, 7.18,
+and 9.65 with it off. This describes the surrounding system load across
+each arm. The registered comparison keeps all observations.
+
 The enabled writer saved 3,254 payloads during edits and ended with zero
 failed, dropped, or pending saves. Store files peaked at 452.6 MiB and
 settled at 443.6 MiB after shutdown. The database grew by 216.3 MiB/h,
@@ -801,6 +808,17 @@ journal status.
 The [public raw files and registered reduction](../research/qualification/results/README.md)
 retain the first pair and its failed check. The reverse-order comparison,
 API edits, and eviction at the payload ceiling remain open.
+
+### Cross-package API visibility smoke
+
+A separate in-memory indexed probe adds an exported function to
+`go/packages/visit.go` and a reference to it from
+`go/ssa/ssautil/load.go`. The same indexed context advances from
+generation 1 to 2. Definition resolves to the new declaration, and
+references return both the declaration and dependent-package use. This
+probe checks cross-package visibility outside the timed experiments.
+The [recorded locations and checks](../research/qualification/results/store-churn-api-visibility-linux-amd64.json)
+use source-relative paths and zero-based line numbers.
 
 ### Decision rule for sustained edits with a full store
 
