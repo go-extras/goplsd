@@ -1,0 +1,184 @@
+{
+  "arms": {
+    "indexed-batch": {
+      "attachCPUSeconds": {
+        "maximum": 88.84972820833333,
+        "median": 86.083058375,
+        "minimum": 73.76959787499999
+      },
+      "attachTotalMs": {
+        "maximum": 96786.098501,
+        "median": 95333.099291,
+        "minimum": 87740.983292
+      },
+      "indexedInventoryScans": {
+        "maximum": 100,
+        "median": 100,
+        "minimum": 100
+      },
+      "indexedInventorySeeds": {
+        "maximum": 0,
+        "median": 0,
+        "minimum": 0
+      },
+      "metadataJobs": {
+        "maximum": 20,
+        "median": 20,
+        "minimum": 20
+      },
+      "observations": 5,
+      "peakPerProcessFDs": {
+        "maximum": 215,
+        "median": 211,
+        "minimum": 209
+      },
+      "sampledPeakPhysicalFootprintMiB": {
+        "maximum": 652.4419631958008,
+        "median": 610.6343383789062,
+        "minimum": 566.6966781616211
+      },
+      "steadyPhysicalFootprintMiB": {
+        "maximum": 524.8516693115234,
+        "median": 517.2735214233398,
+        "minimum": 510.4454650878906
+      },
+      "typeChecks": {
+        "maximum": 864,
+        "median": 864,
+        "minimum": 864
+      },
+      "verifiedQueryPairs": 500,
+      "warmCPUSeconds": {
+        "maximum": 5.50548370833333,
+        "median": 4.88573375,
+        "minimum": 4.551917791666668
+      },
+      "warmP50Ms": {
+        "maximum": 167.18927150000002,
+        "median": 152.021979,
+        "minimum": 138.9208125
+      },
+      "warmP95Ms": {
+        "maximum": 194.141583,
+        "median": 178.66225,
+        "minimum": 170.147416
+      }
+    },
+    "shared-gopls": {
+      "attachCPUSeconds": {
+        "maximum": 200.74046479166665,
+        "median": 184.14157237499998,
+        "minimum": 162.82595408333333
+      },
+      "attachTotalMs": {
+        "maximum": 110990.788458,
+        "median": 107092.182791,
+        "minimum": 99843.057499
+      },
+      "observations": 5,
+      "peakPerProcessFDs": {
+        "maximum": 137,
+        "median": 101,
+        "minimum": 39
+      },
+      "sampledPeakPhysicalFootprintMiB": {
+        "maximum": 12468.714042663574,
+        "median": 11881.276084899902,
+        "minimum": 11234.338172912598
+      },
+      "steadyPhysicalFootprintMiB": {
+        "maximum": 11747.8539352417,
+        "median": 11043.90030670166,
+        "minimum": 10956.603500366211
+      },
+      "verifiedQueryPairs": 500,
+      "warmCPUSeconds": {
+        "maximum": 8.217190500000015,
+        "median": 5.6102892083333415,
+        "minimum": 4.306288916666659
+      },
+      "warmP50Ms": {
+        "maximum": 130.5612085,
+        "median": 120.9523955,
+        "minimum": 110.91345799999999
+      },
+      "warmP95Ms": {
+        "maximum": 819.067667,
+        "median": 345.358708,
+        "minimum": 268.677458
+      }
+    }
+  },
+  "cache": {
+    "goBuild": "prepared fixture cache",
+    "goModule": "prepared offline cache",
+    "goplsDisk": "empty per observation",
+    "os": "uncontrolled"
+  },
+  "clientsPerContext": 1,
+  "contexts": 10,
+  "descriptorValidationLimit": 224,
+  "divergedChanges": {
+    "fixtureBuilderSHA256": "665779652be55e4674822e2358b203e78b9375899c566382c0eae5f165256ad8",
+    "modifiedFiles": [
+      "internal/cli/root/root.go",
+      "config/projectconfig/config.go",
+      "migration/schemadiff/schemadiff.go",
+      "provider-sdk/provider/provider.go"
+    ],
+    "newFile": "core/query/goplsd_diverged_agent.go",
+    "uniquePerWorktree": true
+  },
+  "fixture": {
+    "corpus": "ptah",
+    "manifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "format": 1,
+  "memoryMetric": "physical-footprint",
+  "platform": {
+    "architecture": "arm64",
+    "os": "darwin"
+  },
+  "relative": {
+    "shared-gopls": {
+      "attachCPUReductionPercent": 53.25169799262175,
+      "attachSpeedup": 1.1233473325366872,
+      "footprintReductionPercent": 95.31620616758512,
+      "warmCPUReductionPercent": 12.914761279277908,
+      "warmP50ReductionPercent": -25.68744783562389,
+      "warmP95ReductionPercent": 48.26762845082221
+    }
+  },
+  "repetitions": 5,
+  "roundsPerContext": 8,
+  "seedCleanBase": false,
+  "sourceScope": "saved non-test Go packages",
+  "system": {
+    "logicalCPU": 18,
+    "physicalMemoryBytes": 51539607552
+  },
+  "tools": {
+    "backend": {
+      "goVersion": "go1.27.4",
+      "module": "golang.org/x/tools/gopls",
+      "moduleVersion": "(devel)",
+      "sha256": "e03dc7939186734c750779a3ed596b50165b91aefb17c8a9e7c0da8b59063a13"
+    },
+    "backendManifestSHA256": "b3715e7442a2095d3576f9ce21f1acf23ad430d5e6833cf51aeddbab078c84b2",
+    "broker": {
+      "goVersion": "go1.27.4",
+      "module": "github.com/go-extras/goplsd/cmd/goplsd",
+      "moduleVersion": "(devel)",
+      "sha256": "00f1a5a541d3b1e13815a7ffcc50bedee2490c0973e5fa259c213e5f8e572fa8"
+    },
+    "go": {
+      "sha256": "d4f87582b3289f95d5913feeda16a0682e6ec9ac37b48a600b32b00fb58b1b81",
+      "version": "go version go1.27.4 darwin/arm64"
+    },
+    "harnessSHA256": "935aa94322e9e8aac2938136e8749412e132c24d52dab62328d2c91097e36d09",
+    "oracleSHA256": "2ed74f59f3f69082e30407b0ad0b08214dde8b9a6ded7028d660cf9e368f6ebf",
+    "samplerSHA256": "d585d59907c6eeef6f00eb72acf5875c818089f251954987c71e86e66f1bde07"
+  },
+  "worktreeState": "diverged"
+}
