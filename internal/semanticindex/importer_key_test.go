@@ -397,12 +397,12 @@ var restoreFixtures = map[string]map[string]string{
 			"var A = original.Value\n\nvar B = facade.Copy\n",
 		"consumer/consumer.go": "package consumer\n\nimport \"example.test/chain/join\"\n\nvar N = len(join.A) + len(join.B)\n",
 	},
-	// The same exact value is a fraction checked from source and a binary
+	// The same typed value is a fraction checked from source and a binary
 	// float read back from export data.
 	"typed float constants": {
-		"base/base.go":         "package base\n\nconst X float64 = 0.1\n\nconst S float32 = 0.1\n\nconst C complex128 = 0.1 + 0.2i\n\nconst H = 0.5 + 0x1p-60\n",
-		"facade/facade.go":     "package facade\n\nimport \"example.test/chain/base\"\n\nconst Y = base.X\n\nconst T = base.S\n\nconst D = base.C\n\nconst G = base.H * 2\n",
-		"consumer/consumer.go": "package consumer\n\nimport \"example.test/chain/facade\"\n\nvar V = facade.Y + real(facade.D) + facade.G + float64(facade.T)\n",
+		"base/base.go":         "package base\n\nconst X float64 = 0.1\n\nconst S float32 = 0.1\n\nconst C complex128 = 0.1 + 0.2i\n",
+		"facade/facade.go":     "package facade\n\nimport \"example.test/chain/base\"\n\nconst Y = base.X\n\nconst T = base.S\n\nconst D = base.C\n",
+		"consumer/consumer.go": "package consumer\n\nimport \"example.test/chain/facade\"\n\nvar V = facade.Y + real(facade.D) + float64(facade.T)\n",
 	},
 }
 
@@ -443,26 +443,33 @@ func TestRestoreWithoutAnySetOfPayloadsChecksOnlyThose(t *testing.T) {
 	}
 }
 
-// A float constant read back from export data is rounded to 512 bits. A
-// package that derives its own constant from it gets another value than the
-// same package checked with its import, and its importers are checked again
-// rather than restored with facts computed from the exact value.
-func TestRoundedImportedConstantChecksItsImporters(t *testing.T) {
-	dir := writeChain(t, map[string]string{
-		"go.mod": chainFiles["go.mod"],
-		"q/q.go": "package q\n\nconst X = 1.0 / 3\n",
-		"p/p.go": "package p\n\nimport \"example.test/chain/q\"\n\nconst Y = q.X\n",
-		"r/r.go": "package r\n\nimport \"example.test/chain/p\"\n\nvar V = p.Y\n",
-	})
-	store := newMemoryStore()
-	_, keys := storeLifetime(t, store, dir)
-	partial := newMemoryStore()
-	maps.Copy(partial.payloads, store.payloads)
-	delete(partial.payloads, keys["example.test/chain/p"])
-	work, restored := storeLifetime(t, partial, dir)
-	if work.TypeChecks != 2 || restored["example.test/chain/r"] == keys["example.test/chain/r"] {
-		t.Fatalf("restore without p: %d type checks, r's key changed %v", work.TypeChecks,
-			restored["example.test/chain/r"] != keys["example.test/chain/r"])
+// An untyped float read back from export data is a binary float: rounded
+// to 512 bits if its exact value is a fraction like one third, and held as a
+// binary float even if it is exact, like one half, so arithmetic on it
+// rounds. A package that derives its own constant from it can compute
+// another value than the same package checked with its import, and its
+// importers are checked again rather than restored with facts computed from
+// the source value.
+func TestRestoredUntypedConstantChecksItsImporters(t *testing.T) {
+	for _, value := range []string{"1.0 / 3", "0.5"} {
+		t.Run(value, func(t *testing.T) {
+			dir := writeChain(t, map[string]string{
+				"go.mod": chainFiles["go.mod"],
+				"q/q.go": "package q\n\nconst X = " + value + "\n",
+				"p/p.go": "package p\n\nimport \"example.test/chain/q\"\n\nconst Y = q.X\n",
+				"r/r.go": "package r\n\nimport \"example.test/chain/p\"\n\nvar V = p.Y\n",
+			})
+			store := newMemoryStore()
+			_, keys := storeLifetime(t, store, dir)
+			partial := newMemoryStore()
+			maps.Copy(partial.payloads, store.payloads)
+			delete(partial.payloads, keys["example.test/chain/p"])
+			work, restored := storeLifetime(t, partial, dir)
+			if work.TypeChecks != 2 || restored["example.test/chain/r"] == keys["example.test/chain/r"] {
+				t.Fatalf("restore without p: %d type checks, r's key changed %v", work.TypeChecks,
+					restored["example.test/chain/r"] != keys["example.test/chain/r"])
+			}
+		})
 	}
 }
 

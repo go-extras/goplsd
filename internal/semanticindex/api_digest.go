@@ -95,7 +95,7 @@ func (w *apiWriter) object(obj types.Object) {
 		w.tag('C')
 		w.string(obj.Name())
 		w.typ(obj.Type())
-		w.constant(obj.Val())
+		w.constant(obj.Type(), obj.Val())
 	case *types.Var:
 		w.tag('V')
 		w.string(obj.Name())
@@ -303,17 +303,21 @@ func (w *apiWriter) typeName(obj *types.TypeName, t types.Type) {
 	}
 }
 
-// constant writes a constant's exact value. A float constant computed from
-// a restored import starts from the 512-bit value in export data rather than
-// the exact one its source gives, so its importers miss the store. Rounding
-// here would hide a real difference: two exact values that round alike can
-// still give importers different results.
-func (w *apiWriter) constant(value constant.Value) {
+// constant writes a constant's exact value. An untyped float keeps its
+// representation: arithmetic on a fraction is exact and on a binary float it
+// rounds, so importers can compute different results from the same value.
+// A float constant computed from a restored import starts from the binary
+// value in export data rather than the fraction its source gives, so its
+// importers miss the store. A typed float is rounded to its type after every
+// operation, so only its value counts.
+func (w *apiWriter) constant(typ types.Type, value constant.Value) {
 	w.int(int64(value.Kind()))
-	switch value.Kind() {
-	case constant.Float:
+	basic, isBasic := typ.Underlying().(*types.Basic)
+	typed := !isBasic || basic.Info()&types.IsUntyped == 0
+	switch {
+	case typed && value.Kind() == constant.Float:
 		w.string(exactFloat(value))
-	case constant.Complex:
+	case typed && value.Kind() == constant.Complex:
 		w.string(exactFloat(constant.Real(value)))
 		w.string(exactFloat(constant.Imag(value)))
 	default:
