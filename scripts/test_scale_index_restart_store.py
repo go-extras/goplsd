@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing
 import copy
+import gzip
 import json
 from pathlib import Path
 import sqlite3
@@ -193,13 +194,15 @@ class StoreStateTests(unittest.TestCase):
         # The selection is a fraction near one half, not all or nothing.
         self.assertLess(abs(len(chosen) - len(before) / 2), len(before) / 5)
         for state in store.STORE_STATES:
+            if state == store.STALE_GRAPH:
+                continue
             with self.subTest(state), tempfile.TemporaryDirectory() as directory:
                 path = self.filled(directory)
                 report = store.prepare_store(Path(directory), state)
                 after, uses = self.rows(path)
                 expected = {store.FULL: 0, store.EVICTED: len(chosen), store.CORRUPT: len(chosen),
                             store.UNRELATED: len(before)}[state]
-                self.assertEqual(report, {"state": state, "payloads": len(before), "changed": expected})
+                self.assertEqual(report, {"state": state, "payloads": len(before), "changed": expected, "graphs": 0})
                 self.assertEqual(uses, set(after))
                 if state == store.FULL:
                     self.assertEqual(after, before)
@@ -212,6 +215,33 @@ class StoreStateTests(unittest.TestCase):
                         self.assertEqual(differences, 1 if key in chosen else 0)
                 else:
                     self.assertEqual(after, {"unrelated:" + key: value for key, value in before.items()})
+
+    def test_a_stale_graph_names_one_export_go_list_no_longer_reports(self):
+        packages = [
+            {"ImportPath": "unsafe", "Dir": "/goroot/src/unsafe", "DepOnly": True, "Export": ""},
+            {"ImportPath": "strings", "Dir": "/goroot/src/strings", "DepOnly": True, "Export": "/cache/aa-d"},
+            {"ImportPath": "fixture", "Dir": "/work/fixture", "DepOnly": False, "Export": ""},
+        ]
+        graph = gzip.compress(b"".join(json.dumps(package).encode() + b"\n" for package in packages))
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.filled(directory)
+            before, _ = self.rows(path)
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("INSERT INTO artifacts VALUES (?, ?)", ("package-graph:fixture", graph))
+                db.execute("INSERT INTO artifact_use VALUES (?, ?, 1)", ("package-graph:fixture", len(graph)))
+            report = store.prepare_store(Path(directory), store.STALE_GRAPH)
+            after, uses = self.rows(path)
+        self.assertEqual(report, {"state": store.STALE_GRAPH, "payloads": len(before) + 1, "changed": 1, "graphs": 1})
+        self.assertEqual(uses, set(after))
+        stale = [json.loads(line) for line in gzip.decompress(after.pop("package-graph:fixture")).splitlines()]
+        self.assertEqual(after, before)
+        packages[1]["Export"] += ".stale"
+        self.assertEqual(stale, packages)
+
+    def test_a_stale_graph_needs_a_stored_graph(self):
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(RuntimeError):
+            self.filled(directory)
+            store.prepare_store(Path(directory), store.STALE_GRAPH)
 
     def test_a_missing_database_stops_the_run(self):
         with tempfile.TemporaryDirectory() as directory, self.assertRaises(RuntimeError):

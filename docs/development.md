@@ -114,6 +114,9 @@ half is chosen by key digest. Keys include the profile, and with it the
 arm's own build cache path, so every restart loses a different
 pseudo-random half of the packages. Such a run reports the savings with the
 verdict `SUPPLEMENTAL`; only the default `full` decides the criteria.
+`stale-graph` keeps every artifact but renames one compiler export in the
+stored package graph, so the restart pays for a stored graph that go list
+contradicts. Each row's `storeState` reports how many graphs the store held.
 
 On macOS, set `TMPDIR=/private/tmp` for short, private socket paths.
 Use `--cache-parent "$cache_volume"` to place the per-arm Go build cache
@@ -332,11 +335,23 @@ graph and artifacts without another `go list`, parse, or type-check pass. Sharin
 is keyed by verified content and build inputs rather than commit identity.
 External dependencies use compiler export data where available; malformed or
 unreadable export data falls back to the observed source path without publishing
-partial type identities. The first discovery of a checkout with an inventory
+partial type identities. With an artifact store, the engine also keeps the
+package graph of each checkout and profile. The first discovery after a
+restart runs the external inventory on that graph while `go list -export` runs
+beside it, and keeps the inventory only if go list returns exactly the stored
+graph, export paths included; otherwise it inventories the listed graph.
+The stored graph is used only if every directory and module file it names
+outside the checkout lies, with symbolic links resolved, in the profile's
+`GOROOT` or `GOMODCACHE`, a workspace module, or a local replacement that the
+current `go.mod` or `go.work` declares. This rejects stale paths when the
+discovery starts; it does not cover a link that changes before the inventory
+pins its roots.
+
+When a stored graph is unavailable, the first discovery with an inventory
 lists the graph without exports while a second `go list -export` runs beside it,
 so the external inventory and store restores do not wait for the build cache
 check. A checker importing a dependency waits for the second list, which must
-name the same packages and files. Filtered workspaces keep a single list.
+name the same packages and files. Filtered workspaces use a single list.
 
 On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
 from an identical live sibling. A narrow built-in reader compares sorted path,

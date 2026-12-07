@@ -229,6 +229,13 @@ func observedLifetime(t *testing.T, goExe string, store *memoryStore, root strin
 	publication, err := engine.AttachObserved(t.Context(), "restart", root, nil, inputs, true, Workspace{})
 	if persister != nil {
 		closePersister(t, persister)
+		// These fixtures exercise deferred exports with cached packages.
+		// Discard the graph so the next attach takes that discovery path.
+		for _, key := range storedGraphKeys(store) {
+			if removed, discardErr := store.DiscardArtifact(t.Context(), key); discardErr != nil || !removed {
+				t.Fatalf("discard fixture graph: removed=%t, err=%v", removed, discardErr)
+			}
+		}
 	}
 	return publication, engine, err
 }
@@ -305,7 +312,7 @@ func TestRestoredAttachRejectsADifferentExportList(t *testing.T) {
 	if _, _, err := observedLifetime(t, wrapper, store, root); !errors.Is(err, ErrInputsChanged) {
 		t.Fatalf("a different export list returned %v", err)
 	}
-	if store.lookups != stored {
-		t.Fatalf("restored lifetime looked up %d of %d payloads", store.lookups, stored)
+	if store.lookups != stored+1 {
+		t.Fatalf("restored lifetime made %d lookups, want %d payload lookups and one graph miss", store.lookups, stored)
 	}
 }

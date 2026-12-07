@@ -91,6 +91,11 @@ type Work struct {
 	TypeChecks           int   `json:"typeCheckActions"`
 	CompilerExportLoads  int   `json:"compilerExportLoads"`
 	CompilerExportBytes  int64 `json:"compilerExportBytes"`
+	// StoredGraphs counts first discoveries whose inventory started from the
+	// graph a store held and go list confirmed; StoredGraphMisses those
+	// where go list returned another graph.
+	StoredGraphs      int `json:"storedGraphs"`
+	StoredGraphMisses int `json:"storedGraphMisses"`
 	// ExportsDeferred counts discoveries that listed packages without their
 	// compiler exports, and ExportsListed the lists that then found them.
 	ExportsDeferred int `json:"compilerExportsDeferred"`

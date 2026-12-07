@@ -450,15 +450,11 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if !e.reuse {
 		builder.namespace = p.Checkout
 	}
-	var listing *exportListing
-	if e.deferExports(p, prior) {
-		listing = e.listExports(ctx, p)
-		defer listing.stop()
-	}
 	discovery, err := e.discover(ctx, p, prior, &builder)
 	if err != nil {
 		return Publication{}, err
 	}
+	defer discovery.exportListing.stop()
 	externalRetained := false
 	defer func() {
 		if externalRetained || discovery.external == nil {
@@ -470,7 +466,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}()
 	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
 	builder.external = discovery.inputs.Entries
-	exports := newCompilerExportList(discovery.order, listing)
+	exports := newCompilerExportList(discovery.order, discovery.exportListing)
 	built, checked, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && !p.inputAliases, exports)
 	if err != nil {
 		return Publication{}, err
@@ -527,6 +523,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if len(checked) > 0 {
 		e.persister.save(checked)
 	}
+	e.keepGraph(p, prior, discovery)
 	e.base = base
 	e.number = next.number
 	if live == nil {
@@ -699,6 +696,8 @@ func (e *Engine) addMetrics(stats Work) {
 	e.totals.TypeChecks += stats.TypeChecks
 	e.totals.CompilerExportLoads += stats.CompilerExportLoads
 	e.totals.CompilerExportBytes += stats.CompilerExportBytes
+	e.totals.StoredGraphs += stats.StoredGraphs
+	e.totals.StoredGraphMisses += stats.StoredGraphMisses
 	e.totals.ExportsDeferred += stats.ExportsDeferred
 	e.totals.ExportsListed += stats.ExportsListed
 	e.totals.Hits += stats.Hits
@@ -1045,6 +1044,8 @@ type Ownership struct {
 	TypeChecks                  int              `json:"typeChecks"`
 	CompilerExportLoads         int              `json:"compilerExportLoads"`
 	CompilerExportBytes         int64            `json:"compilerExportBytes"`
+	StoredGraphs                int              `json:"storedGraphs"`
+	StoredGraphMisses           int              `json:"storedGraphMisses"`
 	ExportsDeferred             int              `json:"compilerExportsDeferred"`
 	ExportsListed               int              `json:"compilerExportsListed"`
 	ExternalBytes               int64            `json:"externalBytes"`
@@ -1068,6 +1069,7 @@ func (e *Engine) Ownership() Ownership {
 		ArtifactHits:         e.totals.Hits, TypeChecks: e.totals.TypeChecks,
 		StoreHits: e.totals.StoreHits, StoreMisses: e.totals.StoreMisses, StoreErrors: e.totals.StoreErrors,
 		CompilerExportLoads: e.totals.CompilerExportLoads, CompilerExportBytes: e.totals.CompilerExportBytes,
+		StoredGraphs: e.totals.StoredGraphs, StoredGraphMisses: e.totals.StoredGraphMisses,
 		ExportsDeferred: e.totals.ExportsDeferred, ExportsListed: e.totals.ExportsListed,
 		ExternalReuses: e.totals.ExternalReuses,
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}

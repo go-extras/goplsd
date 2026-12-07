@@ -22,9 +22,13 @@ type discoveredInputs struct {
 	graph     [sha256.Size]byte
 	workspace [sha256.Size]byte
 	metadata  []byte
+	// storedGraph marks a discovery whose graph the store held unchanged.
+	storedGraph bool
+	// exportListing is the background list for ordinary discovery without exports.
+	exportListing *exportListing
 }
 
-func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, error) {
+func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (_ discoveredInputs, resultErr error) {
 	stats := builder.stats
 	if retained, ok, err := reuseSiblingMetadata(ctx, p, prior, builder); err != nil {
 		return discoveredInputs{}, err
@@ -35,6 +39,11 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 	if retained, ok := reuseMetadata(ctx, p, prior, builder); ok {
 		stats.MetadataReuses++
 		return retained, nil
+	}
+	if prior == nil && e.storesGraphs(p) {
+		if discovery, ok, err := e.discoverFromStoredGraph(ctx, p, builder); ok {
+			return discovery, err
+		}
 	}
 	environment := e.environment
 	canReadPrior := p.inputs != nil && prior != nil && prior.external != nil && p.goHeaders == prior.goHeaders && slices.Equal(prior.tags, p.Tags)
@@ -56,8 +65,18 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		})
 		defer func() { stopPriorScan(); priorScan.Wait() }()
 	}
-	start := time.Now()
 	exports := !e.deferExports(p, prior)
+	var listing *exportListing
+	if !exports {
+		listing = e.listExports(ctx, p)
+		// Publication owns the list once discovery succeeds.
+		defer func() {
+			if resultErr != nil {
+				listing.stop()
+			}
+		}()
+	}
+	start := time.Now()
 	order, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs, exports)
 	if err != nil {
 		return discoveredInputs{}, err
@@ -69,7 +88,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		stats.ExportsDeferred++
 	}
 	stats.elapsed("discovery", start)
-	discovery := discoveredInputs{order: order}
+	discovery := discoveredInputs{order: order, exportListing: listing}
 	if e.maxFiles <= 0 {
 		return discovery, nil
 	}

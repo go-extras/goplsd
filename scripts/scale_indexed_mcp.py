@@ -413,7 +413,8 @@ def service_state(args, runtime, env):
                 "metadataJobs", "metadataReuses", "speculativeMetadataReuses", "typeChecks", "artifactEntries", "artifactHits", "groups",
                 "compilerExportLoads", "compilerExportBytes", "retainedGraphBytes",
                 "retainedExternalInventories", "retainedExternalFiles", "retainedExternalBytes", "stageNanos",
-                "storeHits", "storeMisses", "storeErrors", "artifactStore", "artifactStoreUnavailable"):
+                "storeHits", "storeMisses", "storeErrors", "storedGraphs", "storedGraphMisses",
+                "artifactStore", "artifactStoreUnavailable"):
         if key in index:
             state[key] = index[key]
     return state
