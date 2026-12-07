@@ -16,6 +16,88 @@ import scale_indexed_boundary_report as report
 
 
 class BoundaryReportTests(unittest.TestCase):
+    def test_darwin_pressure_records_the_cell_and_stops_later_observations(self):
+        guard = {"stopReason": "system descriptor pressure", "minSampledFree": 3}
+
+        def pressure():
+            raise boundary.scale.ResourceGuardStop(guard)
+
+        darwin = SimpleNamespace(product_guard=lambda *_args: nullcontext((guard, pressure)))
+
+        def guarded_cell(*_args):
+            tree = SimpleNamespace(darwin=True, tree=Mock())
+            with boundary.resource_guard(tree, "gopls") as (_guard, start):
+                start()
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            fixture = {"corpus": "ptah", "manifestSHA256": "fixture"}
+            oracle_path = base / "oracle.json"
+            oracle_path.write_text(json.dumps({
+                **fixture, "tools": {}, "variants": {"identical": {}, "body": {}, "api": {}},
+            }), encoding="utf-8")
+            args = SimpleNamespace(
+                corpus="ptah", prepared=base, oracle=oracle_path, output=base / "boundary.json",
+                go="go", broker="goplsd", backend="gopls", manifest=base / "manifest.json",
+                repeats=1, settle_seconds=1, arms=list(boundary.ARMS), scenarios=["ten-only", "identical"],
+                experimental_artifact_store=False, resume=False,
+            )
+            with (
+                patch.dict(sys.modules, {"scale_agent_worktrees_darwin": darwin}),
+                patch.object(boundary.oracle, "verify_prepared", return_value=fixture),
+                patch.object(boundary.oracle, "validate_tools", return_value={}),
+                patch.object(boundary.oracle, "query_fixture", return_value={}),
+                patch.object(boundary.shared, "probes", return_value=[]),
+                patch.object(boundary, "tool_record", return_value={}),
+                patch.object(boundary.scale, "digest", return_value="digest"),
+                patch.object(boundary, "execute_cell", side_effect=guarded_cell) as cell,
+            ):
+                self.assertFalse(boundary.evaluate(args))
+            cell.assert_called_once()
+            self.assertEqual(json.loads(args.output.read_text(encoding="utf-8"))["observations"], [{
+                "arm": boundary.ARMS[0], "scenario": "ten-only", "repeat": 0, "complete": False,
+                "failurePhase": "resource-guard", "failure": guard["stopReason"], "descriptorGuard": guard,
+            }])
+
+    def test_darwin_store_drain_preserves_the_timed_boundary(self):
+        saving = {"saved": 1, "pending": 2, "failed": 0, "dropped": 0}
+        settled = {**saving, "saved": 3, "pending": 0}
+        service = {"artifactStore": saving, "indexedContexts": 0, "nativeBackends": 0,
+                   "nativeSessions": 0, "editorSessions": 0}
+        measured = {"cpuSeconds": 2}
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            args = SimpleNamespace(
+                go="go", backend="gopls", prepared=base, runtime_parent=base, settle_seconds=0,
+                experimental_artifact_store=True,
+            )
+            with (
+                patch.object(boundary.oracle, "environment", return_value={}),
+                patch.object(boundary, "Tree", return_value=nullcontext(Mock())),
+                patch.object(boundary, "resource_guard",
+                             return_value=nullcontext(({"validProductSamples": 1}, Mock()))),
+                patch.object(boundary.benchmark, "product", return_value=nullcontext()),
+                patch.object(boundary.benchmark, "service_state", return_value=service) as status,
+                patch.object(boundary, "boundary", return_value=measured) as measure,
+                patch.object(boundary.benchmark, "wait_for_saves") as drain,
+            ):
+                def finish(*_args):
+                    measure.assert_called_once()
+                    self.assertEqual(status.call_count, 2)
+                    return settled
+
+                drain.side_effect = finish
+                row = boundary.execute_cell(args, boundary.benchmark.INDEXED, "ten-only", [], None)
+                drain.side_effect = TimeoutError("the artifact store did not finish saving")
+                failed = boundary.execute_cell(args, boundary.benchmark.INDEXED, "ten-only", [], None)
+            self.assertTrue(row["complete"])
+            self.assertEqual(row["serviceAfter"]["artifactStore"], saving)
+            self.assertEqual(row["artifactStoreFinal"], settled)
+            self.assertFalse(failed["complete"])
+            self.assertEqual(failed["failurePhase"], "store-writer-settle")
+            self.assertEqual(failed["boundary"], measured)
+            self.assertEqual(failed["serviceAfter"]["artifactStore"], saving)
+
     def test_shared_helpers_accept_the_boundary_cli_default_scope(self):
         benchmark = boundary.benchmark
         for options in ({}, {"index_tests": True}):
@@ -150,7 +232,8 @@ class BoundaryReportTests(unittest.TestCase):
                     for arm, timings in arms.items()
                     for scenario, seconds in zip(("ten-only", "identical", "body"), timings, strict=True)
                 ]
-                raw = {"experimentalArtifactStore": mode == "on", "observations": observations}
+                raw = {"platform": {"os": "Linux", "arch": "x86_64"},
+                       "experimentalArtifactStore": mode == "on", "observations": observations}
                 for repeat in range(1, 6):
                     path = Path(directory) / f"store-s2-boundary-{mode}-{repeat}-ptah-linux-amd64.json"
                     path.write_text(json.dumps(raw), encoding="utf-8")

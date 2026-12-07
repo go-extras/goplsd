@@ -34,6 +34,8 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
             }
 
     class Thread:
+        ident = 1
+
         def __init__(self, **_kwargs):
             pass
 
@@ -51,7 +53,7 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
     def failing_agent(self, *_args, **_kwargs):
         yield self.Client()
 
-    def run_failure(self, seed, product=None):
+    def run_failure(self, seed, product=None, interrupt_reason=None, interrupt_phase=None):
         if product is None:
             product = contextlib.nullcontext()
         with tempfile.TemporaryDirectory() as directory:
@@ -70,10 +72,25 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 start_fd_floor=100,
                 stop_fd_floor=50,
             )
+            def guard_thread(**kwargs):
+                guard = kwargs["args"][2]
+
+                def interrupt():
+                    if interrupt_reason:
+                        guard["stopReason"] = interrupt_reason
+                    raise KeyboardInterrupt
+
+                thread = self.Thread(**kwargs)
+                if interrupt_phase:
+                    setattr(thread, interrupt_phase, interrupt)
+                elif interrupt_reason:
+                    guard["stopReason"] = interrupt_reason
+                return thread
+
             patches = (
                 mock.patch.object(agent_scale, "descriptor_headroom", return_value=1000),
                 mock.patch.object(agent_scale, "ProductTree", self.Tree),
-                mock.patch.object(agent_scale.threading, "Thread", self.Thread),
+                mock.patch.object(agent_scale.threading, "Thread", side_effect=guard_thread),
                 mock.patch.object(agent_scale.oracle, "environment", return_value={}),
                 mock.patch.object(agent_scale.benchmark, "product", return_value=product),
                 mock.patch.object(agent_scale.benchmark, "agent", side_effect=self.failing_agent),
@@ -108,6 +125,26 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
         self.assertEqual(row["descriptorGuard"]["validProductSamples"], 0)
         self.assertEqual(row["agentClients"], 0)
 
+    def test_guard_interrupt_is_recorded_and_user_interrupt_propagates(self):
+        product = mock.MagicMock()
+        product.__enter__.side_effect = KeyboardInterrupt
+        reason = "excessive process-tree memory pressure"
+        row = self.run_failure(seed=False, product=product, interrupt_reason=reason)
+        self.assertEqual(row["failurePhase"], "resource-guard")
+        self.assertEqual(row["failure"], reason)
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_failure(seed=False, product=product)
+
+    def test_guard_interrupt_is_recorded_during_start_and_join(self):
+        reason = "system descriptor pressure"
+        for phase in ("start", "join"):
+            with self.subTest(phase=phase):
+                row = self.run_failure(seed=False, interrupt_reason=reason, interrupt_phase=phase)
+                self.assertEqual(row["failurePhase"], "resource-guard")
+                self.assertEqual(row["descriptorGuard"]["stopReason"], reason)
+                with self.assertRaises(KeyboardInterrupt):
+                    self.run_failure(seed=False, interrupt_phase=phase)
+
     def test_oracle_must_match_the_default_analysis_target(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "oracle.json"
@@ -116,6 +153,107 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
             with mock.patch.object(agent_scale.oracle, "verify_prepared", return_value={"manifestSHA256": "fixture"}):
                 with self.assertRaisesRegex(ValueError, "prepared corpus and oracle differ"):
                     agent_scale.evaluate(args)
+
+    def test_store_operation_burst_keeps_the_guard_and_workload_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prepared = Path(directory)
+            config = prepared / "repository" / ".git" / "config"
+            config.parent.mkdir(parents=True)
+            config.write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8")
+            targets = [[SimpleNamespace(root=prepared / f"worktree-{number}", expected={"references": []})] * 2
+                       for number in range(2)]
+            args = SimpleNamespace(
+                backend=prepared / "backend", go=prepared / "go", runtime_parent=prepared,
+                footprint_limit_gib=1, maximum_fd_drop=100, start_fd_floor=100, stop_fd_floor=50,
+                operation="references", rounds=8,
+            )
+            arm = agent_scale.benchmark.INDEXED_SINGLE_STORE
+            writing = {"saved": 0, "pending": 1}
+            settled = {"saved": 1, "pending": 0}
+            service = {"indexedContexts": 2, "nativeBackends": 0, "nativeSessions": 0, "editorSessions": 0,
+                       "artifactStore": writing}
+            footprint_samples = []
+
+            class CountingTree(self.Tree):
+                def read(self, memory):
+                    if memory:
+                        footprint_samples.append(memory)
+                    return super().read(memory)
+
+            def wait_for_saves(*_args):
+                self.assertEqual(len(footprint_samples), 5)
+                return settled
+
+            def operation_burst(_client, _target, operation, count, gate):
+                gate.wait(timeout=2)
+                self.assertEqual((operation, count), ("references", 8))
+                return [{"operation": operation, "ms": 10}] * count
+
+            with (
+                mock.patch.object(agent_scale, "descriptor_headroom", return_value=1000),
+                mock.patch.object(agent_scale, "ProductTree", CountingTree),
+                mock.patch.object(agent_scale, "guard_product", side_effect=lambda *a: a[2].update(validProductSamples=1)),
+                mock.patch.object(agent_scale.oracle, "environment", return_value={}),
+                mock.patch.object(agent_scale.benchmark, "product", return_value=contextlib.nullcontext()) as product,
+                mock.patch.object(agent_scale.benchmark, "agent", side_effect=lambda *a: contextlib.nullcontext(
+                    SimpleNamespace(initialize=lambda: (1, 2)))),
+                mock.patch.object(agent_scale.benchmark, "observe_query", return_value={"ms": 10}),
+                mock.patch.object(agent_scale.benchmark, "operation_burst", side_effect=operation_burst),
+                mock.patch.object(agent_scale.benchmark, "service_state", side_effect=lambda *_args: service.copy()),
+                mock.patch.object(agent_scale.benchmark, "wait_for_saves", side_effect=wait_for_saves) as drain,
+                mock.patch.object(agent_scale.time, "sleep"),
+            ):
+                row = agent_scale.run_cell(args, arm, targets, prepared, None)
+                drain.side_effect = TimeoutError("the artifact store did not finish saving")
+                timed_out = agent_scale.run_cell(args, arm, targets, prepared, None)
+            self.assertEqual(product.call_args.args[3], arm)
+            self.assertEqual(row["verifiedOperations"], 16)
+            self.assertEqual(row["verifiedQueryPairs"], 4)
+            self.assertEqual(row["artifactStoreAroundWarm"], {"before": writing, "after": writing})
+            self.assertEqual(row["service"]["artifactStore"], settled)
+            self.assertEqual(timed_out["failurePhase"], "store-writer-settle")
+            self.assertEqual(timed_out["requestedAgentClients"], 2)
+            self.assertEqual(timed_out["service"]["artifactStore"], writing)
+            self.assertEqual(timed_out["verifiedOperations"], 16)
+            self.assertEqual(len(timed_out["steady"]), 5)
+
+    def test_resume_rejects_a_different_operation_and_accepts_older_batch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            fixture = {"corpus": "small", "manifestSHA256": "fixture"}
+            args = SimpleNamespace(
+                corpus="small", prepared=base, oracle=base / "oracle.json", output=base / "raw.json",
+                go="go", broker="goplsd", backend="gopls", manifest=base / "manifest",
+                contexts=1, rounds=1, repetitions=1, arms=[agent_scale.benchmark.INDEXED],
+                worktree_state="identical", seed_clean_base=False, operation="definition", resume=False,
+            )
+            args.oracle.write_text(json.dumps({**fixture, "tools": {}, "variants": {"identical": {}}}))
+            row = {"mode": args.arms[0], "agentClients": 1, "requestedAgentClients": 1,
+                   "failurePhase": "store-writer-settle", "failure": "deadline"}
+            with (
+                mock.patch.object(agent_scale.oracle, "verify_prepared", return_value=fixture),
+                mock.patch.object(agent_scale.oracle, "query_fixture", return_value={}),
+                mock.patch.object(agent_scale.oracle, "validate_tools"),
+                mock.patch.object(agent_scale, "system_record", return_value={}),
+                mock.patch.object(agent_scale, "executable_record", return_value={}),
+                mock.patch.object(agent_scale.scale, "run", return_value="go version"),
+                mock.patch.object(agent_scale.scale, "digest", return_value="digest"),
+                mock.patch.object(agent_scale, "worktree_targets", side_effect=lambda *a: contextlib.nullcontext(([], None))),
+                mock.patch.object(agent_scale, "run_cell", return_value=row) as run,
+            ):
+                agent_scale.evaluate(args)
+                args.resume = True
+                args.operation = None
+                with self.assertRaisesRegex(ValueError, "resume output does not match"):
+                    agent_scale.evaluate(args)
+                batch = json.loads(args.output.read_text())
+                del batch["operation"]
+                args.output.write_text(json.dumps(batch))
+                agent_scale.evaluate(args)
+                args.operation = "references"
+                with self.assertRaisesRegex(ValueError, "resume output does not match"):
+                    agent_scale.evaluate(args)
+                run.assert_called_once()
 
 
 if __name__ == "__main__":

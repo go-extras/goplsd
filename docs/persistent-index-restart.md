@@ -933,3 +933,57 @@ The remaining measurements cover Linux sustained-write costs and the macOS
 #44 comparison. The
 [store settings](semantic-artifact-store.md#default-location-and-overrides)
 cover the option to disable persistence and the memory-only fallback.
+
+### Running the macOS #44 comparison
+
+On macOS, use the same pinned Ptah fixture, oracle, Go SDK, and broker
+and backend binaries throughout. Place worktrees and runtime files on
+the acceptance filesystem and reuse the prepared Go caches. The Darwin
+driver records physical footprint for the owned process tree and keeps
+the existing descriptor and memory guards. Apply the same #44 limits
+as in the [registered comparison](#decision-rule-for-the-44-gates-with-the-schema-2-store).
+
+```sh
+python3 scripts/scale_agent_worktrees_darwin.py ptah \
+  --prepared "$fixture" --oracle "$oracle" --go "$go" \
+  --broker "$broker" --backend "$backend" --manifest "$manifest" \
+  --arms shared-gopls indexed-batch indexed-batch-store \
+  --worktree-state "$worktree_state" --contexts 10 --repetitions 5 \
+  --rounds 8 --output "$raw"
+```
+
+Run the batch command for `identical` and `diverged` worktrees. For
+each individual-operation cohort, use `identical` worktrees,
+`--arms shared-gopls indexed-mcp indexed-mcp-store`, and
+`--operation definition` or `--operation references` with
+`--rounds 1` or `--rounds 8`. The warm phase uses concurrent requests
+from all ten agents. Every store arm begins with an empty store.
+The driver records the writer around the warm burst. When saves are still
+pending after the five footprint samples, it waits for them after measurement
+and records the final writer status. A drain failure retains the cell's
+observations and marks the cell incomplete.
+
+Use `scripts/scale_indexed_boundary.py` for the CPU cohorts. Run the
+`ten-only`, `identical`, and `body` scenarios together with
+`--repeats 1`. For each of the five repeats, run `indexed-mcp` and
+`shared-gopls` without the store and run `indexed-mcp` with
+`--experimental-artifact-store`. Alternate the paired invocation order
+and retain each arm's own ten-only control. Run with the same
+224-descriptor limit as the Darwin batch driver. The boundary driver uses
+the same system headroom and process-tree footprint guard on macOS and
+stops the run after recording a resource-guard failure. For store-enabled
+cells, it records a final writer snapshot after the timed boundary. The
+reducer requires completed saves and zero pending, failed, or dropped saves.
+
+Publish the raw observations through `scripts/publish_qualification_evidence.py`
+under these names, where `$target` is `darwin-arm64` or `darwin-amd64`.
+
+| Cohort | Published filename pattern |
+| --- | --- |
+| Identical worktree batch | `store-s2-batch-ptah-$target.json` |
+| Diverged worktree batch | `store-s2-batch-diverged-ptah-$target.json` |
+| CPU boundary and ten-only controls | `store-s2-boundary-{off,on}-{1..5}-ptah-$target.json` |
+| Single operations | `store-s2-{definition,references}-{1,8}-ptah-$target.json` |
+
+Reduce the complete set with
+`python3 research/qualification/store_44_gates.py "$results" --target "$target"`.
