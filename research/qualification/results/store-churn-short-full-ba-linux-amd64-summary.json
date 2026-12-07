@@ -1,0 +1,222 @@
+{
+  "artifactStore": {
+    "afterIdleBytes": {
+      "db": 1086533632,
+      "db-shm": 32768,
+      "db-wal": 10847992,
+      "lock": 0,
+      "total": 1097414392
+    },
+    "afterStopBytes": {
+      "db": 1086570496,
+      "lock": 0,
+      "total": 1086570496
+    },
+    "beginBytes": {
+      "db": 1083994112,
+      "db-shm": 32768,
+      "db-wal": 10847992,
+      "lock": 0,
+      "total": 1094874872
+    },
+    "beginSaved": 216,
+    "databaseSlopeMiBPerHour": 36.09313950148204,
+    "endBytes": {
+      "db": 1086533632,
+      "db-shm": 32768,
+      "db-wal": 10847992,
+      "lock": 0,
+      "total": 1097414392
+    },
+    "lateDatabaseSlopeMiBPerHour": 35.31148854434492,
+    "maxObservedTotalBytes": 1097414392,
+    "peakBytes": {
+      "db": 1086570496,
+      "db-shm": 32768,
+      "db-wal": 10847992,
+      "lock": 0,
+      "total": 1097414392
+    },
+    "periodicSamples": 6790,
+    "restore": {
+      "storeErrors": 0,
+      "storeHits": 385,
+      "storeMisses": 4066
+    },
+    "sampleIntervalSeconds": 0.05,
+    "savedDuringChurn": 3850,
+    "savedPerEdit": 17.990654205607477,
+    "writer": {
+      "discarded": 0,
+      "dropped": 0,
+      "encodeNanos": 383769588,
+      "failed": 0,
+      "pending": 0,
+      "saved": 4066,
+      "writeNanos": 1220077201
+    }
+  },
+  "corpus": "x-tools",
+  "edits": {
+    "churnCPUSeconds": 94.63,
+    "perWorktree": {
+      "0": 22,
+      "1": 22,
+      "2": 22,
+      "3": 22,
+      "4": 21,
+      "5": 21,
+      "6": 21,
+      "7": 21,
+      "8": 21,
+      "9": 21
+    },
+    "sameIndexEpoch": 214,
+    "total": 214
+  },
+  "interpretation": "This finite observation reports growth and recovery; it does not by itself prove a mathematical absence of unbounded growth.",
+  "lifecycle": {
+    "agentsClosed": {
+      "editorSessions": 1,
+      "indexedContexts": 10,
+      "mcpClients": 0,
+      "nativeBackends": 1,
+      "nativeSessions": 1
+    },
+    "firstOpen": {
+      "editorSessions": 1,
+      "indexedContexts": 10,
+      "mcpClients": 10,
+      "nativeBackends": 1,
+      "nativeSessions": 1
+    },
+    "reopened": {
+      "editorSessions": 1,
+      "indexedContexts": 10,
+      "mcpClients": 10,
+      "nativeBackends": 1,
+      "nativeSessions": 1
+    }
+  },
+  "memory": {
+    "afterIdleDeltaMiB": -405.7080078125,
+    "afterIdleMiB": 612.4052734375,
+    "beginMiB": 1018.11328125,
+    "endDeltaMiB": -394.87109375,
+    "endMiB": 623.2421875,
+    "idleSamples": 1,
+    "lateWindowSlopeMiBPerHour": -1968.8257214995601,
+    "metric": "pssBytes",
+    "peakObservedMiB": 1129.0166015625,
+    "periodicSamples": 3,
+    "retainedGraphBeginBytes": 655360,
+    "retainedGraphEndBytes": 655360,
+    "wholeWindowSlopeMiBPerHour": -7591.61334385115
+  },
+  "observationSHA256": "fb0e3aa899279d503e7499e1039a649ef07317f4b88c4e13088a36311c02311d",
+  "observed": {
+    "churnSeconds": 241.50714548071846,
+    "idleSeconds": 60.0000778879039
+  },
+  "platform": {
+    "arch": "x86_64",
+    "logicalCPU": 6,
+    "os": "Linux"
+  },
+  "postIdle": {
+    "overlayQueryMs": 8.874559,
+    "topology": {
+      "editorSessions": 1,
+      "indexedContexts": 10,
+      "mcpClients": 10,
+      "nativeBackends": 1,
+      "nativeSessions": 1
+    },
+    "verifiedAgents": 10
+  },
+  "qualified": false,
+  "storeComparison": {
+    "baselineSHA256": "8825986add96fa66fc109a3d92000277404ba1d34fb5870b76d630b1363dc61c",
+    "criteria": {
+      "afterIdleMemoryBytesWithinLimit": true,
+      "cpuSecondsPerEditWithinLimit": true,
+      "editMedianMsWithinLimit": true,
+      "editP95MsWithinLimit": true,
+      "endMemoryBytesWithinLimit": true,
+      "fullStoreEvictionObserved": true,
+      "storeFilesBelowLimit": true,
+      "writerClean": true
+    },
+    "dropped": 0,
+    "ratios": {
+      "afterIdleMemoryBytes": 1.0421892683769944,
+      "cpuSecondsPerEdit": 0.9943259430492802,
+      "editMedianMs": 0.9832538953886548,
+      "editP95Ms": 0.9487710482218441,
+      "endMemoryBytes": 1.0447035559535172
+    },
+    "verdict": "PASS",
+    "withStore": {
+      "afterIdleMemoryBytes": 642153472,
+      "cpuSecondsPerEdit": 0.44219626168224296,
+      "editMedianMs": 255.57326222769916,
+      "editP95Ms": 342.4671310931444,
+      "endMemoryBytes": 653516800
+    },
+    "withoutStore": {
+      "afterIdleMemoryBytes": 616158208,
+      "cpuSecondsPerEdit": 0.44471962616822425,
+      "editMedianMs": 259.92601038888097,
+      "editP95Ms": 360.95866514369845,
+      "endMemoryBytes": 625552384
+    }
+  },
+  "storeFill": {
+    "afterCloseBytes": {
+      "db": 1083871232,
+      "db-shm": 0,
+      "db-wal": 0
+    },
+    "checks": {
+      "apiEdits": true,
+      "exactFillAfterClose": true,
+      "fillerOlderThanRunPayloads": true,
+      "fillerShrankDuringEdits": true,
+      "fillerYoungerThanMaxAge": true,
+      "onlyTheFilledDatabase": true,
+      "writerDrainedAtBothSnapshots": true
+    },
+    "endWriterDrain": {
+      "cpuSeconds": 0.009999999999990905,
+      "wallSeconds": 0.015955704264342785
+    },
+    "fillerBytes": {
+      "afterClose": 1073741824,
+      "begin": 1063256064,
+      "end": 963837952
+    },
+    "fillerPayloads": {
+      "afterClose": 16384,
+      "begin": 16224,
+      "end": 14707
+    },
+    "proceed": true,
+    "runPayloadBytes": {
+      "begin": 10447958,
+      "end": 109858468
+    }
+  },
+  "workload": {
+    "agents": 10,
+    "artifactStore": true,
+    "contexts": 10,
+    "durationSeconds": 240.0,
+    "editIntervalSeconds": 1,
+    "editKind": "api",
+    "editors": 1,
+    "freshness": "latest saved source; notifications are scheduling hints only",
+    "idleSeconds": 60.0,
+    "memorySampleIntervalSeconds": 60.0,
+    "storePrefillBytes": 1073741824
+  }
+}

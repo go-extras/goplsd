@@ -929,6 +929,61 @@ pair remain outstanding.
 [load trace](../research/qualification/results/store-churn-full-linux-amd64-load.json),
 and [summary](../research/qualification/results/store-churn-full-store-linux-amd64-summary.json).
 
+### Time-boxed API edit controls on Linux
+
+Three diagnostic pairs used `golang/tools` at `1f9922d`, broker `5dfa705`,
+Go 1.27.4, and the same ten-worktree, ten-agent and one-editor workload on
+six-CPU Linux amd64 with 12 GiB. The prefilled pairs used harness `08ca2a8`
+and ran four minutes of edits and one minute of idle per arm. The
+initially empty pair used `9c99928` and ran three minutes of edits and one
+minute of idle per arm. The `--smoke` reducer applies the 110% cost screen
+and records `qualified: false` for each pair.
+
+| Pair and order | Verified edits, off / on | Edit p95, off / on | CPU per edit, on / off | Median edit, on / off | End PSS, on / off | Idle PSS, on / off | Median load, off / on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Prefilled, off then on | 208 / 214 | 1114.8 / 372.0 ms | 73.0% | 55.8% | 118.6% | 120.4% | 14.91 / 1.48 |
+| Prefilled, on then off | 214 / 214 | 361.0 / 342.5 ms | 99.4% | 98.3% | 104.5% | 104.2% | 2.15 / 1.32 |
+| Initially empty, on then off | 161 / 161 | 321.3 / 352.7 ms | 103.8% | 101.1% | 99.6% | 100.6% | 2.19 / 3.23 |
+
+Each prefilled run evicted 1,517 filler payloads. All three pairs passed
+the file-size and writer checks. The first pair exceeded both PSS limits
+under unequal load. The other two passed the short cost screen, with the
+initially empty p95 at 109.8% of its control.
+
+The short prefilled pairs both had lower p95 with SQLite. The earlier
+two-hour comparison measured 376.4 ms with the store disabled and 945.5 ms
+with it enabled. Each short p95 is governed by about ten of the slowest
+edits, and the one-minute idle samples cannot establish the registered
+15-minute memory result. The sustained p95 and memory comparisons
+remain unresolved under the registered rule.
+
+- Prefilled, off then on. [Off raw](../research/qualification/results/store-churn-short-full-ab-off-linux-amd64.json.gz), [on raw](../research/qualification/results/store-churn-short-full-ab-store-linux-amd64.json.gz), [load](../research/qualification/results/store-churn-short-full-ab-linux-amd64-load.json), [summary](../research/qualification/results/store-churn-short-full-ab-linux-amd64-summary.json).
+- Prefilled, on then off. [Off raw](../research/qualification/results/store-churn-short-full-ba-off-linux-amd64.json.gz), [on raw](../research/qualification/results/store-churn-short-full-ba-store-linux-amd64.json.gz), [load](../research/qualification/results/store-churn-short-full-ba-linux-amd64-load.json), [summary](../research/qualification/results/store-churn-short-full-ba-linux-amd64-summary.json).
+- Initially empty, on then off. [Off raw](../research/qualification/results/store-churn-short-empty-api-off-linux-amd64.json.gz), [on raw](../research/qualification/results/store-churn-short-empty-api-store-linux-amd64.json.gz), [load](../research/qualification/results/store-churn-short-empty-api-linux-amd64-load.json), [summary](../research/qualification/results/store-churn-short-empty-api-linux-amd64-summary.json).
+
+### Linux Ptah restart after the outside-export change
+
+The Linux amd64 repeat ran five order-balanced SQLite-off/on pairs per
+build on the same prepared Ptah fixture, backend, and Go 1.27.4. Each
+measurement includes service startup and the first verified indexed
+answer. The published median savings use the sum of those two phases in
+each cell.
+
+| Broker | Wall, off / on | CPU, off / on | Steady PSS, on / off | Wall / CPU savings |
+| --- | ---: | ---: | ---: | ---: |
+| `9022ab0` | 4.859 / 1.840 s | 9.39 / 4.13 CPU-s | 44.2% | 62.0% / 55.9% |
+| `21df37f` | 4.805 / 1.971 s | 10.12 / 4.82 CPU-s | 44.8% | 59.1% / 52.4% |
+
+Both builds pass the restart rule. Every enabled observation recorded
+829 payload hits, one accepted stored graph, zero store errors, and
+zero type checks. The builds ran sequentially. The median one-minute
+load, from the `before` and `after` samples of each arm in the restart
+records, was 9.21 for `9022ab0` and 3.05 for `21df37f`. The absolute
+cross-build timings are descriptive.
+
+- `9022ab0` [raw](../research/qualification/results/restart-store-ptah-linux-amd64-9022ab0.json) and [summary](../research/qualification/results/restart-store-ptah-linux-amd64-9022ab0-summary.json).
+- `21df37f` [raw](../research/qualification/results/restart-store-ptah-linux-amd64-21df37f.json) and [summary](../research/qualification/results/restart-store-ptah-linux-amd64-21df37f-summary.json).
+
 ### End-to-end decision so far
 
 The qualification decision covers macOS and Linux. Windows functional
@@ -939,14 +994,36 @@ checks are informational.
 | Cold daemon restart | Linux schema 2 passed on both pinned corpora. Wall time fell by 41% and 48%, CPU by 35% and 43%, with steady PSS within the 110% limit. macOS arm64 saved 15.8% and 19.0% wall time, below the 30% gate. Both macOS memory comparisons passed. | The current design fails the macOS restart gate. |
 | Store on/off costs | The Linux schema 2 empty-store comparison stayed within 110% for steady PSS, first result on both tree states, total 10-to-11 CPU, and batch latency. Schema 2 restored-store queries and PSS passed their own rule. | Sustained-write costs are reported separately below. |
 | Frozen #44 product gates | Linux amd64 with an initially empty schema 2 store passed the shared-gopls comparisons, including incremental CPU and diverged first results, and the 300 ms pooled single-operation p95 gate. | macOS qualification with the store enabled. |
-| Sustained writes | Both pairs passed the file and writer checks. The first comment pair failed post-idle PSS at 124.0%. The prefilled API pair exercised eviction at the payload ceiling, peaked at 1.046 GiB, and failed all five cost checks. | Reverse-order repeats for both pairs and the initially empty API pair. |
+| Sustained writes | Both pairs passed the file and writer checks. The first comment pair failed post-idle PSS at 124.0%. The prefilled API pair exercised eviction at the payload ceiling, peaked at 1.046 GiB, and failed all five cost checks. | [Short controls](#time-boxed-api-edit-controls-on-linux) leave the sustained reverse-order repeats and initially empty API pair outstanding. |
 | Native recovery and compatibility | The packaged lifecycle matrix and installed rollback with two distinct broker builds passed on Linux amd64 and arm64 and on macOS amd64 and arm64. Each build checked a package on first use. Rollback, return to the newer build, and restart restored the expected artifacts with zero type checks. [Packaged lifecycle](https://github.com/go-extras/goplsd/pull/211) and [installed rollback matrix](https://github.com/go-extras/goplsd/actions/runs/47730556288). | Passed for the default-enabled targets. |
 
-The service restores individual package artifacts after checking current
-inputs. Transactional workspace-root publication and pinning are covered
-at the [store API level](semantic-artifact-store.md#publication-and-recovery).
-Service-level publication remains an open item in
-[#122](https://github.com/go-extras/goplsd/issues/122).
+#### Workspace-root publication and pinning
+
+The proposed disposition for [#122](https://github.com/go-extras/goplsd/issues/122)
+is to use SQLite as a package cache. The engine serves each live generation
+from its in-memory snapshot. On restart it checks the current inputs,
+derives each package key, and rebuilds any missing or invalid artifact
+before publishing the new in-memory snapshot. A saved package graph can
+start external inventory earlier. The current `go list` must agree with
+that graph before the engine keeps the guessed inventory. A workspace root
+in SQLite would protect some cache entries from eviction. It would provide no
+additional freshness evidence or guarantee for a live query.
+
+The [store API](semantic-artifact-store.md#publication-and-recovery)
+can publish a root and its committed payload keys atomically. Its tests
+show that a failed publication leaves the previous root intact. They also
+show two costs of applying its current semantics to the service. When
+roots fill the payload budget, further writes return `ErrFull`. When a
+root names a corrupt payload, `RemoveArtifact` cannot discard it, and
+`PutArtifacts` retains the bytes already stored for the key. Service-level
+pinning would therefore require a bounded root lifetime and a repair path
+for pinned payloads. The current service restart test verifies that it can
+repair a corrupt payload and restore it on the next restart.
+
+This proposal keeps the store-level transaction tests as evidence for that
+API. The product-level acceptance is a correct rebuild on cache misses,
+including after eviction or corruption. The maintainer's disposition of
+the checklist item remains open.
 
 **Release decision: enable the store by default on macOS and Linux.** The
 maintainer accepted the measured restart and memory gains. The macOS

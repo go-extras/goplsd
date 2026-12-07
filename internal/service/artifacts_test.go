@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -24,6 +25,8 @@ import (
 const restartFixture = "package fixture\n\nfunc Lookup() int { return 1 }\n\nfunc Use() int { return Lookup() }\n"
 
 const restartInner = "package inner\n\nimport \"example.test/restart\"\n\nfunc Call() int { return fixture.Lookup() + fixture.Use() }\n"
+
+const restartGraphKeyPattern = "package-graph:*"
 
 func TestConfiguredArtifactStore(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
@@ -142,86 +145,171 @@ func TestIndexedMCPRestoresArtifactsAfterRestart(t *testing.T) {
 		c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil)
 	}
 	dir := artifactStoreDir(t)
-	// Both lifetimes use the same Go caches, as a restarted daemon does.
+	// All lifetimes share the Go caches, as restarted daemons do.
 	base := t.TempDir()
 
-	// lifetime serves one daemon run over the store and closes the store
-	// when it is done, as Run does.
-	lifetime := func() ([][]indexLocation, IndexStatus) {
+	// Each subtest stops the service and closes the store before the next attach.
+	lifetime := func(name string) ([][]indexLocation, IndexStatus) {
 		t.Helper()
-		persister, closeStore := openTestPersister(t, ctx, dir)
-		_, _, err := openPersisterIn(ctx, dir, "test-build", nil)
-		c.Assert(err, qt.ErrorIs, artifactstore.ErrOwned)
-		s, _ := testServiceWith(t, base, persister)
-		runtimeDir := serveTestService(t, ctx, s)
-		registration := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
-			Root: root, Profiles: map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}},
-		}})
-		c.Assert(registration.Error, qt.IsNil)
-		client, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
-		inner := watch.PathURI(filepath.Join(root, "inner", "inner.go"))
 		var answers [][]indexLocation
-		for _, symbol := range []string{"Lookup", "Use"} {
-			args := map[string]any{"uri": inner, "byteOffset": strings.Index(restartInner, "fixture."+symbol) + len("fixture.")}
-			answers = append(answers, callIndexedTool(t, ctx, client, indexDefinition, args).Locations,
-				callIndexedTool(t, ctx, client, indexReferences, args).Locations)
-		}
-		// The answers follow the publication that queued the saves, which
-		// may still be running.
-		var status Status
-		deadline := time.Now().Add(time.Minute)
-		for {
-			response := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "status"})
-			c.Assert(response.Error, qt.IsNil)
-			var ok bool
-			status, ok = response.Result.(Status)
-			c.Assert(ok, qt.IsTrue)
-			saves := status.Index.ArtifactStore
-			if saves == nil || saves.Pending == 0 {
-				break
+		var index IndexStatus
+		passed := t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			persister, _ := openTestPersister(t, ctx, dir)
+			_, _, err := openPersisterIn(ctx, dir, "test-build", nil)
+			c.Assert(err, qt.ErrorIs, artifactstore.ErrOwned)
+			s, _ := testServiceWith(t, base, persister)
+			runtimeDir := serveTestService(t, ctx, s)
+			registration := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
+				Root: root, Profiles: map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}},
+			}})
+			c.Assert(registration.Error, qt.IsNil)
+			client, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+			inner := watch.PathURI(filepath.Join(root, "inner", "inner.go"))
+			for _, symbol := range []string{"Lookup", "Use"} {
+				args := map[string]any{"uri": inner, "byteOffset": strings.Index(restartInner, "fixture."+symbol) + len("fixture.")}
+				answers = append(answers, callIndexedTool(t, ctx, client, indexDefinition, args).Locations,
+					callIndexedTool(t, ctx, client, indexReferences, args).Locations)
 			}
-			c.Assert(time.Now().Before(deadline), qt.IsTrue, qt.Commentf("saves still pending: %+v", *saves))
-			time.Sleep(10 * time.Millisecond)
-		}
-		c.Assert(closeStore(), qt.IsNil)
-		return answers, status.Index
+			// The answers follow the publication that queued the saves, which
+			// may still be running.
+			var status Status
+			deadline := time.Now().Add(time.Minute)
+			for {
+				response := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "status"})
+				c.Assert(response.Error, qt.IsNil)
+				var ok bool
+				status, ok = response.Result.(Status)
+				c.Assert(ok, qt.IsTrue)
+				saves := status.Index.ArtifactStore
+				if saves == nil || saves.Pending == 0 {
+					break
+				}
+				c.Assert(time.Now().Before(deadline), qt.IsTrue, qt.Commentf("saves still pending: %+v", *saves))
+				time.Sleep(10 * time.Millisecond)
+			}
+			index = status.Index
+		})
+		c.Assert(passed, qt.IsTrue)
+		return answers, index
 	}
 
-	want, cold := lifetime()
-	c.Assert(cold.TypeChecks >= 2, qt.IsTrue, qt.Commentf("%+v", cold))
+	want, cold := lifetime("cold")
+	c.Assert(cold.TypeChecks, qt.Equals, 2, qt.Commentf("%+v", cold))
 	c.Assert(cold.StoreHits, qt.Equals, 0)
 	c.Assert(cold.StoreErrors, qt.Equals, 0)
 	c.Assert(cold.ArtifactStore, qt.IsNotNil)
 	c.Assert(cold.ArtifactStore.Saved, qt.Equals, int64(cold.TypeChecks))
+	c.Assert(cold.ArtifactStore.GraphsSaved, qt.Equals, int64(1))
 	for _, answer := range want {
 		c.Assert(answer, qt.Not(qt.HasLen), 0)
 	}
 
-	got, warm := lifetime()
+	got, warm := lifetime("warm")
 	c.Assert(got, qt.DeepEquals, want)
 	c.Assert(warm.TypeChecks, qt.Equals, 0, qt.Commentf("%+v", warm))
-	c.Assert(warm.StoreHits >= 2, qt.IsTrue, qt.Commentf("%+v", warm))
+	c.Assert(warm.StoreHits, qt.Equals, 2, qt.Commentf("%+v", warm))
 	c.Assert(warm.StoreErrors, qt.Equals, 0)
 	c.Assert(*warm.ArtifactStore, qt.DeepEquals, semanticindex.PersisterStats{})
+
+	// Exercise both eviction orders, including rebuilding a dependency while
+	// its importer is still cached.
+	keys := restartPayloadKeys(t, dir)
+	for i, key := range keys {
+		pruneOnePayload(t, dir, key)
+		got, evicted := lifetime(fmt.Sprintf("after_eviction_%d", i+1))
+		c.Assert(got, qt.DeepEquals, want)
+		c.Assert(evicted.StoreMisses, qt.Equals, 1)
+		c.Assert(evicted.StoreHits, qt.Equals, 1)
+		c.Assert(evicted.StoreErrors, qt.Equals, 0)
+		c.Assert(evicted.TypeChecks, qt.Equals, 1)
+		c.Assert(evicted.ArtifactStore, qt.IsNotNil)
+		c.Assert(evicted.ArtifactStore.Saved, qt.Equals, int64(1))
+		c.Assert(restartPayloadKeys(t, dir), qt.Equals, keys)
+	}
 
 	// A damaged payload fails its checksum: its package is checked again, the
 	// answers stay the same, and its save replaces the payload, so the next
 	// restart restores it.
 	damageOnePayload(t, dir)
-	got, damaged := lifetime()
+	got, damaged := lifetime("after_corruption")
 	c.Assert(got, qt.DeepEquals, want)
 	c.Assert(damaged.StoreErrors, qt.Equals, 1, qt.Commentf("%+v", damaged))
 	c.Assert(damaged.TypeChecks, qt.Equals, 1, qt.Commentf("%+v", damaged))
 	c.Assert(damaged.ArtifactStore.Discarded, qt.Equals, int64(1))
-	got, repaired := lifetime()
+	got, repaired := lifetime("after_repair")
 	c.Assert(got, qt.DeepEquals, want)
 	c.Assert(repaired.StoreErrors, qt.Equals, 0, qt.Commentf("%+v", repaired))
 	c.Assert(repaired.TypeChecks, qt.Equals, 0, qt.Commentf("%+v", repaired))
 }
 
+func restartPayloadKeys(t *testing.T, dir string) [2]string {
+	t.Helper()
+	c := qt.New(t)
+	db := openRestartArtifactDB(t, dir)
+	defer func() { c.Check(db.Close(), qt.IsNil) }()
+	var keys [2]string
+	var count int
+	err := db.QueryRowContext(t.Context(),
+		`SELECT min(key), max(key), count(*) FROM artifacts WHERE key NOT GLOB ?`, restartGraphKeyPattern).
+		Scan(&keys[0], &keys[1], &count)
+	c.Assert(err, qt.IsNil)
+	c.Assert(count, qt.Equals, len(keys))
+	// The graph shares this budget and remains present during package eviction.
+	err = db.QueryRowContext(t.Context(), `SELECT count(*) FROM artifacts WHERE key GLOB ?`, restartGraphKeyPattern).
+		Scan(&count)
+	c.Assert(err, qt.IsNil)
+	c.Assert(count, qt.Equals, 1)
+	return keys
+}
+
+func pruneOnePayload(t *testing.T, dir, key string) {
+	t.Helper()
+	c := qt.New(t)
+	// Pick the victim independently of which payload the service touched last.
+	db := openRestartArtifactDB(t, dir)
+	updated, err := db.ExecContext(t.Context(),
+		`UPDATE artifact_use SET used = (SELECT min(used) FROM artifact_use) - 1 WHERE key = ?`, key)
+	closeErr := db.Close()
+	c.Assert(err, qt.IsNil)
+	c.Assert(closeErr, qt.IsNil)
+	changed, err := updated.RowsAffected()
+	c.Assert(err, qt.IsNil)
+	c.Assert(changed, qt.Equals, int64(1))
+
+	store, err := artifactstore.Open(t.Context(), dir, "test-build")
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(store.Close(), qt.IsNil) }()
+
+	before, err := store.PrunePayloads(t.Context(), artifactMaxAge, artifactMaxBytes)
+	c.Assert(err, qt.IsNil)
+	c.Assert(before.Removed, qt.Equals, 0)
+	c.Assert(before.KeptBytes > 1, qt.IsTrue)
+	// A budget one byte smaller requires exactly one nonempty payload to go.
+	after, err := store.PrunePayloads(t.Context(), artifactMaxAge, before.KeptBytes-1)
+	c.Assert(err, qt.IsNil)
+	c.Assert(after.Removed, qt.Equals, 1)
+	_, err = store.Artifact(t.Context(), key)
+	c.Assert(err, qt.ErrorIs, artifactstore.ErrNotFound)
+}
+
 // damageOnePayload appends a byte to one stored payload, through SQLite, as
 // a damaged disk might leave it.
 func damageOnePayload(t *testing.T, dir string) {
+	t.Helper()
+	c := qt.New(t)
+	db := openRestartArtifactDB(t, dir)
+	defer func() { c.Check(db.Close(), qt.IsNil) }()
+	result, err := db.ExecContext(t.Context(),
+		`UPDATE artifacts SET payload = CAST(payload || x'00' AS BLOB)
+		WHERE key = (SELECT min(key) FROM artifacts WHERE key NOT GLOB ?)`, restartGraphKeyPattern)
+	c.Assert(err, qt.IsNil)
+	changed, err := result.RowsAffected()
+	c.Assert(err, qt.IsNil)
+	c.Assert(changed, qt.Equals, int64(1))
+}
+
+func openRestartArtifactDB(t *testing.T, dir string) *sql.DB {
 	t.Helper()
 	databases, err := filepath.Glob(filepath.Join(dir, "artifacts-*.db"))
 	if err != nil || len(databases) != 1 {
@@ -231,19 +319,7 @@ func damageOnePayload(t *testing.T, dir string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		if err := db.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	result, err := db.ExecContext(t.Context(),
-		`UPDATE artifacts SET payload = CAST(payload || x'00' AS BLOB) WHERE key = (SELECT min(key) FROM artifacts)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
-		t.Fatalf("damaged %d payloads: %v", changed, err)
-	}
+	return db
 }
 
 // openTestPersister opens the store with a fixed namespace, which keeps the
