@@ -19,8 +19,9 @@ acceptance baseline; independent gopls processes are a reference control.
 | Individual operations | Definition and references p95 no more than 300 ms at one and eight requests per agent | Frozen gate: 168.55 to 263.27 ms; current noisy rerun: 23.60 to 412.19 ms, with no repeatable candidate regression in the same-host A/B | Pass; noisy rerun disclosed below |
 | Differential correctness | Fresh, isolated, complete results or an explicit refusal | All supported cases match gopls; unsupported generic method references are refused | Pass |
 
-A later run of master `21df37f` on an idle macOS host, the reference for the
-batch latency gate, exceeded the batch p50 limit for diverged worktrees. See
+A later run of master `21df37f` on an otherwise idle macOS host, the reference
+for the warm batch p50 verdict in #228, exceeded the batch p50 limit for
+diverged worktrees. See
 the [vendor profile qualification](indexed-vendor-results.md#ten-diverged-worktrees-on-an-idle-host)
 and [#228](https://github.com/go-extras/goplsd/issues/228).
 

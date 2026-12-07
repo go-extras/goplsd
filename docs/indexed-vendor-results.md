@@ -204,10 +204,10 @@ and [validated summary](../research/qualification/results/indexed-vendor-post-di
 ### Ten diverged worktrees on an idle host
 
 The two series above ran the `v0.1.1-rc.3` broker on a heavily loaded 11-CPU
-host. The batch latency gate is judged on an idle host
-([#228](https://github.com/go-extras/goplsd/issues/228)). This series repeated
-the diverged workload on an Apple Silicon host with 18 logical CPUs and 48 GiB
-of memory that ran no other work. `goplsd` and the private backend
+host. An otherwise idle macOS host is the reference for the warm batch p50
+verdict in [#228](https://github.com/go-extras/goplsd/issues/228). This series
+repeated the diverged workload on an Apple Silicon host with 18 logical CPUs and
+48 GiB of memory, without other benchmark work. `goplsd` and the private backend
 were built from master at `21df37f` with Go 1.27.4, and the native oracle was
 recorded with that backend. The artifact store was off. Worktree edits, caches,
 descriptor limit, and rounds were as in the previous series. The benchmark's
@@ -532,7 +532,7 @@ a pre/post comparison with the same cache coverage at new paths.
 | At least 30% less steady product memory | Indexed used at least 95.1% less steady memory in every cohort's reported median, using physical footprint on macOS and PSS on Linux. The overlayfs clean control had four complete paired memory observations. |
 | First correct answers within 110% of shared gopls | The five-round attach-and-probe median met the limit for every clean and diverged cohort. The first use of new diverged paths exceeded it on macOS, Linux tmpfs, and Linux overlayfs at `ffd3255`. On the idle macOS host, master `21df37f` met it with 86.1%. |
 | At most half the incremental CPU for the eleventh worktree | Indexed used 6.2% and 13.6% of the shared median increment on macOS, and 6.9% and 16.6% on Linux tmpfs, for the identical and function-body edit cases respectively. |
-| Batch p50 and p95 within 110% of shared gopls | Both percentiles met the limit for clean and diverged cohorts on the loaded macOS host and on both Linux filesystems. On the idle macOS host, which is the reference for this gate, the diverged p50 of master `21df37f` exceeded it: 131.6% as the median paired ratio and 124.0% pooled. The p95 met it. [#228](https://github.com/go-extras/goplsd/issues/228) tracks the gap. |
+| Batch p50 and p95 within 110% of shared gopls | Both percentiles met the limit for clean and diverged cohorts on the loaded macOS host and on both Linux filesystems. On the otherwise idle macOS host that is the reference for the warm batch p50 verdict in #228, the diverged p50 of master `21df37f` exceeded it: 131.6% as the median paired ratio and 124.0% pooled. The p95 met it. [#228](https://github.com/go-extras/goplsd/issues/228) tracks the gap. |
 | Individual definition and references p95 at most 300 ms | All one- and eight-request cohorts met the limit. The highest indexed p95 was 163.52 ms on macOS and 248.83 ms on Linux tmpfs. |
 | Differential correctness and explicit refusals | The timed responses matched the independent native oracle. The [qualified native jobs](https://github.com/go-extras/goplsd/actions/runs/47646486367/attempts/2) cover indexed edit scenarios and vendor comparisons, including refusal of invalid settings. |
 
