@@ -79,6 +79,11 @@ func (e *Engine) confirmDryExports(ctx context.Context, p publishRequest, bootst
 			flags: []string{"-pgo=off", "-tags=" + strings.Join(p.Tags, ",")}, maxBytes: e.maxBytes,
 			stats: &dry.work, canonical: func(path string) string { return path }}
 		dry.err = listing.dryRun(ctx, dry.order, compilerExportTargets(p.Root, "", dry.order))
+		if dry.err != nil {
+			// A failed dry run makes this confirmation unusable. Stop the
+			// competing graph command so the fallback can use the time left.
+			cancel()
+		}
 		exports <- dry
 	}()
 	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, false, e.maxBytes, stats, p.selection, p.inputs, false)

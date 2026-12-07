@@ -1,6 +1,7 @@
 package semanticindex
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,7 +9,64 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
+
+func TestFirstAttachCancelsCompetingGraphWhenDryRunFails(t *testing.T) {
+	root, _ := graphFixture(t)
+	wrapper, log := recordingGo(t)
+	script, err := os.ReadFile(wrapper) // #nosec G304 -- the recording helper creates the wrapper in t.TempDir.
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(wrapper)
+	bootstrap, blocked := filepath.Join(dir, "bootstrap"), filepath.Join(dir, "blocked")
+	control := fmt.Sprintf(`case " $* " in
+  *" -n "*)
+    for i in $(seq 1 200); do
+      if test -f %q; then
+        exit 41
+      fi
+      sleep .05
+    done
+    exit 42
+    ;;
+  *" ./... "*)
+    if ! test -f %q; then
+      touch %q
+    elif ! test -f %q; then
+      touch %q
+      exec /bin/sleep 60
+    fi
+    ;;
+esac
+exec `, blocked, bootstrap, bootstrap, blocked, blocked)
+	if err := os.WriteFile(wrapper, []byte(strings.Replace(string(script), "exec ", control, 1)), 0o600); err != nil { // #nosec G703 -- the recording helper creates the wrapper in t.TempDir.
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	inputs, err := watch.Scan(ctx, watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := New(Config{GoExecutable: wrapper, Environment: restartEnvironment(), BuildKey: "fallback",
+		Reuse: true, Layout: "postings", MaxInputBytes: 16 << 20, MaxInputFiles: 20000})
+	publication, err := engine.AttachObserved(ctx, "fallback", root, nil, inputs, true, Workspace{})
+	if err != nil {
+		t.Fatalf("the failed speculation exhausted the fallback's deadline: %v", err)
+	}
+	graphs, stale, exports := goCommands(t, log)
+	if graphs != 3 || stale != 1 || exports != 2 || publication.Work.CompilerExportLoads != 1 {
+		t.Fatalf("got %d graph listings, %d cache queries and %d export listings, work %+v", graphs, stale, exports, publication.Work)
+	}
+	locations := lookupFixtureValue(t, engine, publication, root)
+	if len(locations) != 1 || !strings.HasSuffix(locations[0].File, "/provider.go") {
+		t.Fatalf("fallback definition %+v", locations)
+	}
+}
 
 func TestParallelDryExportLeavesTheStaleDependencyForSourceChecking(t *testing.T) {
 	root, dependency := graphFixture(t)
