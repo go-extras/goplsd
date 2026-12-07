@@ -399,7 +399,10 @@ func (l exportFileListing) commands(leading []string, order []packageInput, targ
 func (l exportFileListing) cached(ctx context.Context, order []packageInput, targets map[string][]int) (map[string][]int, error) {
 	stale := make(map[string]bool)
 	listed := make(map[string]bool)
-	for _, arguments := range l.commands([]string{"list", "-deps", "-json=ImportPath,Stale"}, order, targets) {
+	// A package's build ID covers its embedded files, which go list resolves
+	// only when the query asks for them; without them every package that
+	// embeds a file, and every importer of one, looks stale.
+	for _, arguments := range l.commands([]string{"list", "-deps", "-json=ImportPath,Stale,EmbedFiles"}, order, targets) {
 		stdout, err := runGoList(ctx, l.goPath, l.root, l.environment, arguments, l.maxBytes, l.stats, "go-list-stale")
 		if err != nil {
 			return nil, err

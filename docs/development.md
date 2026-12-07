@@ -346,7 +346,7 @@ the compiler would refuse, such as a function without a body and no assembly,
 is indexed as gopls indexes it.
 
 The export listing asks only for packages whose exports the build cache
-already holds. A `go list -json=ImportPath,Stale` query over the same packages
+already holds. A `go list -json=ImportPath,Stale,EmbedFiles` query over the same packages
 reports that without compiling anything. Other outside packages, for example
 all of them after a new module cache or build cache, are checked from source
 as gopls checks them. When discovery deferred their exports, the first checker

@@ -361,7 +361,7 @@ func goCommands(t *testing.T, log string) (graphs, stale, exports int) {
 		case len(arguments) == 0 || arguments[0] != "list":
 		case slices.Contains(arguments, "-export"):
 			exports++
-		case slices.Contains(arguments, "-json=ImportPath,Stale"):
+		case slices.Contains(arguments, "-json=ImportPath,Stale,EmbedFiles"):
 			stale++
 		default:
 			graphs++
@@ -398,7 +398,7 @@ func TestRestoredAttachRejectsCompetingGraphLists(t *testing.T) {
 printf '%%s\n' "$*" >> %q
 if [ "$1" = list ]; then
   for argument in "$@"; do
-    case "$argument" in -export|-json=ImportPath,Stale) exec %q "$@";; esac
+    case "$argument" in -export|-json=ImportPath,Stale,EmbedFiles) exec %q "$@";; esac
   done
   if mkdir %q 2>/dev/null; then
     %q "$@" | sed 's/"Name": "fixture"/"Name": "fixture", "EmbedPatterns": ["different"]/'
