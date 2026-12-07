@@ -454,7 +454,6 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if err != nil {
 		return Publication{}, err
 	}
-	defer discovery.exportListing.stop()
 	externalRetained := false
 	defer func() {
 		if externalRetained || discovery.external == nil {
@@ -464,6 +463,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		defer e.mu.Unlock()
 		e.closeExternalIfUnusedLocked(discovery.external)
 	}()
+	defer discovery.exportListing.stop()
 	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
 	builder.external = discovery.inputs.Entries
 	exports := newCompilerExportList(discovery.order, discovery.exportListing)

@@ -66,18 +66,10 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		defer func() { stopPriorScan(); priorScan.Wait() }()
 	}
 	exports := !e.deferExports(p, prior)
-	var listing *exportListing
-	if !exports {
-		listing = e.listExports(ctx, p)
-		// Publication owns the list once discovery succeeds.
-		defer func() {
-			if resultErr != nil {
-				listing.stop()
-			}
-		}()
-	}
+	bracketExports := exports && p.inputs != nil && p.goHeaders && e.maxFiles > 0
 	start := time.Now()
-	order, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs, exports)
+	order, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs,
+		exports && (!bracketExports || reuseObservation))
 	if err != nil {
 		return discoveredInputs{}, err
 	}
@@ -88,7 +80,12 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		stats.ExportsDeferred++
 	}
 	stats.elapsed("discovery", start)
-	discovery := discoveredInputs{order: order, exportListing: listing}
+	discovery := discoveredInputs{order: order}
+	defer func() {
+		if resultErr != nil && (prior == nil || discovery.external != prior.external) {
+			discovery.external.close()
+		}
+	}()
 	if e.maxFiles <= 0 {
 		return discovery, nil
 	}
@@ -169,17 +166,37 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 	// observations and the final publication proofs. Without that ordering,
 	// reuse the first load only when the checkout also matches the prior build.
 	checkedBeforeDiscovery := p.goHeaders && reuseObservation
+	if bracketExports {
+		if reuseObservation && discovery.external == prior.external && discovery.graph == prior.graph {
+			// This listing was already bracketed by the caller's observation.
+			if err := verifyObservedExports(ctx, stats, discovery.external, discovery.inputs); err != nil {
+				return discoveredInputs{}, err
+			}
+			stats.MetadataMatches++
+			return discovery, nil
+		}
+		complete, err := e.listObservedExports(ctx, p, stats, discovery.external, discovery.inputs)
+		if err == nil && !sameGraph(order, complete) {
+			err = ErrInputsChanged
+		}
+		if err == nil {
+			err = retainCompleteOrder(&discovery, complete, stats)
+		}
+		if err != nil {
+			return discoveredInputs{}, err
+		}
+		return discovery, nil
+	}
 	if prior != nil && discovery.external == prior.external && (checkedBeforeDiscovery || discovery.workspace == prior.workspace) {
 		stats.MetadataMatches++
 		return discovery, nil
 	}
 	if p.inputs != nil && p.goHeaders {
-		// The manager supplies a complete checkout inventory before discovery
-		// and validates it again before serving this generation. The external
-		// witness covers selected files, directory membership, module files, and
-		// unselected Go headers over the same interval. Repeating go list cannot
-		// strengthen those byte and membership proofs; it only recompiles export
-		// data that the first qualified load already made available.
+		// The manager has already observed the checkout. The external scope
+		// must also be observed before the authoritative export listing starts.
+		if !exports {
+			discovery.exportListing = e.listExports(ctx, p, discovery.external, discovery.inputs)
+		}
 		return discovery, nil
 	}
 	confirmed, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs, exports)
@@ -188,6 +205,11 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 	}
 	if !reflect.DeepEqual(order, confirmed) {
 		return discoveredInputs{}, ErrInputsChanged
+	}
+	if exports {
+		if err := verifyObservedExports(ctx, stats, discovery.external, discovery.inputs); err != nil {
+			return discoveredInputs{}, err
+		}
 	}
 	return discovery, nil
 }

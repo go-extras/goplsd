@@ -6,16 +6,18 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
-// deferExports reports whether discovery of p lists its package graph
-// without compiler exports while another go list finds them.
+// deferExports reports whether discovery of p leaves compiler export
+// resolution to the build.
 //
 // For exports, go list checks the build cache for the whole graph, which is
-// most of its time. Without exports it returns sooner, so the external
-// inventory and store restores start while the exports are still being
-// listed; only a checker importing a dependency outside the workspace has to
-// wait for them. This applies to the first discovery of a checkout, which
+// most of its time. The external inventory precedes the authoritative
+// listing. A checker importing a dependency outside the workspace
+// waits for that listing, while other build work can proceed.
+// This applies to the first discovery of a checkout, which
 // lists the whole graph. Later ones follow a change, and requests without a
 // checkout inventory confirm the graph with a second list, which would then
 // be a third. A filtered workspace lists with -e, where a package can lack
@@ -26,8 +28,8 @@ func (e *Engine) deferExports(p publishRequest, prior *snapshot) bool {
 	return prior == nil && p.inputs != nil && p.goHeaders && e.maxFiles > 0 && !filtered
 }
 
-// exportListing is a go list of the graph with exports, started with the
-// discovery that defers them.
+// exportListing owns the authoritative graph and export listing started
+// after the first external observation.
 type exportListing struct {
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -36,15 +38,45 @@ type exportListing struct {
 	err    error
 }
 
-func (e *Engine) listExports(ctx context.Context, p publishRequest) *exportListing {
+func (e *Engine) listExports(ctx context.Context, p publishRequest, witness *externalWitness, inputs watch.Snapshot) *exportListing {
 	ctx, cancel := context.WithCancel(ctx)
 	listing := &exportListing{cancel: cancel, done: make(chan struct{}), stats: Work{StageNanos: make(map[string]int64)}}
 	go func() {
 		defer close(listing.done)
-		listing.order, listing.err = packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.tests, e.maxBytes,
-			&listing.stats, p.selection, p.inputs, true)
+		listing.order, listing.err = e.listObservedExports(ctx, p, &listing.stats, witness, inputs)
 	}()
 	return listing
+}
+
+// listObservedExports runs the authoritative graph and export commands after
+// the external inventory, then verifies that same scope before returning
+// any compiler export paths to a checker or a published snapshot.
+func (e *Engine) listObservedExports(ctx context.Context, p publishRequest, stats *Work, witness *externalWitness, inputs watch.Snapshot) ([]packageInput, error) {
+	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.tests, e.maxBytes,
+		stats, p.selection, p.inputs, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyObservedExports(ctx, stats, witness, inputs); err != nil {
+		return nil, err
+	}
+	return order, nil
+}
+
+func verifyObservedExports(ctx context.Context, stats *Work, witness *externalWitness, inputs watch.Snapshot) error {
+	if witness == nil {
+		return ctx.Err()
+	}
+	start := time.Now()
+	current, err := watch.ScanReuse(ctx, witness.options, inputs)
+	stats.elapsed("export-input-proof", start)
+	if err != nil {
+		return err
+	}
+	if current.Revision != witness.revision {
+		return ErrInputsChanged
+	}
+	return nil
 }
 
 // stop ends a listing nobody took, and waits for its go list to exit.

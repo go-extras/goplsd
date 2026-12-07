@@ -128,9 +128,10 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
 	replaceSameStat("tag.go", strings.Replace(ignored, "freebsd", "linux  ", 1))
 	checkCurrent(false)
 	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, watch.Snapshot{}, inputs, ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
-	// The replacement's new file is new to the build cache, so the
-	// replacement is checked from source with its importer.
-	if err != nil || pub.Work.MetadataJobs != 1 || pub.Work.TypeChecks != 2 || pub.Work.CompilerExportLoads != 0 || pub.Work.ExportsUncached == 0 {
+	// The new selected file changes the external scope, which must be
+	// observed before the authoritative export listing. The uncached
+	// replacement and its importer are then checked from source.
+	if err != nil || pub.Work.MetadataJobs != 2 || pub.Work.TypeChecks != 2 || pub.Work.CompilerExportLoads != 0 || pub.Work.ExportsUncached == 0 {
 		t.Fatalf("activated source must be loaded and analyzed: work=%+v error=%v", pub.Work, err)
 	}
 	checkCurrent(true)
@@ -322,7 +323,7 @@ func TestReconcileReusesOnlyMatchingObservedExternalInputs(t *testing.T) {
 	writeDeclarationFixture(t, root, "added.go", "package app\nconst Added = 1\n")
 	edited = checkoutInputs()
 	changedGraph, err := engine.Reconcile(ctx, unchanged.Checkout, unchanged.Generation, watch.Snapshot{}, edited, observed, nil, validate)
-	if err != nil || changedGraph.Work.ExternalReuses != 0 || changedGraph.Work.MetadataJobs != 1 {
+	if err != nil || changedGraph.Work.ExternalReuses != 0 || changedGraph.Work.MetadataJobs != 2 {
 		t.Fatalf("changed graph retained observation: work=%+v error=%v", changedGraph.Work, err)
 	}
 }

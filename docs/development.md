@@ -355,10 +355,11 @@ the snapshot keeps and the store saves, so later builds do not read the
 dependency's source again.
 
 With an artifact store, the engine also keeps the package graph of each
-checkout and profile. The first discovery after a restart runs the external
-inventory on that graph while both listings run beside it, and keeps the
-inventory only if they return exactly the stored graph, export paths included;
-otherwise it inventories the listed graph.
+checkout and profile. The first discovery after a restart can use that graph
+to inventory external inputs before running the authoritative listing. If
+the graph still matches, the engine can keep that inventory and replace any
+changed export paths. A different package or file selection requires a new
+inventory and listing.
 The stored graph is used only if every directory and module file it names
 outside the checkout lies, with symbolic links resolved, in the profile's
 `GOROOT` or `GOMODCACHE`, a workspace module, or a local replacement that the
@@ -366,11 +367,12 @@ current `go.mod` or `go.work` declares. This rejects stale paths when the
 discovery starts; it does not cover a link that changes before the inventory
 pins its roots.
 
-When a stored graph is unavailable, the first discovery with an inventory
-lists the graph without exports while both listings run beside it, so the
-external inventory and store restores do not wait for the build cache check.
-A checker importing an outside dependency waits for them, and they must name
-the same packages and files. Filtered workspaces list in sequence.
+Without a usable stored graph, discovery first lists packages without
+exports to establish the outside scope. The index observes that scope
+before the authoritative listing and verifies it again before using any
+archive paths. A matching observation from reconciliation can supply the
+first proof. An edit during listing rejects the build before it can publish
+or save artifacts for the changed inputs.
 
 On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
 from an identical live sibling. A narrow built-in reader compares sorted path,
