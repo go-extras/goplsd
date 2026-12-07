@@ -203,11 +203,11 @@ and [validated summary](../research/qualification/results/indexed-vendor-post-di
 
 ### Ten diverged worktrees on an idle host
 
-The two series above ran on a heavily loaded 11-CPU host, where shared gopls
-slowed more than indexed batch. The batch latency gate is judged on an idle
-host ([#228](https://github.com/go-extras/goplsd/issues/228)). This series
-repeated the diverged workload on an Apple Silicon host with 18 logical CPUs
-and 48 GiB of memory that ran no other work. `goplsd` and the private backend
+The two series above ran the `v0.1.1-rc.3` broker on a heavily loaded 11-CPU
+host. The batch latency gate is judged on an idle host
+([#228](https://github.com/go-extras/goplsd/issues/228)). This series repeated
+the diverged workload on an Apple Silicon host with 18 logical CPUs and 48 GiB
+of memory that ran no other work. `goplsd` and the private backend
 were built from master at `21df37f` with Go 1.27.4, and the native oracle was
 recorded with that backend. The artifact store was off. Worktree edits, caches,
 descriptor limit, and rounds were as in the previous series. The benchmark's
@@ -222,7 +222,9 @@ before setup.
 
 All 1,000 query pairs matched the oracle, including 400 warm pairs per arm.
 Indexed batch answered warm requests more slowly at the median and faster at
-p95. The pooled warm p50 was 124.0% of shared gopls. The paired statistic of
+p95. On the loaded host it was faster at both. The two series differ in host
+hardware, load, and broker revision, so this comparison does not attribute
+the reversal to any one of them. The pooled warm p50 was 124.0% of shared gopls. The paired statistic of
 #228 takes the nearest-rank warm p50 of each cell and the median of the five
 per-round ratios: 131.6%, from ratios of 1.374, 1.357, 1.316, 1.147, and 1.108.
 The pooled p95 was 40.5% of shared gopls, and the paired p95 51.7%.
