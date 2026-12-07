@@ -1016,8 +1016,8 @@ verified indexed answer.
 
 | Broker | Wall, off / on | CPU, off / on | Steady footprint, on / off | Wall / CPU savings |
 | --- | ---: | ---: | ---: | ---: |
-| `78646a1` | 15.066 / 11.044 s | 10.47 / 6.89 CPU-s | 40.3% | 26.9% / 34.6% |
-| `9c641a9` | 13.586 / 9.315 s | 10.19 / 6.44 CPU-s | 40.0% | 31.5% / 36.7% |
+| `78646a1` | 15.066 / 11.018 s | 10.47 / 6.89 CPU-s | 40.3% | 26.9% / 34.6% |
+| `9c641a9` | 13.610 / 9.317 s | 10.18 / 6.44 CPU-s | 40.0% | 31.5% / 36.7% |
 
 The fix lowered the median proof time with the store enabled from 1,994 ms
 to 262 ms. Every pair of the fix was faster than every pair of master in
