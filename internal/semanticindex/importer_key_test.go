@@ -258,8 +258,8 @@ func TestCheckDigestsTheAPIOfLocalPackagesOnly(t *testing.T) {
 	local, payload := check("api", text)
 	api, known := local.apiDigests["example.test/api"]
 	_, staged := local.stats.StageNanos["api-digest"]
-	if !known || !staged || local.stats.BytesHashed < int64(len(payload.exports))/2 {
-		t.Fatalf("local package: digest %v, stage %v, %d bytes hashed for %d bytes of export data",
+	if !known || !staged || local.stats.BytesHashed == 0 || len(payload.exports) == 0 {
+		t.Fatalf("local package: digest %v, stage %v, %d bytes hashed, %d bytes of export data",
 			known, staged, local.stats.BytesHashed, len(payload.exports))
 	}
 	moved, _ := check("api", strings.Replace(text, "// Doc moves T down a line.\n", "", 1))
@@ -382,6 +382,98 @@ func TestRestoreWithoutOnePayloadChecksOnlyItsPackage(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sharedTypeFiles give two variables the type of one variable in another
+// package. Export data shares an unnamed type by identity: join's A and B
+// have one []int when original and facade are checked with it, and two when
+// both are restored from separate exports.
+var sharedTypeFiles = map[string]string{
+	"go.mod":               "module example.test/chain\n\ngo 1.26.11\n",
+	"original/original.go": "package original\n\nvar Value = []int{}\n",
+	"facade/facade.go":     "package facade\n\nimport \"example.test/chain/original\"\n\nvar Copy = original.Value\n",
+	"join/join.go": "package join\n\nimport (\n\t\"example.test/chain/facade\"\n\t\"example.test/chain/original\"\n)\n\n" +
+		"var A = original.Value\n\nvar B = facade.Copy\n",
+	"consumer/consumer.go": "package consumer\n\nimport \"example.test/chain/join\"\n\nvar N = len(join.A) + len(join.B)\n",
+}
+
+func TestRestoreWithoutAnySetOfPayloadsChecksOnlyThose(t *testing.T) {
+	dir := writeChain(t, sharedTypeFiles)
+	store := newMemoryStore()
+	_, keys := storeLifetime(t, store, dir)
+	var paths []string
+	for path, key := range keys {
+		if _, stored := store.payloads[key]; stored {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	if len(paths) != len(sharedTypeFiles)-1 {
+		t.Fatalf("stored %v", paths)
+	}
+	for mask := 1; mask < 1<<len(paths); mask++ {
+		partial := newMemoryStore()
+		maps.Copy(partial.payloads, store.payloads)
+		var removed []string
+		for i, path := range paths {
+			if mask&(1<<i) != 0 {
+				delete(partial.payloads, keys[path])
+				removed = append(removed, path)
+			}
+		}
+		work, restored := storeLifetime(t, partial, dir)
+		if work.TypeChecks != len(removed) || work.StoreHits != len(paths)-len(removed) || !maps.Equal(restored, keys) {
+			t.Errorf("restore without %v: %d type checks, %d store hits, keys changed %v",
+				removed, work.TypeChecks, work.StoreHits, !maps.Equal(restored, keys))
+		}
+	}
+}
+
+// A float constant read back from export data is rounded to 512 bits. A
+// package that derives its own constant from it gets another value than the
+// same package checked with its import, and its importers are checked again
+// rather than restored with facts computed from the exact value.
+func TestRoundedImportedConstantChecksItsImporters(t *testing.T) {
+	dir := writeChain(t, map[string]string{
+		"go.mod": sharedTypeFiles["go.mod"],
+		"q/q.go": "package q\n\nconst X = 1.0 / 3\n",
+		"p/p.go": "package p\n\nimport \"example.test/chain/q\"\n\nconst Y = q.X\n",
+		"r/r.go": "package r\n\nimport \"example.test/chain/p\"\n\nvar V = p.Y\n",
+	})
+	store := newMemoryStore()
+	_, keys := storeLifetime(t, store, dir)
+	partial := newMemoryStore()
+	maps.Copy(partial.payloads, store.payloads)
+	delete(partial.payloads, keys["example.test/chain/p"])
+	work, restored := storeLifetime(t, partial, dir)
+	if work.TypeChecks != 2 || restored["example.test/chain/r"] == keys["example.test/chain/r"] {
+		t.Fatalf("restore without p: %d type checks, r's key changed %v", work.TypeChecks,
+			restored["example.test/chain/r"] != keys["example.test/chain/r"])
+	}
+}
+
+// storeLifetime attaches dir to a new engine with store and returns the keys
+// of the packages it did not load from compiler export data.
+func storeLifetime(t *testing.T, store ArtifactStore, dir string) (Work, map[string]string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	persister := NewPersister(store, 4)
+	engine := persistEngine(t, persister)
+	published, err := engine.Attach(ctx, "chain", dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := make(map[string]string)
+	engine.mu.RLock()
+	for path, pkg := range engine.base {
+		if pkg.artifact != nil && pkg.artifact.compilerExport == "" {
+			keys[path] = pkg.artifact.key
+		}
+	}
+	engine.mu.RUnlock()
+	closePersister(t, persister)
+	return published.Work, keys
 }
 
 func TestLineShiftInAnImportKeepsItsImporters(t *testing.T) {

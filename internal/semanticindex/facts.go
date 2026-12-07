@@ -341,19 +341,18 @@ func (b *packageBatch) loadSourceFallback(path string, start time.Time, cause er
 	return pkg, err
 }
 
-// digestAPI records the digest of pkg's export data without positions, which
-// keys its importers. Importers depend on the package's API, not on where it
-// is declared: their facts name imported objects by package and object path.
-// Export data read back from a restored package keeps only line positions, so
-// with positions a package checked against restored imports would give its
-// importers other keys than the same package checked against checked ones,
-// and a line added above a declaration would rebuild every importer.
+// digestAPI records the digest of pkg's API, which keys its importers.
+// Importers depend on the package's API, not on where it is declared or on
+// how its imports were loaded: their facts name imported objects by package
+// and object path. A package checked against restored imports must give its
+// importers the same key as the same package checked against checked ones,
+// and a line added above a declaration must not rebuild every importer.
 func (b *packageBatch) digestAPI(path string, pkg *types.Package) error {
 	start := time.Now()
 	defer b.stats.elapsed("api-digest", start)
 	sum := sha256.New()
 	counted := &countingWriter{writer: sum}
-	if err := gcexportdata.Write(counted, token.NewFileSet(), pkg); err != nil {
+	if err := writeAPI(counted, pkg); err != nil {
 		return err
 	}
 	b.stats.BytesHashed += counted.bytes
