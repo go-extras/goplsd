@@ -473,6 +473,27 @@ func TestRestoredUntypedConstantChecksItsImporters(t *testing.T) {
 	}
 }
 
+// Export data rounds an untyped float to 512 bits, and the two values below
+// round alike. An importer computing 1/(Y-1.0/3) accepts only the first, so
+// an edit between them must check every importer again.
+func TestConstantEditBelowFloatPrecisionChecksItsImporters(t *testing.T) {
+	files := map[string]string{
+		"go.mod": chainFiles["go.mod"],
+		"q/q.go": "package q\n\nconst X = 1.0 / 3\n",
+		"p/p.go": "package p\n\nimport \"example.test/chain/q\"\n\nconst Y = q.X\n",
+		"r/r.go": "package r\n\nimport \"example.test/chain/p\"\n\nvar V = p.Y\n",
+	}
+	dir := writeChain(t, files)
+	store := newMemoryStore()
+	_, keys := storeLifetime(t, store, dir)
+	writeChainFile(t, dir, "q/q.go", "package q\n\nconst X = 1.0/3 + 0x1p-600\n")
+	work, edited := storeLifetime(t, store, dir)
+	if work.TypeChecks != 3 || edited["example.test/chain/r"] == keys["example.test/chain/r"] {
+		t.Fatalf("restart after the edit: %d type checks, r's key changed %v", work.TypeChecks,
+			edited["example.test/chain/r"] != keys["example.test/chain/r"])
+	}
+}
+
 // storeLifetime attaches dir to a new engine with store and returns the keys
 // of the packages it did not load from compiler export data.
 func storeLifetime(t *testing.T, store ArtifactStore, dir string) (Work, map[string]string) {
