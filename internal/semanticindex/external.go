@@ -296,7 +296,8 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 	if err != nil {
 		return nil, watch.Snapshot{}, err
 	}
-	witness := newExternalWitness(options.FixGoHeaders(snapshot), snapshot, retain)
+	options, snapshot = options.FixGoHeaders(snapshot)
+	witness := newExternalWitness(options, snapshot, retain)
 	witness.moduleFiles = modules.files
 	return witness, snapshot, nil
 }

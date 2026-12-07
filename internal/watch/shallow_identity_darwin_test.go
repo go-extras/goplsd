@@ -31,8 +31,6 @@ func TestShallowDirectoryGenerationProof(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNil)
 	binding := options.bindings[path]
-	before, qualified := observeShallowDirectory(binding)
-	c.Assert(qualified, qt.IsTrue)
 	baseline, err := Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
 	c.Assert(baseline.reuseTree, qt.IsNotNil)
@@ -41,24 +39,24 @@ func TestShallowDirectoryGenerationProof(t *testing.T) {
 	seeded, reused, err := reuseUnchangedSnapshot(t.Context(), options, baseline)
 	c.Assert(err, qt.IsNil)
 	c.Assert(reused, qt.IsTrue)
-	c.Check(seeded.reuseTree.shallow[0].membership, qt.Equals, before)
-	c.Check(baseline.reuseTree.shallow[0].membership, qt.Equals, shallowDirectoryState{})
+	c.Check(seeded.reuseTree, qt.Equals, baseline.reuseTree)
+	c.Check(seeded.reuseTree.shallow[0].membership, qt.Equals, shallowDirectoryState{})
 	repeated, reused, err := reuseUnchangedSnapshot(t.Context(), options, seeded)
 	c.Assert(err, qt.IsNil)
 	c.Assert(reused, qt.IsTrue)
 	c.Check(repeated.reuseTree, qt.Equals, seeded.reuseTree)
 
-	// Benign directory membership changes must refresh the evidence without
-	// changing the indexed inputs or mutating the prior manifest.
+	// Subdirectories outside the selected shallow inputs leave the revision
+	// and the immutable validation plan unchanged.
 	c.Assert(os.Mkdir(filepath.Join(path, "another-directory"), 0o700), qt.IsNil)
 	refreshed, reused, err := reuseUnchangedSnapshot(t.Context(), options, seeded)
 	c.Assert(err, qt.IsNil)
 	c.Assert(reused, qt.IsTrue)
 	c.Check(refreshed.Revision, qt.Equals, seeded.Revision)
-	c.Check(seeded.reuseTree.shallow[0].membership, qt.Equals, before)
-	c.Check(refreshed.reuseTree.shallow[0].membership, qt.Not(qt.Equals), before)
+	c.Check(refreshed.reuseTree, qt.Equals, seeded.reuseTree)
 	seeded = refreshed
-	before = seeded.reuseTree.shallow[0].membership
+	before, qualified := observeShallowDirectory(binding)
+	c.Assert(qualified, qt.IsTrue)
 
 	// A regular child replacement under the exact former directory name must
 	// invalidate the proof even if the directory's mtime is restored.

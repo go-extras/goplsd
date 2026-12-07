@@ -48,12 +48,12 @@ func (o Options) WithUnselectedGoHeaders(full []string) Options {
 	return o
 }
 
-// FixGoHeaders records each safe header boundary established on a successful
-// scan. Subsequent scans compare the same bytes; a different prefix or file
-// set requires discovery to make a new plan.
-func (o Options) FixGoHeaders(snapshot Snapshot) Options {
+// FixGoHeaders records the exact header boundaries from the inventory. When
+// the inventory was taken with these options, its reuse manifest can prove
+// the same inputs using the fixed plan.
+func (o Options) FixGoHeaders(snapshot Snapshot) (Options, Snapshot) {
 	if o.goHeaders == nil {
-		return o
+		return o, snapshot
 	}
 	plan := &goHeaderPlan{prefix: make(map[string]int)}
 	for path, entry := range snapshot.Entries {
@@ -61,8 +61,15 @@ func (o Options) FixGoHeaders(snapshot Snapshot) Options {
 			plan.prefix[path] = entry.HeaderBytes
 		}
 	}
+	manifest := snapshot.reuseTree
+	sameScope := manifest != nil && o.SamePinnedScope(manifest.scope)
 	o.goHeaders = plan
-	return o
+	if sameScope {
+		updated := *manifest
+		updated.scope = o
+		snapshot.reuseTree = &updated
+	}
+	return o, snapshot
 }
 
 func sameGoHeaders(left, right *goHeaderPlan) bool {

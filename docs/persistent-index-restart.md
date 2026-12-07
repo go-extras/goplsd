@@ -1005,6 +1005,38 @@ including the measured work was 19.77 for the baseline and 16.59 for
 - `9022ab0` [raw](../research/qualification/results/restart-store-ptah-darwin-arm64-9022ab0.json) and [summary](../research/qualification/results/restart-store-ptah-darwin-arm64-9022ab0-summary.json).
 - `21df37f` [raw](../research/qualification/results/restart-store-ptah-darwin-arm64-21df37f.json) and [summary](../research/qualification/results/restart-store-ptah-darwin-arm64-21df37f-summary.json).
 
+### macOS Ptah restart after the external input proof reuse
+
+The verified dependency inputs from #230 added a full rehash of every
+external input to the first proof after the export listing. The fix for
+#233 lets that proof reuse the inventory. The same five-pair rule ran on
+the same host, fixture, Go 1.27.4, and backend for master `78646a1` and
+the fix at `9c641a9`. Wall and CPU include service startup and the first
+verified indexed answer.
+
+| Broker | Wall, off / on | CPU, off / on | Steady footprint, on / off | Wall / CPU savings |
+| --- | ---: | ---: | ---: | ---: |
+| `78646a1` | 15.066 / 11.018 s | 10.47 / 6.89 CPU-s | 40.3% | 26.9% / 34.6% |
+| `9c641a9` | 13.610 / 9.317 s | 10.18 / 6.44 CPU-s | 40.0% | 31.5% / 36.7% |
+
+The fix lowered the median proof time with the store enabled from 1,994 ms
+to 262 ms. Every pair of the fix was faster than every pair of master in
+both arms. All enabled runs restored 829 payloads from one stored graph
+with zero store errors and zero type checks. The builds ran sequentially,
+master first. Median one-minute load including the measured work was 13.31
+and 13.46.
+
+The fix passes the 30% wall-time threshold in this run, but not because
+restart is back to its earlier speed. Both arms are still slower than
+`21df37f` in the section above, and the store-off arm more so: its checkers
+wait about 5.6 s for the export listing, which #230 runs only after the
+external inventory. #234 tracks that remainder. Until it is resolved, this
+pass reflects a slower baseline and does not change the restart decision
+below.
+
+- `78646a1` [raw](../research/qualification/results/restart-store-ptah-darwin-arm64-78646a1.json) and [summary](../research/qualification/results/restart-store-ptah-darwin-arm64-78646a1-summary.json).
+- `9c641a9` [raw](../research/qualification/results/restart-store-ptah-darwin-arm64-9c641a9.json) and [summary](../research/qualification/results/restart-store-ptah-darwin-arm64-9c641a9-summary.json).
+
 ### End-to-end decision so far
 
 The qualification decision covers macOS and Linux. Windows functional
