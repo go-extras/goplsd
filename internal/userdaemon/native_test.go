@@ -16,9 +16,14 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/localipc"
+	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/service"
+	"github.com/go-extras/goplsd/internal/watch"
 )
+
+const nativeLifecycleSource = "package lifecycle\nfunc LifecycleSentinel() {}\nfunc use() { LifecycleSentinel() }\n"
 
 // TestNativeUserDaemonLifecycle is deliberately opt-in: it creates one uniquely
 // named per-user job and never discovers or changes a contributor's installation.
@@ -56,7 +61,7 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	fixture := filepath.Join(base, "workspace ž")
 	c.Assert(os.Mkdir(fixture, 0o700), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(fixture, "go.mod"), []byte("module example.com/lifecycle\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(fixture, "api.go"), []byte("package lifecycle\nfunc LifecycleSentinel() {}\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(fixture, "api.go"), []byte(nativeLifecycleSource), 0o600), qt.IsNil)
 	invoke := func(args ...string) []byte {
 		t.Helper()
 		data, err := nativeCLI(ctx, binary, args...)
@@ -88,16 +93,20 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	c.Assert(json.Unmarshal(invoke("daemon", "doctor", "--install-dir", installDir, "--json"), &initial), qt.IsNil)
 	c.Assert(initial.Ready, qt.IsTrue)
 	c.Assert(initial.Go, qt.Equals, goPath)
-	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
-		var response struct {
-			Result service.Status `json:"result"`
-		}
-		c.Assert(json.Unmarshal(invoke("status", "--runtime-dir", runtimeDir, "--json"), &response), qt.IsNil)
-		c.Assert(response.Result.Index.ArtifactStoreUnavailable, qt.Equals, "")
-		c.Assert(response.Result.Index.ArtifactStore, qt.IsNotNil)
+	storeEnabled := runtime.GOOS == "linux" || runtime.GOOS == "darwin"
+	profiles := map[string]project.Profile{"default": {}}
+	if storeEnabled {
+		profiles["index"] = project.Profile{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, CGO: "0", GOWORK: "off"}
 	}
-	invoke("project", "add", "--root", fixture, "--discovery", "none", "--runtime-dir", runtimeDir, "--json")
+	registration, err := json.Marshal(project.Config{Root: fixture, Discovery: "none", Profiles: profiles})
+	c.Assert(err, qt.IsNil)
+	config := filepath.Join(base, "project.json")
+	c.Assert(os.WriteFile(config, registration, 0o600), qt.IsNil)
+	invoke("project", "add", "--config", config, "--runtime-dir", runtimeDir, "--json")
 	nativeSemantic(t, ctx, binary, runtimeDir, fixture)
+	if storeEnabled {
+		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, false)
+	}
 	// A whitespace-only change to valid backend provenance creates a distinct
 	// immutable installation without changing either signed executable. This
 	// still replaces the path of a running (and on Windows, locked) binary,
@@ -116,15 +125,24 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	c.Assert(upgraded.Executable, qt.Not(qt.Equals), initial.Executable)
 	verifyNativeInstalledAuthentication(t, ctx, upgraded.Executable)
 	nativeSemantic(t, ctx, binary, runtimeDir, fixture)
+	if storeEnabled {
+		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, true)
+	}
 	invoke("daemon", "rollback", "--install-dir", installDir, "--json")
 	var restored Status
 	c.Assert(json.Unmarshal(invoke("daemon", "status", "--install-dir", installDir, "--json"), &restored), qt.IsNil)
 	c.Assert(restored.Executable, qt.Equals, initial.Executable)
 	verifyNativeInstalledAuthentication(t, ctx, restored.Executable)
 	nativeSemantic(t, ctx, binary, runtimeDir, fixture)
+	if storeEnabled {
+		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, true)
+	}
 	invoke("daemon", "stop", "--install-dir", installDir, "--json")
 	c.Assert(stoppedLocks(runtimeDir), qt.IsNil)
 	invoke("daemon", "start", "--install-dir", installDir, "--json")
+	if storeEnabled {
+		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, true)
+	}
 	invoke("daemon", "uninstall", "--install-dir", installDir, "--json")
 	installed = false
 	c.Assert(stoppedLocks(runtimeDir), qt.IsNil)
@@ -211,5 +229,59 @@ func nativeSemantic(t *testing.T, ctx context.Context, binary, runtimeDir, root 
 	data, err := json.Marshal(result.Content)
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(data), qt.Contains, "LifecycleSentinel")
+	c.Assert(session.Close(), qt.IsNil)
+}
+
+// The native job changes the installation path on update while keeping the
+// broker image identical, so each new process can restore the same namespace.
+func nativeIndexedArtifact(t *testing.T, ctx context.Context, binary, runtimeDir, root string, restored bool) {
+	t.Helper()
+	c := qt.New(t)
+	// #nosec G204 G702 -- Explicitly selected packaged binary and owned fixture.
+	command := exec.CommandContext(ctx, binary, "mcp", "--indexed", "--profile", "index", "--runtime-dir", runtimeDir, "--root", root)
+	command.Stderr = io.Discard
+	command.WaitDelay = time.Second
+	client := mcp.NewClient(&mcp.Implementation{Name: "platform-lifecycle", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(session.Close(), qt.IsNil) })
+	const symbol = "LifecycleSentinel"
+	uri := watch.PathURI(filepath.Join(root, "api.go"))
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "goplsd_index_definition",
+		Arguments: map[string]any{
+			"uri": uri, "byteOffset": strings.LastIndex(nativeLifecycleSource, symbol),
+		},
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%+v", result.Content))
+	data, err := json.Marshal(result.StructuredContent)
+	c.Assert(err, qt.IsNil)
+	var answer struct {
+		Locations []keeper.Location `json:"locations"`
+	}
+	c.Assert(json.Unmarshal(data, &answer), qt.IsNil)
+	c.Assert(answer.Locations, qt.DeepEquals, []keeper.Location{{URI: uri, Range: keeper.Range{
+		Start: keeper.Position{Line: 1, Character: 5},
+		End:   keeper.Position{Line: 1, Character: 5 + len(symbol)},
+	}}})
+
+	data, err = nativeCLI(ctx, binary, "status", "--runtime-dir", runtimeDir, "--json")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", data))
+	var status struct {
+		Result service.Status `json:"result"`
+	}
+	c.Assert(json.Unmarshal(data, &status), qt.IsNil)
+	index := status.Result.Index
+	c.Assert(index.ArtifactStoreUnavailable, qt.Equals, "")
+	c.Assert(index.ArtifactStore, qt.IsNotNil)
+	c.Assert(index.StoreErrors, qt.Equals, 0)
+	if restored {
+		c.Assert(index.StoreHits, qt.Equals, 1)
+		c.Assert(index.TypeChecks, qt.Equals, 0)
+	} else {
+		c.Assert(index.StoreHits, qt.Equals, 0)
+		c.Assert(index.TypeChecks, qt.Equals, 1)
+	}
 	c.Assert(session.Close(), qt.IsNil)
 }
