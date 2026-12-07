@@ -474,8 +474,9 @@ func TestRestoredUntypedConstantChecksItsImporters(t *testing.T) {
 }
 
 // Export data rounds an untyped float to 512 bits, and the two values below
-// round alike. An importer computing 1/(Y-1.0/3) accepts only the first, so
-// an edit between them must check every importer again.
+// round alike. An importer computing 1/(Y-1.0/3) divides by zero with the
+// first and accepts the second, so an edit between them must check every
+// importer again.
 func TestConstantEditBelowFloatPrecisionChecksItsImporters(t *testing.T) {
 	files := map[string]string{
 		"go.mod": chainFiles["go.mod"],
