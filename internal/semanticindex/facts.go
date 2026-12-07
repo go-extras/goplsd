@@ -239,8 +239,8 @@ type packageBatch struct {
 	importFailed     bool
 	readDependency   func(*artifact, string) (packageVersion, error)
 	// apiDigests holds, by import path, the digest of export data without
-	// positions for each package this batch checked; see check.
-	apiDigests map[string][]byte
+	// positions for each local package this batch checked; see digestAPI.
+	apiDigests map[string][sha256.Size]byte
 }
 
 type importer struct {
@@ -341,6 +341,40 @@ func (b *packageBatch) loadSourceFallback(path string, start time.Time, cause er
 	return pkg, err
 }
 
+// digestAPI records the digest of pkg's export data without positions, which
+// keys its importers. Importers depend on the package's API, not on where it
+// is declared: their facts name imported objects by package and object path.
+// Export data read back from a restored package keeps only line positions, so
+// with positions a package checked against restored imports would give its
+// importers other keys than the same package checked against checked ones,
+// and a line added above a declaration would rebuild every importer.
+func (b *packageBatch) digestAPI(path string, pkg *types.Package) error {
+	start := time.Now()
+	defer b.stats.elapsed("api-digest", start)
+	sum := sha256.New()
+	counted := &countingWriter{writer: sum}
+	if err := gcexportdata.Write(counted, token.NewFileSet(), pkg); err != nil {
+		return err
+	}
+	b.stats.BytesHashed += counted.bytes
+	if b.apiDigests == nil {
+		b.apiDigests = make(map[string][sha256.Size]byte)
+	}
+	b.apiDigests[path] = [sha256.Size]byte(sum.Sum(nil))
+	return nil
+}
+
+type countingWriter struct {
+	writer io.Writer
+	bytes  int64
+}
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	n, err := w.writer.Write(p)
+	w.bytes += int64(n)
+	return n, err
+}
+
 func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 	result := &artifact{key: version.key, local: version.local}
 	if version.input.ImportPath == "unsafe" {
@@ -367,29 +401,18 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 		}
 		result.exports = encoded.Bytes()
 		b.stats.SerialBytes += int64(len(result.exports))
-		// Importers depend on this package's API, not on where it is
-		// declared: facts name imported objects by package and object path.
-		// Export data read back from a restored package keeps only line
-		// positions, so with positions a package checked against restored
-		// imports would give its importers other keys than the same package
-		// checked against checked ones, and a line added above a declaration
-		// would rebuild every importer.
-		var api bytes.Buffer
-		if err := gcexportdata.Write(&api, token.NewFileSet(), pkg); err != nil {
-			return nil, err
-		}
-		digest := sha256.Sum256(api.Bytes())
-		if b.apiDigests == nil {
-			b.apiDigests = make(map[string][]byte)
-		}
-		b.apiDigests[version.input.ImportPath] = digest[:]
-		b.stats.BytesHashed += int64(api.Len())
 	}
 	b.stats.elapsed("export-serialization", start)
+	// Only a local package's importer key uses the digest.
+	if !result.sourceExports && !strings.HasPrefix(version.identity.Directory, "external:") {
+		if err := b.digestAPI(version.input.ImportPath, pkg); err != nil {
+			return nil, err
+		}
+	}
 	if info != nil {
 		start = time.Now()
 		plain := &plainFacts{}
-		plain.index(b.fset, version.sources, info, b.packagePaths)
+		plain.index(b.fset, version.sources, info, pkg, b.packagePaths)
 		b.stats.elapsed("fact-index", start)
 		result.facts = plain
 		if b.layout != "plain" {
@@ -484,8 +507,12 @@ func symbolWithPackagePaths(fset *token.FileSet, encoder *objectpath.Encoder, ob
 	// Object paths intentionally exclude local bindings. Their logical source
 	// position is stable across independently checked copies of the same content.
 	pos := fset.PositionFor(obj.Pos(), false)
-	return packagePath + "\x00local\x00" + pos.String()
+	return packagePath + localSymbol + pos.String()
 }
+
+// localSymbol separates a package path from the source position in the
+// symbol of an object without an object path.
+const localSymbol = "\x00local\x00"
 
 func originObject(obj types.Object) types.Object {
 	switch obj := obj.(type) {
@@ -950,7 +977,7 @@ func recordSwitchDeclarations(info *types.Info) {
 	}
 }
 
-func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.Info, packagePaths map[string]string) {
+func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.Info, self *types.Package, packagePaths map[string]string) {
 	recordSwitchDeclarations(info)
 	data := make(map[string][]byte, len(sources))
 	for _, src := range sources {
@@ -976,6 +1003,13 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 		key, cached := keys[obj]
 		if !cached {
 			key = symbolWithPackagePaths(fset, &encoder, obj, packagePaths)
+			// A local key names a source position. Only the declaring package
+			// keys an object that way: an importer sees the position through
+			// export data, which may lack the column or predate a moved line
+			// that did not change the API, and so not rebuild the importer.
+			if obj.Pkg() != self && strings.Contains(key, localSymbol) {
+				key = ""
+			}
 			keys[obj] = key
 		}
 		return key
