@@ -64,17 +64,18 @@ func TestConfiguredArtifactStore(t *testing.T) {
 			if closeStore != nil {
 				t.Cleanup(func() { c.Check(closeStore(), qt.IsNil) })
 			}
-			if test.wantStore {
+			switch {
+			case test.wantStore:
 				files, err := filepath.Glob(filepath.Join(storePath, "artifacts-*.db"))
 				c.Check(err, qt.IsNil)
 				c.Check(files, qt.HasLen, 1)
-			} else if test.blockedPath {
+			case test.blockedPath:
 				c.Check(unavailable, qt.Not(qt.Equals), "")
 				c.Check(logs.String(), qt.Contains, "running without the artifact store")
 				data, err := os.ReadFile(storePath)
 				c.Check(err, qt.IsNil)
 				c.Check(string(data), qt.Equals, "other file")
-			} else {
+			default:
 				_, err := os.Lstat(storePath)
 				c.Check(err, qt.ErrorIs, os.ErrNotExist)
 				c.Check(unavailable, qt.Equals, "")

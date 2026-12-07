@@ -6,10 +6,14 @@ import (
 	"testing"
 
 	"github.com/go-extras/goplsd/internal/artifactstore"
+	"github.com/go-extras/goplsd/internal/localipc"
 )
 
 func TestFillWritesTheRequestedPayloadBytes(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	executable := filepath.Join(dir, "broker")
 	if err := os.WriteFile(executable, []byte("broker"), 0o600); err != nil {
 		t.Fatal(err)
@@ -19,7 +23,7 @@ func TestFillWritesTheRequestedPayloadBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := filepath.Join(dir, "artifacts")
-	if err := os.Mkdir(store, 0o700); err != nil {
+	if err := localipc.Prepare(store); err != nil {
 		t.Fatal(err)
 	}
 	// A total that is not a multiple of the payload size ends with a short one.
