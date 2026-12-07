@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,14 +39,74 @@ type exportListing struct {
 	err    error
 }
 
-func (e *Engine) listExports(ctx context.Context, p publishRequest, witness *externalWitness, inputs watch.Snapshot) *exportListing {
+func (e *Engine) listExports(ctx context.Context, p publishRequest, witness *externalWitness, inputs watch.Snapshot, bootstrap []packageInput) *exportListing {
 	ctx, cancel := context.WithCancel(ctx)
 	listing := &exportListing{cancel: cancel, done: make(chan struct{}), stats: Work{StageNanos: make(map[string]int64)}}
 	go func() {
 		defer close(listing.done)
+		if e.persister == nil && !e.tests && p.selection.File == "" && p.selection.VendorRoot == "" {
+			archives, err := e.confirmDryExports(ctx, p, bootstrap, &listing.stats)
+			if err == nil {
+				listing.order = archives
+				listing.err = verifyObservedExports(ctx, &listing.stats, witness, inputs)
+				return
+			}
+			if ctx.Err() != nil {
+				listing.err = ctx.Err()
+				return
+			}
+		}
 		listing.order, listing.err = e.listObservedExports(ctx, p, &listing.stats, witness, inputs)
 	}()
 	return listing
+}
+
+// confirmDryExports starts two listings after the external inventory. The
+// narrow dry-run can use the initial targets only if the new full graph
+// confirms them. The caller still verifies the inputs before using exports.
+func (e *Engine) confirmDryExports(ctx context.Context, p publishRequest, bootstrap []packageInput, stats *Work) ([]packageInput, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		order []packageInput
+		work  Work
+		err   error
+	}
+	exports := make(chan result, 1)
+	go func() {
+		dry := result{order: slices.Clone(bootstrap), work: Work{StageNanos: make(map[string]int64)}}
+		listing := exportFileListing{goPath: e.goPath, root: p.Root, environment: e.environment,
+			flags: []string{"-pgo=off", "-tags=" + strings.Join(p.Tags, ",")}, maxBytes: e.maxBytes,
+			stats: &dry.work, canonical: func(path string) string { return path }}
+		dry.err = listing.dryRun(ctx, dry.order, compilerExportTargets(p.Root, "", dry.order))
+		if dry.err != nil {
+			// A failed dry run makes this confirmation unusable. Stop the
+			// competing graph command so the fallback can use the time left.
+			cancel()
+		}
+		exports <- dry
+	}()
+	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, false, e.maxBytes, stats, p.selection, p.inputs, false)
+	if err == nil && !sameGraph(bootstrap, order) {
+		err = ErrInputsChanged
+	}
+	if err != nil {
+		cancel()
+	}
+	wait := time.Now()
+	dry := <-exports
+	stats.elapsed("metadata-load", wait)
+	for stage, nanos := range dry.work.StageNanos {
+		stats.StageNanos[stage] += nanos
+	}
+	if err != nil {
+		return nil, err
+	}
+	if dry.err != nil {
+		return nil, dry.err
+	}
+	stats.ExportsUncached += dry.work.ExportsUncached
+	return dry.order, nil
 }
 
 // listObservedExports runs the authoritative graph and export commands after

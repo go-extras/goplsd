@@ -376,6 +376,15 @@ the inventory keeps its reuse plan for those exact boundaries and the same
 pinned scope. An edit during listing rejects the build before it can publish
 or save artifacts for the changed inputs.
 
+On the first observed attach of an unfiltered single-module checkout with
+SQLite and test indexing disabled, the authoritative graph listing can run
+alongside `go list -n -deps -export` for outside dependencies. Both start
+after the external inventory. The dry run supplies cached compiler archives
+only when the full graph confirms the initial package selection and the
+external listing agrees with it. Uncached packages are checked from source.
+If the parallel listing fails, the index runs the split listing. Both paths
+verify the external inputs before loading any archive.
+
 On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
 from an identical live sibling. A narrow built-in reader compares sorted path,
 mode, and object-ID records without a Git subprocess. The APFS verifier then
