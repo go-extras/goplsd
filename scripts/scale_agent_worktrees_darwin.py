@@ -140,6 +140,34 @@ def guard_product(tree, stop, record, start_free, backend):
             return
 
 
+@contextlib.contextmanager
+def product_guard(tree, backend, *, start_floor=50000, stop_floor=40000, maximum_drop=10000, footprint_gib=32):
+    start_free = descriptor_headroom()
+    if start_free < start_floor:
+        raise RuntimeError("insufficient system file-descriptor headroom")
+    record = {
+        "startFree": start_free,
+        "minSampledFree": start_free,
+        "peakSampledProductFDs": 0,
+        "peakPerProcessFDs": 0,
+        "peakPerProcessFDRole": "",
+        "peakSampledProductFootprintBytes": 0,
+        "validProductSamples": 0,
+        "startFloor": start_floor,
+        "stopFloor": stop_floor,
+        "maximumDrop": maximum_drop,
+        "productFootprintLimitBytes": footprint_gib * 2**30,
+    }
+    stop = threading.Event()
+    guardian = threading.Thread(target=guard_product, args=(tree, stop, record, start_free, backend), daemon=True)
+    guardian.start()
+    try:
+        yield record
+    finally:
+        stop.set()
+        guardian.join()
+
+
 def failed_cell(args, arm, probes, tree, runtime, env, guard, seed, clients,
                 attaches, initial, cpu_before, phase, exc):
     try:
@@ -183,9 +211,6 @@ def failed_cell(args, arm, probes, tree, runtime, env, guard, seed, clients,
 
 
 def run_cell(args, arm, probes, prepared, seed_probes):
-    start_free = descriptor_headroom()
-    if start_free < args.start_fd_floor:
-        raise RuntimeError("insufficient system file-descriptor headroom")
     operation = getattr(args, "operation", None)
     with tempfile.TemporaryDirectory(prefix="goplsd-agent-scale-", dir=args.runtime_parent) as scratch:
         runtime = Path(scratch).resolve()
@@ -201,24 +226,11 @@ def run_cell(args, arm, probes, prepared, seed_probes):
             GOPLSD_RESEARCH_PRISTINE_CONFIG=(prepared / "repository" / ".git" / "config").read_text(),
         )
         tree = ProductTree(args.backend)
-        guard = {
-            "startFree": start_free,
-            "minSampledFree": start_free,
-            "peakSampledProductFDs": 0,
-            "peakPerProcessFDs": 0,
-            "peakPerProcessFDRole": "",
-            "peakSampledProductFootprintBytes": 0,
-            "validProductSamples": 0,
-            "startFloor": args.start_fd_floor,
-            "stopFloor": args.stop_fd_floor,
-            "maximumDrop": args.maximum_fd_drop,
-            "productFootprintLimitBytes": args.footprint_limit_gib * 2**30,
-        }
-        stop = threading.Event()
-        guardian = threading.Thread(
-            target=guard_product, args=(tree, stop, guard, start_free, args.backend), daemon=True
-        )
-        guardian.start()
+        monitoring = contextlib.ExitStack()
+        guard = monitoring.enter_context(product_guard(
+            tree, args.backend, start_floor=args.start_fd_floor, stop_floor=args.stop_fd_floor,
+            maximum_drop=args.maximum_fd_drop, footprint_gib=args.footprint_limit_gib,
+        ))
         completed = False
         try:
             with contextlib.ExitStack() as stack:
@@ -359,8 +371,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
             return {"mode": arm, "failurePhase": "resource-guard", "failure": guard["stopReason"],
                     "descriptorGuard": guard}
         finally:
-            stop.set()
-            guardian.join()
+            monitoring.close()
             if completed and guard["validProductSamples"] == 0:
                 raise RuntimeError("no owned-tree descriptor samples")
 

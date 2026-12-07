@@ -16,6 +16,45 @@ import scale_indexed_boundary_report as report
 
 
 class BoundaryReportTests(unittest.TestCase):
+    def test_darwin_pressure_records_the_cell_and_stops_later_observations(self):
+        guard = {"stopReason": "system descriptor pressure", "minSampledFree": 3}
+        darwin = SimpleNamespace(product_guard=lambda *_args: nullcontext(guard))
+
+        def guarded_cell(*_args):
+            tree = SimpleNamespace(darwin=True, tree=Mock())
+            with boundary.resource_guard(tree, "gopls"):
+                raise KeyboardInterrupt
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            fixture = {"corpus": "ptah", "manifestSHA256": "fixture"}
+            oracle_path = base / "oracle.json"
+            oracle_path.write_text(json.dumps({
+                **fixture, "tools": {}, "variants": {"identical": {}, "body": {}, "api": {}},
+            }), encoding="utf-8")
+            args = SimpleNamespace(
+                corpus="ptah", prepared=base, oracle=oracle_path, output=base / "boundary.json",
+                go="go", broker="goplsd", backend="gopls", manifest=base / "manifest.json",
+                repeats=1, settle_seconds=1, arms=list(boundary.ARMS), scenarios=["ten-only", "identical"],
+                experimental_artifact_store=False, resume=False,
+            )
+            with (
+                patch.dict(sys.modules, {"scale_agent_worktrees_darwin": darwin}),
+                patch.object(boundary.oracle, "verify_prepared", return_value=fixture),
+                patch.object(boundary.oracle, "validate_tools", return_value={}),
+                patch.object(boundary.oracle, "query_fixture", return_value={}),
+                patch.object(boundary.shared, "probes", return_value=[]),
+                patch.object(boundary, "tool_record", return_value={}),
+                patch.object(boundary.scale, "digest", return_value="digest"),
+                patch.object(boundary, "execute_cell", side_effect=guarded_cell) as cell,
+            ):
+                self.assertFalse(boundary.evaluate(args))
+            cell.assert_called_once()
+            self.assertEqual(json.loads(args.output.read_text(encoding="utf-8"))["observations"], [{
+                "arm": boundary.ARMS[0], "scenario": "ten-only", "repeat": 0, "complete": False,
+                "failurePhase": "resource-guard", "failure": guard["stopReason"], "descriptorGuard": guard,
+            }])
+
     def test_shared_helpers_accept_the_boundary_cli_default_scope(self):
         benchmark = boundary.benchmark
         for options in ({}, {"index_tests": True}):

@@ -54,6 +54,11 @@ def writer_observed(store, *, settled=True):
             and (not settled or store.get("pending") == 0))
 
 
+def darwin_guard_valid(guard):
+    return (guard and guard["validProductSamples"] > 0 and guard["minSampledFree"] >= guard["stopFloor"]
+            and guard["peakPerProcessFDs"] <= 224 and "stopReason" not in guard)
+
+
 def darwin_cell(row, raw):
     expected_clients = 10
     if (raw.get("memoryMetric") != "physical-footprint" or raw["contexts"] != expected_clients
@@ -66,12 +71,10 @@ def darwin_cell(row, raw):
     if any(len(initial["queries"]) != 2 for initial in row["initial"]):
         raise ValueError("Darwin observation lacks two verified first answers per agent")
     memory = [sample["physicalFootprintBytes"] for sample in row["steady"]]
-    guard = row["descriptorGuard"]
     if (len(memory) != 5 or any(not value or value <= 0 for value in memory)
             or statistics.median(memory) != row["steadyPhysicalFootprintBytes"]
             or max(memory) > row["sampledPeakPhysicalFootprintBytes"]
-            or guard["validProductSamples"] < 1 or guard["minSampledFree"] < guard["stopFloor"]
-            or guard["peakPerProcessFDs"] > 224):
+            or not darwin_guard_valid(row.get("descriptorGuard"))):
         raise ValueError("Darwin observation lacks valid footprint or descriptor evidence")
     if row["mode"] in (BATCH, BATCH_STORE, SINGLE, SINGLE_STORE):
         service = row.get("service") or {}
@@ -167,6 +170,8 @@ def boundary(base, target, expected=None):
                 if cell in observed:
                     raise ValueError(f"duplicate boundary cell {mode} {number} {cell}")
                 observed.add(cell)
+                if expected is not None and not darwin_guard_valid(row.get("descriptorGuard")):
+                    raise ValueError(f"boundary {mode} {number} lacks valid descriptor evidence")
                 if expected is not None and mode == "on" and not writer_observed(
                     (row.get("serviceAfter") or {}).get("artifactStore") or {}, settled=False
                 ):

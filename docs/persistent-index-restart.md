@@ -862,7 +862,9 @@ Use `scripts/scale_indexed_boundary.py` for the CPU cohorts. Run the
 `shared-gopls` without the store and run `indexed-mcp` with
 `--experimental-artifact-store`. Alternate the paired invocation order
 and retain each arm's own ten-only control. Run with the same
-224-descriptor limit as the Darwin batch driver.
+224-descriptor limit as the Darwin batch driver. The boundary driver uses
+the same system headroom and process-tree footprint guard on macOS and
+stops the run after recording a resource-guard failure.
 
 Publish the raw observations through `scripts/publish_qualification_evidence.py`
 under these names, where `$target` is `darwin-arm64` or `darwin-amd64`.

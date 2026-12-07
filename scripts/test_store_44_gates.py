@@ -90,6 +90,19 @@ class Store44GatesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate cell"):
             gates.batch(raw, "clean")
 
+    def test_darwin_boundary_requires_a_guard_observation(self):
+        raw = darwin_raw((gates.SINGLE, gates.SHARED))
+        raw.update(experimentalArtifactStore=False, observations=[{
+            "arm": gates.SINGLE, "scenario": "ten-only", "complete": True,
+            "boundary": {"cpuSeconds": 1},
+        }])
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            path = base / "store-s2-boundary-off-1-ptah-darwin-arm64.json"
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "lacks valid descriptor evidence"):
+                gates.boundary(base, "darwin-arm64", gates.darwin_inputs(raw))
+
 
 if __name__ == "__main__":
     unittest.main()

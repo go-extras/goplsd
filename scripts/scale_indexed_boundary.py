@@ -59,6 +59,30 @@ class Tree:
         return self.tree.cpu_seconds()
 
 
+class ResourceGuardStop(RuntimeError):
+    def __init__(self, record):
+        super().__init__(record["stopReason"])
+        self.record = record
+
+
+@contextmanager
+def resource_guard(tree, backend):
+    if not tree.darwin:
+        yield None
+        return
+
+    import scale_agent_worktrees_darwin as darwin
+
+    record = None
+    try:
+        with darwin.product_guard(tree.tree, backend) as record:
+            yield record
+    except KeyboardInterrupt:
+        if record and record.get("stopReason"):
+            raise ResourceGuardStop(record) from None
+        raise
+
+
 def valid_cpu_seconds(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -157,7 +181,7 @@ def execute_cell(args, arm, scenario, initial, added):
             GOCACHE=str(args.prepared / "gocache"),
             GOMODCACHE=str(args.prepared / "modcache"),
         )
-        with Tree(args.backend) as tree:
+        with Tree(args.backend) as tree, resource_guard(tree, args.backend) as guard:
             with benchmark.product(
                 args, env, runtime, arm, tree, args.prepared / "repository"
             ), ExitStack() as stack:
@@ -197,6 +221,8 @@ def execute_cell(args, arm, scenario, initial, added):
                 }
                 if not complete:
                     result["failure"] = "invalid process-tree CPU measurement"
+                if guard is not None:
+                    result["descriptorGuard"] = guard
                 return result
 
 
@@ -312,6 +338,9 @@ def evaluate(args):
                 print(f"run {repeat + 1}/{args.repeats} {arm} {scenario}", flush=True)
                 try:
                     row = execute_cell(args, arm, scenario, initial, additions[scenario])
+                except ResourceGuardStop as exc:
+                    row = {"arm": arm, "scenario": scenario, "complete": False, "failure": str(exc),
+                           "failurePhase": "resource-guard", "descriptorGuard": exc.record}
                 except scale.MEASUREMENT_ERRORS as exc:
                     row = {"arm": arm, "scenario": scenario, "complete": False,
                            **scale_worktrees.failure(exc)}
@@ -322,6 +351,8 @@ def evaluate(args):
                 scale.dump(pending, result)
                 pending.replace(args.output)
                 print(f"complete={row['complete']}", flush=True)
+                if row.get("failurePhase") == "resource-guard":
+                    return False
     expected_cells = args.repeats * len(args.arms) * len(args.scenarios)
     return sum(row.get("complete", False) for row in result["observations"]) == expected_cells
 
