@@ -122,6 +122,9 @@ type snapshot struct {
 	goHeaders     bool
 	metadata      []byte
 	inputRevision string
+	// exports holds the compiler exports of deferred dependency artifacts,
+	// as the listing of this or a later build verified them.
+	exports *compilerExportList
 
 	dependencyNavigation *dependencyNavigator
 }
@@ -447,6 +450,11 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if !e.reuse {
 		builder.namespace = p.Checkout
 	}
+	var listing *exportListing
+	if e.deferExports(p, prior) {
+		listing = e.listExports(ctx, p)
+		defer listing.stop()
+	}
 	discovery, err := e.discover(ctx, p, prior, &builder)
 	if err != nil {
 		return Publication{}, err
@@ -462,9 +470,25 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}()
 	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
 	builder.external = discovery.inputs.Entries
-	built, checked, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && !p.inputAliases)
+	exports := newCompilerExportList(discovery.order, listing)
+	built, checked, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && !p.inputAliases, exports)
 	if err != nil {
 		return Publication{}, err
+	}
+	complete, err := exports.settle(ctx, &stats)
+	if err != nil {
+		return Publication{}, err
+	}
+	if complete != nil {
+		if err := retainCompleteOrder(&discovery, complete, &stats); err != nil {
+			return Publication{}, err
+		}
+	}
+	if deferredArtifacts(built) {
+		exports.seal()
+	} else {
+		// Every dependency artifact names its own export.
+		exports = nil
 	}
 	if base == nil && e.reuse {
 		base = built
@@ -473,7 +497,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		root: p.Root, selection: p.selection, tags: p.Tags, number: generation, content: content, contentKnown: contentKnown,
 		external: discovery.external, graph: discovery.graph,
 		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision,
-		dependencyNavigation: e.dependencyNavigation}
+		exports: exports, dependencyNavigation: e.dependencyNavigation}
 	if p.inspect != nil {
 		p.inspect(ctx, next.lookup)
 	}
@@ -524,7 +548,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 
 // build returns the package set and the artifacts it type-checked that a
 // persister may save.
-func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder, goHeaders bool) (packageSet, []*artifact, error) {
+func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder, goHeaders bool,
+	exports *compilerExportList,
+) (packageSet, []*artifact, error) {
 	declaration, sum := filepath.Join(builder.root, "go.mod"), filepath.Join(builder.root, "go.sum")
 	if builder.workspaceFile != "" {
 		declaration, sum = builder.workspaceDeclaration, builder.workspaceFile+".sum"
@@ -547,6 +573,18 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		sourceImports: make(map[string]packageVersion), readSources: builder.readSources,
 		packagePaths: make(map[string]string, len(order)), stats: stats, sizes: e.sizes, layout: e.layout, goHeaders: goHeaders,
 		vendorRoot: builder.vendorRoot}
+	// The checker reports an import failure as text, so a failed export list
+	// is kept to return ErrInputsChanged or a cancellation as itself.
+	var exportErr error
+	if exports != nil {
+		batch.compilerExport = func(path string) (string, error) {
+			export, err := exports.path(ctx, stats, path)
+			if err != nil && exportErr == nil {
+				exportErr = err
+			}
+			return export, err
+		}
+	}
 	for _, input := range order {
 		path, err := packagePath(input)
 		if err != nil {
@@ -573,7 +611,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		persist := e.persister != nil && e.reuse
 		// A dependency outside the checkout is loaded from its compiler
 		// export, which the store never holds, so looking it up could only miss.
-		compilerExport := input.DepOnly && input.Export != "" && !watch.Within(builder.root, input.Dir)
+		compilerExport := input.DepOnly && (input.Export != "" || input.ExportPending) && !watch.Within(builder.root, input.Dir)
 		if payload == nil && persist && !compilerExport {
 			payload = e.persister.restore(ctx, key, stats)
 		}
@@ -590,7 +628,8 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 			}
 			stats.MissReasons[reason]++
 			if compilerExport {
-				payload = &artifact{key: version.key, local: version.local, compilerExport: input.Export}
+				payload = &artifact{key: version.key, local: version.local, compilerExport: input.Export,
+					exportPending: input.ExportPending}
 				batch.sourceImports[input.ImportPath] = version
 			} else {
 				if err := builder.readSources(version.sources); err != nil {
@@ -598,6 +637,9 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 				}
 				payload, err = batch.check(version)
 				if err != nil {
+					if exportErr != nil {
+						return nil, nil, exportErr
+					}
 					return nil, nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
 				}
 			}
@@ -609,12 +651,12 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 			}
 			// A compiler export names a build cache file that may be trimmed
 			// before the next daemon starts, so only checked facts persist.
-			if persist && payload.compilerExport == "" {
+			if persist && payload.compilerExport == "" && !payload.exportPending {
 				checked = append(checked, payload)
 			}
 		} else {
 			stats.Hits++
-			if payload.sourceExports || payload.compilerExport != "" {
+			if payload.sourceExports || payload.compilerExport != "" || payload.exportPending {
 				// Facts still match. Only a checker importing this package needs its source.
 				batch.sourceImports[input.ImportPath] = version
 			}
@@ -657,6 +699,8 @@ func (e *Engine) addMetrics(stats Work) {
 	e.totals.TypeChecks += stats.TypeChecks
 	e.totals.CompilerExportLoads += stats.CompilerExportLoads
 	e.totals.CompilerExportBytes += stats.CompilerExportBytes
+	e.totals.ExportsDeferred += stats.ExportsDeferred
+	e.totals.ExportsListed += stats.ExportsListed
 	e.totals.Hits += stats.Hits
 	e.totals.Misses += stats.Misses
 	e.totals.StoreHits += stats.StoreHits
@@ -1001,6 +1045,8 @@ type Ownership struct {
 	TypeChecks                  int              `json:"typeChecks"`
 	CompilerExportLoads         int              `json:"compilerExportLoads"`
 	CompilerExportBytes         int64            `json:"compilerExportBytes"`
+	ExportsDeferred             int              `json:"compilerExportsDeferred"`
+	ExportsListed               int              `json:"compilerExportsListed"`
 	ExternalBytes               int64            `json:"externalBytes"`
 	ExternalHashedBytes         int64            `json:"externalHashedBytes"`
 	ExternalGoCandidates        int              `json:"externalGoCandidates"`
@@ -1022,6 +1068,7 @@ func (e *Engine) Ownership() Ownership {
 		ArtifactHits:         e.totals.Hits, TypeChecks: e.totals.TypeChecks,
 		StoreHits: e.totals.StoreHits, StoreMisses: e.totals.StoreMisses, StoreErrors: e.totals.StoreErrors,
 		CompilerExportLoads: e.totals.CompilerExportLoads, CompilerExportBytes: e.totals.CompilerExportBytes,
+		ExportsDeferred: e.totals.ExportsDeferred, ExportsListed: e.totals.ExportsListed,
 		ExternalReuses: e.totals.ExternalReuses,
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
 	status.StageNanos = maps.Clone(e.totals.StageNanos)
