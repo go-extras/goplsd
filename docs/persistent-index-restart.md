@@ -761,6 +761,47 @@ and the [archived raw observation and reduction](../research/qualification/resul
 cover this single enabled arm. The archived reduction adds the store
 summary to the same correctness, CPU, and memory results from Actions.
 
+### Paired comment edits on Linux
+
+This pair ran the enabled arm followed by the disabled arm in a Linux
+amd64 container with six CPUs and 12 GiB. Both used the same broker and
+harness from `5dfa705`, Go 1.27.4, and `golang/tools` at `1f9922d`. Ten agents and
+one editor completed the two-hour edit window and 15-minute idle. The
+enabled arm verified 6,433 edits and the disabled arm verified 6,428.
+Both verified all ten agents and the editor overlay again after idle.
+
+| Metric | Store off | Store on | On / off |
+| --- | ---: | ---: | ---: |
+| Churn CPU per verified edit | 0.3987 CPU-s | 0.3878 CPU-s | 97.2% |
+| Median edit cycle | 201.4 ms | 197.4 ms | 98.0% |
+| Nearest-rank p95 edit cycle | 342.1 ms | 289.3 ms | 84.6% |
+| Product-tree PSS at the end of edits | 725.7 MiB | 701.0 MiB | 96.6% |
+| Product-tree PSS after 15 minutes idle | 445.7 MiB | 552.8 MiB | **124.0%** |
+
+The registered comparison returns **FAIL** on post-idle PSS. All other
+cost, file-size, and writer checks pass. The original rule calls for a
+reverse-order pair before drawing a conclusion from a cost above 110%.
+
+The medians of the five post-idle samples by process role put the broker
+at 114.1 MiB with the store off and 123.3 MiB with it on. The broker's
+descendants account for 95.8 MiB of the 107.0 MiB whole-tree gap, with
+299.8 MiB off and 395.6 MiB on. At the end of edits the descendants
+instead used 580.5 MiB off and 543.3 MiB on. Both arms had one native
+backend at both phases. The role split shows where the gap appeared.
+Its cause remains open, and the decision still uses whole-tree PSS.
+
+The enabled writer saved 3,254 payloads during edits and ended with zero
+failed, dropped, or pending saves. Store files peaked at 452.6 MiB and
+settled at 443.6 MiB after shutdown. The database grew by 216.3 MiB/h,
+and peak WAL length was 10.3 MiB. Both arms recorded one inventory scan
+per proof attempt during churn (6,440 with the store on and 6,436 with
+it off). The run's raw data omits filesystem type and the Linux snapshot
+journal status.
+
+The [public raw files and registered reduction](../research/qualification/results/README.md)
+retain the first pair and its failed check. The reverse-order comparison,
+API edits, and eviction at the payload ceiling remain open.
+
 ### Decision rule for sustained edits with a full store
 
 The smoke run saves about 240 MB of payloads an hour with comment edits. At
@@ -810,7 +851,7 @@ checks are informational.
 | Cold daemon restart | Linux schema 2 passed on both pinned corpora. Wall time fell by 41% and 48%, CPU by 35% and 43%, with steady PSS within the 110% limit. macOS arm64 saved 15.8% and 19.0% wall time, below the 30% gate. Both macOS memory comparisons passed. | The current design fails the macOS restart gate. |
 | Store on/off costs | The Linux schema 2 empty-store comparison stayed within 110% for steady PSS, first result on both tree states, total 10-to-11 CPU, and batch latency. Schema 2 restored-store queries and PSS passed their own rule. | Paired costs under sustained writes. |
 | Frozen #44 product gates | Linux amd64 with an initially empty schema 2 store passed the shared-gopls comparisons, including incremental CPU and diverged first results, and the 300 ms pooled single-operation p95 gate. | macOS qualification with the store enabled. |
-| Sustained writes | The hosted Linux control verifies two hours of edits and observes a 453.5 MiB file peak from an empty store. | Paired costs for comment and API edits, including observed eviction at the payload ceiling. |
+| Sustained writes | The hosted Linux control observed a 453.5 MiB file peak. The first paired comment run passed the file and writer checks and failed the post-idle PSS check at 124.0%. | Reverse-order comment pair, API pairs, and observed eviction at the payload ceiling. |
 | Native recovery and compatibility | Linux and macOS arm64 have [packaged rollback and native recovery evidence](semantic-artifact-store.md#tests). | Qualification for the remaining shipping targets in scope. |
 
 The service restores individual package artifacts after checking current
