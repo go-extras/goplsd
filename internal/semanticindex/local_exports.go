@@ -133,15 +133,15 @@ func (r *artifactReader) seedExactConstants(fset *token.FileSet, imports map[str
 		line, column := r.readInt(), r.readInt()
 		isComplex := r.readBool()
 		typ := types.Typ[types.UntypedFloat]
-		kind := constant.Float
+		// An untyped float such as real(1i) can have an integer value.
+		// readExactScalar validates and preserves the numeric representation.
 		value := r.readExactScalar()
 		if isComplex {
 			typ = types.Typ[types.UntypedComplex]
-			kind = constant.Complex
 			value = constant.BinaryOp(value, token.ADD, constant.MakeImag(r.readExactScalar()))
 		}
 		if r.err != nil || !token.IsIdentifier(symbol) || !token.IsExported(symbol) || symbol <= previous ||
-			file == "" || line == 0 || column == 0 || value.Kind() != kind {
+			file == "" || line == 0 || column == 0 {
 			return errArtifactCorrupt
 		}
 		previous = symbol

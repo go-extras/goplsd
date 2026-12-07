@@ -22,6 +22,9 @@ const Binary = 0x1p-6000
 const Mixed = complex(0.5, 0x1p-6000)
 const Imaginary = 1i
 const Zero = 0.0i
+const Real = real(1i)
+const Imag = imag(1i)
+const LargeReal = real(1<<90 + 1i)
 type Named struct{}
 `
 	fset := token.NewFileSet()
@@ -163,13 +166,13 @@ func Use(i Interface, c Concrete) {
 
 func TestRestoredUntypedDecimalPreservesNewImporter(t *testing.T) {
 	const old = "package use\nimport \"example.test/exact/base\"\nconst N = base.X\n"
-	const edited = "package use\nimport \"example.test/exact/base\"\nconst N = int(base.X*9 - 0.9)\n"
+	const edited = "package use\nimport \"example.test/exact/base\"\nconst N = int(base.X*9 - 0.9 + base.RealPart)\n"
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	writeDeclarationFixture(t, root, "go.mod", "module example.test/exact\n\ngo 1.26.11\n")
-	writeDeclarationFixture(t, root, "base/base.go", "package base\nconst X = 0.1\n")
+	writeDeclarationFixture(t, root, "base/base.go", "package base\nconst X = 0.1\nconst RealPart = real(1i)\n")
 	writeDeclarationFixture(t, root, "use/use.go", old)
 	store := newMemoryStore()
 	seed := NewPersister(store, 4)
@@ -183,17 +186,14 @@ func TestRestoredUntypedDecimalPreservesNewImporter(t *testing.T) {
 	}
 	closePersister(t, seed)
 	writeDeclarationFixture(t, root, "use/use.go", edited)
-	livePub, err := live.Update(t.Context(), "exact", first.Generation, nil)
-	if err != nil {
-		t.Fatalf("in-memory update: %v", err)
-	}
+	livePub, liveErr := live.Update(t.Context(), "exact", first.Generation, nil)
 
 	p := NewPersister(store, 4)
 	defer closePersister(t, p)
 	restored := persistEngine(t, p)
-	restoredPub, err := restored.Attach(t.Context(), "exact", root, nil)
-	if err != nil {
-		t.Fatalf("restore after edit: %v", err)
+	restoredPub, restoredErr := restored.Attach(t.Context(), "exact", root, nil)
+	if liveErr != nil || restoredErr != nil {
+		t.Fatalf("in-memory update: %v\nrestore after edit: %v", liveErr, restoredErr)
 	}
 	if restoredPub.Work.StoreHits != 1 || restoredPub.Work.TypeChecks != 1 {
 		t.Fatalf("restore did not reuse the unchanged dependency: %+v", restoredPub.Work)
