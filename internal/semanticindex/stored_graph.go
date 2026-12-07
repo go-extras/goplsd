@@ -30,9 +30,13 @@ import (
 // verifies the inputs afterwards, as for any discovery, and Go headers are
 // checked against the inventoried bytes whatever the order of the two.
 //
-// Until go list agrees, the inventory reads only where the current checkout
-// can select packages: a stored graph that names a directory or module file
-// elsewhere, stale or damaged, is not used.
+// Until go list agrees, the inventory should read only where the current
+// checkout can select packages, so a stored graph that names a directory or
+// module file elsewhere, stale or damaged, is not used. This is a check for
+// stale paths when the discovery starts, not an access guarantee: a link
+// that changes before the inventory pins its roots is read where it then
+// points. The store is private to its user, and publication still requires
+// go list to return exactly the stored graph.
 
 // storedGraphKey names the graph of p's checkout and profile in the store.
 // It covers everything that selects go list's output besides the files.
@@ -173,8 +177,8 @@ func (e *Engine) graphScope(b *keyBuilder) (roots []string, ok bool) {
 
 // withinGraphScope reports whether every directory and module file that the
 // inventory of order reads outside root lies within root or one of roots
-// once symbolic links are resolved, as the inventory resolves them before it
-// reads. A path that does not resolve is outside.
+// once symbolic links are resolved now, as the inventory resolves them when
+// it pins its roots. A path that does not resolve is outside.
 func withinGraphScope(root string, roots []string, order []packageInput) bool {
 	resolved := make(physicalPaths)
 	var physicalRoots []string

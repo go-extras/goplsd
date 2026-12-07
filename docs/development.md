@@ -343,7 +343,9 @@ graph, export paths included; otherwise it inventories the listed graph.
 The stored graph is used only if every directory and module file it names
 outside the checkout lies, with symbolic links resolved, in the profile's
 `GOROOT` or `GOMODCACHE`, a workspace module, or a local replacement that the
-current `go.mod` or `go.work` declares.
+current `go.mod` or `go.work` declares. This rejects stale paths when the
+discovery starts; it does not cover a link that changes before the inventory
+pins its roots.
 
 On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
 from an identical live sibling. A narrow built-in reader compares sorted path,

@@ -52,10 +52,6 @@ class ResumeWorktreeTests(unittest.TestCase):
                     self.assertEqual((caches / name / "entry").read_text(encoding="utf-8"), "seed")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ServiceStateTests(unittest.TestCase):
     def test_state_keeps_the_stored_graph_counters(self):
         status = {"manager": {"contexts": []}, "index": {"storedGraphs": 2, "storedGraphMisses": 1, "storeHits": 7}}
@@ -66,3 +62,7 @@ class ServiceStateTests(unittest.TestCase):
         finally:
             benchmark.scale_request_path.control = original
         self.assertEqual((state["storedGraphs"], state["storedGraphMisses"], state["storeHits"]), (2, 1, 7))
+
+
+if __name__ == "__main__":
+    unittest.main()
