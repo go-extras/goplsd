@@ -27,7 +27,8 @@ import scale_worktrees
 import shared_index_oracle as oracle
 
 DISABLED, ENABLED = "disabled", "enabled"
-COUNTERS = floor.COUNTERS + ("storeHits", "storeMisses", "storeErrors")
+# A daemon without stored graphs reports neither graph counter; both read 0.
+COUNTERS = floor.COUNTERS + ("storeHits", "storeMisses", "storeErrors", "storedGraphs", "storedGraphMisses")
 # #122's end-to-end criteria from the storage study, committed before any
 # store measurement.
 MINIMUM_SAVING = 0.30
