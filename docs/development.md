@@ -114,6 +114,9 @@ half is chosen by key digest. Keys include the profile, and with it the
 arm's own build cache path, so every restart loses a different
 pseudo-random half of the packages. Such a run reports the savings with the
 verdict `SUPPLEMENTAL`; only the default `full` decides the criteria.
+`stale-graph` keeps every artifact but renames one compiler export in the
+stored package graph, so the restart pays for a stored graph that go list
+contradicts. Each row's `storeState` reports how many graphs the store held.
 
 On macOS, set `TMPDIR=/private/tmp` for short, private socket paths.
 Use `--cache-parent "$cache_volume"` to place the per-arm Go build cache

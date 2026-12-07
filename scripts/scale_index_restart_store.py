@@ -16,6 +16,7 @@ full store decides the criteria.
 
 import argparse
 from contextlib import closing, nullcontext
+import gzip
 import hashlib
 import json
 import os
@@ -48,8 +49,12 @@ MEMORY_SETTLE_SECONDS, MEMORY_SAMPLES = 3, 5
 # package can have, as a store filled by another project. Artifact keys
 # include the profile, and with it each arm's own build cache path, so the
 # half is a different pseudo-random set of packages in every restart.
-FULL, EVICTED, CORRUPT, UNRELATED = "full", "evicted", "corrupt", "unrelated"
-STORE_STATES = (FULL, EVICTED, CORRUPT, UNRELATED)
+# A stale graph keeps every artifact, but the stored package graph names an
+# export file that go list no longer reports, as after a dependency was
+# rebuilt, so the restart inventories the graph twice.
+FULL, EVICTED, CORRUPT, UNRELATED, STALE_GRAPH = "full", "evicted", "corrupt", "unrelated", "stale-graph"
+STORE_STATES = (FULL, EVICTED, CORRUPT, UNRELATED, STALE_GRAPH)
+GRAPH_PREFIX = "package-graph:"
 DAMAGED_FRACTION = 0.5
 STORE_DATABASE = re.compile(r"^artifacts-[0-9a-f]{16}\.db$")
 
@@ -77,9 +82,19 @@ def damaged(key, fraction=DAMAGED_FRACTION):
     return int.from_bytes(hashlib.sha256(key.encode()).digest()[:4], "big") < fraction * 2**32
 
 
+def stale_graph(payload):
+    """Rename the export file of the stored graph's first dependency that has one."""
+    packages = [json.loads(line) for line in gzip.decompress(payload).splitlines() if line.strip()]
+    dependency = next((package for package in packages if package.get("DepOnly") and package.get("Export")), None)
+    if dependency is None:
+        raise RuntimeError("the stored package graph names no compiler export")
+    dependency["Export"] += ".stale"
+    return gzip.compress(b"".join(json.dumps(package).encode() + b"\n" for package in packages))
+
+
 def prepare_store(path, state):
     """Change a stopped service's store as state describes; return the counts."""
-    report = {"state": state, "payloads": 0, "changed": 0}
+    report = {"state": state, "payloads": 0, "changed": 0, "graphs": 0}
     databases = sorted(entry for entry in path.iterdir() if STORE_DATABASE.match(entry.name))
     if not databases:
         raise RuntimeError("the previous life left no artifact database")
@@ -91,7 +106,15 @@ def prepare_store(path, state):
             db.execute(f"PRAGMA foreign_keys = {'OFF' if state == UNRELATED else 'ON'}")
             keys = [key for (key,) in db.execute("SELECT key FROM artifacts ORDER BY key")]
             report["payloads"] += len(keys)
+            graphs = [key for key in keys if key.startswith(GRAPH_PREFIX)]
+            report["graphs"] += len(graphs)
             if state == FULL:
+                continue
+            if state == STALE_GRAPH:
+                for key in graphs:
+                    (payload,) = db.execute("SELECT payload FROM artifacts WHERE key = ?", (key,)).fetchone()
+                    db.execute("UPDATE artifacts SET payload = ? WHERE key = ?", (stale_graph(payload), key))
+                report["changed"] += len(graphs)
                 continue
             if state == UNRELATED:
                 db.execute("UPDATE artifact_use SET key = 'unrelated:' || key")
@@ -108,6 +131,8 @@ def prepare_store(path, state):
                 payload = bytearray(payload)
                 payload[len(payload) // 2] ^= 0x40
                 db.execute("UPDATE artifacts SET payload = ? WHERE key = ?", (bytes(payload), key))
+    if state == STALE_GRAPH and not report["graphs"]:
+        raise RuntimeError("the previous life left no package graph to make stale")
     return report
 
 
