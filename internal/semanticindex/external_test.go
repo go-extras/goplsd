@@ -128,7 +128,9 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
 	replaceSameStat("tag.go", strings.Replace(ignored, "freebsd", "linux  ", 1))
 	checkCurrent(false)
 	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, watch.Snapshot{}, inputs, ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
-	if err != nil || pub.Work.MetadataJobs != 1 || pub.Work.TypeChecks != 1 || pub.Work.CompilerExportLoads != 1 {
+	// The replacement's new file is new to the build cache, so the
+	// replacement is checked from source with its importer.
+	if err != nil || pub.Work.MetadataJobs != 1 || pub.Work.TypeChecks != 2 || pub.Work.CompilerExportLoads != 0 || pub.Work.ExportsUncached == 0 {
 		t.Fatalf("activated source must be loaded and analyzed: work=%+v error=%v", pub.Work, err)
 	}
 	checkCurrent(true)
@@ -221,7 +223,9 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) 
 		return next
 	}
 	updated := update(replacement, 2, 0)
-	if updated.Work.TypeChecks != 1 || updated.Work.CompilerExportLoads != 1 {
+	// The changed replacement is new to the build cache, so it is checked
+	// from source with its importer.
+	if updated.Work.TypeChecks != 2 || updated.Work.CompilerExportLoads != 0 || updated.Work.ExportsUncached == 0 {
 		t.Fatalf("changed external bytes reused stale artifacts: %+v", updated.Work)
 	}
 	// Checkout edits require the second command even with identical metadata.

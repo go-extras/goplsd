@@ -247,6 +247,10 @@ type packageBatch struct {
 	// compilerExport returns the export file of the pending dependency at
 	// path, or "" when there is none and its source must be checked.
 	compilerExport func(path string) (string, error)
+	// checkedPending holds, by import path, the artifacts that a build
+	// checked from source for pending dependencies without an export. A
+	// batch without it checks their types only.
+	checkedPending map[string]*artifact
 }
 
 type importer struct {
@@ -302,6 +306,9 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 		}
 	}
 	if export == "" && dependency.exportPending {
+		if b.checkedPending != nil {
+			return b.checkPending(dependency, path, start)
+		}
 		return b.loadSourceFallback(path, start, errors.New("dependency has no compiler export"))
 	}
 	if export != "" {
@@ -355,6 +362,32 @@ func (b *packageBatch) loadSourceFallback(path string, start time.Time, cause er
 	b.stats.elapsed("compiler-export-fallback", start)
 	delete(b.sourceImports, path)
 	return pkg, err
+}
+
+// checkPending checks a pending dependency without a compiler export from
+// its verified source, as an artifact with its own export data, which
+// replaces the stub in the build. Later builds then import it without
+// reading its source again, which may have changed outside the checkout
+// since the inventory observed it.
+func (b *packageBatch) checkPending(dependency *artifact, path string, start time.Time) (*types.Package, error) {
+	version, err := b.importSource(dependency, path)
+	if err != nil {
+		return nil, err
+	}
+	checked, err := b.check(version)
+	b.stats.elapsed("uncached-export-check", start)
+	if err != nil {
+		return nil, err
+	}
+	checked.importerKey, checked.dependency = dependency.importerKey, dependency.dependency
+	delete(b.sourceImports, path)
+	b.artifacts[path] = checked
+	b.checkedPending[path] = checked
+	if pkg := b.packages[path]; pkg != nil {
+		return pkg, nil
+	}
+	// unsafe is never pending; any other check registers its package.
+	return nil, errors.New("checked dependency is unavailable")
 }
 
 // digestAPI records the digest of pkg's API, which keys its importers.

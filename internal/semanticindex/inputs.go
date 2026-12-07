@@ -100,6 +100,12 @@ type Work struct {
 	// compiler exports, and ExportsListed the lists that then found them.
 	ExportsDeferred int `json:"compilerExportsDeferred"`
 	ExportsListed   int `json:"compilerExportsListed"`
+	// ExportsUncached counts, in each export listing, the packages outside
+	// the workspace that could load from compiler exports but that the
+	// listing skipped, because the build cache did not hold their exports or
+	// those of their imports. A build restores such a package from the store
+	// or checks it from source; the count does not say which.
+	ExportsUncached int `json:"compilerExportsUncached"`
 	Hits            int `json:"cacheHits"`
 	Misses          int `json:"cacheMisses"`
 	// Store counts cover memory misses looked up in a persister's store. A
@@ -349,30 +355,89 @@ type exportFileListing struct {
 	canonical    func(string) string
 }
 
-// run sets the export file of each target in order.
+// run sets the export file of each target in order whose export the build
+// cache already holds. The other targets keep no export and are checked from
+// source, as gopls checks every package: listing their exports would make
+// Go compile them, which takes longer than checking their types when the
+// module cache or the build cache is new.
 func (l exportFileListing) run(ctx context.Context, order []packageInput, targets map[string][]int) error {
 	if len(targets) == 0 {
 		return nil
 	}
-	// Listing the targets that no other target imports, with their
-	// dependencies, covers all of them and nothing else. A workspace
-	// package's imports are not enough: discovery drops generated test mains
-	// but keeps the packages that only they import.
+	cached, err := l.cached(ctx, order, targets)
+	if err != nil || len(cached) == 0 {
+		return err
+	}
+	return l.assign(ctx, l.commands([]string{"list", "-deps", "-export", "-json=" + exportFields}, order, cached), order, cached)
+}
+
+// commands returns the go commands that list targets with the given
+// leading arguments. Listing the targets that no other target imports, with
+// their dependencies, covers all of them and nothing else. A workspace
+// package's imports are not enough: discovery drops generated test mains but
+// keeps the packages that only they import.
+func (l exportFileListing) commands(leading []string, order []packageInput, targets map[string][]int) [][]string {
 	roots := maps.Clone(targets)
 	for _, indexes := range targets {
 		for _, path := range order[indexes[0]].Imports {
 			delete(roots, path)
 		}
 	}
-	if len(roots) == 0 {
-		roots = targets
-	}
 	var commands [][]string
 	for _, batch := range argumentBatches(slices.Sorted(maps.Keys(roots)), maxArgumentBytes) {
-		arguments := append([]string{"list", "-deps", "-export", "-json=" + exportFields}, l.flags...)
+		arguments := append(slices.Clone(leading), l.flags...)
 		commands = append(commands, append(arguments, batch...))
 	}
-	return l.assign(ctx, commands, order, targets)
+	return commands
+}
+
+// cached returns the targets whose compiler exports the build cache holds.
+// Go reports a package stale when building it would run the compiler, and
+// decides that from the build cache without compiling anything. A package
+// whose imports are stale is stale too; a target that the command does not
+// list is treated as stale, and the export listing never sees it.
+func (l exportFileListing) cached(ctx context.Context, order []packageInput, targets map[string][]int) (map[string][]int, error) {
+	stale := make(map[string]bool)
+	listed := make(map[string]bool)
+	for _, arguments := range l.commands([]string{"list", "-deps", "-json=ImportPath,Stale"}, order, targets) {
+		stdout, err := runGoList(ctx, l.goPath, l.root, l.environment, arguments, l.maxBytes, l.stats, "go-list-stale")
+		if err != nil {
+			return nil, err
+		}
+		decoder := json.NewDecoder(stdout)
+		for {
+			var pkg struct {
+				ImportPath string
+				Stale      bool
+			}
+			err := decoder.Decode(&pkg)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			listed[pkg.ImportPath] = true
+			stale[pkg.ImportPath] = stale[pkg.ImportPath] || pkg.Stale
+		}
+	}
+	cached := make(map[string][]int, len(targets))
+	// Go emits dependencies before their importers.
+	for _, pkg := range order {
+		indexes, ok := targets[pkg.ImportPath]
+		if !ok || !listed[pkg.ImportPath] || stale[pkg.ImportPath] {
+			continue
+		}
+		if !slices.ContainsFunc(pkg.Imports, func(path string) bool {
+			_, target := targets[path]
+			_, built := cached[path]
+			return target && !built
+		}) {
+			cached[pkg.ImportPath] = indexes
+		}
+	}
+	l.stats.ExportsUncached += len(targets) - len(cached)
+	return cached, nil
 }
 
 // assign runs the commands and sets the export file of the targets they

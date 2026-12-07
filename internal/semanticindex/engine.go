@@ -569,7 +569,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact),
 		sourceImports: make(map[string]packageVersion), readSources: builder.readSources,
 		packagePaths: make(map[string]string, len(order)), stats: stats, sizes: e.sizes, layout: e.layout, goHeaders: goHeaders,
-		vendorRoot: builder.vendorRoot}
+		vendorRoot: builder.vendorRoot, checkedPending: make(map[string]*artifact)}
 	// The checker reports an import failure as text, so a failed export list
 	// is kept to return ErrInputsChanged or a cancellation as itself.
 	var exportErr error
@@ -663,6 +663,16 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		set[input.ImportPath] = binding{artifact: payload, workspace: !input.DepOnly,
 			packagePath: batch.packagePaths[input.ImportPath]}
 	}
+	// A checker imported these pending dependencies from source because the
+	// build cache held no export for them.
+	for _, path := range slices.Sorted(maps.Keys(batch.checkedPending)) {
+		pkg := set[path]
+		pkg.artifact = batch.checkedPending[path]
+		set[path] = pkg
+		if e.persister != nil && e.reuse {
+			checked = append(checked, pkg.artifact)
+		}
+	}
 	return set, checked, nil
 }
 
@@ -700,6 +710,7 @@ func (e *Engine) addMetrics(stats Work) {
 	e.totals.StoredGraphMisses += stats.StoredGraphMisses
 	e.totals.ExportsDeferred += stats.ExportsDeferred
 	e.totals.ExportsListed += stats.ExportsListed
+	e.totals.ExportsUncached += stats.ExportsUncached
 	e.totals.Hits += stats.Hits
 	e.totals.Misses += stats.Misses
 	e.totals.StoreHits += stats.StoreHits
@@ -1048,6 +1059,7 @@ type Ownership struct {
 	StoredGraphMisses           int              `json:"storedGraphMisses"`
 	ExportsDeferred             int              `json:"compilerExportsDeferred"`
 	ExportsListed               int              `json:"compilerExportsListed"`
+	ExportsUncached             int              `json:"compilerExportsUncached"`
 	ExternalBytes               int64            `json:"externalBytes"`
 	ExternalHashedBytes         int64            `json:"externalHashedBytes"`
 	ExternalGoCandidates        int              `json:"externalGoCandidates"`
@@ -1070,7 +1082,7 @@ func (e *Engine) Ownership() Ownership {
 		StoreHits: e.totals.StoreHits, StoreMisses: e.totals.StoreMisses, StoreErrors: e.totals.StoreErrors,
 		CompilerExportLoads: e.totals.CompilerExportLoads, CompilerExportBytes: e.totals.CompilerExportBytes,
 		StoredGraphs: e.totals.StoredGraphs, StoredGraphMisses: e.totals.StoredGraphMisses,
-		ExportsDeferred: e.totals.ExportsDeferred, ExportsListed: e.totals.ExportsListed,
+		ExportsDeferred: e.totals.ExportsDeferred, ExportsListed: e.totals.ExportsListed, ExportsUncached: e.totals.ExportsUncached,
 		ExternalReuses: e.totals.ExternalReuses,
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
 	status.StageNanos = maps.Clone(e.totals.StageNanos)

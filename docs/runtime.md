@@ -185,7 +185,10 @@ The index uses the selected target and tags to load Go metadata, and compiler
 exports for packages outside the checkout. Source analysis uses that target's
 type sizes. Both the single and batch responses report the effective
 `scope.goos` and `scope.goarch`. Checkout packages are type-checked from
-source and never compiled. As in gopls, a package that type-checks is indexed
+source and never compiled. A package outside the checkout loads from its
+compiler export only when the Go build cache already holds it; otherwise it is
+type-checked from source, so a new module or build cache does not make the
+index compile dependencies. As in gopls, a package that type-checks is indexed
 even if the compiler or assembler would reject it, for example a function
 without a body and no assembly. A type error returns `workspace_load_failed`.
 A target or feature level accepted by the Go SDK can still fall outside the

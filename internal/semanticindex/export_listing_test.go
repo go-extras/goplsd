@@ -420,3 +420,128 @@ func TestExportListingMatchesTheGraph(t *testing.T) {
 		}
 	})
 }
+
+// coldGo returns a go executable that logs each command line and runs the
+// real go with a new, empty build cache, as an agent in a new container or
+// with a new cache directory would.
+func coldGo(t *testing.T) (wrapper, log string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the cold wrapper is a shell script")
+	}
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	log = filepath.Join(dir, "commands.log")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + log + "'\nGOCACHE='" + filepath.Join(dir, "cache") + "' exec '" + goExe + "' \"$@\"\n"
+	wrapper = filepath.Join(dir, "go")
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil { // #nosec G306 -- the test owns the wrapper.
+		t.Fatal(err)
+	}
+	return wrapper, log
+}
+
+// staleOutside reports whether Go would compile the fixture's replacement
+// to build it, which it would not if the index had compiled it.
+func staleOutside(t *testing.T, goExe, root string) bool {
+	t.Helper()
+	command := exec.CommandContext(t.Context(), goExe, "list", "-pgo=off", "-f", "{{.Stale}}", "example.test/provider")
+	command.Dir = root
+	command.Env = restartEnvironment()
+	output, err := command.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(output)) == "true"
+}
+
+// Go compiles a package outside the workspace to list its export when the
+// build cache lacks it, as it does with a new module or build cache. gopls
+// checks such a package from source, and so does the index: it lists
+// exports only of packages that Go reports fresh, both when it lists them
+// with discovery and when it lists them beside an inventory.
+func TestOutsidePackagesWithoutCachedExportsAreCheckedFromSource(t *testing.T) {
+	for _, deferred := range []bool{false, true} {
+		t.Run(map[bool]string{false: "with discovery", true: "beside the inventory"}[deferred], func(t *testing.T) {
+			wrapper, log := coldGo(t)
+			root, _ := restartFixture(t, "Value(n int)", "Value(1)")
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			var published Publication
+			var engine *Engine
+			var err error
+			store := newMemoryStore()
+			if deferred {
+				published, engine, err = observedLifetime(t, wrapper, store, root)
+			} else {
+				engine = listingEngine(wrapper)
+				engine.environment = append(engine.environment, "GOOS=linux", "GOARCH=amd64")
+				published, err = engine.Attach(ctx, "restart", root, nil)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if published.Work.ExportsUncached == 0 || published.Work.CompilerExportLoads != 0 {
+				t.Fatalf("attach checked %d outside packages from source and loaded %d compiler exports",
+					published.Work.ExportsUncached, published.Work.CompilerExportLoads)
+			}
+			if commands := exportCommands(t, log); len(commands) != 0 {
+				t.Fatalf("export data listed for %q", commands)
+			}
+			if !staleOutside(t, wrapper, root) {
+				t.Fatal("the attach compiled the replacement")
+			}
+			if !deferred {
+				return
+			}
+			// Discovery left the replacement pending. Its importer checked it
+			// from source as an artifact with its own export data, which the
+			// snapshot keeps and the store saves, so no later build reads its
+			// source again.
+			current, err := engine.find(Query{Checkout: published.Checkout, Generation: published.Generation})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked := current.base["example.test/provider"].artifact
+			if checked == nil || checked.exportPending || checked.compilerExport != "" || len(checked.exports) == 0 {
+				t.Fatalf("replacement artifact %+v", checked)
+			}
+			if !slices.ContainsFunc(store.keys(), func(key string) bool { return strings.Contains(key, checked.key) }) {
+				t.Fatalf("the store did not save the replacement: %v", store.keys())
+			}
+			// Dependency navigation checks the replacement from its observed source.
+			if spans := lookupFixtureValue(t, engine, published, root); len(spans) != 1 || !strings.HasSuffix(spans[0].File, "/provider.go") {
+				t.Fatalf("definition of provider.Value: %+v", spans)
+			}
+		})
+	}
+}
+
+// Once a build fills the cache, the same attach loads the outside packages
+// from their exports.
+func TestOutsidePackagesWithCachedExportsLoadFromThem(t *testing.T) {
+	wrapper, log := coldGo(t)
+	root, _ := restartFixture(t, "Value(n int)", "Value(1)")
+	engine := listingEngine(wrapper)
+	engine.environment = append(engine.environment, "GOOS=linux", "GOARCH=amd64")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	build := exec.CommandContext(ctx, wrapper, "build", "-pgo=off", "./...") // #nosec G204 -- the test runs its own wrapper.
+	build.Dir, build.Env = root, engine.environment
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, output)
+	}
+	published, err := engine.Attach(ctx, "restart", root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published.Work.ExportsUncached != 0 || published.Work.CompilerExportLoads == 0 {
+		t.Fatalf("attach checked %d outside packages from source and loaded %d compiler exports",
+			published.Work.ExportsUncached, published.Work.CompilerExportLoads)
+	}
+	if commands := exportCommands(t, log); !slices.EqualFunc(commands, [][]string{{"example.test/provider"}}, slices.Equal) {
+		t.Fatalf("export data listed for %q", commands)
+	}
+}

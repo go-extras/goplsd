@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,6 +27,7 @@ func TestFirstObservedAttachListsExportsBesideDiscovery(t *testing.T) {
 	writeDeclarationFixture(t, root, "fixture.go", mainSource)
 	writeDeclarationFixture(t, dependency, "go.mod", "module "+path+"\n\ngo 1.26.11\n")
 	writeDeclarationFixture(t, dependency, "provider.go", "package provider\nimport \"strings\"\nvar Value = len(strings.Repeat(\"x\", 2))\n")
+	buildDependencies(t, engine.environment, root)
 
 	engine.maxBytes, engine.maxFiles = 128<<20, 20000
 	inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1})
@@ -219,8 +221,7 @@ func observedLifetime(t *testing.T, goExe string, store *memoryStore, root strin
 		persister = NewPersister(store, 4)
 	}
 	engine := New(Config{GoExecutable: goExe, BuildKey: "restart-fixture", Reuse: true, Layout: "postings", Persister: persister,
-		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
-			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+		Environment: restartEnvironment()})
 	engine.maxBytes, engine.maxFiles = 128<<20, 20000
 	inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1})
 	if err != nil {
@@ -238,6 +239,30 @@ func observedLifetime(t *testing.T, goExe string, store *memoryStore, root strin
 		}
 	}
 	return publication, engine, err
+}
+
+// restartEnvironment is the build environment of the restart fixtures.
+func restartEnvironment() []string {
+	return append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
+		"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")
+}
+
+// buildDependencies fills the build cache with the compiler exports of the
+// packages root imports, as a build of the checkout would. The index lists
+// exports only for packages whose exports the cache holds and checks the
+// others from source, so a fixture that loads exports builds first.
+func buildDependencies(t *testing.T, environment []string, root string) {
+	t.Helper()
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// #nosec G204 -- the test runs the go found on PATH with fixed arguments.
+	command := exec.CommandContext(t.Context(), goExe, "list", "-e", "-deps", "-export", "-pgo=off", "-f", "{{.ImportPath}}", "./...")
+	command.Dir, command.Env = root, environment
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("fill the build cache: %v\n%s", err, output)
+	}
 }
 
 func lookupFixtureValue(t *testing.T, engine *Engine, publication Publication, root string) []Span {
@@ -260,6 +285,7 @@ func TestRestartChecksAgainstExportsOfAChangedReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	root, dependency := restartFixture(t, "Value(n int)", "Value(1)")
+	buildDependencies(t, restartEnvironment(), root)
 	store := newMemoryStore()
 	if _, _, err := observedLifetime(t, goExe, store, root); err != nil {
 		t.Fatal(err)
@@ -267,6 +293,7 @@ func TestRestartChecksAgainstExportsOfAChangedReplacement(t *testing.T) {
 	// Only the signature changes: the graph names the same files and
 	// imports, so only the export of the replacement differs.
 	writeRestartSources(t, root, dependency, "Value(n, m int)", "Value(1, 2)")
+	buildDependencies(t, restartEnvironment(), root)
 
 	restarted, engine, err := observedLifetime(t, goExe, store, root)
 	if err != nil {
@@ -295,6 +322,7 @@ func TestRestoredAttachRejectsADifferentExportList(t *testing.T) {
 		t.Fatal(err)
 	}
 	root, _ := restartFixture(t, "Value(n int)", "Value(1)")
+	buildDependencies(t, restartEnvironment(), root)
 	store := newMemoryStore()
 	if _, _, err := observedLifetime(t, goExe, store, root); err != nil {
 		t.Fatal(err)
@@ -312,6 +340,83 @@ func TestRestoredAttachRejectsADifferentExportList(t *testing.T) {
 	// list; publication must still compare it.
 	if _, _, err := observedLifetime(t, wrapper, store, root); !errors.Is(err, ErrInputsChanged) {
 		t.Fatalf("a different export list returned %v", err)
+	}
+	if store.lookups != stored+1 {
+		t.Fatalf("restored lifetime made %d lookups, want %d payload lookups and one graph miss", store.lookups, stored)
+	}
+}
+
+// goCommands counts the go list commands that a recordingGo log holds by
+// kind: graph listings, build cache queries, and export listings. It then
+// empties the log.
+func goCommands(t *testing.T, log string) (graphs, stale, exports int) {
+	t.Helper()
+	data, err := os.ReadFile(log) // #nosec G304 -- the test owns the log.
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(data)) {
+		arguments := strings.Fields(line)
+		switch {
+		case len(arguments) == 0 || arguments[0] != "list":
+		case slices.Contains(arguments, "-export"):
+			exports++
+		case slices.Contains(arguments, "-json=ImportPath,Stale"):
+			stale++
+		default:
+			graphs++
+		}
+	}
+	if err := os.WriteFile(log, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return graphs, stale, exports
+}
+
+// A first observed attach lists the graph twice: once for discovery, and
+// once beside it with the exports. The two must agree even when no checker
+// takes the exports, here because every workspace package is restored.
+func TestRestoredAttachRejectsCompetingGraphLists(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the go wrapper is a shell script")
+	}
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _ := restartFixture(t, "Value(n int)", "Value(1)")
+	buildDependencies(t, restartEnvironment(), root)
+	store := newMemoryStore()
+	if _, _, err := observedLifetime(t, goExe, store, root); err != nil {
+		t.Fatal(err)
+	}
+	// This go adds an embed pattern to the workspace package in the first
+	// graph listing only.
+	dir := t.TempDir()
+	wrapper, log := filepath.Join(dir, "go"), filepath.Join(dir, "commands.log")
+	script := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" >> %q
+if [ "$1" = list ]; then
+  for argument in "$@"; do
+    case "$argument" in -export|-json=ImportPath,Stale) exec %q "$@";; esac
+  done
+  if mkdir %q 2>/dev/null; then
+    %q "$@" | sed 's/"Name": "fixture"/"Name": "fixture", "EmbedPatterns": ["different"]/'
+    exit 0
+  fi
+fi
+exec %q "$@"
+`, log, goExe, filepath.Join(dir, "changed"), goExe, goExe)
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil { // #nosec G306 -- the test runs its own wrapper.
+		t.Fatal(err)
+	}
+	store.lookups = 0
+	stored := len(store.keys())
+	if _, _, err := observedLifetime(t, wrapper, store, root); !errors.Is(err, ErrInputsChanged) {
+		t.Fatalf("competing package graphs returned %v", err)
+	}
+	if graphs, stale, exports := goCommands(t, log); graphs != 2 || stale != 1 || exports != 1 {
+		t.Fatalf("go ran %d graph listings, %d build cache queries, and %d export listings; want 2, 1, and 1", graphs, stale, exports)
 	}
 	if store.lookups != stored+1 {
 		t.Fatalf("restored lifetime made %d lookups, want %d payload lookups and one graph miss", store.lookups, stored)

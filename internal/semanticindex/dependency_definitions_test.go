@@ -52,6 +52,7 @@ func TestDependencyDefinitionRefusesUnavailablePinnedSource(t *testing.T) {
 			writeDeclarationFixture(t, root, "fixture.go", mainSource)
 			writeDeclarationFixture(t, dependency, "go.mod", "module "+path+"\n\ngo 1.26.11\n")
 			writeDeclarationFixture(t, dependency, "provider.go", provider)
+			buildDependencies(t, engine.environment, root)
 			snapshot := attachDependencyFixture(t, engine, root)
 			payload := snapshot.base[path].artifact
 			if payload == nil || payload.compilerExport == "" && !payload.exportPending || payload.dependency == nil {

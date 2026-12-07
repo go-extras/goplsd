@@ -308,6 +308,7 @@ func TestArtifactFormatRoundTripsAttachedModule(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	buildDependencies(t, index.environment, dir)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	if _, err := index.Attach(ctx, "fixture", dir, nil); err != nil {

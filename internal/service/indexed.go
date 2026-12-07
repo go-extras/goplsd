@@ -228,6 +228,7 @@ func (p *indexPool) status() IndexStatus {
 		status.StoredGraphMisses += owned.StoredGraphMisses
 		status.ExportsDeferred += owned.ExportsDeferred
 		status.ExportsListed += owned.ExportsListed
+		status.ExportsUncached += owned.ExportsUncached
 		status.ExternalBytes += owned.ExternalBytes
 		status.ExternalHashedBytes += owned.ExternalHashedBytes
 		status.ExternalGoCandidates += owned.ExternalGoCandidates
