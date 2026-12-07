@@ -341,6 +341,13 @@ func TestDecodeStoredGraphRejectsPathsOutsideItsForm(t *testing.T) {
 	if order, err := decodeStoredGraph(encode(t, valid()), 0); err != nil || len(order) != 1 || !reflect.DeepEqual(order[0], valid()) {
 		t.Fatalf("valid graph decoded to %+v, %v", order, err)
 	}
+	// go list reports an absolute replacement as go.mod spells it, with
+	// forward slashes on Windows.
+	slashed := valid()
+	slashed.Module.Replace = &module{Path: "example.test/provider", Dir: filepath.ToSlash(dir), GoMod: filepath.ToSlash(filepath.Join(dir, "go.mod"))}
+	if order, err := decodeStoredGraph(encode(t, slashed), 0); err != nil || len(order) != 1 || !reflect.DeepEqual(order[0], slashed) {
+		t.Fatalf("graph with a slashed replacement decoded to %+v, %v", order, err)
+	}
 	for _, test := range []struct {
 		name   string
 		change func(*packageInput)
@@ -348,6 +355,9 @@ func TestDecodeStoredGraphRejectsPathsOutsideItsForm(t *testing.T) {
 		{"relative directory", func(p *packageInput) { p.Dir = "provider" }},
 		{"unclean directory", func(p *packageInput) {
 			p.Dir = dir + string(filepath.Separator) + ".." + string(filepath.Separator) + "provider"
+		}},
+		{"unclean slashed replacement", func(p *packageInput) {
+			p.Module.Replace = &module{Path: "example.test/other", Dir: filepath.ToSlash(dir) + "/../provider", GoMod: filepath.ToSlash(filepath.Join(dir, "go.mod"))}
 		}},
 		{"file outside the directory", func(p *packageInput) { p.GoFiles = []string{".." + string(filepath.Separator) + "other.go"} }},
 		{"absolute embedded file", func(p *packageInput) { p.EmbedFiles = []string{filepath.Join(dir, "data.txt")} }},

@@ -286,11 +286,15 @@ func decodeStoredGraph(data []byte, maxBytes int64) ([]packageInput, error) {
 	return order, nil
 }
 
+// cleanAbsolute checks a path's form on its native spelling. go list reports
+// an absolute replacement as go.mod spells it, which on Windows can use
+// forward slashes; the graph keeps that spelling for its comparison.
 func cleanAbsolute(path string, optional bool) bool {
 	if path == "" {
 		return optional
 	}
-	return filepath.IsAbs(path) && filepath.Clean(path) == path
+	native := filepath.FromSlash(path)
+	return filepath.IsAbs(native) && filepath.Clean(native) == native
 }
 
 type graphListing struct {
