@@ -83,11 +83,14 @@ committing them, and `discarded`, the damaged payloads removed on restore. Other
 as described below; to reset the store, delete the directory while the
 service is stopped.
 
-`TestIndexedMCPRestoresArtifactsAfterRestart` runs two service lifetimes over
-one store and requires the second to answer without type checks. It then
-damages one payload in SQLite: the third lifetime gives the same answers with
-one store error, one type check, and one discarded payload, and the fourth
-again answers without type checks. With the
+`TestIndexedMCPRestoresArtifactsAfterRestart` stops and reopens the service
+over one store. An intact store restores answers without any type checks.
+Tightening the payload budget while the service is stopped exercises each
+of the two package evictions in turn and retains the saved package graph.
+Each restart returns the same answers with one cache miss, one type check,
+and one new save. A damaged package payload
+likewise causes one rebuild and one discard. The next restart restores the
+repaired payload without a type check. With the
 qualified backend selected through `GOPLSD_TEST_PRIVATE_GOPLS`,
 `TestIndexedMCPDifferentialEditsAfterStoreRestore` restarts the native
 differential fixture over a filled store, compares the restored answers of two
