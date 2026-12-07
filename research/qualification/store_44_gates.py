@@ -49,9 +49,9 @@ def darwin_inputs(raw):
             tools["go"]["sha256"], tools["backendManifestSHA256"], tools["oracleSHA256"])
 
 
-def writer_observed(store, *, settled=True):
+def writer_observed(store):
     return (store.get("failed") == store.get("dropped") == 0 and (store.get("saved") or 0) > 0
-            and (not settled or store.get("pending") == 0))
+            and store.get("pending") == 0)
 
 
 def darwin_guard_valid(guard):
@@ -173,9 +173,9 @@ def boundary(base, target, expected=None):
                 if expected is not None and not darwin_guard_valid(row.get("descriptorGuard")):
                     raise ValueError(f"boundary {mode} {number} lacks valid descriptor evidence")
                 if expected is not None and mode == "on" and not writer_observed(
-                    (row.get("serviceAfter") or {}).get("artifactStore") or {}, settled=False
+                    row.get("artifactStoreFinal") or {}
                 ):
-                    raise ValueError(f"boundary {mode} {number} lacks a clean active writer")
+                    raise ValueError(f"boundary {mode} {number} lacks a clean settled writer")
                 arm = row["arm"] + ("-store" if mode == "on" else "")
                 cpu.setdefault(arm, {}).setdefault(row["scenario"], {})[number] = row["boundary"]["cpuSeconds"]
             if observed != required:

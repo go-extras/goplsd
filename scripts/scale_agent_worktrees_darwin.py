@@ -103,7 +103,7 @@ def descriptor_headroom():
 
 def guard_product(tree, stop, record, start_free, backend):
     reader = DarwinProcessTree(backend)
-    while True:
+    while not stop.is_set():
         free = descriptor_headroom()
         record["minSampledFree"] = min(record["minSampledFree"], free)
         if free < record["stopFloor"] or start_free - free >= record["maximumDrop"]:
@@ -160,12 +160,19 @@ def product_guard(tree, backend, *, start_floor=50000, stop_floor=40000, maximum
     }
     stop = threading.Event()
     guardian = threading.Thread(target=guard_product, args=(tree, stop, record, start_free, backend), daemon=True)
-    guardian.start()
     try:
-        yield record
-    finally:
-        stop.set()
-        guardian.join()
+        try:
+            # Start only after the caller has entered the context. The first
+            # sample can signal an interrupt before Thread.start returns.
+            yield record, guardian.start
+        finally:
+            stop.set()
+            if guardian.ident is not None:
+                guardian.join()
+    except KeyboardInterrupt:
+        if "stopReason" not in record:
+            raise
+        raise scale.ResourceGuardStop(record) from None
 
 
 def failed_cell(args, arm, probes, tree, runtime, env, guard, seed, clients,
@@ -226,14 +233,13 @@ def run_cell(args, arm, probes, prepared, seed_probes):
             GOPLSD_RESEARCH_PRISTINE_CONFIG=(prepared / "repository" / ".git" / "config").read_text(),
         )
         tree = ProductTree(args.backend)
-        monitoring = contextlib.ExitStack()
-        guard = monitoring.enter_context(product_guard(
-            tree, args.backend, start_floor=args.start_fd_floor, stop_floor=args.stop_fd_floor,
-            maximum_drop=args.maximum_fd_drop, footprint_gib=args.footprint_limit_gib,
-        ))
-        completed = False
         try:
             with contextlib.ExitStack() as stack:
+                guard, start_guard = stack.enter_context(product_guard(
+                    tree, args.backend, start_floor=args.start_fd_floor, stop_floor=args.stop_fd_floor,
+                    maximum_drop=args.maximum_fd_drop, footprint_gib=args.footprint_limit_gib,
+                ))
+                start_guard()
                 try:
                     stack.enter_context(benchmark.product(args, env, runtime, arm, tree, prepared / "repository"))
                 except scale.MEASUREMENT_ERRORS as exc:
@@ -332,6 +338,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                 values = [query["ms"] for client in warm for query in client]
                 row = {
                     "mode": arm,
+                    "requestedAgentClients": len(probes),
                     "agentClients": len(clients),
                     "editors": 0,
                     "seed": seed,
@@ -363,17 +370,12 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                             service["artifactStore"] = benchmark.wait_for_saves(args, runtime, env)
                         except Exception as exc:  # noqa: BLE001 -- retain the measurement on drain failure.
                             row.update(failurePhase="store-writer-settle", failure=str(exc))
-                completed = True
-                return row
-        except KeyboardInterrupt:
-            if "stopReason" not in guard:
-                raise
-            return {"mode": arm, "failurePhase": "resource-guard", "failure": guard["stopReason"],
-                    "descriptorGuard": guard}
-        finally:
-            monitoring.close()
-            if completed and guard["validProductSamples"] == 0:
-                raise RuntimeError("no owned-tree descriptor samples")
+        except scale.ResourceGuardStop as exc:
+            return {"mode": arm, "failurePhase": "resource-guard", "failure": str(exc),
+                    "descriptorGuard": exc.record}
+        if guard["validProductSamples"] == 0:
+            raise RuntimeError("no owned-tree descriptor samples")
+        return row
 
 
 @contextlib.contextmanager
@@ -428,6 +430,7 @@ def evaluate(args):
         "contexts": args.contexts,
         "clientsPerContext": 1,
         "roundsPerContext": args.rounds,
+        "operation": args.operation,
         "repetitions": args.repetitions,
         "arms": args.arms,
         "worktreeState": args.worktree_state,
@@ -441,8 +444,6 @@ def evaluate(args):
     }
     if args.worktree_state == "diverged":
         header["divergedChanges"]["fixtureBuilderSHA256"] = scale.digest(Path(oracle.__file__))
-    if args.operation:
-        header["operation"] = args.operation
     if args.resume:
         result = json.loads(args.output.read_text())
         if {key: result.get(key) for key in header if key != "observations"} != {

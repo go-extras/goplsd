@@ -3,7 +3,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, nullcontext
 import json
 import math
 import os
@@ -59,28 +59,13 @@ class Tree:
         return self.tree.cpu_seconds()
 
 
-class ResourceGuardStop(RuntimeError):
-    def __init__(self, record):
-        super().__init__(record["stopReason"])
-        self.record = record
-
-
-@contextmanager
 def resource_guard(tree, backend):
     if not tree.darwin:
-        yield None
-        return
+        return nullcontext((None, None))
 
     import scale_agent_worktrees_darwin as darwin
 
-    record = None
-    try:
-        with darwin.product_guard(tree.tree, backend) as record:
-            yield record
-    except KeyboardInterrupt:
-        if record and record.get("stopReason"):
-            raise ResourceGuardStop(record) from None
-        raise
+    return darwin.product_guard(tree.tree, backend)
 
 
 def valid_cpu_seconds(value):
@@ -181,7 +166,9 @@ def execute_cell(args, arm, scenario, initial, added):
             GOCACHE=str(args.prepared / "gocache"),
             GOMODCACHE=str(args.prepared / "modcache"),
         )
-        with Tree(args.backend) as tree, resource_guard(tree, args.backend) as guard:
+        with Tree(args.backend) as tree, resource_guard(tree, args.backend) as (guard, start_guard):
+            if start_guard is not None:
+                start_guard()
             with benchmark.product(
                 args, env, runtime, arm, tree, args.prepared / "repository"
             ), ExitStack() as stack:
@@ -223,6 +210,12 @@ def execute_cell(args, arm, scenario, initial, added):
                     result["failure"] = "invalid process-tree CPU measurement"
                 if guard is not None:
                     result["descriptorGuard"] = guard
+                if complete and guard is not None and arm in benchmark.INDEXED_ARMS and args.experimental_artifact_store:
+                    try:
+                        result["artifactStoreFinal"] = benchmark.wait_for_saves(args, runtime, env)
+                    except scale.MEASUREMENT_ERRORS as exc:
+                        result.update(complete=False, failurePhase="store-writer-settle",
+                                      **scale_worktrees.failure(exc))
                 return result
 
 
@@ -338,7 +331,7 @@ def evaluate(args):
                 print(f"run {repeat + 1}/{args.repeats} {arm} {scenario}", flush=True)
                 try:
                     row = execute_cell(args, arm, scenario, initial, additions[scenario])
-                except ResourceGuardStop as exc:
+                except scale.ResourceGuardStop as exc:
                     row = {"arm": arm, "scenario": scenario, "complete": False, "failure": str(exc),
                            "failurePhase": "resource-guard", "descriptorGuard": exc.record}
                 except scale.MEASUREMENT_ERRORS as exc:

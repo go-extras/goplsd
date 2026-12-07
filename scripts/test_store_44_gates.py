@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 path = Path(__file__).resolve().parents[1] / "research/qualification/store_44_gates.py"
@@ -102,6 +103,30 @@ class Store44GatesTests(unittest.TestCase):
             path.write_text(json.dumps(raw), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "lacks valid descriptor evidence"):
                 gates.boundary(base, "darwin-arm64", gates.darwin_inputs(raw))
+
+    def test_darwin_boundary_requires_a_clean_final_writer_snapshot(self):
+        raw = darwin_raw((gates.SINGLE, gates.SHARED))
+        guard = raw["observations"][0]["descriptorGuard"]
+        settled = {"saved": 3, "pending": 0, "failed": 0, "dropped": 0}
+
+        def load(_base, name, _target):
+            enabled = "-on-" in name
+            arms = (gates.SINGLE,) if enabled else (gates.SINGLE, gates.SHARED)
+            return {**raw, "experimentalArtifactStore": enabled, "observations": [
+                {"arm": arm, "scenario": scenario, "complete": True, "descriptorGuard": guard,
+                 "serviceAfter": {"artifactStore": {**settled, "saved": 1, "pending": 2}},
+                 "artifactStoreFinal": final, "boundary": {"cpuSeconds": seconds}}
+                for arm in arms
+                for scenario, seconds in (("ten-only", 1), ("identical", 2), ("body", 3))
+            ]}
+
+        with patch.object(gates, "load", side_effect=load):
+            inputs = gates.darwin_inputs(raw)
+            final = settled
+            gates.boundary(None, "darwin-arm64", inputs)
+            for final in (None, {**settled, "pending": 1}, {**settled, "failed": 1}, {**settled, "dropped": 1}):
+                with self.subTest(final=final), self.assertRaisesRegex(ValueError, "lacks a clean settled writer"):
+                    gates.boundary(None, "darwin-arm64", inputs)
 
 
 if __name__ == "__main__":
