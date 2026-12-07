@@ -21,7 +21,7 @@ import (
 // test fails until it gets one.
 const (
 	artifactMagic         = "GPLSDART"
-	artifactFormatVersion = 1
+	artifactFormatVersion = 2
 	artifactHeaderSize    = len(artifactMagic) + 2
 )
 
