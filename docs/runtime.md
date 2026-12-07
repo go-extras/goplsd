@@ -241,7 +241,8 @@ UTF-8 `byteOffset` into an identifier for each lookup.
 
 The batch tool accepts one to 16 entries in a `queries` array. Each entry
 specifies `operation` as `definition` or `references`, along with its `uri`
-and `byteOffset`. Reference entries may include `includeDeclaration`.
+and `byteOffset`. Reference entries may include `includeDeclaration`, and any
+entry may include `lineDirectives`.
 The response contains an ordered `results` array with `locations` for each
 entry. A failed lookup, invalidated snapshot, or exceeded result limit fails
 the call as a whole. Agents should send every saved-file query needed for one
@@ -281,6 +282,29 @@ identifier, with its physical line and UTF-16 range. A directive cannot move a
 result to another file or grant access to the path it names, whether that path
 is relative, absolute, missing or malformed. The directive is part of the saved
 file's bytes, so changing it rebuilds that file's package like any other edit.
+
+An index tool query, or a batch entry, can set `lineDirectives: true` to also
+see where a directive places each location. The location stays physical and
+gains a `lineDirective` object with a `status`. Only `mapped` adds the target
+`uri` and `range`; `columns` is `utf-16`, or `unknown` when the directive
+names no column, in which case the range starts at character zero. Targets
+resolve like `go/token` adjusted positions: a relative name is joined to the
+directory of the file that contains the directive, then canonicalized. A
+target is named only when it is a regular file in the selected checkout or in
+a selected source directory outside it. Other statuses give the reason without
+the path: `no_filename`, `outside_scope`, `missing`, `not_regular_file`,
+`unreadable`, `outside_target` (the line or column is not in the target, or
+the column falls inside a multi-byte rune) and `source_changed`. The scope
+check runs before the target's existence is examined, so an outside path is
+always `outside_scope`, and a target in a sibling worktree stays outside the
+selected checkout. Target bytes are read when the query runs, before the
+checkout proof that every indexed result already passes, so an edited or
+deleted target cannot produce a stale location. Targets of dependency
+declarations in the module cache or the SDK are outside this scope. Historical
+`snapshot` reads cannot request targets, because the files on disk may no
+longer match the snapshot. The `goplsd_definition` and `goplsd_references`
+tools do not offer the option, because their native fallback cannot report
+targets.
 Packages with cgo files, whose generated sources map back to the original
 files, remain outside the index. The
 [cgo feasibility study](indexed-cgo-feasibility.md) records the tested Go

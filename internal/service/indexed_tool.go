@@ -49,13 +49,17 @@ func (c *indexedClient) InitializeResult() *mcp.InitializeResult {
 	return &mcp.InitializeResult{Instructions: indexedInstructions}
 }
 
-func indexedQuerySchema(operation string, references bool) map[string]any {
+func indexedQuerySchema(operation string, references, directives bool) map[string]any {
 	properties := map[string]any{
 		"uri":        map[string]any{"type": "string", "description": "Absolute file URI in the selected checkout."},
 		"byteOffset": map[string]any{"type": "integer", "minimum": 0, "description": "Zero-based UTF-8 byte offset in the saved file."},
 	}
 	if references {
 		properties["includeDeclaration"] = map[string]any{"type": "boolean", "default": true}
+	}
+	if directives {
+		properties["lineDirectives"] = map[string]any{"type": "boolean", "default": false,
+			"description": "Also report where a //line or /*line*/ directive places each location. Locations stay physical; a target is named only if it is a regular file in the selected checkout or source directories."}
 	}
 	required := []string{"uri", "byteOffset"}
 	if operation != "" {
@@ -71,7 +75,7 @@ func indexedBatchTool() *mcp.Tool {
 			"properties": map[string]any{
 				"queries": map[string]any{
 					"type": "array", "minItems": 1, "maxItems": maxIndexBatchQueries,
-					"items": map[string]any{"oneOf": []any{indexedQuerySchema("definition", false), indexedQuerySchema("references", true)}},
+					"items": map[string]any{"oneOf": []any{indexedQuerySchema("definition", false, true), indexedQuerySchema("references", true, true)}},
 				},
 				"snapshot": map[string]any{"type": "string", "minLength": 1, "maxLength": 128,
 					"description": "Read the published version identified in an indexed result. Omit to verify the latest inputs."},
@@ -87,8 +91,8 @@ func (c *indexedClient) ListTools(ctx context.Context, params *mcp.ListToolsPara
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, c.snapshot.identity, nil)
 	}
 	return &mcp.ListToolsResult{Tools: []*mcp.Tool{
-		{Name: indexDefinition, Description: "Find one indexed definition using saved Go sources. Use goplsd_index_batch when the task needs more than one query.", InputSchema: indexedQuerySchema("", false)},
-		{Name: indexReferences, Description: "Find exact references for one query in the indexed saved Go sources. Use goplsd_index_batch when the task needs more than one query.", InputSchema: indexedQuerySchema("", true)},
+		{Name: indexDefinition, Description: "Find one indexed definition using saved Go sources. Use goplsd_index_batch when the task needs more than one query.", InputSchema: indexedQuerySchema("", false, true)},
+		{Name: indexReferences, Description: "Find exact references for one query in the indexed saved Go sources. Use goplsd_index_batch when the task needs more than one query.", InputSchema: indexedQuerySchema("", true, true)},
 		indexedBatchTool(),
 	}}, nil
 }
@@ -97,6 +101,7 @@ type indexArguments struct {
 	URI                string `json:"uri"`
 	ByteOffset         *int   `json:"byteOffset"`
 	IncludeDeclaration *bool  `json:"includeDeclaration,omitempty"`
+	LineDirectives     bool   `json:"lineDirectives,omitempty"`
 }
 
 type indexBatchQuery struct {
@@ -132,8 +137,9 @@ type indexRange struct {
 }
 
 type indexLocation struct {
-	URI   string     `json:"uri"`
-	Range indexRange `json:"range"`
+	URI           string              `json:"uri"`
+	Range         indexRange          `json:"range"`
+	LineDirective *indexLineDirective `json:"lineDirective,omitempty"`
 }
 
 type indexResult struct {
@@ -174,7 +180,7 @@ func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contrac
 	if err := decodeIndexArguments(payload, &args); err != nil {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
-	locations, err := s.indexedLocations(ctx, identity, args, params.Name == indexReferences, false, lookup)
+	locations, err := s.indexedLocations(ctx, identity, args, params.Name == indexReferences, false, lookup, newLineDirectiveMapper(s.root, s.selection))
 	if err != nil {
 		return nil, err
 	}
@@ -224,12 +230,13 @@ func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contra
 	// Bound retained answers as they are prepared. The manager applies the
 	// existing exact result-size check to the complete envelope.
 	remaining := s.pool.maxResultBytes
+	directives := newLineDirectiveMapper(s.root, s.selection)
 	for _, query := range args.Queries {
 		references := query.Operation == "references"
 		if !references && query.Operation != "definition" {
 			return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, nil)
 		}
-		locations, err := s.indexedLocations(ctx, identity, query.indexArguments, references, args.Snapshot != "", lookup)
+		locations, err := s.indexedLocations(ctx, identity, query.indexArguments, references, args.Snapshot != "", lookup, directives)
 		if err != nil {
 			return nil, err
 		}
@@ -250,9 +257,14 @@ func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contra
 	}}, nil
 }
 
-func (s *indexedSession) indexedLocations(ctx context.Context, identity contract.Identity, args indexArguments, references, snapshot bool, lookup semanticindex.SnapshotLookup) ([]indexLocation, error) {
+func (s *indexedSession) indexedLocations(ctx context.Context, identity contract.Identity, args indexArguments, references, snapshot bool, lookup semanticindex.SnapshotLookup, directives *lineDirectiveMapper) ([]indexLocation, error) {
 	if args.ByteOffset == nil || *args.ByteOffset < 0 || (!references && args.IncludeDeclaration != nil) {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, nil)
+	}
+	// Directive targets are read from disk at query time. A published
+	// snapshot may no longer match the files on disk, so it cannot map them.
+	if args.LineDirectives && snapshot {
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, errors.New("line directives require a latest-input query"))
 	}
 	path, err := watch.URIPath(args.URI)
 	if err != nil {
@@ -296,9 +308,13 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 		if !ok {
 			return nil, contract.NewError(contract.CodeIndexQuery, identity, nil)
 		}
-		locations = append(locations, indexLocation{URI: watch.PathURI(path),
+		location := indexLocation{URI: watch.PathURI(path),
 			Range: indexRange{Start: indexPoint{Line: span.StartLine, Character: span.StartColumn},
-				End: indexPoint{Line: span.EndLine, Character: span.EndColumn}}})
+				End: indexPoint{Line: span.EndLine, Character: span.EndColumn}}}
+		if args.LineDirectives {
+			location.LineDirective = directives.target(path, location.Range)
+		}
+		locations = append(locations, location)
 	}
 	return locations, nil
 }
