@@ -3,11 +3,10 @@ package artifactstore
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
-	"syscall"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -31,7 +30,7 @@ func smallFilesystem(t *testing.T) string {
 			t.Error(err)
 		}
 	})
-	if err := os.Mkdir(filepath.Join(dir, "store"), 0o700); err != nil { // #nosec G703 -- dir is the test's own temporary directory.
+	if err := makePrivateStoreTestDir(filepath.Join(dir, "store")); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -51,12 +50,13 @@ func fill(t *testing.T, dir string) func() {
 		for err == nil {
 			_, err = file.Write(chunk)
 		}
-		if !errors.Is(err, syscall.ENOSPC) {
+		if !StorageFailure(err) {
 			t.Fatalf("filling the file system: %v", err)
 		}
+		t.Logf("filler write (%d bytes): %v", size, err)
 		err = nil
 	}
-	if err := file.Close(); err != nil && !errors.Is(err, syscall.ENOSPC) {
+	if err := file.Close(); err != nil && !StorageFailure(err) {
 		t.Fatal(err)
 	}
 	return func() {
@@ -113,31 +113,53 @@ func TestStoreKeepsItsStateWhenTheFileSystemIsFull(t *testing.T) {
 	dir := filepath.Join(root, "store")
 	ctx := t.Context()
 	store := openStore(t, dir, "build")
+	defer func() {
+		if store != nil {
+			if err := store.Close(); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
 	put(t, store, "base")
 	if _, err := store.PublishRoot(ctx, "w01", []byte("manifest"), []string{"base"}); err != nil {
 		t.Fatal(err)
 	}
 	free := fill(t, root)
 
-	for _, size := range []int{1 << 20, 64} {
-		key := fmt.Sprintf("payload-%d", size)
-		err := store.PutArtifacts(ctx, map[string][]byte{key: payloadFor(key, size)})
-		storageFailure(t, fmt.Sprintf("a %d-byte write on a full file system", size), err)
+	const largeKey, smallKey = "failed-large", "small"
+	err := store.PutArtifacts(ctx, map[string][]byte{largeKey: payloadFor(largeKey, 1<<20)})
+	storageFailure(t, "a 1 MiB write on a full file system", err)
+	// A small write may still fit in pages the file system already allocated.
+	smallPayload := payloadFor(smallKey, 64)
+	smallErr := store.PutArtifacts(ctx, map[string][]byte{smallKey: smallPayload})
+	if smallErr != nil {
+		storageFailure(t, "a failed small write on a full file system", smallErr)
 	}
 	checkRoot(t, store)
-	// The read just made cannot be recorded, but the database closes and its
-	// lock is released.
-	storageFailure(t, "Close on a full file system", store.Close())
-
-	// The WAL and its index exist, so the database opens while the file
-	// system is still full.
-	reopened := openStore(t, dir, "build")
-	checkRoot(t, reopened)
-	if _, err := reopened.PrunePayloads(ctx, 14*24*time.Hour, 1<<30); err != nil && !StorageFailure(err) {
-		t.Fatalf("prune on a full file system = %v", err)
+	closeErr := store.Close()
+	store = nil
+	if closeErr != nil {
+		storageFailure(t, "Close on a full file system", closeErr)
 	}
-	if err := reopened.Close(); err != nil && !StorageFailure(err) {
-		t.Fatalf("Close on a full file system = %v", err)
+
+	// Linux and Windows can reopen the existing WAL while full. APFS can
+	// still refuse to open the WAL index until its volume has space.
+	reopened, err := Open(ctx, dir, "build")
+	if err != nil {
+		if runtime.GOOS != "darwin" {
+			t.Fatal(err)
+		}
+		storageFailure(t, "open with an existing WAL on a full file system", err)
+	} else {
+		checkRoot(t, reopened)
+		_, pruneErr := reopened.PrunePayloads(ctx, 14*24*time.Hour, 1<<30)
+		closeErr := reopened.Close()
+		if pruneErr != nil {
+			storageFailure(t, "prune on a full file system", pruneErr)
+		}
+		if closeErr != nil {
+			storageFailure(t, "Close on a full file system", closeErr)
+		}
 	}
 
 	// A namespace without a database cannot be created.
@@ -149,11 +171,18 @@ func TestStoreKeepsItsStateWhenTheFileSystemIsFull(t *testing.T) {
 	after := openStore(t, dir, "build")
 	defer closeStore(t, after)
 	checkRoot(t, after)
-	for _, size := range []int{1 << 20, 64} {
-		if _, err := after.Artifact(ctx, fmt.Sprintf("payload-%d", size)); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("payload of a failed write = %v, want ErrNotFound", err)
-		}
+	if _, err := after.Artifact(ctx, largeKey); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("payload of a failed write = %v, want ErrNotFound", err)
 	}
+	got, err := after.Artifact(ctx, smallKey)
+	if smallErr == nil {
+		if err != nil || !bytes.Equal(got, smallPayload) {
+			t.Fatalf("committed small payload = %q, %v", got, err)
+		}
+	} else if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("payload of a failed small write = %v, want ErrNotFound", err)
+	}
+
 	put(t, after, "later")
 	closeStore(t, openStore(t, dir, "other build"))
 }

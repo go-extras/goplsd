@@ -1,0 +1,308 @@
+{
+  "format": 1,
+  "platform": "Darwin arm64",
+  "macOSVersion": "27.2.1",
+  "goVersion": "go1.27.4",
+  "backendVersion": "v0.24.0-goplsd.4",
+  "profile": {
+    "goos": "darwin",
+    "goarch": "arm64",
+    "cgo": "0",
+    "gowork": "off"
+  },
+  "packages": {
+    "legacy": {
+      "revision": "b840f951d40152d1ebebf7083515df04968337d3",
+      "version": "v1.0.0-rc.455",
+      "run": 47685582987,
+      "artifact": 16002827166
+    },
+    "current": {
+      "revision": "68e812296611c7bc84910dca2d413c5d05e4ed91",
+      "version": "v1.0.0-rc.490",
+      "run": 47696227452,
+      "artifact": 16007259475
+    }
+  },
+  "results": [
+    {
+      "phase": "schema1-fill",
+      "work": {
+        "typeChecks": 1,
+        "storeHits": 0,
+        "storeMisses": 1,
+        "storeErrors": 0
+      },
+      "saved": 1,
+      "answer": {
+        "definition": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ]
+        ],
+        "references": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ],
+          [
+            "probe.go",
+            2,
+            24,
+            2,
+            30
+          ]
+        ]
+      },
+      "ownerRefused": true
+    },
+    {
+      "phase": "schema2-upgrade",
+      "work": {
+        "typeChecks": 1,
+        "storeHits": 0,
+        "storeMisses": 1,
+        "storeErrors": 0
+      },
+      "saved": 1,
+      "answer": {
+        "definition": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ]
+        ],
+        "references": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ],
+          [
+            "probe.go",
+            2,
+            24,
+            2,
+            30
+          ]
+        ]
+      },
+      "ownerRefused": true
+    },
+    {
+      "phase": "schema1-rollback",
+      "work": {
+        "typeChecks": 0,
+        "storeHits": 1,
+        "storeMisses": 0,
+        "storeErrors": 0
+      },
+      "saved": 0,
+      "answer": {
+        "definition": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ]
+        ],
+        "references": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ],
+          [
+            "probe.go",
+            2,
+            24,
+            2,
+            30
+          ]
+        ]
+      },
+      "ownerRefused": true
+    },
+    {
+      "phase": "schema2-return",
+      "work": {
+        "typeChecks": 0,
+        "storeHits": 1,
+        "storeMisses": 0,
+        "storeErrors": 0
+      },
+      "saved": 0,
+      "answer": {
+        "definition": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ]
+        ],
+        "references": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ],
+          [
+            "probe.go",
+            2,
+            24,
+            2,
+            30
+          ]
+        ]
+      },
+      "ownerRefused": true
+    }
+  ],
+  "schemas": [
+    {
+      "1": {
+        "sha256": "ee58103cef1334657f738e6245bf5494c081545ea0324839654b7ed27514d605",
+        "payloads": 1
+      }
+    },
+    {
+      "1": {
+        "sha256": "ee58103cef1334657f738e6245bf5494c081545ea0324839654b7ed27514d605",
+        "payloads": 1
+      },
+      "2": {
+        "sha256": "22b7de8a054fc0f67ce4387a127673ea92ff07957cadf6db5286842aaa250d27",
+        "payloads": 1
+      }
+    },
+    {
+      "1": {
+        "sha256": "ee58103cef1334657f738e6245bf5494c081545ea0324839654b7ed27514d605",
+        "payloads": 1
+      },
+      "2": {
+        "sha256": "22b7de8a054fc0f67ce4387a127673ea92ff07957cadf6db5286842aaa250d27",
+        "payloads": 1
+      }
+    },
+    {
+      "1": {
+        "sha256": "ee58103cef1334657f738e6245bf5494c081545ea0324839654b7ed27514d605",
+        "payloads": 1
+      },
+      "2": {
+        "sha256": "5a85b8a3de582b3b9205c52127cfaba174d0e8267d667ae0f095dff5219623a6",
+        "payloads": 1
+      }
+    }
+  ],
+  "olderSHA256": "fc08b8c60eb417569de1aad7322893a925ac1570e3e2049294eb2effd51c3755",
+  "newerSHA256": "93fc1b001b874a72d9b41672498d95c1deddc3761acc523f35c6196394f2cfbf",
+  "backendSHA256": "e03dc7939186734c750779a3ed596b50165b91aefb17c8a9e7c0da8b59063a13",
+  "schema2CrashRecovery": {
+    "filled": {
+      "work": {
+        "typeChecks": 1,
+        "storeHits": 0,
+        "storeMisses": 1,
+        "storeErrors": 0
+      },
+      "saved": 1,
+      "answer": {
+        "definition": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ]
+        ],
+        "references": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ],
+          [
+            "probe.go",
+            2,
+            24,
+            2,
+            30
+          ]
+        ]
+      },
+      "ownerRefused": true,
+      "exitStatus": -9,
+      "crashWALBytes": 61832
+    },
+    "recovered": {
+      "work": {
+        "typeChecks": 0,
+        "storeHits": 1,
+        "storeMisses": 0,
+        "storeErrors": 0
+      },
+      "saved": 0,
+      "answer": {
+        "definition": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ]
+        ],
+        "references": [
+          [
+            "probe.go",
+            1,
+            5,
+            1,
+            11
+          ],
+          [
+            "probe.go",
+            2,
+            24,
+            2,
+            30
+          ]
+        ]
+      },
+      "ownerRefused": true,
+      "exitStatus": 0,
+      "crashWALBytes": 0
+    },
+    "schemas": {
+      "2": {
+        "sha256": "79431241d54763074fde3d93c7e8926d97fd88a086a5a9286749e3531e7503b4",
+        "payloads": 1
+      }
+    }
+  }
+}

@@ -106,6 +106,15 @@ python3 scripts/scale_index_restart_store.py measure ptah --prepared "$fixture" 
 python3 scripts/scale_index_restart_store.py report "$raw"
 ```
 
+On macOS, set `TMPDIR=/private/tmp` for short, private socket paths.
+Use `--cache-parent "$cache_volume"` to place the per-arm Go build cache
+copies on a separate volume. Both service lifetimes use the same copy.
+The runtime directory and SQLite database stay under `TMPDIR`. Raw files
+record whether the build cache and runtime share a filesystem, label
+the memory metric (physical footprint on macOS, PSS on Linux), record
+the 1-, 5-, and 15-minute load averages around each arm, and keep an
+incomplete pair if an arm fails.
+
 The service tests exercise the selected wire tools over local IPC, including
 divergent worktrees, ordinary saved-file changes, and dependency changes that
 force a new binding. Run them with
@@ -203,6 +212,12 @@ python3 scripts/scale_indexed_churn.py x-tools --prepared "$fixture" \
 python3 scripts/scale_indexed_churn_report.py "$churn_raw" \
   --output "$churn_summary"
 ```
+
+Add `--experimental-artifact-store` to the churn command to enable SQLite in
+the owned runtime directory. The driver samples database and WAL file sizes
+every 50 ms and records sizes and writer counters at each workload phase. The
+report gives the largest sampled directory total and the file sizes after
+shutdown.
 
 Both reducers reject incomplete topology, missing semantic digests, shortened
 windows, absent worktrees, inconsistent generations, and missing natural memory
@@ -476,10 +491,11 @@ expected results were not validated. The
 [method-reference report](indexed-method-reference-results.md) records the
 current outcome and the separate product-level workload check.
 
-`internal/artifactstore` is the experimental SQLite store of the #122
-prototype. `serve --experimental-artifact-store DIR` enables it; it is off by
-default. The [artifact store notes](semantic-artifact-store.md) describe
-enabling it, ownership, publication order, recovery, the removal of other
+`internal/artifactstore` implements the SQLite cache enabled by default on
+macOS and Linux. Scale harnesses set `GOPLSD_ARTIFACT_STORE=off` for the
+memory-only control, and persistence arms pass an explicit private directory.
+The [artifact store notes](semantic-artifact-store.md) describe its settings,
+ownership, publication order, recovery, the removal of other
 builds' databases, a full file system, and what its tests do not cover yet.
 Its full-file-system tests skip unless `GOPLSD_TEST_SMALL_FILESYSTEM` names
 a directory on a small file system that they may fill.

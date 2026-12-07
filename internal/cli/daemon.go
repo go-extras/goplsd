@@ -34,6 +34,7 @@ Flags:
   --backend PATH           Qualified private gopls binary (install/update)
   --backend-manifest PATH  Matching backend manifest (install/update)
   --go PATH                Explicit Go launcher (resolved and captured at install)
+  --no-artifact-store      Disable persistent artifacts (install/update)
   --login                  Enable optional login startup during installation
   --purge                  Delete only the project registry during uninstall
   --json                   Machine-readable service state
@@ -53,7 +54,7 @@ func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return fail(stderr, fmt.Errorf("unknown daemon operation %q", operation), exitUsage)
 	}
 	var options userdaemon.Options
-	var purge, asJSON bool
+	var purge, asJSON, noArtifactStore bool
 	flags := flag.NewFlagSet("daemon "+operation, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&options.InstallDir, "install-dir", "", "private installation directory")
@@ -65,6 +66,7 @@ func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	flags.StringVar(&options.Manifest, "backend-manifest", "", "matching backend manifest")
 	flags.StringVar(&options.Go, "go", "", "Go launcher")
 	flags.BoolVar(&options.Login, "login", false, "start at user login")
+	flags.BoolVar(&noArtifactStore, "no-artifact-store", false, "disable persistent semantic artifacts")
 	flags.BoolVar(&purge, "purge", false, "explicitly delete the project registry")
 	flags.BoolVar(&asJSON, "json", false, "JSON output")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -75,6 +77,14 @@ func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	if flags.NArg() != 0 || purge && operation != "uninstall" || options.Login && operation != "install" {
 		return fail(stderr, errors.New("unexpected arguments; --login is for install and --purge is for uninstall"), exitUsage)
+	}
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "no-artifact-store" {
+			options.DisableArtifactStore = &noArtifactStore
+		}
+	})
+	if options.DisableArtifactStore != nil && operation != "install" && operation != "update" {
+		return fail(stderr, errors.New("--no-artifact-store requires daemon install or update"), exitUsage)
 	}
 	for _, value := range []*string{&options.InstallDir, &options.ServiceDir, &options.RuntimeDir, &options.ConfigDir, &options.Executable, &options.Backend, &options.Manifest} {
 		if *value != "" {

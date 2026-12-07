@@ -142,12 +142,11 @@ artifacts the first answers need. `golang/tools` is the tighter corpus.
 
 ## End-to-end restart with the prototype store
 
-The prototype is the
-[experimental artifact store](semantic-artifact-store.md), enabled with
-`serve --experimental-artifact-store`. After a restart the service runs
-discovery and the full input proof as before. When a package's key is not in
-memory, the engine reads that key from the store and decodes it; any miss or
-error type-checks the package.
+The [artifact store](semantic-artifact-store.md) was selected with
+`serve --experimental-artifact-store` for these measurements. After a
+restart the service runs discovery and the full input proof. When a
+package's key is missing from memory, the engine reads and decodes it
+from the store. A miss or error triggers a type check.
 
 ### Method
 
@@ -241,6 +240,56 @@ run had none.
 
 Raw pairs and the reduced summaries of all four runs are in
 [research/qualification/results](../research/qualification/results/README.md).
+
+### macOS arm64 harness check
+
+One synthetic pair exercised the packaged broker from `7b77ef8` with its
+`v0.24.0-goplsd.4` backend, separate APFS Go build caches, and SQLite under the
+private system runtime directory. Both arms matched the native definition
+and references oracle at both probes and reported product-tree physical
+footprint. The disabled arm type-checked five packages. The enabled arm
+restored five packages with zero type checks and zero store errors.
+
+The pair used `GOMAXPROCS=2` and reduced process priority under
+high host load. It checks the harness and restore path.
+
+### macOS arm64 restart pairs
+
+Five alternating pairs per corpus ran on a Mac with 18 logical CPUs, 48 GiB
+of RAM, and APFS. The run used broker `7b77ef8`, harness `5da2f49`, Go
+1.27.4, Python 3.13.17, and the packaged `v0.24.0-goplsd.4` backend. Each
+process had a 224-descriptor limit. Worktrees, runtime files, and per-arm
+Go build-cache copies shared the APFS filesystem. Each arm's unmeasured
+first attach succeeded on its first attempt. The Go module cache was
+prepared before measurement. The operating system's file cache was
+uncontrolled. Recorded one-minute loads at arm boundaries ranged from
+3.8 to 8.5.
+
+| Corpus | Wall off / on | CPU off / on | Paired saving, wall / CPU | Steady physical footprint off / on | Verdict |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `golang/tools` | 2.15 / 1.78 s | 2.17 / 1.60 CPU-s | 15.8% / 24.6% | 113.7 / 57.7 MiB | FAIL |
+| Ptah | 8.24 / 6.68 s | 6.90 / 4.70 CPU-s | 19.0% / 31.6% | 454.0 / 185.0 MiB | FAIL |
+
+The off/on columns show medians. Saving is the median of the five
+within-pair savings. Every probe matched the native oracle. The enabled
+arms restored 216 and 829 packages respectively, with zero store errors
+and zero type checks. All five wall savings for each corpus fell below
+30%. Their ranges were 15.7–21.1% and 18.6–19.2%. CPU savings were
+23.2–28.9% and 31.2–32.9%.
+
+The remaining costs are discovery and external input validation. With the
+store, median `go list` and external inventory wall times were 768 and
+372 ms on `golang/tools` and 3.75 and 1.57 s on Ptah. The corresponding
+disabled-arm values were 767 and 374 ms and 3.76 and 1.57 s. The median
+`store-restore` stage took 18 and 84 ms. The median remaining wall-time
+gap to the 30% target was 301 and 905 ms across the paired observations.
+The lookup stage is smaller than the gap on both corpora. A further
+restart experiment would need to remove discovery or validation work
+while preserving the accepted source and profile checks.
+
+The [raw pairs and summaries](../research/qualification/results/README.md)
+record the tool digests and each observation. The unchanged
+`scale_index_restart_store.py report` command reproduces both verdicts.
 
 ### The #44 criteria with the store enabled
 
@@ -514,22 +563,20 @@ with the store. This rule was committed before the run that applies it.
   results were read.
 - Store criteria, each with the store at most 110% of the run without
   it: steady PSS, first correct result for the ten attaches, 10-to-11 CPU
-  for the identical and body scenarios, and batch p50 and p95.
-- Frozen #44 gates, for the store arm against shared gopls: steady PSS at
-  least 30% lower; first correct result at most 110% for clean and for
-  diverged trees; 10-to-11 CPU at most half for the identical and body
-  scenarios; batch p50 and p95 at most 110% of the two shared-gopls calls;
-  individual-operation p95 at most 300 ms for both operations at 1 and 8
-  requests per agent; and every answer matching the oracle. The run
+  totals for the identical and body scenarios, and batch p50 and p95.
+- The registered #44 gates compare the store arm with shared gopls. They
+  require at least 30% lower steady PSS, first correct result within 110%
+  for clean and diverged trees, 10-to-11 CPU at most half for identical
+  and body edits, batch p50 and p95 within 110%, pooled individual p95 at
+  most 300 ms at both concurrency levels, and oracle agreement. The run
   measures only a store that is empty at start; the restored store's
   latency is in the run above.
 - Statistics, each for its own criterion; p50 and p95 by nearest rank.
   Store against no store: the median over the five cells of each arm and
   the ratio of these medians, as pass 2 reduced it, with batch latency per
-  cell over its 80 warm pairs. Frozen gates against shared gopls, as the
-  frozen aggregation states: for each repeat, the ratio of the store cell
-  to the shared cell, and the median of the five ratios; the memory
-  reduction is one minus that median for steady PSS. The 300 ms gate uses
+  cell over its 80 warm pairs. The recorded rule for shared gopls uses
+  the median of five per-repeat ratios. For steady PSS, the memory
+  reduction is one minus that median. The 300 ms gate uses
   the pooled p95 over all 50 or 400 requests of the store arm
   (`warmOperationMs.p95`), as #44 published it. This bullet was made exact
   on review after the batch cohort and two 10-to-11 repeats ran, before any
@@ -549,11 +596,14 @@ with the store. This rule was committed before the run that applies it.
 
 ### The #44 gates with the schema 2 store
 
-The rule above was applied with a broker from 697e5c2. Every cell completed
-and passed its harness checks; every store cell saved its 829 payloads, 952
-with diverged trees, with none failed, dropped, or pending; and no cell was
-stopped for memory. Shared gopls held 13.1 GiB of steady PSS, more than the
-12 GiB container of the earlier runs.
+The broker was built from source archive `2f4100b`, which adds the
+registered rule to `697e5c2`. The raw data records its binary SHA-256 and
+the empty VCS stamp. Every cell completed and passed its harness checks.
+The store saved 829 payloads per clean cell,
+837 in the boundary body-edit cells, and 952 in the diverged batch cells.
+No saves failed, dropped, or stayed pending. Shared gopls reached 12.8 GiB
+steady PSS in the clean batch cohort. All cells completed within the
+24 GiB container limit.
 
 | Criterion | Shared gopls | Store off | Store on | On / off | On / shared | Gate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -562,20 +612,30 @@ stopped for memory. Shared gopls held 13.1 GiB of steady PSS, more than the
 | First correct result, ten diverged attaches | 44.60 s | 23.09 s | 23.13 s | 100% | 52.9% | at most 110% |
 | Batch pair p50 | 270.6 ms | 121.5 ms | 119.4 ms | 98% | 43% | at most 110% |
 | Batch pair p95 | 634.9 ms | 161.1 ms | 166.7 ms | 104% | 26% | at most 110% |
-| 10-to-11 CPU, identical worktree | 18.42 s | 2.27 s | 2.28 s | 100% | 12% | at most 50% |
-| 10-to-11 CPU, function-body edit | 21.27 s | 4.79 s | 4.72 s | 99% | 22% | at most 50% |
+| Total CPU, identical eleventh worktree | 18.42 s | 2.27 s | 2.28 s | 100% | 12% | at most 50% |
+| Total CPU, eleventh worktree with a body edit | 21.27 s | 4.79 s | 4.72 s | 99% | 22% | at most 50% |
+| Incremental CPU, identical eleventh worktree | 16.35 s | 0.81 s | 0.80 s | 99% | 4.9% | at most 50% |
+| Incremental CPU, eleventh worktree with a body edit | 19.08 s | 3.29 s | 3.23 s | 98% | 16.9% | at most 50% |
 
 The values are medians of five repeats. On / off is the ratio of these
-medians, the statistic of the store criteria. On / shared is the median of
-the five per-repeat ratios, the statistic of the frozen gates; for every
-row it differs from the ratio of the medians by at most 0.012, so both
-statistics give the same verdicts. The batch p50
+medians. For batch results and CPU totals, on / shared is the median of
+the five per-repeat ratios. The registered store-on/off CPU comparison
+uses the totals. The [#44 owner criteria](https://github.com/go-extras/goplsd/issues/44#issuecomment-7385978615)
+specify incremental CPU, and the [frozen protocol](../research/shared-index/experiment.json)
+specifies total CPU with a ten-only control reported alongside it.
+
+The registration left the CPU interpretation unresolved. After the run,
+we also subtracted the same-round ten-only control. The table shows the
+ratio of the median increments. The median of the five paired incremental
+ratios is 4.53% for the identical worktree and 16.40% for the body edit.
+All three calculations meet the 50% limit. The pre-run calculations and
+post-run incremental calculations are both retained in the summary.
+
+The batch p50
 ratios against shared gopls range from 0.36 to 0.98, because in one repeat
 shared gopls answered at a p50 of 122 ms instead of 255 to 339 ms. Each
-10-to-11 invocation's ten-only control took 1.45 s without the store,
-1.49 s with it, and 1.93 s in shared gopls; minus that control, the
-eleventh worktree cost 0.81, 0.80, and 16.35 s for the identical worktree
-and 3.29, 3.23, and 19.08 s for the body edit. With diverged trees, steady
+10-to-11 invocation's ten-only control took a median of 1.45 s without the
+store, 1.49 s with it, and 1.93 s in shared gopls. With diverged trees, steady
 PSS was 506 MiB with the store, 103% of the run without it and 3.9% of
 shared gopls, and the batch p50 and p95 with the store were 99% and 101%
 of the run without it.
@@ -594,26 +654,175 @@ host, so this absolute gate depends on the host as well as on the product.
 The cell ratios are reported, not decided; the restored-store rule decides
 single-operation latency with the store.
 
-With a store that is empty at start, schema 2 therefore meets every frozen
-#44 gate against shared gopls on Linux amd64 and stays within 110% of the
-run without the store in every criterion. macOS was not measured. Raw
+The batch and individual-query cohorts used overlayfs with the snapshot
+journal unsupported. During warm requests, each single-request store cell
+recorded 10 proof attempts and 10 inventory scans. With eight concurrent
+requests per agent, 80 warm proof attempts shared 10 to 13 scans. Warm batch
+cells recorded 80 attempts and 80 scans. Including attach, the respective
+cell totals were 50/50, 120/50–53, and 100/100. The separate
+[restored differential tests](semantic-artifact-store.md#default-location-and-overrides)
+cover semantic results after edits. The timing cohorts verified their
+answers against the independent oracle.
+
+With a store that is empty at start, schema 2 meets the measured #44
+performance gates on Linux amd64 and stays within 110% on the registered
+store-on/off comparisons. The macOS qualification is pending. Raw
 results, the reducer summaries, and the verdict are in
 [research/qualification/results](../research/qualification/results/README.md);
 `research/qualification/store_44_gates.py` computes the verdict from the
 raw results.
 
+### Decision rule for sustained edits with the store
+
+The runs above measure attaches and queries. None keeps a service saving
+while files change, so the bounds of schema 2 have not been watched under
+edits. This rule was committed before the runs that apply it.
+
+- Workload: the sustained churn harness on `golang/tools`
+  (`scale_indexed_churn.py`) with ten indexed worktrees, ten agents, and
+  one editor. Every second it edits `go/packages/visit.go` in the next
+  worktree and verifies the answer against the oracle, for two hours, then
+  idles for 15 minutes. Each worktree alternates between its original file
+  and one with a comment that carries the edit's iteration, so every other
+  edit gives the package new content and a new artifact key, and the edits
+  between restore content the store already holds. The store arm adds
+  `--experimental-artifact-store` with a new store; the other arm runs
+  without it. Both run one after the other, the store arm first, in one
+  Linux amd64 container with 6 CPUs and 12 GiB.
+- Bound: the store's files (database, WAL, and shared memory) stay below
+  2 GiB, twice the limit, in every 50 ms sample, and the writer ends with
+  no failed or pending save. The reducer takes the largest directory total
+  it has: the samples' peak, the memory phases, the idle samples, and the
+  files after the stop.
+- Costs: churn CPU per verified edit, median and nearest-rank p95 edit
+  time, and the median memory at the end of churn and after idle, each at
+  most 110% of the run without the store.
+- Validity: both runs complete under the harness's own checks: every edit
+  and post-idle query matches the oracle, generations increase, and the
+  topology holds.
+- One pair only: the cost ratios screen for a regression. If one exceeds
+  110%, the pair is repeated in the reverse order before anything is
+  concluded from it.
+- Broker and harness: from 5dfa705. [The registered rule](https://github.com/go-extras/goplsd/commit/738d475)
+  predates the paired runs.
+  `scale_indexed_churn_report.py --baseline` computes the verdict and
+  refuses two runs that differ in anything but the store: corpus, fixture,
+  tools, binaries, harness, platform, workload, or memory metric.
+
+Dropped saves, saves per edit, the database's growth rate, and the WAL
+peak are reported beside the verdict. The 5dfa705 harness does not check
+the broker's exit status after the stop. File samples can show whether a
+WAL remained after the process exited. Later harnesses require a zero exit
+status and mark the run complete only after the stop.
+
+A comment leaves the package's export data unchanged, so an edit checks
+and saves only `go/packages` itself, about 1.6 saves per edit in the smoke
+run. An edit that changes a signature or a type checks and saves every
+package that imports the edited one, so the store grows many times faster
+per edit, and that is where the limit and eviction act. This pair does not
+cover such edits. The harness also supports `--edit-kind api`, which
+appends an exported function named `GoplsdSustainedEdit<n>` to the marked
+file. That workload changes the API of `go/packages` and needs a separate
+pair under the same criteria.
+
+### Hosted Linux control with an initially empty store
+
+A four-CPU GitHub Actions runner used the archived Linux amd64 broker from
+`cdf7b57`, harness `bd9fdba`, Go 1.27.4, and the pinned `golang/tools`
+fixture. The store started empty. Ten indexed agents
+and one editor completed 6,440 oracle-verified comment edits over two
+hours. Every worktree received 644 edits. Every agent and the editor overlay
+were verified again after 15 minutes of idle. The writer saved 3,254
+payloads during edits and ended with zero failed, dropped, or pending saves.
+
+| Observation | Result |
+| --- | ---: |
+| Store files at the start of edits | 20.6 MiB |
+| Peak observed store files, 162,200 samples | 453.5 MiB |
+| Peak observed WAL length | 10.3 MiB |
+| Store files after shutdown | 443.7 MiB |
+| Product-tree PSS at start / end / after idle | 1,035 / 922 / 639 MiB |
+| Peak observed product-tree PSS | 1,116 MiB |
+
+The database grew at 217 MiB/h over the full window and in the second half.
+PSS had a positive second-half fitted slope of
+57 MiB/h and fell after idle. The surviving database and the sampled WAL
+lengths describe this two-hour run below the payload ceiling. The paired
+comment run measures overhead against a disabled store, and the separate
+full-store API pair exercises eviction at the ceiling.
+
+The Linux snapshot journal was active. During edits the service recorded
+6,440 proof attempts and 6,440 inventory scans. After idle, the ten agent
+requests added ten proof attempts and one inventory scan, with zero cohort
+joins. The runner's filesystem type was not recorded.
+
+The [Actions artifact](https://github.com/go-extras/goplsd/actions/runs/47702159788/artifacts/16015891135)
+and the [archived raw observation and reduction](../research/qualification/results/README.md)
+cover this single enabled arm. The archived reduction adds the store
+summary to the same correctness, CPU, and memory results from Actions.
+
+### Decision rule for sustained edits with a full store
+
+The smoke run saves about 240 MB of payloads an hour with comment edits. At
+that rate the two-hour comment pair would stay below the 1 GiB limit.
+An insert that crosses the limit also removes the least recently used
+payloads, adding work for the writer. This third pair measures that path
+with API edits. The rule was committed before any run with a filled store.
+
+- Workload: the API-edit pair above, unchanged except that the store arm's
+  store holds 1 GiB of payload bytes before the service starts.
+  `research/storefill` writes them under the broker's own namespace, as
+  random 64 KiB payloads under keys no engine asks for, and closes the
+  store cleanly. The run without the store is the same as in the API pair.
+- The fill is outside the measurement: its process is not part of the
+  product tree, and it ends before the service starts and before the store
+  files are sampled. Its physical database, WAL, and shared-memory sizes
+  after the close are recorded separately from the peaks of the working
+  window.
+- A short smoke run with the fill comes first. The pair runs only if the
+  smoke shows all of these: the store directory holds only the database
+  named after the broker's namespace; exactly 1 GiB of filler payload bytes
+  after the fill's close; filler last used within 14 days and no later than
+  any payload of the run; and fewer filler payloads, and fewer filler
+  bytes, at the end of the edits than at their start, after the agents
+  attached. A save that adds a payload does not by itself show a removal,
+  because a small payload can fit the room left. If the filler does not
+  shrink during the edits, the pair is not run and the report says so.
+- The harness waits for pending saves to reach zero before reading both
+  filler inventories. The first wait isolates the initial attach's writes
+  from those caused by edits. The second runs after the edit window and
+  before idle sampling. Its wall time and product-tree CPU are reported
+  separately from the registered edit costs. Each inventory uses a short
+  read-only SQLite connection that closes before the next phase. The
+  reducer requires these checks and observed eviction for a valid pair.
+- Criteria, statistics, and validity: those of the first pair, unchanged.
+  The 2 GiB limit is the criterion of this observation, not a bound on the
+  files in general; the store's documentation states what bounds them.
+- One pair, with the reverse-order repeat of the first pair's rule.
+
 ### End-to-end decision so far
 
-The prototype meets the restart wall and CPU criteria on Linux on both
-corpora in four runs, the last with the schema 2 store, and steady memory
-stays within 110% in the two runs that measured it. With the store enabled and empty at start, all six #44
-criteria stay within 110% on Linux amd64 with Ptah: five in the runs on the
-shared host, and single-operation latency in the deciding run under the rule
-fixed before it. With the schema 2 store, empty at start, the frozen #44
-gates against shared gopls also hold, for clean and diverged trees. On a
-store restored by a previous service, query latency,
-batch latency, and steady memory also stay within 110% under a rule fixed
-before that run, with schema 1 and with schema 2. This is not yet the
-product decision. The native qualification and migration steps are open,
-Windows accepts the flag but has no end-to-end run, and a macOS restart run
-is pending.
+The qualification decision covers macOS and Linux. Windows functional
+checks are informational.
+
+| Gate | Evidence to date | Decision or remaining evidence |
+| --- | --- | --- |
+| Cold daemon restart | Linux schema 2 passed on both pinned corpora. Wall time fell by 41% and 48%, CPU by 35% and 43%, with steady PSS within the 110% limit. macOS arm64 saved 15.8% and 19.0% wall time, below the 30% gate. Both macOS memory comparisons passed. | The current design fails the macOS restart gate. |
+| Store on/off costs | The Linux schema 2 empty-store comparison stayed within 110% for steady PSS, first result on both tree states, total 10-to-11 CPU, and batch latency. Schema 2 restored-store queries and PSS passed their own rule. | Paired costs under sustained writes. |
+| Frozen #44 product gates | Linux amd64 with an initially empty schema 2 store passed the shared-gopls comparisons, including incremental CPU and diverged first results, and the 300 ms pooled single-operation p95 gate. | macOS qualification with the store enabled. |
+| Sustained writes | The hosted Linux control verifies two hours of edits and observes a 453.5 MiB file peak from an empty store. | Paired costs for comment and API edits, including observed eviction at the payload ceiling. |
+| Native recovery and compatibility | Linux and macOS arm64 have [packaged rollback and native recovery evidence](semantic-artifact-store.md#tests). | Qualification for the remaining shipping targets in scope. |
+
+The service restores individual package artifacts after checking current
+inputs. Transactional workspace-root publication and pinning are covered
+at the [store API level](semantic-artifact-store.md#publication-and-recovery).
+Service-level publication remains an open item in
+[#122](https://github.com/go-extras/goplsd/issues/122).
+
+**Release decision: enable the store by default on macOS and Linux.** The
+maintainer accepted the measured restart and memory gains. The macOS
+restart verdicts remain FAIL under the original 30% timing criterion.
+The Linux write-cost measurements and remaining native gates are separate
+parts of the qualification. The
+[store settings](semantic-artifact-store.md#default-location-and-overrides)
+cover the option to disable persistence and the memory-only fallback.

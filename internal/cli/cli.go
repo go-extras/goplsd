@@ -56,7 +56,8 @@ Common flags: --runtime-dir PATH --json
 MCP flags: --root PATH | --context ID | --editor-session HANDLE; --profile NAME; --multi | --indexed | --hybrid
 LSP flags: --root PATH | --context ID; --profile NAME; --client-name NAME
 serve requires --backend PATH --backend-manifest PATH; accepts --go PATH
-and --config-dir PATH. daemon --help describes optional login services.
+and --config-dir PATH. --no-artifact-store disables persistent artifacts.
+daemon --help describes optional login services.
 Documentation: https://github.com/go-extras/goplsd/tree/master/docs
 `
 
@@ -69,6 +70,7 @@ type options struct {
 	editorSession, clientName                                                                                   string
 	runtimeDir, configDir, goPath, backend, manifest, root, contextID, profile, configFile, name, discovery, id string
 	artifactStore                                                                                               string
+	noArtifactStore                                                                                             bool
 	json, multi, indexed, hybrid, includePaths                                                                  bool
 	revision                                                                                                    uint64
 	offset, limit, maxBackends, maxContexts, maxInitializing, maxPending, maxConcurrent, maxFiles               int
@@ -147,7 +149,11 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		// Workspace resolution still applies its existing environment allowlist
 		// and offline policy to foreground-specific build settings.
-		err = service.Run(ctx, service.Config{RuntimeDir: opt.runtimeDir, ConfigDir: opt.configDir, Go: goPath, Environment: append(environment, captured...), Limits: limits, Logger: slog.New(slog.NewJSONHandler(stderr, nil)), ArtifactStore: opt.artifactStore}, supervisor.Options{RuntimeDir: opt.runtimeDir, Executable: opt.backend, Manifest: opt.manifest, MaxBackends: opt.maxBackends})
+		err = service.Run(ctx, service.Config{
+			RuntimeDir: opt.runtimeDir, ConfigDir: opt.configDir, Go: goPath, Environment: append(environment, captured...),
+			Limits: limits, Logger: slog.New(slog.NewJSONHandler(stderr, nil)),
+			ArtifactStore: opt.artifactStore, DisableArtifactStore: opt.noArtifactStore,
+		}, supervisor.Options{RuntimeDir: opt.runtimeDir, Executable: opt.backend, Manifest: opt.manifest, MaxBackends: opt.maxBackends})
 		if err != nil {
 			return fail(stderr, err, exitFailure)
 		}
@@ -258,6 +264,7 @@ func parse(operation string, args []string) (options, error) {
 	fs.DurationVar(&opt.requestTimeout, "request-timeout", 30*time.Second, "end-to-end request budget")
 	fs.DurationVar(&opt.pollInterval, "poll-interval", time.Second, "inventory reconciliation period")
 	fs.StringVar(&opt.artifactStore, "experimental-artifact-store", "", "existing private directory for persistent semantic artifacts")
+	fs.BoolVar(&opt.noArtifactStore, "no-artifact-store", false, "disable persistent semantic artifacts")
 	if err := fs.Parse(args); err != nil {
 		return opt, err
 	}
@@ -284,6 +291,12 @@ func parse(operation string, args []string) (options, error) {
 	}
 	if opt.artifactStore != "" && operation != "serve" {
 		return opt, errors.New("--experimental-artifact-store requires serve")
+	}
+	if opt.noArtifactStore && operation != "serve" {
+		return opt, errors.New("--no-artifact-store requires serve")
+	}
+	if opt.noArtifactStore && opt.artifactStore != "" {
+		return opt, errors.New("--no-artifact-store cannot be combined with --experimental-artifact-store")
 	}
 	for _, value := range []*string{&opt.runtimeDir, &opt.configDir, &opt.backend, &opt.manifest, &opt.root, &opt.artifactStore} {
 		if *value != "" {

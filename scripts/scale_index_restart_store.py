@@ -57,10 +57,14 @@ def store_bytes(path):
 def run_arm(args, arm, fixture, answers):
     # A short prefix keeps the backend sockets inside the runtime directory
     # limit on Darwin, whose temporary directory is long.
-    with tempfile.TemporaryDirectory(prefix="rs-") as directory:
+    with tempfile.TemporaryDirectory(prefix="rs-") as directory, (
+        tempfile.TemporaryDirectory(prefix="rs-go-", dir=args.cache_parent)
+        if args.cache_parent is not None else nullcontext(directory)
+    ) as cache_directory:
         # The service refuses symlinked runtime ancestors, such as Darwin's /var.
         base = Path(directory).resolve(strict=True)
-        shutil.copytree(args.prepared.joinpath("gocache").resolve(strict=True), base / "gocache", symlinks=True)
+        build_cache = Path(cache_directory).resolve(strict=True) / "gocache"
+        shutil.copytree(args.prepared.joinpath("gocache").resolve(strict=True), build_cache, symlinks=True)
         arm_args = argparse.Namespace(**vars(args))
         store = None
         if arm == ENABLED:
@@ -71,9 +75,11 @@ def run_arm(args, arm, fixture, answers):
         # index profile covers that environment, so a new directory would
         # give every package a new key.
         runtime, env = floor.service_environment(arm_args, base, "r")
+        env["GOCACHE"] = str(build_cache)
         # The previous life fills the store; its WAL peaks while saves commit.
+        row = {"arm": arm, "goBuildCacheSharesRuntimeFilesystem": build_cache.stat().st_dev == base.stat().st_dev}
         with mcp.StoreFiles(store) if store else nullcontext() as files:
-            row = {"arm": arm, "previousLifeAttempts": floor.previous_life(arm_args, env, runtime, fixture, answers)}
+            row["previousLifeAttempts"] = floor.previous_life(arm_args, env, runtime, fixture, answers)
         if store:
             row["storeBytesBeforeRestart"] = store_bytes(store)
             row["previousLifeStoreFiles"] = files.report()
@@ -98,7 +104,7 @@ def saving(pair, metric):
 def summarize(result):
     """Reduce raw pairs to the pre-registered end-to-end verdict for one corpus and platform."""
     pairs = result["pairs"]
-    if len(pairs) < 5 or any(pair.get("failure") for pair in pairs):
+    if len(pairs) < 5 or any(pair.get("failure") or DISABLED not in pair or ENABLED not in pair for pair in pairs):
         raise ValueError("the decision needs at least five complete pairs")
     medians = {arm: {phase: {metric: statistics.median(pair[arm][phase][metric] for pair in pairs)
                              for metric in floor.METRICS} for phase in ("start", "first")}
@@ -129,12 +135,15 @@ def summarize(result):
         verdict = "INVALID"
     else:
         verdict = "PASS" if all(criteria[key] is not False for key in criteria) else "FAIL"
-    return {"corpus": result["fixture"]["corpus"], "platform": result["platform"], "pairs": len(pairs),
-            "medians": medians, "saving": savings, "steadyMemoryStatus": memory_status, "steadyMemoryBytes": memory,
-            "steadyMemoryRatio": memory[ENABLED] / memory[DISABLED] if memory else None,
-            "enabledTypeChecks": max(index["typeChecks"] for index in restored),
-            "enabledStoreHits": min(index["storeHits"] for index in restored),
-            "criteria": criteria, "verdict": verdict}
+    summary = {"corpus": result["fixture"]["corpus"], "platform": result["platform"], "pairs": len(pairs),
+               "medians": medians, "saving": savings, "steadyMemoryStatus": memory_status, "steadyMemoryBytes": memory,
+               "steadyMemoryRatio": memory[ENABLED] / memory[DISABLED] if memory else None,
+               "enabledTypeChecks": max(index["typeChecks"] for index in restored),
+               "enabledStoreHits": min(index["storeHits"] for index in restored),
+               "criteria": criteria, "verdict": verdict}
+    if "steadyMemoryMetric" in result:
+        summary["steadyMemoryMetric"] = result["steadyMemoryMetric"]
+    return summary
 
 
 def measure(args):
@@ -146,12 +155,16 @@ def measure(args):
         raise ValueError("fixture, oracle, and measured tools must match")
     fixture = oracle.query_fixture(args.corpus)
     answers = expected["variants"]["identical"]
+    system = os.uname()
     result = {"format": 2, "fixture": {**prepared, "corpus": args.corpus}, "tools": tools,
               "brokerSHA256": scale.digest(args.broker), "backendManifestSHA256": scale.digest(args.manifest),
               "harnessSHA256": scale.digest(Path(__file__)), "floorHarnessSHA256": scale.digest(Path(floor.__file__)),
               "oracleSHA256": scale.digest(args.oracle),
-              "platform": {"os": os.uname().sysname, "arch": os.uname().machine, "logicalCPU": os.cpu_count()},
+              "platform": {"os": system.sysname, "arch": system.machine, "release": system.release,
+                           "logicalCPU": os.cpu_count()},
+              "steadyMemoryMetric": "physical-footprint" if system.sysname == "Darwin" else "pss",
               "cache": {"goBuild": "per-arm copy of the prepared cache, warmed by one unmeasured service run",
+                        "goBuildScratch": "separate directory" if args.cache_parent is not None else "runtime directory",
                         "goModule": "prepared cache, read-only",
                         "semantic": "empty memory; the enabled arm's store holds the previous run's artifacts",
                         "os": "uncontrolled"},
@@ -160,11 +173,22 @@ def measure(args):
         started = time.monotonic_ns()
         order = (DISABLED, ENABLED) if number % 2 == 0 else (ENABLED, DISABLED)
         pair = {"pair": number + 1, "order": list(order)}
-        for arm in order:
-            pair[arm] = run_arm(args, arm, fixture, answers)
-        pair["elapsedMs"] = scale_worktrees.ms(started)
-        result["pairs"].append(pair)
-        scale.dump(args.output, result)
+        try:
+            for arm in order:
+                load_before = os.getloadavg()
+                try:
+                    pair[arm] = run_arm(args, arm, fixture, answers)
+                except scale.MEASUREMENT_ERRORS as exc:
+                    pair["failure"] = arm
+                    pair[arm] = scale_worktrees.failure(exc)
+                    raise
+                finally:
+                    if arm in pair:
+                        pair[arm]["hostLoadAverage"] = {"before": load_before, "after": os.getloadavg()}
+        finally:
+            pair["elapsedMs"] = scale_worktrees.ms(started)
+            result["pairs"].append(pair)
+            scale.dump(args.output, result)
     return result
 
 
@@ -181,6 +205,8 @@ def main():
     run.add_argument("--manifest", type=Path, required=True)
     run.add_argument("--go", default="go")
     run.add_argument("--pairs", type=int, default=5)
+    run.add_argument("--cache-parent", type=Path,
+                     help="place owned Go build cache copies here, keeping the runtime under TMPDIR")
     run.add_argument("--timeout", type=int, default=600)
     run.add_argument("--warmup-attempts", type=int, default=5,
                      help="initialize attempts for the unmeasured service run before each restart")
@@ -196,6 +222,10 @@ def main():
         parser.error("--pairs must be positive")
     args.go = scale.resolve_go(args.go)
     args.prepared = args.prepared.resolve(strict=True)
+    if args.cache_parent is not None:
+        args.cache_parent = args.cache_parent.resolve(strict=True)
+        if not args.cache_parent.is_dir():
+            parser.error("--cache-parent must be a directory")
     args.extended = False
     args.mode = "restart-store"
     args.trace_log = None

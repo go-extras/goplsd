@@ -1,7 +1,5 @@
 // Package artifactstore keeps semantic package artifacts and checkout roots
-// in one daemon-owned SQLite database. It is the experimental store of the
-// #122 prototype; the service uses it only with
-// serve --experimental-artifact-store.
+// in one daemon-owned SQLite database for persistent indexed analysis.
 //
 // Payloads are immutable and stored under their artifact key. A root names
 // the payloads one checkout snapshot needs, and it is published only after
@@ -174,7 +172,7 @@ func Open(ctx context.Context, dir, namespace string) (_ *Store, err error) {
 	}
 	store := &Store{db: db, lock: lock, dir: dir, base: base, read: map[string]int64{}}
 	if err := store.init(ctx, namespace); err != nil {
-		return nil, errors.Join(err, db.Close())
+		return nil, errors.Join(classifyStoreOpenError(dir, err), db.Close())
 	}
 	return store, nil
 }
@@ -192,8 +190,8 @@ func lockError(err error) error {
 // system: the platform's disk-full and quota errors from a file operation
 // (fullFileSystem), SQLITE_FULL when a write cannot grow a file, and
 // SQLITE_IOERR_SHMSIZE when SQLite cannot allocate the WAL index of a
-// database it opens. Other SQLITE_IOERR codes, such as a denied access or a
-// failing lock, are not included.
+// database it opens. On Windows and macOS, Open can add a native
+// disk-full cause to an ambiguous SQLite error after checking the volume.
 func StorageFailure(err error) bool {
 	for _, full := range fullFileSystem {
 		if errors.Is(err, full) {

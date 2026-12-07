@@ -1,9 +1,9 @@
-# Experimental semantic artifact store
+# Persistent semantic artifact store
 
-Status: experimental and disabled by default. It is the second step of the
-#122 prototype, the SQLite-inline store in the
-[storage study's implementation plan](persistent-cache-storage-study.md#separately-authorized-implementation-plan).
-Lifecycle limits and the end-to-end decision are later steps.
+Indexed and hybrid sessions on macOS and Linux reuse package artifacts across
+daemon restarts through a local SQLite database. The
+[restart measurements](persistent-index-restart.md#end-to-end-decision-so-far)
+record the time, CPU, and memory effects on both platforms.
 
 [`internal/artifactstore`](../internal/artifactstore) keeps immutable package
 payloads and checkout roots in one SQLite database owned by one daemon. It
@@ -11,7 +11,26 @@ stores bytes: it does not interpret payloads and does not prove that they are
 current. The semantic artifact format checks each payload, and the caller's
 freshness checks decide whether a root may be used.
 
-## Enabling the experiment
+<a id="enabling-the-experiment"></a>
+
+## Default location and overrides
+
+Both `goplsd serve` and the installed user daemon open the store under
+`<runtime-dir>/artifacts` on macOS and Linux. The service creates that private
+directory if needed. If it cannot safely open the default store, it logs a
+warning, continues with memory-only analysis, and reports the reason under
+`artifactStoreUnavailable` in `goplsd status --json`. The next start retries it.
+
+Use `goplsd serve --no-artifact-store` for memory-only analysis. An installed
+service accepts `--no-artifact-store` on `daemon install` or `daemon update`.
+The installed setting stays in effect on subsequent updates, and
+`daemon update --no-artifact-store=false` restores the platform default.
+The `GOPLSD_ARTIFACT_STORE=off` environment setting also disables the default
+for a foreground service and lets benchmark harnesses run older brokers
+with the same environment.
+
+The existing custom-directory flag overrides the default location. Windows
+supports this explicit setting on a best-effort basis.
 
 ```sh
 mkdir -m 700 ~/.cache/goplsd/artifacts
@@ -19,22 +38,19 @@ goplsd serve --backend /path/to/gopls --backend-manifest /path/to/gopls.manifest
   --experimental-artifact-store ~/.cache/goplsd/artifacts
 ```
 
-The flag takes an existing private directory. The service opens the store
-before it accepts connections and fails to start if the store cannot be
-opened, for example because another service owns it or the directory is not
-private. The exception is a file system with no room for the store: the
-store only saves work, so the service then starts without it, logs a
-warning, and reports the reason as
-`artifactStoreUnavailable` in `goplsd status --json`. It tries the store
-again at the next start. Its namespace is the SHA-256 of the running
-executable, so every goplsd build gets its own database.
+The flag takes an existing private directory and can be used with the
+benchmark environment setting. An explicitly configured ownership or path
+failure stops startup. A full file system leaves the service operating
+with memory-only analysis and an `artifactStoreUnavailable` reason. The
+namespace is the SHA-256 of the running executable, so each goplsd build
+gets its own database.
 
 An upgrade can replace the executable's path while an older service still
 runs, and that service must not save under the new build's namespace. On
 Linux the service digests `/proc/self/exe`, which is the running image even
 after its path changed. On macOS it digests the file at the executable's path
 only if that file has the device and inode of the file mapping the program
-text, and fails to start otherwise. Windows does not let an upgrade overwrite
+text. An unidentifiable image cannot open the store. Windows does not let an upgrade overwrite
 a running executable, only rename it, and `os.Executable` keeps reporting the
 old path. There the service asks `GetMappedFileNameW` for the name of the file
 that maps the program text, which follows the rename, and digests the file it
@@ -178,18 +194,19 @@ when they begin, so they wait for another connection's lock instead of failing
 with `SQLITE_BUSY`. Reads use read-only transactions and run concurrently with
 writes.
 
-The limit is per build, so it does not bound the directory. The directory
-holds the running build's database, the two most recently opened databases
-of other builds, and any database another running service holds open, which
-does not count toward the two. A build without the byte limit, such as one
-from before it was added, can grow its database without bound. Each database
-stays near the largest size it reached, plus page overhead. While a store is
-open, its WAL also holds the pages of saves not yet checkpointed: one save
-stays below the limit, and a reader holding an old snapshot can keep the
-pages of several. With one service and the 1 GiB limit, the directory can
-reach about 3 GiB of databases at rest and about 4 GiB during a save that
-fills a store, if no reader holds an old snapshot, plus page overhead. Ptah's schema 2 database is 51.9 MB, and
-its WAL peaked at 52.3 MB.
+After pruning, the directory holds the current database, up to two inactive
+databases, and any databases other running services hold open. With one
+service and three databases at the current budget, their payloads can total
+3 GiB. If the retained stores closed cleanly and the database files are
+close to their payload sizes, that is roughly 3 GiB of database files plus
+SQLite page overhead. A single fill near the payload limit can use about
+another GiB for its WAL.
+
+The byte limit covers payloads. WAL frames can also contain index, usage,
+and eviction changes. A retained database can still have a WAL after its
+owner exits without closing it, and an older build without the byte limit
+can leave a larger file. In the schema 2 fill measured on Ptah, the database
+reached 51.9 MB and the WAL peaked at 52.3 MB.
 
 ## Tests
 
@@ -225,29 +242,47 @@ room with. The previous root and the evicted payload's last use survive a
 reopen, and a pending read is recorded by the next successful write. This
 uses SQLite's page quota.
 
-A file system that runs out of space gives the same result for an open
-store: a write fails with `SQLITE_FULL` and rolls back whole, reads go on,
-and `Close` closes the database and releases its lock even though the last
-reads cannot be recorded. The WAL keeps what was committed and is
-checkpointed once there is space. A database whose WAL exists also opens
-while the file system is full. After a clean close, however, SQLite has
-removed the WAL and its index, and `Open` fails with `SQLITE_IOERR_SHMSIZE`
-(4874) because it cannot allocate the index again; a new build's database
-fails with `SQLITE_FULL`. `StorageFailure` reports exactly the errors seen
-on a full file system: a file operation's disk-full or quota error,
-`SQLITE_FULL`, and `SQLITE_IOERR_SHMSIZE`, and the service then runs
-without the store, as described above. Other I/O errors, such as a denied
-access, a failing lock, or a failing disk, still stop the start. Once there is space, the
-database opens with its previous root, and none of the failed writes.
+On a full file system, a write that needs more space fails and rolls
+back. Reads of committed data continue, and `Close` releases the lock
+even if recording those reads fails. An open NTFS store accepted a 64-byte
+payload in already allocated space and rejected a 1 MiB payload. After
+freeing space, the test verified the previous root, the committed small
+payload, and the absence of the failed payload.
 
-The disk-full errors differ by platform. Linux and macOS return ENOSPC
-and EDQUOT. Windows returns `ERROR_DISK_FULL`, `ERROR_HANDLE_DISK_FULL`,
-or `ERROR_DISK_QUOTA_EXCEEDED`; Go's `syscall.ENOSPC` on Windows is a
-value Go defines for portability, which Windows never returns and
-`errors.Is` does not match. SQLite maps the first two to `SQLITE_FULL` in
-its own writes, but creating a new build's database or its lock file goes
-through Go, so only the Windows codes catch a full volume there. Their
-recognition is unit-tested on Windows; a full volume on Windows is not.
+After a clean close, SQLite has to recreate its WAL index. On a
+dedicated Linux tmpfs this failed with `SQLITE_IOERR_SHMSIZE` (4874).
+On a 64 MiB NTFS disk image it failed with `SQLITE_IOERR_TRUNCATE`
+(1546). On Windows, `Open` classifies that error as a capacity failure
+only if `GetDiskFreeSpaceEx` reports zero bytes available to the
+service account. The startup path then logs the reason and runs
+without the optional store. Other truncate errors still surface as
+startup failures.
+[SQLite result codes](https://sqlite.org/rescode.html#ioerr_truncate) ·
+[Windows baseline](https://github.com/go-extras/goplsd/actions/runs/47707244570/job/146264528830) ·
+[Windows regression run](https://github.com/go-extras/goplsd/actions/runs/47707851060/job/146266403943).
+
+A separate Windows test produced the same truncate error on a volume
+with space available by holding the WAL index mapped in memory. The
+startup path returned the error. After the test released the mapping,
+the store opened on the same volume.
+[Mapped-index test](https://github.com/go-extras/goplsd/actions/runs/47710788482/job/146275711486).
+
+A separate 64 MiB image on macOS ARM64 reproduced
+`SQLITE_IOERR_SHMOPEN` (4618) when reopening the store and
+`SQLITE_CANTOPEN` (14) when starting the service. APFS still reported
+442 available blocks. In both cases creating a file in the same store
+directory returned `ENOSPC`. The open path uses this direct check for
+those two SQLite codes on macOS and removes the probe if creation
+succeeds. The four targeted tests passed on the same APFS fixture after
+the change. They covered startup without the store and recovery of the
+committed root after freeing space.
+
+`StorageFailure` also recognizes `SQLITE_FULL` and the platform's
+disk-full and quota errors from file operations. Linux and macOS use
+`ENOSPC` or `EDQUOT`. Windows uses `ERROR_DISK_FULL`,
+`ERROR_HANDLE_DISK_FULL`, or `ERROR_DISK_QUOTA_EXCEEDED`. SQLite
+maps the first two to `SQLITE_FULL` in writes. Creating a database or
+lock file goes through Go, which preserves the Windows error code.
 
 The tests for a full file system need a small one they may fill and skip
 without it. `GOPLSD_TEST_SMALL_FILESYSTEM` names a directory on it, for
@@ -260,7 +295,9 @@ GOPLSD_TEST_SMALL_FILESYSTEM=/small go test -p=1 -count=1 ./internal/artifactsto
 
 Run the packages sequentially because each fills the same file system.
 Linux CI with the current Go SDK runs these tests on a dedicated 4 MiB
-tmpfs. Other CI targets skip the tests that require the small file system.
+tmpfs. Windows and macOS used disposable NTFS and APFS images,
+respectively. The normal Windows and macOS jobs skip tests that need a
+full volume.
 
 Payloads left by a root that was never published age out like any other.
 The interrupted-publication test kills a writer after its payload commit
@@ -276,9 +313,31 @@ process attempting to own the live store.
 [Linux ARM64](https://github.com/go-extras/goplsd/actions/runs/47698836419/job/146237953343) ·
 [Windows AMD64](https://github.com/go-extras/goplsd/actions/runs/47700955355/job/146244677770).
 
-Remaining #122 coverage includes a full file system on macOS and Windows,
-live file sizes under sustained edits, and native installed-service
-qualification, including locking, rollback, and crash recovery. CI runs
+A local macOS ARM64 check ran the same four lifetimes with the packaged
+builds at `b840f95` (schema 1) and `68e8122` (schema 2), Go 1.27.4, and the same
+private backend. The test used the Linux fixture and checker with the target
+set to `darwin/arm64`. In each lifetime, a second foreground `serve` using a
+different runtime directory and the same store had to report that another
+process owned the store. All four refused the second owner. First use of
+each schema performed one type check and saved one payload. Each return
+restored one payload with zero type checks, misses, errors, or saves.
+Both databases passed SQLite `quick_check` after every stop, and every
+indexed definition and reference matched direct gopls.
+[Fixture and checker](https://github.com/go-extras/goplsd/blob/183590c/scripts/check_artifact_store_roundtrip.py) ·
+[Schema 1 package](https://github.com/go-extras/goplsd/actions/runs/47685582987/artifacts/16002827166) ·
+[Schema 2 package](https://github.com/go-extras/goplsd/actions/runs/47696227452/artifacts/16007259475) ·
+[Raw counters](../research/qualification/results/store-rollback-darwin-arm64.json).
+
+A separate macOS ARM64 run killed the foreground schema 2 broker after it had
+saved one package. The 61,832-byte WAL remained on disk. A new process
+answered status on the same runtime directory, acquired the store, and
+restored that package with one hit and zero type checks, misses, errors,
+or saves. The restarted service matched direct gopls again. Its clean
+shutdown removed the WAL, and the database passed `quick_check`.
+
+Remaining #122 coverage includes live file sizes under sustained edits
+and native installed-service qualification, including locking, rollback,
+and crash recovery. CI runs
 the store package tests on Linux, macOS, and Windows.
 
 ## Driver version

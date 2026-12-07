@@ -2,11 +2,9 @@ package service
 
 import (
 	"bytes"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -46,6 +44,9 @@ func TestStatusReportsAnUnavailableArtifactStore(t *testing.T) {
 	index := indexStatus(t, s)
 	c.Assert(index.ArtifactStoreUnavailable, qt.Equals, "database or disk is full (13)")
 	c.Assert(index.ArtifactStore, qt.IsNil)
+	redacted, err := s.status(t.Context(), Request{}, true)
+	c.Assert(err, qt.IsNil)
+	c.Check(redacted.Index.ArtifactStoreUnavailable, qt.Equals, "unavailable")
 }
 
 // After a clean stop SQLite must create the WAL index again, which a full
@@ -63,7 +64,7 @@ func TestServiceRunsWithoutTheStoreWhenTheFileSystemIsFull(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() { c.Check(os.RemoveAll(root), qt.IsNil) }) // #nosec G703 -- root is the test's own temporary directory.
 	dir := filepath.Join(root, "store")
-	c.Assert(os.Mkdir(dir, 0o700), qt.IsNil) // #nosec G703 -- root is the test's own temporary directory.
+	c.Assert(makePrivateStoreTestDir(dir), qt.IsNil)
 	ctx := t.Context()
 
 	persister, closeStore, unavailable, err := startPersister(ctx, dir, "test-build", nil)
@@ -79,9 +80,9 @@ func TestServiceRunsWithoutTheStoreWhenTheFileSystemIsFull(t *testing.T) {
 		for err = nil; err == nil; {
 			_, err = filler.Write(chunk)
 		}
-		c.Assert(err, qt.ErrorIs, syscall.ENOSPC)
+		c.Assert(artifactstore.StorageFailure(err), qt.IsTrue, qt.Commentf("filler write: %v", err))
 	}
-	if err := filler.Close(); err != nil && !errors.Is(err, syscall.ENOSPC) {
+	if err := filler.Close(); err != nil && !artifactstore.StorageFailure(err) {
 		t.Fatal(err)
 	}
 
@@ -90,6 +91,7 @@ func TestServiceRunsWithoutTheStoreWhenTheFileSystemIsFull(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(persister == nil && closeStore == nil, qt.IsTrue)
 	c.Assert(unavailable, qt.Not(qt.Equals), "")
+	t.Logf("artifactStoreUnavailable: %s", unavailable)
 	c.Assert(log.String(), qt.Contains, "running without the artifact store")
 
 	s, _ := testServiceConfigured(t, t.TempDir(), func(config *Config) { config.artifactStoreUnavailable = unavailable })

@@ -181,11 +181,10 @@ type indexPool struct {
 type IndexStatus struct {
 	Groups int `json:"groups"`
 	semanticindex.Ownership
-	// ArtifactStore reports background saves when the experimental store
-	// is enabled.
+	// ArtifactStore reports background saves when the store is enabled.
 	ArtifactStore *semanticindex.PersisterStats `json:"artifactStore,omitempty"`
-	// ArtifactStoreUnavailable says why the service runs without the
-	// configured store, because its file system had no room for it.
+	// ArtifactStoreUnavailable reports a store failure that leaves the
+	// service running with in-memory analysis.
 	ArtifactStoreUnavailable string `json:"artifactStoreUnavailable,omitempty"`
 }
 

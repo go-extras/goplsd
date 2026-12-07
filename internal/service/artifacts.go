@@ -9,11 +9,17 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/artifactstore"
+	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/semanticindex"
 )
+
+// ArtifactStoreEnv accepts off to disable the default store in a broker.
+const ArtifactStoreEnv = "GOPLSD_ARTIFACT_STORE"
 
 // artifactQueueDepth bounds the publications waiting to be saved. A full
 // queue drops a batch; its packages are type-checked after the next restart.
@@ -40,7 +46,7 @@ var (
 // the program it runs, so it cannot name the build that writes artifacts.
 var errUnidentifiedExecutable = errors.New("cannot identify the running executable")
 
-// artifactStore adapts the experimental SQLite store to the semantic engine.
+// artifactStore adapts the SQLite store to the semantic engine.
 type artifactStore struct{ store *artifactstore.Store }
 
 func (a artifactStore) LoadArtifact(ctx context.Context, key string) ([]byte, bool, error) {
@@ -62,7 +68,29 @@ func (a artifactStore) DiscardArtifact(ctx context.Context, key string) (bool, e
 	return a.store.RemoveArtifact(ctx, key)
 }
 
-// openPersister opens the experimental artifact store in dir for the
+func configuredPersister(ctx context.Context, config Config) (*semanticindex.Persister, func() error, string, error) {
+	if config.DisableArtifactStore {
+		return nil, nil, "", nil
+	}
+	if config.ArtifactStore != "" {
+		return openPersister(ctx, config.ArtifactStore, config.Logger)
+	}
+	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux") || slices.Contains(config.Environment, ArtifactStoreEnv+"=off") {
+		return nil, nil, "", nil
+	}
+	dir := filepath.Join(config.RuntimeDir, "artifacts")
+	if err := localipc.Prepare(dir); err != nil {
+		return nil, nil, storeUnavailable(config.Logger, err), nil
+	}
+	persister, closeStore, unavailable, err := openPersister(ctx, dir, config.Logger)
+	if err != nil && ctx.Err() == nil {
+		// An inaccessible or damaged cache must not stop a default startup.
+		return nil, nil, storeUnavailable(config.Logger, err), nil
+	}
+	return persister, closeStore, unavailable, err
+}
+
+// openPersister opens the artifact store in dir for the
 // service, as startPersister does. The namespace is the digest of the
 // running executable, because an artifact key does not cover the goplsd
 // build that extracted its facts.
@@ -85,19 +113,22 @@ func openPersister(ctx context.Context, dir string, logger *slog.Logger) (*seman
 func startPersister(ctx context.Context, dir, namespace string, logger *slog.Logger) (*semanticindex.Persister, func() error, string, error) {
 	persister, closeStore, err := openPersisterIn(ctx, dir, namespace, logger)
 	if artifactstore.StorageFailure(err) {
-		if logger == nil {
-			logger = slog.New(slog.DiscardHandler)
-		}
-		logger.Warn("running without the artifact store", "error", err)
-		return nil, nil, err.Error(), nil
+		return nil, nil, storeUnavailable(logger, err), nil
 	}
 	return persister, closeStore, "", err
+}
+
+func storeUnavailable(logger *slog.Logger, err error) string {
+	if logger != nil {
+		logger.Warn("running without the artifact store", "error", err)
+	}
+	return err.Error()
 }
 
 func openPersisterIn(ctx context.Context, dir, namespace string, logger *slog.Logger) (*semanticindex.Persister, func() error, error) {
 	store, err := artifactstore.Open(ctx, dir, namespace)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open the experimental artifact store: %w", err)
+		return nil, nil, fmt.Errorf("open the artifact store: %w", err)
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)

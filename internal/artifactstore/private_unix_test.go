@@ -9,10 +9,14 @@ import (
 	"testing"
 )
 
+func makePrivateStoreTestDir(dir string) error {
+	return os.Mkdir(dir, 0o700) // #nosec G703 -- dir is inside the test's own temporary directory.
+}
+
 func privateDir(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "store")
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	if err := makePrivateStoreTestDir(dir); err != nil {
 		t.Fatal(err)
 	}
 	return dir

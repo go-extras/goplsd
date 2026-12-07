@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/localipc"
+	"github.com/go-extras/goplsd/internal/service"
 )
 
 // TestNativeUserDaemonLifecycle is deliberately opt-in: it creates one uniquely
@@ -87,6 +88,14 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	c.Assert(json.Unmarshal(invoke("daemon", "doctor", "--install-dir", installDir, "--json"), &initial), qt.IsNil)
 	c.Assert(initial.Ready, qt.IsTrue)
 	c.Assert(initial.Go, qt.Equals, goPath)
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		var response struct {
+			Result service.Status `json:"result"`
+		}
+		c.Assert(json.Unmarshal(invoke("status", "--runtime-dir", runtimeDir, "--json"), &response), qt.IsNil)
+		c.Assert(response.Result.Index.ArtifactStoreUnavailable, qt.Equals, "")
+		c.Assert(response.Result.Index.ArtifactStore, qt.IsNotNil)
+	}
 	invoke("project", "add", "--root", fixture, "--discovery", "none", "--runtime-dir", runtimeDir, "--json")
 	nativeSemantic(t, ctx, binary, runtimeDir, fixture)
 	// A whitespace-only change to valid backend provenance creates a distinct

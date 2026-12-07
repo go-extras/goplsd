@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import signal
+import sqlite3
 import statistics
 import subprocess
 import tempfile
@@ -115,7 +116,10 @@ def graceful_product(args, env, runtime, tree, registration_root):
         finally:
             try:
                 scale_request_path.control(args, runtime, env, "shutdown")
-                daemon.wait(timeout=30)
+                # A failed shutdown, such as a store that could not close,
+                # exits non-zero; the run is not complete then.
+                if (code := daemon.wait(timeout=30)) != 0:
+                    raise RuntimeError(f"broker exited with status {code}")
             finally:
                 tree.exited(daemon.pid, "broker")
 
@@ -138,7 +142,7 @@ def open_clients(stack, args, env, runtime, tree, probes):
     return clients, initial
 
 
-def memory_phase(args, tree, name, elapsed, service=None):
+def memory_phase(args, tree, name, elapsed, service=None, files=None):
     if args.settle_seconds:
         time.sleep(args.settle_seconds)
     samples = []
@@ -149,7 +153,7 @@ def memory_phase(args, tree, name, elapsed, service=None):
     values = [sample["bytes"] for sample in samples]
     if any(value is None for value in values):
         raise RuntimeError(f"{name} memory sample is incomplete")
-    return {
+    phase = {
         "phase": name,
         "elapsedSeconds": elapsed,
         "metric": samples[0]["metric"],
@@ -158,6 +162,69 @@ def memory_phase(args, tree, name, elapsed, service=None):
         "samples": samples,
         "service": service,
     }
+    if files:
+        phase["storeFiles"] = files.sizes()
+    return phase
+
+
+FILLER_KEYS = ("storefill/", "storefill0")
+FULL_STORE_BYTES = 1 << 30
+# The service removes payloads unused this long when it opens the store.
+STORE_MAX_AGE_SECONDS = 14 * 24 * 3600
+
+
+def store_payloads(database, *, closed=False):
+    """Count the filler and the other payloads in a store database.
+
+    A short read-only connection holds no snapshot after it returns. A store
+    that no service has open is read as immutable, so that the read creates
+    no WAL or shared-memory file beside it.
+    """
+    mode = "ro&immutable=1" if closed else "ro"
+    connection = sqlite3.connect(f"{database.as_uri()}?mode={mode}", uri=True, timeout=10)
+    try:
+        query = """SELECT count(*), coalesce(sum(size), 0), min(used), max(used) FROM artifact_use
+            WHERE {} (key >= ? AND key < ?)"""
+        counts = {}
+        for name, negate in (("filler", ""), ("other", "NOT")):
+            payloads, size, oldest, newest = connection.execute(query.format(negate), FILLER_KEYS).fetchone()
+            counts[name] = {"payloads": payloads, "bytes": size, "oldestUse": oldest, "newestUse": newest}
+        return counts
+    finally:
+        connection.close()
+
+
+def physical_sizes(database):
+    sizes = {}
+    for suffix in ("", "-wal", "-shm"):
+        path = database.with_name(database.name + suffix)
+        sizes["db" + suffix] = path.stat().st_size if path.exists() else 0
+    return sizes
+
+
+def fill_store(args):
+    """Fill the new store to its payload limit before the service starts."""
+    completed = subprocess.run(
+        [args.prefill_store, "-dir", args.artifact_store, "-executable", args.broker,
+         "-bytes", str(args.prefill_store_bytes)],
+        capture_output=True, text=True, timeout=args.timeout, check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(f"the store fill failed: {completed.stderr.strip()[-500:]}")
+    filled = json.loads(completed.stdout)
+    database = Path(filled["database"])
+    if database.parent != args.artifact_store or not database.name.startswith("artifacts-"):
+        raise ValueError("the store fill wrote outside the run's store directory")
+    if filled["namespace"] != "goplsd-executable-sha256:" + scale.digest(args.broker):
+        raise ValueError("the store fill used another namespace than the broker's")
+    physical = physical_sizes(database)
+    counts = store_payloads(database, closed=True)
+    if counts["filler"]["bytes"] != args.prefill_store_bytes or counts["other"]["payloads"]:
+        raise ValueError("the filled store does not hold exactly the requested filler")
+    return database, {"tool": scale.digest(Path(args.prefill_store)), "namespace": filled["namespace"],
+                      "database": database.name, "requestedBytes": args.prefill_store_bytes,
+                      "payloads": filled["payloads"],
+                      "afterCloseBytes": physical, "afterClose": counts}
 
 
 def write_result(path, result):
@@ -166,16 +233,25 @@ def write_result(path, result):
     temporary.replace(path)
 
 
-def edit_bytes(original, marker, iteration, active):
+def edit_bytes(original, marker, iteration, active, kind="comment"):
+    """Return the churn file's content for one edit.
+
+    A worktree alternates between its original file and a marked one. A
+    comment leaves the package's export data unchanged, so only the package
+    itself is checked again. An exported function changes it, so every
+    package that imports it is checked again too.
+    """
     if not active:
         return original
-    suffix = f"\n{marker} {iteration}\n".encode()
-    return original.rstrip(b"\n") + suffix
+    suffix = f"\n{marker} {iteration}\n"
+    if kind == "api":
+        suffix += f"func GoplsdSustainedEdit{iteration}() {{}}\n"
+    return original.rstrip(b"\n") + suffix.encode()
 
 
-def apply_edit(root, relative, original, marker, iteration, active):
+def apply_edit(root, relative, original, marker, iteration, active, kind="comment"):
     path = root / relative
-    path.write_bytes(edit_bytes(original, marker, iteration, active))
+    path.write_bytes(edit_bytes(original, marker, iteration, active, kind))
 
 
 def check_generation(client, previous):
@@ -234,6 +310,8 @@ def run(args):
             "editIntervalSeconds": args.edit_interval_seconds,
             "memorySampleIntervalSeconds": args.memory_interval_seconds,
             "freshness": "latest saved source; notifications are scheduling hints only",
+            "artifactStore": args.experimental_artifact_store,
+            "editKind": args.edit_kind,
         },
         "lifecycle": {},
         "edits": [],
@@ -243,13 +321,29 @@ def run(args):
     }
     if args.edit_count is not None:
         result["workload"]["editCount"] = args.edit_count
+    if args.prefill_store:
+        result["workload"]["storePrefillBytes"] = args.prefill_store_bytes
     write_result(args.output, result)
     started_run = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="goplsd-churn-", dir=args.runtime_parent) as scratch:
         runtime = Path(scratch).resolve()
         env = oracle.environment(runtime, args.go, args.prepared)
         env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
-        with disposable_worktrees(args, runtime, env) as roots:
+        files = None
+        if args.experimental_artifact_store:
+            # The service accepts only an existing private directory. Every
+            # edit saves the packages it type-checks, so the store's files
+            # are sampled for the whole service, its final checkpoint
+            # included.
+            args.artifact_store = runtime / "artifacts"
+            args.artifact_store.mkdir(mode=0o700)
+            if args.prefill_store:
+                # Outside the measurement: the fill is no part of the product
+                # tree and ends before the store's files are sampled.
+                filled_database, result["storeFill"] = fill_store(args)
+                write_result(args.output, result)
+            files = benchmark.StoreFiles(args.artifact_store)
+        with disposable_worktrees(args, runtime, env) as roots, files or nullcontext():
             probes = [shared.probes(root, fixture, expected["variants"]["identical"]) for root in roots]
             originals = [(root / churn["file"]).read_bytes() for root in roots]
             active = [False] * CONTEXTS
@@ -284,7 +378,7 @@ def run(args):
                 result["lifecycle"]["closed"] = {
                     "service": closed,
                     "memory": memory_phase(
-                        args, tree, "agents-closed", time.monotonic() - started_run, closed
+                        args, tree, "agents-closed", time.monotonic() - started_run, closed, files
                     ),
                 }
                 write_result(args.output, result)
@@ -297,8 +391,15 @@ def run(args):
                     result["lifecycle"]["reopened"] = {"clients": reopened, "service": state}
                     write_result(args.output, result)
                     print("lifecycle=reopened", flush=True)
+                    if args.prefill_store:
+                        # The initial attach may still be evicting filler. Wait
+                        # for its saves before taking the pre-edit inventory.
+                        result["storeFill"]["writerBeforeEdits"] = benchmark.wait_for_saves(args, runtime, env)
+                        result["storeFill"]["begin"] = store_payloads(filled_database)
+                        result["storeFill"]["begin"]["unixTime"] = time.time()
+                        state = benchmark.service_state(args, runtime, env)
                     churn_started = time.monotonic()
-                    result["memory"].append(memory_phase(args, tree, "begin", 0, state))
+                    result["memory"].append(memory_phase(args, tree, "begin", 0, state, files))
                     cpu_before = tree.cpu_seconds()
                     next_memory = churn_started + args.memory_interval_seconds
                     next_flush = churn_started + args.flush_interval_seconds
@@ -309,7 +410,7 @@ def run(args):
                         index = iteration % CONTEXTS
                         active[index] = not active[index]
                         apply_edit(roots[index], churn["file"], originals[index], churn["marker"],
-                                   iteration, active[index])
+                                   iteration, active[index], args.edit_kind)
                         previous = clients[index].identity
                         clients[index].identity = None
                         clients[index].snapshot = None
@@ -331,7 +432,7 @@ def run(args):
                             state = benchmark.service_state(args, runtime, env)
                             validate_topology(state, len(clients), True)
                             result["memory"].append(memory_phase(
-                                args, tree, "churn", now - churn_started, state
+                                args, tree, "churn", now - churn_started, state, files
                             ))
                             result["memory"][-1]["overlayQueryMs"] = overlay_ms
                             next_memory = now + args.memory_interval_seconds
@@ -361,19 +462,34 @@ def run(args):
                     validate_topology(state, len(clients), True)
                     result["churnCPUSeconds"] = benchmark.cpu_change(cpu_before, cpu_after)
                     result["memory"].append(memory_phase(
-                        args, tree, "end", time.monotonic() - churn_started, state
+                        args, tree, "end", time.monotonic() - churn_started, state, files
                     ))
+                    if args.prefill_store:
+                        # Finish observing the edits' saves before the idle
+                        # window. Keep this drain separate from the timed edits.
+                        drain_started = time.monotonic()
+                        drain_cpu = tree.cpu_seconds()
+                        result["storeFill"]["writerAfterEdits"] = benchmark.wait_for_saves(args, runtime, env)
+                        result["storeFill"]["endWriterDrain"] = {
+                            "wallSeconds": time.monotonic() - drain_started,
+                            "cpuSeconds": benchmark.cpu_change(drain_cpu, tree.cpu_seconds()),
+                        }
+                        result["storeFill"]["end"] = store_payloads(filled_database)
+                        result["storeFill"]["end"]["unixTime"] = time.time()
 
                     idle_started = time.monotonic()
                     next_idle_sample = idle_started
                     while time.monotonic() - idle_started < args.idle_seconds:
                         now = time.monotonic()
                         if now >= next_idle_sample:
-                            result["idle"].append({
+                            sample = {
                                 "elapsedSeconds": now - idle_started,
                                 "memory": tree.memory(),
                                 "service": benchmark.service_state(args, runtime, env),
-                            })
+                            }
+                            if files:
+                                sample["storeFiles"] = files.sizes()
+                            result["idle"].append(sample)
                             write_result(args.output, result)
                             next_idle_sample = now + args.memory_interval_seconds
                         time.sleep(min(1, max(0, args.idle_seconds - (time.monotonic() - idle_started))))
@@ -381,7 +497,7 @@ def run(args):
                     idle_state = benchmark.service_state(args, runtime, env)
                     validate_topology(idle_state, len(clients), True)
                     result["memory"].append(memory_phase(
-                        args, tree, "after-idle", time.monotonic() - churn_started, idle_state
+                        args, tree, "after-idle", time.monotonic() - churn_started, idle_state, files
                     ))
                     result["afterIdleQueries"] = [
                         benchmark.observe_query(client, selected[0])
@@ -389,9 +505,19 @@ def run(args):
                     ]
                     result["afterIdleOverlayMs"] = editor.query()
                     result["finalService"] = benchmark.service_state(args, runtime, env)
-                    result["status"] = "complete"
-                    result["elapsedSeconds"] = time.monotonic() - started_run
                     write_result(args.output, result)
+        # The broker stopped with status 0, so the store closed and
+        # checkpointed its WAL.
+        if files:
+            result["storeFiles"] = files.report()
+        if args.prefill_store:
+            # A broker that named its store differently would have left a
+            # second database beside the filled one.
+            result["storeFill"]["databases"] = sorted(
+                path.name for path in args.artifact_store.glob("artifacts-*.db"))
+        result["status"] = "complete"
+        result["elapsedSeconds"] = time.monotonic() - started_run
+        write_result(args.output, result)
     return result
 
 
@@ -419,9 +545,22 @@ def main():
     parser.add_argument("--trace-log", type=Path)
     parser.add_argument("--editor-log", type=Path)
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--experimental-artifact-store", action="store_true",
+                        help="run the service with a new artifact store and sample its files")
+    parser.add_argument("--edit-kind", choices=("comment", "api"), default="comment",
+                        help="append a comment, or an exported function that changes the package's API")
+    parser.add_argument("--prefill-store", type=scale.absolute_program,
+                        help="fill the new store with this build of research/storefill before the service starts")
+    parser.add_argument("--prefill-store-bytes", type=int, default=FULL_STORE_BYTES,
+                        help="filler payload bytes; the service keeps 1 GiB")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("select a new output file")
+    if args.prefill_store and (not args.experimental_artifact_store or args.prefill_store_bytes < 1):
+        parser.error("--prefill-store needs --experimental-artifact-store and a positive byte count")
+    if args.prefill_store and not args.smoke and (
+            args.prefill_store_bytes != FULL_STORE_BYTES or args.edit_kind != "api"):
+        parser.error("a full-store qualification needs 1 GiB of filler and --edit-kind api")
     if args.edit_count is not None and (not args.smoke or args.edit_count < 1):
         parser.error("a fixed edit count requires --smoke and a positive count")
     if args.smoke:

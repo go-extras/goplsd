@@ -9,9 +9,25 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/go-extras/goplsd/internal/service"
 )
 
 var capturedGoEnvironmentKeys = []string{"GOPATH", "GOMODCACHE", "GOCACHE"}
+
+func artifactStoreEnvironment(environ, previous []string, override *bool) []string {
+	disabled := slices.Contains(previous, service.ArtifactStoreEnv+"=off")
+	if override != nil {
+		disabled = *override
+	}
+	if disabled {
+		// Persist the broker setting in the existing environment field so a
+		// rollback can still read the installation and ignore the setting.
+		environ = setEnvironment(environ, service.ArtifactStoreEnv, "off")
+		slices.Sort(environ)
+	}
+	return environ
+}
 
 // CaptureGoEnvironment resolves the documented launcher/cache settings once
 // with the explicitly selected Go SDK. The resulting environment is safe to

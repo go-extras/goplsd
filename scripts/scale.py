@@ -71,6 +71,9 @@ def environment(workspace, go, offline):
         GOMODCACHE=str(workspace / "modcache"), GOCACHE=str(workspace / "gocache"),
         GOPACKAGESDRIVER="off", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
     )
+    # Keep archived broker comparisons in-memory unless a store arm supplies
+    # an explicit directory. Older brokers ignore this setting.
+    env["GOPLSD_ARTIFACT_STORE"] = "off"
     if offline:
         env.update(GOPROXY="off", GOSUMDB="off", GOVCS="*:off")
     return env

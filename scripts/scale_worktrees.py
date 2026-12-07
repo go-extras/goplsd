@@ -187,7 +187,7 @@ def failure(exc):
         reason = "deadline"
     else:
         # Keep path names and native log lines out of published observations.
-        message = str(exc).splitlines()[0]
+        message = str(exc).partition("\n")[0]
         reason = message if re.fullmatch(r"[\w /:.']{1,120}", message) and "/" not in message else type(exc).__name__
     return {"failure": reason}
 
