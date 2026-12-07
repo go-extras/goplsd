@@ -340,6 +340,10 @@ package graph of each checkout and profile. The first discovery after a
 restart runs the external inventory on that graph while `go list -export` runs
 beside it, and keeps the inventory only if go list returns exactly the stored
 graph, export paths included; otherwise it inventories the listed graph.
+The stored graph is used only if every directory and module file it names
+outside the checkout lies, with symbolic links resolved, in the profile's
+`GOROOT` or `GOMODCACHE`, a workspace module, or a local replacement that the
+current `go.mod` or `go.work` declares.
 
 On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
 from an identical live sibling. A narrow built-in reader compares sorted path,

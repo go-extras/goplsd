@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-extras/goplsd/internal/watch"
@@ -68,15 +70,34 @@ func graphLifetime(t *testing.T, store *memoryStore, root string) (Work, Persist
 }
 
 // graphAttach attaches root with its inventory to a new engine.
+// toolchainEnvironment names the toolchain and module cache, as a build
+// profile does for the service.
+var toolchainEnvironment = sync.OnceValues(func() ([]string, error) {
+	output, err := exec.Command("go", "env", "GOROOT", "GOMODCACHE").Output()
+	if err != nil {
+		return nil, err
+	}
+	values := strings.Fields(string(output))
+	if len(values) != 2 {
+		return nil, fmt.Errorf("go env printed %q", output)
+	}
+	return []string{"GOROOT=" + values[0], "GOMODCACHE=" + values[1]}, nil
+})
+
 func graphAttach(t *testing.T, persister *Persister, root string) (*Engine, Publication, error) {
 	t.Helper()
 	goExe, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatal(err)
 	}
+	toolchain, err := toolchainEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	environment := append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
+		"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")
 	engine := New(Config{GoExecutable: goExe, BuildKey: "graph-fixture", Reuse: true, Layout: "postings", Persister: persister,
-		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
-			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+		Environment: append(environment, toolchain...)})
 	engine.maxBytes, engine.maxFiles = 128<<20, 20000
 	inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1})
 	if err != nil {
@@ -174,6 +195,87 @@ func TestFailedListKeepsTheStoredGraph(t *testing.T) {
 	work, _, got := graphLifetime(t, store, root)
 	if work.StoredGraphs != 1 || work.TypeChecks != 0 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("restart after the failed attach %+v, definition %+v, want %+v", work, got, want)
+	}
+}
+
+func TestStoredGraphOutsideTheCurrentModulesIsNotInventoried(t *testing.T) {
+	root, former := graphFixture(t)
+	store := newMemoryStore()
+	graphLifetime(t, store, root)
+
+	// The replacement moves. The stored graph still names the former
+	// directory, which nothing in the checkout selects any more.
+	current, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDeclarationFixture(t, current, "go.mod", "module example.test/provider\n\ngo 1.26.11\n")
+	writeGraphSources(t, root, current, "Value(n int)", "Value(1)")
+	module, err := os.ReadFile(filepath.Join(root, "go.mod")) // #nosec G304 -- the test owns the fixture directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDeclarationFixture(t, root, "go.mod", strings.Replace(string(module), filepath.ToSlash(former), filepath.ToSlash(current), 1))
+
+	// A contradicted guess would count a miss; a refused one is not made.
+	work, saved, got := graphLifetime(t, store, root)
+	if work.StoredGraphs != 0 || work.StoredGraphMisses != 0 || work.MetadataJobs != 1 || saved.GraphsSaved != 1 {
+		t.Fatalf("restart after the replacement moved %+v saved %+v", work, saved)
+	}
+	if len(got) != 1 || !watch.Within(current, strings.TrimPrefix(got[0].File, "external:")) {
+		t.Fatalf("definition %+v, want one in %s", got, current)
+	}
+}
+
+func TestWithinGraphScope(t *testing.T) {
+	directory := func() string {
+		t.Helper()
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	root, scope, outside := directory(), directory(), directory()
+	for _, dir := range []string{filepath.Join(root, "a"), filepath.Join(scope, "p"), filepath.Join(outside, "p")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{filepath.Join(scope, "go.mod"), filepath.Join(outside, "go.mod")} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name string
+		pkg  packageInput
+		want bool
+	}{
+		{"checkout", packageInput{Dir: filepath.Join(root, "a")}, true},
+		{"scope", packageInput{Dir: filepath.Join(scope, "p"), Module: &module{GoMod: filepath.Join(scope, "go.mod")}}, true},
+		{"directory", packageInput{Dir: filepath.Join(outside, "p")}, false},
+		{"missing directory", packageInput{Dir: filepath.Join(scope, "gone")}, false},
+		{"no directory", packageInput{}, false},
+		{"module file", packageInput{Dir: filepath.Join(root, "a"), Module: &module{GoMod: filepath.Join(outside, "go.mod")}}, false},
+		{"replaced module file", packageInput{Dir: filepath.Join(scope, "p"),
+			Module: &module{GoMod: filepath.Join(scope, "go.mod"), Replace: &module{GoMod: filepath.Join(outside, "go.mod")}}}, false},
+	}
+	// The inventory reads a link's target: an allowed spelling is not enough.
+	if err := os.Symlink(filepath.Join(outside, "p"), filepath.Join(scope, "link")); err == nil {
+		tests = append(tests, struct {
+			name string
+			pkg  packageInput
+			want bool
+		}{"link out of the scope", packageInput{Dir: filepath.Join(scope, "link")}, false})
+	} else if runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+	for _, test := range tests {
+		order := []packageInput{{Dir: filepath.Join(root, "a")}, test.pkg}
+		if got := withinGraphScope(root, []string{scope}, order); got != test.want {
+			t.Errorf("%s: withinGraphScope = %v, want %v", test.name, got, test.want)
+		}
 	}
 }
 

@@ -9,10 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // A first discovery after a restart waits for go list, and the external
@@ -24,6 +29,10 @@ import (
 // included, and otherwise takes it again from the listed graph. Publication
 // verifies the inputs afterwards, as for any discovery, and Go headers are
 // checked against the inventoried bytes whatever the order of the two.
+//
+// Until go list agrees, the inventory reads only where the current checkout
+// can select packages: a stored graph that names a directory or module file
+// elsewhere, stale or damaged, is not used.
 
 // storedGraphKey names the graph of p's checkout and profile in the store.
 // It covers everything that selects go list's output besides the files.
@@ -76,11 +85,21 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 		listing.order, listing.err = packageOrder(listCtx, e.goPath, p.Root, e.environment, p.Tags, e.tests, e.maxBytes,
 			&listing.stats, p.selection, p.inputs)
 	}()
-	// The inventory reads only checkout files that the graph does not
-	// select, so what it marks checked holds for any graph; only its reads
-	// must not count twice against the input budget.
+	// The scope reads the current go.mod and go.work files, which the
+	// inventory reads again, and the inventory reads only checkout files
+	// that the graph does not select, so what both mark checked holds for
+	// any graph; only their reads must not count twice against the input
+	// budget.
 	spent := builder.inputBytes
-	guessed, guessErr := e.inventory(ctx, p, builder, stored, data)
+	start = time.Now()
+	roots, scoped := e.graphScope(builder)
+	builder.inputBytes = spent
+	scoped = scoped && withinGraphScope(p.Root, roots, stored)
+	stats.elapsed("stored-graph-scope", start)
+	guessed, guessErr := discoveredInputs{}, errStoredGraphScope
+	if scoped {
+		guessed, guessErr = e.inventory(ctx, p, builder, stored, data)
+	}
 	start = time.Now()
 	select {
 	case <-listing.done:
@@ -108,13 +127,114 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 		return guessed, true, nil
 	}
 	guessed.external.close()
-	stats.StoredGraphMisses++
+	if scoped {
+		stats.StoredGraphMisses++
+	}
 	builder.inputBytes = spent
 	discovery, err := e.inventory(ctx, p, builder, listing.order, nil)
 	return discovery, true, err
 }
 
-var errStoredGraph = errors.New("stored package graph is malformed")
+// graphScope returns the directories outside the checkout where a stored
+// graph may name packages and module files: the toolchain and module cache
+// that the environment names, the current workspace modules, and the local
+// replacements that the current go.mod and go.work files declare. ok is
+// false when those files cannot be read as the inventory would read them.
+func (e *Engine) graphScope(b *keyBuilder) (roots []string, ok bool) {
+	var goroot, cache string
+	for _, entry := range e.environment {
+		if value, found := strings.CutPrefix(entry, "GOROOT="); found {
+			goroot = value
+		} else if value, found := strings.CutPrefix(entry, "GOMODCACHE="); found {
+			cache = value
+		}
+	}
+	for _, root := range []string{goroot, cache} {
+		if filepath.IsAbs(root) {
+			roots = append(roots, filepath.Clean(root))
+		}
+	}
+	roots = append(roots, b.moduleRoots...)
+	if b.workspace == nil || b.vendorRoot != "" {
+		return roots, true
+	}
+	// Without a cache, the locations are the local replacements only.
+	locations, err := moduleLocations(b, "")
+	if err != nil {
+		return nil, false
+	}
+	for _, sources := range locations {
+		for _, source := range sources {
+			roots = append(roots, source.root)
+		}
+	}
+	return roots, true
+}
+
+// withinGraphScope reports whether every directory and module file that the
+// inventory of order reads outside root lies within root or one of roots
+// once symbolic links are resolved, as the inventory resolves them before it
+// reads. A path that does not resolve is outside.
+func withinGraphScope(root string, roots []string, order []packageInput) bool {
+	resolved := make(physicalPaths)
+	var physicalRoots []string
+	for _, scope := range append([]string{root}, roots...) {
+		if physical, ok := resolved.resolve(scope); ok {
+			physicalRoots = append(physicalRoots, physical)
+		}
+	}
+	inside := func(path string) bool {
+		if watch.Within(root, path) {
+			return true
+		}
+		physical, ok := resolved.resolve(path)
+		return ok && slices.ContainsFunc(physicalRoots, func(scope string) bool { return watch.Within(scope, physical) })
+	}
+	for _, pkg := range order {
+		if !inside(pkg.Dir) {
+			return false
+		}
+		for module := pkg.Module; module != nil; module = module.Replace {
+			if module.GoMod != "" && !inside(module.GoMod) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// physicalPaths resolves absolute paths through symbolic links. It resolves
+// each directory once, so the paths of a package graph cost about one Lstat
+// per distinct directory. A path that does not resolve maps to "".
+type physicalPaths map[string]string
+
+func (r physicalPaths) resolve(path string) (string, bool) {
+	if physical, ok := r[path]; ok {
+		return physical, physical != ""
+	}
+	var physical string
+	if parent := filepath.Dir(path); parent == path {
+		physical = path
+	} else if base, ok := r.resolve(parent); ok {
+		info, err := os.Lstat(path)
+		switch {
+		case err != nil:
+		case info.Mode()&fs.ModeSymlink != 0:
+			if target, err := filepath.EvalSymlinks(path); err == nil {
+				physical = target
+			}
+		default:
+			physical = filepath.Join(base, filepath.Base(path))
+		}
+	}
+	r[path] = physical
+	return physical, physical != ""
+}
+
+var (
+	errStoredGraph      = errors.New("stored package graph is malformed")
+	errStoredGraphScope = errors.New("stored package graph names paths outside the current modules")
+)
 
 // maxStoredGraphJSON bounds a decoded stored graph when the engine has no
 // smaller limit for go list output.
