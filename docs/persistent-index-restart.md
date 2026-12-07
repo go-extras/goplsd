@@ -918,7 +918,7 @@ checks are informational.
 | Store on/off costs | The Linux schema 2 empty-store comparison stayed within 110% for steady PSS, first result on both tree states, total 10-to-11 CPU, and batch latency. Schema 2 restored-store queries and PSS passed their own rule. | Paired costs under sustained writes. |
 | Frozen #44 product gates | Linux amd64 with an initially empty schema 2 store passed the shared-gopls comparisons, including incremental CPU and diverged first results, and the 300 ms pooled single-operation p95 gate. | macOS qualification with the store enabled. |
 | Sustained writes | The first paired comment run passed the file and writer checks and failed the post-idle PSS check at 124.0%. The two-hour prefilled API arm exercised eviction at the payload ceiling, with a 1.046 GiB file peak and a clean writer. | Matching disabled arm for the prefilled API cost comparison, ordinary API pair, and reverse-order comment pair. |
-| Native recovery and compatibility | Linux and macOS arm64 have [packaged rollback and native recovery evidence](semantic-artifact-store.md#tests). | Qualification for the remaining shipping targets in scope. |
+| Native recovery and compatibility | The packaged lifecycle matrix and installed rollback with two distinct broker builds passed on Linux amd64 and arm64 and on macOS amd64 and arm64. Each build checked a package on first use. Rollback, return to the newer build, and restart restored the expected artifacts with zero type checks. [Packaged lifecycle](https://github.com/go-extras/goplsd/pull/211) and [installed rollback matrix](https://github.com/go-extras/goplsd/actions/runs/47730556288). | Passed for the default-enabled targets. |
 
 The service restores individual package artifacts after checking current
 inputs. Transactional workspace-root publication and pinning are covered
@@ -929,7 +929,7 @@ Service-level publication remains an open item in
 **Release decision: enable the store by default on macOS and Linux.** The
 maintainer accepted the measured restart and memory gains. The macOS
 restart verdicts remain FAIL under the original 30% timing criterion.
-The Linux write-cost measurements and remaining native gates are separate
-parts of the qualification. The
+The remaining measurements cover Linux sustained-write costs and the macOS
+#44 comparison. The
 [store settings](semantic-artifact-store.md#default-location-and-overrides)
 cover the option to disable persistence and the memory-only fallback.
