@@ -58,119 +58,116 @@ func (l *exportListing) stop() {
 // compilerExportList finds the compiler exports of dependencies outside the
 // workspace whose artifacts came from a discovery that deferred them.
 //
-// For a deferred discovery, it takes them from the listing started with the
-// discovery, or lists the graph again in the same way, and fails with
-// ErrInputsChanged unless both lists name the same packages and files. A
-// build takes them before publication validates its inputs again, as with a
-// single list. A later build of the same graph has the exports in its own
-// order, and its artifacts may still be the deferred ones.
+// For a deferred discovery, the exports come from the listing started with
+// it, which must name the same packages, files, imports, and errors, or the
+// build fails with ErrInputsChanged. A build takes them when a checker first
+// needs one, and otherwise before publication, which then retains the listed
+// order: a published snapshot holds only exports its own listing verified. A
+// later build has the exports in its own order, while its artifacts may still
+// be the deferred ones.
 type compilerExportList struct {
-	mu        sync.Mutex
-	listing   *exportListing
-	list      func(context.Context, *Work) ([]packageInput, error)
-	fromOrder bool
-	order     []packageInput
-	paths     map[string]string
+	mu sync.Mutex
+	// listing is the deferred discovery's listing until it is taken.
+	listing *exportListing
+	// order is the order the listing must match, or that carries the
+	// exports, until they are resolved.
+	order []packageInput
+	paths map[string]string
+	// err records a listing that failed or named another graph.
+	err error
 	// complete is the listed order, until publication takes it.
 	complete []packageInput
 }
 
-// newCompilerExportList returns nil when order names no compiler export. It
-// starts from the exports prior listed for the same graph of the same root,
-// so a build that reuses the metadata of the last one does not list them
-// again.
-func (e *Engine) newCompilerExportList(p publishRequest, discovery discoveredInputs, prior *snapshot, listing *exportListing) *compilerExportList {
-	if !pendingExports(discovery.order) {
-		if !slices.ContainsFunc(discovery.order, func(input packageInput) bool { return input.Export != "" }) {
-			return nil
-		}
-		return &compilerExportList{order: discovery.order, fromOrder: true}
+// newCompilerExportList returns nil when order names no compiler export.
+func newCompilerExportList(order []packageInput, listing *exportListing) *compilerExportList {
+	if pendingExports(order) {
+		return &compilerExportList{order: order, listing: listing}
 	}
-	list := &compilerExportList{order: discovery.order, listing: listing, list: func(ctx context.Context, stats *Work) ([]packageInput, error) {
-		return packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs, true)
-	}}
-	if prior != nil && prior.exports != nil && prior.root == p.Root &&
-		discovery.graph != ([32]byte{}) && discovery.graph == prior.graph {
-		if paths := prior.exports.listed(); paths != nil {
-			list.paths, list.order, list.list = paths, nil, nil
-		}
+	if slices.ContainsFunc(order, func(input packageInput) bool { return input.Export != "" }) {
+		return &compilerExportList{order: order}
 	}
-	return list
+	return nil
 }
 
 func (l *compilerExportList) path(ctx context.Context, stats *Work, importPath string) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.paths == nil && l.fromOrder {
-		l.keep(l.order)
-		l.complete = nil
-	}
-	if l.paths == nil {
-		var listed []packageInput
-		var err error
-		if l.listing != nil {
-			listed, err = l.take(ctx, stats)
-		} else {
-			listed, err = l.list(ctx, stats)
-		}
-		if err != nil {
-			return "", err
-		}
-		stats.ExportsListed++
-		if !sameGraph(l.order, listed) {
-			return "", ErrInputsChanged
-		}
-		l.keep(listed)
+	if err := l.resolve(ctx, stats); err != nil {
+		return "", err
 	}
 	return l.paths[importPath], nil
 }
 
-// take waits for the listing started with the discovery.
-func (l *compilerExportList) take(ctx context.Context, stats *Work) ([]packageInput, error) {
+// resolve requires l.mu.
+func (l *compilerExportList) resolve(ctx context.Context, stats *Work) error {
+	if l.paths != nil || l.err != nil {
+		return l.err
+	}
+	if l.listing == nil {
+		l.paths, l.order = exportPaths(l.order), nil
+		return nil
+	}
 	start := time.Now()
 	select {
 	case <-l.listing.done:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
 	stats.elapsed("compiler-export-wait", start)
 	listing := l.listing
 	l.listing = nil
+	// The listing kept its own counters while discovery ran beside it.
 	stats.MetadataJobs += listing.stats.MetadataJobs
 	stats.StageNanos["compiler-export-list"] += listing.stats.StageNanos["metadata-load"]
-	return listing.order, listing.err
+	switch {
+	case listing.err != nil:
+		l.err = listing.err
+	case !sameGraph(l.order, listing.order):
+		l.err = ErrInputsChanged
+	default:
+		stats.ExportsListed++
+		l.paths, l.complete, l.order = exportPaths(listing.order), listing.order, nil
+	}
+	return l.err
 }
 
-// settle waits for a listing the build did not need, and returns the
-// complete order if the exports were listed. Publication retains that order,
-// so its metadata and graph are those of a discovery that listed exports. A
-// failed or different list is left for the next caller, which lists again.
-func (l *compilerExportList) settle(ctx context.Context, stats *Work) []packageInput {
+// settle takes a listing that no checker needed, and returns the listed
+// order for publication to retain, or the listing's failure.
+func (l *compilerExportList) settle(ctx context.Context, stats *Work) ([]packageInput, error) {
 	if l == nil {
-		return nil
+		return nil, nil
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.listing != nil {
-		listed, err := l.take(ctx, stats)
-		if err == nil && sameGraph(l.order, listed) {
-			stats.ExportsListed++
-			l.keep(listed)
+	if l.listing != nil || l.err != nil {
+		if err := l.resolve(ctx, stats); err != nil {
+			return nil, err
 		}
 	}
 	complete := l.complete
 	l.complete = nil
-	return complete
+	return complete, nil
 }
 
-func (l *compilerExportList) keep(listed []packageInput) {
-	paths := make(map[string]string, len(listed))
-	for _, input := range listed {
+// seal resolves the exports a published snapshot keeps for dependency
+// navigation, after settle, so it retains no order.
+func (l *compilerExportList) seal() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.paths == nil && l.listing == nil && l.err == nil {
+		l.paths, l.order = exportPaths(l.order), nil
+	}
+}
+
+func exportPaths(order []packageInput) map[string]string {
+	paths := make(map[string]string, len(order))
+	for _, input := range order {
 		if input.Export != "" {
 			paths[input.ImportPath] = input.Export
 		}
 	}
-	l.paths, l.complete, l.order, l.list = paths, listed, nil, nil
+	return paths
 }
 
 // deferredArtifacts reports whether set holds an artifact whose export only
@@ -182,14 +179,6 @@ func deferredArtifacts(set packageSet) bool {
 		}
 	}
 	return false
-}
-
-// listed returns the exports listed so far, or nil. The map is never
-// changed after it is stored.
-func (l *compilerExportList) listed() map[string]string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.paths
 }
 
 func pendingExports(order []packageInput) bool {

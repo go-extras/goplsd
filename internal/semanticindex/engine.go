@@ -122,7 +122,8 @@ type snapshot struct {
 	goHeaders     bool
 	metadata      []byte
 	inputRevision string
-	// exports finds the compiler exports that discovery deferred, if any.
+	// exports holds the compiler exports of deferred dependency artifacts,
+	// as the listing of this or a later build verified them.
 	exports *compilerExportList
 
 	dependencyNavigation *dependencyNavigator
@@ -469,17 +470,23 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}()
 	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
 	builder.external = discovery.inputs.Entries
-	exports := e.newCompilerExportList(p, discovery, prior, listing)
+	exports := newCompilerExportList(discovery.order, listing)
 	built, checked, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && !p.inputAliases, exports)
 	if err != nil {
 		return Publication{}, err
 	}
-	if complete := exports.settle(ctx, &stats); complete != nil && pendingExports(discovery.order) {
+	complete, err := exports.settle(ctx, &stats)
+	if err != nil {
+		return Publication{}, err
+	}
+	if complete != nil {
 		if err := retainCompleteOrder(&discovery, complete, &stats); err != nil {
 			return Publication{}, err
 		}
 	}
-	if !pendingExports(discovery.order) && !deferredArtifacts(built) {
+	if deferredArtifacts(built) {
+		exports.seal()
+	} else {
 		// Every dependency artifact names its own export.
 		exports = nil
 	}
