@@ -5,6 +5,7 @@ package workspace
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,13 +13,30 @@ import (
 	"time"
 )
 
+// primeSystemGit runs Apple's Git shim once under the test's HOME and PATH.
+// On a fresh CI runner the shim's first developer directory lookup can exceed
+// the 10-second limit of the fixture and resolver commands, which stay
+// unchanged. These tests verify the resolver, not that lookup.
+func primeSystemGit(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	start := time.Now()
+	output, err := exec.CommandContext(ctx, "/usr/bin/git", "--version").CombinedOutput()
+	if err != nil {
+		t.Fatalf("/usr/bin/git --version: %v: %s", err, output)
+	}
+	t.Logf("Apple Git shim lookup took %s", time.Since(start).Round(time.Millisecond))
+}
+
 func TestGitEvidenceAvoidsWarmGitSubprocesses(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("PATH", "/usr/bin:/bin")
 	root := repository(t)
 	linked := filepath.Join(canonical(t, t.TempDir()), "linked")
 	gitCommand(t, root, "worktree", "add", "--detach", linked, "HEAD")
 	p := registration(t, root)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	primeSystemGit(t)
 	r := NewResolver("", os.Environ())
 	expected, err := r.discover(t.Context(), p, checkoutScope{target: linked, includeNested: true})
 	if err != nil {
@@ -48,13 +66,14 @@ func TestGitEvidenceAvoidsWarmGitSubprocesses(t *testing.T) {
 
 func TestGitEvidenceReusesRepositoryProofAcrossWorktrees(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("PATH", "/usr/bin:/bin")
 	root := repository(t)
 	first := filepath.Join(canonical(t, t.TempDir()), "first")
 	second := filepath.Join(canonical(t, t.TempDir()), "second")
 	gitCommand(t, root, "worktree", "add", "--detach", first, "HEAD")
 	gitCommand(t, root, "worktree", "add", "--detach", second, "HEAD")
 	p := registration(t, root)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	primeSystemGit(t)
 	r := NewResolver("", os.Environ())
 	firstExpected, err := r.discover(t.Context(), p, checkoutScope{target: first, includeNested: true})
 	if err != nil {
@@ -87,11 +106,12 @@ func TestGitEvidenceReusesRepositoryProofAcrossWorktrees(t *testing.T) {
 
 func TestGitEvidenceDetectsConfigurationAndTopologyChanges(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("PATH", "/usr/bin:/bin")
 	root := repository(t)
 	linked := filepath.Join(canonical(t, t.TempDir()), "linked")
 	gitCommand(t, root, "worktree", "add", "--detach", linked, "HEAD")
 	p := registration(t, root)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	primeSystemGit(t)
 	r := NewResolver("", os.Environ())
 	expected, err := r.discover(t.Context(), p, checkoutScope{target: linked, includeNested: true})
 	if err != nil {
