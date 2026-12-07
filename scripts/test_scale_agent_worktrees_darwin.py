@@ -146,8 +146,21 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 operation="references", rounds=8,
             )
             arm = agent_scale.benchmark.INDEXED_SINGLE_STORE
+            writing = {"saved": 0, "pending": 1}
+            settled = {"saved": 1, "pending": 0}
             service = {"indexedContexts": 2, "nativeBackends": 0, "nativeSessions": 0, "editorSessions": 0,
-                       "artifactStore": {"saved": 1}}
+                       "artifactStore": writing}
+            footprint_samples = []
+
+            class CountingTree(self.Tree):
+                def read(self, memory):
+                    if memory:
+                        footprint_samples.append(memory)
+                    return super().read(memory)
+
+            def wait_for_saves(*_args):
+                self.assertEqual(len(footprint_samples), 5)
+                return settled
 
             def operation_burst(_client, _target, operation, count, gate):
                 gate.wait(timeout=2)
@@ -156,7 +169,7 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
 
             with (
                 mock.patch.object(agent_scale, "descriptor_headroom", return_value=1000),
-                mock.patch.object(agent_scale, "ProductTree", self.Tree),
+                mock.patch.object(agent_scale, "ProductTree", CountingTree),
                 mock.patch.object(agent_scale, "guard_product", side_effect=lambda *a: a[2].update(validProductSamples=1)),
                 mock.patch.object(agent_scale.oracle, "environment", return_value={}),
                 mock.patch.object(agent_scale.benchmark, "product", return_value=contextlib.nullcontext()) as product,
@@ -164,14 +177,22 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                     SimpleNamespace(initialize=lambda: (1, 2)))),
                 mock.patch.object(agent_scale.benchmark, "observe_query", return_value={"ms": 10}),
                 mock.patch.object(agent_scale.benchmark, "operation_burst", side_effect=operation_burst),
-                mock.patch.object(agent_scale.benchmark, "service_state", return_value=service),
+                mock.patch.object(agent_scale.benchmark, "service_state", side_effect=lambda *_args: service.copy()),
+                mock.patch.object(agent_scale.benchmark, "wait_for_saves", side_effect=wait_for_saves) as drain,
                 mock.patch.object(agent_scale.time, "sleep"),
             ):
                 row = agent_scale.run_cell(args, arm, targets, prepared, None)
+                drain.side_effect = TimeoutError("the artifact store did not finish saving")
+                timed_out = agent_scale.run_cell(args, arm, targets, prepared, None)
             self.assertEqual(product.call_args.args[3], arm)
             self.assertEqual(row["verifiedOperations"], 16)
             self.assertEqual(row["verifiedQueryPairs"], 4)
-            self.assertEqual(row["artifactStoreAroundWarm"], {"before": {"saved": 1}, "after": {"saved": 1}})
+            self.assertEqual(row["artifactStoreAroundWarm"], {"before": writing, "after": writing})
+            self.assertEqual(row["service"]["artifactStore"], settled)
+            self.assertEqual(timed_out["failurePhase"], "store-writer-settle")
+            self.assertEqual(timed_out["service"]["artifactStore"], writing)
+            self.assertEqual(timed_out["verifiedOperations"], 16)
+            self.assertEqual(len(timed_out["steady"]), 5)
 
 
 if __name__ == "__main__":

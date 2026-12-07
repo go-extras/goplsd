@@ -344,6 +344,13 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                     row["verifiedOperations"] = len(values)
                 if arm in benchmark.STORE_ARMS:
                     row["artifactStoreAroundWarm"] = {"before": store_before, "after": store_after}
+                    # Writer activity can extend past the footprint samples.
+                    # Confirm the save after capturing every timed phase.
+                    if (service.get("artifactStore") or {}).get("pending", 0):
+                        try:
+                            service["artifactStore"] = benchmark.wait_for_saves(args, runtime, env)
+                        except Exception as exc:  # noqa: BLE001 -- retain the measurement on drain failure.
+                            row.update(failurePhase="store-writer-settle", failure=str(exc))
                 completed = True
                 return row
         except KeyboardInterrupt:

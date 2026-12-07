@@ -851,6 +851,10 @@ each individual-operation cohort, use `identical` worktrees,
 `--operation definition` or `--operation references` with
 `--rounds 1` or `--rounds 8`. The warm phase uses concurrent requests
 from all ten agents. Every store arm begins with an empty store.
+The driver records the writer around the warm burst. When saves are still
+pending after the five footprint samples, it waits for them after measurement
+and records the final writer status. A drain failure retains the cell's
+observations and marks the cell incomplete.
 
 Use `scripts/scale_indexed_boundary.py` for the CPU cohorts. Run the
 `ten-only`, `identical`, and `body` scenarios together with
