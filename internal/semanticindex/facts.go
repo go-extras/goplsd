@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -237,6 +238,9 @@ type packageBatch struct {
 	declarationsOnly bool
 	importFailed     bool
 	readDependency   func(*artifact, string) (packageVersion, error)
+	// apiDigests holds, by import path, the digest of export data without
+	// positions for each package this batch checked; see check.
+	apiDigests map[string][]byte
 }
 
 type importer struct {
@@ -363,6 +367,23 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 		}
 		result.exports = encoded.Bytes()
 		b.stats.SerialBytes += int64(len(result.exports))
+		// Importers depend on this package's API, not on where it is
+		// declared: facts name imported objects by package and object path.
+		// Export data read back from a restored package keeps only line
+		// positions, so with positions a package checked against restored
+		// imports would give its importers other keys than the same package
+		// checked against checked ones, and a line added above a declaration
+		// would rebuild every importer.
+		var api bytes.Buffer
+		if err := gcexportdata.Write(&api, token.NewFileSet(), pkg); err != nil {
+			return nil, err
+		}
+		digest := sha256.Sum256(api.Bytes())
+		if b.apiDigests == nil {
+			b.apiDigests = make(map[string][]byte)
+		}
+		b.apiDigests[version.input.ImportPath] = digest[:]
+		b.stats.BytesHashed += int64(api.Len())
 	}
 	b.stats.elapsed("export-serialization", start)
 	if info != nil {

@@ -443,7 +443,9 @@ saved-file index and a paired resource harness. Its research driver uses the
 same [semantic index engine](../internal/semanticindex) that is being integrated
 into the service. The index checks changed Go sources in their owning package.
 For a local dependency, unchanged Go export data can preserve its callers'
-artifacts across worktrees. Reuse also requires matching transitive import
+artifacts across worktrees. Positions do not count: an edit that only moves
+declarations, or a check against restored imports that keep only line
+positions, leaves the callers' keys unchanged. Reuse also requires matching transitive import
 identities, selected file names, non-Go inputs, module resolution, build
 profile, and toolchain. Some inferred anonymous interfaces carry methods from
 another package. The pinned Go export format can lose the declaring package

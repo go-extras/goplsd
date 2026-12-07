@@ -602,7 +602,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 				}
 			}
 			payload.dependency = builder.dependencySource(input)
-			payload.importerKey, err = version.importerKey(payload.exports, stats)
+			payload.importerKey, err = version.importerKey(batch.apiDigests[input.ImportPath], stats)
 			if err != nil {
 				return nil, nil, err
 			}

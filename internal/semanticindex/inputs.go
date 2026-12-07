@@ -726,12 +726,13 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 		local: local, sources: sources, identity: value, dependencies: deps}, nil
 }
 
-// importerKey identifies the exact input available to a downstream checker.
-// The owning artifact still uses all source bytes. Limit the cutoff to local
-// packages and preserve configuration, logical file names, non-Go input
-// digests, import aliases, and all transitive dependency identities.
-func (v packageVersion) importerKey(exports []byte, stats *Work) (string, error) {
-	if strings.HasPrefix(v.identity.Directory, "external:") || len(exports) == 0 {
+// importerKey identifies what a downstream checker and its facts can use:
+// the package's API, digested from export data without positions. The owning
+// artifact still uses all source bytes. Limit the cutoff to local packages
+// and preserve configuration, logical file names, non-Go input digests,
+// import aliases, and all transitive dependency identities.
+func (v packageVersion) importerKey(api []byte, stats *Work) (string, error) {
+	if strings.HasPrefix(v.identity.Directory, "external:") || len(api) == 0 {
 		return v.key, nil
 	}
 	// The package key has already been encoded. This file list belongs only
@@ -741,15 +742,11 @@ func (v packageVersion) importerKey(exports []byte, stats *Work) (string, error)
 			v.identity.Files[i].Digest = ""
 		}
 	}
-	start := time.Now()
-	exportDigest := sha256.Sum256(exports)
-	stats.BytesHashed += int64(len(exports))
-	stats.elapsed("sha256-and-encoding", start)
 	proof := struct {
 		Inputs       packageKeyInputs
 		Dependencies json.RawMessage
-		Exports      [sha256.Size]byte
-	}{v.identity, v.dependencies, exportDigest}
+		API          []byte
+	}{v.identity, v.dependencies, api}
 	encoded, err := json.Marshal(proof)
 	if err != nil {
 		return "", err
