@@ -71,6 +71,7 @@ var _ [%d]byte = [bits.UintSize]byte{}
 				}
 				environment = append(environment, "GOARCH=", "GOENV="+config)
 			}
+			buildDependencies(t, environment, root)
 			engine := New(Config{GoExecutable: goExe, BuildKey: "target-" + target.arch, Reuse: true,
 				Layout: "postings", Environment: environment})
 			result, err := engine.Attach(ctx, "checkout", root, nil)

@@ -107,6 +107,7 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 	stats.elapsed("stored-graph-wait", start)
 	// The list kept its own counters while the inventory ran beside it.
 	stats.MetadataJobs += listing.stats.MetadataJobs
+	stats.ExportsUncached += listing.stats.ExportsUncached
 	for stage, elapsed := range listing.stats.StageNanos {
 		stats.StageNanos[stage] += elapsed
 	}

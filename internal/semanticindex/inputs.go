@@ -100,6 +100,12 @@ type Work struct {
 	// compiler exports, and ExportsListed the lists that then found them.
 	ExportsDeferred int `json:"compilerExportsDeferred"`
 	ExportsListed   int `json:"compilerExportsListed"`
+	// ExportsUncached counts, in each export listing, the packages outside
+	// the workspace that could load from compiler exports but that the
+	// listing skipped, because the build cache did not hold their exports or
+	// those of their imports. A build restores such a package from the store
+	// or checks it from source; the count does not say which.
+	ExportsUncached int `json:"compilerExportsUncached"`
 	Hits            int `json:"cacheHits"`
 	Misses          int `json:"cacheMisses"`
 	// Store counts cover memory misses looked up in a persister's store. A
@@ -161,36 +167,31 @@ func (w *limitedOutput) Write(data []byte) (int, error) {
 	return w.buffer.Write(data)
 }
 
-// packageOrder lists the package graph of root. With exports, Go also
-// reports the compiler export of every dependency outside the workspace,
-// which takes it a check of the build cache for the whole graph; without,
-// those dependencies are marked ExportPending.
+// packageOrder lists the package graph of root. Go compiles no workspace
+// package for it; the index checks those from source, as gopls does. With
+// exports, a second go list reports the compiler exports of the
+// dependencies outside the workspace whose imports stay outside, which takes
+// it a check of the build cache for those packages only; without, they are
+// marked ExportPending. Every other package outside the workspace is checked
+// from source after the packages it imports.
 func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, tests bool, maxBytes int64, stats *Work,
 	workspace Workspace, observed map[string]watch.Fingerprint, exports bool,
 ) (_ []packageInput, resultErr error) {
 	start := time.Now()
 	defer stats.elapsed("metadata-load", start)
 	stats.MetadataJobs++
+	filtered := workspace.FilterDirectories || len(workspace.ExcludedRoots) != 0
 	// Go lists the dependencies of each main package with a default.pgo
 	// profile once more, as "path [main]", when it builds several main
 	// packages. Those variants have the same types; gopls does not load them
-	// either (golang/go#60456).
-	// #nosec G204 -- Callers verify the Go SDK executable; package metadata is queried with explicit arguments and no shell.
-	arguments := []string{"list", "-deps", "-pgo=off"}
-	if exports {
-		arguments = append(arguments, "-export")
-	}
-	arguments = append(arguments, "-json=Name,ImportPath,ForTest,Dir,Export,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors")
-	filtered := workspace.FilterDirectories || len(workspace.ExcludedRoots) != 0
+	// either (golang/go#60456). Both listings must agree on the graph.
+	flags := []string{"-pgo=off", "-tags=" + strings.Join(tags, ",")}
 	if filtered {
-		arguments = append(arguments, "-e")
+		flags = append(flags, "-e")
 	}
-	if tests {
-		arguments = append(arguments, "-test")
-	}
-	arguments = append(arguments, "-tags="+strings.Join(tags, ","))
+	var patterns []string
 	if workspace.File == "" {
-		arguments = append(arguments, "./...")
+		patterns = append(patterns, "./...")
 	} else {
 		environment = append(slices.Clone(environment), "GOWORK="+workspace.File)
 		overlay, cleanup, err := gocommandguard.WorkspaceChecksumOverlay(ctx, "", environment)
@@ -198,7 +199,7 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 			return nil, err
 		}
 		defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
-		arguments = append(arguments, "-overlay="+overlay)
+		flags = append(flags, "-overlay="+overlay)
 		paths := workspace.ModuleRoots
 		if len(workspace.ModulePaths) != 0 {
 			paths = workspace.ModulePaths
@@ -207,35 +208,26 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 			if !filepath.IsAbs(dir) || strings.Contains(dir, "...") {
 				return nil, errors.New("workspace module directory cannot be selected exactly")
 			}
-			arguments = append(arguments, filepath.Join(dir, "..."))
+			patterns = append(patterns, filepath.Join(dir, "..."))
 		}
 	}
-	command := exec.CommandContext(ctx, goPath, arguments...)
-	command.Dir = root
-	command.Env = environment
-	commandStart := time.Now()
-	var stdout = limitedOutput{max: maxBytes}
-	var stderr = limitedOutput{max: 8192}
-	command.Stdout, command.Stderr = &stdout, &stderr
-	command.WaitDelay = time.Second
-	err := command.Run()
-	stats.elapsed("go-list-command", commandStart)
+	arguments := append([]string{"list", "-deps", "-json=" + graphFields}, flags...)
+	if tests {
+		arguments = append(arguments, "-test")
+	}
+	arguments = append(arguments, patterns...)
+	stdout, err := runGoList(ctx, goPath, root, environment, arguments, maxBytes, stats, "go-list-command")
 	if err != nil {
-		if cancelled := ctx.Err(); cancelled != nil {
-			return nil, cancelled
-		}
-		if stdout.exceeded {
-			return nil, ErrInputBudget
-		}
-		if _, ok := errors.AsType[*exec.ExitError](err); ok {
-			detail := strings.TrimSpace(stderr.buffer.String())
-			return nil, gocommandguard.PackageLoadError(detail, fmt.Errorf("go list: %w: %s", err, detail))
-		}
-		return nil, fmt.Errorf("go list: %w", err)
+		return nil, err
 	}
 	decodeStart := time.Now()
-	defer stats.elapsed("metadata-decode", decodeStart)
-	order, err := readPackageOrder(&stdout.buffer, filtered)
+	decoded := false
+	defer func() {
+		if !decoded {
+			stats.elapsed("metadata-decode", decodeStart)
+		}
+	}()
+	order, err := readPackageOrder(stdout, filtered)
 	if err != nil {
 		return nil, err
 	}
@@ -292,17 +284,286 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 				return nil, ErrInputsChanged
 			}
 		}
-		// Export files are an implementation input only for dependency-only
-		// packages outside the indexed workspace. Keeping workspace export paths
-		// would make an ordinary body edit look like a package-graph change.
-		if !pkg.DepOnly || watch.Within(root, pkg.Dir) || workspace.VendorRoot != "" && watch.Within(workspace.VendorRoot, pkg.Dir) {
-			pkg.Export = ""
-		} else if !exports && pkg.ImportPath != "unsafe" {
-			// Go has no export for unsafe; the checker provides it.
-			pkg.ExportPending = true
+	}
+	stats.elapsed("metadata-decode", decodeStart)
+	decoded = true
+	targets := compilerExportTargets(root, workspace.VendorRoot, order)
+	if !exports {
+		for _, indexes := range targets {
+			for _, i := range indexes {
+				order[i].ExportPending = true
+			}
 		}
+		return order, nil
+	}
+	listing := exportFileListing{goPath: goPath, root: root, environment: environment, flags: flags, maxBytes: maxBytes, stats: stats,
+		canonical: func(path string) string { return path }}
+	if len(workspace.ModulePaths) != 0 || vendorAlias != "" {
+		listing.canonical = func(path string) string { return workspace.canonicalGoPath(path, vendorAlias) }
+	}
+	if err := listing.run(ctx, order, targets); err != nil {
+		return nil, err
 	}
 	return order, nil
+}
+
+// graphFields are the fields of the graph listing.
+const graphFields = "Name,ImportPath,ForTest,Dir,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors"
+
+// exportFields are the fields of an export listing: the export file, and
+// what identifies the package in the graph listing.
+const exportFields = "Name,ImportPath,Export,Dir,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Incomplete,Error,DepsErrors"
+
+// compilerExportTargets returns, by import path, the positions in order of
+// the packages to load from compiler exports: dependency-only packages
+// outside the workspace and its vendor directory whose imports, even
+// indirectly, are such packages too. An export for any other package would
+// make Go compile the workspace packages it reaches whenever their source or
+// checkout path is new to the build cache. So an outside package that imports
+// a workspace package, a test variant built for a workspace package's tests,
+// and their importers are checked from source instead. Go has no export for
+// unsafe; the checker provides it.
+func compilerExportTargets(root, vendorRoot string, order []packageInput) map[string][]int {
+	// Go emits dependencies before their importers.
+	fromSource := make(map[string]bool)
+	targets := make(map[string][]int)
+	for i, pkg := range order {
+		source := !pkg.DepOnly || watch.Within(root, pkg.Dir) || vendorRoot != "" && watch.Within(vendorRoot, pkg.Dir) ||
+			pkg.ForTest != "" || strings.Contains(pkg.ImportPath, " ")
+		for _, path := range pkg.Imports {
+			source = source || fromSource[path]
+		}
+		if source {
+			fromSource[pkg.ImportPath] = true
+			continue
+		}
+		if pkg.ImportPath != "unsafe" {
+			targets[pkg.ImportPath] = append(targets[pkg.ImportPath], i)
+		}
+	}
+	return targets
+}
+
+// exportFileListing lists the compiler export files of the targets of a
+// package graph.
+type exportFileListing struct {
+	goPath, root string
+	environment  []string
+	flags        []string
+	maxBytes     int64
+	stats        *Work
+	canonical    func(string) string
+}
+
+// run sets the export file of each target in order whose export the build
+// cache already holds. The other targets keep no export and are checked from
+// source, as gopls checks every package: listing their exports would make
+// Go compile them, which takes longer than checking their types when the
+// module cache or the build cache is new.
+func (l exportFileListing) run(ctx context.Context, order []packageInput, targets map[string][]int) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	cached, err := l.cached(ctx, order, targets)
+	if err != nil || len(cached) == 0 {
+		return err
+	}
+	return l.assign(ctx, l.commands([]string{"list", "-deps", "-export", "-json=" + exportFields}, order, cached), order, cached)
+}
+
+// commands returns the go commands that list targets with the given
+// leading arguments. Listing the targets that no other target imports, with
+// their dependencies, covers all of them and nothing else. A workspace
+// package's imports are not enough: discovery drops generated test mains but
+// keeps the packages that only they import.
+func (l exportFileListing) commands(leading []string, order []packageInput, targets map[string][]int) [][]string {
+	roots := maps.Clone(targets)
+	for _, indexes := range targets {
+		for _, path := range order[indexes[0]].Imports {
+			delete(roots, path)
+		}
+	}
+	var commands [][]string
+	for _, batch := range argumentBatches(slices.Sorted(maps.Keys(roots)), maxArgumentBytes) {
+		arguments := append(slices.Clone(leading), l.flags...)
+		commands = append(commands, append(arguments, batch...))
+	}
+	return commands
+}
+
+// cached returns the targets whose compiler exports the build cache holds.
+// Go reports a package stale when building it would run the compiler, and
+// decides that from the build cache without compiling anything. A package
+// whose imports are stale is stale too; a target that the command does not
+// list is treated as stale, and the export listing never sees it.
+func (l exportFileListing) cached(ctx context.Context, order []packageInput, targets map[string][]int) (map[string][]int, error) {
+	stale := make(map[string]bool)
+	listed := make(map[string]bool)
+	for _, arguments := range l.commands([]string{"list", "-deps", "-json=ImportPath,Stale"}, order, targets) {
+		stdout, err := runGoList(ctx, l.goPath, l.root, l.environment, arguments, l.maxBytes, l.stats, "go-list-stale")
+		if err != nil {
+			return nil, err
+		}
+		decoder := json.NewDecoder(stdout)
+		for {
+			var pkg struct {
+				ImportPath string
+				Stale      bool
+			}
+			err := decoder.Decode(&pkg)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			listed[pkg.ImportPath] = true
+			stale[pkg.ImportPath] = stale[pkg.ImportPath] || pkg.Stale
+		}
+	}
+	cached := make(map[string][]int, len(targets))
+	// Go emits dependencies before their importers.
+	for _, pkg := range order {
+		indexes, ok := targets[pkg.ImportPath]
+		if !ok || !listed[pkg.ImportPath] || stale[pkg.ImportPath] {
+			continue
+		}
+		if !slices.ContainsFunc(pkg.Imports, func(path string) bool {
+			_, target := targets[path]
+			_, built := cached[path]
+			return target && !built
+		}) {
+			cached[pkg.ImportPath] = indexes
+		}
+	}
+	l.stats.ExportsUncached += len(targets) - len(cached)
+	return cached, nil
+}
+
+// assign runs the commands and sets the export file of the targets they
+// list. The graph and the export files come from separate commands, and the
+// package graph may change between them, so every target must be listed as
+// the graph listed it. The external witness scanned after discovery binds
+// both to the published inputs. Errors fail as they would in the graph
+// listing.
+func (l exportFileListing) assign(ctx context.Context, commands [][]string, order []packageInput, targets map[string][]int) error {
+	listed := make(map[int]bool)
+	for _, arguments := range commands {
+		stdout, err := runGoList(ctx, l.goPath, l.root, l.environment, arguments, l.maxBytes, l.stats, "go-list-export")
+		if err != nil {
+			return err
+		}
+		decoder := json.NewDecoder(stdout)
+		for {
+			var pkg packageInput
+			err := decoder.Decode(&pkg)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			for _, i := range targets[pkg.ImportPath] {
+				if !l.sameIdentity(order[i], pkg) {
+					return ErrInputsChanged
+				}
+				if err := validatePackageInput(pkg); err != nil {
+					return err
+				}
+				order[i].Export = pkg.Export
+				listed[i] = true
+			}
+		}
+	}
+	for _, indexes := range targets {
+		for _, i := range indexes {
+			if !listed[i] {
+				return ErrInputsChanged
+			}
+		}
+	}
+	return nil
+}
+
+// sameIdentity reports whether an export listing describes pkg as the graph
+// listing did: its directory, module chain with go versions, selected files,
+// and imports. Go sets DepOnly by the command line, so it does not count.
+func (l exportFileListing) sameIdentity(graph, listed packageInput) bool {
+	if graph.Name != listed.Name || graph.Dir != l.canonical(listed.Dir) ||
+		!slices.Equal(graph.Imports, listed.Imports) || !maps.Equal(graph.ImportMap, listed.ImportMap) {
+		return false
+	}
+	for _, files := range [][2][]string{
+		{graph.GoFiles, listed.GoFiles}, {graph.CgoFiles, listed.CgoFiles}, {graph.EmbedFiles, listed.EmbedFiles},
+		{graph.EmbedPatterns, listed.EmbedPatterns}, {graph.SFiles, listed.SFiles}, {graph.SysoFiles, listed.SysoFiles},
+	} {
+		if !slices.Equal(files[0], files[1]) {
+			return false
+		}
+	}
+	a, b := graph.Module, listed.Module
+	for a != nil && b != nil {
+		// The go directive sets the language version of the module's packages.
+		if a.Path != b.Path || a.Version != b.Version || a.GoVersion != b.GoVersion || a.Dir != l.canonical(b.Dir) {
+			return false
+		}
+		a, b = a.Replace, b.Replace
+	}
+	return a == nil && b == nil
+}
+
+// maxArgumentBytes keeps one go list command line well under the 32 KiB
+// limit of a Windows command line.
+const maxArgumentBytes = 16 << 10
+
+// argumentBatches splits arguments into groups whose lengths, with a
+// separator each, stay within limit. An argument longer than limit is a
+// group of its own.
+func argumentBatches(arguments []string, limit int) [][]string {
+	var batches [][]string
+	var batch []string
+	size := 0
+	for _, argument := range arguments {
+		if len(batch) != 0 && size+len(argument)+1 > limit {
+			batches = append(batches, batch)
+			batch, size = nil, 0
+		}
+		batch = append(batch, argument)
+		size += len(argument) + 1
+	}
+	if len(batch) != 0 {
+		batches = append(batches, batch)
+	}
+	return batches
+}
+
+// runGoList runs go with arguments in root and returns its output.
+func runGoList(ctx context.Context, goPath, root string, environment, arguments []string, maxBytes int64, stats *Work, stage string) (*bytes.Buffer, error) {
+	// #nosec G204 -- Callers verify the Go SDK executable; package metadata is queried with explicit arguments and no shell.
+	command := exec.CommandContext(ctx, goPath, arguments...)
+	command.Dir = root
+	command.Env = environment
+	commandStart := time.Now()
+	var stdout = limitedOutput{max: maxBytes}
+	var stderr = limitedOutput{max: 8192}
+	command.Stdout, command.Stderr = &stdout, &stderr
+	command.WaitDelay = time.Second
+	err := command.Run()
+	stats.elapsed(stage, commandStart)
+	if err != nil {
+		if cancelled := ctx.Err(); cancelled != nil {
+			return nil, cancelled
+		}
+		if stdout.exceeded {
+			return nil, ErrInputBudget
+		}
+		if _, ok := errors.AsType[*exec.ExitError](err); ok {
+			detail := strings.TrimSpace(stderr.buffer.String())
+			return nil, gocommandguard.PackageLoadError(detail, fmt.Errorf("go list: %w: %s", err, detail))
+		}
+		return nil, fmt.Errorf("go list: %w", err)
+	}
+	return &stdout.buffer, nil
 }
 
 // Verify the alias-to-root mapping before applying it to Go's package paths

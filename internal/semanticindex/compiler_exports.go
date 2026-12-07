@@ -119,6 +119,7 @@ func (l *compilerExportList) resolve(ctx context.Context, stats *Work) error {
 	l.listing = nil
 	// The listing kept its own counters while discovery ran beside it.
 	stats.MetadataJobs += listing.stats.MetadataJobs
+	stats.ExportsUncached += listing.stats.ExportsUncached
 	stats.StageNanos["compiler-export-list"] += listing.stats.StageNanos["metadata-load"]
 	switch {
 	case listing.err != nil:
@@ -153,6 +154,9 @@ func (l *compilerExportList) settle(ctx context.Context, stats *Work) ([]package
 // seal resolves the exports a published snapshot keeps for dependency
 // navigation, after settle, so it retains no order.
 func (l *compilerExportList) seal() {
+	if l == nil {
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.paths == nil && l.listing == nil && l.err == nil {

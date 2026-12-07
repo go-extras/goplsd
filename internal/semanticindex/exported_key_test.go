@@ -142,6 +142,7 @@ func Coordinate(point image.Point) int {
 	root, engine := declarationTestIndex(t)
 	writeDeclarationFixture(t, root, "go.mod", module)
 	writeDeclarationFixture(t, root, "a/a.go", initial)
+	buildDependencies(t, engine.environment, root)
 	attached, err := engine.Attach(t.Context(), "checkout", root, nil)
 	if err != nil {
 		t.Fatal(err)

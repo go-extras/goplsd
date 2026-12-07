@@ -31,6 +31,7 @@ func graphFixture(t *testing.T) (root, dependency string) {
 	writeDeclarationFixture(t, root, "inner/inner.go", "package inner\n\nfunc Inner() int { return 1 }\n")
 	writeDeclarationFixture(t, dependency, "go.mod", "module "+path+"\n\ngo 1.26.11\n")
 	writeGraphSources(t, root, dependency, "Value(n int)", "Value(1)")
+	buildDependencies(t, restartEnvironment(), root)
 	return root, dependency
 }
 
@@ -186,6 +187,7 @@ func TestRestartInventoriesTheStoredGraphBesideGoList(t *testing.T) {
 	// Only a signature changes outside the workspace: the files and imports
 	// stay, but the replacement's export, part of the graph, does not.
 	writeGraphSources(t, root, dependency, "Value(n, m int)", "Value(1, 2)")
+	buildDependencies(t, restartEnvironment(), root)
 	changed, saved, got := graphLifetime(t, store, root)
 	if changed.StoredGraphs != 0 || changed.StoredGraphMisses != 1 || changed.MetadataJobs != 1 ||
 		changed.ExportsDeferred != 0 || changed.TypeChecks == 0 || saved.GraphsSaved != 1 {
@@ -196,6 +198,29 @@ func TestRestartInventoriesTheStoredGraphBesideGoList(t *testing.T) {
 	}
 	if again, _, _ := graphLifetime(t, store, root); again.StoredGraphs != 1 || len(storedGraphKeys(store)) != 1 {
 		t.Fatalf("the replaced graph was not stored once: %+v, graphs %v", again, storedGraphKeys(store))
+	}
+}
+
+// MetadataJobs counts discoveries' listings, not go commands. A first
+// observed attach runs the graph listing twice, once for discovery and once
+// beside it; a restart from the stored graph runs it once.
+func TestFirstDiscoveryAndRestartGoCommands(t *testing.T) {
+	wrapper, log := recordingGo(t)
+	t.Setenv("PATH", filepath.Dir(wrapper)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root, _ := graphFixture(t)
+	if err := os.WriteFile(log, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := newMemoryStore()
+	first, _, _ := graphLifetime(t, store, root)
+	graphs, stale, exports := goCommands(t, log)
+	if first.MetadataJobs != 2 || first.StoredGraphs != 0 || graphs != 2 || stale != 1 || exports != 1 {
+		t.Fatalf("first attach %+v ran %d graph listings, %d build cache queries, and %d export listings", first, graphs, stale, exports)
+	}
+	restarted, _, _ := graphLifetime(t, store, root)
+	graphs, stale, exports = goCommands(t, log)
+	if restarted.MetadataJobs != 1 || restarted.StoredGraphs != 1 || graphs != 1 || stale != 1 || exports != 1 {
+		t.Fatalf("restart %+v ran %d graph listings, %d build cache queries, and %d export listings", restarted, graphs, stale, exports)
 	}
 }
 
