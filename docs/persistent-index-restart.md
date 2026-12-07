@@ -252,8 +252,45 @@ footprint. The disabled arm type-checked five packages. The enabled arm
 restored five packages with zero type checks and zero store errors.
 
 The pair used `GOMAXPROCS=2` and reduced process priority under
-high host load. It checks the harness and restore path. The ten qualification
-pairs across the two pinned corpora are pending.
+high host load. It checks the harness and restore path.
+
+### macOS arm64 restart pairs
+
+Five alternating pairs per corpus ran on a Mac with 18 logical CPUs, 48 GiB
+of RAM, and APFS. The run used broker `7b77ef8`, harness `5da2f49`, Go
+1.27.4, Python 3.13.17, and the packaged `v0.24.0-goplsd.4` backend. Each
+process had a 224-descriptor limit. Worktrees, runtime files, and per-arm
+Go build-cache copies shared the APFS filesystem. Each arm's unmeasured
+first attach succeeded on its first attempt. The Go module cache was
+prepared before measurement. The operating system's file cache was
+uncontrolled. Recorded one-minute loads at arm boundaries ranged from
+3.8 to 8.5.
+
+| Corpus | Wall off / on | CPU off / on | Paired saving, wall / CPU | Steady physical footprint off / on | Verdict |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `golang/tools` | 2.15 / 1.78 s | 2.17 / 1.60 CPU-s | 15.8% / 24.6% | 113.7 / 57.7 MiB | FAIL |
+| Ptah | 8.24 / 6.68 s | 6.90 / 4.70 CPU-s | 19.0% / 31.6% | 454.0 / 185.0 MiB | FAIL |
+
+The off/on columns show medians. Saving is the median of the five
+within-pair savings. Every probe matched the native oracle. The enabled
+arms restored 216 and 829 packages respectively, with zero store errors
+and zero type checks. All five wall savings for each corpus fell below
+30%. Their ranges were 15.7–21.1% and 18.6–19.2%. CPU savings were
+23.2–28.9% and 31.2–32.9%.
+
+The remaining costs are discovery and external input validation. With the
+store, median `go list` and external inventory wall times were 768 and
+372 ms on `golang/tools` and 3.75 and 1.57 s on Ptah. The corresponding
+disabled-arm values were 767 and 374 ms and 3.76 and 1.57 s. The median
+`store-restore` stage took 18 and 84 ms. The median remaining wall-time
+gap to the 30% target was 301 and 905 ms across the paired observations.
+The lookup stage is smaller than the gap on both corpora. A further
+restart experiment would need to remove discovery or validation work
+while preserving the accepted source and profile checks.
+
+The [raw pairs and summaries](../research/qualification/results/README.md)
+record the tool digests and each observation. The unchanged
+`scale_index_restart_store.py report` command reproduces both verdicts.
 
 ### The #44 criteria with the store enabled
 
@@ -759,9 +796,9 @@ with API edits. The rule was committed before any run with a filled store.
 The qualification decision covers macOS and Linux. Windows functional
 checks are informational.
 
-| Gate | Evidence to date | Remaining evidence |
+| Gate | Evidence to date | Decision or remaining evidence |
 | --- | --- | --- |
-| Cold daemon restart | Linux schema 2 passed on both pinned corpora. Wall time fell by 41% and 48%, CPU by 35% and 43%, with steady PSS within the 110% limit. The macOS arm64 harness restored five packages in the synthetic check. | Five macOS pairs per pinned corpus. |
+| Cold daemon restart | Linux schema 2 passed on both pinned corpora. Wall time fell by 41% and 48%, CPU by 35% and 43%, with steady PSS within the 110% limit. macOS arm64 saved 15.8% and 19.0% wall time, below the 30% gate. Both macOS memory comparisons passed. | The current design fails the macOS restart gate. |
 | Store on/off costs | The Linux schema 2 empty-store comparison stayed within 110% for steady PSS, first result on both tree states, total 10-to-11 CPU, and batch latency. Schema 2 restored-store queries and PSS passed their own rule. | Paired costs under sustained writes. |
 | Frozen #44 product gates | Linux amd64 with an initially empty schema 2 store passed the shared-gopls comparisons, including incremental CPU and diverged first results, and the 300 ms pooled single-operation p95 gate. | macOS qualification with the store enabled. |
 | Sustained writes | The hosted Linux control verifies two hours of edits and observes a 453.5 MiB file peak from an empty store. | Paired costs for comment and API edits, including observed eviction at the payload ceiling. |
@@ -771,5 +808,9 @@ The service restores individual package artifacts after checking current
 inputs. Transactional workspace-root publication and pinning are covered
 at the [store API level](semantic-artifact-store.md#publication-and-recovery).
 Service-level publication remains an open item in
-[#122](https://github.com/go-extras/goplsd/issues/122). The store remains
-opt-in while the qualification is open.
+[#122](https://github.com/go-extras/goplsd/issues/122).
+
+**NO-GO for default enablement with the current restart design.** The
+macOS results fail the required wall-time saving on both corpora. The
+store remains opt-in. The Linux write-cost measurements and the remaining
+native gates continue to qualify the experiment separately.
