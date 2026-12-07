@@ -469,7 +469,13 @@ func (observed *shallowReuse) validate(ctx context.Context, options Options) boo
 		if !bound || binding.physical != shallow.path {
 			return false
 		}
-		before, qualified := observeShallowDirectory(binding)
+		// Directory metadata keys the shared file proof only for a
+		// selected bulk group. Membership itself is checked by enumeration.
+		var before shallowDirectoryState
+		qualified := false
+		if shallow.bulkID != ([sha256.Size]byte{}) {
+			before, qualified = observeShallowDirectory(binding)
+		}
 		root, ok := cache.base(shallow.path)
 		if !ok {
 			return false

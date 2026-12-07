@@ -371,7 +371,9 @@ Without a usable stored graph, discovery first lists packages without
 exports to establish the outside scope. The index observes that scope
 before the authoritative listing and verifies it again before using any
 archive paths. A matching observation from reconciliation can supply the
-first proof. An edit during listing rejects the build before it can publish
+first proof. When discovery fixes the boundaries of unselected Go headers,
+the inventory keeps its reuse plan for those exact boundaries and the same
+pinned scope. An edit during listing rejects the build before it can publish
 or save artifacts for the changed inputs.
 
 On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
