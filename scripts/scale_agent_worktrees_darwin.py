@@ -25,6 +25,7 @@ import shared_index_oracle as oracle
 
 
 ARMS = (benchmark.INDEXED, benchmark.INDEXED_BATCH, benchmark.SHARED, "independent-gopls")
+OPERATION_ARMS = (*benchmark.SINGLE_QUERY_ARMS, benchmark.SHARED, "independent-gopls")
 
 
 def executable_record(go, path):
@@ -106,7 +107,8 @@ def guard_product(tree, stop, record, start_free, backend):
         free = descriptor_headroom()
         record["minSampledFree"] = min(record["minSampledFree"], free)
         if free < record["stopFloor"] or start_free - free >= record["maximumDrop"]:
-            print("stopping before system descriptor pressure", file=sys.stderr, flush=True)
+            record["stopReason"] = "system descriptor pressure"
+            print(f"stopping before {record['stopReason']}", file=sys.stderr, flush=True)
             os.kill(os.getpid(), signal.SIGINT)
             return
         with tree.lock:
@@ -130,7 +132,8 @@ def guard_product(tree, stop, record, start_free, backend):
         record["peakSampledProductFDs"] = max(record["peakSampledProductFDs"], row["descriptors"] or 0)
         record["peakSampledProductFootprintBytes"] = max(record["peakSampledProductFootprintBytes"], footprint)
         if footprint >= record["productFootprintLimitBytes"]:
-            print("stopping before excessive process-tree memory pressure", file=sys.stderr, flush=True)
+            record["stopReason"] = "excessive process-tree memory pressure"
+            print(f"stopping before {record['stopReason']}", file=sys.stderr, flush=True)
             os.kill(os.getpid(), signal.SIGINT)
             return
         if stop.wait(0.25):
@@ -183,6 +186,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
     start_free = descriptor_headroom()
     if start_free < args.start_fd_floor:
         raise RuntimeError("insufficient system file-descriptor headroom")
+    operation = getattr(args, "operation", None)
     with tempfile.TemporaryDirectory(prefix="goplsd-agent-scale-", dir=args.runtime_parent) as scratch:
         runtime = Path(scratch).resolve()
         env = oracle.environment(runtime, args.go, prepared)
@@ -215,13 +219,12 @@ def run_cell(args, arm, probes, prepared, seed_probes):
             target=guard_product, args=(tree, stop, guard, start_free, args.backend), daemon=True
         )
         guardian.start()
-        failure_recorded = False
+        completed = False
         try:
             with contextlib.ExitStack() as stack:
                 try:
                     stack.enter_context(benchmark.product(args, env, runtime, arm, tree, prepared / "repository"))
                 except scale.MEASUREMENT_ERRORS as exc:
-                    failure_recorded = True
                     return failed_cell(
                         args, arm, probes, tree, runtime, env, guard, None, [], [], [], None, "product-start", exc
                     )
@@ -239,7 +242,6 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                             seed["queries"] = [benchmark.observe_query(client, probe) for probe in seed_probes]
                     except Exception as exc:  # noqa: BLE001 -- persist the failed observation.
                         seed["elapsedMs"] = (time.monotonic_ns() - started) / 1e6
-                        failure_recorded = True
                         return failed_cell(
                             args, arm, probes, tree, runtime, env, guard, seed, [], [], [], None, phase, exc
                         )
@@ -258,25 +260,47 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                         phase = "client-query"
                         answers = [benchmark.observe_query(client, probe) for probe in target]
                     except Exception as exc:  # noqa: BLE001 -- persist the failed observation.
-                        failure_recorded = True
                         return failed_cell(
                             args, arm, probes, tree, runtime, env, guard, seed, clients,
                             attaches, initial, cpu_before, phase, exc
                         )
                     clients.append(client)
                     attaches.append((time.monotonic_ns() - started) / 1e6)
-                    initial.append({"initializeMs": handshake, "workspaceReadyMs": ready, "queries": answers})
+                    attached = {"initializeMs": handshake, "workspaceReadyMs": ready, "queries": answers}
+                    if operation:
+                        attached["operationDigests"] = [
+                            {operation: scale.semantic_digest(probe.expected[operation])} for probe in target
+                        ]
+                    initial.append(attached)
                 attach_cpu = tree.read(False)["cpuSeconds"] - cpu_before
+                attach_start = cpu_before
                 cpu_before = tree.read(False)["cpuSeconds"]
+                if arm in benchmark.STORE_ARMS:
+                    store_before = benchmark.service_state(args, runtime, env).get("artifactStore")
                 started = time.monotonic_ns()
-                with concurrent.futures.ThreadPoolExecutor(max_workers=len(clients)) as pool:
-                    jobs = [
-                        pool.submit(benchmark.burst, client, target, args.rounds)
-                        for client, target in zip(clients, probes, strict=True)
-                    ]
-                    warm = [job.result() for job in jobs]
+                try:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=len(clients)) as pool:
+                        if operation:
+                            gate = threading.Barrier(len(clients))
+                            jobs = [
+                                pool.submit(benchmark.operation_burst, client, target, operation, args.rounds, gate)
+                                for client, target in zip(clients, probes, strict=True)
+                            ]
+                        else:
+                            jobs = [
+                                pool.submit(benchmark.burst, client, target, args.rounds)
+                                for client, target in zip(clients, probes, strict=True)
+                            ]
+                        warm = [job.result() for job in jobs]
+                except Exception as exc:  # noqa: BLE001 -- retain failed warm cells.
+                    return failed_cell(
+                        args, arm, probes, tree, runtime, env, guard, seed, clients,
+                        attaches, initial, attach_start, "warm-query", exc
+                    )
                 warm_wall = (time.monotonic_ns() - started) / 1e6
                 warm_cpu = tree.read(False)["cpuSeconds"] - cpu_before
+                if arm in benchmark.STORE_ARMS:
+                    store_after = benchmark.service_state(args, runtime, env).get("artifactStore")
                 time.sleep(1)
                 steady = []
                 for number in range(5):
@@ -294,7 +318,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                 ):
                     raise ValueError("unexpected indexed product topology")
                 values = [query["ms"] for client in warm for query in client]
-                return {
+                row = {
                     "mode": arm,
                     "agentClients": len(clients),
                     "editors": 0,
@@ -314,12 +338,23 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                     ),
                     "service": service,
                     "descriptorGuard": guard,
-                    "verifiedQueryPairs": sum(len(item["queries"]) for item in initial) + len(values),
+                    "verifiedQueryPairs": sum(len(item["queries"]) for item in initial) + (0 if operation else len(values)),
                 }
+                if operation:
+                    row["verifiedOperations"] = len(values)
+                if arm in benchmark.STORE_ARMS:
+                    row["artifactStoreAroundWarm"] = {"before": store_before, "after": store_after}
+                completed = True
+                return row
+        except KeyboardInterrupt:
+            if "stopReason" not in guard:
+                raise
+            return {"mode": arm, "failurePhase": "resource-guard", "failure": guard["stopReason"],
+                    "descriptorGuard": guard}
         finally:
             stop.set()
             guardian.join()
-            if guard["validProductSamples"] == 0 and not failure_recorded:
+            if completed and guard["validProductSamples"] == 0:
                 raise RuntimeError("no owned-tree descriptor samples")
 
 
@@ -388,6 +423,8 @@ def evaluate(args):
     }
     if args.worktree_state == "diverged":
         header["divergedChanges"]["fixtureBuilderSHA256"] = scale.digest(Path(oracle.__file__))
+    if args.operation:
+        header["operation"] = args.operation
     if args.resume:
         result = json.loads(args.output.read_text())
         if {key: result.get(key) for key in header if key != "observations"} != {
@@ -405,12 +442,17 @@ def evaluate(args):
                 if (repeat, arm) in completed:
                     continue
                 print(f"repeat {repeat + 1}/{args.repetitions} {arm}", flush=True)
+                load_before = os.getloadavg()
                 row = run_cell(args, arm, targets, args.prepared, seed_probes)
                 row["repeat"] = repeat
+                row["hostLoadBefore"] = load_before
+                row["hostLoadAfter"] = os.getloadavg()
                 result["observations"].append(row)
                 pending = args.output.with_suffix(".pending")
                 pending.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
                 pending.replace(args.output)
+                if row.get("failurePhase") == "resource-guard":
+                    raise RuntimeError(f"{arm}: {row['failure']}")
                 if "failure" in row:
                     print(f"{arm} FAIL admitted={row['agentClients']}/{row['requestedAgentClients']} "
                           f"reason={row['failure']}", flush=True)
@@ -428,10 +470,11 @@ def main():
     parser.add_argument("--broker", type=scale.absolute_program, required=True)
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    parser.add_argument("--arms", nargs="+", choices=(*ARMS, *benchmark.STORE_ARMS), default=list(ARMS))
     parser.add_argument("--contexts", type=int, default=10)
     parser.add_argument("--repetitions", type=int, default=5)
     parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--operation", choices=oracle.OPERATIONS, help="send only this operation in the warm phase")
     parser.add_argument("--fd-limit", type=int, default=224)
     parser.add_argument("--start-fd-floor", type=int, default=50000)
     parser.add_argument("--stop-fd-floor", type=int, default=40000)
@@ -451,6 +494,8 @@ def main():
         parser.error(f"context count must be between 1 and {maximum}")
     if len(args.arms) != len(set(args.arms)):
         parser.error("select unique arms")
+    if args.operation and any(arm not in OPERATION_ARMS for arm in args.arms):
+        parser.error("--operation requires single-query or direct gopls arms")
     if args.seed_clean_base and args.worktree_state != "diverged":
         parser.error("--seed-clean-base requires --worktree-state=diverged")
     args.prepared = args.prepared.resolve()

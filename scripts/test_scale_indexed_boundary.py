@@ -150,7 +150,8 @@ class BoundaryReportTests(unittest.TestCase):
                     for arm, timings in arms.items()
                     for scenario, seconds in zip(("ten-only", "identical", "body"), timings, strict=True)
                 ]
-                raw = {"experimentalArtifactStore": mode == "on", "observations": observations}
+                raw = {"platform": {"os": "Linux", "arch": "x86_64"},
+                       "experimentalArtifactStore": mode == "on", "observations": observations}
                 for repeat in range(1, 6):
                     path = Path(directory) / f"store-s2-boundary-{mode}-{repeat}-ptah-linux-amd64.json"
                     path.write_text(json.dumps(raw), encoding="utf-8")
