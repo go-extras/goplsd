@@ -61,7 +61,7 @@ func TestFirstObservedAttachListsExportsBesideDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if work := engine.Ownership(); work.CompilerExportLoads != 2 {
+	if work := engine.Ownership(); work.CompilerExportLoads != 2 || work.ExportsDeferred != 1 || work.ExportsListed != 1 {
 		t.Fatalf("dependency navigation changed build totals: %+v", work)
 	}
 	_, eager := declarationTestIndex(t)

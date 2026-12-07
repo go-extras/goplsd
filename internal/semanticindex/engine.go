@@ -691,6 +691,8 @@ func (e *Engine) addMetrics(stats Work) {
 	e.totals.TypeChecks += stats.TypeChecks
 	e.totals.CompilerExportLoads += stats.CompilerExportLoads
 	e.totals.CompilerExportBytes += stats.CompilerExportBytes
+	e.totals.ExportsDeferred += stats.ExportsDeferred
+	e.totals.ExportsListed += stats.ExportsListed
 	e.totals.Hits += stats.Hits
 	e.totals.Misses += stats.Misses
 	e.totals.StoreHits += stats.StoreHits
@@ -1035,6 +1037,8 @@ type Ownership struct {
 	TypeChecks                  int              `json:"typeChecks"`
 	CompilerExportLoads         int              `json:"compilerExportLoads"`
 	CompilerExportBytes         int64            `json:"compilerExportBytes"`
+	ExportsDeferred             int              `json:"compilerExportsDeferred"`
+	ExportsListed               int              `json:"compilerExportsListed"`
 	ExternalBytes               int64            `json:"externalBytes"`
 	ExternalHashedBytes         int64            `json:"externalHashedBytes"`
 	ExternalGoCandidates        int              `json:"externalGoCandidates"`
@@ -1056,6 +1060,7 @@ func (e *Engine) Ownership() Ownership {
 		ArtifactHits:         e.totals.Hits, TypeChecks: e.totals.TypeChecks,
 		StoreHits: e.totals.StoreHits, StoreMisses: e.totals.StoreMisses, StoreErrors: e.totals.StoreErrors,
 		CompilerExportLoads: e.totals.CompilerExportLoads, CompilerExportBytes: e.totals.CompilerExportBytes,
+		ExportsDeferred: e.totals.ExportsDeferred, ExportsListed: e.totals.ExportsListed,
 		ExternalReuses: e.totals.ExternalReuses,
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
 	status.StageNanos = maps.Clone(e.totals.StageNanos)
