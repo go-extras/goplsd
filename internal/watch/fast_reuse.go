@@ -333,6 +333,12 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 	node := c.manifest.nodes[index]
 	entry := entries[node.path]
 	name := filepath.Base(node.path)
+	if entry.Mode.IsDir() {
+		if stream, opened := c.bulk.openVerifiedDeepChild(ctx, parent, name, entry.Mode, c.manifest, entries, index, c.cutoffTime()); stream != nil {
+			valid := c.validateChildBinding(parent, name, opened)
+			return stream.Close() == nil && valid
+		}
+	}
 	info, err := parent.Lstat(name)
 	if err != nil || info.Mode() != entry.Mode {
 		return false
@@ -343,8 +349,7 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 			return false
 		}
 		valid := os.SameFile(info, opened)
-		bulk := valid && c.bulk.canMatchDeep(c.manifest, index) && c.validateBulkOpened(ctx, directory, opened, entries, index)
-		if !bulk && valid {
+		if valid {
 			valid = valid && c.validateDirectory(ctx, directory, opened, entries, index)
 			for child := node.firstChild; valid && child >= 0; child = c.manifest.nodes[child].nextSibling {
 				if !c.validateNode(ctx, directory, entries, int(child)) {
@@ -357,8 +362,7 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 			}
 		}
 		if valid {
-			after, err := parent.Lstat(name)
-			valid = err == nil && os.SameFile(opened, after) && c.validateDirectoryFence(opened, after)
+			valid = c.validateChildBinding(parent, name, opened)
 		}
 		return directory.Close() == nil && valid
 	}
@@ -735,6 +739,11 @@ func (c *reuseParentCache) validateDirectory(ctx context.Context, directory *os.
 	entries map[string]Fingerprint, index int,
 ) bool {
 	return validateReuseDirectory(ctx, directory, info, c.manifest, entries, index)
+}
+
+func (c *reuseParentCache) validateChildBinding(parent *os.Root, name string, opened fs.FileInfo) bool {
+	after, err := parent.Lstat(name)
+	return err == nil && os.SameFile(opened, after) && c.validateDirectoryFence(opened, after)
 }
 
 func (c *reuseParentCache) validateDirectoryFence(before, after fs.FileInfo) bool {

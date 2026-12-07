@@ -237,6 +237,41 @@ func (proof *bulkDirectoryProof) matchesDeepTree(ctx context.Context, directory 
 	if ctx.Err() != nil || !proof.canMatchDeep(manifest, index) {
 		return false
 	}
+	stream, err := directory.Open(".")
+	if err != nil {
+		return false
+	}
+	streamInfo, err := stream.Stat()
+	valid := err == nil && os.SameFile(opened, streamInfo) && proof.matchDeepStream(ctx, stream, streamInfo, manifest, entries, index, cutoff)
+	return stream.Close() == nil && valid
+}
+
+// openVerifiedDeepChild opens an anchored child directly as the bulk cursor.
+// On success the caller owns the stream and must keep it open through the
+// final Lstat so the inode cannot be recycled before checking the binding.
+func (proof *bulkDirectoryProof) openVerifiedDeepChild(ctx context.Context, parent *os.Root, name string, mode fs.FileMode,
+	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
+) (*os.File, fs.FileInfo) {
+	if ctx.Err() != nil || !proof.canMatchDeep(manifest, index) {
+		return nil, nil
+	}
+	stream, err := parent.OpenFile(name, os.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return nil, nil
+	}
+	opened, err := stream.Stat()
+	if err == nil && opened.Mode() == mode && opened.IsDir() &&
+		proof.matchDeepStream(ctx, stream, opened, manifest, entries, index, cutoff) {
+		return stream, opened
+	}
+	//nolint:errcheck // The proof already failed, and the stream is never reused.
+	_ = stream.Close()
+	return nil, nil
+}
+
+func (proof *bulkDirectoryProof) matchDeepStream(ctx context.Context, stream *os.File, opened fs.FileInfo,
+	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
+) bool {
 	if proof.page == nil {
 		proof.page = make([]byte, 64<<10)
 	}
@@ -245,13 +280,7 @@ func (proof *bulkDirectoryProof) matchesDeepTree(ctx context.Context, directory 
 		proof.dirDev = make([]uint32, len(manifest.nodes))
 		proof.dirIno = make([]uint64, len(manifest.nodes))
 	}
-	stream, err := directory.Open(".")
-	if err != nil {
-		return false
-	}
-	streamInfo, err := stream.Stat()
-	valid := err == nil && os.SameFile(opened, streamInfo) && proof.walkDeep(ctx, stream, streamInfo, manifest, entries, index, cutoff)
-	return stream.Close() == nil && valid
+	return proof.walkDeep(ctx, stream, opened, manifest, entries, index, cutoff)
 }
 
 func (proof *bulkDirectoryProof) walkDeep(ctx context.Context, directory *os.File, opened fs.FileInfo,

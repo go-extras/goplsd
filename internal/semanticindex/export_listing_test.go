@@ -521,6 +521,33 @@ func TestOutsidePackagesWithoutCachedExportsAreCheckedFromSource(t *testing.T) {
 
 // Once a build fills the cache, the same attach loads the outside packages
 // from their exports.
+// Go computes a package's build ID from its embedded files, which a go list
+// query resolves only when it asks for them. A dependency that embeds a file
+// still loads from its cached compiler export.
+func TestOutsidePackagesThatEmbedFilesLoadFromCachedExports(t *testing.T) {
+	wrapper, _ := coldGo(t)
+	root, dependency := restartFixture(t, "Value(n int)", "Value(1)")
+	writeDeclarationFixture(t, dependency, "data.txt", "embedded\n")
+	writeDeclarationFixture(t, dependency, "embed.go", "package provider\n\nimport _ \"embed\"\n\n//go:embed data.txt\nvar data string\n\nfunc Data() string { return data }\n")
+	engine := listingEngine(wrapper)
+	engine.environment = append(engine.environment, "GOOS=linux", "GOARCH=amd64")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	build := exec.CommandContext(ctx, wrapper, "build", "-pgo=off", "./...") // #nosec G204 -- the test runs its own wrapper.
+	build.Dir, build.Env = root, engine.environment
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, output)
+	}
+	published, err := engine.Attach(ctx, "restart", root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published.Work.ExportsUncached != 0 || published.Work.CompilerExportLoads == 0 {
+		t.Fatalf("attach checked %d outside packages from source and loaded %d compiler exports",
+			published.Work.ExportsUncached, published.Work.CompilerExportLoads)
+	}
+}
+
 func TestOutsidePackagesWithCachedExportsLoadFromThem(t *testing.T) {
 	wrapper, log := coldGo(t)
 	root, _ := restartFixture(t, "Value(n int)", "Value(1)")

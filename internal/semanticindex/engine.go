@@ -518,7 +518,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	next.external = e.shareWitness(next.external)
 	for _, pkg := range built {
-		e.artifacts[pkg.artifact.key] = pkg.artifact
+		retainArtifact(e.artifacts, pkg.artifact)
 	}
 	if len(checked) > 0 {
 		e.persister.save(checked)
@@ -611,6 +611,9 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		compilerExport := input.DepOnly && (input.Export != "" || input.ExportPending) && !watch.Within(builder.root, input.Dir)
 		if payload == nil && persist && !compilerExport {
 			payload = e.persister.restore(ctx, key, stats)
+			if err := pinRestored(builder, payload, version); err != nil {
+				return nil, nil, err
+			}
 		}
 		if payload == nil {
 			stats.Misses++
@@ -663,6 +666,10 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		set[input.ImportPath] = binding{artifact: payload, workspace: !input.DepOnly,
 			packagePath: batch.packagePaths[input.ImportPath]}
 	}
+	restored, err := e.completePending(ctx, order, builder, &batch, set, exports)
+	if err != nil {
+		return nil, nil, err
+	}
 	// A checker imported these pending dependencies from source because the
 	// build cache held no export for them.
 	for _, path := range slices.Sorted(maps.Keys(batch.checkedPending)) {
@@ -673,7 +680,74 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 			checked = append(checked, pkg.artifact)
 		}
 	}
+	for path, payload := range restored {
+		pkg := set[path]
+		pkg.artifact = payload
+		set[path] = pkg
+	}
 	return set, checked, nil
+}
+
+// completePending replaces each pending dependency that has no compiler
+// export and that no checker imported, so the build publishes no stub that
+// a later build would check from source the dependency may no longer hold.
+// It restores the dependency's checked artifact from the store, which it
+// returns by import path, or checks it from source as a checker would.
+func (e *Engine) completePending(ctx context.Context, order []packageInput, builder *keyBuilder, batch *packageBatch, set packageSet,
+	exports *compilerExportList,
+) (map[string]*artifact, error) {
+	restored := make(map[string]*artifact)
+	for _, input := range order {
+		stub := set[input.ImportPath].artifact
+		if stub == nil || !stub.exportPending || batch.checkedPending[input.ImportPath] != nil {
+			continue
+		}
+		if exports != nil {
+			export, err := exports.path(ctx, batch.stats, input.ImportPath)
+			if err != nil {
+				return nil, err
+			}
+			if export != "" {
+				continue
+			}
+		}
+		if e.persister != nil && e.reuse {
+			if payload := e.persister.restore(ctx, stub.key, batch.stats); payload != nil {
+				// The build keyed every pending stub; its version is not charged again.
+				version, ok := batch.sourceImports[input.ImportPath]
+				if !ok {
+					return nil, fmt.Errorf("pending dependency %s has no source", input.ImportPath)
+				}
+				if err := pinRestored(builder, payload, version); err != nil {
+					return nil, err
+				}
+				if payload.dependency == nil {
+					payload.dependency = stub.dependency
+				}
+				batch.artifacts[input.ImportPath] = payload
+				restored[input.ImportPath] = payload
+				continue
+			}
+		}
+		if _, err := batch.load(input.ImportPath); err != nil {
+			return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
+		}
+	}
+	return restored, nil
+}
+
+// pinRestored reads and pins the source of a restored package outside the
+// checkout that only its source can export, while the build's inventory
+// still vouches for it; see artifact.pinned.
+func pinRestored(builder *keyBuilder, payload *artifact, version packageVersion) error {
+	if payload == nil || !payload.sourceExports || !strings.HasPrefix(version.identity.Directory, "external:") {
+		return nil
+	}
+	if err := builder.readSources(version.sources); err != nil {
+		return err
+	}
+	payload.pinned = pinSources(version.sources)
+	return nil
 }
 
 func handoffArtifact(handoffs []*snapshot, importPath, key string) *artifact {
@@ -1013,18 +1087,28 @@ func (e *Engine) pruneArtifacts() {
 	}
 	retained := make(map[string]*artifact)
 	for _, pkg := range e.base {
-		retained[pkg.artifact.key] = pkg.artifact
+		retainArtifact(retained, pkg.artifact)
 	}
 	for _, live := range e.checkouts {
 		for _, snap := range live.versions {
 			for _, pkg := range snap.delta {
 				if pkg.artifact != nil {
-					retained[pkg.artifact.key] = pkg.artifact
+					retainArtifact(retained, pkg.artifact)
 				}
 			}
 		}
 	}
 	e.artifacts = retained
+}
+
+// retainArtifact records payload under its key. Snapshots may hold a pending
+// stub and the artifact that replaced it under one key; later builds reuse
+// the replacement, which needs no export and no source read.
+func retainArtifact(retained map[string]*artifact, payload *artifact) {
+	if current := retained[payload.key]; current != nil && !current.exportPending && payload.exportPending {
+		return
+	}
+	retained[payload.key] = payload
 }
 
 // Ownership reports counts for the retained index. Artifact entries count the
@@ -1127,10 +1211,13 @@ func (e *Engine) Ownership() Ownership {
 func (e *Engine) Stats() any {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	var payloadBytes, generations, deltas, referenced, postings, occurrences, declarations, refs int64
+	var payloadBytes, pinnedBytes, generations, deltas, referenced, postings, occurrences, declarations, refs int64
 	var methodFacts, methodMemberships, methodReceiverSets, methodSetEntries int64
 	for _, payload := range e.artifacts {
 		payloadBytes += int64(len(payload.exports))
+		for _, src := range payload.pinned {
+			pinnedBytes += int64(len(src.data))
+		}
 		switch facts := payload.facts.(type) {
 		case *plainFacts:
 			declarations += int64(len(facts.defs))
@@ -1205,7 +1292,8 @@ func (e *Engine) Stats() any {
 		"liveUniquePayloads":              len(liveKeys), "unreferencedBasePayloads": unreferencedBase,
 		"unreferencedBaseExportBytes": unreferencedBaseExports,
 		"referencedPayloads":          referenced, "uniquePayloads": len(e.artifacts), "exportPayloadBytes": payloadBytes,
-		"postingsBytes": postings, "occurrences": occurrences, "declarations": declarations, "references": refs,
+		"pinnedSourceBytes": pinnedBytes,
+		"postingsBytes":     postings, "occurrences": occurrences, "declarations": declarations, "references": refs,
 		"methodFacts": methodFacts, "methodMemberships": methodMemberships,
 		"methodReceiverSets": methodReceiverSets, "methodSetEntries": methodSetEntries,
 		"heapAllocBytes": memory.HeapAlloc, "heapInuseBytes": memory.HeapInuse,
