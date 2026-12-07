@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"go/types"
 	"io"
+	"math/big"
 )
 
 // writeAPI writes a canonical form of what an importer can observe of a
@@ -309,7 +310,40 @@ func (w *apiWriter) typeName(obj *types.TypeName, t types.Type) {
 // still give importers different results.
 func (w *apiWriter) constant(value constant.Value) {
 	w.int(int64(value.Kind()))
-	w.string(value.ExactString())
+	switch value.Kind() {
+	case constant.Float:
+		w.string(exactFloat(value))
+	case constant.Complex:
+		w.string(exactFloat(constant.Real(value)))
+		w.string(exactFloat(constant.Imag(value)))
+	default:
+		w.string(value.ExactString())
+	}
+}
+
+// exactFloat spells an exact float value one way whatever its
+// representation. Checked from source, 0.1 converted to float64 is a
+// fraction; read back from export data, the same value is a binary float,
+// and ExactString spells the two differently.
+func exactFloat(value constant.Value) string {
+	switch x := constant.Val(value).(type) {
+	case *big.Float:
+		return dyadic(x)
+	case *big.Rat:
+		denominator := x.Denom()
+		if denominator.BitLen()-1 == int(denominator.TrailingZeroBits()) {
+			// A power of two: the numerator's bits hold the value exactly.
+			return dyadic(new(big.Float).SetPrec(uint(max(x.Num().BitLen(), 1))).SetRat(x))
+		}
+		return x.RatString()
+	default:
+		return value.ExactString()
+	}
+}
+
+// dyadic spells a binary float with its shortest exact mantissa.
+func dyadic(x *big.Float) string {
+	return new(big.Float).SetPrec(max(x.MinPrec(), 1)).Set(x).Text('p', 0)
 }
 
 func cmpErr(current, next error) error {

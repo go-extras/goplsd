@@ -384,48 +384,62 @@ func TestRestoreWithoutOnePayloadChecksOnlyItsPackage(t *testing.T) {
 	}
 }
 
-// sharedTypeFiles give two variables the type of one variable in another
-// package. Export data shares an unnamed type by identity: join's A and B
-// have one []int when original and facade are checked with it, and two when
-// both are restored from separate exports.
-var sharedTypeFiles = map[string]string{
-	"go.mod":               "module example.test/chain\n\ngo 1.26.11\n",
-	"original/original.go": "package original\n\nvar Value = []int{}\n",
-	"facade/facade.go":     "package facade\n\nimport \"example.test/chain/original\"\n\nvar Copy = original.Value\n",
-	"join/join.go": "package join\n\nimport (\n\t\"example.test/chain/facade\"\n\t\"example.test/chain/original\"\n)\n\n" +
-		"var A = original.Value\n\nvar B = facade.Copy\n",
-	"consumer/consumer.go": "package consumer\n\nimport \"example.test/chain/join\"\n\nvar N = len(join.A) + len(join.B)\n",
+// restoreFixtures are modules whose importers see a value that reaches
+// them differently when their imports are restored from export data.
+var restoreFixtures = map[string]map[string]string{
+	// Export data shares an unnamed type by identity: join's A and B have
+	// one []int when original and facade are checked with it, and two when
+	// both are restored from separate exports.
+	"type shared by two imports": {
+		"original/original.go": "package original\n\nvar Value = []int{}\n",
+		"facade/facade.go":     "package facade\n\nimport \"example.test/chain/original\"\n\nvar Copy = original.Value\n",
+		"join/join.go": "package join\n\nimport (\n\t\"example.test/chain/facade\"\n\t\"example.test/chain/original\"\n)\n\n" +
+			"var A = original.Value\n\nvar B = facade.Copy\n",
+		"consumer/consumer.go": "package consumer\n\nimport \"example.test/chain/join\"\n\nvar N = len(join.A) + len(join.B)\n",
+	},
+	// The same exact value is a fraction checked from source and a binary
+	// float read back from export data.
+	"typed float constants": {
+		"base/base.go":         "package base\n\nconst X float64 = 0.1\n\nconst S float32 = 0.1\n\nconst C complex128 = 0.1 + 0.2i\n\nconst H = 0.5 + 0x1p-60\n",
+		"facade/facade.go":     "package facade\n\nimport \"example.test/chain/base\"\n\nconst Y = base.X\n\nconst T = base.S\n\nconst D = base.C\n\nconst G = base.H * 2\n",
+		"consumer/consumer.go": "package consumer\n\nimport \"example.test/chain/facade\"\n\nvar V = facade.Y + real(facade.D) + facade.G + float64(facade.T)\n",
+	},
 }
 
 func TestRestoreWithoutAnySetOfPayloadsChecksOnlyThose(t *testing.T) {
-	dir := writeChain(t, sharedTypeFiles)
-	store := newMemoryStore()
-	_, keys := storeLifetime(t, store, dir)
-	var paths []string
-	for path, key := range keys {
-		if _, stored := store.payloads[key]; stored {
-			paths = append(paths, path)
-		}
-	}
-	slices.Sort(paths)
-	if len(paths) != len(sharedTypeFiles)-1 {
-		t.Fatalf("stored %v", paths)
-	}
-	for mask := 1; mask < 1<<len(paths); mask++ {
-		partial := newMemoryStore()
-		maps.Copy(partial.payloads, store.payloads)
-		var removed []string
-		for i, path := range paths {
-			if mask&(1<<i) != 0 {
-				delete(partial.payloads, keys[path])
-				removed = append(removed, path)
+	for name, files := range restoreFixtures {
+		t.Run(name, func(t *testing.T) {
+			dir := writeChain(t, files)
+			writeChainFile(t, dir, "go.mod", chainFiles["go.mod"])
+			store := newMemoryStore()
+			_, keys := storeLifetime(t, store, dir)
+			var paths []string
+			for path, key := range keys {
+				if _, stored := store.payloads[key]; stored {
+					paths = append(paths, path)
+				}
 			}
-		}
-		work, restored := storeLifetime(t, partial, dir)
-		if work.TypeChecks != len(removed) || work.StoreHits != len(paths)-len(removed) || !maps.Equal(restored, keys) {
-			t.Errorf("restore without %v: %d type checks, %d store hits, keys changed %v",
-				removed, work.TypeChecks, work.StoreHits, !maps.Equal(restored, keys))
-		}
+			slices.Sort(paths)
+			if len(paths) != len(files) {
+				t.Fatalf("stored %v", paths)
+			}
+			for mask := 1; mask < 1<<len(paths); mask++ {
+				partial := newMemoryStore()
+				maps.Copy(partial.payloads, store.payloads)
+				var removed []string
+				for i, path := range paths {
+					if mask&(1<<i) != 0 {
+						delete(partial.payloads, keys[path])
+						removed = append(removed, path)
+					}
+				}
+				work, restored := storeLifetime(t, partial, dir)
+				if work.TypeChecks != len(removed) || work.StoreHits != len(paths)-len(removed) || !maps.Equal(restored, keys) {
+					t.Errorf("restore without %v: %d type checks, %d store hits, keys changed %v",
+						removed, work.TypeChecks, work.StoreHits, !maps.Equal(restored, keys))
+				}
+			}
+		})
 	}
 }
 
@@ -435,7 +449,7 @@ func TestRestoreWithoutAnySetOfPayloadsChecksOnlyThose(t *testing.T) {
 // rather than restored with facts computed from the exact value.
 func TestRoundedImportedConstantChecksItsImporters(t *testing.T) {
 	dir := writeChain(t, map[string]string{
-		"go.mod": sharedTypeFiles["go.mod"],
+		"go.mod": chainFiles["go.mod"],
 		"q/q.go": "package q\n\nconst X = 1.0 / 3\n",
 		"p/p.go": "package p\n\nimport \"example.test/chain/q\"\n\nconst Y = q.X\n",
 		"r/r.go": "package r\n\nimport \"example.test/chain/p\"\n\nvar V = p.Y\n",

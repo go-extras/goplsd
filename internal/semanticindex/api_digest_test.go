@@ -3,9 +3,11 @@ package semanticindex
 import (
 	"crypto/sha256"
 	"go/ast"
+	"go/constant"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"math/big"
 	"strings"
 	"testing"
 )
@@ -96,6 +98,29 @@ func TestAPIDigestFollowsWhatImportersSee(t *testing.T) {
 			got := apiDigest(t, strings.Replace(apiSource, test.old, test.new, 1))
 			if changed := got != base; changed != test.changes {
 				t.Fatalf("digest changed %v, want %v", changed, test.changes)
+			}
+		})
+	}
+}
+
+func TestExactFloatSpellsAValueOneWay(t *testing.T) {
+	tenth := new(big.Float).SetFloat64(0.1)
+	asFraction, _ := tenth.Rat(nil)
+	third := new(big.Float).SetPrec(512).SetRat(big.NewRat(1, 3))
+	for _, test := range []struct {
+		name        string
+		left, right constant.Value
+		equal       bool
+	}{
+		{"float64 0.1 as fraction and as float", constant.Make(asFraction), constant.Make(tenth), true},
+		{"one half as fraction and as float", constant.Make(big.NewRat(1, 2)), constant.Make(big.NewFloat(0.5)), true},
+		{"exact 0.1 and float64 0.1", constant.MakeFromLiteral("0.1", token.FLOAT, 0), constant.Make(tenth), false},
+		{"one third and its 512-bit value", constant.Make(big.NewRat(1, 3)), constant.Make(third), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			left, right := exactFloat(test.left), exactFloat(test.right)
+			if (left == right) != test.equal {
+				t.Fatalf("%s and %s: equal %v, want %v", left, right, left == right, test.equal)
 			}
 		})
 	}
