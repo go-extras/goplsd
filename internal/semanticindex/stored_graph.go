@@ -71,6 +71,10 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 		listing.order, listing.err = packageOrder(listCtx, e.goPath, p.Root, e.environment, p.Tags, e.tests, e.maxBytes,
 			&listing.stats, p.selection, p.inputs)
 	}()
+	// The inventory reads only checkout files that the graph does not
+	// select, so what it marks checked holds for any graph; only its reads
+	// must not count twice against the input budget.
+	spent := builder.inputBytes
 	guessed, guessErr := e.inventory(ctx, p, builder, stored, data)
 	start = time.Now()
 	select {
@@ -100,6 +104,7 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 	}
 	guessed.external.close()
 	stats.StoredGraphMisses++
+	builder.inputBytes = spent
 	discovery, err := e.inventory(ctx, p, builder, listing.order, nil)
 	return discovery, true, err
 }
