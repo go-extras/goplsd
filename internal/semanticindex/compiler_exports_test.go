@@ -299,9 +299,10 @@ func TestRestoredAttachRejectsADifferentExportList(t *testing.T) {
 	if _, _, err := observedLifetime(t, goExe, store, root); err != nil {
 		t.Fatal(err)
 	}
-	// This go names another workspace package whenever it lists exports.
+	// This go names another package outside the workspace whenever it lists
+	// exports.
 	wrapper := filepath.Join(t.TempDir(), "go")
-	script := fmt.Sprintf("#!/bin/sh\nfor argument in \"$@\"; do\n  if [ \"$argument\" = -export ]; then\n    %q \"$@\" | sed 's/\"Name\": \"fixture\"/\"Name\": \"renamed\"/'\n    exit 0\n  fi\ndone\nexec %q \"$@\"\n", goExe, goExe)
+	script := fmt.Sprintf("#!/bin/sh\nfor argument in \"$@\"; do\n  if [ \"$argument\" = -export ]; then\n    %q \"$@\" | sed 's/\"Name\": \"provider\"/\"Name\": \"renamed\"/'\n    exit 0\n  fi\ndone\nexec %q \"$@\"\n", goExe, goExe)
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil { // #nosec G306 -- the test runs its own wrapper.
 		t.Fatal(err)
 	}

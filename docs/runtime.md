@@ -181,9 +181,13 @@ Otherwise the resolved Go SDK supplies the default. Supported levels are
 `v9.5`, with the optional `lse` and `crypto` suffixes. Equivalent feature
 spellings use the same profile key. See the [Go build constraints](https://pkg.go.dev/cmd/go#hdr-Build_constraints).
 
-The index uses the selected target and tags to load Go metadata and compiler
-exports. Source analysis uses that target's type sizes. Both the single and
-batch responses report the effective `scope.goos` and `scope.goarch`.
+The index uses the selected target and tags to load Go metadata, and compiler
+exports for packages outside the checkout. Source analysis uses that target's
+type sizes. Both the single and batch responses report the effective
+`scope.goos` and `scope.goarch`. Checkout packages are type-checked from
+source and never compiled. As in gopls, a package that type-checks is indexed
+even if the compiler or assembler would reject it, for example a function
+without a body and no assembly. A type error returns `workspace_load_failed`.
 A target or feature level accepted by the Go SDK can still fall outside the
 indexed profile and return `unsupported_index_profile`. A feature value the
 SDK rejects during resolution returns `invalid_configuration`.
