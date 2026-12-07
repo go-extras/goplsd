@@ -337,6 +337,27 @@ func TestProbeVersionBoundsChildOutputAndLifetime(t *testing.T) {
 	}
 }
 
+// A version child that is slow to be scheduled is not hung. The probe keeps
+// waiting past the bound of an identity read, so a fully loaded host does not
+// fail installation or startup (#183).
+func TestProbeVersionOutlastsAnIdentityRead(t *testing.T) {
+	t.Parallel()
+	helper := buildVersionHelper(t)
+	c := qt.New(t)
+	c.Assert(versionProbeTimeout > executableTimeout+5*time.Second, qt.IsTrue)
+	name := "slow"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(t.TempDir(), name)
+	c.Assert(os.Link(helper, path), qt.IsNil)
+	started := time.Now()
+	output, err := probeVersion(context.Background(), path, nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(output, qt.Equals, "golang.org/x/tools/gopls v0.24.0\n")
+	c.Assert(time.Since(started) > executableTimeout, qt.IsTrue)
+}
+
 func TestProbeVersionUsesSelectedEnvironment(t *testing.T) {
 	helper := buildVersionHelper(t)
 	c := qt.New(t)
@@ -378,6 +399,7 @@ func main() {
  case "flood": fmt.Print(strings.Repeat("private-token", 10000))
  case "failure": fmt.Fprint(os.Stderr, "private-token"); os.Exit(2)
  case "wait": for { time.Sleep(time.Hour) }
+ case "slow": time.Sleep(6 * time.Second); fmt.Println("golang.org/x/tools/gopls v0.24.0")
  case "environment": fmt.Print(os.Getenv("GOPLSD_VERSION_HELPER_VALUE"))
  default: fmt.Println("golang.org/x/tools/gopls v0.24.0")
  }

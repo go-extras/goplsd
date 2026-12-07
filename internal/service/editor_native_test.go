@@ -6,8 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"io"
-	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -88,7 +86,7 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
 	pool, err := supervisor.New(supervisor.Options{RuntimeDir: runtimeDir, Executable: backendPath, Manifest: backendPath + ".manifest.json", MaxBackends: 2, IdleTTL: limits.IdleTTL, MaxSessionsPerShard: limits.MaxSessionsPerShard})
 	c.Assert(err, qt.IsNil)
-	s, err := New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), persister: setup.persister}, &poolFactory{pool: pool})
+	s, err := New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, &poolFactory{pool: pool})
 	c.Assert(err, qt.IsNil)
 	s.editors, err = editor.New(pool, limits, s.config.Logger)
 	c.Assert(err, qt.IsNil)

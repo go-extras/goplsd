@@ -6,8 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"io"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,7 +101,7 @@ func nativeWorktreeCase(t *testing.T, backendPath string, nested, ignored bool) 
 	limits.RequestTimeout = 60 * time.Second
 	limits.InitializationTimeout = 60 * time.Second
 	limits.PollInterval = time.Hour
-	s, err := New(Config{RuntimeDir: runtimeDir, ConfigDir: filepath.Join(base, "config"), Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}, factory)
+	s, err := New(Config{RuntimeDir: runtimeDir, ConfigDir: filepath.Join(base, "config"), Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: newFailureLogger(t)}, factory)
 	c.Assert(err, qt.IsNil)
 	serveCtx, stop := context.WithCancel(ctx)
 	served := make(chan error, 1)
