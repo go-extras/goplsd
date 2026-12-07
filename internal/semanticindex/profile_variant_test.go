@@ -22,7 +22,6 @@ func TestProfiledMainPackageDoesNotSplitItsDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const libSource = "package lib\n\nimport \"unsafe\"\n\nfunc Size() uintptr { var x int; _ = (*int)(unsafe.Pointer(&x)); return unsafe.Sizeof(x) }\n"
 	// Go reads the profile when it compiles the profiled program's
 	// dependencies for their export data, so it must be a valid one.
 	var profile bytes.Buffer
@@ -30,48 +29,63 @@ func TestProfiledMainPackageDoesNotSplitItsDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	pprof.StopCPUProfile()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, text := range map[string]string{
-		"go.mod":          "module example.test/chain\n\ngo 1.26.11\n",
-		"lib/lib.go":      libSource,
-		"cmd/main.go":     "package main\n\nimport \"example.test/chain/lib\"\n\nfunc main() { _ = lib.Size() }\n",
-		"cmd/default.pgo": profile.String(),
-		"other/main.go":   "package main\n\nimport \"example.test/chain/lib\"\n\nfunc main() { _ = lib.Size() }\n",
+	const profiled = "package main\n\nimport \"example.test/chain/lib\"\n\nfunc main() { _ = lib.Size() }\n"
+	// gopls answers references from both anchors with the same four
+	// locations (zero-based).
+	want := []Span{{File: "cmd/main.go", StartLine: 4, StartColumn: 22, EndLine: 4, EndColumn: 26},
+		{File: "lib/lib.go", StartLine: 4, StartColumn: 5, EndLine: 4, EndColumn: 9},
+		{File: "lib/lib.go", StartLine: 6, StartColumn: 34, EndLine: 6, EndColumn: 38},
+		{File: "other/main.go", StartLine: 4, StartColumn: 22, EndLine: 4, EndColumn: 26}}
+	for _, test := range []struct{ name, lib string }{
+		{"unsafe conversion", "package lib\n\nimport \"unsafe\"\n\nfunc Size() uintptr { var x int; _ = (*int)(unsafe.Pointer(&x)); return unsafe.Sizeof(x) }\n\nfunc Twice() uintptr { return 2 * Size() }\n"},
+		{"plain library", "package lib\n\n// Size needs no unsafe conversion.\n\nfunc Size() uintptr { return 8 }\n\nfunc Twice() uintptr { return 2 * Size() }\n"},
 	} {
-		path := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	engine := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings",
-		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GO111MODULE=on", "GOWORK=off",
-			"GOFLAGS=-mod=readonly", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
-	published, err := engine.Attach(ctx, "chain", dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if published.Work.TypeChecks != 3 {
-		t.Fatalf("attach checked %d packages, want lib and the two programs", published.Work.TypeChecks)
-	}
-	offset := strings.Index(libSource, "func Size") + len("func ")
-	result, err := engine.Lookup(ctx, Query{Checkout: "chain", Generation: published.Generation,
-		File: "lib/lib.go", Offset: offset, IncludeDeclaration: true}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var files []string
-	for _, location := range result.Locations {
-		files = append(files, location.File)
-	}
-	if !slices.Equal(files, []string{"cmd/main.go", "lib/lib.go", "other/main.go"}) {
-		t.Fatalf("references of lib.Size in %v", files)
+		t.Run(test.name, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, text := range map[string]string{
+				"go.mod":          "module example.test/chain\n\ngo 1.26.11\n",
+				"lib/lib.go":      test.lib,
+				"cmd/main.go":     profiled,
+				"cmd/default.pgo": profile.String(),
+				"other/main.go":   profiled,
+			} {
+				path := filepath.Join(dir, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			engine := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings",
+				Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GO111MODULE=on", "GOWORK=off",
+					"GOFLAGS=-mod=readonly", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			published, err := engine.Attach(ctx, "chain", dir, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, anchor := range []struct{ file, source, after string }{
+				{"lib/lib.go", test.lib, "func "},
+				{"cmd/main.go", profiled, "lib."},
+			} {
+				offset := strings.Index(anchor.source, anchor.after) + len(anchor.after)
+				result, err := engine.Lookup(ctx, Query{Checkout: "chain", Generation: published.Generation,
+					File: anchor.file, Offset: offset, IncludeDeclaration: true}, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(result.Locations, want) {
+					t.Fatalf("references of lib.Size from %s:\n got %+v\nwant %+v", anchor.file, result.Locations, want)
+				}
+			}
+			if published.Work.TypeChecks != 3 {
+				t.Fatalf("attach checked %d packages, want lib and the two programs", published.Work.TypeChecks)
+			}
+		})
 	}
 }
