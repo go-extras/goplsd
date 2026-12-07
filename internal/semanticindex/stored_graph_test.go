@@ -1,6 +1,7 @@
 package semanticindex
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -173,5 +174,94 @@ func TestFailedListKeepsTheStoredGraph(t *testing.T) {
 	work, _, got := graphLifetime(t, store, root)
 	if work.StoredGraphs != 1 || work.TypeChecks != 0 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("restart after the failed attach %+v, definition %+v, want %+v", work, got, want)
+	}
+}
+
+func TestDecodeStoredGraphRejectsPathsOutsideItsForm(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "provider")
+	valid := func() packageInput {
+		return packageInput{ImportPath: "example.test/provider", Dir: dir, GoFiles: []string{"provider.go"},
+			EmbedFiles: []string{"static/data.txt"}, Export: filepath.Join(dir, "export.a"), DepOnly: true,
+			Module: &module{Path: "example.test/provider", Dir: dir, GoMod: filepath.Join(dir, "go.mod")}}
+	}
+	encode := func(t *testing.T, order ...packageInput) []byte {
+		t.Helper()
+		data, err := retainMetadata(order)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	if order, err := decodeStoredGraph(encode(t, valid()), 0); err != nil || len(order) != 1 || !reflect.DeepEqual(order[0], valid()) {
+		t.Fatalf("valid graph decoded to %+v, %v", order, err)
+	}
+	for _, test := range []struct {
+		name   string
+		change func(*packageInput)
+	}{
+		{"relative directory", func(p *packageInput) { p.Dir = "provider" }},
+		{"unclean directory", func(p *packageInput) {
+			p.Dir = dir + string(filepath.Separator) + ".." + string(filepath.Separator) + "provider"
+		}},
+		{"file outside the directory", func(p *packageInput) { p.GoFiles = []string{".." + string(filepath.Separator) + "other.go"} }},
+		{"absolute embedded file", func(p *packageInput) { p.EmbedFiles = []string{filepath.Join(dir, "data.txt")} }},
+		{"relative export", func(p *packageInput) { p.Export = "export.a" }},
+		{"relative module directory", func(p *packageInput) { p.Module.Dir = "provider" }},
+		{"relative replacement go.mod", func(p *packageInput) {
+			p.Module.Replace = &module{Path: "example.test/other", Dir: dir, GoMod: "go.mod"}
+		}},
+		{"unnamed package", func(p *packageInput) { p.ImportPath = "" }},
+		{"incomplete package", func(p *packageInput) { p.Incomplete = true }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			pkg := valid()
+			test.change(&pkg)
+			if order, err := decodeStoredGraph(encode(t, pkg), 0); err == nil {
+				t.Fatalf("decoded %+v", order)
+			}
+		})
+	}
+	t.Run("decoded graph over the go list limit", func(t *testing.T) {
+		data := encode(t, valid(), valid(), valid())
+		single := encode(t, valid())
+		if _, err := decodeStoredGraph(data, int64(len(single))); err == nil {
+			t.Fatal("decoded a graph larger than the limit")
+		}
+	})
+	t.Run("payload over the retained limit", func(t *testing.T) {
+		if _, err := decodeStoredGraph(make([]byte, maxRetainedGraph+1), 0); err == nil {
+			t.Fatal("decoded an oversized payload")
+		}
+	})
+	t.Run("empty graph", func(t *testing.T) {
+		if _, err := decodeStoredGraph(encode(t), 0); err == nil {
+			t.Fatal("decoded an empty graph")
+		}
+	})
+}
+
+// keepingStore removes no payload, as a store does for one that a published
+// root names.
+type keepingStore struct{ *memoryStore }
+
+func (keepingStore) DiscardArtifact(context.Context, string) (bool, error) { return false, nil }
+
+func TestPersisterCountsGraphsAsPendingAndFailsAKeptGraph(t *testing.T) {
+	store := newMemoryStore()
+	store.entered, store.release = make(chan struct{}), make(chan struct{})
+	persister := NewPersister(keepingStore{store}, 4)
+	persister.saveGraph("package-graph:fixture", []byte("first"))
+	<-store.entered
+	persister.saveGraph("package-graph:fixture", []byte("second"))
+	if pending := persister.Stats().Pending; pending != 2 {
+		t.Fatalf("pending %d with one graph being written and one queued", pending)
+	}
+	close(store.release)
+	saved := closePersister(t, persister)
+	if saved.Pending != 0 || saved.GraphsSaved != 1 || saved.GraphsFailed != 1 {
+		t.Fatalf("stats %+v after a graph the store keeps", saved)
+	}
+	if got := string(store.payloads["package-graph:fixture"]); got != "first" {
+		t.Fatalf("stored graph %q", got)
 	}
 }

@@ -1,12 +1,17 @@
 package semanticindex
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"time"
 )
 
@@ -57,10 +62,10 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 	data := e.persister.loadGraph(ctx, key)
 	var stored []packageInput
 	if data != nil {
-		stored, err = decodeRetainedMetadata(data)
+		stored, err = decodeStoredGraph(data, e.maxBytes)
 	}
 	stats.elapsed("stored-graph-load", start)
-	if data == nil || err != nil || len(stored) == 0 {
+	if data == nil || err != nil {
 		return discoveredInputs{}, false, nil
 	}
 
@@ -107,6 +112,61 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 	builder.inputBytes = spent
 	discovery, err := e.inventory(ctx, p, builder, listing.order, nil)
 	return discovery, true, err
+}
+
+var errStoredGraph = errors.New("stored package graph is malformed")
+
+// maxStoredGraphJSON bounds a decoded stored graph when the engine has no
+// smaller limit for go list output.
+const maxStoredGraphJSON = 64 << 20
+
+// decodeStoredGraph decodes a graph from the store, which the external
+// inventory reads before go list confirms it. It is bounded like the go list
+// output it stands for, and every path it names is absolute and clean, or a
+// local file name within a package directory.
+func decodeStoredGraph(data []byte, maxBytes int64) ([]packageInput, error) {
+	if len(data) > maxRetainedGraph {
+		return nil, errStoredGraph
+	}
+	limit := int64(maxStoredGraphJSON)
+	if maxBytes > 0 {
+		limit = min(limit, maxBytes)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	limited := &io.LimitedReader{R: reader, N: limit + 1}
+	order, err := decodePackageOrder(limited)
+	if err = errors.Join(err, reader.Close()); err != nil {
+		return nil, err
+	}
+	if limited.N == 0 || len(order) == 0 {
+		return nil, errStoredGraph
+	}
+	for _, pkg := range order {
+		if pkg.ImportPath == "" || !cleanAbsolute(pkg.Dir, true) || !cleanAbsolute(pkg.Export, true) {
+			return nil, errStoredGraph
+		}
+		for _, names := range [][]string{pkg.GoFiles, pkg.EmbedFiles, pkg.SFiles, pkg.SysoFiles} {
+			if slices.ContainsFunc(names, func(name string) bool { return !filepath.IsLocal(name) }) {
+				return nil, errStoredGraph
+			}
+		}
+		for module := pkg.Module; module != nil; module = module.Replace {
+			if !cleanAbsolute(module.Dir, true) || !cleanAbsolute(module.GoMod, true) {
+				return nil, errStoredGraph
+			}
+		}
+	}
+	return order, nil
+}
+
+func cleanAbsolute(path string, optional bool) bool {
+	if path == "" {
+		return optional
+	}
+	return filepath.IsAbs(path) && filepath.Clean(path) == path
 }
 
 type graphListing struct {

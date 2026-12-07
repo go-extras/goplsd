@@ -2,6 +2,7 @@ package semanticindex
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,7 +26,8 @@ type ArtifactStore interface {
 }
 
 // PersisterStats counts background saves since the persister started.
-// Pending is a gauge: the artifacts queued or being written now. Discarded
+// Pending is a gauge: the artifacts and package graphs queued or being
+// written now, a graph counting as one. Discarded
 // counts damaged payloads removed so that the rebuilt package's save
 // replaces them.
 // EncodeNanos and WriteNanos add up the writer's time encoding payloads and
@@ -40,9 +42,9 @@ type PersisterStats struct {
 	WriteNanos  int64 `json:"writeNanos"`
 	Discarded   int64 `json:"discarded"`
 	// GraphsSaved and GraphsFailed count package graphs written for the
-	// next lifetime's first discovery; see Engine.storedGraph.
-	GraphsSaved  int64 `json:"graphsSaved,omitempty"`
-	GraphsFailed int64 `json:"graphsFailed,omitempty"`
+	// next lifetime's first discovery; see discoverFromStoredGraph.
+	GraphsSaved  int64 `json:"graphsSaved"`
+	GraphsFailed int64 `json:"graphsFailed"`
 }
 
 // Persister restores package artifacts from a store when an engine misses
@@ -93,6 +95,7 @@ func (p *Persister) run() {
 	for job := range p.queue {
 		if job.graph != nil {
 			p.writeGraph(job.graphKey, job.graph)
+			p.pending.Add(-1)
 			continue
 		}
 		p.write(job.batch)
@@ -101,14 +104,21 @@ func (p *Persister) run() {
 }
 
 // writeGraph replaces the package graph stored under key. A store keeps the
-// payload a key already has, so the old graph is removed first.
+// payload a key already has, so the old graph is removed first; one that
+// the store must keep fails the write.
 func (p *Persister) writeGraph(key string, graph []byte) {
 	if p.ctx.Err() != nil {
 		p.graphsFailed.Add(1)
 		return
 	}
 	started := time.Now()
-	_, err := p.store.DiscardArtifact(p.ctx, key)
+	discarded, err := p.store.DiscardArtifact(p.ctx, key)
+	if err == nil && !discarded {
+		var kept bool
+		if _, kept, err = p.store.LoadArtifact(p.ctx, key); err == nil && kept {
+			err = errKeptGraph
+		}
+	}
 	if err == nil {
 		err = p.store.SaveArtifacts(p.ctx, map[string][]byte{key: graph})
 	}
@@ -189,12 +199,16 @@ func (p *Persister) saveGraph(key string, graph []byte) {
 		p.graphsFailed.Add(1)
 		return
 	}
+	p.pending.Add(1)
 	select {
 	case p.queue <- persistJob{graphKey: key, graph: graph}:
 	default:
+		p.pending.Add(-1)
 		p.graphsFailed.Add(1)
 	}
 }
+
+var errKeptGraph = errors.New("the store keeps an older package graph")
 
 // loadGraph returns the package graph stored under key, or nil.
 func (p *Persister) loadGraph(ctx context.Context, key string) []byte {
