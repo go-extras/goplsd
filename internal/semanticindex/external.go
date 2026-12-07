@@ -57,12 +57,16 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		defer func() { stopPriorScan(); priorScan.Wait() }()
 	}
 	start := time.Now()
-	order, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs)
+	exports := !e.deferExports(p, prior)
+	order, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs, exports)
 	if err != nil {
 		return discoveredInputs{}, err
 	}
 	if len(order) == 0 {
 		return discoveredInputs{}, errors.New("empty package graph")
+	}
+	if !exports {
+		stats.ExportsDeferred++
 	}
 	stats.elapsed("discovery", start)
 	discovery := discoveredInputs{order: order}
@@ -159,7 +163,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		// data that the first qualified load already made available.
 		return discovery, nil
 	}
-	confirmed, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs)
+	confirmed, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs, exports)
 	if err != nil {
 		return discoveredInputs{}, err
 	}
