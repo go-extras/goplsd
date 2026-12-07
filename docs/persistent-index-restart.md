@@ -984,6 +984,27 @@ cross-build timings are descriptive.
 - `9022ab0` [raw](../research/qualification/results/restart-store-ptah-linux-amd64-9022ab0.json) and [summary](../research/qualification/results/restart-store-ptah-linux-amd64-9022ab0-summary.json).
 - `21df37f` [raw](../research/qualification/results/restart-store-ptah-linux-amd64-21df37f.json) and [summary](../research/qualification/results/restart-store-ptah-linux-amd64-21df37f-summary.json).
 
+### macOS Ptah restart after the outside-export change
+
+The macOS arm64 repeat used the same five-pair restart rule and measured
+owned process-tree physical footprint. It kept the prepared fixture, Go
+1.27.4, and backend fixed across both builds. As on Linux, wall and CPU
+include service startup and the first verified indexed answer.
+
+| Broker | Wall, off / on | CPU, off / on | Steady footprint, on / off | Wall / CPU savings |
+| --- | ---: | ---: | ---: | ---: |
+| `9022ab0` | 10.299 / 8.141 s | 9.57 / 5.54 CPU-s | 39.4% | 21.7% / 42.6% |
+| `21df37f` | 11.095 / 8.811 s | 10.58 / 6.30 CPU-s | 43.2% | 21.1% / 40.4% |
+
+Both builds miss the 30% wall-time threshold and pass the CPU and memory
+checks. All enabled runs restored 829 payloads with zero store errors and
+zero type checks. The builds ran sequentially. Median one-minute load
+including the measured work was 19.77 for the baseline and 16.59 for
+`21df37f`. The timing between builds is descriptive.
+
+- `9022ab0` [raw](../research/qualification/results/restart-store-ptah-darwin-arm64-9022ab0.json) and [summary](../research/qualification/results/restart-store-ptah-darwin-arm64-9022ab0-summary.json).
+- `21df37f` [raw](../research/qualification/results/restart-store-ptah-darwin-arm64-21df37f.json) and [summary](../research/qualification/results/restart-store-ptah-darwin-arm64-21df37f-summary.json).
+
 ### End-to-end decision so far
 
 The qualification decision covers macOS and Linux. Windows functional

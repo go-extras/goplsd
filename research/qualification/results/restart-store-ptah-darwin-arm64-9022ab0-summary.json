@@ -1,0 +1,54 @@
+{
+  "corpus": "ptah",
+  "platform": {
+    "arch": "arm64",
+    "logicalCPU": 18,
+    "os": "Darwin"
+  },
+  "pairs": 5,
+  "medians": {
+    "disabled": {
+      "start": {
+        "wallMs": 124.906583,
+        "cpuSeconds": 0.07497474999999999
+      },
+      "first": {
+        "wallMs": 10178.382083,
+        "cpuSeconds": 9.496277999999998
+      }
+    },
+    "enabled": {
+      "start": {
+        "wallMs": 138.367875,
+        "cpuSeconds": 0.08386666666666666
+      },
+      "first": {
+        "wallMs": 8002.604708,
+        "cpuSeconds": 5.45329875
+      }
+    }
+  },
+  "saving": {
+    "wallMs": 0.21745591995937097,
+    "cpuSeconds": 0.42627799631960606
+  },
+  "steadyMemoryStatus": "measured",
+  "steadyMemoryBytes": {
+    "disabled": 481477736,
+    "enabled": 189645688
+  },
+  "steadyMemoryRatio": 0.3938825698889637,
+  "storeState": "full",
+  "enabledTypeChecks": 0,
+  "enabledStoreHits": 829,
+  "enabledStoreErrors": 0,
+  "criteria": {
+    "answersMatchOracle": true,
+    "storeRestores": true,
+    "wallSaving": false,
+    "cpuSaving": true,
+    "steadyMemory": true
+  },
+  "verdict": "FAIL",
+  "steadyMemoryMetric": "physical-footprint"
+}

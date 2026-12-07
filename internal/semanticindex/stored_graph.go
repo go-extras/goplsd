@@ -82,7 +82,6 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 		return discoveredInputs{}, false, nil
 	}
 
-	listing := e.listExports(ctx, p)
 	// The scope reads the current go.mod and go.work files, which the
 	// inventory reads again, and the inventory reads only checkout files
 	// that the graph does not select, so what both mark checked holds for
@@ -98,39 +97,37 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 	if scoped {
 		guessed, guessErr = e.inventory(ctx, p, builder, stored, data)
 	}
+	if guessErr != nil {
+		guessed.external.close()
+		if scoped {
+			stats.StoredGraphMisses++
+		}
+		builder.inputBytes = spent
+		return discoveredInputs{}, false, nil
+	}
 	start = time.Now()
-	select {
-	case <-listing.done:
-	case <-ctx.Done():
-	}
-	listing.stop()
-	stats.elapsed("stored-graph-wait", start)
-	// The list kept its own counters while the inventory ran beside it.
-	stats.MetadataJobs += listing.stats.MetadataJobs
-	stats.ExportsUncached += listing.stats.ExportsUncached
-	for stage, elapsed := range listing.stats.StageNanos {
-		stats.StageNanos[stage] += elapsed
-	}
-	if err := ctx.Err(); err != nil {
+	order, err := e.listObservedExports(ctx, p, stats, guessed.external, guessed.inputs)
+	stats.elapsed("stored-graph-confirm", start)
+	if err != nil {
 		guessed.external.close()
 		return discoveredInputs{}, true, err
 	}
-	if listing.err != nil {
-		guessed.external.close()
-		return discoveredInputs{}, true, listing.err
-	}
-	if guessErr == nil && reflect.DeepEqual(stored, listing.order) {
+	if reflect.DeepEqual(stored, order) {
 		stats.StoredGraphs++
 		guessed.storedGraph = true
 		return guessed, true, nil
 	}
-	guessed.external.close()
-	if scoped {
-		stats.StoredGraphMisses++
+	stats.StoredGraphMisses++
+	if sameGraph(stored, order) {
+		if err := retainCompleteOrder(&guessed, order, stats); err != nil {
+			guessed.external.close()
+			return discoveredInputs{}, true, err
+		}
+		return guessed, true, nil
 	}
+	guessed.external.close()
 	builder.inputBytes = spent
-	discovery, err := e.inventory(ctx, p, builder, listing.order, nil)
-	return discovery, true, err
+	return discoveredInputs{}, false, nil
 }
 
 // graphScope returns the directories outside the checkout where a stored
