@@ -1,9 +1,11 @@
 """Regressions for the persistent index end-to-end verdict."""
 
 import argparse
+from contextlib import closing
 import copy
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 from unittest import mock
@@ -95,7 +97,8 @@ class VerdictTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             args = argparse.Namespace(prepared=root, oracle=root / "oracle.json", corpus="ptah", broker=root / "broker",
-                                      manifest=root / "manifest", cache_parent=None, pairs=5, output=root / "raw.json")
+                                      manifest=root / "manifest", cache_parent=None, pairs=5, output=root / "raw.json",
+                                      store_state=store.FULL)
             store.scale.dump(args.oracle, {"tools": {}, "corpus": "ptah", "manifestSHA256": "fixture",
                                            "variants": {"identical": {}}})
             with (mock.patch.object(store.oracle, "verify_prepared", return_value={"manifestSHA256": "fixture"}),
@@ -111,6 +114,7 @@ class VerdictTests(unittest.TestCase):
                     store.measure(args)
             raw = json.loads(args.output.read_text(encoding="utf-8"))
             self.assertEqual(raw["steadyMemoryMetric"], "physical-footprint")
+            self.assertEqual(raw["storeState"], store.FULL)
             self.assertEqual(len(raw["pairs"]), 1)
             first = raw["pairs"][0]
             self.assertIn("start", first[store.DISABLED])
@@ -152,6 +156,74 @@ class VerdictTests(unittest.TestCase):
         for name, item in (("four pairs", rows[:4]), ("failed pair", failed), ("interrupted pair", interrupted)):
             with self.subTest(name), self.assertRaises(ValueError):
                 store.summarize(result(item))
+
+
+# The tables of internal/artifactstore/store.go that the states change.
+SCHEMA = (
+    "CREATE TABLE artifacts(key TEXT PRIMARY KEY, payload BLOB NOT NULL) STRICT",
+    """CREATE TABLE artifact_use(key TEXT PRIMARY KEY REFERENCES artifacts(key) ON DELETE CASCADE,
+       size INTEGER NOT NULL, used INTEGER NOT NULL) STRICT, WITHOUT ROWID""",
+)
+
+
+class StoreStateTests(unittest.TestCase):
+    def filled(self, directory, count=200):
+        path = Path(directory) / "artifacts-0123456789abcdef.db"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("PRAGMA journal_mode = WAL")
+            for statement in SCHEMA:
+                db.execute(statement)
+            for number in range(count):
+                key, payload = f"key-{number:03d}", bytes(range(number % 7, number % 7 + 32))
+                db.execute("INSERT INTO artifacts VALUES (?, ?)", (key, payload))
+                db.execute("INSERT INTO artifact_use VALUES (?, ?, 1)", (key, len(payload)))
+        return path
+
+    def rows(self, path):
+        with closing(sqlite3.connect(path)) as db:
+            artifacts = dict(db.execute("SELECT key, payload FROM artifacts"))
+            uses = {key for (key,) in db.execute("SELECT key FROM artifact_use")}
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        return artifacts, uses
+
+    def test_states_change_a_stable_part_of_the_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            before, _ = self.rows(self.filled(directory))
+        chosen = {key for key in before if store.damaged(key)}
+        # The selection is a fraction near one half, not all or nothing.
+        self.assertLess(abs(len(chosen) - len(before) / 2), len(before) / 5)
+        for state in store.STORE_STATES:
+            with self.subTest(state), tempfile.TemporaryDirectory() as directory:
+                path = self.filled(directory)
+                report = store.prepare_store(Path(directory), state)
+                after, uses = self.rows(path)
+                expected = {store.FULL: 0, store.EVICTED: len(chosen), store.CORRUPT: len(chosen),
+                            store.UNRELATED: len(before)}[state]
+                self.assertEqual(report, {"state": state, "payloads": len(before), "changed": expected})
+                self.assertEqual(uses, set(after))
+                if state == store.FULL:
+                    self.assertEqual(after, before)
+                elif state == store.EVICTED:
+                    self.assertEqual(after, {key: value for key, value in before.items() if key not in chosen})
+                elif state == store.CORRUPT:
+                    self.assertEqual(set(after), set(before))
+                    for key, payload in before.items():
+                        differences = sum(a != b for a, b in zip(payload, after[key]))
+                        self.assertEqual(differences, 1 if key in chosen else 0)
+                else:
+                    self.assertEqual(after, {"unrelated:" + key: value for key, value in before.items()})
+
+    def test_a_missing_database_stops_the_run(self):
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(RuntimeError):
+            store.prepare_store(Path(directory), store.EVICTED)
+
+    def test_a_partial_store_is_reported_but_decides_nothing(self):
+        rows = [pair((9000, 9.0), (3000, 3.0), hits=20, errors=20, checks=20)] * 5
+        summary = store.summarize({**result(rows), "storeState": store.CORRUPT})
+        self.assertEqual(summary["verdict"], "SUPPLEMENTAL")
+        self.assertIsNone(summary["criteria"]["storeRestores"])
+        self.assertEqual((summary["storeState"], summary["enabledStoreErrors"]), (store.CORRUPT, 20))
+        self.assertEqual(store.summarize(result(rows))["verdict"], "INVALID")
 
 
 if __name__ == "__main__":

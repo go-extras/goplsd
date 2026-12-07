@@ -486,6 +486,12 @@ def session_mode(args, env, mode, runtime, roots, sampler):
 MEASUREMENT_ERRORS = (OSError, ValueError, RuntimeError, EOFError, subprocess.SubprocessError)
 
 
+class ResourceGuardStop(RuntimeError):
+    def __init__(self, record):
+        super().__init__(record["stopReason"])
+        self.record = record
+
+
 def observation_failure(exc):
     return {"state": "timeout" if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) else "failed",
             "reason": str(exc)}

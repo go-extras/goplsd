@@ -125,16 +125,8 @@ def store_comparison(rows, repeats, after_restart=False):
     return comparisons
 
 
-def validated(row, raw):
-    count = row["contexts"]
-    rounds = raw["samples"]["warmRoundsPerContext"]
-    operation = raw["samples"].get("operation")
-    clients = count * raw["samples"].get("clientsPerWorktree", 1)
-    mixed = row["scenario"] == "mixed-editor"
-    if (len(row["initial"]) != clients or len(row["warm"]) != clients
-            or (mixed and len(row["editor"]["warmOverlayMs"]) != rounds)):
-        raise ValueError("complete observation has an incomplete workload")
-    for initial, warm in zip(row["initial"], row["warm"], strict=True):
+def validate_queries(initial_rows, warm_rows, rounds, operation):
+    for initial, warm in zip(initial_rows, warm_rows, strict=True):
         if operation:
             expected = initial.get("operationDigests") or []
             if len(warm) != rounds or not expected:
@@ -149,6 +141,18 @@ def validated(row, raw):
             digests = [item["answerSHA256"] for item in initial["pairs"]]
             if not digests or [item["answerSHA256"] for item in warm] != [digests[i % len(digests)] for i in range(rounds)]:
                 raise ValueError("warm answer digests differ from verified first answers")
+
+
+def validated(row, raw):
+    count = row["contexts"]
+    rounds = raw["samples"]["warmRoundsPerContext"]
+    operation = raw["samples"].get("operation")
+    clients = count * raw["samples"].get("clientsPerWorktree", 1)
+    mixed = row["scenario"] == "mixed-editor"
+    if (len(row["initial"]) != clients or len(row["warm"]) != clients
+            or (mixed and len(row["editor"]["warmOverlayMs"]) != rounds)):
+        raise ValueError("complete observation has an incomplete workload")
+    validate_queries(row["initial"], row["warm"], rounds, operation)
     memory = [sample["pssBytes"] for sample in row["steady"]]
     median = statistics.median(memory) if memory and None not in memory else None
     if median != row["steadyPSSBytes"] or (median is not None and row["peakPSSBytes"] < max(memory)):

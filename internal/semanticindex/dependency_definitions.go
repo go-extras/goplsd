@@ -229,6 +229,11 @@ func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, 
 			}
 			return artifact.dependency.read(ctx, path, &remaining)
 		}}
+	if s.exports != nil {
+		// Publication sealed these exports; nothing is listed here. An import
+		// without one is checked from its verified source.
+		batch.compilerExport = func(path string) (string, error) { return s.exports.path(ctx, batch.stats, path) }
+	}
 	s.eachPackage(func(name string, pkg binding) bool {
 		batch.artifacts[name] = pkg.artifact
 		batch.packagePaths[name] = pkg.canonicalPath(name)
