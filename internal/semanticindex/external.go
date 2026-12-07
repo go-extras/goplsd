@@ -22,6 +22,8 @@ type discoveredInputs struct {
 	graph     [sha256.Size]byte
 	workspace [sha256.Size]byte
 	metadata  []byte
+	// storedGraph marks a discovery whose graph the store held unchanged.
+	storedGraph bool
 }
 
 func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, error) {
@@ -35,6 +37,11 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 	if retained, ok := reuseMetadata(ctx, p, prior, builder); ok {
 		stats.MetadataReuses++
 		return retained, nil
+	}
+	if prior == nil && e.storesGraphs(p) {
+		if discovery, ok, err := e.discoverFromStoredGraph(ctx, p, builder); ok {
+			return discovery, err
+		}
 	}
 	environment := e.environment
 	canReadPrior := p.inputs != nil && prior != nil && prior.external != nil && p.goHeaders == prior.goHeaders && slices.Equal(prior.tags, p.Tags)

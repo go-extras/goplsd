@@ -323,7 +323,11 @@ graph and artifacts without another `go list`, parse, or type-check pass. Sharin
 is keyed by verified content and build inputs rather than commit identity.
 External dependencies use compiler export data where available; malformed or
 unreadable export data falls back to the observed source path without publishing
-partial type identities.
+partial type identities. With an artifact store, the engine also keeps the
+package graph of each checkout and profile. The first discovery after a
+restart runs the external inventory on that graph while `go list -export` runs
+beside it, and keeps the inventory only if go list returns exactly the stored
+graph, export paths included; otherwise it inventories the listed graph.
 
 On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
 from an identical live sibling. A narrow built-in reader compares sorted path,

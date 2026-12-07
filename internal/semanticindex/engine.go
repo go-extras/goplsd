@@ -503,6 +503,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if len(checked) > 0 {
 		e.persister.save(checked)
 	}
+	e.keepGraph(p, prior, discovery)
 	e.base = base
 	e.number = next.number
 	if live == nil {
@@ -656,6 +657,8 @@ func (e *Engine) addMetrics(stats Work) {
 	e.totals.TypeChecks += stats.TypeChecks
 	e.totals.CompilerExportLoads += stats.CompilerExportLoads
 	e.totals.CompilerExportBytes += stats.CompilerExportBytes
+	e.totals.StoredGraphs += stats.StoredGraphs
+	e.totals.StoredGraphMisses += stats.StoredGraphMisses
 	e.totals.Hits += stats.Hits
 	e.totals.Misses += stats.Misses
 	e.totals.StoreHits += stats.StoreHits
@@ -1000,6 +1003,8 @@ type Ownership struct {
 	TypeChecks                  int              `json:"typeChecks"`
 	CompilerExportLoads         int              `json:"compilerExportLoads"`
 	CompilerExportBytes         int64            `json:"compilerExportBytes"`
+	StoredGraphs                int              `json:"storedGraphs"`
+	StoredGraphMisses           int              `json:"storedGraphMisses"`
 	ExternalBytes               int64            `json:"externalBytes"`
 	ExternalHashedBytes         int64            `json:"externalHashedBytes"`
 	ExternalGoCandidates        int              `json:"externalGoCandidates"`
@@ -1021,6 +1026,7 @@ func (e *Engine) Ownership() Ownership {
 		ArtifactHits:         e.totals.Hits, TypeChecks: e.totals.TypeChecks,
 		StoreHits: e.totals.StoreHits, StoreMisses: e.totals.StoreMisses, StoreErrors: e.totals.StoreErrors,
 		CompilerExportLoads: e.totals.CompilerExportLoads, CompilerExportBytes: e.totals.CompilerExportBytes,
+		StoredGraphs: e.totals.StoredGraphs, StoredGraphMisses: e.totals.StoredGraphMisses,
 		ExternalReuses: e.totals.ExternalReuses,
 		ExternalBytes:  e.totals.ExternalBytes, ExternalHashedBytes: e.totals.ExternalHashedBytes}
 	status.StageNanos = maps.Clone(e.totals.StageNanos)

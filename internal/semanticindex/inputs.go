@@ -88,8 +88,13 @@ type Work struct {
 	TypeChecks           int   `json:"typeCheckActions"`
 	CompilerExportLoads  int   `json:"compilerExportLoads"`
 	CompilerExportBytes  int64 `json:"compilerExportBytes"`
-	Hits                 int   `json:"cacheHits"`
-	Misses               int   `json:"cacheMisses"`
+	// StoredGraphs counts first discoveries whose inventory started from the
+	// graph a store held and go list confirmed; StoredGraphMisses those
+	// where go list returned another graph.
+	StoredGraphs      int `json:"storedGraphs"`
+	StoredGraphMisses int `json:"storedGraphMisses"`
+	Hits              int `json:"cacheHits"`
+	Misses            int `json:"cacheMisses"`
 	// Store counts cover memory misses looked up in a persister's store. A
 	// store hit is also counted in Hits.
 	StoreHits   int              `json:"storeHits"`

@@ -39,6 +39,10 @@ type PersisterStats struct {
 	EncodeNanos int64 `json:"encodeNanos"`
 	WriteNanos  int64 `json:"writeNanos"`
 	Discarded   int64 `json:"discarded"`
+	// GraphsSaved and GraphsFailed count package graphs written for the
+	// next lifetime's first discovery; see Engine.storedGraph.
+	GraphsSaved  int64 `json:"graphsSaved,omitempty"`
+	GraphsFailed int64 `json:"graphsFailed,omitempty"`
 }
 
 // Persister restores package artifacts from a store when an engine misses
@@ -58,10 +62,18 @@ type Persister struct {
 
 	mu     sync.Mutex
 	closed bool
-	queue  chan []*artifact
+	queue  chan persistJob
 
 	saved, dropped, failed, pending, discarded atomic.Int64
 	encodeNanos, writeNanos                    atomic.Int64
+	graphsSaved, graphsFailed                  atomic.Int64
+}
+
+// persistJob is a batch of artifacts or one package graph.
+type persistJob struct {
+	batch    []*artifact
+	graphKey string
+	graph    []byte
 }
 
 // NewPersister starts a persister whose queue holds up to depth batches.
@@ -70,7 +82,7 @@ type Persister struct {
 func NewPersister(store ArtifactStore, depth int) *Persister {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &Persister{store: store, ctx: ctx, cancel: cancel, done: make(chan struct{}),
-		queue: make(chan []*artifact, max(depth, 1))}
+		queue: make(chan persistJob, max(depth, 1))}
 	go p.run()
 	return p
 }
@@ -78,10 +90,34 @@ func NewPersister(store ArtifactStore, depth int) *Persister {
 func (p *Persister) run() {
 	defer close(p.done)
 	defer p.cancel()
-	for batch := range p.queue {
-		p.write(batch)
-		p.pending.Add(-int64(len(batch)))
+	for job := range p.queue {
+		if job.graph != nil {
+			p.writeGraph(job.graphKey, job.graph)
+			continue
+		}
+		p.write(job.batch)
+		p.pending.Add(-int64(len(job.batch)))
 	}
+}
+
+// writeGraph replaces the package graph stored under key. A store keeps the
+// payload a key already has, so the old graph is removed first.
+func (p *Persister) writeGraph(key string, graph []byte) {
+	if p.ctx.Err() != nil {
+		p.graphsFailed.Add(1)
+		return
+	}
+	started := time.Now()
+	_, err := p.store.DiscardArtifact(p.ctx, key)
+	if err == nil {
+		err = p.store.SaveArtifacts(p.ctx, map[string][]byte{key: graph})
+	}
+	p.writeNanos.Add(int64(time.Since(started)))
+	if err != nil {
+		p.graphsFailed.Add(1)
+		return
+	}
+	p.graphsSaved.Add(1)
 }
 
 // write encodes and commits one batch, counting each artifact as saved or
@@ -136,11 +172,37 @@ func (p *Persister) save(batch []*artifact) {
 	// zero.
 	p.pending.Add(int64(len(batch)))
 	select {
-	case p.queue <- batch:
+	case p.queue <- persistJob{batch: batch}:
 	default:
 		p.pending.Add(-int64(len(batch)))
 		p.dropped.Add(int64(len(batch)))
 	}
+}
+
+// saveGraph queues a package graph without blocking. A graph that does not
+// fit is dropped: the next lifetime's first discovery only waits for go
+// list as it does without one.
+func (p *Persister) saveGraph(key string, graph []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		p.graphsFailed.Add(1)
+		return
+	}
+	select {
+	case p.queue <- persistJob{graphKey: key, graph: graph}:
+	default:
+		p.graphsFailed.Add(1)
+	}
+}
+
+// loadGraph returns the package graph stored under key, or nil.
+func (p *Persister) loadGraph(ctx context.Context, key string) []byte {
+	data, found, err := p.store.LoadArtifact(ctx, key)
+	if err != nil || !found {
+		return nil
+	}
+	return data
 }
 
 // restore returns the stored artifact for key, or nil after a miss or any
@@ -177,7 +239,7 @@ func (p *Persister) restore(ctx context.Context, key string, stats *Work) *artif
 func (p *Persister) Stats() PersisterStats {
 	return PersisterStats{Saved: p.saved.Load(), Dropped: p.dropped.Load(), Failed: p.failed.Load(),
 		Pending: p.pending.Load(), EncodeNanos: p.encodeNanos.Load(), WriteNanos: p.writeNanos.Load(),
-		Discarded: p.discarded.Load()}
+		Discarded: p.discarded.Load(), GraphsSaved: p.graphsSaved.Load(), GraphsFailed: p.graphsFailed.Load()}
 }
 
 // Close stops accepting artifacts and waits until the queued ones are

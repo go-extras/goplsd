@@ -224,6 +224,8 @@ func (p *indexPool) status() IndexStatus {
 		status.TypeChecks += owned.TypeChecks
 		status.CompilerExportLoads += owned.CompilerExportLoads
 		status.CompilerExportBytes += owned.CompilerExportBytes
+		status.StoredGraphs += owned.StoredGraphs
+		status.StoredGraphMisses += owned.StoredGraphMisses
 		status.ExternalBytes += owned.ExternalBytes
 		status.ExternalHashedBytes += owned.ExternalHashedBytes
 		status.ExternalGoCandidates += owned.ExternalGoCandidates
