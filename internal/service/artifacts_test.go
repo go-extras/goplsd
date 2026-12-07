@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,64 @@ import (
 const restartFixture = "package fixture\n\nfunc Lookup() int { return 1 }\n\nfunc Use() int { return Lookup() }\n"
 
 const restartInner = "package inner\n\nimport \"example.test/restart\"\n\nfunc Call() int { return fixture.Lookup() + fixture.Use() }\n"
+
+func TestConfiguredArtifactStore(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("the artifact store defaults on for Linux and macOS")
+	}
+	for _, test := range []struct {
+		name        string
+		disabled    bool
+		env         []string
+		explicit    bool
+		blockedPath bool
+		wantStore   bool
+	}{
+		{name: "default", wantStore: true},
+		{name: "disabled option", disabled: true},
+		{name: "disabled environment", env: []string{ArtifactStoreEnv + "=off"}},
+		{name: "explicit path overrides environment", env: []string{ArtifactStoreEnv + "=off"}, explicit: true, wantStore: true},
+		{name: "unavailable default", blockedPath: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			c.Assert(err, qt.IsNil)
+			storePath := filepath.Join(dir, "artifacts")
+			if test.blockedPath {
+				c.Assert(os.WriteFile(storePath, []byte("other file"), 0o600), qt.IsNil)
+			}
+			var logs bytes.Buffer
+			config := Config{RuntimeDir: dir, DisableArtifactStore: test.disabled, Environment: test.env,
+				Logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+			if test.explicit {
+				c.Assert(os.Mkdir(storePath, 0o700), qt.IsNil)
+				config.ArtifactStore = storePath
+			}
+			persister, closeStore, unavailable, err := configuredPersister(t.Context(), config)
+			c.Assert(err, qt.IsNil)
+			c.Assert(persister != nil, qt.Equals, test.wantStore)
+			if closeStore != nil {
+				t.Cleanup(func() { c.Check(closeStore(), qt.IsNil) })
+			}
+			if test.wantStore {
+				files, err := filepath.Glob(filepath.Join(storePath, "artifacts-*.db"))
+				c.Check(err, qt.IsNil)
+				c.Check(files, qt.HasLen, 1)
+			} else if test.blockedPath {
+				c.Check(unavailable, qt.Not(qt.Equals), "")
+				c.Check(logs.String(), qt.Contains, "running without the artifact store")
+				data, err := os.ReadFile(storePath)
+				c.Check(err, qt.IsNil)
+				c.Check(string(data), qt.Equals, "other file")
+			} else {
+				_, err := os.Lstat(storePath)
+				c.Check(err, qt.ErrorIs, os.ErrNotExist)
+				c.Check(unavailable, qt.Equals, "")
+			}
+		})
+	}
+}
 
 // Opening the store removes the databases of older builds beyond the ones
 // it retains, and says so in the log.

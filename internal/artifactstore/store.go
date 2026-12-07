@@ -1,7 +1,5 @@
 // Package artifactstore keeps semantic package artifacts and checkout roots
-// in one daemon-owned SQLite database. It is the experimental store of the
-// #122 prototype; the service uses it only with
-// serve --experimental-artifact-store.
+// in one daemon-owned SQLite database for persistent indexed analysis.
 //
 // Payloads are immutable and stored under their artifact key. A root names
 // the payloads one checkout snapshot needs, and it is published only after

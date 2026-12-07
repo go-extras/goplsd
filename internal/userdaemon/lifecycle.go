@@ -44,6 +44,7 @@ func (m *Manager) Install(parent context.Context) (status Status, err error) {
 		return status, err
 	}
 	state, err := m.load()
+	options.Environment = artifactStoreEnvironment(options.Environment, state.Environment, options.DisableArtifactStore)
 	if err == nil {
 		if state.Active != snapshot || state.RuntimeDir != options.RuntimeDir || state.ConfigDir != options.ConfigDir || state.Go != options.Go || state.Login != options.Login || !slices.Equal(state.Environment, options.Environment) {
 			return status, errors.New("installation already exists with different settings; use daemon update or rollback")
@@ -218,6 +219,7 @@ func (m *Manager) Update(parent context.Context) (status Status, err error) {
 	if err != nil {
 		return status, err
 	}
+	options.Environment = artifactStoreEnvironment(options.Environment, old.Environment, options.DisableArtifactStore)
 	candidate, err := m.qualify(ctx, options)
 	if err != nil {
 		return status, err

@@ -36,9 +36,11 @@ type Config struct {
 	BackendIdentity string
 	Limits          manager.Options
 	Logger          *slog.Logger
-	// ArtifactStore is an existing private directory for the experimental
-	// persistent semantic artifact store. Empty disables it.
+	// ArtifactStore overrides the default private store directory in Run.
+	// An explicit path must identify an existing private directory.
 	ArtifactStore string
+	// DisableArtifactStore skips persistence in Run.
+	DisableArtifactStore bool
 
 	persister *semanticindex.Persister
 	// artifactStoreUnavailable says why the service runs without the

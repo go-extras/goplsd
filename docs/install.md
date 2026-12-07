@@ -235,6 +235,10 @@ overwrites a running binary, including on Windows:
 /absolute/path/new-release/bin/goplsd daemon rollback
 ```
 
+macOS and Linux use the [artifact store](semantic-artifact-store.md#default-location-and-overrides)
+by default. Use `--no-artifact-store` on install or update to keep this daemon
+in memory-only mode. Updates preserve that choice.
+
 Update checks Go build identity, platform, version output and the pinned backend
 manifest before stopping anything. It stages content-addressed immutable files,
 records an atomic activation journal, drains the owned service, activates the

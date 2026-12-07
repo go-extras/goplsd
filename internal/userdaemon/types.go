@@ -38,6 +38,8 @@ type Options struct {
 	Go          string
 	Login       bool
 	Environment []string
+	// DisableArtifactStore overrides the stored setting when present.
+	DisableArtifactStore *bool
 }
 
 // Snapshot identifies files in versions/<ID>; paths are derived, not trusted

@@ -171,6 +171,9 @@ profile, navigation fallback, and snapshot rules.
 
 - **Packages are immutable artifacts.** A package with the same sources and
   build inputs is parsed and type-checked once, whichever worktree asks first.
+- **The index can reuse work after a restart.** On macOS and Linux, SQLite
+  stores package artifacts by default. The broker validates current inputs
+  before reusing them. [Store settings and results](docs/semantic-artifact-store.md)
 - **A worktree is a base plus a delta.** An identical sibling adds almost
   nothing. An edited worktree rebuilds only the packages its change affects.
 - **Every request checks its own worktree.** A file is unchanged when its

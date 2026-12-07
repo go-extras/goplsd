@@ -224,6 +224,9 @@ func (s *Service) status(ctx context.Context, request Request, redacted bool) (S
 		Manager: s.manager.Status(), Index: s.index.status(), Workspace: s.resolver.Stats(), Metrics: s.observer.Snapshot(),
 		Projects: []ProjectStatus{}, Removed: []RemovedContext{},
 	}
+	if redacted && result.Index.ArtifactStoreUnavailable != "" {
+		result.Index.ArtifactStoreUnavailable = "unavailable"
+	}
 	if s.editors != nil && !redacted {
 		result.Editors = s.editors.List()
 	}

@@ -136,7 +136,7 @@ class BoundaryReportTests(unittest.TestCase):
         )
         self.assertIsNone(summary["incrementalRatios"]["identical"])
 
-    def test_schema2_store_gate_uses_incremental_cpu(self):
+    def test_schema2_store_reports_total_and_incremental_cpu_separately(self):
         reducer = Path(__file__).resolve().parents[1] / "research/qualification/store_44_gates.py"
         values = {
             "off": {"indexed-mcp": (2, 10, 7), "shared-gopls": (95, 100, 120)},
@@ -157,10 +157,13 @@ class BoundaryReportTests(unittest.TestCase):
             data = json.loads(subprocess.check_output([sys.executable, reducer, directory]))["boundary"]
 
         self.assertEqual(data["identical"]["sharedRatio"], 0.1)
-        self.assertFalse(data["identical"]["frozenGate"])
+        self.assertTrue(data["identical"]["frozenGate"])
+        self.assertFalse(data["identical"]["incrementalGate"])
         self.assertEqual(data["identical"]["incrementalSharedRatio"], 1.6)
+        self.assertEqual(data["identical"]["incrementalPairedSharedRatio"], 1.6)
         self.assertEqual(data["body"]["incrementalSharedRatio"], 0.2)
         self.assertTrue(data["body"]["frozenGate"])
+        self.assertTrue(data["body"]["incrementalGate"])
 
     def test_initial_cpu_failure_releases_queued_work(self):
         class FailingTree:

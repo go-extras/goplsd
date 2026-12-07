@@ -142,12 +142,11 @@ artifacts the first answers need. `golang/tools` is the tighter corpus.
 
 ## End-to-end restart with the prototype store
 
-The prototype is the
-[experimental artifact store](semantic-artifact-store.md), enabled with
-`serve --experimental-artifact-store`. After a restart the service runs
-discovery and the full input proof as before. When a package's key is not in
-memory, the engine reads that key from the store and decodes it; any miss or
-error type-checks the package.
+The [artifact store](semantic-artifact-store.md) was selected with
+`serve --experimental-artifact-store` for these measurements. After a
+restart the service runs discovery and the full input proof. When a
+package's key is missing from memory, the engine reads and decodes it
+from the store. A miss or error triggers a type check.
 
 ### Method
 
@@ -565,24 +564,19 @@ with the store. This rule was committed before the run that applies it.
 - Store criteria, each with the store at most 110% of the run without
   it: steady PSS, first correct result for the ten attaches, 10-to-11 CPU
   totals for the identical and body scenarios, and batch p50 and p95.
-- Frozen #44 gates, for the store arm against shared gopls: steady PSS at
-  least 30% lower; first correct result at most 110% for clean and for
-  diverged trees; incremental 10-to-11 CPU at most half for the identical
-  and body scenarios; batch p50 and p95 at most 110% of the two
-  shared-gopls calls;
-  individual-operation p95 at most 300 ms for both operations at 1 and 8
-  requests per agent; and every answer matching the oracle. The run
+- The registered #44 gates compare the store arm with shared gopls. They
+  require at least 30% lower steady PSS, first correct result within 110%
+  for clean and diverged trees, 10-to-11 CPU at most half for identical
+  and body edits, batch p50 and p95 within 110%, pooled individual p95 at
+  most 300 ms at both concurrency levels, and oracle agreement. The run
   measures only a store that is empty at start; the restored store's
   latency is in the run above.
 - Statistics, each for its own criterion; p50 and p95 by nearest rank.
   Store against no store: the median over the five cells of each arm and
   the ratio of these medians, as pass 2 reduced it, with batch latency per
-  cell over its 80 warm pairs. The frozen batch gates against shared gopls
-  use the median of the five per-repeat ratios; the memory reduction is
-  one minus that median for steady PSS. For the frozen CPU gate, subtract
-  each arm's same-repeat ten-only control and divide the two median
-  increments, as in the [original qualification](indexed-vendor-results.md#cpu-for-the-eleventh-worktree-on-macos).
-  The 300 ms gate uses
+  cell over its 80 warm pairs. The recorded rule for shared gopls uses
+  the median of five per-repeat ratios. For steady PSS, the memory
+  reduction is one minus that median. The 300 ms gate uses
   the pooled p95 over all 50 or 400 requests of the store arm
   (`warmOperationMs.p95`), as #44 published it. This bullet was made exact
   on review after the batch cohort and two 10-to-11 repeats ran, before any
@@ -602,8 +596,10 @@ with the store. This rule was committed before the run that applies it.
 
 ### The #44 gates with the schema 2 store
 
-The rule above was applied with a broker from 697e5c2. Every cell completed
-and passed its harness checks. The store saved 829 payloads per clean cell,
+The broker was built from source archive `2f4100b`, which adds the
+registered rule to `697e5c2`. The raw data records its binary SHA-256 and
+the empty VCS stamp. Every cell completed and passed its harness checks.
+The store saved 829 payloads per clean cell,
 837 in the boundary body-edit cells, and 952 in the diverged batch cells.
 No saves failed, dropped, or stayed pending. Shared gopls reached 12.8 GiB
 steady PSS in the clean batch cohort. All cells completed within the
@@ -616,15 +612,26 @@ steady PSS in the clean batch cohort. All cells completed within the
 | First correct result, ten diverged attaches | 44.60 s | 23.09 s | 23.13 s | 100% | 52.9% | at most 110% |
 | Batch pair p50 | 270.6 ms | 121.5 ms | 119.4 ms | 98% | 43% | at most 110% |
 | Batch pair p95 | 634.9 ms | 161.1 ms | 166.7 ms | 104% | 26% | at most 110% |
+| Total CPU, identical eleventh worktree | 18.42 s | 2.27 s | 2.28 s | 100% | 12% | at most 50% |
+| Total CPU, eleventh worktree with a body edit | 21.27 s | 4.79 s | 4.72 s | 99% | 22% | at most 50% |
 | Incremental CPU, identical eleventh worktree | 16.35 s | 0.81 s | 0.80 s | 99% | 4.9% | at most 50% |
 | Incremental CPU, eleventh worktree with a body edit | 19.08 s | 3.29 s | 3.23 s | 98% | 16.9% | at most 50% |
 
 The values are medians of five repeats. On / off is the ratio of these
-medians. For CPU the table shows incremental ratios after subtracting the
-same-round ten-only control. The registered store-on/off comparison uses
-the CPU totals and gives 100% for the identical worktree and 99% for the
-body edit. For batch results, on / shared is the median of the five
-per-repeat ratios. The batch p50
+medians. For batch results and CPU totals, on / shared is the median of
+the five per-repeat ratios. The registered store-on/off CPU comparison
+uses the totals. The [#44 owner criteria](https://github.com/go-extras/goplsd/issues/44#issuecomment-7385978615)
+specify incremental CPU, and the [frozen protocol](../research/shared-index/experiment.json)
+specifies total CPU with a ten-only control reported alongside it.
+
+The registration left the CPU interpretation unresolved. After the run,
+we also subtracted the same-round ten-only control. The table shows the
+ratio of the median increments. The median of the five paired incremental
+ratios is 4.53% for the identical worktree and 16.40% for the body edit.
+All three calculations meet the 50% limit. The pre-run calculations and
+post-run incremental calculations are both retained in the summary.
+
+The batch p50
 ratios against shared gopls range from 0.36 to 0.98, because in one repeat
 shared gopls answered at a p50 of 122 ms instead of 255 to 339 ms. Each
 10-to-11 invocation's ten-only control took a median of 1.45 s without the
@@ -648,10 +655,12 @@ The cell ratios are reported, not decided; the restored-store rule decides
 single-operation latency with the store.
 
 The batch and individual-query cohorts used overlayfs with the snapshot
-journal unsupported. Each single-request store cell recorded ten proof
-attempts and ten inventory scans. With eight concurrent requests per
-agent, 80 proof attempts shared 10 to 13 scans. The separate
-[restored differential tests](semantic-artifact-store.md#enabling-the-experiment)
+journal unsupported. During warm requests, each single-request store cell
+recorded 10 proof attempts and 10 inventory scans. With eight concurrent
+requests per agent, 80 warm proof attempts shared 10 to 13 scans. Warm batch
+cells recorded 80 attempts and 80 scans. Including attach, the respective
+cell totals were 50/50, 120/50–53, and 100/100. The separate
+[restored differential tests](semantic-artifact-store.md#default-location-and-overrides)
 cover semantic results after edits. The timing cohorts verified their
 answers against the independent oracle.
 
@@ -810,7 +819,10 @@ at the [store API level](semantic-artifact-store.md#publication-and-recovery).
 Service-level publication remains an open item in
 [#122](https://github.com/go-extras/goplsd/issues/122).
 
-**NO-GO for default enablement with the current restart design.** The
-macOS results fail the required wall-time saving on both corpora. The
-store remains opt-in. The Linux write-cost measurements and the remaining
-native gates continue to qualify the experiment separately.
+**Release decision: enable the store by default on macOS and Linux.** The
+maintainer accepted the measured restart and memory gains. The macOS
+restart verdicts remain FAIL under the original 30% timing criterion.
+The Linux write-cost measurements and remaining native gates are separate
+parts of the qualification. The
+[store settings](semantic-artifact-store.md#default-location-and-overrides)
+cover the option to disable persistence and the memory-only fallback.

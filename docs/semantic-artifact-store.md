@@ -1,9 +1,9 @@
-# Experimental semantic artifact store
+# Persistent semantic artifact store
 
-Status: experimental and disabled by default. It is the second step of the
-#122 prototype, the SQLite-inline store in the
-[storage study's implementation plan](persistent-cache-storage-study.md#separately-authorized-implementation-plan).
-Lifecycle limits and the end-to-end decision are later steps.
+Indexed and hybrid sessions on macOS and Linux reuse package artifacts across
+daemon restarts through a local SQLite database. The
+[restart measurements](persistent-index-restart.md#end-to-end-decision-so-far)
+record the time, CPU, and memory effects on both platforms.
 
 [`internal/artifactstore`](../internal/artifactstore) keeps immutable package
 payloads and checkout roots in one SQLite database owned by one daemon. It
@@ -11,7 +11,26 @@ stores bytes: it does not interpret payloads and does not prove that they are
 current. The semantic artifact format checks each payload, and the caller's
 freshness checks decide whether a root may be used.
 
-## Enabling the experiment
+<a id="enabling-the-experiment"></a>
+
+## Default location and overrides
+
+Both `goplsd serve` and the installed user daemon open the store under
+`<runtime-dir>/artifacts` on macOS and Linux. The service creates that private
+directory if needed. If it cannot safely open the default store, it logs a
+warning, continues with memory-only analysis, and reports the reason under
+`artifactStoreUnavailable` in `goplsd status --json`. The next start retries it.
+
+Use `goplsd serve --no-artifact-store` for memory-only analysis. An installed
+service accepts `--no-artifact-store` on `daemon install` or `daemon update`.
+The installed setting stays in effect on subsequent updates, and
+`daemon update --no-artifact-store=false` restores the platform default.
+The `GOPLSD_ARTIFACT_STORE=off` environment setting also disables the default
+for a foreground service and lets benchmark harnesses run older brokers
+with the same environment.
+
+The existing custom-directory flag overrides the default location. Windows
+supports this explicit setting on a best-effort basis.
 
 ```sh
 mkdir -m 700 ~/.cache/goplsd/artifacts
@@ -19,22 +38,19 @@ goplsd serve --backend /path/to/gopls --backend-manifest /path/to/gopls.manifest
   --experimental-artifact-store ~/.cache/goplsd/artifacts
 ```
 
-The flag takes an existing private directory. The service opens the store
-before it accepts connections and fails to start if the store cannot be
-opened, for example because another service owns it or the directory is not
-private. The exception is a file system with no room for the store: the
-store only saves work, so the service then starts without it, logs a
-warning, and reports the reason as
-`artifactStoreUnavailable` in `goplsd status --json`. It tries the store
-again at the next start. Its namespace is the SHA-256 of the running
-executable, so every goplsd build gets its own database.
+The flag takes an existing private directory and can be used with the
+benchmark environment setting. An explicitly configured ownership or path
+failure stops startup. A full file system leaves the service operating
+with memory-only analysis and an `artifactStoreUnavailable` reason. The
+namespace is the SHA-256 of the running executable, so each goplsd build
+gets its own database.
 
 An upgrade can replace the executable's path while an older service still
 runs, and that service must not save under the new build's namespace. On
 Linux the service digests `/proc/self/exe`, which is the running image even
 after its path changed. On macOS it digests the file at the executable's path
 only if that file has the device and inode of the file mapping the program
-text, and fails to start otherwise. Windows does not let an upgrade overwrite
+text. An unidentifiable image cannot open the store. Windows does not let an upgrade overwrite
 a running executable, only rename it, and `os.Executable` keeps reporting the
 old path. There the service asks `GetMappedFileNameW` for the name of the file
 that maps the program text, which follows the rename, and digests the file it

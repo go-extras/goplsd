@@ -297,6 +297,10 @@ Ordinary saved-file changes can replace an indexed generation within the same
 session. Unchanged package artifacts stay available while the broker builds and
 validates the successor. The broker waits for prior result deliveries before
 replacing a generation and prunes unreferenced artifacts after publication.
+On macOS and Linux the broker also saves package artifacts to SQLite in
+`<runtime-dir>/artifacts` so a restarted daemon can restore them by key.
+The [artifact store guide](semantic-artifact-store.md#default-location-and-overrides)
+describes the memory-only fallback and how to opt out.
 Every latest indexed request validates the complete saved source scope of its
 own worktree, including selected `go.work` modules, local replacements, and
 directory membership outside Git. A stable file is unchanged when its

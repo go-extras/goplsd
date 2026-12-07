@@ -491,10 +491,11 @@ expected results were not validated. The
 [method-reference report](indexed-method-reference-results.md) records the
 current outcome and the separate product-level workload check.
 
-`internal/artifactstore` is the experimental SQLite store of the #122
-prototype. `serve --experimental-artifact-store DIR` enables it; it is off by
-default. The [artifact store notes](semantic-artifact-store.md) describe
-enabling it, ownership, publication order, recovery, the removal of other
+`internal/artifactstore` implements the SQLite cache enabled by default on
+macOS and Linux. Scale harnesses set `GOPLSD_ARTIFACT_STORE=off` for the
+memory-only control, and persistence arms pass an explicit private directory.
+The [artifact store notes](semantic-artifact-store.md) describe its settings,
+ownership, publication order, recovery, the removal of other
 builds' databases, a full file system, and what its tests do not cover yet.
 Its full-file-system tests skip unless `GOPLSD_TEST_SMALL_FILESYSTEM` names
 a directory on a small file system that they may fill.

@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/service"
 )
 
 func TestCaptureGoEnvironmentImportsOnlyDocumentedSettings(t *testing.T) {
@@ -48,6 +50,8 @@ func TestInstallPersistsGoEnvCachesForCleanLoginEnvironment(t *testing.T) {
 	fixture.manager.options.Go = goExecutable
 	fixture.manager.options.Environment = environment
 	fixture.manager.capture = CaptureGoEnvironment
+	disableArtifactStore := true
+	fixture.manager.options.DisableArtifactStore = &disableArtifactStore
 
 	_, err := fixture.manager.Install(t.Context())
 	c.Assert(err, qt.IsNil)
@@ -58,6 +62,7 @@ func TestInstallPersistsGoEnvCachesForCleanLoginEnvironment(t *testing.T) {
 		c.Check(values[key], qt.Equals, value)
 	}
 	c.Check(values["GOENV"], qt.Equals, "")
+	c.Check(values[service.ArtifactStoreEnv], qt.Equals, "off")
 	c.Check(state.Go, qt.Equals, goExecutable)
 	// A login-service process uses only the saved environment. A disabled
 	// GOENV proves it does not depend on reading the setup file a second time.
@@ -74,11 +79,13 @@ func TestInstallPersistsGoEnvCachesForCleanLoginEnvironment(t *testing.T) {
 		"GOCACHE":    filepath.Join(t.TempDir(), "updated-build-cache"),
 	}
 	writeIsolatedGoEnvironment(t, goExecutable, environment, updated)
+	fixture.manager.options.DisableArtifactStore = nil
 	_, err = fixture.manager.Update(t.Context())
 	c.Assert(err, qt.IsNil)
 	state, err = fixture.manager.load()
 	c.Assert(err, qt.IsNil)
 	values = environmentValues(state.Environment)
+	c.Check(values[service.ArtifactStoreEnv], qt.Equals, "off")
 	for key, value := range updated {
 		c.Check(values[key], qt.Equals, value)
 	}
@@ -88,9 +95,18 @@ func TestInstallPersistsGoEnvCachesForCleanLoginEnvironment(t *testing.T) {
 	state, err = fixture.manager.load()
 	c.Assert(err, qt.IsNil)
 	values = environmentValues(state.Environment)
+	c.Check(values[service.ArtifactStoreEnv], qt.Equals, "off")
 	for key, value := range configured {
 		c.Check(values[key], qt.Equals, value)
 	}
+
+	disableArtifactStore = false
+	fixture.manager.options.DisableArtifactStore = &disableArtifactStore
+	_, err = fixture.manager.Update(t.Context())
+	c.Assert(err, qt.IsNil)
+	state, err = fixture.manager.load()
+	c.Assert(err, qt.IsNil)
+	c.Check(environmentValues(state.Environment)[service.ArtifactStoreEnv], qt.Equals, "")
 }
 
 func isolatedGoEnvironment(t *testing.T) (string, []string, map[string]string) {

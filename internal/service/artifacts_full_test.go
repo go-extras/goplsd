@@ -44,6 +44,9 @@ func TestStatusReportsAnUnavailableArtifactStore(t *testing.T) {
 	index := indexStatus(t, s)
 	c.Assert(index.ArtifactStoreUnavailable, qt.Equals, "database or disk is full (13)")
 	c.Assert(index.ArtifactStore, qt.IsNil)
+	redacted, err := s.status(t.Context(), Request{}, true)
+	c.Assert(err, qt.IsNil)
+	c.Check(redacted.Index.ArtifactStoreUnavailable, qt.Equals, "unavailable")
 }
 
 // After a clean stop SQLite must create the WAL index again, which a full

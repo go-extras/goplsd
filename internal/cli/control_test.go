@@ -44,6 +44,18 @@ func TestExperimentalArtifactStoreBelongsToServe(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `--experimental-artifact-store requires serve`)
 }
 
+func TestNoArtifactStoreRequiresServe(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	opt, err := parse("serve", []string{"--no-artifact-store"})
+	c.Assert(err, qt.IsNil)
+	c.Check(opt.noArtifactStore, qt.IsTrue)
+	_, err = parse("mcp", []string{"--no-artifact-store"})
+	c.Check(err, qt.ErrorMatches, `--no-artifact-store requires serve`)
+	_, err = parse("serve", []string{"--no-artifact-store", "--experimental-artifact-store", "artifacts"})
+	c.Check(err, qt.ErrorMatches, `--no-artifact-store cannot be combined with --experimental-artifact-store`)
+}
+
 type observedWriteConn struct {
 	net.Conn
 	writing chan struct{}

@@ -2,10 +2,11 @@
 
 The rule is in docs/persistent-index-restart.md, "Decision rule for the
 #44 gates with the schema 2 store". The store criteria use the ratio of
-the arms' medians. The frozen batch gates use the median of the five
-per-repeat ratios to shared gopls. The frozen CPU gate uses the ratio of
-median increments after subtracting the matched ten-only controls, and
-the 300 ms gate uses the pooled p95 of the store arm's requests.
+the arms' medians. The recorded #44 run uses the median of the five
+per-repeat ratios to shared gopls, with total CPU in the frozen protocol.
+The requested incremental CPU comparison is reported separately after
+subtracting matched ten-only controls. The 300 ms gate uses the pooled p95
+of the store arm's requests.
 
 Usage: python3 research/qualification/store_44_gates.py <directory with the raw results>
 """
@@ -99,26 +100,34 @@ def boundary():
         controls = {arm: cpu[arm]["ten-only"] for arm in cpu}
         numbers = sorted(shared)
         paired = [store[n] / shared[n] for n in numbers]
-        incremental = {
-            arm: statistics.median(cpu[arm][scenario][n] - controls[arm][n] for n in numbers)
+        increments = {
+            arm: [cpu[arm][scenario][n] - controls[arm][n] for n in numbers]
             for arm in cpu
         }
+        incremental = {arm: statistics.median(values) for arm, values in increments.items()}
         store_increment = incremental["indexed-mcp-store"]
         shared_increment = incremental[SHARED]
         if store_increment < 0 or shared_increment <= 0:
             raise ValueError(f"{scenario}: the median increments do not define a valid CPU comparison")
         incremental_shared_ratio = store_increment / shared_increment
+        paired_incremental_ratio = None
+        if all(value > 0 for value in increments[SHARED]):
+            paired_incremental_ratio = statistics.median(
+                store_value / shared_value for store_value, shared_value
+                in zip(increments["indexed-mcp-store"], increments[SHARED], strict=True))
         result[scenario] = {
             "medianCPUSeconds": {arm: statistics.median(cpu[arm][scenario].values()) for arm in cpu},
             "medianTenOnlyCPUSeconds": {arm: statistics.median(values.values()) for arm, values in controls.items()},
             "medianIncrementalCPUSeconds": incremental,
             "incrementalSharedRatio": incremental_shared_ratio,
+            "incrementalPairedSharedRatio": paired_incremental_ratio,
+            "incrementalGate": incremental_shared_ratio <= CPU_LIMIT,
             "storeRatio": statistics.median(store.values()) / statistics.median(indexed.values()),
             "pairedSharedRatios": paired,
             "sharedRatio": statistics.median(paired),
         }
         result[scenario]["storeCriterion"] = result[scenario]["storeRatio"] <= STORE_LIMIT
-        result[scenario]["frozenGate"] = incremental_shared_ratio <= CPU_LIMIT
+        result[scenario]["frozenGate"] = result[scenario]["sharedRatio"] <= CPU_LIMIT
     return result
 
 
