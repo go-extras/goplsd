@@ -1,0 +1,101 @@
+name: Diagnostic installed artifact rollback
+
+on:
+  push:
+    branches: [codex/diag-installed-artifact-rollback]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+
+jobs:
+  installed-artifact-rollback:
+    name: Installed rollback with distinct binaries (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-amd64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+          - os: macos-15-intel
+            target: darwin-amd64
+          - os: macos-15
+            target: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.0.2
+        with:
+          go-version: 1.27.4
+          cache-dependency-path: go.sum
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: portable-input-${{ matrix.target }}
+          run-id: 47727452942
+          github-token: ${{ github.token }}
+          path: dist/previous
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: portable-input-${{ matrix.target }}
+          run-id: 47728462058
+          github-token: ${{ github.token }}
+          path: dist/current
+      - name: Verify and extract both packages
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+
+          target = os.environ["TARGET"]
+          for label in ("previous", "current"):
+              dist = Path("dist") / label
+              meta = json.loads((dist / f"package-{target}.json").read_text(encoding="utf-8"))
+              assert meta["target"].replace("/", "-") == target
+              subprocess.run(
+                  ["python3", "scripts/release.py", "extract", "--archive",
+                   str(dist / Path(meta["archive"]).name), "--sha256", meta["sha256"],
+                   "--destination", str(Path(os.environ["RUNNER_TEMP"]) / label)],
+                  check=True,
+              )
+          PY
+      - name: Prepare the isolated runner account's systemd manager
+        if: runner.os == 'Linux'
+        run: |
+          runner_uid="$(id -u)"
+          sudo -n systemctl start "user@$runner_uid.service"
+          export XDG_RUNTIME_DIR="/run/user/$runner_uid"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          systemctl --user show-environment >/dev/null
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >>"$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >>"$GITHUB_ENV"
+      - name: Verify installed upgrade, rollback and return
+        run: |
+          go mod download
+          export GOPROXY=off GOSUMDB=off
+          export GOPLSD_TEST_PLATFORM_LIFECYCLE=1
+          export GOPLSD_TEST_PREVIOUS_GOPLSD="$RUNNER_TEMP/previous/bin/goplsd"
+          export GOPLSD_TEST_GOPLSD="$RUNNER_TEMP/current/bin/goplsd"
+          export GOPLSD_TEST_PRIVATE_GOPLS="$RUNNER_TEMP/current/bin/gopls"
+          go test -json -count=1 -timeout=7m ./internal/userdaemon \
+            -run '^TestNativeUserDaemonLifecycle$' | tee dist/installed-rollback.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: installed-artifact-rollback-${{ matrix.target }}
+          path: dist/installed-rollback.jsonl
+          if-no-files-found: warn
+          retention-days: 30

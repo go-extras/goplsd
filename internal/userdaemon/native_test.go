@@ -40,6 +40,12 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	}
 	backend := os.Getenv("GOPLSD_TEST_PRIVATE_GOPLS")
 	c.Assert(filepath.IsAbs(binary) && filepath.IsAbs(backend), qt.IsTrue, qt.Commentf("packaged daemon and private backend must be selected"))
+	previous := os.Getenv("GOPLSD_TEST_PREVIOUS_GOPLSD")
+	distinctBuilds := previous != ""
+	if !distinctBuilds {
+		previous = binary
+	}
+	c.Assert(filepath.IsAbs(previous), qt.IsTrue)
 	goPath := os.Getenv("GO")
 	if goPath == "" {
 		var err error
@@ -48,6 +54,14 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
+	currentDigest, err := digestFile(ctx, binary)
+	c.Assert(err, qt.IsNil)
+	previousDigest, err := digestFile(ctx, previous)
+	c.Assert(err, qt.IsNil)
+	if distinctBuilds {
+		c.Assert(previousDigest, qt.Not(qt.Equals), currentDigest)
+		t.Logf("broker SHA-256: previous=%s current=%s", previousDigest, currentDigest)
+	}
 	parent, err := filepath.EvalSymlinks(os.TempDir())
 	c.Assert(err, qt.IsNil)
 	runtimeDir := filepath.Join(parent, "gdi-"+rand.Text()[:10])
@@ -81,7 +95,7 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 		data, err := nativeCLI(cleanup, binary, "daemon", "uninstall", "--install-dir", installDir)
 		c.Check(err, qt.IsNil, qt.Commentf("owned service cleanup: %s", data))
 	})
-	installArgs := []string{"daemon", "install", "--install-dir", installDir, "--service-dir", serviceDir, "--runtime-dir", runtimeDir, "--config-dir", configDir, "--executable", binary, "--backend", backend, "--backend-manifest", backend + ".manifest.json", "--go", goPath, "--json"}
+	installArgs := []string{"daemon", "install", "--install-dir", installDir, "--service-dir", serviceDir, "--runtime-dir", runtimeDir, "--config-dir", configDir, "--executable", previous, "--backend", backend, "--backend-manifest", backend + ".manifest.json", "--go", goPath, "--json"}
 	// Mark before invoking: a failed registration may retain verified files,
 	// and cleanup must still remove only this fixture's uniquely named job.
 	installed = true
@@ -93,6 +107,9 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	c.Assert(json.Unmarshal(invoke("daemon", "doctor", "--install-dir", installDir, "--json"), &initial), qt.IsNil)
 	c.Assert(initial.Ready, qt.IsTrue)
 	c.Assert(initial.Go, qt.Equals, goPath)
+	installedDigest, err := digestFile(ctx, initial.Executable)
+	c.Assert(err, qt.IsNil)
+	c.Assert(installedDigest, qt.Equals, previousDigest)
 	storeEnabled := runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 	profiles := map[string]project.Profile{"default": {}}
 	if storeEnabled {
@@ -105,7 +122,7 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	invoke("project", "add", "--config", config, "--runtime-dir", runtimeDir, "--json")
 	nativeSemantic(t, ctx, binary, runtimeDir, fixture)
 	if storeEnabled {
-		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, false)
+		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, false, "install")
 	}
 	// A whitespace-only change to valid backend provenance creates a distinct
 	// immutable installation without changing either signed executable. This
@@ -123,10 +140,13 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	c.Assert(json.Unmarshal(invoke("daemon", "status", "--install-dir", installDir, "--json"), &upgraded), qt.IsNil)
 	c.Assert(upgraded.Ready, qt.IsTrue)
 	c.Assert(upgraded.Executable, qt.Not(qt.Equals), initial.Executable)
+	installedDigest, err = digestFile(ctx, upgraded.Executable)
+	c.Assert(err, qt.IsNil)
+	c.Assert(installedDigest, qt.Equals, currentDigest)
 	verifyNativeInstalledAuthentication(t, ctx, upgraded.Executable)
 	nativeSemantic(t, ctx, binary, runtimeDir, fixture)
 	if storeEnabled {
-		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, true)
+		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, !distinctBuilds, "update")
 	}
 	invoke("daemon", "rollback", "--install-dir", installDir, "--json")
 	var restored Status
@@ -135,13 +155,27 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	verifyNativeInstalledAuthentication(t, ctx, restored.Executable)
 	nativeSemantic(t, ctx, binary, runtimeDir, fixture)
 	if storeEnabled {
-		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, true)
+		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, true, "rollback")
+		if distinctBuilds {
+			invoke("daemon", "rollback", "--install-dir", installDir, "--json")
+			var returned Status
+			c.Assert(json.Unmarshal(invoke("daemon", "status", "--install-dir", installDir, "--json"), &returned), qt.IsNil)
+			c.Assert(returned.Ready, qt.IsTrue)
+			c.Assert(returned.Executable, qt.Equals, upgraded.Executable)
+			nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, true, "return")
+		}
 	}
 	invoke("daemon", "stop", "--install-dir", installDir, "--json")
 	c.Assert(stoppedLocks(runtimeDir), qt.IsNil)
+	if distinctBuilds && storeEnabled {
+		databases, err := filepath.Glob(filepath.Join(runtimeDir, "artifacts", "artifacts-*.db"))
+		c.Assert(err, qt.IsNil)
+		c.Assert(databases, qt.HasLen, 2)
+		t.Log("two artifact namespaces retained after both builds stopped")
+	}
 	invoke("daemon", "start", "--install-dir", installDir, "--json")
 	if storeEnabled {
-		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, true)
+		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, true, "restart")
 	}
 	invoke("daemon", "uninstall", "--install-dir", installDir, "--json")
 	installed = false
@@ -234,7 +268,7 @@ func nativeSemantic(t *testing.T, ctx context.Context, binary, runtimeDir, root 
 
 // The native job changes the installation path on update while keeping the
 // broker image identical, so each new process can restore the same namespace.
-func nativeIndexedArtifact(t *testing.T, ctx context.Context, binary, runtimeDir, root string, restored bool) {
+func nativeIndexedArtifact(t *testing.T, ctx context.Context, binary, runtimeDir, root string, restored bool, phase string) {
 	t.Helper()
 	c := qt.New(t)
 	// #nosec G204 G702 -- Explicitly selected packaged binary and owned fixture.
@@ -276,6 +310,7 @@ func nativeIndexedArtifact(t *testing.T, ctx context.Context, binary, runtimeDir
 	c.Assert(index.ArtifactStoreUnavailable, qt.Equals, "")
 	c.Assert(index.ArtifactStore, qt.IsNotNil)
 	c.Assert(index.StoreErrors, qt.Equals, 0)
+	t.Logf("artifact phase %s: checks=%d hits=%d misses=%d errors=%d", phase, index.TypeChecks, index.StoreHits, index.StoreMisses, index.StoreErrors)
 	if restored {
 		c.Assert(index.StoreHits, qt.Equals, 1)
 		c.Assert(index.TypeChecks, qt.Equals, 0)
