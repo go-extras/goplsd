@@ -125,6 +125,20 @@ type artifact struct {
 	exports       []byte
 	facts         factIndex
 	headers       map[string]watch.GoHeader
+	// pinned holds the verified source of a package outside the checkout
+	// that only its source can export. An importer checks it again from
+	// these bytes: the files may change after the inventory observed them,
+	// and a pinned context does not read them again.
+	pinned []source
+}
+
+// pinSources returns the read sources of a package for artifact.pinned.
+func pinSources(sources []source) []source {
+	pinned := make([]source, len(sources))
+	for i, src := range sources {
+		pinned[i] = source{name: src.name, data: src.data}
+	}
+	return pinned
 }
 
 type countingReader struct {
@@ -341,6 +355,11 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 
 func (b *packageBatch) importSource(dependency *artifact, path string) (packageVersion, error) {
 	if version, ok := b.sourceImports[path]; ok {
+		if dependency != nil && dependency.pinned != nil {
+			// The artifact key covers these bytes.
+			version.sources = dependency.pinned
+			return version, nil
+		}
 		err := b.readSources(version.sources)
 		return version, err
 	}
@@ -458,6 +477,9 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 		}
 	}
 	b.stats.elapsed("export-serialization", start)
+	if result.sourceExports && strings.HasPrefix(version.identity.Directory, "external:") {
+		result.pinned = pinSources(version.sources)
+	}
 	// Only a local package's importer key uses the digest.
 	if !result.sourceExports && !strings.HasPrefix(version.identity.Directory, "external:") {
 		if err := b.digestAPI(version.input.ImportPath, pkg); err != nil {
