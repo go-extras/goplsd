@@ -201,6 +201,52 @@ and [validated summary](../research/qualification/results/indexed-vendor-post-di
 
 ![Original-profile diverged worktree comparison on macOS](scale-figures/indexed-vendor-post-diverged-darwin-arm64.svg)
 
+### Ten diverged worktrees on an idle host
+
+The two series above ran the `v0.1.1-rc.3` broker on a heavily loaded 11-CPU
+host. An otherwise idle macOS host is the reference for the warm batch p50
+verdict in [#228](https://github.com/go-extras/goplsd/issues/228). This series
+repeated the diverged workload on an Apple Silicon host with 18 logical CPUs and
+48 GiB of memory, without other benchmark work. `goplsd` and the private backend
+were built from master at `21df37f` with Go 1.27.4, and the native oracle was
+recorded with that backend. The artifact store was off. Worktree edits, caches,
+descriptor limit, and rounds were as in the previous series. The benchmark's
+own processes raised the one-minute load to 22.64 at the start of the first
+cell and 12.74 at the end of the last; the fifteen-minute average was 1.39
+before setup.
+
+| Arm | Ten initializations and probes, median s | Pooled warm p50 / p95, ms | Steady physical footprint, median MiB | Warm product CPU, median s |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed batch | 95.33 | 150.26 / 183.97 | 517.27 | 4.89 |
+| Retained shared gopls | 107.09 | 121.22 / 454.06 | 11,043.90 | 5.61 |
+
+All 1,000 query pairs matched the oracle, including 400 warm pairs per arm.
+Indexed batch answered warm requests more slowly at the median and faster at
+p95. On the loaded host it was faster at both. The two series differ in host
+hardware, load, and broker revision, so this comparison does not attribute
+the reversal to any one of them. The pooled warm p50 was 124.0% of shared gopls. The paired statistic of
+#228 takes the nearest-rank warm p50 of each cell and the median of the five
+per-round ratios: 131.6%, from ratios of 1.374, 1.357, 1.316, 1.147, and 1.108.
+The pooled p95 was 40.5% of shared gopls, and the paired p95 51.7%.
+
+| Round | First arm | Indexed initialization and probes, s | Shared gopls initialization and probes, s | Indexed / shared attach CPU, s |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Indexed batch | 95.33 | 110.74 | 88.85 / 193.10 |
+| 2 | Shared gopls | 96.79 | 107.09 | 86.08 / 184.14 |
+| 3 | Indexed batch | 96.41 | 110.99 | 86.52 / 200.74 |
+| 4 | Shared gopls | 88.82 | 104.02 | 75.77 / 171.24 |
+| 5 | Indexed batch | 87.74 | 99.84 | 73.77 / 162.83 |
+
+The first use of the diverged paths took 86.1% of the shared gopls time, and
+every later round also met the 110% limit. Each indexed round recorded 20 metadata jobs,
+864 type checks, and 100 inventory scans. The highest sampled process used 215
+of its 224 descriptors.
+
+[Sanitized raw cells](../research/qualification/results/indexed-vendor-idle-diverged-darwin-arm64.json.gz)
+and [validated summary](../research/qualification/results/indexed-vendor-idle-diverged-darwin-arm64-summary.json).
+
+![Original-profile diverged worktree comparison on an idle macOS host](scale-figures/indexed-vendor-idle-diverged-darwin-arm64.svg)
+
 ### CPU for the eleventh worktree on macOS
 
 Five alternating rounds measured a ten-worktree background control, one extra
@@ -484,9 +530,9 @@ a pre/post comparison with the same cache coverage at new paths.
 | Frozen criterion | Observed result |
 | --- | --- |
 | At least 30% less steady product memory | Indexed used at least 95.1% less steady memory in every cohort's reported median, using physical footprint on macOS and PSS on Linux. The overlayfs clean control had four complete paired memory observations. |
-| First correct answers within 110% of shared gopls | The five-round attach-and-probe median met the limit for every clean and diverged cohort. The first use of new diverged paths exceeded it on macOS, Linux tmpfs, and Linux overlayfs. |
+| First correct answers within 110% of shared gopls | The five-round attach-and-probe median met the limit for every clean and diverged cohort. The first use of new diverged paths exceeded it on macOS, Linux tmpfs, and Linux overlayfs at `ffd3255`. On the idle macOS host, master `21df37f` met it with 86.1%. |
 | At most half the incremental CPU for the eleventh worktree | Indexed used 6.2% and 13.6% of the shared median increment on macOS, and 6.9% and 16.6% on Linux tmpfs, for the identical and function-body edit cases respectively. |
-| Batch p50 and p95 within 110% of shared gopls | Both percentiles met the limit for clean and diverged cohorts on macOS and on both Linux filesystems. |
+| Batch p50 and p95 within 110% of shared gopls | Both percentiles met the limit for clean and diverged cohorts on the loaded macOS host and on both Linux filesystems. On the otherwise idle macOS host that is the reference for the warm batch p50 verdict in #228, the diverged p50 of master `21df37f` exceeded it: 131.6% as the median paired ratio and 124.0% pooled. The p95 met it. [#228](https://github.com/go-extras/goplsd/issues/228) tracks the gap. |
 | Individual definition and references p95 at most 300 ms | All one- and eight-request cohorts met the limit. The highest indexed p95 was 163.52 ms on macOS and 248.83 ms on Linux tmpfs. |
 | Differential correctness and explicit refusals | The timed responses matched the independent native oracle. The [qualified native jobs](https://github.com/go-extras/goplsd/actions/runs/47646486367/attempts/2) cover indexed edit scenarios and vendor comparisons, including refusal of invalid settings. |
 

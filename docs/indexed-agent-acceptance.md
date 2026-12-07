@@ -2,7 +2,9 @@
 
 ## Decision
 
-The saved-file indexed agent path meets all six criteria frozen in issue #44.
+The saved-file indexed agent path met all six criteria frozen in issue #44 in
+the acceptance measurements below. One of them has failed since on the
+reference host; see the note after the table.
 Performance optimization stops at this boundary. The supported workload is ten
 agents in ten linked worktrees of one large repository, with no editor, using
 production `goplsd mcp --indexed`. One retained shared gopls daemon is the
@@ -13,9 +15,15 @@ acceptance baseline; independent gopls processes are a reference control.
 | Memory | At least 30% below shared gopls | 95.5% lower on macOS; 96.0% lower on Linux | Pass |
 | First correct result | No more than 110% of shared gopls for clean and diverged trees | Faster than shared gopls in both qualified scenarios | Pass |
 | 10-to-11 CPU | At least 2x lower for an identical tree and a body edit | 3.5x to 90.7x lower across macOS and Linux | Pass |
-| Definition plus references | One indexed batch p50 and p95 no more than 110% of two shared-gopls calls | 2.2% to 99.3% of shared gopls | Pass |
+| Definition plus references | One indexed batch p50 and p95 no more than 110% of two shared-gopls calls | 2.2% to 99.3% of shared gopls | Pass at acceptance; p50 exceeded on the idle macOS host at `21df37f` ([#228](https://github.com/go-extras/goplsd/issues/228)) |
 | Individual operations | Definition and references p95 no more than 300 ms at one and eight requests per agent | Frozen gate: 168.55 to 263.27 ms; current noisy rerun: 23.60 to 412.19 ms, with no repeatable candidate regression in the same-host A/B | Pass; noisy rerun disclosed below |
 | Differential correctness | Fresh, isolated, complete results or an explicit refusal | All supported cases match gopls; unsupported generic method references are refused | Pass |
+
+A later run of master `21df37f` on an otherwise idle macOS host, the reference
+for the warm batch p50 verdict in #228, exceeded the batch p50 limit for
+diverged worktrees. See
+the [vendor profile qualification](indexed-vendor-results.md#ten-diverged-worktrees-on-an-idle-host)
+and [#228](https://github.com/go-extras/goplsd/issues/228).
 
 The criteria were recorded publicly before the remaining measurements and were
 not changed after results were known. Latency and CPU measurements used five
