@@ -289,8 +289,9 @@ func TestStoredGraphOutsideTheCurrentModulesIsNotInventoried(t *testing.T) {
 	writeDeclarationFixture(t, root, "go.mod", strings.Replace(string(module), filepath.ToSlash(former), filepath.ToSlash(current), 1))
 
 	// A contradicted guess would count a miss; a refused one is not made.
+	// Discovery establishes the replacement scope before listing exports.
 	work, saved, got := graphLifetime(t, store, root)
-	if work.StoredGraphs != 0 || work.StoredGraphMisses != 0 || work.MetadataJobs != 1 || saved.GraphsSaved != 1 {
+	if work.StoredGraphs != 0 || work.StoredGraphMisses != 0 || work.MetadataJobs != 2 || saved.GraphsSaved != 1 {
 		t.Fatalf("restart after the replacement moved %+v saved %+v", work, saved)
 	}
 	if len(got) != 1 || !watch.Within(current, strings.TrimPrefix(got[0].File, "external:")) {
