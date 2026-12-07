@@ -21,4 +21,8 @@ func (*bulkDirectoryProof) matchesDeepTree(context.Context, *os.Root, fs.FileInf
 	return false
 }
 
+func (*bulkDirectoryProof) openVerifiedDeepChild(context.Context, *os.Root, string, fs.FileMode, *reuseManifest, map[string]Fingerprint, int, time.Time) (*os.File, fs.FileInfo) {
+	return nil, nil
+}
+
 func (*bulkDirectoryProof) canMatchDeep(*reuseManifest, int) bool { return false }

@@ -98,4 +98,81 @@ func TestDeepBulkProofExercisesStableProductionInventory(t *testing.T) {
 	if err != nil || after.Revision == current.Revision {
 		t.Fatalf("stable size change was not observed: revision=%q error=%v", after.Revision, err)
 	}
+
+	t.Run("child binding changes after the bulk walk", func(t *testing.T) {
+		testDeepBulkChildBinding(t, root, baseline)
+	})
+}
+
+func testDeepBulkChildBinding(t *testing.T, root string, snapshot Snapshot) {
+	t.Helper()
+	const name = "package-01"
+	path := filepath.Join(root, name)
+	index := -1
+	for candidate, node := range snapshot.reuseTree.nodes {
+		if node.path == path {
+			index = candidate
+			break
+		}
+	}
+	if index < 0 {
+		t.Fatal("missing child directory in snapshot")
+	}
+	parent, err := safefs.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := parent.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	cache := reuseParentCache{manifest: snapshot.reuseTree}
+	stream, opened := cache.bulk.openVerifiedDeepChild(t.Context(), parent, name, snapshot.Entries[path].Mode,
+		snapshot.reuseTree, snapshot.Entries, index, time.Now().Add(-sourceModTimeCutoff))
+	if stream == nil {
+		t.Fatal("stable child directory failed the bulk proof")
+	}
+	t.Cleanup(func() {
+		if err := stream.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if !cache.validateChildBinding(parent, name, opened) {
+		t.Fatal("stable child directory failed the name check")
+	}
+	moved := filepath.Join(root, "moved-package")
+	if err := os.Rename(path, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Base(moved), path); err != nil {
+		t.Fatal(err)
+	}
+	if cache.validateChildBinding(parent, name, opened) {
+		t.Fatal("accepted a symlink to the already verified directory")
+	}
+	cache.bulk = bulkDirectoryProof{}
+	if cache.validateNode(t.Context(), parent, snapshot.Entries, index) {
+		t.Fatal("reused a manifest directory replaced by a symlink")
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(path, os.DirFS(moved)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, opened.Mode().Perm()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, opened.ModTime(), opened.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := parent.Lstat(name)
+	if err != nil || !cache.validateDirectoryFence(opened, copied) || os.SameFile(opened, copied) {
+		t.Fatalf("replacement does not have the same directory metadata and a distinct identity: %v", err)
+	}
+	if cache.validateChildBinding(parent, name, opened) {
+		t.Fatal("accepted a different inode with the verified directory's metadata")
+	}
 }
