@@ -166,12 +166,12 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	start := time.Now()
 	defer stats.elapsed("metadata-load", start)
 	stats.MetadataJobs++
-	// #nosec G204 -- Callers verify the Go SDK executable; package metadata is queried with explicit arguments and no shell.
 	// Go lists the dependencies of each main package with a default.pgo
 	// profile once more, as "path [main]", when it builds several main
 	// packages. Those variants have the same types; gopls does not load them
 	// either (golang/go#60456).
-	arguments := []string{"list", "-deps", "-export", "-pgo=off", "-json=Name,ImportPath,ForTest,Dir,Export,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors"}	
+	// #nosec G204 -- Callers verify the Go SDK executable; package metadata is queried with explicit arguments and no shell.
+	arguments := []string{"list", "-deps", "-pgo=off"}
 	if exports {
 		arguments = append(arguments, "-export")
 	}
