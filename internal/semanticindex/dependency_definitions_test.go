@@ -54,7 +54,7 @@ func TestDependencyDefinitionRefusesUnavailablePinnedSource(t *testing.T) {
 			writeDeclarationFixture(t, dependency, "provider.go", provider)
 			snapshot := attachDependencyFixture(t, engine, root)
 			payload := snapshot.base[path].artifact
-			if payload == nil || payload.compilerExport == "" || payload.dependency == nil {
+			if payload == nil || payload.compilerExport == "" && !payload.exportPending || payload.dependency == nil {
 				t.Fatal("expected compiler exports with an unloaded dependency declaration memo")
 			}
 			navigator := snapshot.dependencyNavigation

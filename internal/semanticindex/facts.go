@@ -116,11 +116,14 @@ type artifact struct {
 	importerKey    string
 	sourceExports  bool
 	compilerExport string
-	key            string
-	local          string
-	exports        []byte
-	facts          factIndex
-	headers        map[string]watch.GoHeader
+	// exportPending marks a dependency loaded from a compiler export that
+	// its discovery deferred; packageBatch.compilerExport finds it.
+	exportPending bool
+	key           string
+	local         string
+	exports       []byte
+	facts         factIndex
+	headers       map[string]watch.GoHeader
 }
 
 type countingReader struct {
@@ -237,6 +240,9 @@ type packageBatch struct {
 	declarationsOnly bool
 	importFailed     bool
 	readDependency   func(*artifact, string) (packageVersion, error)
+	// compilerExport returns the export file of the pending dependency at
+	// path, or "" when there is none and its source must be checked.
+	compilerExport func(path string) (string, error)
 }
 
 type importer struct {
@@ -284,8 +290,18 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 		delete(b.sourceImports, path)
 		return pkg, err
 	}
-	if dependency.compilerExport != "" {
-		file, err := os.Open(dependency.compilerExport)
+	export := dependency.compilerExport
+	if export == "" && dependency.exportPending && b.compilerExport != nil {
+		var err error
+		if export, err = b.compilerExport(path); err != nil {
+			return nil, err
+		}
+	}
+	if export == "" && dependency.exportPending {
+		return b.loadSourceFallback(path, start, errors.New("dependency has no compiler export"))
+	}
+	if export != "" {
+		file, err := os.Open(export) // #nosec G304 -- go list reported this compiler export for the build's graph.
 		if err != nil {
 			return b.loadSourceFallback(path, start, err)
 		}
