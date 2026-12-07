@@ -443,15 +443,12 @@ func TestRestoreWithoutAnySetOfPayloadsChecksOnlyThose(t *testing.T) {
 	}
 }
 
-// An untyped float read back from export data is a binary float: rounded
-// to 512 bits if its exact value is a fraction like one third, and held as a
-// binary float even if it is exact, like one half, so arithmetic on it
-// rounds. A package that derives its own constant from it can compute
-// another value than the same package checked with its import, and its
-// importers are checked again rather than restored with facts computed from
-// the source value.
-func TestRestoredUntypedConstantChecksItsImporters(t *testing.T) {
-	for _, value := range []string{"1.0 / 3", "0.5"} {
+// Export data records an untyped float's exact representation, so a package
+// that derives its own constant from a restored one computes what it
+// computes with its import checked. Its importers keep their keys and are
+// restored.
+func TestRestoredUntypedConstantKeepsItsImporters(t *testing.T) {
+	for _, value := range []string{"1.0 / 3", "0.5", "real(1i)", "real(1<<90 + 1i)"} {
 		t.Run(value, func(t *testing.T) {
 			dir := writeChain(t, map[string]string{
 				"go.mod": chainFiles["go.mod"],
@@ -465,7 +462,7 @@ func TestRestoredUntypedConstantChecksItsImporters(t *testing.T) {
 			maps.Copy(partial.payloads, store.payloads)
 			delete(partial.payloads, keys["example.test/chain/p"])
 			work, restored := storeLifetime(t, partial, dir)
-			if work.TypeChecks != 2 || restored["example.test/chain/r"] == keys["example.test/chain/r"] {
+			if work.TypeChecks != 1 || restored["example.test/chain/r"] != keys["example.test/chain/r"] {
 				t.Fatalf("restore without p: %d type checks, r's key changed %v", work.TypeChecks,
 					restored["example.test/chain/r"] != keys["example.test/chain/r"])
 			}
@@ -473,10 +470,11 @@ func TestRestoredUntypedConstantChecksItsImporters(t *testing.T) {
 	}
 }
 
-// Export data rounds an untyped float to 512 bits, and the two values below
-// round alike. An importer computing 1/(Y-1.0/3) divides by zero with the
-// first and accepts the second, so an edit between them must check every
-// importer again.
+// The legacy gcexportdata export rounds an untyped float to 512 bits, and
+// the two values below round alike there; local exports keep the exact value.
+// An importer computing 1/(Y-1.0/3) divides by zero with the first and
+// accepts the second, so an edit between them must check every importer
+// again.
 func TestConstantEditBelowFloatPrecisionChecksItsImporters(t *testing.T) {
 	files := map[string]string{
 		"go.mod": chainFiles["go.mod"],

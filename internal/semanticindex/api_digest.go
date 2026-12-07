@@ -306,10 +306,9 @@ func (w *apiWriter) typeName(obj *types.TypeName, t types.Type) {
 // constant writes a constant's exact value. An untyped float keeps its
 // representation: arithmetic on a fraction is exact and on a binary float it
 // rounds, so importers can compute different results from the same value.
-// A float constant computed from a restored import starts from the binary
-// value in export data rather than the fraction its source gives, so its
-// importers miss the store. A typed float is rounded to its type after every
-// operation, so only its value counts.
+// Local exports record an exported untyped float's exact representation,
+// so a restored package spells it as its source does. A typed float is
+// rounded to its type after every operation, so only its value counts.
 func (w *apiWriter) constant(typ types.Type, value constant.Value) {
 	w.int(int64(value.Kind()))
 	basic, isBasic := typ.Underlying().(*types.Basic)

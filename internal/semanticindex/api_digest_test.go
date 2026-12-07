@@ -79,8 +79,8 @@ func TestAPIDigestFollowsWhatImportersSee(t *testing.T) {
 		{"unexported method", "func (T) unexported() {}", "func (T) unexported() {}\n\nfunc (T) other() {}", true},
 		{"pointer receiver", "func (T) unexported() {}", "func (*T) unexported() {}", true},
 		{"constant value", "1.0 / 3", "2.0 / 3", true},
-		// Both values round to the same 512 bits, as in export data, but an
-		// importer computing 1/(K-1.0/3) accepts only one of them.
+		// Both values round to the same 512 bits in the legacy gcexportdata
+		// export, but an importer computing 1/(K-1.0/3) accepts only one.
 		{"constant value below 512 bits", "1.0 / 3", "1.0/3 + 0x1p-600", true},
 		{"constraint", "~int | ~string", "~int", true},
 		{"alias target", "type A = G[int]", "type A = G[string]", true},

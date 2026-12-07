@@ -22,7 +22,7 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-const goldenArtifactPath = "testdata/artifact-format-v1.hex"
+const goldenArtifactPath = "testdata/artifact-format-v2.hex"
 
 // goldenArtifact uses every field of the format. Its payload is fixed by
 // goldenArtifactPath.
@@ -167,7 +167,7 @@ func TestArtifactFormatRefusesDamagedPayloads(t *testing.T) {
 	}
 
 	body := golden[:len(golden)-sha256.Size]
-	for _, version := range []uint16{0, 2, 0xffff} {
+	for _, version := range []uint16{0, 1, 0xffff} {
 		future := slices.Clone(body)
 		binary.LittleEndian.PutUint16(future[versionAt:], version)
 		refused("another version", resign(future), errArtifactVersion)

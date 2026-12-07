@@ -1,6 +1,6 @@
 # Semantic artifact format
 
-Status: version 1. The engine restores and saves payloads through an
+This document describes version 2. The engine restores and saves payloads through an
 optional persister, which the service configures only with the
 [persistent artifact store](semantic-artifact-store.md#default-location-and-overrides).
 It is the first step of the #122 prototype, the canonical artifact format in the
@@ -49,7 +49,7 @@ The body holds, in order:
    bit 1 when a dependency source follows, and bit 2 when facts follow;
 3. the compiler export path, which is empty unless the package was imported
    from compiler export data;
-4. the Go export data;
+4. the Go export data, optionally preceded by the exact untyped-constant records described below;
 5. the Go header proofs, a map from logical file name to the proved length
    and digest;
 6. the dependency source, if flagged: its directory; its module, with at most
@@ -67,6 +67,32 @@ by position. A restored index therefore shares them as a built one does.
 
 Only the postings layout, which the product uses, is represented. Encoding
 the plain or the uncompressed dense layout of the tests fails.
+
+### Untyped constant records
+
+The ordinary indexed Go export stores floating-point constants as binary
+values. Restoring an untyped rational through that format changes how
+`go/types` evaluates later constant expressions. For example, an exact
+zero can become a small nonzero value, changing an array length or causing
+a valid importer to fail its type check.
+
+A local export with these declarations starts with the byte `r`, the
+package name, and a count. Each record contains the exported name, the
+physical declaration file, line and column, a flag for complex values,
+and one or two numeric components. A component records its representation
+as a decimal integer, a reduced fraction, or a hexadecimal binary float
+with its precision. The ordinary indexed export follows the records. The
+decoder inserts the precise constants in the incomplete package scope
+before decoding the remaining declarations into that same scope. If an
+exact number exceeds the record's bounds, the index keeps the package's
+checked facts and imports its types from source when needed.
+
+Compiler archives are read directly because Go's unified export format
+already preserves rational constants.
+
+The same local export bytes are used for in-memory reuse and SQLite
+restore. Indexed navigation still reads physical declaration ranges
+from the saved facts.
 
 ## Reading a payload
 
@@ -124,9 +150,9 @@ start tries again.
 ## Changing the format
 
 Any change to the body or to the meaning of a field needs a new version. The
-golden vector test fails for any change to version 1 bytes. A new version
-records its own vector, and a version 1 payload is then refused and its package
-recomputed. The fuzz test signs arbitrary bodies, so it exercises the
+golden vector test freezes the bytes for the current version. A new version
+records its own vector. Version 1 payloads are refused and their packages
+are recomputed. The fuzz test signs arbitrary bodies, so it exercises the
 structural checks instead of the digest. Every body it accepts must encode
 again and decode to an equal artifact.
 
