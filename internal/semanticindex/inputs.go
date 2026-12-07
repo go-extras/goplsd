@@ -157,10 +157,15 @@ type limitedOutput struct {
 	buffer   bytes.Buffer
 	max      int64
 	exceeded bool
+	truncate bool
 }
 
 func (w *limitedOutput) Write(data []byte) (int, error) {
 	if w.max > 0 && int64(len(data)) > w.max-int64(w.buffer.Len()) {
+		if w.truncate {
+			_, _ = w.buffer.Write(data[:max(0, w.max-int64(w.buffer.Len()))])
+			return len(data), nil
+		}
 		w.exceeded = true
 		return 0, ErrInputBudget
 	}
@@ -548,7 +553,9 @@ func runGoList(ctx context.Context, goPath, root string, environment, arguments 
 	command.Env = environment
 	commandStart := time.Now()
 	var stdout = limitedOutput{max: maxBytes}
-	var stderr = limitedOutput{max: 8192}
+	// A dry run prints the commands it would execute. Drain the output but
+	// bound retained diagnostics just like any other Go command.
+	var stderr = limitedOutput{max: 8192, truncate: slices.Contains(arguments, "-n")}
 	command.Stdout, command.Stderr = &stdout, &stderr
 	command.WaitDelay = time.Second
 	err := command.Run()

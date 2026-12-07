@@ -202,7 +202,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		// The manager has already observed the checkout. The external scope
 		// must also be observed before the authoritative export listing starts.
 		if !exports {
-			discovery.exportListing = e.listExports(ctx, p, discovery.external, discovery.inputs)
+			discovery.exportListing = e.listExports(ctx, p, discovery.external, discovery.inputs, order)
 		}
 		return discovery, nil
 	}

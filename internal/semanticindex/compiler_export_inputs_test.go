@@ -19,17 +19,20 @@ func TestObservedExportsRejectDependencyChange(t *testing.T) {
 		t.Skip("the Go wrapper is a shell script")
 	}
 	t.Run("filtered attach", func(t *testing.T) {
-		checkObservedExportOrder(t, Workspace{FilterDirectories: true}, false)
+		checkObservedExportOrder(t, Workspace{FilterDirectories: true}, false, true)
 	})
 	t.Run("first deferred attach", func(t *testing.T) {
-		checkObservedExportOrder(t, Workspace{}, false)
+		checkObservedExportOrder(t, Workspace{}, false, true)
+	})
+	t.Run("first deferred attach without a store", func(t *testing.T) {
+		checkObservedExportOrder(t, Workspace{}, false, false)
 	})
 	t.Run("stored graph restart", func(t *testing.T) {
-		checkObservedExportOrder(t, Workspace{}, true)
+		checkObservedExportOrder(t, Workspace{}, true, true)
 	})
 }
 
-func checkObservedExportOrder(t *testing.T, workspace Workspace, seed bool) {
+func checkObservedExportOrder(t *testing.T, workspace Workspace, seed, withStore bool) {
 	t.Helper()
 	root, engine := declarationTestIndex(t)
 	toolchain, err := toolchainEnvironment()
@@ -75,6 +78,8 @@ func checkObservedExportOrder(t *testing.T, workspace Workspace, seed bool) {
 	script := fmt.Sprintf("#!/bin/sh\nset -e\nfor argument in \"$@\"; do\n  if [ \"$argument\" = -export ] && [ -f %q ]; then\n    %q \"$@\" > %q\n    mv %q %q\n    cat %q\n    exit 0\n  fi\ndone\nexec %q \"$@\"\n", filepath.Join(wrapperDir, "new.txt"), goExe,
 		filepath.Join(wrapperDir, "old-export.json"), filepath.Join(wrapperDir, "new.txt"), filepath.Join(dependency, "provider.go"),
 		filepath.Join(wrapperDir, "old-export.json"), goExe)
+	dry := filepath.Join(wrapperDir, "dry")
+	script = strings.Replace(script, "set -e\n", fmt.Sprintf("set -e\ncase \" $* \" in *\" -n \"*) touch %q ;; esac\n", dry), 1)
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil { // #nosec G306 -- The test executes its own Go wrapper.
 		t.Fatal(err)
 	}
@@ -98,10 +103,17 @@ func checkObservedExportOrder(t *testing.T, workspace Workspace, seed bool) {
 	}
 	savedBefore := store.keys()
 	engine.goPath = wrapper
-	engine.persister = NewPersister(store, 4)
+	if withStore {
+		engine.persister = NewPersister(store, 4)
+	}
 	_, firstErr := engine.AttachObserved(t.Context(), "raced", root, nil, inputs, true, workspace)
 	if _, err := os.Stat(filepath.Join(wrapperDir, "old-export.json")); err != nil {
 		t.Fatal("export command did not run: ", err)
+	}
+	if !withStore {
+		if _, err := os.Stat(dry); err != nil {
+			t.Fatal("the dry-run export command did not run: ", err)
+		}
 	}
 	after, err := os.Stat(source)
 	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
@@ -113,8 +125,10 @@ func checkObservedExportOrder(t *testing.T, workspace Workspace, seed bool) {
 	if freshErr == nil || !strings.Contains(freshErr.Error(), "value of type string") {
 		t.Fatalf("fresh control did not reject the changed API: %v", freshErr)
 	}
-	if err := engine.persister.Close(t.Context()); err != nil {
-		t.Fatal(err)
+	if withStore {
+		if err := engine.persister.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !errors.Is(firstErr, ErrInputsChanged) || !slices.Equal(store.keys(), savedBefore) {
 		t.Fatalf("raced attach got %v and changed store from %v to %v, want ErrInputsChanged and unchanged store", firstErr, savedBefore, store.keys())
