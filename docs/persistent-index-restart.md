@@ -806,8 +806,8 @@ it off). The run's raw data omits filesystem type and the Linux snapshot
 journal status.
 
 The [public raw files and registered reduction](../research/qualification/results/README.md)
-retain the first pair and its failed check. The reverse-order comparison,
-API edits, and eviction at the payload ceiling remain open.
+retain the first pair and its failed check. The reverse-order comment
+pair and the API pair with an initially empty store remain outstanding.
 
 ### Cross-package API visibility smoke
 
@@ -872,18 +872,18 @@ payloads, or 112.9 MiB. The writer reported zero failed or dropped saves.
 The sampled peak of the database, WAL, and shared-memory files was
 1.022 GiB. After shutdown the WAL and shared-memory file were gone and
 the database occupied 1.012 GiB. The preflight met the condition for
-running the full-store pair. The two-hour paired qualification remains
-open. [Sanitized raw data](../research/qualification/results/store-churn-full-smoke-linux-amd64.json.gz)
+running the two-hour pair reported below. [Sanitized raw data](../research/qualification/results/store-churn-full-smoke-linux-amd64.json.gz)
 and [summary](../research/qualification/results/store-churn-full-smoke-linux-amd64-summary.json).
 
 ### Sustained API edits with a prefilled store on Linux
 
-The enabled arm ran the registered workload on `golang/tools` at `1f9922d`
-in a six-CPU, 12 GiB Linux amd64 container. It used the broker from
-`5dfa705`, the full-store harness from `08ca2a8`, and Go 1.27.4. Ten agents
-and one editor verified 6,325 API edits over two hours. All ten agents and
-the editor overlay answered their verification queries after 15 minutes
-of idle.
+The pair ran the prefilled store first and the disabled store second on
+`golang/tools` at `1f9922d` in the same six-CPU, 12 GiB Linux amd64 container.
+Both arms used the broker from `5dfa705`, the full-store harness from
+`08ca2a8`, and Go 1.27.4. Ten agents and one editor verified 6,325 API
+edits with the store enabled and 6,427 with it disabled over two hours.
+Each arm exited successfully and verified all ten agents and the editor
+overlay again after 15 minutes of idle.
 
 The stopped store held exactly 1 GiB of filler before attach. There were
 16,224 filler payloads at the start of edits and zero after the writer
@@ -898,13 +898,35 @@ end of edits, so the trial exercised eviction at the payload ceiling.
 | Database growth over the entire / second half of the edit window | 11.80 / 0.056 MiB/h |
 | Payloads saved during edits | 110,775 |
 | Failed / dropped / pending saves at the end | 0 / 0 / 0 |
-| Product-tree PSS at start / end / after idle | 1,007.5 / 781.6 / 490.8 MiB |
 
 The WAL and shared-memory files were gone after shutdown. The observed
-file total stayed below 2 GiB and the writer drained cleanly. The paired
-cost verdict requires the matching disabled arm. The ordinary API pair
-and the reverse-order comment pair remain separate measurements.
-[Sanitized raw data](../research/qualification/results/store-churn-full-store-linux-amd64.json.gz)
+file total stayed below 2 GiB and the writer drained cleanly. The registered
+comparison returns **FAIL** on all five cost checks.
+
+| Metric | Store off | Prefilled store | On / off |
+| --- | ---: | ---: | ---: |
+| Churn CPU per verified edit | 0.4385 CPU-s | 0.5442 CPU-s | 124.1% |
+| Median edit cycle | 261.4 ms | 329.2 ms | 125.9% |
+| Nearest-rank p95 edit cycle | 376.4 ms | 945.5 ms | 251.2% |
+| Product-tree PSS at the end of edits | 709.6 MiB | 781.6 MiB | 110.1% |
+| Product-tree PSS after 15 minutes idle | 422.5 MiB | 490.8 MiB | 116.1% |
+
+Before edits, product-tree PSS was 1,074.4 MiB with the store off and
+1,007.5 MiB with it on. After idle, median PSS by role was 117.1 MiB off and
+127.7 MiB with it on for the broker, and 272.7 MiB off and 329.5 MiB on
+for its descendants. Each arm still had one native backend.
+
+The one-minute reported system load had a median, nearest-rank p95, and
+peak of 6.25, 18.39, and 25.96 with the store on and 1.90, 7.07, and 11.90
+with it off. The trace starts the first arm at the smoke exit marker and
+includes each arm's setup and shutdown. Load includes the measured
+processes and the surrounding system. The registered rule requires a
+reverse-order pair before drawing a conclusion from a cost above 110%.
+That repeat, the initially empty API pair, and the reverse-order comment
+pair remain outstanding.
+[Store-on raw](../research/qualification/results/store-churn-full-store-linux-amd64.json.gz),
+[store-off raw](../research/qualification/results/store-churn-full-off-linux-amd64.json.gz),
+[load trace](../research/qualification/results/store-churn-full-linux-amd64-load.json),
 and [summary](../research/qualification/results/store-churn-full-store-linux-amd64-summary.json).
 
 ### End-to-end decision so far
@@ -915,9 +937,9 @@ checks are informational.
 | Gate | Evidence to date | Decision or remaining evidence |
 | --- | --- | --- |
 | Cold daemon restart | Linux schema 2 passed on both pinned corpora. Wall time fell by 41% and 48%, CPU by 35% and 43%, with steady PSS within the 110% limit. macOS arm64 saved 15.8% and 19.0% wall time, below the 30% gate. Both macOS memory comparisons passed. | The current design fails the macOS restart gate. |
-| Store on/off costs | The Linux schema 2 empty-store comparison stayed within 110% for steady PSS, first result on both tree states, total 10-to-11 CPU, and batch latency. Schema 2 restored-store queries and PSS passed their own rule. | Paired costs under sustained writes. |
+| Store on/off costs | The Linux schema 2 empty-store comparison stayed within 110% for steady PSS, first result on both tree states, total 10-to-11 CPU, and batch latency. Schema 2 restored-store queries and PSS passed their own rule. | Sustained-write costs are reported separately below. |
 | Frozen #44 product gates | Linux amd64 with an initially empty schema 2 store passed the shared-gopls comparisons, including incremental CPU and diverged first results, and the 300 ms pooled single-operation p95 gate. | macOS qualification with the store enabled. |
-| Sustained writes | The first paired comment run passed the file and writer checks and failed the post-idle PSS check at 124.0%. The two-hour prefilled API arm exercised eviction at the payload ceiling, with a 1.046 GiB file peak and a clean writer. | Matching disabled arm for the prefilled API cost comparison, ordinary API pair, and reverse-order comment pair. |
+| Sustained writes | Both pairs passed the file and writer checks. The first comment pair failed post-idle PSS at 124.0%. The prefilled API pair exercised eviction at the payload ceiling, peaked at 1.046 GiB, and failed all five cost checks. | Reverse-order repeats for both pairs and the initially empty API pair. |
 | Native recovery and compatibility | The packaged lifecycle matrix and installed rollback with two distinct broker builds passed on Linux amd64 and arm64 and on macOS amd64 and arm64. Each build checked a package on first use. Rollback, return to the newer build, and restart restored the expected artifacts with zero type checks. [Packaged lifecycle](https://github.com/go-extras/goplsd/pull/211) and [installed rollback matrix](https://github.com/go-extras/goplsd/actions/runs/47730556288). | Passed for the default-enabled targets. |
 
 The service restores individual package artifacts after checking current

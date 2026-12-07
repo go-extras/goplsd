@@ -135,6 +135,42 @@
     "verifiedAgents": 10
   },
   "qualified": true,
+  "storeComparison": {
+    "baselineSHA256": "51e709eeb4506b35fb7bacc3c46555caf284c6765cf2f33957cd6df7dd087e20",
+    "criteria": {
+      "afterIdleMemoryBytesWithinLimit": false,
+      "cpuSecondsPerEditWithinLimit": false,
+      "editMedianMsWithinLimit": false,
+      "editP95MsWithinLimit": false,
+      "endMemoryBytesWithinLimit": false,
+      "fullStoreEvictionObserved": true,
+      "storeFilesBelowLimit": true,
+      "writerClean": true
+    },
+    "dropped": 0,
+    "ratios": {
+      "afterIdleMemoryBytes": 1.161491329239289,
+      "cpuSecondsPerEdit": 1.2410893952658097,
+      "editMedianMs": 1.2594478275322398,
+      "editP95Ms": 2.511997800756272,
+      "endMemoryBytes": 1.101466307945311
+    },
+    "verdict": "FAIL",
+    "withStore": {
+      "afterIdleMemoryBytes": 514592768,
+      "cpuSecondsPerEdit": 0.5441675889328064,
+      "editMedianMs": 329.19144816696644,
+      "editP95Ms": 945.4707861877978,
+      "endMemoryBytes": 819595264
+    },
+    "withoutStore": {
+      "afterIdleMemoryBytes": 443044864,
+      "cpuSecondsPerEdit": 0.4384596234635133,
+      "editMedianMs": 261.3775981590152,
+      "editP95Ms": 376.3820119202137,
+      "endMemoryBytes": 744094720
+    }
+  },
   "storeFill": {
     "afterCloseBytes": {
       "db": 1083871232,
