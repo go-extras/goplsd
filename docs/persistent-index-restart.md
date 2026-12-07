@@ -859,6 +859,23 @@ with API edits. The rule was committed before any run with a filled store.
   files in general; the store's documentation states what bounds them.
 - One pair, with the reverse-order repeat of the first pair's rule.
 
+### Full-store API smoke on Linux
+
+The five-minute preflight on `golang/tools` at `1f9922d` verified 261 API
+edits across ten linked worktrees with ten indexed agents and one editor.
+The stopped store held exactly 1 GiB of filler in the expected database
+before attach. After the initial writes drained, the store held 16,224
+filler payloads. That fell to 14,418 by the end of the edits, after pending
+saves drained again. The edit window therefore evicted 1,806 filler
+payloads, or 112.9 MiB. The writer reported zero failed or dropped saves.
+
+The sampled peak of the database, WAL, and shared-memory files was
+1.022 GiB. After shutdown the WAL and shared-memory file were gone and
+the database occupied 1.012 GiB. The preflight met the condition for
+running the full-store pair. The two-hour paired qualification remains
+open. [Sanitized raw data](../research/qualification/results/store-churn-full-smoke-linux-amd64.json.gz)
+and [summary](../research/qualification/results/store-churn-full-smoke-linux-amd64-summary.json).
+
 ### End-to-end decision so far
 
 The qualification decision covers macOS and Linux. Windows functional
