@@ -1,12 +1,10 @@
 package semanticindex
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime/pprof"
 	"slices"
 	"strings"
 	"testing"
@@ -22,13 +20,12 @@ func TestProfiledMainPackageDoesNotSplitItsDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Go reads the profile when it compiles the profiled program's
-	// dependencies for their export data, so it must be a valid one.
-	var profile bytes.Buffer
-	if err := pprof.StartCPUProfile(&profile); err != nil {
+	// Go parses this valid, empty CPU profile when it compiles the
+	// profiled program's dependencies for export data.
+	profile, err := os.ReadFile("testdata/profile-variants.pgo")
+	if err != nil {
 		t.Fatal(err)
 	}
-	pprof.StopCPUProfile()
 	const profiled = "package main\n\nimport \"example.test/chain/lib\"\n\nfunc main() { _ = lib.Size() }\n"
 	// gopls answers references from both anchors with the same four
 	// locations (zero-based).
@@ -49,7 +46,7 @@ func TestProfiledMainPackageDoesNotSplitItsDependencies(t *testing.T) {
 				"go.mod":          "module example.test/chain\n\ngo 1.26.11\n",
 				"lib/lib.go":      test.lib,
 				"cmd/main.go":     profiled,
-				"cmd/default.pgo": profile.String(),
+				"cmd/default.pgo": string(profile),
 				"other/main.go":   profiled,
 			} {
 				path := filepath.Join(dir, filepath.FromSlash(name))
