@@ -42,23 +42,11 @@ func writeGraphSources(t *testing.T, root, dependency, signature, call string) {
 // daemon lifetime of the service does. A nil store runs without one.
 func graphLifetime(t *testing.T, store *memoryStore, root string) (Work, PersisterStats, []Span) {
 	t.Helper()
-	goExe, err := exec.LookPath("go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var persister *Persister
 	if store != nil {
 		persister = NewPersister(store, 4)
 	}
-	engine := New(Config{GoExecutable: goExe, BuildKey: "graph-fixture", Reuse: true, Layout: "postings", Persister: persister,
-		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
-			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
-	engine.maxBytes, engine.maxFiles = 128<<20, 20000
-	inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	publication, err := engine.AttachObserved(t.Context(), "graph", root, nil, inputs, true, Workspace{})
+	engine, publication, err := graphAttach(t, persister, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +64,25 @@ func graphLifetime(t *testing.T, store *memoryStore, root string) (Work, Persist
 		saved = closePersister(t, persister)
 	}
 	return publication.Work, saved, result.Locations
+}
+
+// graphAttach attaches root with its inventory to a new engine.
+func graphAttach(t *testing.T, persister *Persister, root string) (*Engine, Publication, error) {
+	t.Helper()
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := New(Config{GoExecutable: goExe, BuildKey: "graph-fixture", Reuse: true, Layout: "postings", Persister: persister,
+		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
+			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+	engine.maxBytes, engine.maxFiles = 128<<20, 20000
+	inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publication, err := engine.AttachObserved(t.Context(), "graph", root, nil, inputs, true, Workspace{})
+	return engine, publication, err
 }
 
 func storedGraphKeys(store *memoryStore) []string {
@@ -140,5 +147,31 @@ func TestDamagedStoredGraphIsListedAgain(t *testing.T) {
 	}
 	if again, _, _ := graphLifetime(t, store, root); again.StoredGraphs != 1 {
 		t.Fatalf("the damaged graph was not replaced: %+v", again)
+	}
+}
+
+func TestFailedListKeepsTheStoredGraph(t *testing.T) {
+	root, _ := graphFixture(t)
+	store := newMemoryStore()
+	_, _, want := graphLifetime(t, store, root)
+	module, err := os.ReadFile(filepath.Join(root, "go.mod")) // #nosec G304 -- the test owns the fixture directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The stored graph still decodes, but go list rejects the module file.
+	writeDeclarationFixture(t, root, "go.mod", string(module)+"require (\n")
+	persister := NewPersister(store, 4)
+	if _, _, err := graphAttach(t, persister, root); err == nil {
+		t.Fatal("attach with an unparsable go.mod succeeded")
+	}
+	if saved := closePersister(t, persister); saved.GraphsSaved != 0 || saved.GraphsFailed != 0 {
+		t.Fatalf("a failed attach wrote a graph: %+v", saved)
+	}
+
+	writeDeclarationFixture(t, root, "go.mod", string(module))
+	work, _, got := graphLifetime(t, store, root)
+	if work.StoredGraphs != 1 || work.TypeChecks != 0 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("restart after the failed attach %+v, definition %+v, want %+v", work, got, want)
 	}
 }
