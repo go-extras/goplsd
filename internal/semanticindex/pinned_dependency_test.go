@@ -29,7 +29,7 @@ func TestRestoredWorkspaceKeepsUncachedDependencyPinned(t *testing.T) {
 	writeDeclarationFixture(t, root, "go.mod", fmt.Sprintf("module example.test/fixture\n\ngo 1.26.11\nrequire example.test/provider v0.0.0\nreplace example.test/provider => %q\n", dependency))
 	const source = "package fixture\n\nimport \"example.test/provider\"\n\nfunc Read() int { return provider.Value() }\nvar Used = Read()\n"
 	writeDeclarationFixture(t, root, "fixture.go", source)
-	command := exec.CommandContext(t.Context(), wrapper, "list", "-export", "-pgo=off", "example.test/provider")
+	command := exec.CommandContext(t.Context(), wrapper, "list", "-export", "-pgo=off", "example.test/provider") // #nosec G204 -- the test runs its own wrapper.
 	command.Dir, command.Env = root, restartEnvironment()
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("warm compiler cache: %v\n%s", err, output)
@@ -183,7 +183,7 @@ func TestUpgradeKeepsHistoricalStubAndRetainsCheckedArtifact(t *testing.T) {
 	}
 	oldRoot, oldSource, oldInputs := pinnedRoot("older")
 	newRoot, _, newInputs := pinnedRoot("newer")
-	cmd := exec.CommandContext(t.Context(), wrapper, "list", "-export", "-pgo=off", "example.test/provider")
+	cmd := exec.CommandContext(t.Context(), wrapper, "list", "-export", "-pgo=off", "example.test/provider") // #nosec G204 -- the test runs its own wrapper.
 	cmd.Dir, cmd.Env = oldRoot, restartEnvironment()
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("warm compiler cache: %v\n%s", err, output)
@@ -250,7 +250,7 @@ func TestUpgradeKeepsHistoricalStubAndRetainsCheckedArtifact(t *testing.T) {
 
 	// Releasing an independent checkout reconstructs the reuse map. Old and
 	// new snapshots both still own artifacts, under exactly the same key.
-	for attempt := 0; attempt < 20; attempt++ {
+	for attempt := range 20 {
 		aux, err := engine.Attach(t.Context(), "aux", anchor, nil)
 		if err != nil {
 			t.Fatal(err)
