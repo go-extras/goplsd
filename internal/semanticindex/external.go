@@ -24,9 +24,11 @@ type discoveredInputs struct {
 	metadata  []byte
 	// storedGraph marks a discovery whose graph the store held unchanged.
 	storedGraph bool
+	// exportListing is the background list for ordinary discovery without exports.
+	exportListing *exportListing
 }
 
-func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, error) {
+func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (_ discoveredInputs, resultErr error) {
 	stats := builder.stats
 	if retained, ok, err := reuseSiblingMetadata(ctx, p, prior, builder); err != nil {
 		return discoveredInputs{}, err
@@ -63,16 +65,30 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		})
 		defer func() { stopPriorScan(); priorScan.Wait() }()
 	}
+	exports := !e.deferExports(p, prior)
+	var listing *exportListing
+	if !exports {
+		listing = e.listExports(ctx, p)
+		// Publication owns the list once discovery succeeds.
+		defer func() {
+			if resultErr != nil {
+				listing.stop()
+			}
+		}()
+	}
 	start := time.Now()
-	order, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs)
+	order, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs, exports)
 	if err != nil {
 		return discoveredInputs{}, err
 	}
 	if len(order) == 0 {
 		return discoveredInputs{}, errors.New("empty package graph")
 	}
+	if !exports {
+		stats.ExportsDeferred++
+	}
 	stats.elapsed("discovery", start)
-	discovery := discoveredInputs{order: order}
+	discovery := discoveredInputs{order: order, exportListing: listing}
 	if e.maxFiles <= 0 {
 		return discovery, nil
 	}
@@ -166,7 +182,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		// data that the first qualified load already made available.
 		return discovery, nil
 	}
-	confirmed, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs)
+	confirmed, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs, exports)
 	if err != nil {
 		return discoveredInputs{}, err
 	}

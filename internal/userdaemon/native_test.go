@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -142,6 +144,7 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	invoke("daemon", "start", "--install-dir", installDir, "--json")
 	if storeEnabled {
 		nativeIndexedArtifact(t, ctx, binary, runtimeDir, fixture, true)
+		nativeArtifactCrashRecovery(t, ctx, binary, installDir, runtimeDir, fixture)
 	}
 	invoke("daemon", "uninstall", "--install-dir", installDir, "--json")
 	installed = false
@@ -237,6 +240,23 @@ func nativeSemantic(t *testing.T, ctx context.Context, binary, runtimeDir, root 
 func nativeIndexedArtifact(t *testing.T, ctx context.Context, binary, runtimeDir, root string, restored bool) {
 	t.Helper()
 	c := qt.New(t)
+	session := nativeIndexedDefinition(t, ctx, binary, runtimeDir, root)
+	index, err := nativeIndexStatus(ctx, binary, runtimeDir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(index.StoreErrors, qt.Equals, 0)
+	if restored {
+		c.Assert(index.StoreHits, qt.Equals, 1)
+		c.Assert(index.TypeChecks, qt.Equals, 0)
+	} else {
+		c.Assert(index.StoreHits, qt.Equals, 0)
+		c.Assert(index.TypeChecks, qt.Equals, 1)
+	}
+	c.Assert(session.Close(), qt.IsNil)
+}
+
+func nativeIndexedDefinition(t *testing.T, ctx context.Context, binary, runtimeDir, root string) *mcp.ClientSession {
+	t.Helper()
+	c := qt.New(t)
 	// #nosec G204 G702 -- Explicitly selected packaged binary and owned fixture.
 	command := exec.CommandContext(ctx, binary, "mcp", "--indexed", "--profile", "index", "--runtime-dir", runtimeDir, "--root", root)
 	command.Stderr = io.Discard
@@ -265,23 +285,84 @@ func nativeIndexedArtifact(t *testing.T, ctx context.Context, binary, runtimeDir
 		Start: keeper.Position{Line: 1, Character: 5},
 		End:   keeper.Position{Line: 1, Character: 5 + len(symbol)},
 	}}})
+	return session
+}
 
-	data, err = nativeCLI(ctx, binary, "status", "--runtime-dir", runtimeDir, "--json")
-	c.Assert(err, qt.IsNil, qt.Commentf("%s", data))
+func nativeIndexStatus(ctx context.Context, binary, runtimeDir string) (service.IndexStatus, error) {
+	data, err := nativeCLI(ctx, binary, "status", "--runtime-dir", runtimeDir, "--json")
+	if err != nil {
+		return service.IndexStatus{}, fmt.Errorf("read native index status: %w: %s", err, data)
+	}
 	var status struct {
 		Result service.Status `json:"result"`
 	}
-	c.Assert(json.Unmarshal(data, &status), qt.IsNil)
-	index := status.Result.Index
-	c.Assert(index.ArtifactStoreUnavailable, qt.Equals, "")
-	c.Assert(index.ArtifactStore, qt.IsNotNil)
-	c.Assert(index.StoreErrors, qt.Equals, 0)
-	if restored {
-		c.Assert(index.StoreHits, qt.Equals, 1)
-		c.Assert(index.TypeChecks, qt.Equals, 0)
-	} else {
-		c.Assert(index.StoreHits, qt.Equals, 0)
-		c.Assert(index.TypeChecks, qt.Equals, 1)
+	if err := json.Unmarshal(data, &status); err != nil {
+		return service.IndexStatus{}, err
 	}
+	index := status.Result.Index
+	if index.ArtifactStoreUnavailable != "" || index.ArtifactStore == nil {
+		return index, fmt.Errorf("native artifact store unavailable: %q", index.ArtifactStoreUnavailable)
+	}
+	return index, nil
+}
+
+func nativeArtifactCrashRecovery(t *testing.T, ctx context.Context, binary, installDir, runtimeDir, root string) {
+	t.Helper()
+	c := qt.New(t)
+	// Commit a different package key in this lifetime without changing the
+	// probe's source offsets. A restore of the old key cannot pass.
+	source := nativeLifecycleSource + "func RecoveryMarker() {}\n"
+	// #nosec G703 -- root is the test's owned temporary checkout.
+	c.Assert(os.WriteFile(filepath.Join(root, "api.go"), []byte(source), 0o600), qt.IsNil)
+	session := nativeIndexedDefinition(t, ctx, binary, runtimeDir, root)
+	save, stopSave := context.WithTimeout(ctx, 10*time.Second)
+	defer stopSave()
+	c.Assert(waitFor(save, func(ctx context.Context) error {
+		index, err := nativeIndexStatus(ctx, binary, runtimeDir)
+		if err != nil {
+			return err
+		}
+		store := index.ArtifactStore
+		if index.TypeChecks != 1 || store.Saved != 1 || store.Pending != 0 || store.Failed != 0 || store.Dropped != 0 {
+			return fmt.Errorf("waiting for one committed changed artifact: index=%+v writer=%+v", index.Ownership, *store)
+		}
+		return nil
+	}), qt.IsNil)
 	c.Assert(session.Close(), qt.IsNil)
+
+	m, err := New(Options{InstallDir: installDir})
+	c.Assert(err, qt.IsNil)
+	state, err := m.load()
+	c.Assert(err, qt.IsNil)
+	c.Assert(state.RuntimeDir, qt.Equals, runtimeDir)
+	c.Assert(m.checkDefinition(state), qt.IsNil)
+	c.Assert(probeBroker(ctx, runtimeDir, state.Label), qt.IsNil)
+	switch runtime.GOOS {
+	case "linux":
+		_, err = m.runner(ctx, "systemctl", "--user", "kill", "--kill-whom=main", "--signal=KILL", state.Label+".service")
+	case "darwin":
+		_, err = m.runner(ctx, "launchctl", "kill", "SIGKILL", domain(state)+"/"+state.Label)
+	default:
+		t.Fatal("crash recovery requires a Unix service manager")
+	}
+	c.Assert(err, qt.IsNil)
+
+	restart, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	c.Assert(waitFor(restart, func(ctx context.Context) error {
+		if err := probeBroker(ctx, runtimeDir, state.Label); err != nil {
+			return err
+		}
+		index, err := nativeIndexStatus(ctx, binary, runtimeDir)
+		if err != nil {
+			return err
+		}
+		// Saved counts writes since this broker started. The previous
+		// lifetime has one committed save and can never report zero.
+		if index.ArtifactStore.Saved != 0 {
+			return errors.New("waiting for the replacement broker")
+		}
+		return nil
+	}), qt.IsNil)
+	nativeIndexedArtifact(t, ctx, binary, runtimeDir, root, true)
 }

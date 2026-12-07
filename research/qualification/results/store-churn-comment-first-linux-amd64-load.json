@@ -1,0 +1,4376 @@
+{
+  "arms": {
+    "off": {
+      "armDurationSeconds": 8152,
+      "load1Max": 9.65,
+      "load1Median": 2.23,
+      "load1P95": 7.18,
+      "sampleCount": 272,
+      "samples": [
+        {
+          "loadAvg": [
+            3.07,
+            1.75,
+            1.76
+          ],
+          "secondsSinceArmStart": 11
+        },
+        {
+          "loadAvg": [
+            2.44,
+            1.74,
+            1.75
+          ],
+          "secondsSinceArmStart": 41
+        },
+        {
+          "loadAvg": [
+            2.29,
+            1.79,
+            1.77
+          ],
+          "secondsSinceArmStart": 71
+        },
+        {
+          "loadAvg": [
+            1.51,
+            1.65,
+            1.72
+          ],
+          "secondsSinceArmStart": 101
+        },
+        {
+          "loadAvg": [
+            1.3,
+            1.59,
+            1.7
+          ],
+          "secondsSinceArmStart": 131
+        },
+        {
+          "loadAvg": [
+            1.52,
+            1.6,
+            1.7
+          ],
+          "secondsSinceArmStart": 161
+        },
+        {
+          "loadAvg": [
+            1.28,
+            1.52,
+            1.67
+          ],
+          "secondsSinceArmStart": 191
+        },
+        {
+          "loadAvg": [
+            1.01,
+            1.43,
+            1.64
+          ],
+          "secondsSinceArmStart": 221
+        },
+        {
+          "loadAvg": [
+            1.06,
+            1.4,
+            1.62
+          ],
+          "secondsSinceArmStart": 251
+        },
+        {
+          "loadAvg": [
+            0.83,
+            1.31,
+            1.58
+          ],
+          "secondsSinceArmStart": 281
+        },
+        {
+          "loadAvg": [
+            0.71,
+            1.24,
+            1.55
+          ],
+          "secondsSinceArmStart": 311
+        },
+        {
+          "loadAvg": [
+            0.57,
+            1.15,
+            1.51
+          ],
+          "secondsSinceArmStart": 341
+        },
+        {
+          "loadAvg": [
+            0.64,
+            1.12,
+            1.49
+          ],
+          "secondsSinceArmStart": 371
+        },
+        {
+          "loadAvg": [
+            0.46,
+            1.02,
+            1.44
+          ],
+          "secondsSinceArmStart": 401
+        },
+        {
+          "loadAvg": [
+            0.57,
+            1.0,
+            1.42
+          ],
+          "secondsSinceArmStart": 431
+        },
+        {
+          "loadAvg": [
+            0.55,
+            0.95,
+            1.39
+          ],
+          "secondsSinceArmStart": 461
+        },
+        {
+          "loadAvg": [
+            0.41,
+            0.88,
+            1.35
+          ],
+          "secondsSinceArmStart": 491
+        },
+        {
+          "loadAvg": [
+            0.41,
+            0.83,
+            1.32
+          ],
+          "secondsSinceArmStart": 521
+        },
+        {
+          "loadAvg": [
+            2.19,
+            1.19,
+            1.42
+          ],
+          "secondsSinceArmStart": 551
+        },
+        {
+          "loadAvg": [
+            4.53,
+            1.83,
+            1.63
+          ],
+          "secondsSinceArmStart": 581
+        },
+        {
+          "loadAvg": [
+            6.36,
+            2.53,
+            1.87
+          ],
+          "secondsSinceArmStart": 611
+        },
+        {
+          "loadAvg": [
+            7.85,
+            3.3,
+            2.15
+          ],
+          "secondsSinceArmStart": 641
+        },
+        {
+          "loadAvg": [
+            8.6,
+            3.91,
+            2.39
+          ],
+          "secondsSinceArmStart": 671
+        },
+        {
+          "loadAvg": [
+            9.6,
+            4.59,
+            2.66
+          ],
+          "secondsSinceArmStart": 701
+        },
+        {
+          "loadAvg": [
+            8.58,
+            4.81,
+            2.8
+          ],
+          "secondsSinceArmStart": 731
+        },
+        {
+          "loadAvg": [
+            7.19,
+            4.84,
+            2.87
+          ],
+          "secondsSinceArmStart": 761
+        },
+        {
+          "loadAvg": [
+            7.2,
+            5.08,
+            3.02
+          ],
+          "secondsSinceArmStart": 791
+        },
+        {
+          "loadAvg": [
+            7.5,
+            5.37,
+            3.18
+          ],
+          "secondsSinceArmStart": 821
+        },
+        {
+          "loadAvg": [
+            8.43,
+            5.81,
+            3.4
+          ],
+          "secondsSinceArmStart": 851
+        },
+        {
+          "loadAvg": [
+            8.58,
+            6.11,
+            3.58
+          ],
+          "secondsSinceArmStart": 881
+        },
+        {
+          "loadAvg": [
+            7.55,
+            6.1,
+            3.66
+          ],
+          "secondsSinceArmStart": 911
+        },
+        {
+          "loadAvg": [
+            5.43,
+            5.74,
+            3.61
+          ],
+          "secondsSinceArmStart": 941
+        },
+        {
+          "loadAvg": [
+            4.51,
+            5.46,
+            3.59
+          ],
+          "secondsSinceArmStart": 971
+        },
+        {
+          "loadAvg": [
+            4.74,
+            5.43,
+            3.64
+          ],
+          "secondsSinceArmStart": 1001
+        },
+        {
+          "loadAvg": [
+            3.18,
+            4.99,
+            3.55
+          ],
+          "secondsSinceArmStart": 1031
+        },
+        {
+          "loadAvg": [
+            2.29,
+            4.61,
+            3.46
+          ],
+          "secondsSinceArmStart": 1061
+        },
+        {
+          "loadAvg": [
+            1.57,
+            4.21,
+            3.37
+          ],
+          "secondsSinceArmStart": 1091
+        },
+        {
+          "loadAvg": [
+            1.32,
+            3.89,
+            3.29
+          ],
+          "secondsSinceArmStart": 1121
+        },
+        {
+          "loadAvg": [
+            2.93,
+            4.04,
+            3.36
+          ],
+          "secondsSinceArmStart": 1151
+        },
+        {
+          "loadAvg": [
+            3.11,
+            4.0,
+            3.37
+          ],
+          "secondsSinceArmStart": 1181
+        },
+        {
+          "loadAvg": [
+            2.23,
+            3.7,
+            3.28
+          ],
+          "secondsSinceArmStart": 1211
+        },
+        {
+          "loadAvg": [
+            1.87,
+            3.47,
+            3.22
+          ],
+          "secondsSinceArmStart": 1241
+        },
+        {
+          "loadAvg": [
+            1.19,
+            3.15,
+            3.12
+          ],
+          "secondsSinceArmStart": 1271
+        },
+        {
+          "loadAvg": [
+            0.98,
+            2.91,
+            3.04
+          ],
+          "secondsSinceArmStart": 1301
+        },
+        {
+          "loadAvg": [
+            2.84,
+            3.19,
+            3.13
+          ],
+          "secondsSinceArmStart": 1331
+        },
+        {
+          "loadAvg": [
+            3.15,
+            3.25,
+            3.16
+          ],
+          "secondsSinceArmStart": 1361
+        },
+        {
+          "loadAvg": [
+            2.25,
+            3.02,
+            3.08
+          ],
+          "secondsSinceArmStart": 1391
+        },
+        {
+          "loadAvg": [
+            1.48,
+            2.76,
+            2.99
+          ],
+          "secondsSinceArmStart": 1421
+        },
+        {
+          "loadAvg": [
+            3.3,
+            3.05,
+            3.08
+          ],
+          "secondsSinceArmStart": 1451
+        },
+        {
+          "loadAvg": [
+            3.81,
+            3.23,
+            3.14
+          ],
+          "secondsSinceArmStart": 1481
+        },
+        {
+          "loadAvg": [
+            2.43,
+            2.95,
+            3.05
+          ],
+          "secondsSinceArmStart": 1511
+        },
+        {
+          "loadAvg": [
+            1.78,
+            2.74,
+            2.97
+          ],
+          "secondsSinceArmStart": 1541
+        },
+        {
+          "loadAvg": [
+            1.42,
+            2.56,
+            2.9
+          ],
+          "secondsSinceArmStart": 1571
+        },
+        {
+          "loadAvg": [
+            2.74,
+            2.74,
+            2.95
+          ],
+          "secondsSinceArmStart": 1601
+        },
+        {
+          "loadAvg": [
+            5.07,
+            3.29,
+            3.13
+          ],
+          "secondsSinceArmStart": 1631
+        },
+        {
+          "loadAvg": [
+            4.65,
+            3.36,
+            3.16
+          ],
+          "secondsSinceArmStart": 1661
+        },
+        {
+          "loadAvg": [
+            3.58,
+            3.23,
+            3.12
+          ],
+          "secondsSinceArmStart": 1691
+        },
+        {
+          "loadAvg": [
+            2.31,
+            2.95,
+            3.03
+          ],
+          "secondsSinceArmStart": 1721
+        },
+        {
+          "loadAvg": [
+            1.81,
+            2.76,
+            2.96
+          ],
+          "secondsSinceArmStart": 1751
+        },
+        {
+          "loadAvg": [
+            1.81,
+            2.66,
+            2.92
+          ],
+          "secondsSinceArmStart": 1781
+        },
+        {
+          "loadAvg": [
+            2.42,
+            2.74,
+            2.94
+          ],
+          "secondsSinceArmStart": 1811
+        },
+        {
+          "loadAvg": [
+            2.24,
+            2.65,
+            2.9
+          ],
+          "secondsSinceArmStart": 1841
+        },
+        {
+          "loadAvg": [
+            1.65,
+            2.46,
+            2.83
+          ],
+          "secondsSinceArmStart": 1871
+        },
+        {
+          "loadAvg": [
+            1.17,
+            2.27,
+            2.76
+          ],
+          "secondsSinceArmStart": 1901
+        },
+        {
+          "loadAvg": [
+            0.99,
+            2.12,
+            2.69
+          ],
+          "secondsSinceArmStart": 1931
+        },
+        {
+          "loadAvg": [
+            0.85,
+            1.98,
+            2.62
+          ],
+          "secondsSinceArmStart": 1961
+        },
+        {
+          "loadAvg": [
+            0.78,
+            1.85,
+            2.56
+          ],
+          "secondsSinceArmStart": 1991
+        },
+        {
+          "loadAvg": [
+            0.53,
+            1.69,
+            2.48
+          ],
+          "secondsSinceArmStart": 2021
+        },
+        {
+          "loadAvg": [
+            0.73,
+            1.62,
+            2.43
+          ],
+          "secondsSinceArmStart": 2051
+        },
+        {
+          "loadAvg": [
+            0.58,
+            1.5,
+            2.37
+          ],
+          "secondsSinceArmStart": 2081
+        },
+        {
+          "loadAvg": [
+            1.1,
+            1.54,
+            2.35
+          ],
+          "secondsSinceArmStart": 2111
+        },
+        {
+          "loadAvg": [
+            1.34,
+            1.58,
+            2.34
+          ],
+          "secondsSinceArmStart": 2141
+        },
+        {
+          "loadAvg": [
+            1.32,
+            1.56,
+            2.31
+          ],
+          "secondsSinceArmStart": 2171
+        },
+        {
+          "loadAvg": [
+            1.09,
+            1.48,
+            2.26
+          ],
+          "secondsSinceArmStart": 2201
+        },
+        {
+          "loadAvg": [
+            0.92,
+            1.41,
+            2.21
+          ],
+          "secondsSinceArmStart": 2231
+        },
+        {
+          "loadAvg": [
+            1.03,
+            1.38,
+            2.17
+          ],
+          "secondsSinceArmStart": 2261
+        },
+        {
+          "loadAvg": [
+            1.4,
+            1.47,
+            2.18
+          ],
+          "secondsSinceArmStart": 2291
+        },
+        {
+          "loadAvg": [
+            1.15,
+            1.4,
+            2.13
+          ],
+          "secondsSinceArmStart": 2321
+        },
+        {
+          "loadAvg": [
+            0.98,
+            1.33,
+            2.08
+          ],
+          "secondsSinceArmStart": 2351
+        },
+        {
+          "loadAvg": [
+            1.6,
+            1.46,
+            2.1
+          ],
+          "secondsSinceArmStart": 2381
+        },
+        {
+          "loadAvg": [
+            1.16,
+            1.37,
+            2.05
+          ],
+          "secondsSinceArmStart": 2411
+        },
+        {
+          "loadAvg": [
+            0.89,
+            1.28,
+            2.0
+          ],
+          "secondsSinceArmStart": 2441
+        },
+        {
+          "loadAvg": [
+            1.13,
+            1.29,
+            1.98
+          ],
+          "secondsSinceArmStart": 2471
+        },
+        {
+          "loadAvg": [
+            1.55,
+            1.37,
+            1.99
+          ],
+          "secondsSinceArmStart": 2501
+        },
+        {
+          "loadAvg": [
+            1.48,
+            1.39,
+            1.97
+          ],
+          "secondsSinceArmStart": 2531
+        },
+        {
+          "loadAvg": [
+            1.19,
+            1.33,
+            1.93
+          ],
+          "secondsSinceArmStart": 2561
+        },
+        {
+          "loadAvg": [
+            1.11,
+            1.29,
+            1.9
+          ],
+          "secondsSinceArmStart": 2591
+        },
+        {
+          "loadAvg": [
+            1.29,
+            1.32,
+            1.89
+          ],
+          "secondsSinceArmStart": 2621
+        },
+        {
+          "loadAvg": [
+            2.17,
+            1.53,
+            1.94
+          ],
+          "secondsSinceArmStart": 2651
+        },
+        {
+          "loadAvg": [
+            2.21,
+            1.6,
+            1.95
+          ],
+          "secondsSinceArmStart": 2681
+        },
+        {
+          "loadAvg": [
+            1.59,
+            1.51,
+            1.91
+          ],
+          "secondsSinceArmStart": 2711
+        },
+        {
+          "loadAvg": [
+            1.3,
+            1.45,
+            1.88
+          ],
+          "secondsSinceArmStart": 2741
+        },
+        {
+          "loadAvg": [
+            1.02,
+            1.36,
+            1.83
+          ],
+          "secondsSinceArmStart": 2771
+        },
+        {
+          "loadAvg": [
+            1.25,
+            1.38,
+            1.83
+          ],
+          "secondsSinceArmStart": 2801
+        },
+        {
+          "loadAvg": [
+            1.17,
+            1.35,
+            1.8
+          ],
+          "secondsSinceArmStart": 2831
+        },
+        {
+          "loadAvg": [
+            1.29,
+            1.35,
+            1.78
+          ],
+          "secondsSinceArmStart": 2861
+        },
+        {
+          "loadAvg": [
+            1.38,
+            1.36,
+            1.78
+          ],
+          "secondsSinceArmStart": 2891
+        },
+        {
+          "loadAvg": [
+            0.98,
+            1.26,
+            1.73
+          ],
+          "secondsSinceArmStart": 2921
+        },
+        {
+          "loadAvg": [
+            1.21,
+            1.29,
+            1.72
+          ],
+          "secondsSinceArmStart": 2951
+        },
+        {
+          "loadAvg": [
+            2.23,
+            1.53,
+            1.79
+          ],
+          "secondsSinceArmStart": 2981
+        },
+        {
+          "loadAvg": [
+            2.58,
+            1.67,
+            1.83
+          ],
+          "secondsSinceArmStart": 3011
+        },
+        {
+          "loadAvg": [
+            1.82,
+            1.58,
+            1.79
+          ],
+          "secondsSinceArmStart": 3041
+        },
+        {
+          "loadAvg": [
+            1.23,
+            1.46,
+            1.74
+          ],
+          "secondsSinceArmStart": 3071
+        },
+        {
+          "loadAvg": [
+            1.17,
+            1.43,
+            1.72
+          ],
+          "secondsSinceArmStart": 3101
+        },
+        {
+          "loadAvg": [
+            1.38,
+            1.45,
+            1.72
+          ],
+          "secondsSinceArmStart": 3131
+        },
+        {
+          "loadAvg": [
+            1.76,
+            1.55,
+            1.75
+          ],
+          "secondsSinceArmStart": 3161
+        },
+        {
+          "loadAvg": [
+            1.45,
+            1.49,
+            1.72
+          ],
+          "secondsSinceArmStart": 3191
+        },
+        {
+          "loadAvg": [
+            1.71,
+            1.54,
+            1.73
+          ],
+          "secondsSinceArmStart": 3221
+        },
+        {
+          "loadAvg": [
+            2.02,
+            1.64,
+            1.75
+          ],
+          "secondsSinceArmStart": 3251
+        },
+        {
+          "loadAvg": [
+            2.61,
+            1.83,
+            1.82
+          ],
+          "secondsSinceArmStart": 3281
+        },
+        {
+          "loadAvg": [
+            2.68,
+            1.91,
+            1.85
+          ],
+          "secondsSinceArmStart": 3311
+        },
+        {
+          "loadAvg": [
+            2.8,
+            2.01,
+            1.88
+          ],
+          "secondsSinceArmStart": 3341
+        },
+        {
+          "loadAvg": [
+            2.46,
+            2.01,
+            1.89
+          ],
+          "secondsSinceArmStart": 3371
+        },
+        {
+          "loadAvg": [
+            1.82,
+            1.9,
+            1.85
+          ],
+          "secondsSinceArmStart": 3401
+        },
+        {
+          "loadAvg": [
+            1.41,
+            1.78,
+            1.81
+          ],
+          "secondsSinceArmStart": 3431
+        },
+        {
+          "loadAvg": [
+            3.02,
+            2.15,
+            1.94
+          ],
+          "secondsSinceArmStart": 3461
+        },
+        {
+          "loadAvg": [
+            2.03,
+            1.99,
+            1.89
+          ],
+          "secondsSinceArmStart": 3491
+        },
+        {
+          "loadAvg": [
+            1.44,
+            1.85,
+            1.84
+          ],
+          "secondsSinceArmStart": 3522
+        },
+        {
+          "loadAvg": [
+            1.22,
+            1.75,
+            1.81
+          ],
+          "secondsSinceArmStart": 3552
+        },
+        {
+          "loadAvg": [
+            1.13,
+            1.68,
+            1.79
+          ],
+          "secondsSinceArmStart": 3582
+        },
+        {
+          "loadAvg": [
+            1.13,
+            1.61,
+            1.76
+          ],
+          "secondsSinceArmStart": 3612
+        },
+        {
+          "loadAvg": [
+            1.51,
+            1.67,
+            1.77
+          ],
+          "secondsSinceArmStart": 3642
+        },
+        {
+          "loadAvg": [
+            1.72,
+            1.71,
+            1.79
+          ],
+          "secondsSinceArmStart": 3672
+        },
+        {
+          "loadAvg": [
+            1.25,
+            1.6,
+            1.74
+          ],
+          "secondsSinceArmStart": 3702
+        },
+        {
+          "loadAvg": [
+            1.2,
+            1.55,
+            1.72
+          ],
+          "secondsSinceArmStart": 3732
+        },
+        {
+          "loadAvg": [
+            0.79,
+            1.42,
+            1.67
+          ],
+          "secondsSinceArmStart": 3762
+        },
+        {
+          "loadAvg": [
+            1.19,
+            1.46,
+            1.68
+          ],
+          "secondsSinceArmStart": 3792
+        },
+        {
+          "loadAvg": [
+            1.12,
+            1.41,
+            1.66
+          ],
+          "secondsSinceArmStart": 3822
+        },
+        {
+          "loadAvg": [
+            0.68,
+            1.28,
+            1.6
+          ],
+          "secondsSinceArmStart": 3852
+        },
+        {
+          "loadAvg": [
+            0.41,
+            1.15,
+            1.55
+          ],
+          "secondsSinceArmStart": 3882
+        },
+        {
+          "loadAvg": [
+            1.32,
+            1.29,
+            1.58
+          ],
+          "secondsSinceArmStart": 3912
+        },
+        {
+          "loadAvg": [
+            2.89,
+            1.67,
+            1.7
+          ],
+          "secondsSinceArmStart": 3942
+        },
+        {
+          "loadAvg": [
+            2.43,
+            1.67,
+            1.7
+          ],
+          "secondsSinceArmStart": 3972
+        },
+        {
+          "loadAvg": [
+            2.04,
+            1.66,
+            1.69
+          ],
+          "secondsSinceArmStart": 4002
+        },
+        {
+          "loadAvg": [
+            3.61,
+            2.04,
+            1.82
+          ],
+          "secondsSinceArmStart": 4032
+        },
+        {
+          "loadAvg": [
+            2.83,
+            1.99,
+            1.81
+          ],
+          "secondsSinceArmStart": 4062
+        },
+        {
+          "loadAvg": [
+            3.49,
+            2.24,
+            1.9
+          ],
+          "secondsSinceArmStart": 4092
+        },
+        {
+          "loadAvg": [
+            3.5,
+            2.37,
+            1.95
+          ],
+          "secondsSinceArmStart": 4122
+        },
+        {
+          "loadAvg": [
+            2.9,
+            2.35,
+            1.96
+          ],
+          "secondsSinceArmStart": 4152
+        },
+        {
+          "loadAvg": [
+            3.24,
+            2.48,
+            2.02
+          ],
+          "secondsSinceArmStart": 4182
+        },
+        {
+          "loadAvg": [
+            2.49,
+            2.38,
+            2.0
+          ],
+          "secondsSinceArmStart": 4212
+        },
+        {
+          "loadAvg": [
+            1.91,
+            2.25,
+            1.97
+          ],
+          "secondsSinceArmStart": 4242
+        },
+        {
+          "loadAvg": [
+            1.35,
+            2.08,
+            1.92
+          ],
+          "secondsSinceArmStart": 4272
+        },
+        {
+          "loadAvg": [
+            1.4,
+            2.02,
+            1.9
+          ],
+          "secondsSinceArmStart": 4302
+        },
+        {
+          "loadAvg": [
+            1.34,
+            1.94,
+            1.88
+          ],
+          "secondsSinceArmStart": 4332
+        },
+        {
+          "loadAvg": [
+            2.36,
+            2.14,
+            1.95
+          ],
+          "secondsSinceArmStart": 4362
+        },
+        {
+          "loadAvg": [
+            2.63,
+            2.24,
+            1.99
+          ],
+          "secondsSinceArmStart": 4392
+        },
+        {
+          "loadAvg": [
+            1.83,
+            2.09,
+            1.95
+          ],
+          "secondsSinceArmStart": 4422
+        },
+        {
+          "loadAvg": [
+            1.62,
+            2.02,
+            1.93
+          ],
+          "secondsSinceArmStart": 4452
+        },
+        {
+          "loadAvg": [
+            1.22,
+            1.89,
+            1.89
+          ],
+          "secondsSinceArmStart": 4482
+        },
+        {
+          "loadAvg": [
+            0.81,
+            1.72,
+            1.83
+          ],
+          "secondsSinceArmStart": 4512
+        },
+        {
+          "loadAvg": [
+            0.7,
+            1.6,
+            1.79
+          ],
+          "secondsSinceArmStart": 4542
+        },
+        {
+          "loadAvg": [
+            0.65,
+            1.5,
+            1.75
+          ],
+          "secondsSinceArmStart": 4572
+        },
+        {
+          "loadAvg": [
+            1.39,
+            1.58,
+            1.76
+          ],
+          "secondsSinceArmStart": 4602
+        },
+        {
+          "loadAvg": [
+            1.17,
+            1.51,
+            1.73
+          ],
+          "secondsSinceArmStart": 4632
+        },
+        {
+          "loadAvg": [
+            1.02,
+            1.44,
+            1.7
+          ],
+          "secondsSinceArmStart": 4662
+        },
+        {
+          "loadAvg": [
+            0.85,
+            1.37,
+            1.67
+          ],
+          "secondsSinceArmStart": 4692
+        },
+        {
+          "loadAvg": [
+            0.92,
+            1.33,
+            1.65
+          ],
+          "secondsSinceArmStart": 4722
+        },
+        {
+          "loadAvg": [
+            1.02,
+            1.32,
+            1.63
+          ],
+          "secondsSinceArmStart": 4752
+        },
+        {
+          "loadAvg": [
+            1.27,
+            1.34,
+            1.63
+          ],
+          "secondsSinceArmStart": 4782
+        },
+        {
+          "loadAvg": [
+            3.15,
+            1.86,
+            1.8
+          ],
+          "secondsSinceArmStart": 4812
+        },
+        {
+          "loadAvg": [
+            2.56,
+            1.84,
+            1.8
+          ],
+          "secondsSinceArmStart": 4842
+        },
+        {
+          "loadAvg": [
+            2.39,
+            1.87,
+            1.81
+          ],
+          "secondsSinceArmStart": 4872
+        },
+        {
+          "loadAvg": [
+            2.09,
+            1.85,
+            1.81
+          ],
+          "secondsSinceArmStart": 4902
+        },
+        {
+          "loadAvg": [
+            6.4,
+            2.88,
+            2.15
+          ],
+          "secondsSinceArmStart": 4932
+        },
+        {
+          "loadAvg": [
+            7.18,
+            3.48,
+            2.38
+          ],
+          "secondsSinceArmStart": 4962
+        },
+        {
+          "loadAvg": [
+            4.88,
+            3.27,
+            2.34
+          ],
+          "secondsSinceArmStart": 4992
+        },
+        {
+          "loadAvg": [
+            3.08,
+            2.99,
+            2.28
+          ],
+          "secondsSinceArmStart": 5022
+        },
+        {
+          "loadAvg": [
+            1.94,
+            2.72,
+            2.21
+          ],
+          "secondsSinceArmStart": 5052
+        },
+        {
+          "loadAvg": [
+            1.24,
+            2.47,
+            2.14
+          ],
+          "secondsSinceArmStart": 5082
+        },
+        {
+          "loadAvg": [
+            1.01,
+            2.3,
+            2.09
+          ],
+          "secondsSinceArmStart": 5112
+        },
+        {
+          "loadAvg": [
+            1.81,
+            2.38,
+            2.13
+          ],
+          "secondsSinceArmStart": 5142
+        },
+        {
+          "loadAvg": [
+            2.27,
+            2.45,
+            2.16
+          ],
+          "secondsSinceArmStart": 5172
+        },
+        {
+          "loadAvg": [
+            1.77,
+            2.31,
+            2.12
+          ],
+          "secondsSinceArmStart": 5202
+        },
+        {
+          "loadAvg": [
+            1.37,
+            2.15,
+            2.07
+          ],
+          "secondsSinceArmStart": 5232
+        },
+        {
+          "loadAvg": [
+            1.28,
+            2.06,
+            2.04
+          ],
+          "secondsSinceArmStart": 5262
+        },
+        {
+          "loadAvg": [
+            1.19,
+            1.96,
+            2.01
+          ],
+          "secondsSinceArmStart": 5292
+        },
+        {
+          "loadAvg": [
+            1.6,
+            1.99,
+            2.02
+          ],
+          "secondsSinceArmStart": 5322
+        },
+        {
+          "loadAvg": [
+            2.14,
+            2.09,
+            2.05
+          ],
+          "secondsSinceArmStart": 5352
+        },
+        {
+          "loadAvg": [
+            1.85,
+            2.03,
+            2.03
+          ],
+          "secondsSinceArmStart": 5382
+        },
+        {
+          "loadAvg": [
+            2.02,
+            2.07,
+            2.04
+          ],
+          "secondsSinceArmStart": 5412
+        },
+        {
+          "loadAvg": [
+            2.48,
+            2.18,
+            2.08
+          ],
+          "secondsSinceArmStart": 5442
+        },
+        {
+          "loadAvg": [
+            3.04,
+            2.36,
+            2.15
+          ],
+          "secondsSinceArmStart": 5472
+        },
+        {
+          "loadAvg": [
+            2.86,
+            2.37,
+            2.16
+          ],
+          "secondsSinceArmStart": 5502
+        },
+        {
+          "loadAvg": [
+            2.85,
+            2.42,
+            2.18
+          ],
+          "secondsSinceArmStart": 5532
+        },
+        {
+          "loadAvg": [
+            2.57,
+            2.39,
+            2.18
+          ],
+          "secondsSinceArmStart": 5562
+        },
+        {
+          "loadAvg": [
+            2.75,
+            2.45,
+            2.21
+          ],
+          "secondsSinceArmStart": 5592
+        },
+        {
+          "loadAvg": [
+            5.63,
+            3.19,
+            2.46
+          ],
+          "secondsSinceArmStart": 5622
+        },
+        {
+          "loadAvg": [
+            8.03,
+            3.95,
+            2.73
+          ],
+          "secondsSinceArmStart": 5652
+        },
+        {
+          "loadAvg": [
+            9.65,
+            4.71,
+            3.02
+          ],
+          "secondsSinceArmStart": 5682
+        },
+        {
+          "loadAvg": [
+            9.33,
+            5.19,
+            3.25
+          ],
+          "secondsSinceArmStart": 5712
+        },
+        {
+          "loadAvg": [
+            5.65,
+            4.7,
+            3.14
+          ],
+          "secondsSinceArmStart": 5742
+        },
+        {
+          "loadAvg": [
+            3.9,
+            4.36,
+            3.08
+          ],
+          "secondsSinceArmStart": 5772
+        },
+        {
+          "loadAvg": [
+            3.91,
+            4.31,
+            3.1
+          ],
+          "secondsSinceArmStart": 5802
+        },
+        {
+          "loadAvg": [
+            3.11,
+            4.08,
+            3.06
+          ],
+          "secondsSinceArmStart": 5832
+        },
+        {
+          "loadAvg": [
+            3.76,
+            4.15,
+            3.12
+          ],
+          "secondsSinceArmStart": 5862
+        },
+        {
+          "loadAvg": [
+            2.87,
+            3.9,
+            3.07
+          ],
+          "secondsSinceArmStart": 5892
+        },
+        {
+          "loadAvg": [
+            3.12,
+            3.85,
+            3.07
+          ],
+          "secondsSinceArmStart": 5922
+        },
+        {
+          "loadAvg": [
+            4.81,
+            4.18,
+            3.21
+          ],
+          "secondsSinceArmStart": 5952
+        },
+        {
+          "loadAvg": [
+            6.1,
+            4.59,
+            3.38
+          ],
+          "secondsSinceArmStart": 5982
+        },
+        {
+          "loadAvg": [
+            4.45,
+            4.34,
+            3.33
+          ],
+          "secondsSinceArmStart": 6012
+        },
+        {
+          "loadAvg": [
+            5.51,
+            4.6,
+            3.45
+          ],
+          "secondsSinceArmStart": 6042
+        },
+        {
+          "loadAvg": [
+            4.12,
+            4.35,
+            3.41
+          ],
+          "secondsSinceArmStart": 6072
+        },
+        {
+          "loadAvg": [
+            2.88,
+            4.03,
+            3.33
+          ],
+          "secondsSinceArmStart": 6102
+        },
+        {
+          "loadAvg": [
+            2.25,
+            3.77,
+            3.26
+          ],
+          "secondsSinceArmStart": 6132
+        },
+        {
+          "loadAvg": [
+            1.55,
+            3.45,
+            3.17
+          ],
+          "secondsSinceArmStart": 6162
+        },
+        {
+          "loadAvg": [
+            1.13,
+            3.17,
+            3.09
+          ],
+          "secondsSinceArmStart": 6192
+        },
+        {
+          "loadAvg": [
+            1.3,
+            3.01,
+            3.04
+          ],
+          "secondsSinceArmStart": 6222
+        },
+        {
+          "loadAvg": [
+            4.35,
+            3.56,
+            3.22
+          ],
+          "secondsSinceArmStart": 6252
+        },
+        {
+          "loadAvg": [
+            4.85,
+            3.79,
+            3.3
+          ],
+          "secondsSinceArmStart": 6282
+        },
+        {
+          "loadAvg": [
+            5.59,
+            4.08,
+            3.42
+          ],
+          "secondsSinceArmStart": 6312
+        },
+        {
+          "loadAvg": [
+            7.05,
+            4.54,
+            3.59
+          ],
+          "secondsSinceArmStart": 6342
+        },
+        {
+          "loadAvg": [
+            5.02,
+            4.28,
+            3.53
+          ],
+          "secondsSinceArmStart": 6372
+        },
+        {
+          "loadAvg": [
+            4.9,
+            4.32,
+            3.57
+          ],
+          "secondsSinceArmStart": 6402
+        },
+        {
+          "loadAvg": [
+            4.85,
+            4.38,
+            3.62
+          ],
+          "secondsSinceArmStart": 6432
+        },
+        {
+          "loadAvg": [
+            4.0,
+            4.22,
+            3.59
+          ],
+          "secondsSinceArmStart": 6462
+        },
+        {
+          "loadAvg": [
+            6.69,
+            4.81,
+            3.8
+          ],
+          "secondsSinceArmStart": 6492
+        },
+        {
+          "loadAvg": [
+            5.86,
+            4.8,
+            3.83
+          ],
+          "secondsSinceArmStart": 6522
+        },
+        {
+          "loadAvg": [
+            4.39,
+            4.54,
+            3.78
+          ],
+          "secondsSinceArmStart": 6552
+        },
+        {
+          "loadAvg": [
+            2.9,
+            4.16,
+            3.67
+          ],
+          "secondsSinceArmStart": 6582
+        },
+        {
+          "loadAvg": [
+            3.89,
+            4.29,
+            3.73
+          ],
+          "secondsSinceArmStart": 6612
+        },
+        {
+          "loadAvg": [
+            4.1,
+            4.3,
+            3.76
+          ],
+          "secondsSinceArmStart": 6642
+        },
+        {
+          "loadAvg": [
+            4.34,
+            4.35,
+            3.79
+          ],
+          "secondsSinceArmStart": 6672
+        },
+        {
+          "loadAvg": [
+            4.11,
+            4.31,
+            3.8
+          ],
+          "secondsSinceArmStart": 6702
+        },
+        {
+          "loadAvg": [
+            3.73,
+            4.19,
+            3.77
+          ],
+          "secondsSinceArmStart": 6732
+        },
+        {
+          "loadAvg": [
+            2.84,
+            3.93,
+            3.7
+          ],
+          "secondsSinceArmStart": 6762
+        },
+        {
+          "loadAvg": [
+            2.43,
+            3.72,
+            3.63
+          ],
+          "secondsSinceArmStart": 6792
+        },
+        {
+          "loadAvg": [
+            3.1,
+            3.76,
+            3.65
+          ],
+          "secondsSinceArmStart": 6822
+        },
+        {
+          "loadAvg": [
+            3.26,
+            3.76,
+            3.65
+          ],
+          "secondsSinceArmStart": 6852
+        },
+        {
+          "loadAvg": [
+            3.35,
+            3.75,
+            3.65
+          ],
+          "secondsSinceArmStart": 6882
+        },
+        {
+          "loadAvg": [
+            2.97,
+            3.61,
+            3.61
+          ],
+          "secondsSinceArmStart": 6912
+        },
+        {
+          "loadAvg": [
+            2.97,
+            3.54,
+            3.58
+          ],
+          "secondsSinceArmStart": 6942
+        },
+        {
+          "loadAvg": [
+            3.2,
+            3.54,
+            3.58
+          ],
+          "secondsSinceArmStart": 6972
+        },
+        {
+          "loadAvg": [
+            2.74,
+            3.4,
+            3.53
+          ],
+          "secondsSinceArmStart": 7002
+        },
+        {
+          "loadAvg": [
+            1.71,
+            3.09,
+            3.43
+          ],
+          "secondsSinceArmStart": 7032
+        },
+        {
+          "loadAvg": [
+            2.01,
+            3.02,
+            3.39
+          ],
+          "secondsSinceArmStart": 7062
+        },
+        {
+          "loadAvg": [
+            1.66,
+            2.84,
+            3.32
+          ],
+          "secondsSinceArmStart": 7092
+        },
+        {
+          "loadAvg": [
+            2.29,
+            2.87,
+            3.31
+          ],
+          "secondsSinceArmStart": 7122
+        },
+        {
+          "loadAvg": [
+            2.44,
+            2.85,
+            3.29
+          ],
+          "secondsSinceArmStart": 7152
+        },
+        {
+          "loadAvg": [
+            2.11,
+            2.74,
+            3.24
+          ],
+          "secondsSinceArmStart": 7182
+        },
+        {
+          "loadAvg": [
+            3.77,
+            3.06,
+            3.33
+          ],
+          "secondsSinceArmStart": 7212
+        },
+        {
+          "loadAvg": [
+            4.19,
+            3.26,
+            3.39
+          ],
+          "secondsSinceArmStart": 7242
+        },
+        {
+          "loadAvg": [
+            3.46,
+            3.17,
+            3.35
+          ],
+          "secondsSinceArmStart": 7272
+        },
+        {
+          "loadAvg": [
+            3.2,
+            3.13,
+            3.33
+          ],
+          "secondsSinceArmStart": 7302
+        },
+        {
+          "loadAvg": [
+            3.36,
+            3.18,
+            3.34
+          ],
+          "secondsSinceArmStart": 7332
+        },
+        {
+          "loadAvg": [
+            3.81,
+            3.29,
+            3.38
+          ],
+          "secondsSinceArmStart": 7362
+        },
+        {
+          "loadAvg": [
+            4.08,
+            3.42,
+            3.42
+          ],
+          "secondsSinceArmStart": 7392
+        },
+        {
+          "loadAvg": [
+            4.06,
+            3.5,
+            3.44
+          ],
+          "secondsSinceArmStart": 7422
+        },
+        {
+          "loadAvg": [
+            4.68,
+            3.75,
+            3.53
+          ],
+          "secondsSinceArmStart": 7452
+        },
+        {
+          "loadAvg": [
+            3.57,
+            3.58,
+            3.48
+          ],
+          "secondsSinceArmStart": 7482
+        },
+        {
+          "loadAvg": [
+            3.73,
+            3.63,
+            3.5
+          ],
+          "secondsSinceArmStart": 7512
+        },
+        {
+          "loadAvg": [
+            2.92,
+            3.44,
+            3.44
+          ],
+          "secondsSinceArmStart": 7542
+        },
+        {
+          "loadAvg": [
+            3.18,
+            3.47,
+            3.45
+          ],
+          "secondsSinceArmStart": 7572
+        },
+        {
+          "loadAvg": [
+            2.23,
+            3.2,
+            3.36
+          ],
+          "secondsSinceArmStart": 7602
+        },
+        {
+          "loadAvg": [
+            2.74,
+            3.21,
+            3.36
+          ],
+          "secondsSinceArmStart": 7632
+        },
+        {
+          "loadAvg": [
+            2.52,
+            3.13,
+            3.33
+          ],
+          "secondsSinceArmStart": 7662
+        },
+        {
+          "loadAvg": [
+            1.99,
+            2.96,
+            3.26
+          ],
+          "secondsSinceArmStart": 7692
+        },
+        {
+          "loadAvg": [
+            1.42,
+            2.72,
+            3.17
+          ],
+          "secondsSinceArmStart": 7722
+        },
+        {
+          "loadAvg": [
+            1.61,
+            2.64,
+            3.13
+          ],
+          "secondsSinceArmStart": 7752
+        },
+        {
+          "loadAvg": [
+            1.08,
+            2.41,
+            3.04
+          ],
+          "secondsSinceArmStart": 7782
+        },
+        {
+          "loadAvg": [
+            1.01,
+            2.26,
+            2.97
+          ],
+          "secondsSinceArmStart": 7812
+        },
+        {
+          "loadAvg": [
+            2.36,
+            2.49,
+            3.02
+          ],
+          "secondsSinceArmStart": 7842
+        },
+        {
+          "loadAvg": [
+            2.13,
+            2.41,
+            2.98
+          ],
+          "secondsSinceArmStart": 7872
+        },
+        {
+          "loadAvg": [
+            2.19,
+            2.4,
+            2.96
+          ],
+          "secondsSinceArmStart": 7902
+        },
+        {
+          "loadAvg": [
+            2.45,
+            2.42,
+            2.94
+          ],
+          "secondsSinceArmStart": 7932
+        },
+        {
+          "loadAvg": [
+            5.07,
+            3.08,
+            3.15
+          ],
+          "secondsSinceArmStart": 7962
+        },
+        {
+          "loadAvg": [
+            4.1,
+            3.03,
+            3.13
+          ],
+          "secondsSinceArmStart": 7992
+        },
+        {
+          "loadAvg": [
+            3.42,
+            2.97,
+            3.11
+          ],
+          "secondsSinceArmStart": 8022
+        },
+        {
+          "loadAvg": [
+            2.78,
+            2.86,
+            3.06
+          ],
+          "secondsSinceArmStart": 8052
+        },
+        {
+          "loadAvg": [
+            2.27,
+            2.73,
+            3.01
+          ],
+          "secondsSinceArmStart": 8082
+        },
+        {
+          "loadAvg": [
+            2.08,
+            2.64,
+            2.97
+          ],
+          "secondsSinceArmStart": 8112
+        },
+        {
+          "loadAvg": [
+            1.92,
+            2.55,
+            2.93
+          ],
+          "secondsSinceArmStart": 8142
+        }
+      ]
+    },
+    "store": {
+      "armDurationSeconds": 8150,
+      "load1Max": 11.03,
+      "load1Median": 1.9249999999999998,
+      "load1P95": 5.59,
+      "sampleCount": 272,
+      "samples": [
+        {
+          "loadAvg": [
+            2.01,
+            4.34,
+            4.21
+          ],
+          "secondsSinceArmStart": 0
+        },
+        {
+          "loadAvg": [
+            2.68,
+            4.3,
+            4.2
+          ],
+          "secondsSinceArmStart": 30
+        },
+        {
+          "loadAvg": [
+            2.06,
+            4.0,
+            4.1
+          ],
+          "secondsSinceArmStart": 60
+        },
+        {
+          "loadAvg": [
+            2.16,
+            3.84,
+            4.04
+          ],
+          "secondsSinceArmStart": 90
+        },
+        {
+          "loadAvg": [
+            2.09,
+            3.66,
+            3.98
+          ],
+          "secondsSinceArmStart": 120
+        },
+        {
+          "loadAvg": [
+            2.1,
+            3.5,
+            3.91
+          ],
+          "secondsSinceArmStart": 150
+        },
+        {
+          "loadAvg": [
+            2.49,
+            3.44,
+            3.88
+          ],
+          "secondsSinceArmStart": 180
+        },
+        {
+          "loadAvg": [
+            2.87,
+            3.41,
+            3.85
+          ],
+          "secondsSinceArmStart": 210
+        },
+        {
+          "loadAvg": [
+            2.09,
+            3.17,
+            3.76
+          ],
+          "secondsSinceArmStart": 240
+        },
+        {
+          "loadAvg": [
+            2.11,
+            3.08,
+            3.71
+          ],
+          "secondsSinceArmStart": 270
+        },
+        {
+          "loadAvg": [
+            2.61,
+            3.1,
+            3.7
+          ],
+          "secondsSinceArmStart": 300
+        },
+        {
+          "loadAvg": [
+            2.31,
+            2.98,
+            3.64
+          ],
+          "secondsSinceArmStart": 330
+        },
+        {
+          "loadAvg": [
+            2.71,
+            3.03,
+            3.63
+          ],
+          "secondsSinceArmStart": 360
+        },
+        {
+          "loadAvg": [
+            3.7,
+            3.26,
+            3.69
+          ],
+          "secondsSinceArmStart": 390
+        },
+        {
+          "loadAvg": [
+            2.87,
+            3.12,
+            3.63
+          ],
+          "secondsSinceArmStart": 420
+        },
+        {
+          "loadAvg": [
+            2.23,
+            2.93,
+            3.55
+          ],
+          "secondsSinceArmStart": 450
+        },
+        {
+          "loadAvg": [
+            2.16,
+            2.85,
+            3.5
+          ],
+          "secondsSinceArmStart": 480
+        },
+        {
+          "loadAvg": [
+            2.4,
+            2.84,
+            3.48
+          ],
+          "secondsSinceArmStart": 510
+        },
+        {
+          "loadAvg": [
+            2.23,
+            2.76,
+            3.43
+          ],
+          "secondsSinceArmStart": 540
+        },
+        {
+          "loadAvg": [
+            2.1,
+            2.67,
+            3.38
+          ],
+          "secondsSinceArmStart": 570
+        },
+        {
+          "loadAvg": [
+            2.19,
+            2.62,
+            3.34
+          ],
+          "secondsSinceArmStart": 600
+        },
+        {
+          "loadAvg": [
+            2.16,
+            2.57,
+            3.3
+          ],
+          "secondsSinceArmStart": 630
+        },
+        {
+          "loadAvg": [
+            2.2,
+            2.53,
+            3.26
+          ],
+          "secondsSinceArmStart": 660
+        },
+        {
+          "loadAvg": [
+            2.2,
+            2.5,
+            3.22
+          ],
+          "secondsSinceArmStart": 690
+        },
+        {
+          "loadAvg": [
+            2.25,
+            2.49,
+            3.2
+          ],
+          "secondsSinceArmStart": 720
+        },
+        {
+          "loadAvg": [
+            2.12,
+            2.43,
+            3.16
+          ],
+          "secondsSinceArmStart": 750
+        },
+        {
+          "loadAvg": [
+            2.15,
+            2.4,
+            3.12
+          ],
+          "secondsSinceArmStart": 780
+        },
+        {
+          "loadAvg": [
+            2.3,
+            2.4,
+            3.1
+          ],
+          "secondsSinceArmStart": 810
+        },
+        {
+          "loadAvg": [
+            2.33,
+            2.38,
+            3.07
+          ],
+          "secondsSinceArmStart": 840
+        },
+        {
+          "loadAvg": [
+            2.27,
+            2.36,
+            3.04
+          ],
+          "secondsSinceArmStart": 870
+        },
+        {
+          "loadAvg": [
+            2.09,
+            2.32,
+            3.0
+          ],
+          "secondsSinceArmStart": 900
+        },
+        {
+          "loadAvg": [
+            1.98,
+            2.27,
+            2.97
+          ],
+          "secondsSinceArmStart": 930
+        },
+        {
+          "loadAvg": [
+            2.38,
+            2.34,
+            2.97
+          ],
+          "secondsSinceArmStart": 960
+        },
+        {
+          "loadAvg": [
+            1.99,
+            2.25,
+            2.92
+          ],
+          "secondsSinceArmStart": 990
+        },
+        {
+          "loadAvg": [
+            2.69,
+            2.42,
+            2.95
+          ],
+          "secondsSinceArmStart": 1020
+        },
+        {
+          "loadAvg": [
+            1.95,
+            2.27,
+            2.89
+          ],
+          "secondsSinceArmStart": 1050
+        },
+        {
+          "loadAvg": [
+            2.08,
+            2.27,
+            2.87
+          ],
+          "secondsSinceArmStart": 1080
+        },
+        {
+          "loadAvg": [
+            2.22,
+            2.29,
+            2.86
+          ],
+          "secondsSinceArmStart": 1110
+        },
+        {
+          "loadAvg": [
+            1.84,
+            2.2,
+            2.81
+          ],
+          "secondsSinceArmStart": 1140
+        },
+        {
+          "loadAvg": [
+            1.91,
+            2.19,
+            2.79
+          ],
+          "secondsSinceArmStart": 1170
+        },
+        {
+          "loadAvg": [
+            2.07,
+            2.21,
+            2.77
+          ],
+          "secondsSinceArmStart": 1200
+        },
+        {
+          "loadAvg": [
+            2.31,
+            2.24,
+            2.76
+          ],
+          "secondsSinceArmStart": 1230
+        },
+        {
+          "loadAvg": [
+            2.5,
+            2.27,
+            2.75
+          ],
+          "secondsSinceArmStart": 1260
+        },
+        {
+          "loadAvg": [
+            2.09,
+            2.19,
+            2.71
+          ],
+          "secondsSinceArmStart": 1290
+        },
+        {
+          "loadAvg": [
+            2.39,
+            2.24,
+            2.71
+          ],
+          "secondsSinceArmStart": 1320
+        },
+        {
+          "loadAvg": [
+            3.11,
+            2.39,
+            2.74
+          ],
+          "secondsSinceArmStart": 1350
+        },
+        {
+          "loadAvg": [
+            2.7,
+            2.36,
+            2.72
+          ],
+          "secondsSinceArmStart": 1380
+        },
+        {
+          "loadAvg": [
+            3.5,
+            2.56,
+            2.78
+          ],
+          "secondsSinceArmStart": 1410
+        },
+        {
+          "loadAvg": [
+            4.1,
+            2.77,
+            2.84
+          ],
+          "secondsSinceArmStart": 1440
+        },
+        {
+          "loadAvg": [
+            6.63,
+            3.51,
+            3.08
+          ],
+          "secondsSinceArmStart": 1470
+        },
+        {
+          "loadAvg": [
+            5.42,
+            3.56,
+            3.12
+          ],
+          "secondsSinceArmStart": 1500
+        },
+        {
+          "loadAvg": [
+            3.36,
+            3.23,
+            3.02
+          ],
+          "secondsSinceArmStart": 1530
+        },
+        {
+          "loadAvg": [
+            2.38,
+            3.0,
+            2.95
+          ],
+          "secondsSinceArmStart": 1560
+        },
+        {
+          "loadAvg": [
+            2.23,
+            2.89,
+            2.91
+          ],
+          "secondsSinceArmStart": 1590
+        },
+        {
+          "loadAvg": [
+            2.49,
+            2.89,
+            2.91
+          ],
+          "secondsSinceArmStart": 1620
+        },
+        {
+          "loadAvg": [
+            2.28,
+            2.79,
+            2.88
+          ],
+          "secondsSinceArmStart": 1650
+        },
+        {
+          "loadAvg": [
+            1.99,
+            2.67,
+            2.83
+          ],
+          "secondsSinceArmStart": 1680
+        },
+        {
+          "loadAvg": [
+            1.69,
+            2.54,
+            2.79
+          ],
+          "secondsSinceArmStart": 1710
+        },
+        {
+          "loadAvg": [
+            2.01,
+            2.55,
+            2.78
+          ],
+          "secondsSinceArmStart": 1740
+        },
+        {
+          "loadAvg": [
+            1.98,
+            2.48,
+            2.75
+          ],
+          "secondsSinceArmStart": 1770
+        },
+        {
+          "loadAvg": [
+            2.44,
+            2.53,
+            2.76
+          ],
+          "secondsSinceArmStart": 1800
+        },
+        {
+          "loadAvg": [
+            2.16,
+            2.45,
+            2.72
+          ],
+          "secondsSinceArmStart": 1830
+        },
+        {
+          "loadAvg": [
+            1.98,
+            2.39,
+            2.7
+          ],
+          "secondsSinceArmStart": 1860
+        },
+        {
+          "loadAvg": [
+            1.78,
+            2.31,
+            2.66
+          ],
+          "secondsSinceArmStart": 1890
+        },
+        {
+          "loadAvg": [
+            1.92,
+            2.3,
+            2.64
+          ],
+          "secondsSinceArmStart": 1920
+        },
+        {
+          "loadAvg": [
+            1.79,
+            2.25,
+            2.62
+          ],
+          "secondsSinceArmStart": 1950
+        },
+        {
+          "loadAvg": [
+            1.96,
+            2.25,
+            2.61
+          ],
+          "secondsSinceArmStart": 1980
+        },
+        {
+          "loadAvg": [
+            6.9,
+            3.34,
+            2.95
+          ],
+          "secondsSinceArmStart": 2010
+        },
+        {
+          "loadAvg": [
+            5.68,
+            3.4,
+            2.99
+          ],
+          "secondsSinceArmStart": 2040
+        },
+        {
+          "loadAvg": [
+            3.89,
+            3.17,
+            2.92
+          ],
+          "secondsSinceArmStart": 2070
+        },
+        {
+          "loadAvg": [
+            3.07,
+            3.04,
+            2.89
+          ],
+          "secondsSinceArmStart": 2100
+        },
+        {
+          "loadAvg": [
+            2.85,
+            2.99,
+            2.88
+          ],
+          "secondsSinceArmStart": 2130
+        },
+        {
+          "loadAvg": [
+            2.07,
+            2.79,
+            2.81
+          ],
+          "secondsSinceArmStart": 2160
+        },
+        {
+          "loadAvg": [
+            1.95,
+            2.69,
+            2.78
+          ],
+          "secondsSinceArmStart": 2190
+        },
+        {
+          "loadAvg": [
+            2.13,
+            2.66,
+            2.76
+          ],
+          "secondsSinceArmStart": 2220
+        },
+        {
+          "loadAvg": [
+            1.93,
+            2.56,
+            2.73
+          ],
+          "secondsSinceArmStart": 2250
+        },
+        {
+          "loadAvg": [
+            3.07,
+            2.74,
+            2.78
+          ],
+          "secondsSinceArmStart": 2280
+        },
+        {
+          "loadAvg": [
+            2.59,
+            2.65,
+            2.75
+          ],
+          "secondsSinceArmStart": 2310
+        },
+        {
+          "loadAvg": [
+            2.29,
+            2.58,
+            2.72
+          ],
+          "secondsSinceArmStart": 2340
+        },
+        {
+          "loadAvg": [
+            1.81,
+            2.43,
+            2.67
+          ],
+          "secondsSinceArmStart": 2370
+        },
+        {
+          "loadAvg": [
+            2.18,
+            2.49,
+            2.68
+          ],
+          "secondsSinceArmStart": 2400
+        },
+        {
+          "loadAvg": [
+            2.32,
+            2.48,
+            2.67
+          ],
+          "secondsSinceArmStart": 2430
+        },
+        {
+          "loadAvg": [
+            2.41,
+            2.5,
+            2.67
+          ],
+          "secondsSinceArmStart": 2460
+        },
+        {
+          "loadAvg": [
+            2.11,
+            2.42,
+            2.64
+          ],
+          "secondsSinceArmStart": 2490
+        },
+        {
+          "loadAvg": [
+            2.03,
+            2.38,
+            2.62
+          ],
+          "secondsSinceArmStart": 2520
+        },
+        {
+          "loadAvg": [
+            2.2,
+            2.37,
+            2.61
+          ],
+          "secondsSinceArmStart": 2550
+        },
+        {
+          "loadAvg": [
+            1.91,
+            2.29,
+            2.57
+          ],
+          "secondsSinceArmStart": 2580
+        },
+        {
+          "loadAvg": [
+            2.06,
+            2.28,
+            2.56
+          ],
+          "secondsSinceArmStart": 2610
+        },
+        {
+          "loadAvg": [
+            2.08,
+            2.25,
+            2.54
+          ],
+          "secondsSinceArmStart": 2640
+        },
+        {
+          "loadAvg": [
+            3.87,
+            2.65,
+            2.66
+          ],
+          "secondsSinceArmStart": 2671
+        },
+        {
+          "loadAvg": [
+            5.37,
+            3.12,
+            2.82
+          ],
+          "secondsSinceArmStart": 2701
+        },
+        {
+          "loadAvg": [
+            4.92,
+            3.23,
+            2.87
+          ],
+          "secondsSinceArmStart": 2731
+        },
+        {
+          "loadAvg": [
+            5.08,
+            3.46,
+            2.96
+          ],
+          "secondsSinceArmStart": 2761
+        },
+        {
+          "loadAvg": [
+            5.01,
+            3.56,
+            3.0
+          ],
+          "secondsSinceArmStart": 2791
+        },
+        {
+          "loadAvg": [
+            4.43,
+            3.57,
+            3.02
+          ],
+          "secondsSinceArmStart": 2821
+        },
+        {
+          "loadAvg": [
+            4.23,
+            3.58,
+            3.04
+          ],
+          "secondsSinceArmStart": 2851
+        },
+        {
+          "loadAvg": [
+            3.26,
+            3.42,
+            3.0
+          ],
+          "secondsSinceArmStart": 2881
+        },
+        {
+          "loadAvg": [
+            3.51,
+            3.47,
+            3.03
+          ],
+          "secondsSinceArmStart": 2911
+        },
+        {
+          "loadAvg": [
+            2.3,
+            3.18,
+            2.95
+          ],
+          "secondsSinceArmStart": 2941
+        },
+        {
+          "loadAvg": [
+            1.65,
+            2.94,
+            2.88
+          ],
+          "secondsSinceArmStart": 2971
+        },
+        {
+          "loadAvg": [
+            1.65,
+            2.81,
+            2.83
+          ],
+          "secondsSinceArmStart": 3001
+        },
+        {
+          "loadAvg": [
+            1.61,
+            2.68,
+            2.79
+          ],
+          "secondsSinceArmStart": 3031
+        },
+        {
+          "loadAvg": [
+            1.41,
+            2.53,
+            2.74
+          ],
+          "secondsSinceArmStart": 3061
+        },
+        {
+          "loadAvg": [
+            1.14,
+            2.36,
+            2.67
+          ],
+          "secondsSinceArmStart": 3091
+        },
+        {
+          "loadAvg": [
+            1.08,
+            2.22,
+            2.62
+          ],
+          "secondsSinceArmStart": 3121
+        },
+        {
+          "loadAvg": [
+            1.25,
+            2.15,
+            2.58
+          ],
+          "secondsSinceArmStart": 3151
+        },
+        {
+          "loadAvg": [
+            1.1,
+            2.04,
+            2.53
+          ],
+          "secondsSinceArmStart": 3181
+        },
+        {
+          "loadAvg": [
+            0.97,
+            1.91,
+            2.47
+          ],
+          "secondsSinceArmStart": 3211
+        },
+        {
+          "loadAvg": [
+            1.28,
+            1.89,
+            2.44
+          ],
+          "secondsSinceArmStart": 3241
+        },
+        {
+          "loadAvg": [
+            1.25,
+            1.82,
+            2.4
+          ],
+          "secondsSinceArmStart": 3271
+        },
+        {
+          "loadAvg": [
+            1.12,
+            1.73,
+            2.35
+          ],
+          "secondsSinceArmStart": 3301
+        },
+        {
+          "loadAvg": [
+            1.87,
+            1.86,
+            2.38
+          ],
+          "secondsSinceArmStart": 3331
+        },
+        {
+          "loadAvg": [
+            1.6,
+            1.8,
+            2.34
+          ],
+          "secondsSinceArmStart": 3361
+        },
+        {
+          "loadAvg": [
+            1.11,
+            1.66,
+            2.27
+          ],
+          "secondsSinceArmStart": 3391
+        },
+        {
+          "loadAvg": [
+            0.94,
+            1.56,
+            2.22
+          ],
+          "secondsSinceArmStart": 3421
+        },
+        {
+          "loadAvg": [
+            0.85,
+            1.47,
+            2.17
+          ],
+          "secondsSinceArmStart": 3451
+        },
+        {
+          "loadAvg": [
+            1.33,
+            1.53,
+            2.16
+          ],
+          "secondsSinceArmStart": 3481
+        },
+        {
+          "loadAvg": [
+            2.21,
+            1.72,
+            2.21
+          ],
+          "secondsSinceArmStart": 3511
+        },
+        {
+          "loadAvg": [
+            1.93,
+            1.71,
+            2.19
+          ],
+          "secondsSinceArmStart": 3541
+        },
+        {
+          "loadAvg": [
+            1.38,
+            1.59,
+            2.13
+          ],
+          "secondsSinceArmStart": 3571
+        },
+        {
+          "loadAvg": [
+            1.37,
+            1.58,
+            2.11
+          ],
+          "secondsSinceArmStart": 3601
+        },
+        {
+          "loadAvg": [
+            0.93,
+            1.46,
+            2.06
+          ],
+          "secondsSinceArmStart": 3631
+        },
+        {
+          "loadAvg": [
+            1.14,
+            1.45,
+            2.03
+          ],
+          "secondsSinceArmStart": 3661
+        },
+        {
+          "loadAvg": [
+            2.2,
+            1.69,
+            2.09
+          ],
+          "secondsSinceArmStart": 3691
+        },
+        {
+          "loadAvg": [
+            2.11,
+            1.73,
+            2.09
+          ],
+          "secondsSinceArmStart": 3721
+        },
+        {
+          "loadAvg": [
+            1.62,
+            1.66,
+            2.06
+          ],
+          "secondsSinceArmStart": 3751
+        },
+        {
+          "loadAvg": [
+            0.98,
+            1.5,
+            1.99
+          ],
+          "secondsSinceArmStart": 3781
+        },
+        {
+          "loadAvg": [
+            1.09,
+            1.47,
+            1.97
+          ],
+          "secondsSinceArmStart": 3811
+        },
+        {
+          "loadAvg": [
+            0.83,
+            1.37,
+            1.92
+          ],
+          "secondsSinceArmStart": 3841
+        },
+        {
+          "loadAvg": [
+            1.35,
+            1.45,
+            1.93
+          ],
+          "secondsSinceArmStart": 3871
+        },
+        {
+          "loadAvg": [
+            1.34,
+            1.45,
+            1.91
+          ],
+          "secondsSinceArmStart": 3901
+        },
+        {
+          "loadAvg": [
+            1.08,
+            1.37,
+            1.87
+          ],
+          "secondsSinceArmStart": 3931
+        },
+        {
+          "loadAvg": [
+            0.98,
+            1.32,
+            1.84
+          ],
+          "secondsSinceArmStart": 3961
+        },
+        {
+          "loadAvg": [
+            0.86,
+            1.26,
+            1.8
+          ],
+          "secondsSinceArmStart": 3991
+        },
+        {
+          "loadAvg": [
+            1.04,
+            1.28,
+            1.79
+          ],
+          "secondsSinceArmStart": 4021
+        },
+        {
+          "loadAvg": [
+            1.32,
+            1.32,
+            1.79
+          ],
+          "secondsSinceArmStart": 4051
+        },
+        {
+          "loadAvg": [
+            1.23,
+            1.29,
+            1.76
+          ],
+          "secondsSinceArmStart": 4081
+        },
+        {
+          "loadAvg": [
+            1.04,
+            1.23,
+            1.72
+          ],
+          "secondsSinceArmStart": 4111
+        },
+        {
+          "loadAvg": [
+            0.99,
+            1.21,
+            1.7
+          ],
+          "secondsSinceArmStart": 4141
+        },
+        {
+          "loadAvg": [
+            1.42,
+            1.28,
+            1.71
+          ],
+          "secondsSinceArmStart": 4171
+        },
+        {
+          "loadAvg": [
+            1.0,
+            1.19,
+            1.67
+          ],
+          "secondsSinceArmStart": 4201
+        },
+        {
+          "loadAvg": [
+            0.98,
+            1.17,
+            1.64
+          ],
+          "secondsSinceArmStart": 4231
+        },
+        {
+          "loadAvg": [
+            1.03,
+            1.16,
+            1.62
+          ],
+          "secondsSinceArmStart": 4261
+        },
+        {
+          "loadAvg": [
+            1.09,
+            1.16,
+            1.61
+          ],
+          "secondsSinceArmStart": 4291
+        },
+        {
+          "loadAvg": [
+            0.74,
+            1.06,
+            1.56
+          ],
+          "secondsSinceArmStart": 4321
+        },
+        {
+          "loadAvg": [
+            2.19,
+            1.36,
+            1.64
+          ],
+          "secondsSinceArmStart": 4351
+        },
+        {
+          "loadAvg": [
+            2.54,
+            1.53,
+            1.69
+          ],
+          "secondsSinceArmStart": 4381
+        },
+        {
+          "loadAvg": [
+            1.86,
+            1.46,
+            1.66
+          ],
+          "secondsSinceArmStart": 4411
+        },
+        {
+          "loadAvg": [
+            1.49,
+            1.41,
+            1.64
+          ],
+          "secondsSinceArmStart": 4441
+        },
+        {
+          "loadAvg": [
+            0.9,
+            1.27,
+            1.58
+          ],
+          "secondsSinceArmStart": 4471
+        },
+        {
+          "loadAvg": [
+            0.97,
+            1.25,
+            1.56
+          ],
+          "secondsSinceArmStart": 4501
+        },
+        {
+          "loadAvg": [
+            2.15,
+            1.51,
+            1.64
+          ],
+          "secondsSinceArmStart": 4531
+        },
+        {
+          "loadAvg": [
+            1.67,
+            1.46,
+            1.62
+          ],
+          "secondsSinceArmStart": 4561
+        },
+        {
+          "loadAvg": [
+            1.27,
+            1.38,
+            1.59
+          ],
+          "secondsSinceArmStart": 4591
+        },
+        {
+          "loadAvg": [
+            1.11,
+            1.33,
+            1.56
+          ],
+          "secondsSinceArmStart": 4621
+        },
+        {
+          "loadAvg": [
+            0.73,
+            1.22,
+            1.52
+          ],
+          "secondsSinceArmStart": 4651
+        },
+        {
+          "loadAvg": [
+            0.63,
+            1.15,
+            1.48
+          ],
+          "secondsSinceArmStart": 4681
+        },
+        {
+          "loadAvg": [
+            0.93,
+            1.16,
+            1.48
+          ],
+          "secondsSinceArmStart": 4711
+        },
+        {
+          "loadAvg": [
+            1.14,
+            1.2,
+            1.48
+          ],
+          "secondsSinceArmStart": 4741
+        },
+        {
+          "loadAvg": [
+            0.96,
+            1.14,
+            1.45
+          ],
+          "secondsSinceArmStart": 4771
+        },
+        {
+          "loadAvg": [
+            0.71,
+            1.07,
+            1.41
+          ],
+          "secondsSinceArmStart": 4801
+        },
+        {
+          "loadAvg": [
+            0.75,
+            1.04,
+            1.4
+          ],
+          "secondsSinceArmStart": 4831
+        },
+        {
+          "loadAvg": [
+            1.13,
+            1.12,
+            1.41
+          ],
+          "secondsSinceArmStart": 4861
+        },
+        {
+          "loadAvg": [
+            1.55,
+            1.22,
+            1.43
+          ],
+          "secondsSinceArmStart": 4891
+        },
+        {
+          "loadAvg": [
+            2.43,
+            1.45,
+            1.51
+          ],
+          "secondsSinceArmStart": 4921
+        },
+        {
+          "loadAvg": [
+            2.53,
+            1.57,
+            1.54
+          ],
+          "secondsSinceArmStart": 4951
+        },
+        {
+          "loadAvg": [
+            1.83,
+            1.5,
+            1.52
+          ],
+          "secondsSinceArmStart": 4981
+        },
+        {
+          "loadAvg": [
+            1.47,
+            1.45,
+            1.5
+          ],
+          "secondsSinceArmStart": 5011
+        },
+        {
+          "loadAvg": [
+            1.1,
+            1.36,
+            1.47
+          ],
+          "secondsSinceArmStart": 5041
+        },
+        {
+          "loadAvg": [
+            1.28,
+            1.37,
+            1.47
+          ],
+          "secondsSinceArmStart": 5071
+        },
+        {
+          "loadAvg": [
+            1.19,
+            1.35,
+            1.46
+          ],
+          "secondsSinceArmStart": 5101
+        },
+        {
+          "loadAvg": [
+            0.86,
+            1.25,
+            1.42
+          ],
+          "secondsSinceArmStart": 5131
+        },
+        {
+          "loadAvg": [
+            0.8,
+            1.19,
+            1.4
+          ],
+          "secondsSinceArmStart": 5161
+        },
+        {
+          "loadAvg": [
+            0.8,
+            1.16,
+            1.38
+          ],
+          "secondsSinceArmStart": 5191
+        },
+        {
+          "loadAvg": [
+            0.75,
+            1.11,
+            1.35
+          ],
+          "secondsSinceArmStart": 5221
+        },
+        {
+          "loadAvg": [
+            0.77,
+            1.08,
+            1.34
+          ],
+          "secondsSinceArmStart": 5251
+        },
+        {
+          "loadAvg": [
+            0.73,
+            1.04,
+            1.31
+          ],
+          "secondsSinceArmStart": 5281
+        },
+        {
+          "loadAvg": [
+            1.33,
+            1.14,
+            1.34
+          ],
+          "secondsSinceArmStart": 5311
+        },
+        {
+          "loadAvg": [
+            3.74,
+            1.72,
+            1.52
+          ],
+          "secondsSinceArmStart": 5341
+        },
+        {
+          "loadAvg": [
+            5.1,
+            2.25,
+            1.71
+          ],
+          "secondsSinceArmStart": 5371
+        },
+        {
+          "loadAvg": [
+            6.23,
+            2.8,
+            1.91
+          ],
+          "secondsSinceArmStart": 5401
+        },
+        {
+          "loadAvg": [
+            5.59,
+            2.97,
+            1.99
+          ],
+          "secondsSinceArmStart": 5431
+        },
+        {
+          "loadAvg": [
+            6.36,
+            3.4,
+            2.17
+          ],
+          "secondsSinceArmStart": 5461
+        },
+        {
+          "loadAvg": [
+            6.35,
+            3.68,
+            2.3
+          ],
+          "secondsSinceArmStart": 5491
+        },
+        {
+          "loadAvg": [
+            7.89,
+            4.29,
+            2.55
+          ],
+          "secondsSinceArmStart": 5521
+        },
+        {
+          "loadAvg": [
+            8.1,
+            4.7,
+            2.74
+          ],
+          "secondsSinceArmStart": 5551
+        },
+        {
+          "loadAvg": [
+            8.72,
+            5.15,
+            2.95
+          ],
+          "secondsSinceArmStart": 5581
+        },
+        {
+          "loadAvg": [
+            10.1,
+            5.79,
+            3.24
+          ],
+          "secondsSinceArmStart": 5611
+        },
+        {
+          "loadAvg": [
+            11.03,
+            6.42,
+            3.53
+          ],
+          "secondsSinceArmStart": 5641
+        },
+        {
+          "loadAvg": [
+            9.36,
+            6.51,
+            3.65
+          ],
+          "secondsSinceArmStart": 5671
+        },
+        {
+          "loadAvg": [
+            5.88,
+            5.94,
+            3.55
+          ],
+          "secondsSinceArmStart": 5701
+        },
+        {
+          "loadAvg": [
+            3.99,
+            5.47,
+            3.47
+          ],
+          "secondsSinceArmStart": 5731
+        },
+        {
+          "loadAvg": [
+            2.48,
+            4.96,
+            3.36
+          ],
+          "secondsSinceArmStart": 5761
+        },
+        {
+          "loadAvg": [
+            2.0,
+            4.6,
+            3.29
+          ],
+          "secondsSinceArmStart": 5791
+        },
+        {
+          "loadAvg": [
+            1.39,
+            4.2,
+            3.2
+          ],
+          "secondsSinceArmStart": 5821
+        },
+        {
+          "loadAvg": [
+            1.05,
+            3.85,
+            3.11
+          ],
+          "secondsSinceArmStart": 5851
+        },
+        {
+          "loadAvg": [
+            0.83,
+            3.53,
+            3.03
+          ],
+          "secondsSinceArmStart": 5881
+        },
+        {
+          "loadAvg": [
+            1.0,
+            3.31,
+            2.97
+          ],
+          "secondsSinceArmStart": 5911
+        },
+        {
+          "loadAvg": [
+            1.12,
+            3.12,
+            2.92
+          ],
+          "secondsSinceArmStart": 5941
+        },
+        {
+          "loadAvg": [
+            0.9,
+            2.87,
+            2.84
+          ],
+          "secondsSinceArmStart": 5971
+        },
+        {
+          "loadAvg": [
+            0.88,
+            2.68,
+            2.78
+          ],
+          "secondsSinceArmStart": 6001
+        },
+        {
+          "loadAvg": [
+            0.73,
+            2.47,
+            2.7
+          ],
+          "secondsSinceArmStart": 6031
+        },
+        {
+          "loadAvg": [
+            0.83,
+            2.33,
+            2.65
+          ],
+          "secondsSinceArmStart": 6061
+        },
+        {
+          "loadAvg": [
+            1.7,
+            2.38,
+            2.65
+          ],
+          "secondsSinceArmStart": 6091
+        },
+        {
+          "loadAvg": [
+            2.38,
+            2.47,
+            2.67
+          ],
+          "secondsSinceArmStart": 6121
+        },
+        {
+          "loadAvg": [
+            1.74,
+            2.31,
+            2.61
+          ],
+          "secondsSinceArmStart": 6151
+        },
+        {
+          "loadAvg": [
+            1.43,
+            2.19,
+            2.56
+          ],
+          "secondsSinceArmStart": 6181
+        },
+        {
+          "loadAvg": [
+            1.06,
+            2.02,
+            2.5
+          ],
+          "secondsSinceArmStart": 6211
+        },
+        {
+          "loadAvg": [
+            0.8,
+            1.86,
+            2.43
+          ],
+          "secondsSinceArmStart": 6241
+        },
+        {
+          "loadAvg": [
+            0.94,
+            1.79,
+            2.38
+          ],
+          "secondsSinceArmStart": 6271
+        },
+        {
+          "loadAvg": [
+            0.82,
+            1.68,
+            2.33
+          ],
+          "secondsSinceArmStart": 6301
+        },
+        {
+          "loadAvg": [
+            0.62,
+            1.55,
+            2.26
+          ],
+          "secondsSinceArmStart": 6331
+        },
+        {
+          "loadAvg": [
+            2.14,
+            1.78,
+            2.31
+          ],
+          "secondsSinceArmStart": 6361
+        },
+        {
+          "loadAvg": [
+            3.26,
+            2.05,
+            2.38
+          ],
+          "secondsSinceArmStart": 6391
+        },
+        {
+          "loadAvg": [
+            4.02,
+            2.38,
+            2.48
+          ],
+          "secondsSinceArmStart": 6421
+        },
+        {
+          "loadAvg": [
+            4.16,
+            2.55,
+            2.54
+          ],
+          "secondsSinceArmStart": 6451
+        },
+        {
+          "loadAvg": [
+            3.21,
+            2.48,
+            2.52
+          ],
+          "secondsSinceArmStart": 6481
+        },
+        {
+          "loadAvg": [
+            3.28,
+            2.58,
+            2.55
+          ],
+          "secondsSinceArmStart": 6511
+        },
+        {
+          "loadAvg": [
+            2.16,
+            2.38,
+            2.48
+          ],
+          "secondsSinceArmStart": 6541
+        },
+        {
+          "loadAvg": [
+            1.51,
+            2.2,
+            2.42
+          ],
+          "secondsSinceArmStart": 6571
+        },
+        {
+          "loadAvg": [
+            1.98,
+            2.26,
+            2.43
+          ],
+          "secondsSinceArmStart": 6601
+        },
+        {
+          "loadAvg": [
+            1.42,
+            2.09,
+            2.37
+          ],
+          "secondsSinceArmStart": 6631
+        },
+        {
+          "loadAvg": [
+            2.22,
+            2.24,
+            2.41
+          ],
+          "secondsSinceArmStart": 6661
+        },
+        {
+          "loadAvg": [
+            2.82,
+            2.39,
+            2.45
+          ],
+          "secondsSinceArmStart": 6691
+        },
+        {
+          "loadAvg": [
+            2.77,
+            2.41,
+            2.46
+          ],
+          "secondsSinceArmStart": 6721
+        },
+        {
+          "loadAvg": [
+            1.91,
+            2.24,
+            2.4
+          ],
+          "secondsSinceArmStart": 6751
+        },
+        {
+          "loadAvg": [
+            1.44,
+            2.09,
+            2.34
+          ],
+          "secondsSinceArmStart": 6781
+        },
+        {
+          "loadAvg": [
+            1.3,
+            2.0,
+            2.31
+          ],
+          "secondsSinceArmStart": 6811
+        },
+        {
+          "loadAvg": [
+            1.09,
+            1.89,
+            2.26
+          ],
+          "secondsSinceArmStart": 6841
+        },
+        {
+          "loadAvg": [
+            1.15,
+            1.82,
+            2.22
+          ],
+          "secondsSinceArmStart": 6871
+        },
+        {
+          "loadAvg": [
+            1.09,
+            1.74,
+            2.18
+          ],
+          "secondsSinceArmStart": 6901
+        },
+        {
+          "loadAvg": [
+            1.26,
+            1.73,
+            2.16
+          ],
+          "secondsSinceArmStart": 6931
+        },
+        {
+          "loadAvg": [
+            1.2,
+            1.68,
+            2.14
+          ],
+          "secondsSinceArmStart": 6961
+        },
+        {
+          "loadAvg": [
+            1.04,
+            1.6,
+            2.09
+          ],
+          "secondsSinceArmStart": 6991
+        },
+        {
+          "loadAvg": [
+            1.15,
+            1.57,
+            2.07
+          ],
+          "secondsSinceArmStart": 7021
+        },
+        {
+          "loadAvg": [
+            1.3,
+            1.57,
+            2.05
+          ],
+          "secondsSinceArmStart": 7051
+        },
+        {
+          "loadAvg": [
+            1.08,
+            1.5,
+            2.01
+          ],
+          "secondsSinceArmStart": 7081
+        },
+        {
+          "loadAvg": [
+            0.92,
+            1.42,
+            1.97
+          ],
+          "secondsSinceArmStart": 7111
+        },
+        {
+          "loadAvg": [
+            0.76,
+            1.33,
+            1.92
+          ],
+          "secondsSinceArmStart": 7141
+        },
+        {
+          "loadAvg": [
+            1.06,
+            1.33,
+            1.9
+          ],
+          "secondsSinceArmStart": 7171
+        },
+        {
+          "loadAvg": [
+            1.59,
+            1.43,
+            1.91
+          ],
+          "secondsSinceArmStart": 7201
+        },
+        {
+          "loadAvg": [
+            2.1,
+            1.59,
+            1.95
+          ],
+          "secondsSinceArmStart": 7231
+        },
+        {
+          "loadAvg": [
+            1.5,
+            1.48,
+            1.91
+          ],
+          "secondsSinceArmStart": 7261
+        },
+        {
+          "loadAvg": [
+            1.59,
+            1.5,
+            1.9
+          ],
+          "secondsSinceArmStart": 7291
+        },
+        {
+          "loadAvg": [
+            1.16,
+            1.41,
+            1.85
+          ],
+          "secondsSinceArmStart": 7321
+        },
+        {
+          "loadAvg": [
+            1.01,
+            1.35,
+            1.82
+          ],
+          "secondsSinceArmStart": 7351
+        },
+        {
+          "loadAvg": [
+            0.9,
+            1.28,
+            1.78
+          ],
+          "secondsSinceArmStart": 7381
+        },
+        {
+          "loadAvg": [
+            1.0,
+            1.27,
+            1.76
+          ],
+          "secondsSinceArmStart": 7411
+        },
+        {
+          "loadAvg": [
+            1.3,
+            1.32,
+            1.77
+          ],
+          "secondsSinceArmStart": 7441
+        },
+        {
+          "loadAvg": [
+            1.05,
+            1.26,
+            1.73
+          ],
+          "secondsSinceArmStart": 7471
+        },
+        {
+          "loadAvg": [
+            0.71,
+            1.15,
+            1.68
+          ],
+          "secondsSinceArmStart": 7501
+        },
+        {
+          "loadAvg": [
+            1.02,
+            1.2,
+            1.68
+          ],
+          "secondsSinceArmStart": 7531
+        },
+        {
+          "loadAvg": [
+            0.96,
+            1.17,
+            1.65
+          ],
+          "secondsSinceArmStart": 7561
+        },
+        {
+          "loadAvg": [
+            0.97,
+            1.15,
+            1.63
+          ],
+          "secondsSinceArmStart": 7591
+        },
+        {
+          "loadAvg": [
+            0.99,
+            1.13,
+            1.61
+          ],
+          "secondsSinceArmStart": 7621
+        },
+        {
+          "loadAvg": [
+            1.16,
+            1.15,
+            1.6
+          ],
+          "secondsSinceArmStart": 7651
+        },
+        {
+          "loadAvg": [
+            3.83,
+            1.8,
+            1.8
+          ],
+          "secondsSinceArmStart": 7681
+        },
+        {
+          "loadAvg": [
+            3.74,
+            1.97,
+            1.86
+          ],
+          "secondsSinceArmStart": 7711
+        },
+        {
+          "loadAvg": [
+            3.48,
+            2.08,
+            1.9
+          ],
+          "secondsSinceArmStart": 7741
+        },
+        {
+          "loadAvg": [
+            3.19,
+            2.13,
+            1.92
+          ],
+          "secondsSinceArmStart": 7771
+        },
+        {
+          "loadAvg": [
+            2.13,
+            1.97,
+            1.88
+          ],
+          "secondsSinceArmStart": 7801
+        },
+        {
+          "loadAvg": [
+            2.5,
+            2.12,
+            1.93
+          ],
+          "secondsSinceArmStart": 7831
+        },
+        {
+          "loadAvg": [
+            2.13,
+            2.06,
+            1.92
+          ],
+          "secondsSinceArmStart": 7861
+        },
+        {
+          "loadAvg": [
+            1.69,
+            1.96,
+            1.89
+          ],
+          "secondsSinceArmStart": 7891
+        },
+        {
+          "loadAvg": [
+            1.07,
+            1.79,
+            1.83
+          ],
+          "secondsSinceArmStart": 7921
+        },
+        {
+          "loadAvg": [
+            0.84,
+            1.66,
+            1.79
+          ],
+          "secondsSinceArmStart": 7951
+        },
+        {
+          "loadAvg": [
+            0.89,
+            1.6,
+            1.76
+          ],
+          "secondsSinceArmStart": 7981
+        },
+        {
+          "loadAvg": [
+            0.76,
+            1.49,
+            1.72
+          ],
+          "secondsSinceArmStart": 8011
+        },
+        {
+          "loadAvg": [
+            0.98,
+            1.47,
+            1.7
+          ],
+          "secondsSinceArmStart": 8041
+        },
+        {
+          "loadAvg": [
+            0.91,
+            1.4,
+            1.67
+          ],
+          "secondsSinceArmStart": 8071
+        },
+        {
+          "loadAvg": [
+            1.14,
+            1.41,
+            1.67
+          ],
+          "secondsSinceArmStart": 8101
+        },
+        {
+          "loadAvg": [
+            1.03,
+            1.36,
+            1.64
+          ],
+          "secondsSinceArmStart": 8131
+        }
+      ]
+    }
+  },
+  "metric": "reported-system-load-average",
+  "sampleIntervalSeconds": 30
+}

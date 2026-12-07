@@ -165,7 +165,8 @@ func TestRestartInventoriesTheStoredGraphBesideGoList(t *testing.T) {
 	store := newMemoryStore()
 	first, saved, want := graphLifetime(t, store, root)
 	keys := storedGraphKeys(store)
-	if first.StoredGraphs != 0 || first.StoredGraphMisses != 0 || saved.GraphsSaved != 1 || saved.GraphsFailed != 0 || len(keys) != 1 {
+	if first.StoredGraphs != 0 || first.StoredGraphMisses != 0 || first.MetadataJobs != 2 || first.ExportsDeferred != 1 ||
+		saved.GraphsSaved != 1 || saved.GraphsFailed != 0 || len(keys) != 1 {
 		t.Fatalf("first lifetime %+v saved %+v and the store holds graphs %v", first, saved, keys)
 	}
 	if len(want) != 1 || !strings.HasSuffix(want[0].File, "provider.go") {
@@ -174,7 +175,7 @@ func TestRestartInventoriesTheStoredGraphBesideGoList(t *testing.T) {
 
 	restarted, saved, got := graphLifetime(t, store, root)
 	if restarted.StoredGraphs != 1 || restarted.StoredGraphMisses != 0 || restarted.MetadataJobs != 1 ||
-		restarted.TypeChecks != 0 || saved.GraphsSaved != 0 {
+		restarted.ExportsDeferred != 0 || restarted.TypeChecks != 0 || saved.GraphsSaved != 0 {
 		explainGraphScope(t, store, root, dependency)
 		t.Fatalf("restart from the stored graph %+v saved %+v", restarted, saved)
 	}
@@ -186,7 +187,8 @@ func TestRestartInventoriesTheStoredGraphBesideGoList(t *testing.T) {
 	// stay, but the replacement's export, part of the graph, does not.
 	writeGraphSources(t, root, dependency, "Value(n, m int)", "Value(1, 2)")
 	changed, saved, got := graphLifetime(t, store, root)
-	if changed.StoredGraphs != 0 || changed.StoredGraphMisses != 1 || changed.TypeChecks == 0 || saved.GraphsSaved != 1 {
+	if changed.StoredGraphs != 0 || changed.StoredGraphMisses != 1 || changed.MetadataJobs != 1 ||
+		changed.ExportsDeferred != 0 || changed.TypeChecks == 0 || saved.GraphsSaved != 1 {
 		t.Fatalf("restart after the replacement changed %+v saved %+v", changed, saved)
 	}
 	if _, _, fresh := graphLifetime(t, nil, root); !reflect.DeepEqual(got, fresh) {
@@ -205,7 +207,7 @@ func TestDamagedStoredGraphIsListedAgain(t *testing.T) {
 	store.payloads[key][len(store.payloads[key])/2] ^= 0x40
 
 	work, saved, got := graphLifetime(t, store, root)
-	if work.StoredGraphs != 0 || work.StoredGraphMisses != 0 || work.MetadataJobs != 1 || saved.GraphsSaved != 1 {
+	if work.StoredGraphs != 0 || work.StoredGraphMisses != 0 || work.MetadataJobs != 2 || work.ExportsDeferred != 1 || saved.GraphsSaved != 1 {
 		t.Fatalf("restart with a damaged graph %+v saved %+v", work, saved)
 	}
 	if !reflect.DeepEqual(got, want) {

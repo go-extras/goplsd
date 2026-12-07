@@ -347,6 +347,12 @@ current `go.mod` or `go.work` declares. This rejects stale paths when the
 discovery starts; it does not cover a link that changes before the inventory
 pins its roots.
 
+When a stored graph is unavailable, the first discovery with an inventory
+lists the graph without exports while a second `go list -export` runs beside it,
+so the external inventory and store restores do not wait for the build cache
+check. A checker importing a dependency waits for the second list, which must
+name the same packages and files. Filtered workspaces use a single list.
+
 On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
 from an identical live sibling. A narrow built-in reader compares sorted path,
 mode, and object-ID records without a Git subprocess. The APFS verifier then
@@ -464,8 +470,10 @@ The [shared-index experiment](shared-index-experiment.md) adds a standalone
 saved-file index and a paired resource harness. Its research driver uses the
 same [semantic index engine](../internal/semanticindex) that is being integrated
 into the service. The index checks changed Go sources in their owning package.
-For a local dependency, unchanged Go export data can preserve its callers'
-artifacts across worktrees. Reuse also requires matching transitive import
+For a local dependency, an unchanged API can preserve its callers'
+artifacts across worktrees. The index digests a canonical form of the API, not
+the export data: an edit that only moves declarations, or a check against
+restored imports, leaves the callers' keys unchanged. Reuse also requires matching transitive import
 identities, selected file names, non-Go inputs, module resolution, build
 profile, and toolchain. Some inferred anonymous interfaces carry methods from
 another package. The pinned Go export format can lose the declaring package

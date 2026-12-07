@@ -40,6 +40,9 @@ type packageInput struct {
 	Module                         *module
 	Error                          *struct{ Err string }
 	DepsErrors                     []struct{ Err string }
+	// ExportPending marks a dependency outside the workspace whose compiler
+	// export a discovery did not list; see compilerExportList.
+	ExportPending bool `json:",omitempty"`
 }
 
 type source struct {
@@ -93,8 +96,12 @@ type Work struct {
 	// where go list returned another graph.
 	StoredGraphs      int `json:"storedGraphs"`
 	StoredGraphMisses int `json:"storedGraphMisses"`
-	Hits              int `json:"cacheHits"`
-	Misses            int `json:"cacheMisses"`
+	// ExportsDeferred counts discoveries that listed packages without their
+	// compiler exports, and ExportsListed the lists that then found them.
+	ExportsDeferred int `json:"compilerExportsDeferred"`
+	ExportsListed   int `json:"compilerExportsListed"`
+	Hits            int `json:"cacheHits"`
+	Misses          int `json:"cacheMisses"`
 	// Store counts cover memory misses looked up in a persister's store. A
 	// store hit is also counted in Hits.
 	StoreHits   int              `json:"storeHits"`
@@ -154,14 +161,22 @@ func (w *limitedOutput) Write(data []byte) (int, error) {
 	return w.buffer.Write(data)
 }
 
+// packageOrder lists the package graph of root. With exports, Go also
+// reports the compiler export of every dependency outside the workspace,
+// which takes it a check of the build cache for the whole graph; without,
+// those dependencies are marked ExportPending.
 func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, tests bool, maxBytes int64, stats *Work,
-	workspace Workspace, observed map[string]watch.Fingerprint,
+	workspace Workspace, observed map[string]watch.Fingerprint, exports bool,
 ) (_ []packageInput, resultErr error) {
 	start := time.Now()
 	defer stats.elapsed("metadata-load", start)
 	stats.MetadataJobs++
 	// #nosec G204 -- Callers verify the Go SDK executable; package metadata is queried with explicit arguments and no shell.
-	arguments := []string{"list", "-deps", "-export", "-json=Name,ImportPath,ForTest,Dir,Export,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors"}
+	arguments := []string{"list", "-deps"}
+	if exports {
+		arguments = append(arguments, "-export")
+	}
+	arguments = append(arguments, "-json=Name,ImportPath,ForTest,Dir,Export,DepOnly,Incomplete,GoFiles,CgoFiles,EmbedFiles,EmbedPatterns,SFiles,SysoFiles,Imports,ImportMap,Module,Error,DepsErrors")
 	filtered := workspace.FilterDirectories || len(workspace.ExcludedRoots) != 0
 	if filtered {
 		arguments = append(arguments, "-e")
@@ -278,6 +293,9 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 		// would make an ordinary body edit look like a package-graph change.
 		if !pkg.DepOnly || watch.Within(root, pkg.Dir) || workspace.VendorRoot != "" && watch.Within(workspace.VendorRoot, pkg.Dir) {
 			pkg.Export = ""
+		} else if !exports && pkg.ImportPath != "unsafe" {
+			// Go has no export for unsafe; the checker provides it.
+			pkg.ExportPending = true
 		}
 	}
 	return order, nil
@@ -731,12 +749,13 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 		local: local, sources: sources, identity: value, dependencies: deps}, nil
 }
 
-// importerKey identifies the exact input available to a downstream checker.
+// importerKey identifies what a downstream checker and its facts can use:
+// the package's API, digested from export data without positions when known.
 // The owning artifact still uses all source bytes. Limit the cutoff to local
 // packages and preserve configuration, logical file names, non-Go input
 // digests, import aliases, and all transitive dependency identities.
-func (v packageVersion) importerKey(exports []byte, stats *Work) (string, error) {
-	if strings.HasPrefix(v.identity.Directory, "external:") || len(exports) == 0 {
+func (v packageVersion) importerKey(api [sha256.Size]byte, known bool, stats *Work) (string, error) {
+	if strings.HasPrefix(v.identity.Directory, "external:") || !known {
 		return v.key, nil
 	}
 	// The package key has already been encoded. This file list belongs only
@@ -746,15 +765,11 @@ func (v packageVersion) importerKey(exports []byte, stats *Work) (string, error)
 			v.identity.Files[i].Digest = ""
 		}
 	}
-	start := time.Now()
-	exportDigest := sha256.Sum256(exports)
-	stats.BytesHashed += int64(len(exports))
-	stats.elapsed("sha256-and-encoding", start)
 	proof := struct {
 		Inputs       packageKeyInputs
 		Dependencies json.RawMessage
-		Exports      [sha256.Size]byte
-	}{v.identity, v.dependencies, exportDigest}
+		API          [sha256.Size]byte
+	}{v.identity, v.dependencies, api}
 	encoded, err := json.Marshal(proof)
 	if err != nil {
 		return "", err

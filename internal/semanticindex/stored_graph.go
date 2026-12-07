@@ -82,13 +82,7 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 		return discoveredInputs{}, false, nil
 	}
 
-	listing := &graphListing{done: make(chan struct{}), stats: Work{StageNanos: make(map[string]int64)}}
-	listCtx, cancel := context.WithCancel(ctx)
-	go func() {
-		defer close(listing.done)
-		listing.order, listing.err = packageOrder(listCtx, e.goPath, p.Root, e.environment, p.Tags, e.tests, e.maxBytes,
-			&listing.stats, p.selection, p.inputs)
-	}()
+	listing := e.listExports(ctx, p)
 	// The scope reads the current go.mod and go.work files, which the
 	// inventory reads again, and the inventory reads only checkout files
 	// that the graph does not select, so what both mark checked holds for
@@ -109,8 +103,7 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 	case <-listing.done:
 	case <-ctx.Done():
 	}
-	cancel()
-	<-listing.done
+	listing.stop()
 	stats.elapsed("stored-graph-wait", start)
 	// The list kept its own counters while the inventory ran beside it.
 	stats.MetadataJobs += listing.stats.MetadataJobs
@@ -295,13 +288,6 @@ func cleanAbsolute(path string, optional bool) bool {
 	}
 	native := filepath.FromSlash(path)
 	return filepath.IsAbs(native) && filepath.Clean(native) == native
-}
-
-type graphListing struct {
-	done  chan struct{}
-	stats Work
-	order []packageInput
-	err   error
 }
 
 // inventory finishes a first discovery of p from order, as discover does

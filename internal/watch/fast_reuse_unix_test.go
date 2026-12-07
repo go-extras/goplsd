@@ -16,6 +16,22 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// keepRacy dates files an hour ahead. Reuse accepts a file whose size and
+// modification time match once that time is older than sourceModTimeCutoff,
+// as Git does for racily clean index entries, so a same-size write that
+// restores the time is caught only while the file is younger than that. A
+// runner slower than the cutoff would otherwise age a fixture out of the
+// window.
+func keepRacy(t *testing.T, paths ...string) {
+	t.Helper()
+	future := time.Now().Add(time.Hour)
+	for _, path := range paths {
+		if err := os.Chtimes(path, future, future); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func parallelReuseTempDir(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -35,6 +51,8 @@ func TestParallelReuseHashesFilesWithoutSafeIdentity(t *testing.T) {
 	for i := range minimumParallelReuseEntries {
 		c.Assert(os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%03d.go", i)), []byte(content), 0o600), qt.IsNil)
 	}
+	selected := filepath.Join(root, "file-000.go")
+	keepRacy(t, selected)
 	options, err := Pin(Options{Roots: []string{root}, MaxFiles: minimumParallelReuseEntries + 8, MaxBytes: 1 << 20, MaxRegistrations: 1})
 	c.Assert(err, qt.IsNil)
 	baseline, err := Scan(t.Context(), options)
@@ -55,7 +73,6 @@ func TestParallelReuseHashesFilesWithoutSafeIdentity(t *testing.T) {
 	c.Check(current.HashedBytes, qt.Equals, baseline.Bytes)
 	c.Check(current.ReusedBytes, qt.Equals, int64(0))
 
-	selected := filepath.Join(root, "file-000.go")
 	info, err := os.Stat(selected)
 	c.Assert(err, qt.IsNil)
 	c.Assert(os.WriteFile(selected, []byte("package changed\n"), info.Mode()), qt.IsNil)
@@ -102,6 +119,9 @@ func TestParallelReuseRejectsFilesystemChanges(t *testing.T) {
 	c.Check(reused, qt.IsTrue)
 
 	selected := filepath.Join(root, "file-000.go")
+	keepRacy(t, selected)
+	baseline, err = Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
 	info, err := os.Stat(selected)
 	c.Assert(err, qt.IsNil)
 	c.Assert(os.WriteFile(selected, []byte("package changed\n"), info.Mode()), qt.IsNil)
@@ -111,6 +131,7 @@ func TestParallelReuseRejectsFilesystemChanges(t *testing.T) {
 	c.Check(reused, qt.IsFalse)
 
 	c.Assert(os.WriteFile(selected, []byte("package fixture\n"), info.Mode()), qt.IsNil)
+	keepRacy(t, selected)
 	baseline, err = Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
 	temporary := filepath.Join(root, "replacement.go")
@@ -152,6 +173,7 @@ func TestParallelReuseRejectsFilesystemChanges(t *testing.T) {
 	external := t.TempDir()
 	linked := filepath.Join(external, "linked.go")
 	c.Assert(os.Link(filepath.Join(root, "file-004.go"), linked), qt.IsNil)
+	keepRacy(t, linked)
 	baseline, err = Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
 	linkedInfo, err := os.Stat(linked)
@@ -163,6 +185,7 @@ func TestParallelReuseRejectsFilesystemChanges(t *testing.T) {
 	c.Check(reused, qt.IsFalse)
 
 	mappedPath := filepath.Join(root, "file-005.go")
+	keepRacy(t, mappedPath)
 	baseline, err = Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
 	mappedInfo, err := os.Stat(mappedPath)
