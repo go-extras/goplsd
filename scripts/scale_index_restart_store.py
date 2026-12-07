@@ -8,14 +8,21 @@ directory, caches, and store, and times the start and the first indexed attach
 to the same clean worktree. The saving of a pair is
 1 - (start + attach with the store) / (start + attach without it).
 See docs/persistent-index-restart.md.
+
+--store-state changes the filled store before the measured restart, for
+restarts that restore only part of it. Such a run is supplemental: only a
+full store decides the criteria.
 """
 
 import argparse
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import sqlite3
 import statistics
 import tempfile
 import time
@@ -35,6 +42,16 @@ MINIMUM_SAVING = 0.30
 MAXIMUM_MEMORY_RATIO = 1.10
 # Steady memory follows the #44 harness: settle, then the median of samples.
 MEMORY_SETTLE_SECONDS, MEMORY_SAMPLES = 3, 5
+# What the measured restart finds in the store the previous life filled:
+# all of it; about half of the payloads removed, as eviction would; that
+# half damaged, so its checksums fail; or every payload under a key no
+# package can have, as a store filled by another project. Artifact keys
+# include the profile, and with it each arm's own build cache path, so the
+# half is a different pseudo-random set of packages in every restart.
+FULL, EVICTED, CORRUPT, UNRELATED = "full", "evicted", "corrupt", "unrelated"
+STORE_STATES = (FULL, EVICTED, CORRUPT, UNRELATED)
+DAMAGED_FRACTION = 0.5
+STORE_DATABASE = re.compile(r"^artifacts-[0-9a-f]{16}\.db$")
 
 
 def steady_memory(tree):
@@ -53,6 +70,45 @@ def steady_memory(tree):
 
 def store_bytes(path):
     return sum(entry.stat().st_size for entry in path.iterdir() if entry.is_file())
+
+
+def damaged(key, fraction=DAMAGED_FRACTION):
+    """Select a fraction of keys by digest; a key is always selected alike."""
+    return int.from_bytes(hashlib.sha256(key.encode()).digest()[:4], "big") < fraction * 2**32
+
+
+def prepare_store(path, state):
+    """Change a stopped service's store as state describes; return the counts."""
+    report = {"state": state, "payloads": 0, "changed": 0}
+    databases = sorted(entry for entry in path.iterdir() if STORE_DATABASE.match(entry.name))
+    if not databases:
+        raise RuntimeError("the previous life left no artifact database")
+    for database in databases:
+        with closing(sqlite3.connect(database)) as db, db:
+            # Set outside a transaction, before the first change opens one.
+            # artifact_use references the key without an update action, so
+            # renaming keys needs the check off; removing them cascades.
+            db.execute(f"PRAGMA foreign_keys = {'OFF' if state == UNRELATED else 'ON'}")
+            keys = [key for (key,) in db.execute("SELECT key FROM artifacts ORDER BY key")]
+            report["payloads"] += len(keys)
+            if state == FULL:
+                continue
+            if state == UNRELATED:
+                db.execute("UPDATE artifact_use SET key = 'unrelated:' || key")
+                db.execute("UPDATE artifacts SET key = 'unrelated:' || key")
+                report["changed"] += len(keys)
+                continue
+            chosen = [key for key in keys if damaged(key)]
+            report["changed"] += len(chosen)
+            if state == EVICTED:
+                db.executemany("DELETE FROM artifacts WHERE key = ?", [(key,) for key in chosen])
+                continue
+            for key in chosen:
+                (payload,) = db.execute("SELECT payload FROM artifacts WHERE key = ?", (key,)).fetchone()
+                payload = bytearray(payload)
+                payload[len(payload) // 2] ^= 0x40
+                db.execute("UPDATE artifacts SET payload = ? WHERE key = ?", (bytes(payload), key))
+    return report
 
 
 def run_arm(args, arm, fixture, answers):
@@ -82,8 +138,9 @@ def run_arm(args, arm, fixture, answers):
         with mcp.StoreFiles(store) if store else nullcontext() as files:
             row["previousLifeAttempts"] = floor.previous_life(arm_args, env, runtime, fixture, answers)
         if store:
-            row["storeBytesBeforeRestart"] = store_bytes(store)
             row["previousLifeStoreFiles"] = files.report()
+            row["storeState"] = prepare_store(store, args.store_state)
+            row["storeBytesBeforeRestart"] = store_bytes(store)
         with floor.CPUTree() as tree:
             started = time.monotonic_ns()
             with mcp.product(arm_args, env, runtime, mcp.INDEXED, tree, args.prepared / "repository"):
@@ -112,6 +169,7 @@ def summarize(result):
                for arm in (DISABLED, ENABLED)}
     savings = {metric: statistics.median(saving(pair, metric) for pair in pairs) for metric in floor.METRICS}
     restored = [pair[ENABLED]["first"]["index"] for pair in pairs]
+    state = result.get("storeState", FULL)
     memory = {arm: [pair[arm].get("steadyMemoryBytes") for pair in pairs] for arm in (DISABLED, ENABLED)}
     measured = all(None not in values for values in memory.values())
     memory = {arm: statistics.median(values) for arm, values in memory.items()} if measured else None
@@ -132,15 +190,21 @@ def summarize(result):
         # None when memory was not measured; see memory_status.
         "steadyMemory": memory[ENABLED] <= MAXIMUM_MEMORY_RATIO * memory[DISABLED] if memory else None,
     }
-    if not criteria["storeRestores"] or memory_status == "incomplete":
+    if state != FULL:
+        # Part of the store cannot restore, by design of the run.
+        criteria["storeRestores"] = None
+        verdict = "SUPPLEMENTAL"
+    elif not criteria["storeRestores"] or memory_status == "incomplete":
         verdict = "INVALID"
     else:
         verdict = "PASS" if all(criteria[key] is not False for key in criteria) else "FAIL"
     summary = {"corpus": result["fixture"]["corpus"], "platform": result["platform"], "pairs": len(pairs),
                "medians": medians, "saving": savings, "steadyMemoryStatus": memory_status, "steadyMemoryBytes": memory,
                "steadyMemoryRatio": memory[ENABLED] / memory[DISABLED] if memory else None,
+               "storeState": state,
                "enabledTypeChecks": max(index["typeChecks"] for index in restored),
                "enabledStoreHits": min(index["storeHits"] for index in restored),
+               "enabledStoreErrors": max(index["storeErrors"] for index in restored),
                "criteria": criteria, "verdict": verdict}
     if "steadyMemoryMetric" in result:
         summary["steadyMemoryMetric"] = result["steadyMemoryMetric"]
@@ -157,7 +221,7 @@ def measure(args):
     fixture = oracle.query_fixture(args.corpus)
     answers = expected["variants"]["identical"]
     system = os.uname()
-    result = {"format": 2, "fixture": {**prepared, "corpus": args.corpus}, "tools": tools,
+    result = {"format": 2, "fixture": {**prepared, "corpus": args.corpus}, "tools": tools, "storeState": args.store_state,
               "brokerSHA256": scale.digest(args.broker), "backendManifestSHA256": scale.digest(args.manifest),
               "harnessSHA256": scale.digest(Path(__file__)), "floorHarnessSHA256": scale.digest(Path(floor.__file__)),
               "oracleSHA256": scale.digest(args.oracle),
@@ -211,6 +275,8 @@ def main():
     run.add_argument("--timeout", type=int, default=600)
     run.add_argument("--warmup-attempts", type=int, default=5,
                      help="initialize attempts for the unmeasured service run before each restart")
+    run.add_argument("--store-state", choices=STORE_STATES, default=FULL,
+                     help="change the filled store before the measured restart; only full decides the criteria")
     report = commands.add_parser("report")
     report.add_argument("raw", type=Path)
     args = parser.parse_args()
