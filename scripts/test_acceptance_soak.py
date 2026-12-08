@@ -1,6 +1,7 @@
 """Regressions for the mixed-project soak driver."""
 
 import copy
+import json
 import math
 import os
 from pathlib import Path
@@ -255,6 +256,32 @@ class ResourceTests(unittest.TestCase):
             run.envelope = [envelope]
             run.verdict()
             self.assertEqual(run.result["gates"]["resources"]["status"], "BLOCKED")
+
+    def test_a_refused_envelope_keeps_the_other_gates(self):
+        _, _, idle = self.judged()
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            target = work / "envelope.json"
+            args = SimpleNamespace(store="default", duration_seconds=7200, write_envelope=target, envelope_margin=1.25,
+                                   output=work / "result.json")
+            # A reference run without samples cannot freeze an envelope, but its wrong answer still fails it.
+            run = soak.Soak(args, work, dict(REFERENCE_RESULT))
+            run.envelope = None
+            run.ledger.fail("wrong", 1, "query", "differs from the oracle")
+            run.verdict()
+            gates = run.result["gates"]
+            self.assertEqual((run.result["status"], gates["semantic"]["status"]), ("FAIL", "FAIL"))
+            self.assertEqual(gates["resources"]["status"], "BLOCKED")
+            self.assertIn("cannot freeze", gates["resources"]["reason"])
+            self.assertFalse(target.exists())
+            run = soak.Soak(args, work, dict(REFERENCE_RESULT))
+            run.envelope = None
+            run.samples = [dict(row, memoryMetric="pssBytes") for row in self.series(0)]
+            run.idle_samples = idle
+            run.verdict()
+            frozen = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(frozen["reference"], identity())
+            self.assertEqual(run.result["gates"]["resources"]["reference"], identity())
 
     def test_broker_retention_compares_two_idle_states(self):
         self.assertEqual(soak.broker_bytes({"pssByRoleBytes": {"broker": 5, "broker-descendants": 900}}), 5)

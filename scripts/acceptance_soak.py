@@ -1407,10 +1407,15 @@ class Soak:
         gates["brokerRetention"] = broker_retention((result.get("idleBaseline") or {}).get("settled"),
                                                     result.get("idleSettled"))
         if self.args.write_envelope:
-            frozen = envelope_from(observed, identity, self.args.envelope_margin)
-            scale.dump(self.args.write_envelope, frozen)
-            gates["resources"] = {"status": "BLOCKED", "reason": "this run froze an envelope and judges nothing",
-                                  "reference": identity}
+            # A refusal is this gate's verdict; it must not discard the others.
+            try:
+                frozen = envelope_from(observed, identity, self.args.envelope_margin)
+            except Blocked as error:
+                gates["resources"] = {"status": "BLOCKED", "reason": str(error)}
+            else:
+                scale.dump(self.args.write_envelope, frozen)
+                gates["resources"] = {"status": "BLOCKED", "reason": "this run froze an envelope and judges nothing",
+                                      "reference": identity}
         cleanup = result.get("cleanup") or {}
         leaks = cleanup.get("aliveProcesses") or cleanup.get("sockets") or cleanup.get("unexpectedFiles")
         gates["shutdown"] = {"status": "FAIL" if leaks or cleanup.get("brokerExit") != 0 else "PASS"}

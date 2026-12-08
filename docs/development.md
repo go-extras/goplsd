@@ -944,23 +944,24 @@ envelope frozen by `--write-envelope` from a reference run of the same plan
 and the same release candidate. Each limit adds an absolute floor of 64 MiB,
 two processes or four snapshots, so ordinary variance between runs is not
 growth. The envelope records its reference run: start time, store mode,
-workload digest, memory metric, host facts, the broker's `version` output,
-the broker, backend and manifest digests, and the corpus revisions. A judged
-run must state the same workload digest, store mode, memory metric and host
-class (target, processor, logical CPUs, filesystem, and memory in whole GiB);
-the resource gate reports the reference it used. An envelope must limit
-exactly memory, processes and snapshots, each with a finite, nonnegative
-slope, plateau and idle maximum, and a run needs three cycle medians and an
-idle value for each series. Anything less is BLOCKED, and no envelope is
-frozen from such a run. The envelope's limits are recorded with the verdict
-as the detection limits: with three cycle medians, a drift below roughly 2%
-of the plateau per hour passes. Slow leaks in the daemon are caught by a second gate instead: the broker
-process's own memory after the final idle may exceed the baseline idle by at
-most 32 MiB plus the growth of the index's reported retained bytes. The
-backends are not part of it. Where the sampler cannot attribute the broker's
-own memory, that gate is BLOCKED. A run without
-`--envelope`, a run shorter than two hours, or one that never verified an
-overlay check and an idle eviction is BLOCKED, not PASS.
+workload digest, memory metric, host facts, the broker's `version` output, the
+broker, backend and manifest digests, and the corpus revisions. A judged run
+must state the same workload digest, store mode, memory metric and host class
+(target, processor, logical CPUs, filesystem, and memory in whole GiB); the
+resource gate reports the reference it used. An envelope must limit exactly
+memory, processes and snapshots, each with a finite, nonnegative slope,
+plateau and idle maximum, and a run needs three cycle medians and an idle
+value for each series. Anything less is BLOCKED; such a run freezes no
+envelope, and its other gates still decide its status. The envelope's limits
+are recorded with the verdict as the detection limits: with three cycle
+medians, a drift below roughly 2% of the plateau per hour passes. Slow leaks
+in the daemon are caught by a second gate instead: the broker process's own
+memory after the final idle may exceed the baseline idle by at most 32 MiB
+plus the growth of the index's reported retained bytes. The backends are not
+part of it. Where the sampler cannot attribute the broker's own memory, that
+gate is BLOCKED. A run without `--envelope`, a run shorter than two hours, or
+one that never verified an overlay check and an idle eviction is BLOCKED, not
+PASS.
 
 ```sh
 python3 scripts/acceptance_soak.py --store default \
