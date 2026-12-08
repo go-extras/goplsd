@@ -512,11 +512,19 @@ func (t *Transport) writeFrame(ctx context.Context, msg jsonrpc.Message, data []
 	for len(data) > 0 {
 		n, err := t.conn.Write(data)
 		written += n
-		if err != nil {
-			return err
+		if err == nil && n == 0 {
+			err = io.ErrShortWrite
 		}
-		if n == 0 {
-			return io.ErrShortWrite
+		if err != nil {
+			if written > 0 {
+				// The peer holds part of a frame. Another frame written after it
+				// would join the cut one into a line the peer cannot decode, so
+				// this stream accepts no further frames.
+				t.mu.Lock()
+				t.closed = true
+				t.mu.Unlock()
+			}
+			return err
 		}
 		data = data[n:]
 	}
