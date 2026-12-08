@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/gocommandguard"
+	"github.com/go-extras/goplsd/internal/keeper"
 )
 
 // Barrier validates a newly initialized keeper. The manager reconstructs the
@@ -24,7 +25,14 @@ import (
 // Ordinary compiler/type diagnostics may exist in a successfully loaded build.
 func (s *Session) Barrier(ctx context.Context) error {
 	if err := s.keeper.AwaitInitialLoad(ctx); err != nil {
-		return failure(contract.CodeWorkspaceLoadFailed, s.Identity(), err)
+		// A backend that exits during its initial load says nothing about the
+		// workspace. The manager restarts a backend failure, but it keeps a load
+		// failure for every later caller until the inputs change.
+		code := contract.CodeWorkspaceLoadFailed
+		if errors.Is(err, keeper.ErrInitialLoadInterrupted) {
+			code = contract.CodeBackendFailure
+		}
+		return failure(code, s.Identity(), err)
 	}
 	if err := DiagnoseWorkspace(ctx, s.process.dir, s.spec); err != nil {
 		code := contract.CodeWorkspaceLoadFailed
