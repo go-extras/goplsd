@@ -532,6 +532,8 @@ func copySDKPart(ctx context.Context, root, duplicate, part string) error {
 			if err != nil {
 				return err
 			}
+			// #nosec G122 -- Recreates a link of the selected SDK inside this
+			// test's new private directory; the link is never followed here.
 			return os.Symlink(link, target)
 		case entry.Type().IsRegular():
 			info, err := entry.Info()
@@ -540,6 +542,8 @@ func copySDKPart(ctx context.Context, root, duplicate, part string) error {
 			}
 			// Removing a read-only file on Windows clears the attribute first,
 			// which would change the original through a shared link.
+			// #nosec G122 -- Links a file of the selected SDK into this test's
+			// new private directory; nothing is written through the source.
 			if (runtime.GOOS != "windows" || info.Mode().Perm()&0o200 != 0) && os.Link(source, target) == nil {
 				return nil
 			}
