@@ -227,6 +227,75 @@ class CampaignVerdictTests(unittest.TestCase):
             verdict.campaign_verdict(plan(cell(), cell()), [], PINS)
 
 
+class CatalogTests(unittest.TestCase):
+    def setUp(self):
+        self.catalog = verdict.native_catalog()
+
+    def listed(self, *names, change=None):
+        tools = []
+        for name in names:
+            tool = json.loads(json.dumps(self.catalog.get(name, {"name": name, "inputSchema": {"type": "object"}})))
+            if name == change:
+                tool["inputSchema"] = dict(tool.get("inputSchema", {}), additionalProperties=True)
+            tools.append(tool)
+        return {"tools": tools}
+
+    def hybrid(self, index_available=False, settings=None):
+        return sorted(verdict.expected_tools("hybrid", self.catalog, settings, index_available))
+
+    def test_hybrid_defaults_come_from_the_go_source_and_the_captured_catalog(self):
+        defaults = verdict.default_hybrid_tools()
+        self.assertTrue(defaults)
+        self.assertLessEqual(set(defaults), set(self.catalog))
+        result = verdict.check_catalog(self.listed(*self.hybrid(True)), "hybrid", self.catalog, index_available=True)
+        self.assertEqual(result["status"], "PASS")
+        self.assertIn("goplsd_index_batch", result["tools"])
+
+    def test_profile_settings_select_native_tools(self):
+        settings = {"go_context": True, "go_search": False}
+        names = self.hybrid(settings=settings)
+        self.assertIn("go_context", names)
+        self.assertNotIn("go_search", names)
+        self.assertEqual(verdict.check_catalog(self.listed(*names), "hybrid", self.catalog, settings)["status"], "PASS")
+        with self.assertRaises(verdict.EvidenceError):
+            verdict.expected_tools("hybrid", self.catalog, {"go_unaudited": True})
+
+    def test_missing_unexpected_and_drifted_tools_fail(self):
+        names = self.hybrid()
+        cases = {
+            "missing": self.listed(*names[1:]),
+            "unexpected": self.listed(*names, "go_context"),
+            "schema differs from the captured catalog": self.listed(*names, change="go_search"),
+            "duplicate": self.listed(*names, names[0]),
+        }
+        for problem, observed in cases.items():
+            with self.subTest(problem=problem):
+                result = verdict.check_catalog(observed, "hybrid", self.catalog)
+                self.assertEqual(result["status"], "FAIL")
+                self.assertIn(problem, [entry["problem"] for entry in result["problems"]])
+
+    def test_indexed_mode_lists_exactly_the_index_tools(self):
+        self.assertEqual(verdict.check_catalog(self.listed(*verdict.INDEXED_TOOLS), "indexed", self.catalog)["status"], "PASS")
+        self.assertEqual(verdict.check_catalog(self.listed("goplsd_index_definition"), "indexed", self.catalog)["status"], "FAIL")
+
+    def test_native_mode_keeps_captured_names_and_schemas(self):
+        self.assertEqual(verdict.check_catalog(self.listed("go_workspace", "go_search"), "native", self.catalog)["status"], "PASS")
+        for observed, problem in ((self.listed("go_workspace", "goplsd_definition"), "goplsd tool in the native catalog"),
+                                  (self.listed("go_workspace", "go_unaudited"), "outside the captured catalog"),
+                                  (self.listed("go_workspace", change="go_workspace"), "schema differs from the captured catalog"),
+                                  ({"tools": []}, "empty catalog")):
+            with self.subTest(problem=problem):
+                result = verdict.check_catalog(observed, "native", self.catalog)
+                self.assertIn(problem, [entry["problem"] for entry in result["problems"]])
+        exact = verdict.check_catalog(self.listed("go_workspace"), "native", self.catalog, expected_names=["go_workspace", "go_search"])
+        self.assertEqual(exact["problems"], [{"problem": "missing", "tools": ["go_search"]}])
+
+    def test_malformed_catalogs_are_invalid(self):
+        for observed in ({}, {"tools": [{"inputSchema": {}}]}, []):
+            with self.subTest(observed=observed), self.assertRaises(verdict.EvidenceError):
+                verdict.check_catalog(observed, "native", self.catalog)
+
+
 class CommandTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -266,6 +335,16 @@ class CommandTests(unittest.TestCase):
         code, _, errors = self.main("verdict", "--plan", plan_path, broken)
         self.assertEqual(code, verdict.EXIT_INVALID)
         self.assertIn("broken.json", errors)
+
+    def test_catalog_check_reads_profile_settings(self):
+        catalog = verdict.native_catalog()
+        names = sorted(verdict.expected_tools("hybrid", catalog, {"go_context": True}))
+        observed = self.write("tools.json", {"tools": [catalog.get(name, {"name": name}) for name in names]})
+        settings = self.write("settings.json", {"go_context": True})
+        self.assertEqual(self.main("catalog-check", observed, "--mode", "hybrid", "--mcp-tools", settings)[0], verdict.EXIT_PASS)
+        self.assertEqual(self.main("catalog-check", observed, "--mode", "hybrid")[0], verdict.EXIT_FAIL)
+        invalid = self.write("invalid.json", {"go_context": "yes"})
+        self.assertEqual(self.main("catalog-check", observed, "--mode", "hybrid", "--mcp-tools", invalid)[0], verdict.EXIT_INVALID)
 
     def test_checkout_commands_round_trip(self):
         checkout = self.directory / "checkout"

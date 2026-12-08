@@ -312,6 +312,20 @@ python3 scripts/acceptance_verdict.py checkout-compare "$before" "$after" \
   --allow internal/churn/edit.go
 ```
 
+`catalog-check` compares a recorded `tools/list` result with the catalog that a
+mode admits. Indexed mode lists exactly the three `goplsd_index_*` tools.
+Hybrid mode lists `goplsd_definition`, `goplsd_references`, the index batch
+when the profile admits the index, and the native tools selected by the
+profile's `mcpTools` settings over the defaults in `internal/service/hybrid.go`.
+Native tools in every mode must keep the names and schemas captured in
+`internal/service/hybrid_catalog.json`. In native mode the backend chooses the
+default set, so pass `--expect` for each tool when a fixture freezes it.
+
+```sh
+python3 scripts/acceptance_verdict.py catalog-check "$tools_list" --mode hybrid \
+  --mcp-tools "$profile_mcp_tools" --index-available
+```
+
 Every latest indexed request validates the complete saved source scope of its
 own worktree. That scope includes selected checkout packages, `go.work` modules,
 local replacements, explicit files, and directory membership where Git does not

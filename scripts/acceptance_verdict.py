@@ -3,9 +3,11 @@
 
 checkout-snapshot records every file below a checkout without its absolute
 path. checkout-compare fails on any change that is not a named harness
-mutation. verdict reads per-cell evidence against a plan of required cells
-and the campaign source pins, and reports PASS only when every required cell
-has current, consistent PASS or NOT_APPLICABLE evidence.
+mutation. catalog-check compares an observed MCP tools/list result with the
+catalog that the selected mode and profile admit. verdict reads per-cell
+evidence against a plan of required cells and the campaign source pins, and
+reports PASS only when every required cell has current, consistent PASS or
+NOT_APPLICABLE evidence.
 """
 
 import argparse
@@ -14,6 +16,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 
@@ -27,6 +30,14 @@ PROBE_FIELDS = ("total", "accepted", "refused", "expectedRefused", "failed", "fa
 PROTECTED_NAMES = frozenset({"go.mod", "go.sum", "go.work", "go.work.sum"})
 
 EXIT_PASS, EXIT_FAIL, EXIT_INVALID, EXIT_BLOCKED = 0, 1, 2, 3
+
+ROOT = Path(__file__).resolve().parent.parent
+# The native catalog captured from the pinned backend, and the Go source that
+# names the tools a hybrid profile admits by default.
+NATIVE_CATALOG = ROOT / "internal/service/hybrid_catalog.json"
+HYBRID_SOURCE = ROOT / "internal/service/hybrid.go"
+INDEXED_TOOLS = ("goplsd_index_definition", "goplsd_index_references", "goplsd_index_batch")
+HYBRID_TOOLS = ("goplsd_definition", "goplsd_references")
 
 
 class EvidenceError(ValueError):
@@ -105,6 +116,84 @@ def compare_checkouts(before, after, allowances=()):
     violations = [change for change in changes if not change["allowed"]]
     return {"format": FORMAT, "status": "FAIL" if violations else "PASS",
             "changes": changes, "violations": len(violations)}
+
+
+def native_catalog(path=NATIVE_CATALOG):
+    tools = json.loads(Path(path).read_text())
+    catalog = {tool["name"]: tool for tool in tools}
+    if len(catalog) != len(tools):
+        raise EvidenceError("the captured native catalog repeats a tool")
+    return catalog
+
+
+def default_hybrid_tools(path=HYBRID_SOURCE):
+    """Read the default admitted native tools from the hybrid Go source."""
+    match = re.search(r"defaultHybridNativeTools\s*=\s*\[\]string\{([^}]*)\}", Path(path).read_text())
+    if not match:
+        raise EvidenceError("cannot find the default hybrid native tools")
+    return re.findall(r'"([^"]+)"', match.group(1))
+
+
+def canonical_schema(tool):
+    return json.dumps({key: tool.get(key) for key in ("inputSchema", "outputSchema")}, sort_keys=True)
+
+
+def expected_tools(mode, catalog, settings=None, index_available=False, defaults=None):
+    """Return the tool names that mode admits, or None when only the captured
+    catalog bounds them (native mode follows the backend's own defaults)."""
+    if mode == "indexed":
+        return set(INDEXED_TOOLS)
+    if mode == "native":
+        return None
+    if mode != "hybrid":
+        raise EvidenceError(f"unknown catalog mode: {mode!r}")
+    settings = settings or {}
+    unknown = set(settings) - set(catalog)
+    if unknown:
+        raise EvidenceError(f"mcpTools names tools outside the captured catalog: {sorted(unknown)}")
+    defaults = default_hybrid_tools() if defaults is None else defaults
+    admitted = {name for name in catalog if settings.get(name, name in defaults)}
+    return admitted | set(HYBRID_TOOLS) | ({"goplsd_index_batch"} if index_available else set())
+
+
+def check_catalog(observed, mode, catalog, settings=None, index_available=False, defaults=None, expected_names=None):
+    """Compare a tools/list result with the admitted catalog.
+
+    Native tools must keep the captured names and schemas. goplsd tools are
+    checked by name only; their schemas come from this repository.
+    """
+    tools = observed.get("tools") if isinstance(observed, dict) else None
+    if not isinstance(tools, list) or any(not isinstance(tool, dict) or not tool.get("name") for tool in tools):
+        raise EvidenceError("observed catalog needs a tools list with named tools")
+    names = [tool["name"] for tool in tools]
+    problems = []
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        problems.append({"problem": "duplicate", "tools": duplicates})
+    expected = expected_tools(mode, catalog, settings, index_available, defaults)
+    if expected_names is not None:
+        expected = set(expected_names)
+    present = set(names)
+    if expected is not None:
+        if missing := sorted(expected - present):
+            problems.append({"problem": "missing", "tools": missing})
+        if unexpected := sorted(present - expected):
+            problems.append({"problem": "unexpected", "tools": unexpected})
+    own = set(INDEXED_TOOLS) | set(HYBRID_TOOLS)
+    if mode == "native":
+        if foreign := sorted(present & own):
+            problems.append({"problem": "goplsd tool in the native catalog", "tools": foreign})
+        if unknown := sorted(present - set(catalog) - own):
+            problems.append({"problem": "outside the captured catalog", "tools": unknown})
+    drifted = sorted({tool["name"] for tool in tools
+                      if tool["name"] in catalog and tool["name"] not in own
+                      and canonical_schema(tool) != canonical_schema(catalog[tool["name"]])})
+    if drifted:
+        problems.append({"problem": "schema differs from the captured catalog", "tools": drifted})
+    if not tools:
+        problems.append({"problem": "empty catalog", "tools": []})
+    return {"format": FORMAT, "mode": mode, "status": "FAIL" if problems else "PASS",
+            "tools": sorted(present), "problems": problems}
 
 
 def parse_time(value, what):
@@ -279,6 +368,13 @@ def main(argv=None):
     compare.add_argument("--allow", action="append", default=[],
                          help="a relative path, or a directory ending in /, that the harness mutates")
     compare.add_argument("--output", default="-")
+    catalog = commands.add_parser("catalog-check", help="compare an observed tools/list result with the admitted catalog")
+    catalog.add_argument("observed", help="the tools/list result JSON")
+    catalog.add_argument("--mode", required=True, choices=["native", "hybrid", "indexed"])
+    catalog.add_argument("--mcp-tools", help="JSON object of the profile's mcpTools settings")
+    catalog.add_argument("--index-available", action="store_true", help="the hybrid profile also admits the shared index")
+    catalog.add_argument("--expect", action="append", help="an exact expected tool name; repeat for each tool")
+    catalog.add_argument("--output", default="-")
     verdict = commands.add_parser("verdict", help="reduce per-cell evidence to a campaign verdict")
     verdict.add_argument("--plan", required=True)
     verdict.add_argument("--sources", help="campaign source pins (acceptance-sources.json)")
@@ -291,6 +387,15 @@ def main(argv=None):
             return EXIT_PASS
         if args.command == "checkout-compare":
             result = compare_checkouts(load_json(args.before), load_json(args.after), args.allow)
+            write_json(result, args.output)
+            return EXIT_PASS if result["status"] == "PASS" else EXIT_FAIL
+        if args.command == "catalog-check":
+            settings = load_json(args.mcp_tools) if args.mcp_tools else None
+            if settings is not None and (not isinstance(settings, dict) or
+                                         any(not isinstance(value, bool) for value in settings.values())):
+                raise EvidenceError("mcpTools settings must map tool names to booleans")
+            result = check_catalog(load_json(args.observed), args.mode, native_catalog(), settings,
+                                   args.index_available, expected_names=args.expect)
             write_json(result, args.output)
             return EXIT_PASS if result["status"] == "PASS" else EXIT_FAIL
         records = [(Path(path).name, load_json(path)) for path in args.evidence]
