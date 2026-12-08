@@ -3,7 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import stat
 import subprocess
@@ -282,10 +282,10 @@ def run_in_workspace(args, profiles, frontends, excluded):
 def contained_path(root, relative):
     part = Path(relative)
     if part.is_absolute():
-        raise ValueError("calibration inputs must be relative to their saved directory")
+        raise ValueError("evidence inputs must be relative to their saved directory")
     path = (root / part).resolve(strict=True)
     if not path.is_relative_to(root):
-        raise ValueError("a calibration input escapes its saved directory")
+        raise ValueError("an evidence input escapes its saved directory")
     return path
 
 
@@ -311,7 +311,7 @@ def performance_cell(args, plan, cell, go, root, retained, calibration):
     saved_reference = evidence / "oracle.json"
     shutil.copyfile(frozen_scope, saved_scope)
     shutil.copyfile(reference, saved_reference)
-    if scope_spec.get("cgoCompilePackages"):
+    if scope_spec.get("cgoCompilePackages") or not scope_spec["indexTests"]:
         shutil.copyfile(contained_path(root, f"{profile}/preparation.json"), evidence / "preparation.json")
     raw = evidence / (frontend + "-replay.json")
     invocation = SimpleNamespace(archive=args.archive, broker=args.broker, backend=args.backend, go=go,
@@ -651,6 +651,41 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
                 raise ValueError(f"the passing mutation control does not prove the frozen error and restoration: {name}")
 
 
+def verify_test_free_mirror(scope, preparation, native):
+    original, mirror, checkouts = scope.get("original"), scope.get("mirror"), native.get("checkouts")
+    if not all(isinstance(section, dict) for section in (original, mirror, checkouts)):
+        raise ValueError("the oracle lacks declared scopes and checkout evidence for the test-free mirror")
+    original, mirror = original.get("roots"), mirror.get("roots")
+    proof = native.get("testExcludedProof")
+    checkout = checkouts.get("mirror")
+    if (not isinstance(original, dict) or not isinstance(mirror, dict) or "checkout" not in original
+            or original.keys() != mirror.keys() or not isinstance(proof, dict)
+            or proof != preparation.get("testExcludedProof")
+            or not isinstance(checkout, dict) or checkout.get("beforeSHA256") != checkout.get("afterSHA256")
+            or not acceptance_verdict.DIGEST.fullmatch(checkout.get("beforeSHA256", ""))
+            or type(proof.get("packages")) is not int or proof["packages"] <= 0 or proof["packages"] != native.get("packages")
+            or not acceptance_verdict.DIGEST.fullmatch(proof.get("productionGraphSHA256", ""))):
+        raise ValueError("the oracle lacks matching production-graph and checkout evidence for the test-free mirror")
+    original_paths, mirror_paths = ([PurePosixPath(path) for path in roots.values()] for roots in (original, mirror))
+    if (not all(path.is_absolute() for path in (*original_paths, *mirror_paths))
+            or any(left.is_relative_to(right) or right.is_relative_to(left) for left in original_paths for right in mirror_paths)):
+        raise ValueError("the test-free mirror does not use a separate checkout")
+    removed, test_only = proof.get("removedTests"), proof.get("removedTestOnlyPackages")
+    if (not isinstance(removed, list) or not isinstance(test_only, list)
+            or not all(isinstance(name, str) and name for name in test_only) or test_only != sorted(set(test_only))):
+        raise ValueError("the test-free mirror lacks its removal manifest")
+    entries = []
+    for row in removed:
+        if not isinstance(row, dict) or row.get("root") not in original or not isinstance(row.get("file"), str):
+            raise ValueError("the test-free mirror removes an undeclared source")
+        path = PurePosixPath(row["file"])
+        if path.is_absolute() or ".." in path.parts or path.as_posix() != row["file"] or not path.name.endswith("_test.go"):
+            raise ValueError("the test-free mirror removes an invalid test path")
+        entries.append((row["root"], row["file"]))
+    if entries != sorted(set(entries)):
+        raise ValueError("the test-free mirror removal manifest contains repeated or unsorted paths")
+
+
 def verify_frozen_scope(root, scope_file, reference, cell):
     identity = cell["identity"]
     if not scope_file.is_relative_to(root) or scale.digest(scope_file) != identity["scopeSHA256"]:
@@ -667,14 +702,15 @@ def verify_frozen_scope(root, scope_file, reference, cell):
             or "directoryFilters" in recipe and scope.get("directoryFilters") != recipe["directoryFilters"]
             or cell["probes"] != expected_probes(["tool-catalog"] if cell["frontend"] == "native" else query_ids, cell["frontend"], recipe)):
         raise ValueError(f"the passing scope differs from its pinned profile: {cell['id']}")
-    if packages := recipe.get("cgoCompilePackages"):
-        preparation_path = (scope_file.parent / "preparation.json").resolve(strict=True)
-        if not preparation_path.is_relative_to(root):
-            raise ValueError("the cgo preparation record escapes its host evidence")
+    packages = recipe.get("cgoCompilePackages")
+    if packages or not scope["indexTests"]:
+        preparation_path = contained_path(root, (scope_file.parent / "preparation.json").relative_to(root))
         preparation = acceptance_profiles.load(preparation_path)
-        if (preparation.get("scopeSHA256") != identity["scopeSHA256"]
-                or preparation.get("compiler") != scope.get("compiler") or not scope.get("compiler")
-                or preparation.get("cgoCompile") != {"status": "PASS", "packages": packages}):
+        if (preparation.get("status") != "PASS" or preparation.get("scopeSHA256") != identity["scopeSHA256"]
+                or preparation.get("sdkSHA256") != identity["sdkSHA256"]):
+            raise ValueError(f"the preparation record does not match the passing profile: {cell['id']}")
+        if packages and (preparation.get("compiler") != scope.get("compiler") or not scope.get("compiler")
+                         or preparation.get("cgoCompile") != {"status": "PASS", "packages": packages}):
             raise ValueError(f"the passing cell lacks its offline cgo compilation: {cell['id']}")
     native = acceptance_profiles.load(reference)
     if (native["status"] != "PASS" or native["scopeSHA256"] != identity["scopeSHA256"]
@@ -684,6 +720,8 @@ def verify_frozen_scope(root, scope_file, reference, cell):
             or not isinstance(native.get("answers"), dict) or set(native["answers"]) != set(query_ids)
             or any(native["tools"][key] != identity[key] for key in ("backendSHA256", "sdkSHA256"))):
         raise ValueError(f"the independent oracle differs from the passing profile: {cell['id']}")
+    if not scope["indexTests"]:
+        verify_test_free_mirror(scope, preparation, native)
     if targets := recipe.get("definitionFiles"):
         acceptance_navigation.verify_definition_files(targets, native["answers"])
     expected_embeds = recipe.get("embedFiles", {})

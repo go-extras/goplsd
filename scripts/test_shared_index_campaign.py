@@ -621,7 +621,7 @@ class CampaignVerdictTests(unittest.TestCase):
                   "candidateSHA256": identity["candidateSHA256"], "backendSHA256": identity["backendSHA256"],
                   "candidateRevision": self.revision, "controls": {}}
         with tempfile.TemporaryDirectory(prefix="acceptance-host-audit-") as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             scope = root / "fixture/single"
             scope.mkdir(parents=True)
             plan_path = root / "plan.json"
@@ -629,17 +629,23 @@ class CampaignVerdictTests(unittest.TestCase):
             replay_path = scope / "indexed-replay.json"
             scope_path = scope / "scope.json"
             scale.dump(scope_path, dict(recipe, profileID="single",
-                                        profileManifestSHA256=scale.digest(acceptance_profiles.PROFILES)))
+                                        profileManifestSHA256=scale.digest(acceptance_profiles.PROFILES),
+                                        original={"roots": {"checkout": "/prepared/source"}},
+                                        mirror={"roots": {"checkout": "/prepared/mirror"}}))
             identity["scopeSHA256"] = scale.digest(scope_path)
             scale.dump(plan_path, plan)
+            proof = {"packages": 1, "productionGraphSHA256": self.digest, "removedTestOnlyPackages": [],
+                     "removedTests": [{"root": "checkout", "file": "selected_test.go"}]}
+            scale.dump(scope / "preparation.json", {"status": "PASS", "scopeSHA256": identity["scopeSHA256"],
+                                                  "sdkSHA256": identity["sdkSHA256"], "testExcludedProof": proof})
             native = {"status": "PASS", "scopeSHA256": identity["scopeSHA256"], "corpus": "fixture",
                       "sourceRevision": identity["fixtureRevision"], "analysisTarget": identity["target"],
                       "queryCatalogSHA256": scale.digest(shared_index_oracle.ACCEPTANCE_QUERIES),
-                      "queries": ["definition"], "indexTests": False,
+                      "queries": ["definition"], "indexTests": False, "packages": 1, "testExcludedProof": proof,
                       "tools": {name: identity[name] for name in ("backendSHA256", "sdkSHA256")}}
             native["answers"] = {"definition": {"definition": [[*expected_definition, 0, 0, 0, 3]]}}
             checkout = {"beforeSHA256": self.digest, "afterSHA256": self.digest}
-            native["checkouts"] = {"source": checkout}
+            native["checkouts"] = {"source": checkout, "mirror": {"beforeSHA256": "e" * 64, "afterSHA256": "e" * 64}}
             native["packageMembership"] = membership
             scale.dump(oracle_path, native)
             replay = {"status": "PASS", "frontend": "indexed", "corpus": "fixture", "analysisTarget": identity["target"],
@@ -675,6 +681,12 @@ class CampaignVerdictTests(unittest.TestCase):
                     verify()
                 report["sdkSHA256"] = identity["sdkSHA256"]
                 verify()
+                for altered in (dict(native, testExcludedProof=None), dict(native, testExcludedProof=dict(proof, removedTests=[])),
+                                dict(native, checkouts={"source": checkout})):
+                    with self.subTest(altered=altered), self.assertRaisesRegex(ValueError, "test-free mirror"):
+                        scale.dump(oracle_path, altered)
+                        acceptance_suite.verify_frozen_scope(root, scope_path, oracle_path, cell)
+                scale.dump(oracle_path, native)
                 replay_path.write_text("{}", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "missing or changed raw replay evidence"):
                     verify()

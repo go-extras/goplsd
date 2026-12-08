@@ -483,7 +483,9 @@ other temporary inputs before the next corpus starts. The aggregate requires
 every corpus on both hosts and checks that all reports on a host use the same
 archive, executables, SDK, and fixture manifests. For each passing cell, it checks
 the pinned profile and recomputes the probe results from the saved replay and
-oracle. Saved MCP navigation evidence must also report the expected scope,
+oracle. Test-excluded profiles must retain matching production-graph and
+removal proofs from preparation and oracle capture, plus an unchanged
+mirror checkout. Saved MCP navigation evidence must report the expected scope,
 engine, profile key, and generation. A passing release report requires the
 native matrix job to finish successfully, even when both host artifacts
 are present.
