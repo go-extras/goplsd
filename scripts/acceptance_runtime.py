@@ -72,6 +72,8 @@ class Trace:
         self.operations = []
         self.round = 0
         self.resources = []
+        self.resource_peaks = {}
+        self.resource_samples = 0
         self.inventory_limit_bytes = None
         self.memory_kind = {"Linux": "pssBytes", "Darwin": "physicalFootprintBytes"}.get(platform.system())
 
@@ -119,7 +121,7 @@ class Trace:
                                     "elapsedMs": (time.monotonic_ns() - start) / 1e6, "status": status})
 
     def sample(self):
-        while not self.stop.is_set() and len(self.resources) < MAX_RESOURCE_SAMPLES:
+        while not self.stop.is_set():
             with self.tree.lock:
                 running = dict(self.tree.roots)
             if running:
@@ -132,13 +134,26 @@ class Trace:
                 with self.tree.lock:
                     if self.tree.roots != running:
                         cpu = memory = None
-                self.resources.append({"startMs": self.millis(started), "cpuSeconds": cpu, self.memory_kind: memory})
+                row = {"startMs": self.millis(started), "cpuSeconds": cpu, self.memory_kind: memory}
+                self.resource_samples += 1
+                if len(self.resources) < MAX_RESOURCE_SAMPLES:
+                    self.resources.append(row)
+                for field in ("cpuSeconds", self.memory_kind):
+                    peak = self.resource_peaks.get(field)
+                    if row[field] is not None and (peak is None or row[field] > peak[field]):
+                        self.resource_peaks[field] = row
             self.stop.wait(SAMPLE_INTERVAL)
 
     def record(self):
-        return {"operations": self.operations, "ownedProcessSamples": self.resources, "memoryKind": self.memory_kind,
-                "sampleIntervalSeconds": SAMPLE_INTERVAL, "resourceSampleLimitReached": len(self.resources) == MAX_RESOURCE_SAMPLES,
-                "logicalCPUs": os.cpu_count(), "inventoryLimitBytes": self.inventory_limit_bytes}
+        clipped = self.resource_samples > len(self.resources)
+        result = {"operations": self.operations, "ownedProcessSamples": self.resources, "memoryKind": self.memory_kind,
+                  "sampleIntervalSeconds": SAMPLE_INTERVAL, "resourceSampleLimitReached": clipped,
+                  "logicalCPUs": os.cpu_count(), "inventoryLimitBytes": self.inventory_limit_bytes}
+        if clipped:
+            # Keep the peak rows from the entire trace without treating the
+            # clipped time series as complete for steady-state statistics.
+            result.update(resourceSamplesObserved=self.resource_samples, resourcePeakSamples=self.resource_peaks)
+        return result
 
 
 def navigation_metrics(runtime, answers, repeats):
@@ -174,8 +189,9 @@ def metrics(runtime, probes):
         for percentile in ("p50", "p95"):
             if stats.get(percentile) is not None:
                 values[f"warm{title}{percentile.upper()}Ms"] = stats[percentile]
-    if memory_kind and not runtime["resourceSampleLimitReached"]:
-        samples = runtime["ownedProcessSamples"]
+    if memory_kind:
+        samples = (runtime.get("resourcePeakSamples", {}).values() if runtime["resourceSampleLimitReached"]
+                   else runtime["ownedProcessSamples"])
         cpu = [sample["cpuSeconds"] for sample in samples if sample.get("cpuSeconds") is not None]
         memory = [sample[memory_kind] for sample in samples if sample.get(memory_kind) is not None]
         if cpu:

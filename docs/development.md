@@ -500,7 +500,10 @@ measurement. Recovery controls wait for the same load ceiling before the
 scenario starts, apart from the recorded interval from repair to a correct
 answer. Both navigation traces must contain one timed response per positive probe
 operation in the first round and in every frozen warm round. Missing or
-repeated measurements block the result. The semantic sweep carries no default
+repeated measurements block the result. Resource sampling continues after the
+raw series reaches its storage limit. The report retains the CPU and memory
+peak sample rows for the full trace. A clipped series cannot establish a
+steady-state memory median. The semantic sweep carries no default
 performance or recovery limits.
 
 [Acceptance campaign](../.github/workflows/acceptance-campaign.yml) runs

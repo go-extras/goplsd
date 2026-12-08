@@ -1,5 +1,6 @@
 """Exercise the acceptance stages against owned Git and Go fixtures."""
 
+from contextlib import nullcontext
 from copy import deepcopy
 import hashlib
 import json
@@ -1799,6 +1800,35 @@ class PackagedCellTests(unittest.TestCase):
         self.assertEqual(operations[0]["probe"], "reference")
         self.assertTrue(all(row["startMs"] >= 0 and row["elapsedMs"] >= 0 for row in operations))
         self.assertEqual(runtime["ownedProcessSamples"], [])
+
+    def test_trace_keeps_sampling_resource_peaks_after_the_evidence_limit(self):
+        trace = acceptance_runtime.Trace()
+        trace.started = time.monotonic_ns()
+        trace.memory_kind = "pssBytes"
+        readings = [(1, 10), (2, 20), (3, 10), (4, 20), (5, 120), (6, 30)]
+        samples = iter(readings)
+        current = None
+        remaining = len(readings)
+
+        def cpu():
+            nonlocal current, remaining
+            current = next(samples)
+            remaining -= 1
+            return current[0]
+
+        trace.tree = SimpleNamespace(lock=nullcontext(), roots={1: "broker"},
+                                     cpu_seconds=cpu, memory_bytes=lambda: current[1])
+        trace.stop = SimpleNamespace(is_set=lambda: remaining == 0, wait=lambda _: None)
+        with patch.object(acceptance_runtime, "MAX_RESOURCE_SAMPLES", 4):
+            trace.sample()
+            runtime = trace.record()
+        self.assertEqual(len(runtime["ownedProcessSamples"]), 4)
+        self.assertEqual(remaining, 0)
+        self.assertTrue(runtime["resourceSampleLimitReached"])
+        self.assertEqual(acceptance_runtime.metrics(runtime, ()),
+                         {"sampledCPUSeconds": 6, "peakSampledMemoryBytes": 120})
+        runtime.pop("resourcePeakSamples")
+        self.assertEqual(acceptance_runtime.metrics(runtime, ()), {})
 
     def test_metrics_keep_warm_samples_and_expected_refusals_separate(self):
         cold = {"operation": "definition", "probe": "positive", "status": "returned",
