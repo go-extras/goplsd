@@ -160,6 +160,45 @@ class NativeNavigationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "splits a UTF-16 surrogate pair"):
                 acceptance_navigation.normalized_locations(scope, selected, [location])
 
+    def test_navigation_canonicalizes_only_graph_selected_aliases(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-navigation-alias-") as temporary:
+            root = Path(temporary).resolve()
+            checkout = root / "checkout"
+            neighbor = root / "neighbor"
+            checkout.mkdir()
+            neighbor.mkdir()
+            source = checkout / "source.go"
+            other = checkout / "other.go"
+            foreign = neighbor / "source.go"
+            for path in (source, other, foreign):
+                path.write_text("package test\nvar Name = 1\n", encoding="utf-8")
+            alias = checkout / "source_test.go"
+            try:
+                alias.symlink_to(source)
+            except OSError as error:
+                self.skipTest(f"symlinks are unavailable: {error}")
+            unselected = checkout / "ignored_test.go"
+            unselected.symlink_to(source)
+            scope = oracle_test_scope.Scope({"checkout": checkout, "neighbor": neighbor}, {})
+            packages = {"test": {"Dir": str(checkout), "GoFiles": ["other.go"], "TestGoFiles": ["source_test.go"]}}
+            files = scope.selected_sources(packages, tests=True)
+            interval = {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 8}}
+
+            def locations(path):
+                return acceptance_navigation.normalized_locations(scope, files, {"uri": path.as_uri(), "range": interval})
+
+            self.assertEqual(locations(alias), [("checkout", "source.go", 1, 4, 1, 8)])
+            with self.assertRaisesRegex(ValueError, "outside selected source files"):
+                locations(unselected)
+            alias.unlink()
+            alias.symlink_to(other)
+            with self.assertRaisesRegex(ValueError, "outside selected source files"):
+                locations(alias)
+            alias.unlink()
+            alias.symlink_to(foreign)
+            with self.assertRaisesRegex(oracle_test_scope.TestScopeBlocked, "source alias crosses declared roots"):
+                scope.selected_sources(packages, tests=True)
+
     def test_compiler_settings_cannot_enable_network_downloads(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-profile-") as temporary:
             root = Path(temporary).resolve()
@@ -414,8 +453,10 @@ class CampaignVerdictTests(unittest.TestCase):
 
     def test_host_evidence_rejects_an_edited_replay(self):
         key = "fixture/single/indexed"
+        expected_definition = ["modcache", "example.test/dep@v1.0.0/dep.go"]
         recipe = {"target": "linux/arm64", "moduleMode": "readonly", "cgo": False, "indexTests": False, "tags": [],
-                  "indexedRefusals": {"refusal": "unsupported_index_query"}}
+                  "indexedRefusals": {"refusal": "unsupported_index_query"},
+                  "definitionFiles": {"definition": expected_definition}}
         cell = dict(self.case, id=key, frontend="indexed",
                     identity=dict(self.case["identity"], profile="single"),
                     probes=acceptance_suite.expected_probes(["definition"], "indexed", recipe))
@@ -436,11 +477,13 @@ class CampaignVerdictTests(unittest.TestCase):
                                         profileManifestSHA256=scale.digest(acceptance_profiles.PROFILES)))
             identity["scopeSHA256"] = scale.digest(scope_path)
             scale.dump(plan_path, plan)
-            scale.dump(oracle_path, {"status": "PASS", "scopeSHA256": identity["scopeSHA256"], "corpus": "fixture",
-                                     "sourceRevision": identity["fixtureRevision"], "analysisTarget": identity["target"],
-                                     "queryCatalogSHA256": scale.digest(shared_index_oracle.ACCEPTANCE_QUERIES),
-                                     "queries": ["definition"], "indexTests": False,
-                                     "tools": {name: identity[name] for name in ("backendSHA256", "sdkSHA256")}})
+            native = {"status": "PASS", "scopeSHA256": identity["scopeSHA256"], "corpus": "fixture",
+                      "sourceRevision": identity["fixtureRevision"], "analysisTarget": identity["target"],
+                      "queryCatalogSHA256": scale.digest(shared_index_oracle.ACCEPTANCE_QUERIES),
+                      "queries": ["definition"], "indexTests": False,
+                      "tools": {name: identity[name] for name in ("backendSHA256", "sdkSHA256")}}
+            native["answers"] = {"definition": {"definition": [[*expected_definition, 0, 0, 0, 3]]}}
+            scale.dump(oracle_path, native)
             scale.dump(replay_path, {"status": "PASS", "frontend": "indexed", "candidateSHA256": identity["candidateSHA256"],
                                      "scopeSHA256": identity["scopeSHA256"], "nativeOracleSHA256": scale.digest(oracle_path)})
             record = dict(self.evidence, cell=key, frontend="indexed", identity=identity, planSHA256=scale.digest(plan_path),
@@ -456,6 +499,11 @@ class CampaignVerdictTests(unittest.TestCase):
                 replay_path.write_text("{}", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "missing or changed raw replay evidence"):
                     acceptance_suite.verify_host_evidence(report_path, report, ["fixture/single"], self.source, self.digest)
+                for paths in ([], [["checkout", expected_definition[1]]], [["modcache", "example.test/dep@v1.1.0/dep.go"]]):
+                    native["answers"]["definition"]["definition"] = [[*path, 0, 0, 0, 3] for path in paths]
+                    scale.dump(oracle_path, native)
+                    with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, "pinned definition file"):
+                        acceptance_suite.verify_frozen_scope(root, scope_path, oracle_path, cell)
 
     def test_performance_requires_frozen_budget_and_actual_measurement(self):
         self.case["performanceRequired"] = True

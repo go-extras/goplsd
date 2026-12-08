@@ -295,7 +295,16 @@ selected main modules. Profiles labeled `anchor-packages` list the anchor
 packages and their local dependencies with the corresponding directory
 filters. Use the same frozen scope for replay. A profile that cannot produce
 its selected graph offline or include its frozen anchors is blocked during
-preparation.
+preparation. Profiles with pinned definition files also require the oracle to
+resolve to the declared root and file. This checks released Ptah dependencies
+and the etcd workspace module against their respective source roots, and binds
+Prometheus and Tailscale definitions to the source file selected by the profile.
+A selected Go file may be a symlink, as in the etcd examples. Navigation
+normalizes its location only when the package graph listed the same link to
+the same physical file within one declared root. For local replacements and
+test-excluded mirrors in module mode, preparation also verifies that the complete
+module metadata graph is available offline. A workspace checksum overlay keeps
+that check read-only.
 
 Use `--native-preflight` when you also intend to replay the native MCP catalog
 or the broker's LSP connection. Those frontends verify whole-module package

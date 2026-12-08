@@ -10,14 +10,23 @@
   },
   "corpora": {
     "ptah-current": {
-      "released": {"root": ".", "workspace": "off", "selection": "anchor-packages"},
+      "released": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {
+          "provider-protocol-sentinel": ["modcache", "ptah.run/provider-sdk@v0.49.0/provider/provider.go"],
+          "postgres-dependency-scan": ["modcache", "ptah.run/sqlsyntax@v0.2.0/pgsyntax/pgsyntax.go"]
+        }
+      },
       "provider-sdk": {"root": "provider-sdk", "workspace": "off", "selection": "anchor-packages"}
     },
     "kubernetes": {
       "staging-vendor": {"root": ".", "workspace": "committed", "selection": "main-modules", "moduleMode": "vendor"}
     },
     "etcd": {
-      "committed-workspace": {"root": ".", "workspace": "committed", "selection": "anchor-packages"}
+      "committed-workspace": {
+        "root": ".", "workspace": "committed", "selection": "anchor-packages",
+        "definitionFiles": {"control-get-parameters": ["checkout", "client/v3/op.go"]}
+      }
     },
     "grafana": {
       "committed-workspace": {"root": ".", "workspace": "committed", "selection": "anchor-packages"}
@@ -35,20 +44,47 @@
       "gopls-source": {"root": "gopls", "workspace": "off", "selection": "anchor-packages"}
     },
     "prometheus": {
-      "string-labels": {"root": ".", "workspace": "off", "selection": "anchor-packages"},
-      "slice-labels": {"root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["slicelabels"]},
-      "dedupe-labels": {"root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["dedupelabels"]}
+      "string-labels": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {"tsdb-labels-type": ["checkout", "model/labels/labels_stringlabels.go"]}
+      },
+      "slice-labels": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["slicelabels"],
+        "definitionFiles": {"tsdb-labels-type": ["checkout", "model/labels/labels_slicelabels.go"]}
+      },
+      "dedupe-labels": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["dedupelabels"],
+        "definitionFiles": {"tsdb-labels-type": ["checkout", "model/labels/labels_dedupelabels.go"]}
+      }
     },
     "cilium": {
       "linux-vendor": {"root": ".", "workspace": "off", "selection": "anchor-packages", "moduleMode": "vendor"}
     },
     "tailscale": {
-      "linux-amd64": {"root": ".", "workspace": "off", "selection": "anchor-packages"},
-      "linux-arm64": {"root": ".", "workspace": "off", "selection": "anchor-packages", "target": "linux/arm64"},
-      "darwin-amd64": {"root": ".", "workspace": "off", "selection": "anchor-packages", "target": "darwin/amd64"},
-      "darwin-arm64": {"root": ".", "workspace": "off", "selection": "anchor-packages", "target": "darwin/arm64"},
-      "windows-amd64": {"root": ".", "workspace": "off", "selection": "anchor-packages", "target": "windows/amd64"},
-      "no-ssh": {"root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["ts_omit_ssh"]}
+      "linux-amd64": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"]}
+      },
+      "linux-arm64": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "target": "linux/arm64",
+        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"]}
+      },
+      "darwin-amd64": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "target": "darwin/amd64",
+        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"]}
+      },
+      "darwin-arm64": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "target": "darwin/arm64",
+        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"]}
+      },
+      "windows-amd64": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "target": "windows/amd64",
+        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_windows.go"]}
+      },
+      "no-ssh": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["ts_omit_ssh"],
+        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"]}
+      }
     },
     "go-ethereum": {
       "pure-go": {"root": ".", "workspace": "off", "selection": "anchor-packages"},

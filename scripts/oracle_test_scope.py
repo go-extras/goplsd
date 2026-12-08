@@ -64,9 +64,12 @@ class Scope:
         if len({root for _, root in self.roots}) != len(self.roots):
             raise TestScopeBlocked("two root identities name the same directory")
         self.digests = {}
+        self.selected_aliases = {}
 
     def identify(self, path):
-        path = Path(path).resolve(strict=True)
+        return self.root_relative(Path(path).resolve(strict=True))
+
+    def root_relative(self, path):
         for name, root in self.roots:
             if path.is_relative_to(root):
                 return name, path.relative_to(root).as_posix()
@@ -140,6 +143,7 @@ class Scope:
     def selected_sources(self, packages, tests):
         fields = ("GoFiles", "CgoFiles", *TEST_FIELDS) if tests else ("GoFiles", "CgoFiles")
         selected = set()
+        aliases = {}
         for package in packages.values():
             if not any(package.get(key) for key in fields):
                 continue
@@ -148,7 +152,15 @@ class Scope:
                 # The test main produced by Go is not indexed source.
                 if Path(name).is_absolute():
                     continue
-                selected.add(self.identify(directory / name))
+                path = directory / name
+                physical = path.resolve(strict=True)
+                identity = self.root_relative(physical)
+                if path != physical:
+                    if self.root_relative(path)[0] != identity[0]:
+                        raise TestScopeBlocked("selected source alias crosses declared roots")
+                    aliases[path] = physical
+                selected.add(identity)
+        self.selected_aliases = aliases
         return selected
 
 

@@ -74,6 +74,14 @@ def load_recipe(source, name):
                 (recipe["indexTests"] or q["scope"] != "test")]
     if not selected or recipe["selection"] not in ("anchor-packages", "main-modules"):
         raise ValueError("invalid campaign package selection")
+    definition_queries = {q["id"] for q in selected if "definition" in q["operations"]}
+    for query, location in recipe.get("definitionFiles", {}).items():
+        if (query not in definition_queries or not isinstance(location, list) or len(location) != 2
+                or location[0] not in ("checkout", "repository", "modcache", "sdk") or not isinstance(location[1], str)):
+            raise ValueError(f"invalid pinned definition file for {query}")
+        path = Path(location[1])
+        if path.is_absolute() or ".." in path.parts or path.suffix != ".go" or path.as_posix() != location[1]:
+            raise ValueError(f"invalid pinned definition file for {query}")
     excluded_tests = {q["id"] for q in queries if not recipe["indexTests"] and
                       q["module"] in modules and q["scope"] == "test"}
     if refusals := recipe.get("indexedRefusals"):
@@ -111,6 +119,35 @@ def main_modules(go, root, repository, env, expected, timeout):
     if sorted(row["directory"] for row in modules) != sorted(expected):
         raise ValueError("the observed main modules differ from the frozen workspace")
     return sorted(modules, key=lambda row: row["directory"])
+
+
+def prepare_module_metadata(go, directory, root, repository, modules, env, offline, timeout, *, test_excluded):
+    if env["GOFLAGS"] == "-mod=vendor":
+        return None
+    workspace = env["GOWORK"]
+    declarations = [("mod", repository / module / "go.mod") for module in modules]
+    if workspace != "off":
+        declarations.append(("work", Path(workspace)))
+
+    def has_local_replacement(kind, path):
+        rows = oracle_test_scope.go_json(go, [kind, "edit", "-json", path], root, offline, timeout, "module declarations")
+        return any(not replacement["New"].get("Version") for row in rows for replacement in row.get("Replace") or ())
+
+    if not test_excluded and not any(has_local_replacement(kind, path) for kind, path in declarations):
+        return None
+    command = ["list", "-m", "-json", "-e=false", "-mod=readonly"]
+    if workspace != "off":
+        workspace_sum = Path(workspace + ".sum")
+        copy = directory / "workspace-checksums"
+        copy.write_bytes(workspace_sum.read_bytes() if workspace_sum.exists() else b"")
+        overlay = directory / "workspace-checksums-overlay.json"
+        scale.dump(overlay, {"Replace": {str(workspace_sum): str(copy)}})
+        command.append(f"-overlay={overlay}")
+    command.append("all")
+    # The broker resolves local replacements across the entire module graph.
+    # Package preflight alone may leave metadata for unused modules uncached.
+    list(oracle_test_scope.go_json(go, command, root, env, timeout, "module metadata preparation"))
+    return sum(1 for _ in oracle_test_scope.go_json(go, command, root, offline, timeout, "offline module metadata"))
 
 
 def prepare_native_inputs(go, repository, modules, env, offline, tags, timeout):
@@ -179,9 +216,9 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
             origins = {Path(q["file"]).parent.relative_to(recipe["root"]) for q in queries}
             patterns, selected = local_dependency_scope(go, root, env, origins, timeout, tags=tags,
                                                         vendor=recipe["moduleMode"] == "vendor", tests=tests)
-        if not tests and recipe["moduleMode"] != "vendor":
-            list(oracle_test_scope.go_json(go, ["list", "-m", "-json", "all"], root, env, timeout, "module graph"))
         offline = dict(env, **oracle_test_scope.OFFLINE, GOVCS="*:off", GOCACHE=str(directory / "verification-cache"))
+        metadata_modules = prepare_module_metadata(go, directory, root, repository, modules, env, offline, timeout,
+                                                   test_excluded=not tests)
         if native:
             native_preflight = prepare_native_inputs(go, repository, modules, env, offline, tags, timeout)
         graph = oracle_test_scope.graph(go, root, offline, patterns, tags, timeout, tests=tests)
@@ -201,6 +238,8 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
     spec.update(profileID=name, profileManifestSHA256=scale.digest(PROFILES), moduleCache=str(cache), target=target,
                 directoryFilters=filters, captureNativeCatalog=True, warmRepeats=warm_repeats,
                 original={"roots": targets, "workspace": workspace, "patterns": patterns})
+    if definitions := recipe.get("definitionFiles"):
+        spec["definitionFiles"] = definitions
     if compiler:
         spec["compilerEnvironment"] = compiler_environment
     if admission := recipe.get("indexedAdmission"):
@@ -215,7 +254,7 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
     return {"status": "PASS", "stage": "preparation", "corpus": source["corpus"], "profile": name,
             "sourceRevision": source["revision"], "queries": query_ids, "mainModules": observed_modules,
             "scopeSHA256": scale.digest(directory / "scope.json"), "sdkSHA256": scale.digest(go),
-            "inventory": inventory, "checkout": observed, "testExcludedProof": mirror_proof,
+            "inventory": inventory, "moduleMetadataCount": metadata_modules, "checkout": observed, "testExcludedProof": mirror_proof,
             "nativePreflight": native_preflight, "compiler": compiler, "offlineGoEnvironment": oracle_test_scope.OFFLINE}
 
 

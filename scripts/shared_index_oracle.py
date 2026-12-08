@@ -587,6 +587,7 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
                         for query in queries}
 
             answers = navigation()
+            acceptance_navigation.verify_definition_files(spec.get("definitionFiles", {}), answers)
             acceptance_navigation.repeat_navigation(spec.get("warmRepeats", 0), trace, answers, navigation)
     runtime = trace.record()
     return {"status": "PASS", "tools": tools, "analysisTarget": spec["target"], "indexTests": spec["indexTests"],
@@ -679,6 +680,7 @@ def campaign_replay(argv):
         spec = json.loads(args.scope.read_text(encoding="utf-8"))
         if expected["analysisTarget"] != spec["target"] or expected["indexTests"] is not spec["indexTests"]:
             raise ValueError("the independent oracle reports a different source profile")
+        acceptance_navigation.verify_definition_files(spec.get("definitionFiles", {}), expected["answers"])
         refusal_codes = spec.get(args.frontend + "Refusals", {}) if args.frontend in ("indexed", "hybrid") else {}
         admission = spec.get("indexedAdmission") if args.frontend == "indexed" else None
         refusal_queries = []

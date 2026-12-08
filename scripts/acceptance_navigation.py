@@ -34,11 +34,12 @@ def normalized_locations(scope, selected, response):
     locations = set()
     for item in response:
         path = oracle.location_path(item)
-        identity = scope.identify(path)
-        if identity not in selected or path.resolve(strict=True) != path:
+        physical = path.resolve(strict=True)
+        identity = scope.root_relative(physical)
+        if identity not in selected or (path != physical and scope.selected_aliases.get(path) != physical):
             raise ValueError("native location outside selected source files")
         interval = item.get("targetSelectionRange") or item["range"]
-        lines = path.read_text(encoding="utf-8").split("\n")
+        lines = physical.read_text(encoding="utf-8").split("\n")
         start = oracle.checked_position(interval["start"], lines)
         end = oracle.checked_position(interval["end"], lines)
         if start >= end:
@@ -67,6 +68,13 @@ def query(peer, root, spec, scope, selected, trace=None):
         response = trace.call(operation, peer.call, method, arguments, probe=spec["id"]) if trace else peer.call(method, arguments)
         answers[operation] = [list(span) for span in normalized_locations(scope, selected, response)]
     return answers
+
+
+def verify_definition_files(expected, answers):
+    for query, location in expected.items():
+        paths = {tuple(span[:2]) for span in answers.get(query, {}).get("definition", ())}
+        if paths != {tuple(location)}:
+            raise ValueError(f"the oracle did not resolve {query} to its pinned definition file")
 
 
 def repeat_navigation(repeat_count, trace, initial, call):

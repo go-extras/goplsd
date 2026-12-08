@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import acceptance_cell
 import acceptance_control
+import acceptance_navigation
 import acceptance_profiles
 import acceptance_verdict
 import release
@@ -354,7 +355,7 @@ def verify_frozen_scope(root, scope_file, reference, cell):
         raise ValueError(f"the passing cell lacks its recorded scope: {cell['id']}")
     scope = acceptance_profiles.load(scope_file)
     recipe, _, queries = acceptance_profiles.load_recipe({"corpus": identity["corpus"]}, identity["profile"])
-    fields = ("moduleMode", "indexTests", "cgo", "tags", "indexedAdmission", "indexedRefusals", "hybridRefusals")
+    fields = ("moduleMode", "indexTests", "cgo", "tags", "indexedAdmission", "indexedRefusals", "hybridRefusals", "definitionFiles")
     target = identity["host"] if recipe["target"] == "host" else recipe["target"]
     query_ids = [query["id"] for query in queries]
     if (scope["profileID"] != identity["profile"] or scope["profileManifestSHA256"] != scale.digest(acceptance_profiles.PROFILES)
@@ -368,6 +369,8 @@ def verify_frozen_scope(root, scope_file, reference, cell):
             or native["analysisTarget"] != target or native["indexTests"] != scope["indexTests"]
             or any(native["tools"][key] != identity[key] for key in ("backendSHA256", "sdkSHA256"))):
         raise ValueError(f"the independent oracle differs from the passing profile: {cell['id']}")
+    if targets := recipe.get("definitionFiles"):
+        acceptance_navigation.verify_definition_files(targets, native["answers"])
 
 
 def host_report(argv):
