@@ -351,7 +351,7 @@ func (m *Manager) finishStartupWait(e *entry) {
 }
 
 func (m *Manager) watchOptions(spec Spec) watch.Options {
-	return watch.Options{Roots: spec.ReadRoots, IdentityRoots: spec.EditRoots, Files: spec.ConfigurationFiles, ExcludedRoots: spec.ExcludedRoots, Filters: spec.Filters, FilterRoot: spec.Root, MaxFiles: m.options.MaxFiles, MaxBytes: m.options.MaxInventoryBytes, MaxRegistrations: m.options.MaxRegistrations}
+	return watch.Options{Roots: spec.ReadRoots, IdentityRoots: spec.EditRoots, Files: spec.ConfigurationFiles, IgnoreAncestorGoWork: spec.WorkspaceDisabled, ExcludedRoots: spec.ExcludedRoots, Filters: spec.Filters, FilterRoot: spec.Root, MaxFiles: m.options.MaxFiles, MaxBytes: m.options.MaxInventoryBytes, MaxRegistrations: m.options.MaxRegistrations}
 }
 
 func (m *Manager) scan(ctx context.Context, e *entry) (watch.Snapshot, error) {

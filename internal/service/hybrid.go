@@ -167,14 +167,16 @@ func (b *hybridBinding) CallScopedTool(ctx context.Context, params *mcp.CallTool
 			indexCall.Name = indexReferences
 		}
 		result, meta, err := b.index.CallTool(ctx, &indexCall, sequence)
-		if err == nil || codeIs(err, contract.CodeIndexQuery) {
+		unsupported := codeIs(err, contract.CodeIndexQuery)
+		query.RequireNoTests = unsupported && !b.resolved.Profile.IndexTests
+		if err == nil || unsupported {
 			if validateErr := b.index.lease.ValidateSavedPosition(ctx, meta, query); validateErr != nil {
 				return nil, meta, nil, validateErr
 			}
 		}
 		// A nonzero minimum sequence is in the index's sequence domain and
 		// cannot be tested against a separate native keeper's sequence.
-		if !codeIs(err, contract.CodeIndexQuery) || sequence != 0 {
+		if !unsupported || sequence != 0 {
 			if err == nil {
 				if result == nil {
 					return nil, meta, nil, failure(contract.CodeBackendFailure, nil)
@@ -187,7 +189,6 @@ func (b *hybridBinding) CallScopedTool(ctx context.Context, params *mcp.CallTool
 			}
 			return result, meta, nil, err
 		}
-		query.RequireNoTests = !b.resolved.Profile.IndexTests
 	}
 	return b.callNative(ctx, params, sequence, &query)
 }

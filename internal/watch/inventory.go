@@ -42,6 +42,10 @@ type Options struct {
 	excludedPhysical   []string
 	goHeaders          *goHeaderPlan
 	shallowProofs      *SharedShallowProofs
+
+	// IgnoreAncestorGoWork suppresses an inactive subscription above FilterRoot
+	// when workspace discovery is explicitly disabled. It grants no read scope.
+	IgnoreAncestorGoWork bool
 }
 
 // WithSharedShallowProofs lets overlapping observations of the supplied

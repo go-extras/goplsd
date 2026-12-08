@@ -125,6 +125,12 @@ func (s *Set) RegisterContext(ctx context.Context, id string, raw json.RawMessag
 				}
 			}
 			if !allowed {
+				// gopls may still request this subscription when GOWORK=off.
+				// An inactive ancestor declaration cannot affect this view.
+				if s.options.IgnoreAncestorGoWork && relative.Pattern == "go.work" &&
+					s.options.FilterRoot != "" && Within(base, s.options.FilterRoot) && !Within(s.options.FilterRoot, base) {
+					continue
+				}
 				return failure(contract.CodePermissionDenied, nil)
 			}
 			glob = relative.Pattern

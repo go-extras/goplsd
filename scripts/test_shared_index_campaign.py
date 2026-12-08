@@ -944,6 +944,16 @@ class PackagedCellTests(unittest.TestCase):
                     self.assertEqual(recipe["hybridRefusals"], {"set-generic-test": "unsupported_index_query"})
                 self.assertEqual(recipe["indexedRefusals"], refusals)
 
+    def test_kubernetes_staging_api_uses_its_own_module_and_local_replacement(self):
+        profile, modules, queries = acceptance_profiles.load_recipe({"corpus": "kubernetes"}, "staging-api")
+        self.assertEqual((profile["workspace"], profile["selection"], profile["moduleMode"], modules),
+                         ("off", "anchor-packages", "readonly", ["staging/src/k8s.io/api"]))
+        self.assertEqual({query["id"] for query in queries},
+                         {"api-pod-type", "api-pod-deepcopy", "api-runtime-object", "api-taint-string-test"})
+        self.assertEqual(profile["definitionFiles"]["api-pod-deepcopy"], ["checkout", "core/v1/zz_generated.deepcopy.go"])
+        self.assertEqual(profile["definitionFiles"]["api-runtime-object"],
+                         ["repository", "staging/src/k8s.io/apimachinery/pkg/runtime/interfaces.go"])
+
     def test_cilium_profile_pins_generated_definitions_and_admitted_vendor_sources(self):
         recipe, _, queries = acceptance_profiles.load_recipe({"corpus": "cilium"}, "linux-vendor")
         self.assertEqual((recipe["target"], recipe["cgo"], recipe["moduleMode"], recipe["tags"]),

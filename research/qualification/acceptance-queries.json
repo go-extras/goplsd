@@ -345,6 +345,68 @@
     "kubernetes": {
       "queries": [
         {
+          "id": "api-pod-type",
+          "file": "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go",
+          "anchor": "func (in *Pod) DeepCopy() *Pod {",
+          "token": "Pod)",
+          "module": "staging/src/k8s.io/api",
+          "scope": "workspace",
+          "profiles": [
+            "staging-api"
+          ],
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "api-pod-deepcopy",
+          "file": "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go",
+          "anchor": "func (in *Pod) DeepCopy() *Pod {",
+          "token": "DeepCopy",
+          "module": "staging/src/k8s.io/api",
+          "scope": "workspace",
+          "profiles": [
+            "staging-api"
+          ],
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "api-runtime-object",
+          "file": "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go",
+          "anchor": "func (in *Pod) DeepCopyObject() runtime.Object {",
+          "token": "Object {",
+          "module": "staging/src/k8s.io/api",
+          "scope": "dependency",
+          "profiles": [
+            "staging-api"
+          ],
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "api-taint-string-test",
+          "file": "staging/src/k8s.io/api/core/v1/taint_test.go",
+          "anchor": "if tc.expectedString != tc.taint.ToString() {",
+          "token": "ToString",
+          "module": "staging/src/k8s.io/api",
+          "scope": "test",
+          "profiles": [
+            "staging-api"
+          ],
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
           "id": "scheduler-pod-type",
           "file": "pkg/scheduler/schedule_one.go",
           "anchor": "func (sched *Scheduler) frameworkForPod(pod *v1.Pod) (framework.Framework, error)",

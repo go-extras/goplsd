@@ -261,7 +261,7 @@ func contextSpec(resolved workspace.Context) (manager.Spec, error) {
 		RepositoryID: resolved.Checkout.RepositoryID, GitDirectory: resolved.Checkout.GitDirectory,
 		Root: resolved.Root, ReadRoots: resolved.SourceRoots, ModuleRoots: moduleRoots, EditRoots: resolved.EditRoots,
 		ExcludedRoots: resolved.ExcludedRoots, ConfigurationFiles: resolved.ConfigurationFiles, DeclarationFiles: declarationFiles,
-		Filters: filters, ProfileKey: resolved.Profile.Fingerprint, ShardKey: resolved.Profile.ShardKey,
+		Filters: filters, WorkspaceDisabled: resolved.WorkspaceMode == "off" && resolved.WorkspaceFile == "", ProfileKey: resolved.Profile.Fingerprint, ShardKey: resolved.Profile.ShardKey,
 		Environment: resolved.Profile.Environment, LaunchEnvironment: resolved.Profile.LaunchEnvironment,
 		GoExecutable: resolved.Profile.GoPath, Configuration: settings}, nil
 }

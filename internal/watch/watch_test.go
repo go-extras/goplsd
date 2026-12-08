@@ -231,6 +231,49 @@ func TestRelativeRegistrationsKindsAndGenerationCleanup(t *testing.T) {
 	assertCode(t, set.Register("late", raw), contract.CodeStaleGeneration)
 }
 
+// Disabling workspace discovery leaves the ancestor declaration outside the view.
+func TestInactiveAncestorGoWorkRegistrationDoesNotWidenScope(t *testing.T) {
+	c := qt.New(t)
+	parent, outsider := t.TempDir(), t.TempDir()
+	root := filepath.Join(parent, "module")
+	c.Assert(os.Mkdir(root, 0o700), qt.IsNil)
+	work := filepath.Join(parent, "go.work")
+	write(t, work, "go 1.26\n")
+	raw := func(base, pattern string) json.RawMessage {
+		c.Helper()
+		data, err := json.Marshal(map[string]any{"watchers": []any{
+			map[string]any{"globPattern": map[string]string{"baseUri": PathURI(base), "pattern": pattern}},
+			map[string]string{"globPattern": "**/*.go"},
+		}})
+		c.Assert(err, qt.IsNil)
+		return data
+	}
+	options := testOptions(root)
+	options.FilterRoot = root
+	automatic, err := New(options)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(automatic.Close)
+	assertCode(t, automatic.Register("ancestor", raw(parent, "go.work")), contract.CodePermissionDenied)
+
+	options.IgnoreAncestorGoWork = true
+	disabled, err := New(options)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(disabled.Close)
+	c.Assert(disabled.Register("ancestor", raw(parent, "go.work")), qt.IsNil)
+	logical, _, degraded := disabled.Status()
+	c.Assert(logical, qt.Equals, 1)
+	c.Assert(degraded, qt.IsFalse)
+	write(t, work, "go 1.27\n")
+	source := filepath.Join(root, "new.go")
+	write(t, source, "package p\n")
+	var got []Event
+	c.Assert(disabled.Poll(t.Context(), func(_ context.Context, events []Event) error { got = events; return nil }), qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []Event{{PathURI(source), Created}})
+	c.Assert(disabled.Unregister("ancestor"), qt.IsNil)
+	assertCode(t, disabled.Register("glob", raw(parent, "go.*")), contract.CodePermissionDenied)
+	assertCode(t, disabled.Register("outside", raw(outsider, "go.work")), contract.CodePermissionDenied)
+}
+
 func TestURIAndGlobValidation(t *testing.T) {
 	c := qt.New(t)
 	path := filepath.Join(t.TempDir(), "space # %.go")

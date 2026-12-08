@@ -76,12 +76,14 @@ func (l *Lease) NavigateSaved(parent context.Context, query SavedNavigation, min
 
 // ValidateSavedPosition checks the byte offset and scope against an indexed
 // result's already-fenced inventory before publishing or selecting fallback.
+// A test origin cannot fall back from a test-excluded view.
 func (l *Lease) ValidateSavedPosition(ctx context.Context, meta Metadata, query SavedNavigation) error {
 	policy, session, err := l.navigationPolicy(ctx, meta)
 	if err != nil {
 		return err
 	}
-	if _, _, err := readNavigationPosition(ctx, policy, query); err != nil {
+	path, _, err := readNavigationPosition(ctx, policy, query)
+	if err != nil {
 		return navigationError(ctx, meta.Identity, err)
 	}
 	m := l.manager
@@ -90,7 +92,15 @@ func (l *Lease) ValidateSavedPosition(ctx context.Context, meta Metadata, query 
 	if l.entry.session != session {
 		return requestError(ctx, meta.Identity, contract.CodeStaleGeneration, nil)
 	}
-	return l.checkObservationLocked(ctx, session, meta, nil)
+	if err := l.checkObservationLocked(ctx, session, meta, nil); err != nil {
+		return err
+	}
+	// A test origin is outside the profile. Refuse before borrowing a native
+	// keeper that would load the tests this view deliberately excluded.
+	if query.RequireNoTests && strings.HasSuffix(path, "_test.go") {
+		return requestError(ctx, meta.Identity, contract.CodeIndexQuery, nil)
+	}
+	return nil
 }
 
 func (l *Lease) navigationPolicy(ctx context.Context, meta Metadata) (editguard.Policy, Session, error) {

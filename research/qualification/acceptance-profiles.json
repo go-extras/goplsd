@@ -20,6 +20,15 @@
       "provider-sdk": {"root": "provider-sdk", "workspace": "off", "selection": "anchor-packages"}
     },
     "kubernetes": {
+      "staging-api": {
+        "root": "staging/src/k8s.io/api", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {
+          "api-pod-type": ["checkout", "core/v1/types.go"],
+          "api-pod-deepcopy": ["checkout", "core/v1/zz_generated.deepcopy.go"],
+          "api-runtime-object": ["repository", "staging/src/k8s.io/apimachinery/pkg/runtime/interfaces.go"],
+          "api-taint-string-test": ["checkout", "core/v1/taint.go"]
+        }
+      },
       "staging-vendor": {
         "root": ".", "workspace": "committed", "selection": "main-modules", "moduleMode": "vendor",
         "definitionFiles": {

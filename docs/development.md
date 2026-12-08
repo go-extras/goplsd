@@ -327,7 +327,15 @@ scheduler probe resolves to the vendored klog source. A query originating
 in that vendor file must return `unsupported_index_query` through the
 indexed frontend. The test-excluded profile keeps the full main-module
 scope, verifies the production graph in a test-free mirror, and requires
-both indexed and hybrid to refuse the original test-origin probe.
+both indexed and hybrid to refuse the original test-origin probe. The
+separate staging API profile selects `core/v1` in the `k8s.io/api` module
+with `GOWORK=off`. It keeps the local apimachinery replacement and checks
+that a generated method resolves `runtime.Object` in that sibling module.
+For an explicitly disabled workspace, the native keeper ignores gopls's
+literal subscription to an out-of-scope ancestor `go.work`. The watcher
+continues to enforce the resolved checkout and configuration scope.
+Hybrid refuses test-file origins in the test-excluded indexed profile before
+opening a native keeper.
 The Cilium profile uses the upstream `osusergo` tag with the Linux target and
 cgo disabled. Its probes pin generated Kubernetes and Swagger definitions and
 the vendored Kubernetes `runtime.Object` declaration. Both indexed operations
