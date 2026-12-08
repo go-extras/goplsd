@@ -36,9 +36,12 @@ import shared_index_oracle as oracle
 
 FULL, EVICTED, CORRUPT, UNRELATED, STALE_GRAPH = stores.STORE_STATES
 CRASHES = ("crash-active-read", "crash-queued-save", "crash-shutdown")
+KEY_CHANGES = ("key-change-tags", "key-change-embedded")
 SCENARIOS = ("store-full", "store-evicted", "store-corrupt", "store-unrelated", "store-stale-graph",
              "default-store-unavailable", "explicit-store-invalid", "explicit-store-owned",
-             "offline-missing-module", *CRASHES, "store-full-filesystem")
+             "offline-missing-module", *CRASHES, *KEY_CHANGES, "store-full-filesystem")
+# No source selects this tag, so adding it changes every package key and no answer.
+PROBE_TAG = "goplsdrestartprobe"
 # Owned children of a killed daemon must exit on their own within this bound.
 ORPHAN_SECONDS = 30
 LOAD_FAILURE = "workspace_load_failed"
@@ -184,7 +187,7 @@ def survivors(pids, seconds):
     return remaining
 
 
-def crash_verdict(name, background, orphans, restarted, before):
+def crash_verdict(name, background, orphans, restarted, before, project):
     """Judge one crash from the interrupted client, owned children, and the next lifetime."""
     if background.get("wrong"):
         return "FAIL", "the interrupted client returned a wrong answer: " + background["wrong"]
@@ -197,7 +200,48 @@ def crash_verdict(name, background, orphans, restarted, before):
         return "FAIL", "the restarted daemon restored damaged payloads after the crash"
     if restarted["answers"]["identity"]["backendEpoch"] in before:
         return "FAIL", "the restarted daemon reused a backend epoch from before the crash"
+    if restarted["project"] != project:
+        return "FAIL", "the project registration did not survive the crash"
     return "PASS", None
+
+
+def key_change_verdict(baseline, changed, reverted, *, every_key):
+    """Judge restarts after an input changed between lifetimes and after the change was reverted.
+
+    Answers are checked against the oracle separately. With every_key, the
+    change re-keys every package, so nothing may be restored. Otherwise it
+    re-keys only some packages, which must miss where the unchanged baseline
+    restart hit. The revert restores the original keys, whose payloads are
+    still stored.
+    """
+    for name, counters in (("changed", changed), ("reverted", reverted)):
+        if counters.get("storeErrors", 0):
+            return "FAIL", f"the {name} restart read a damaged payload"
+    if every_key:
+        if changed.get("storeHits", 0):
+            return "FAIL", "the restart restored artifacts stored under the previous build tags"
+        if not changed.get("storeMisses", 0):
+            return "BLOCKED", "the restart looked up no stored artifact"
+        floor = 1
+    else:
+        if not baseline.get("storeHits", 0):
+            return "BLOCKED", "the unchanged restart restored no artifact"
+        if (changed.get("storeMisses", 0) <= baseline.get("storeMisses", 0)
+                or changed.get("storeHits", 0) >= baseline["storeHits"]):
+            return "FAIL", "the changed input did not re-key the packages that select it"
+        floor = baseline["storeHits"]
+    if reverted.get("storeHits", 0) < floor:
+        return "FAIL", "the restart after the revert did not restore the original artifacts"
+    return "PASS", None
+
+
+def embedded_asset(record):
+    """Return the checkout-relative path of the first embedded input the oracle recorded."""
+    for package in sorted(record.get("embeddedInputs") or {}):
+        files = record["embeddedInputs"][package]
+        for name in sorted(files):
+            return Path(files[name]["path"])
+    return None
 
 
 def reduce(scenarios):
@@ -229,13 +273,13 @@ def service(args, spec, env, root, trace, directory, store=None):
     with (tempfile.TemporaryFile() as log,
           scale_request_path.serve(options, directory, env, log, inventory_bytes=spec.get("maxInventoryBytes")) as daemon,
           trace.own(daemon.pid, "broker")):
-        scale_request_path.control(options, directory, env, "project", "add", "--config", config)
+        project = scale_request_path.control(options, directory, env, "project", "add", "--config", config)["id"]
         command = [args.broker, "mcp", "--root", root, "--runtime-dir", directory, "--indexed"]
         with scale.process(command, env, root, "restart-indexed", trace.tree) as proc:
             peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=False)
             trace.call("initialize", peer.initialize, root)
             try:
-                yield peer, daemon
+                yield peer, daemon, project
             finally:
                 peer.close()
 
@@ -266,26 +310,29 @@ def refused_start(args, directory, env, store):
 
 
 class Scenarios:
-    def __init__(self, args, spec, env, tree, expected, modules, work):
+    def __init__(self, args, spec, env, tree, expected, modules, work, layout):
         self.args, self.spec, self.env, self.tree = args, spec, env, tree
-        self.expected, self.modules, self.work = expected, modules, work
+        self.expected, self.modules, self.work, self.layout = expected, modules, work, layout
         self.queries = expected["queries"]
 
-    def answers(self, peer, trace, directory, env=None):
-        root, environment, scope, files = self.tree
-        tree = root, env or environment, scope, files
-        maximum = edits.batch_limit(peer, self.spec, trace)
-        return edits.read_index(self.args, peer, trace, tree, directory, self.spec, self.queries, self.expected,
-                                self.modules, maximum)
+    def answers(self, peer, trace, directory, env=None, *, spec=None, tree=None, expected=None):
+        root, environment, scope, files = tree or self.tree
+        spec = spec or self.spec
+        maximum = edits.batch_limit(peer, spec, trace)
+        return edits.read_index(self.args, peer, trace, (root, env or environment, scope, files), directory, spec,
+                                self.queries, expected or self.expected, self.modules, maximum)
 
-    def life(self, directory, store=None, env=None, saves=False):
+    def life(self, directory, store=None, env=None, saves=False, *, spec=None, tree=None, expected=None):
         """Answer every frozen query in one lifetime; with saves, stop only after the store drains."""
-        env = env or self.env
-        with runtime.Trace() as trace, service(self.args, self.spec, env, self.tree[0], trace, directory, store) as (peer, _):
-            observed = self.answers(peer, trace, directory, env)
+        tree = tree or self.tree
+        env = env or tree[1]
+        with runtime.Trace() as trace, \
+                service(self.args, spec or self.spec, env, tree[0], trace, directory, store) as (peer, _, project):
+            observed = self.answers(peer, trace, directory, env, spec=spec, tree=tree, expected=expected)
             saved = indexed_scale.wait_for_saves(self.args, directory, env) if saves else None
             state = scale_request_path.control(self.args, directory, env, "status")
-        return {"answers": observed, "saved": saved, "index": state.get("index") or {}, "runtime": trace.record()}
+        return {"answers": observed, "saved": saved, "index": state.get("index") or {}, "project": project,
+                "runtime": trace.record()}
 
     def store_states(self):
         """Fill an explicit store, then restart over each damaged copy of it."""
@@ -333,6 +380,8 @@ class Scenarios:
             recovered = self.life(directory, env=env, saves=True)
         if recovered["index"].get("artifactStoreUnavailable") or not (recovered["saved"] or {}).get("saved"):
             return {"status": "FAIL", "reason": "the next start did not retry and use the repaired default store"}
+        if recovered["project"] != degraded["project"]:
+            return {"status": "FAIL", "reason": "the project registration did not survive the restart"}
         return {"status": "PASS", "reason": None, "unavailable": reason, "recoveredStore": recovered["saved"]}
 
     def explicit_store_invalid(self):
@@ -347,7 +396,7 @@ class Scenarios:
         store = self.work / "explicit-owned"
         store.mkdir(mode=0o700)
         with owned_runtime() as first, runtime.Trace() as trace, \
-                service(self.args, self.spec, self.env, self.tree[0], trace, first, store) as (peer, _):
+                service(self.args, self.spec, self.env, self.tree[0], trace, first, store) as (peer, _, _):
             self.answers(peer, trace, first)
             with owned_runtime() as second:
                 result = refused_start(self.args, second, self.env, store)
@@ -367,7 +416,7 @@ class Scenarios:
         try:
             with owned_runtime() as directory, runtime.Trace() as trace:
                 try:
-                    with service(self.args, self.spec, env, self.tree[0], trace, directory) as (peer, _):
+                    with service(self.args, self.spec, env, self.tree[0], trace, directory) as (peer, _, _):
                         self.answers(peer, trace, directory, env)
                     code = None
                 except scale.RPCError as error:
@@ -410,7 +459,7 @@ class Scenarios:
         background = {}
         with owned_runtime() as directory:
             with runtime.Trace() as trace, \
-                    service(self.args, self.spec, self.env, self.tree[0], trace, directory, store) as (peer, daemon):
+                    service(self.args, self.spec, self.env, self.tree[0], trace, directory, store) as (peer, daemon, project):
                 def read():
                     try:
                         background["answers"] = self.answers(peer, trace, directory)["answers"]
@@ -446,11 +495,79 @@ class Scenarios:
                 for pid in orphans:
                     os.kill(pid, signal.SIGKILL)
             restarted = self.life(directory, store, saves=True)
-        verdict, reason = crash_verdict(name, background, orphans, restarted, epochs(status))
+        verdict, reason = crash_verdict(name, background, orphans, restarted, epochs(status), project)
         return {"status": verdict, "reason": reason, "ownedChildren": len(owned), "orphans": len(orphans),
                 "interruptedClient": {key: background[key] for key in ("error", "wrong") if key in background}
                                      | {"completed": "answers" in background},
                 "restartCounters": {key: restarted["answers"]["counters"].get(key, 0) for key in COUNTERS}}
+
+    @staticmethod
+    def key_change(lives, *, every_key):
+        counters = {life: observed["answers"]["counters"] for life, observed in lives.items()}
+        status, reason = key_change_verdict(counters.get("baseline"), counters["changed"], counters["reverted"],
+                                            every_key=every_key)
+        return {"status": status, "reason": reason,
+                "counters": {life: {key: values.get(key, 0) for key in (*COUNTERS, "typeChecks")}
+                             for life, values in counters.items()}}
+
+    def key_change_tags(self):
+        """An added build tag re-keys every package; reverting it restores the stored artifacts."""
+        store = self.work / "key-tags"
+        store.mkdir(mode=0o700)
+        tagged = dict(self.spec, tags=sorted({*self.spec["tags"], PROBE_TAG}))
+        lives = {}
+        for life, spec, saves in (("filled", None, True), ("changed", tagged, True), ("reverted", None, False)):
+            with owned_runtime() as directory:
+                lives[life] = self.life(directory, store, saves=saves, spec=spec)
+        return self.key_change(lives, every_key=True)
+
+    def disposable_tree(self, name):
+        """Clone the prepared checkout into the work tree, so a scenario may edit it."""
+        layout = self.layout
+        repository = self.work / name / "repository"
+        repository.parent.mkdir()
+        git = dict(self.env, GIT_TERMINAL_PROMPT="0")
+        for command in (["git", "clone", "--quiet", "--shared", "--no-checkout", str(layout.repository), str(repository)],
+                        ["git", "-C", str(repository), "checkout", "--quiet", "--detach", layout.revision]):
+            subprocess.run(command, env=git, capture_output=True, timeout=self.args.timeout, check=True)
+        if guard.snapshot_checkout(repository)["sha256"] != layout.checkoutSHA256:
+            raise Blocked("a clone of the prepared checkout does not reproduce its bytes")
+        roots = {identity: repository / path.relative_to(layout.repository) for identity, path in layout.roots.items()}
+        env = dict(self.env)
+        if env["GOWORK"] != "off":
+            env["GOWORK"] = str(repository / Path(env["GOWORK"]).relative_to(layout.repository))
+        scope = oracle_test_scope.Scope(roots, layout.fixed)
+        packages = oracle_test_scope.graph(self.args.go, roots["checkout"], dict(env, GOCACHE=str(self.work / name / "scope")),
+                                           layout.patterns, self.spec["tags"], self.args.timeout, tests=self.spec["indexTests"])
+        if scope.selected_sources(packages, self.spec["indexTests"]) != self.tree[3]:
+            raise Blocked("the cloned checkout selects different sources")
+        return roots["checkout"], env, scope, self.tree[3]
+
+    def key_change_embedded(self):
+        """Changing only an embedded file re-keys its packages; reverting it restores them."""
+        asset = embedded_asset(self.layout.oracle)
+        if asset is None:
+            return {"status": "NOT APPLICABLE", "reason": "the profile selects no embedded input"}
+        tree = self.disposable_tree("embedded")
+        path = tree[0] / asset
+        original = path.read_bytes()
+        unchanged = dict(self.expected, checkoutSHA256=guard.snapshot_checkout(tree[0])["sha256"])
+        store = self.work / "key-embedded"
+        store.mkdir(mode=0o700)
+        lives = {}
+        for life in ("filled", "baseline"):
+            with owned_runtime() as directory:
+                lives[life] = self.life(directory, store, saves=True, tree=tree, expected=unchanged)
+        try:
+            path.write_bytes(original + b"\n")
+            changed = dict(self.expected, checkoutSHA256=guard.snapshot_checkout(tree[0])["sha256"])
+            with owned_runtime() as directory:
+                lives["changed"] = self.life(directory, store, saves=True, tree=tree, expected=changed)
+        finally:
+            path.write_bytes(original)
+        with owned_runtime() as directory:
+            lives["reverted"] = self.life(directory, store, tree=tree, expected=unchanged)
+        return dict(self.key_change(lives, every_key=False), asset=asset.as_posix())
 
 
 def verify_inputs(args, expected, prepared, spec_path):
@@ -490,7 +607,9 @@ def run(args, work, result):
             query["file"] = Path(query["file"]).relative_to(prefix).as_posix()
         expected = {"answers": oracle_record["answers"], "queries": queries,
                     "checkoutSHA256": guard.snapshot_checkout(root)["sha256"]}
-        scenarios = Scenarios(args, spec, env, (root, env, scope, files), expected, args.main_modules, work)
+        layout = SimpleNamespace(repository=repository, revision=source["revision"], roots=roots, fixed=fixed,
+                                 patterns=patterns, checkoutSHA256=observed["beforeSHA256"], oracle=oracle_record)
+        scenarios = Scenarios(args, spec, env, (root, env, scope, files), expected, args.main_modules, work, layout)
         selected = args.scenario or SCENARIOS
         wanted = [name for name in selected if name.startswith("store-") and name != "store-full-filesystem"]
         if wanted:
@@ -515,12 +634,14 @@ def run(args, work, result):
                 result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
             except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                 result["scenarios"][name] = {"status": "BLOCKED", "reason": str(error)}
-        for name in CRASHES:
+        methods = {name: (lambda name=name: scenarios.crash(name)) for name in CRASHES}
+        methods.update({"key-change-tags": scenarios.key_change_tags, "key-change-embedded": scenarios.key_change_embedded})
+        for name, method in methods.items():
             if name not in selected:
                 continue
             result["stage"] = name
             try:
-                result["scenarios"][name] = scenarios.crash(name)
+                result["scenarios"][name] = method()
             except navigation.CandidateFailure as error:
                 result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
             except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:

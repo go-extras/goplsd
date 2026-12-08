@@ -625,11 +625,19 @@ the broker in owned runtime directories:
   processes must exit within 30 seconds. A new daemon over the same runtime
   directory and store must open the store, restore no damaged payload,
   return the oracle's answers, and report a new backend epoch. A point that
-  the run never reaches is blocked.
+  the run never reaches is blocked. The restart must also keep the project
+  registration.
+- Between lifetimes, an added build tag that no source selects re-keys
+  every package, so the restart must restore nothing. A one-byte change to
+  an embedded file, made in a disposable clone of the checkout, must make
+  its packages miss where the unchanged restart hit. In both cases the
+  answers stay the oracle's, and a restart after the revert restores the
+  original artifacts. A profile without an embedded input reports the
+  second case as not applicable.
 
 The small-file-system scenario stays blocked until the harness owns such a
-file system. Incompatible artifact keys between lifetimes are not covered
-yet.
+file system. Source, API, workspace, and SDK changes between lifetimes need
+an oracle for the changed tree and are not covered yet.
 
 ```sh
 python3 scripts/acceptance_restart.py --prepared "$prepared" --scope "$scope" \

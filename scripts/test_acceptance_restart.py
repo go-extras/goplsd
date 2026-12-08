@@ -172,15 +172,47 @@ class CrashTests(unittest.TestCase):
             child.wait()
 
     def test_crash_verdict_rejects_each_unsafe_outcome(self):
-        def life(errors=0, unavailable=None, epoch=9):
-            return {"index": {"artifactStoreUnavailable": unavailable} if unavailable else {},
+        def life(errors=0, unavailable=None, epoch=9, project="p-1"):
+            return {"index": {"artifactStoreUnavailable": unavailable} if unavailable else {}, "project": project,
                     "answers": {"counters": counters(hits=3, errors=errors), "identity": {"backendEpoch": epoch}}}
-        self.assertEqual(restart.crash_verdict("c", {"error": "EOFError"}, [], life(), {7})[0], "PASS")
-        self.assertEqual(restart.crash_verdict("c", {"wrong": "differs"}, [], life(), {7})[0], "FAIL")
-        self.assertEqual(restart.crash_verdict("c", {}, [123], life(), {7})[0], "FAIL")
-        self.assertEqual(restart.crash_verdict("c", {}, [], life(unavailable="locked"), {7})[0], "FAIL")
-        self.assertEqual(restart.crash_verdict("c", {}, [], life(errors=1), {7})[0], "FAIL")
-        self.assertEqual(restart.crash_verdict("c", {}, [], life(epoch=7), {7})[0], "FAIL")
+        def verdict(background, orphans, restarted):
+            return restart.crash_verdict("c", background, orphans, restarted, {7}, "p-1")[0]
+        self.assertEqual(verdict({"error": "EOFError"}, [], life()), "PASS")
+        self.assertEqual(verdict({"wrong": "differs"}, [], life()), "FAIL")
+        self.assertEqual(verdict({}, [123], life()), "FAIL")
+        self.assertEqual(verdict({}, [], life(unavailable="locked")), "FAIL")
+        self.assertEqual(verdict({}, [], life(errors=1)), "FAIL")
+        self.assertEqual(verdict({}, [], life(epoch=7)), "FAIL")
+        self.assertEqual(verdict({}, [], life(project="p-2")), "FAIL")
+
+
+class KeyChangeTests(unittest.TestCase):
+    def test_a_change_to_every_key_must_restore_nothing(self):
+        def verdict(changed, reverted=counters(hits=5)):
+            return restart.key_change_verdict(None, changed, reverted, every_key=True)[0]
+        self.assertEqual(verdict(counters(misses=5)), "PASS")
+        self.assertEqual(verdict(counters(hits=1, misses=4)), "FAIL")
+        self.assertEqual(verdict(counters()), "BLOCKED")
+        self.assertEqual(verdict(counters(misses=5), counters(misses=5)), "FAIL")
+        self.assertEqual(verdict(counters(misses=4, errors=1)), "FAIL")
+
+    def test_a_partial_change_must_miss_where_the_baseline_hit(self):
+        baseline = counters(hits=5, misses=1)
+        def verdict(changed, reverted=counters(hits=5, misses=1), base=baseline):
+            return restart.key_change_verdict(base, changed, reverted, every_key=False)[0]
+        self.assertEqual(verdict(counters(hits=3, misses=3)), "PASS")
+        self.assertEqual(verdict(counters(hits=5, misses=1)), "FAIL")
+        self.assertEqual(verdict(counters(hits=3, misses=3), counters(hits=4, misses=2)), "FAIL")
+        self.assertEqual(verdict(counters(hits=3, misses=3), counters(hits=5, errors=1)), "FAIL")
+        self.assertEqual(verdict(counters(misses=6), base=counters(misses=6)), "BLOCKED")
+
+    def test_the_embedded_asset_is_chosen_deterministically(self):
+        record = {"embeddedInputs": {"b/pkg": {"x.txt": {"path": "b/x.txt", "sha256": "1"}},
+                                     "a/pkg": {"z.tmpl": {"path": "a/z.tmpl", "sha256": "2"},
+                                               "y.tmpl": {"path": "a/y.tmpl", "sha256": "3"}}}}
+        self.assertEqual(restart.embedded_asset(record), Path("a/y.tmpl"))
+        self.assertIsNone(restart.embedded_asset({"embeddedInputs": {}}))
+        self.assertIsNone(restart.embedded_asset({}))
 
 
 class ReduceTests(unittest.TestCase):
