@@ -481,9 +481,9 @@ func (proof *bulkDirectoryProof) walkDeepChild(ctx context.Context, parent *os.F
 	}
 	child := manifest.nodes[index]
 	name := child.path[child.nameOffset:]
-	// readDeep recorded this child's live binding under the open
-	// parent. The parked descriptor keeps its inode from being recycled.
-	// walkDeep compares its saved metadata with a fresh stat after listing.
+	// The bulk record can describe the vnode covered by a mount. Recheck
+	// the live name before accepting a proof made with a parked descriptor.
+	// Keeping the descriptor open prevents its inode from being recycled.
 	nested, opened := proof.cursors.take(child.path)
 	reused := nested != nil
 	if !reused {
@@ -499,6 +499,9 @@ func (proof *bulkDirectoryProof) walkDeepChild(ctx context.Context, parent *os.F
 	} else if valid {
 		valid = worker.matchDeepStream(ctx, nested, opened, manifest, entries, index, cutoff)
 	}
+	if valid && reused {
+		valid = sameCheckoutCursorBinding(parent, name, opened)
+	}
 	if valid && ctx.Err() == nil && proof.cursors.retain(child.path, nested, opened, reused) {
 		return true
 	}
@@ -506,6 +509,18 @@ func (proof *bulkDirectoryProof) walkDeepChild(ctx context.Context, parent *os.F
 		retainedCheckoutCursors.Add(-1)
 	}
 	return nested.Close() == nil && valid
+}
+
+func sameCheckoutCursorBinding(parent *os.File, name string, opened fs.FileInfo) bool {
+	stat, ok := opened.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	var current unix.Stat_t
+	return unix.Fstatat(int(parent.Fd()), name, &current, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		current.Dev == stat.Dev && current.Ino == stat.Ino && current.Mode == stat.Mode && current.Size == stat.Size &&
+		current.Mtim.Sec == stat.Mtimespec.Sec && current.Mtim.Nsec == stat.Mtimespec.Nsec &&
+		current.Ctim.Sec == stat.Ctimespec.Sec && current.Ctim.Nsec == stat.Ctimespec.Nsec
 }
 
 func openBulkDirectory(parent *os.File, name string) (*os.File, fs.FileInfo, error) {

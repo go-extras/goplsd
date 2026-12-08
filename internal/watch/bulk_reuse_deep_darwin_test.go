@@ -71,6 +71,46 @@ func TestDeepBulkProofExercisesStableProductionInventory(t *testing.T) {
 			t.Fatal("deep bulk proof rejected a stable APFS inventory")
 		}
 	}
+	t.Run("parked cursor verifies the live child name", func(t *testing.T) {
+		if proof.cursors == nil {
+			t.Skip("retained checkout cursors unavailable within the descriptor limit")
+		}
+		const name = "package-00"
+		path := filepath.Join(root, name)
+		index := -1
+		for i, node := range baseline.reuseTree.nodes {
+			if node.path == path {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			t.Fatal("missing child directory in snapshot")
+		}
+		// Keep the parked vnode and the bulk record unchanged while the
+		// anchored child name resolves to a different directory.
+		otherRoot := t.TempDir()
+		if err := os.Mkdir(filepath.Join(otherRoot, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		liveParent, err := os.Open(otherRoot) // #nosec G304 -- open a test-owned directory.
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := liveParent.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		clear(proof.seen)
+		if proof.walkDeepChild(t.Context(), liveParent, baseline.reuseTree, baseline.Entries,
+			index, time.Now().Add(-sourceModTimeCutoff), proof) {
+			t.Fatal("accepted a parked descriptor that did not match the live child")
+		}
+		if !prove() {
+			t.Fatal("could not observe the original directory through a fresh descriptor")
+		}
+	})
 	t.Run("parked cursor checks changes since it was opened", func(t *testing.T) {
 		if proof.cursors == nil {
 			t.Skip("retained checkout cursors unavailable within the descriptor limit")
