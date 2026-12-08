@@ -105,18 +105,19 @@ class RefusedStartTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def broker(self, body):
-        program = self.root / "broker"
+        program = self.root / "broker.py"
         program.write_text(textwrap.dedent(f"""\
-            #!{sys.executable}
             import pathlib, sys, time
             runtime = pathlib.Path(sys.argv[sys.argv.index("--runtime-dir") + 1])
             {body}
             """))
-        program.chmod(0o755)
         args = SimpleNamespace(broker=program, backend=program, manifest=program, go=program, timeout=2)
         directory = self.root / "runtime"
         directory.mkdir(mode=0o700)
-        return restart.refused_start(args, directory, dict(os.environ), self.root / "store")
+        popen = subprocess.Popen
+        with mock.patch.object(restart.subprocess, "Popen",
+                               side_effect=lambda command, **options: popen([sys.executable, *command], **options)):
+            return restart.refused_start(args, directory, dict(os.environ), self.root / "store")
 
     def test_a_named_refusal_passes(self):
         result = self.broker('sys.stderr.write("open the artifact store: the artifact store is owned by another process\\n"); sys.exit(1)')
@@ -227,6 +228,7 @@ class CrashTests(unittest.TestCase):
         self.addCleanup(stop)
         return child
 
+    @unittest.skipUnless(os.name == "posix", "uses POSIX ps process identities")
     def test_survivors_match_both_pid_and_start_time(self):
         child = self.sleeper()
         finished = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -237,6 +239,7 @@ class CrashTests(unittest.TestCase):
         # The same pid with another start time is another process.
         self.assertEqual(restart.survivors({child.pid: "Thu Jan  1 00:00:00 1970"}, 0.2), {})
 
+    @unittest.skipUnless(os.name == "posix", "uses POSIX ps process identities and SIGKILL")
     def test_cleanup_kills_only_a_process_with_its_owned_start_time(self):
         child = self.sleeper()
         restart.kill_owned({child.pid: "Thu Jan  1 00:00:00 1970"})
@@ -260,6 +263,7 @@ class CrashTests(unittest.TestCase):
         self.assertEqual(verdict({}, [], life(project="p-2")), "FAIL")
 
 
+@unittest.skipUnless(os.name == "posix", "uses a POSIX Unix socket that can be unlinked while bound")
 class BeginShutdownTests(unittest.TestCase):
     """Drive begin_shutdown with a stand-in shutdown command and a real listener."""
 
@@ -371,6 +375,7 @@ class OfflineMissingModuleTests(unittest.TestCase):
                 self.scenarios.cache_tree(self.copy, {"GOMODCACHE": str(self.copy)})
 
 
+@unittest.skipUnless(os.name == "posix", "uses a POSIX Unix socket that can be unlinked while bound")
 class StaleSocketTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(dir="/tmp")
@@ -490,14 +495,14 @@ class FullFileSystemTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(restart.Blocked, "mount point"):
                 restart.dedicated_filesystem(Path(directory))
-            usage = SimpleNamespace(f_blocks=1024, f_frsize=4096)
-            with mock.patch("os.path.ismount", return_value=True), mock.patch("os.statvfs", return_value=usage):
+            small = SimpleNamespace(total=4 << 20)
+            with mock.patch("os.path.ismount", return_value=True), mock.patch("shutil.disk_usage", return_value=small):
                 self.assertEqual(restart.dedicated_filesystem(Path(directory)), Path(directory).resolve())
                 (Path(directory) / "x").touch()
                 with self.assertRaisesRegex(restart.Blocked, "not empty"):
                     restart.dedicated_filesystem(Path(directory))
-            large = SimpleNamespace(f_blocks=1 << 20, f_frsize=4096)
-            with mock.patch("os.path.ismount", return_value=True), mock.patch("os.statvfs", return_value=large):
+            large = SimpleNamespace(total=4 << 30)
+            with mock.patch("os.path.ismount", return_value=True), mock.patch("shutil.disk_usage", return_value=large):
                 with self.assertRaisesRegex(restart.Blocked, "too large"):
                     restart.dedicated_filesystem(Path(directory))
 

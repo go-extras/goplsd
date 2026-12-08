@@ -39,7 +39,7 @@ class OracleTests(unittest.TestCase):
             relative, needle, name = query[1:]
             position = freshness.offset(freshness.BASE[relative], needle, name)
             self.assertEqual(freshness.BASE[relative].encode()[position + len(name):position + len(name) + 2], b"()")
-        root = Path("/tmp/fixture")
+        root = Path(tempfile.gettempdir()).resolve() / "fixture"
         request = freshness.request(root, freshness.BASE, freshness.probes(freshness.BASE), snapshot="s-1")
         self.assertEqual(request["arguments"]["snapshot"], "s-1")
         self.assertEqual(request["arguments"]["queries"][0]["uri"], (root / "use.go").as_uri())
@@ -53,7 +53,7 @@ class OracleTests(unittest.TestCase):
             "_meta": {indexed_scale.CONTEXT_META: {"fresh": True, "identity": {"generation": 4}}}}}
         kind, code, answers, meta = freshness.decode(reply, root)
         self.assertEqual((kind, code, answers, meta["identity"]["generation"]), ("ok", None, [[("a.go", 2, 5)]], 4))
-        outside = dict(location, uri=Path("/elsewhere/a.go").as_uri())
+        outside = dict(location, uri=(root.parent / "elsewhere" / "a.go").as_uri())
         reply["result"]["structuredContent"]["results"][0]["locations"] = [outside]
         self.assertTrue(freshness.decode(reply, root)[2][0][0][0].startswith("<outside>"))
         self.assertEqual(freshness.decode(None, root)[:2], ("missing", None))
@@ -165,7 +165,7 @@ class FixtureTests(unittest.TestCase):
             self.assertNotIn("nested/x.go", {entry[0] for entry in freshness.references(parent.sources(("nested/",)), "Aaa")})
             listed = subprocess.run(["git", "-C", str(parent.root), "worktree", "list", "--porcelain"], env=env,
                                     capture_output=True, text=True, check=True).stdout
-            self.assertIn(f"worktree {nested.root}", listed)
+            self.assertIn(f"worktree {nested.root.as_posix()}", listed.splitlines())
 
     def test_same_size_changes_keep_or_restore_their_metadata(self):
         with tempfile.TemporaryDirectory() as directory:

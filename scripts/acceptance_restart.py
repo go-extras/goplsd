@@ -353,10 +353,9 @@ def fill(path):
 def dedicated_filesystem(path):
     """Accept only an empty mount point that is small enough to fill."""
     path = path.resolve(strict=True)
-    usage = os.statvfs(path)
     if not os.path.ismount(path):
         raise Blocked("the small file system is not a mount point")
-    if usage.f_blocks * usage.f_frsize > SMALL_FILESYSTEM_BYTES:
+    if shutil.disk_usage(path).total > SMALL_FILESYSTEM_BYTES:
         raise Blocked("the small file system is too large to fill safely")
     if any(path.iterdir()):
         raise Blocked("the small file system is not empty")

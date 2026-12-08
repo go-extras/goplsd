@@ -341,18 +341,22 @@ class FixtureTests(unittest.TestCase):
 
 
 class ClientTests(unittest.TestCase):
+    def client(self, root, source):
+        broker = root / "broker.py"
+        broker.write_text(textwrap.dedent(source))
+        popen = subprocess.Popen
+        with mock.patch.object(capacity.subprocess, "Popen",
+                               side_effect=lambda command, **options: popen([sys.executable, *command], **options)):
+            return capacity.Client(SimpleNamespace(broker=broker, timeout=5), root, dict(os.environ), root)
+
     def test_a_refused_attach_reports_its_code(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            broker = root / "broker"
-            broker.write_text(textwrap.dedent(f"""\
-                #!{sys.executable}
+            client = self.client(root, """\
                 import sys
                 sys.stderr.write("goplsd: overloaded: bounded admission capacity exhausted\\n")
                 sys.exit(1)
-                """))
-            broker.chmod(0o755)
-            client = capacity.Client(SimpleNamespace(broker=broker, timeout=5), root, dict(os.environ), root)
+                """)
             try:
                 self.assertEqual(client.open(), "overloaded")
             finally:
@@ -361,17 +365,13 @@ class ClientTests(unittest.TestCase):
     def test_an_initialization_error_keeps_the_session_open(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            broker = root / "broker"
-            broker.write_text(textwrap.dedent(f"""\
-                #!{sys.executable}
+            client = self.client(root, """\
                 import json, sys
                 request = json.loads(sys.stdin.readline())
-                error = {{"code": -32603, "message": "retry", "data": {{"code": "timeout"}}}}
-                print(json.dumps({{"jsonrpc": "2.0", "id": request["id"], "error": error}}), flush=True)
+                error = {"code": -32603, "message": "retry", "data": {"code": "timeout"}}
+                print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "error": error}), flush=True)
                 sys.stdin.read()
-                """))
-            broker.chmod(0o755)
-            client = capacity.Client(SimpleNamespace(broker=broker, timeout=5), root, dict(os.environ), root)
+                """)
             try:
                 self.assertEqual(client.open(), "timeout")
                 self.assertIsNone(client.proc.poll())
@@ -493,6 +493,11 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(peer.observed, [])
 
     def test_hybrid_keeper_rejects_a_cancelled_reply_after_the_release(self):
+        if os.name == "nt":
+            with self.assertRaisesRegex(capacity.Blocked, "POSIX shell"):
+                self.scenarios.hybrid_keeper()
+            return
+
         def respond(peer, message):
             if message.get("method") != "tools/call":
                 return
@@ -524,6 +529,11 @@ class ScenarioTests(unittest.TestCase):
         self.assertTrue(0 < frame["position"] < frame["frameBytes"], frame)
 
     def test_disconnect_initializing_finds_the_held_attach_in_the_manager(self):
+        if os.name == "nt":
+            with self.assertRaisesRegex(capacity.Blocked, "POSIX shell"):
+                self.scenarios.disconnect_initializing()
+            return
+
         killed = threading.Event()
 
         def open_until_killed():

@@ -389,7 +389,7 @@ class WorktreeTests(unittest.TestCase):
     def repository(self, base, env):
         repository = base / "repository"
         repository.mkdir()
-        (repository / "a.go").write_text("package p\n\nfunc Aaa() {}\n")
+        (repository / "a.go").write_bytes(b"package p\n\nfunc Aaa() {}\n")
         self.git(repository, env, "init", "-q")
         self.git(repository, env, "add", "a.go")
         self.git(repository, dict(env, **soak.REVISION_ENV), "commit", "-q", "-m", "base")
@@ -415,7 +415,7 @@ class WorktreeTests(unittest.TestCase):
             repository, revision = self.repository(base, env)
             # A prepared checkout may carry a staged profile patch the oracle saw.
             original = "//go:build !ts_omit_ssh\n\npackage p\n\nfunc Aaa() {}\n"
-            (repository / "a.go").write_text(original)
+            (repository / "a.go").write_bytes(original.encode())
             self.git(repository, env, "add", "a.go")
             project = SimpleNamespace(repository=repository, revision=revision, churn="a.go", fixed={}, corpus="c",
                                       record={"checkouts": {"source": {
