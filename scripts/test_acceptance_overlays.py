@@ -78,7 +78,7 @@ class PositionTests(unittest.TestCase):
         self.assertEqual(overlays.locations([plain, link], root), [("a.go", 2, 5), ("b.go", 1, 0)])
         self.assertEqual(overlays.locations(link, root), [("a.go", 2, 5)])
         self.assertEqual(overlays.locations(None, root), [])
-        outside = dict(plain, uri=Path("/elsewhere/c.go").as_uri())
+        outside = dict(plain, uri=(root.parent / "elsewhere" / "c.go").as_uri())
         self.assertTrue(overlays.locations([outside], root)[0][0].startswith("<outside>"))
 
 
@@ -115,7 +115,7 @@ class EditTests(unittest.TestCase):
         closed["documentChanges"][1]["textDocument"]["version"] = 3
         self.assertIn("closed file", overlays.proposal_verdict(closed, self.root, {"a.go": 2}, digest, digest))
         outside = self.rename()
-        outside["documentChanges"][1]["textDocument"]["uri"] = Path("/elsewhere/use.go").as_uri()
+        outside["documentChanges"][1]["textDocument"]["uri"] = (self.root.parent / "elsewhere" / "use.go").as_uri()
         self.assertIn("outside", overlays.proposal_verdict(outside, self.root, {"a.go": 2}, digest, digest))
         self.assertIn("changed files", overlays.proposal_verdict(self.rename(), self.root, {"a.go": 2}, digest, "x"))
         self.assertIn("empty", overlays.proposal_verdict({}, self.root, {}, digest, digest))
@@ -124,7 +124,8 @@ class EditTests(unittest.TestCase):
 
     def test_a_resource_operation_must_stay_inside_and_be_expected(self):
         digest = overlays.tree_digest(self.root)
-        inside, elsewhere = (self.root / "b.go").as_uri(), Path("/elsewhere/b.go").as_uri()
+        inside = (self.root / "b.go").as_uri()
+        elsewhere = (self.root.parent / "elsewhere" / "b.go").as_uri()
         # A rename into the checkout from outside it names only its new URI as the entry.
         moved_in = self.rename()
         moved_in["documentChanges"].append({"kind": "rename", "oldUri": elsewhere, "newUri": inside})
