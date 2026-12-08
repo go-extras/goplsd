@@ -419,9 +419,11 @@ func TestQueuedIndexedLookupsShareOneCheckoutProof(t *testing.T) {
 		runtime.Gosched()
 	}
 	close(releaseFirst)
-	// Exceed the observation's scheduler cushion. Only the manager barrier can
-	// keep the first lookup from starting a separate checkout proof.
-	time.Sleep(20 * time.Millisecond)
+	for m.Status().IndexedCohortWaits == 0 {
+		c.Assert(ctx.Err(), qt.IsNil, qt.Commentf("first lookup did not enroll in the observation"))
+		runtime.Gosched()
+	}
+	c.Assert(scans.Load(), qt.Equals, int32(0))
 	close(releaseSecond)
 	for range 3 {
 		select {

@@ -42,6 +42,11 @@ type Options struct {
 	excludedPhysical   []string
 	goHeaders          *goHeaderPlan
 	shallowProofs      *SharedShallowProofs
+	checkoutCursors    *checkoutDirectoryCursors
+
+	// IgnoreAncestorGoWork suppresses an inactive subscription above FilterRoot
+	// when workspace discovery is explicitly disabled. It grants no read scope.
+	IgnoreAncestorGoWork bool
 }
 
 // WithSharedShallowProofs lets overlapping observations of the supplied
@@ -251,6 +256,7 @@ type Snapshot struct {
 	ReusedBytes int64
 	Roots       map[string]RootIdentity
 	HasAliases  bool
+	fileAliases *observedFileAliases
 	reuseTree   *reuseManifest
 }
 

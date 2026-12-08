@@ -7,7 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -248,6 +251,113 @@ func TestObservedAttachReadsMissesAndUsesDigestsForHits(t *testing.T) {
 	warm, err := engine.AttachObserved(t.Context(), "warm", root, nil, inputs, false, Workspace{})
 	if err != nil || warm.Work.Hits != 1 || warm.Work.TypeChecks != 0 || warm.Work.ObservedKeyBytes != int64(len(source)) || warm.Work.LogicalBytesRead != int64(len(declaration)) {
 		t.Fatalf("cache hit reread selected source bytes: work=%+v, error=%v", warm.Work, err)
+	}
+}
+
+func TestObservedAttachAndReconcileReadWorkspaceAlias(t *testing.T) {
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings", Tests: true,
+		MaxInputBytes: 64 << 20, MaxInputFiles: 5000,
+		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
+			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDeclarationFixture(t, root, "go.mod", "module example.test/alias\n\ngo 1.26.11\n")
+	writeIndexedFile(t, root, "package fixture\nfunc Lookup() int { return 7 }\n")
+	// The referenced bytes are selected solely through the linked test file.
+	const linked = "package fixture\nfunc Link() int { return Lookup() }\n"
+	writeDeclarationFixture(t, root, "example.txt", linked)
+	alias := filepath.Join(root, "example_test.go")
+	if err := os.Symlink("example.txt", alias); err != nil {
+		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+			t.Skip("Windows symlink privilege is unavailable")
+		}
+		t.Fatal(err)
+	}
+	options := watch.Options{Roots: []string{root}, Filters: []string{"-example.txt"}, MaxFiles: 20, MaxBytes: 1 << 20, MaxRegistrations: 1}
+	before, err := watch.Scan(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, present := before.Entries[filepath.Join(root, "example.txt")]; present {
+		t.Fatal("the fixture target must be selected only through the saved alias")
+	}
+	publication, err := index.AttachObserved(t.Context(), "root", root, nil, before, false, Workspace{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDefinition := func(generation uint64, text string) {
+		t.Helper()
+		result, err := index.Lookup(t.Context(), Query{Checkout: "root", Generation: generation,
+			File: "example_test.go", Offset: strings.Index(text, "Lookup")}, false)
+		if err != nil || len(result.Locations) != 1 || result.Locations[0].File != "fixture.go" {
+			t.Fatalf("linked test definition = %+v, %v; want fixture.go", result, err)
+		}
+	}
+	assertDefinition(publication.Generation, linked)
+
+	edited := strings.Replace(linked, "func Link()", "\nfunc Link()", 1)
+	writeDeclarationFixture(t, root, "example.txt", edited)
+	after, err := watch.ScanReuse(t.Context(), options, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := index.Reconcile(t.Context(), "root", publication.Generation, before, after, ExternalObservation{}, nil, func(context.Context) error {
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDefinition(updated.Generation, edited)
+}
+
+func TestObservedWorkspaceReadsDeclarationsBelowAnAliasedBase(t *testing.T) {
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings",
+		MaxInputBytes: 16 << 20, MaxInputFiles: 500,
+		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
+			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	physical := filepath.Join(base, "real")
+	root := filepath.Join(physical, "checkout")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(physical, alias); err != nil {
+		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+			t.Skip("Windows symlink privilege is unavailable")
+		}
+		t.Fatal(err)
+	}
+	writeDeclarationFixture(t, root, "go.mod", "module example.test/alias-base\n\ngo 1.26.11\n")
+	writeIndexedFile(t, root, "package fixture\nfunc Lookup() int { return 7 }\n")
+	// Go keeps an absolute use path as written and compares it against
+	// the cleaned package pattern. Use native separators on Windows.
+	writeDeclarationFixture(t, physical, "go.work", "go 1.26.11\n\nuse "+strconv.Quote(root)+"\n")
+	writeDeclarationFixture(t, physical, "go.work.sum", "")
+	workspace := filepath.Join(alias, "go.work")
+	options := watch.Options{Roots: []string{root}, Files: []string{workspace, workspace + ".sum"},
+		MaxFiles: 20, MaxBytes: 1 << 20, MaxRegistrations: 1}
+	inputs, err := watch.Scan(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publication, err := index.AttachObserved(t.Context(), "root", root, nil, inputs, false,
+		Workspace{File: workspace, Declaration: workspace, ModuleRoots: []string{root}})
+	if err != nil || publication.Work.TypeChecks != 1 {
+		t.Fatalf("workspace attach through aliased configuration parent = %+v, %v", publication.Work, err)
 	}
 }
 

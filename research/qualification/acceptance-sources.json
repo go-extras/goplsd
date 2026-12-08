@@ -1,0 +1,363 @@
+{
+  "format": 1,
+  "corpora": [
+    {
+      "id": "ptah-current",
+      "issue": 241,
+      "repository": "https://github.com/stokaro/ptah.git",
+      "revision": "50a41e40367f8b878350cbbd9951ff2a823edf1c",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "identifier": "MIT",
+          "gitBlob": "151fd3b8119455a9ec89d32a8f976f2aa2859042"
+        }
+      ],
+      "rootModule": {
+        "path": "ptah.run",
+        "go": "1.26.7",
+        "gitBlob": "e22e45dae81a63e2b6ed03f654a4ff3e6cdff348",
+        "toolchain": "go1.27.4"
+      },
+      "sourceCounts": {
+        "trackedFiles": 12715,
+        "trackedGoFiles": 11306
+      }
+    },
+    {
+      "id": "kubernetes",
+      "issue": 242,
+      "repository": "https://github.com/kubernetes/kubernetes.git",
+      "revision": "1713caffe1c7b5c1a8c96d96864bafd21663cb15",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "identifier": "Apache-2.0",
+          "gitBlob": "d645695673349e3947e8e5ae42332d0ac3164cd7"
+        }
+      ],
+      "rootModule": {
+        "path": "k8s.io/kubernetes",
+        "go": "1.27.0",
+        "gitBlob": "a3a2153bf15f8ffe4765a4c3ef00c414a5db456c"
+      },
+      "committedWorkspace": {
+        "gitBlob": "868b0fa35f69670fd1ec52f4ca6fd678767aa41b",
+        "use": [
+          ".",
+          "staging/src/k8s.io/api",
+          "staging/src/k8s.io/apiextensions-api",
+          "staging/src/k8s.io/apiextensions-apiserver",
+          "staging/src/k8s.io/apimachinery",
+          "staging/src/k8s.io/apiserver",
+          "staging/src/k8s.io/cli-runtime",
+          "staging/src/k8s.io/client-go",
+          "staging/src/k8s.io/cloud-provider",
+          "staging/src/k8s.io/cluster-bootstrap",
+          "staging/src/k8s.io/code-generator",
+          "staging/src/k8s.io/component-base",
+          "staging/src/k8s.io/component-helpers",
+          "staging/src/k8s.io/controller-manager",
+          "staging/src/k8s.io/cri-api",
+          "staging/src/k8s.io/cri-client",
+          "staging/src/k8s.io/cri-streaming",
+          "staging/src/k8s.io/csi-translation-lib",
+          "staging/src/k8s.io/dynamic-resource-allocation",
+          "staging/src/k8s.io/endpointslice",
+          "staging/src/k8s.io/externaljwt",
+          "staging/src/k8s.io/kms",
+          "staging/src/k8s.io/ktesting",
+          "staging/src/k8s.io/kube-aggregator",
+          "staging/src/k8s.io/kube-controller-manager",
+          "staging/src/k8s.io/kube-proxy",
+          "staging/src/k8s.io/kube-scheduler",
+          "staging/src/k8s.io/kubectl",
+          "staging/src/k8s.io/kubelet",
+          "staging/src/k8s.io/metrics",
+          "staging/src/k8s.io/mount-utils",
+          "staging/src/k8s.io/pod-security-admission",
+          "staging/src/k8s.io/sample-apiserver",
+          "staging/src/k8s.io/sample-cli-plugin",
+          "staging/src/k8s.io/sample-controller",
+          "staging/src/k8s.io/streaming"
+        ]
+      },
+      "sourceCounts": {
+        "trackedFiles": 32103,
+        "trackedGoFiles": 18376
+      }
+    },
+    {
+      "id": "etcd",
+      "issue": 243,
+      "repository": "https://github.com/etcd-io/etcd.git",
+      "revision": "93bdce2f78cfa2925ea55d46f1b3de11ec123b24",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "identifier": "Apache-2.0",
+          "gitBlob": "7a3ae1d408fa4825b3a0836d923e2a474eaf24ff"
+        }
+      ],
+      "rootModule": {
+        "path": "go.etcd.io/etcd/v3",
+        "go": "1.27",
+        "gitBlob": "9f336faeaccd1202a4dfa54c0d3e9303a593f298",
+        "toolchain": "go1.27.4"
+      },
+      "committedWorkspace": {
+        "gitBlob": "b470546875f9575f0296328706a944349e31ef98",
+        "use": [
+          ".",
+          "api",
+          "cache",
+          "client/pkg",
+          "client/v3",
+          "etcdctl",
+          "etcdutl",
+          "pkg",
+          "server",
+          "tests",
+          "tests/antithesis/pkg",
+          "tools/mod",
+          "tools/rw-heatmaps",
+          "tools/testgrid-analysis"
+        ]
+      },
+      "sourceCounts": {
+        "trackedFiles": 1518,
+        "trackedGoFiles": 1107
+      }
+    },
+    {
+      "id": "grafana",
+      "issue": 244,
+      "repository": "https://github.com/grafana/grafana.git",
+      "revision": "560afb4f431b1979ec4d804a0e1be2ed48cc4090",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "identifier": "AGPL-3.0",
+          "gitBlob": "be3f7b28e564e7dd05eaf59d64adba1a4065ac0e"
+        }
+      ],
+      "rootModule": {
+        "path": "github.com/grafana/grafana",
+        "go": "1.27.4",
+        "gitBlob": "ce6863f80b9b9ce10a4a679c82f16ff7765dfd9b"
+      },
+      "committedWorkspace": {
+        "gitBlob": "11fe7f73b6bf81853bbcb99f2423c2da9296aad8",
+        "use": [
+          ".",
+          "apps/advisor",
+          "apps/alerting/alertenrichment",
+          "apps/alerting/alertrulequality",
+          "apps/alerting/notifications",
+          "apps/alerting/rules",
+          "apps/annotation",
+          "apps/collections",
+          "apps/correlations",
+          "apps/custom",
+          "apps/dashboard",
+          "apps/dashvalidator",
+          "apps/example",
+          "apps/folder",
+          "apps/iam",
+          "apps/live",
+          "apps/logsdrilldown",
+          "apps/playlist",
+          "apps/plugins",
+          "apps/preferences",
+          "apps/provisioning",
+          "apps/quotas",
+          "apps/scope",
+          "apps/secret",
+          "apps/shorturl",
+          "apps/userstorage",
+          "pkg/apimachinery",
+          "pkg/apiserver",
+          "pkg/build/wire",
+          "pkg/codegen",
+          "pkg/infra/features",
+          "pkg/infra/log",
+          "pkg/infra/metrics",
+          "pkg/infra/slugify",
+          "pkg/infra/tracing",
+          "pkg/legacyapi",
+          "pkg/plugins",
+          "pkg/plugins/codegen",
+          "pkg/storage/dbproxy",
+          "pkg/storage/unified/apistore",
+          "pkg/storage/unified/resource/kv",
+          "pkg/storage/unified/resourceclient",
+          "pkg/storage/unified/resourcepb",
+          "pkg/util/sqlite"
+        ]
+      },
+      "sourceCounts": {
+        "trackedFiles": 25609,
+        "trackedGoFiles": 7785
+      }
+    },
+    {
+      "id": "x-tools-current",
+      "issue": 245,
+      "repository": "https://github.com/golang/tools.git",
+      "revision": "7ff140017c985bb4843c2abb90a801dc8d7c3098",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "identifier": "BSD-3-Clause",
+          "gitBlob": "2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4"
+        }
+      ],
+      "rootModule": {
+        "path": "golang.org/x/tools",
+        "go": "1.26.0",
+        "gitBlob": "5a254784858aed929286a2fe5b7f90111e6572ef"
+      },
+      "sourceCounts": {
+        "trackedFiles": 2964,
+        "trackedGoFiles": 1989
+      }
+    },
+    {
+      "id": "prometheus",
+      "issue": 246,
+      "repository": "https://github.com/prometheus/prometheus.git",
+      "revision": "24980420784ae1e9a04e1b0ba8269181ae726984",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "identifier": "Apache-2.0",
+          "gitBlob": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+        }
+      ],
+      "rootModule": {
+        "path": "github.com/prometheus/prometheus",
+        "go": "1.26.10",
+        "gitBlob": "a94562a7d2acc19f8311f85e06afef9e666fc92a"
+      },
+      "committedWorkspace": {
+        "gitBlob": "2ee1be0e35048b195d020bd5a4ee8cc520a90da7",
+        "use": [
+          ".",
+          "compliance",
+          "documentation/examples/remote_storage",
+          "internal/tools",
+          "web/ui/mantine-ui/src/promql/tools"
+        ]
+      },
+      "workspaceChecksumFile": {
+        "name": "prometheus-go.work.sum",
+        "sha256": "2e0dfe3c38d807fd4598538dc1fe1f12935bcafbc65c45aa7faf9026cf2a6e1d"
+      },
+      "sourceCounts": {
+        "trackedFiles": 1782,
+        "trackedGoFiles": 773
+      }
+    },
+    {
+      "id": "cilium",
+      "issue": 247,
+      "repository": "https://github.com/cilium/cilium.git",
+      "revision": "f4ab5c846a8efd6ed2685bb51d4674831ea1b4da",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "identifier": "Apache-2.0",
+          "gitBlob": "a2e486a803a5aba3295ad18ff7599db80c6cef3a"
+        }
+      ],
+      "rootModule": {
+        "path": "github.com/cilium/cilium",
+        "go": "1.27",
+        "gitBlob": "0334b43f4ff6b290e30996ac2f47c18816da5d71"
+      },
+      "sourceCounts": {
+        "trackedFiles": 28014,
+        "trackedGoFiles": 20919
+      }
+    },
+    {
+      "id": "tailscale",
+      "issue": 248,
+      "repository": "https://github.com/tailscale/tailscale.git",
+      "revision": "6081a9209617fdb44ed6549bede042162f2814da",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "identifier": "BSD-3-Clause",
+          "gitBlob": "ed6e4bb6d6ba6a9eef28bc54b350adab57c12f14"
+        }
+      ],
+      "rootModule": {
+        "path": "tailscale.com",
+        "go": "1.27.4",
+        "gitBlob": "811596b2b63ace1c2c8c56cdc0d17d49ad1878bd"
+      },
+      "sourcePatch": {
+        "name": "tailscale-ssh-build-tags.patch",
+        "sha256": "3b1440be7420771b976bb8eb74d5e4697f6bbb6277d7ea17b9679c0399a5eb76",
+        "files": {
+          "tsnet/example/ssh-game/ssh-game.go": "959e4065cae9562c7a788708ee42d7244d9b614b7c3b9a04eed862f75fcd5197",
+          "tsnet/listenssh_test.go": "9924f2bdfe53fa497ef73de4a3d9f4b82f889da132422737c467391cca0ec7ea"
+        }
+      },
+      "sourceCounts": {
+        "trackedFiles": 3221,
+        "trackedGoFiles": 2738
+      }
+    },
+    {
+      "id": "go-ethereum",
+      "issue": 249,
+      "repository": "https://github.com/ethereum/go-ethereum.git",
+      "revision": "849a9dfaabc9875c506b10bde7d0c64a3bfa26af",
+      "licenseFiles": [
+        {
+          "path": "COPYING",
+          "identifier": "GPL-3.0",
+          "gitBlob": "f288702d2fa16d3cdf0035b15a9fcbc552cd88e7"
+        },
+        {
+          "path": "COPYING.LESSER",
+          "identifier": "LGPL-3.0",
+          "gitBlob": "65c5ca88a67c30becee01c5a8816d964b03862f9"
+        }
+      ],
+      "rootModule": {
+        "path": "github.com/ethereum/go-ethereum",
+        "go": "1.25.0",
+        "gitBlob": "1f2e76ff451a82083c249d5cc8af0f5eccf2cc45"
+      },
+      "sourceCounts": {
+        "trackedFiles": 2476,
+        "trackedGoFiles": 1491
+      }
+    },
+    {
+      "id": "hugo",
+      "issue": 250,
+      "repository": "https://github.com/gohugoio/hugo.git",
+      "revision": "2cb80348b17ecc7341d4f7cf1f1fe32f38346f03",
+      "licenseFiles": [
+        {
+          "path": "LICENSE",
+          "identifier": "Apache-2.0",
+          "gitBlob": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+        }
+      ],
+      "rootModule": {
+        "path": "github.com/gohugoio/hugo",
+        "go": "1.27.0",
+        "gitBlob": "e957ac67ab8a6eaed86b99b08659fe54204badc9"
+      },
+      "sourceCounts": {
+        "trackedFiles": 2628,
+        "trackedGoFiles": 919
+      }
+    }
+  ]
+}

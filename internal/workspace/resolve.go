@@ -391,10 +391,20 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	resolved.Revision = hashStrings(append(revisions, strings.Join(resolved.ExcludedRoots, "\x00"), strings.Join(resolved.EditRoots, "\x00"), string(settings))...)
 	resolved.Profile.Fingerprint = hashStrings(profile.Fingerprint, string(settings), strings.Join(resolved.Profile.BuildFlags, "\x00"))
 	resolved.ID = "c-" + hashStrings(p.ID, selected.ID, root, profileName, resolved.WorkspaceMode, resolved.Profile.Fingerprint, resolved.Revision)[:40]
-	simpleFlags := effective["GOFLAGS"] == "" || effective["GOFLAGS"] == "-mod=readonly"
-	if sdk != nil && simpleFlags && resolved.WorkspaceMode == "off" && resolved.WorkspaceFile == "" && moduleMode == "readonly" &&
-		!hasLocalReplacements && len(resolved.Modules) == 1 && effective["GOMOD"] == filepath.Join(root, "go.mod") &&
-		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && len(resolved.Profile.Settings) == 0 {
+	flags := effective["GOFLAGS"]
+	readOnlyModule := (flags == "" || flags == "-mod=readonly") &&
+		resolved.WorkspaceMode == "off" && resolved.WorkspaceFile == "" && moduleMode == "readonly" &&
+		!hasLocalReplacements && len(resolved.Modules) == 1 && effective["GOMOD"] == filepath.Join(root, "go.mod")
+	// With explicit vendor selection and all inputs inside this checkout, the
+	// manager already observes every module declaration, go.work and vendor.
+	vendoredWorkspace := (flags == "" || flags == "-mod=vendor") && !automaticVendor && moduleMode == "vendor" &&
+		resolved.WorkspaceMode == "explicit" && configured.GOWORK == resolved.WorkspaceFile &&
+		resolved.WorkspaceFile == filepath.Join(root, "go.work") && resolved.VendorRoot == filepath.Join(root, "vendor") &&
+		slices.Contains(resolved.SourceRoots, resolved.VendorRoot) && len(moduleLoaderPaths) == 0 && len(resolved.ExternalRoots) == 0
+	// Registration directory filters become resolved settings, but the
+	// registration digest already binds their values to the warm context.
+	if sdk != nil && (readOnlyModule || vendoredWorkspace) &&
+		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && len(configured.Settings) == 0 {
 		resolved.evidence = &resolutionEvidence{owner: r, sdk: *sdk, backend: backendIdentity,
 			projectRoot: p.ResolvedRoot, config: configDigest(config)}
 		resolved.evidence.git = r.captureGitEvidence(ctx, p, root, checkouts)

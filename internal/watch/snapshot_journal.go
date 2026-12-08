@@ -95,8 +95,12 @@ func NewSnapshotObservation(options Options, initial Snapshot, onScan func(Snaps
 // NewCheckoutSnapshotObservation uses the indexed checkout verifier when
 // the platform has no authoritative event journal for this observation.
 func NewCheckoutSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot)) *Observation[Snapshot] {
-	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan, reuse: reuseUnchangedSnapshot}
-	return newDelayedObservationWithCleanup(state.scan, state.close, checkoutProofCohortWindow)
+	if initial.HasAliases && len(initial.Entries) >= 16384 {
+		options.checkoutCursors = newCheckoutDirectoryCursors()
+	}
+	observation := newSnapshotObservation(options, initial, onScan, reuseUnchangedSnapshot)
+	observation.startDelay = checkoutProofCohortWindow
+	return observation
 }
 
 func newSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot), reuse snapshotReuse) *Observation[Snapshot] {
@@ -125,7 +129,11 @@ func (s *snapshotObservationState) scan(ctx context.Context) (Snapshot, error) {
 	}
 	snapshot, journal, err := scanTracked(ctx, s.options, s.previous, s.reuse)
 	if err != nil {
+		s.options.checkoutCursors.clear()
 		return Snapshot{}, err
+	}
+	if snapshot.Revision != s.previous.Revision {
+		s.options.checkoutCursors.clear()
 	}
 	s.previous, s.journal = snapshot, journal
 	if s.onScan != nil {
@@ -136,6 +144,7 @@ func (s *snapshotObservationState) scan(ctx context.Context) (Snapshot, error) {
 
 func (s *snapshotObservationState) close() {
 	s.closed = true
+	s.options.checkoutCursors.clear()
 	if s.journal != nil {
 		_ = s.journal.Close() //nolint:errcheck // Observation.Close has no error channel after all active callers have joined.
 		s.journal = nil

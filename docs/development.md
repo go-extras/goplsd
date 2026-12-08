@@ -209,6 +209,396 @@ python3 scripts/shared_index_oracle.py oracle x-tools --prepared "$fixture" \
   --backend "$backend" --go "$go" --output "$oracle"
 ```
 
+The [campaign source pins](../research/qualification/acceptance-sources.json)
+are separate from the historical Ptah and x/tools inputs. To fetch a source
+pin into a disposable directory and record its checked Git blobs and tracked
+file counts, run:
+
+```sh
+python3 scripts/shared_index_oracle.py prepare-source ptah-current \
+  --prepared "$fixture" --go "$go"
+```
+
+`--source` can point at a local Git repository containing the pinned commit.
+`source.json` records the [campaign query catalog](../research/qualification/acceptance-queries.json)
+digest and resolved positions. Preparation requires at least twelve unique
+queries across four package directories at each pin. It verifies tracked files,
+module roots, and unique token anchors before computing byte and UTF-16 offsets.
+Profile setup, dependency caches, and the native oracle are separate stages.
+
+Before a new test-excluded probe uses a native oracle mirror, verify that
+removing the selected `_test.go` files preserves the production package and
+replacement graphs, source bytes, and embedded or other non-Go inputs. This
+requires two owned trees and a scope JSON with `original` and `mirror`
+sections. Each section supplies `roots` keyed by `checkout` and any declared
+replacement names, `patterns` for its `go list`, and `workspace` as an
+absolute `go.work` path or `off`. The shared settings are `target`, `tags`,
+`cgo`, `moduleMode`, and an absolute prepared `moduleCache`.
+
+```sh
+python3 scripts/shared_index_oracle.py verify-mirror --scope "$scope_json" \
+  --go "$go" --output "$mirror_proof"
+```
+
+The comparison uses offline Go download settings. A graph change yields
+`BLOCKED`, including when the removal changes a production `go:embed` input.
+A `PASS` records the removal manifest and establishes only that the mirror
+represents the declared scope. Product answers still need independent native
+LSP comparison.
+
+`campaign-oracle` records the independent private-gopls answers for the
+explicit `--query` identifiers in a profile. It takes the scope JSON, the
+`--prepared` source directory, the declared `--backend` and `--backend-manifest`,
+and the selected `--go` and `--output`. Set `indexTests` explicitly. A
+test-excluded run verifies the mirror before opening LSP. Test-inclusive runs
+read the unmodified fixture. Oracle output contains exact UTF-16 ranges
+relative to the declared source, dependency, and SDK roots. Missing answers or
+locations outside `go list`'s selected files block the oracle. The output is
+the expected navigation input for the broker comparison.
+
+`campaign-replay` takes the same source, scope, backend, and SDK inputs, plus
+`--broker`, `--oracle`, and `--frontend`. It starts an owned broker and checks
+the observed MCP catalog for `indexed`, `hybrid`, and `native`. The `indexed`,
+`hybrid`, and `lsp` lanes also compare exact navigation ranges against the
+oracle. The LSP lane requires a test-inclusive oracle profile. An oracle or
+fixture preflight error blocks the cell. An unexpected refusal or semantic
+difference fails the cell. Each lane verifies the checkout contents before
+and after the request sequence.
+
+Set `captureNativeCatalog` to true in a default native profile to collect
+the independent MCP schema reference. The hybrid lane uses the repo's
+admitted catalog. Native MCP catalog validation reports a `tool-catalog`
+check. Definition and reference results come from the navigation lanes.
+
+Run the short pinned controls on Ptah and Tailscale with:
+
+```sh
+python3 scripts/shared_index_oracle.py campaign-smoke --go "$go" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --timeout 180 --output "$smoke_report"
+```
+
+The smoke driver prepares source and dependency caches before opening
+either offline connection, then removes its owned temporary directories.
+It checks the released Ptah SQL parser and the target-specific Tailscale
+definition. Its results cover those two probes.
+
+After `prepare-source`, select a profile from
+[acceptance-profiles.json](../research/qualification/acceptance-profiles.json).
+
+```sh
+python3 scripts/shared_index_oracle.py prepare-profile --prepared "$source" \
+  --profile tools --go "$go" --directory "$profile" --timeout 600
+```
+
+The command requires the profile's pinned SDK and creates a module cache in
+the new profile directory. It records the selected main module directories,
+Go package counts, selected source file counts and bytes by root, exact query
+IDs, and checkout proof in `preparation.json`. On success, use the generated
+`scope.json` and recorded query IDs with `campaign-oracle`. The workspace-vendor profile lists all
+selected main modules. Profiles labeled `anchor-packages` list the anchor
+packages and their local dependencies with the corresponding directory
+filters. Use the same frozen scope for replay. A profile that cannot produce
+its selected graph offline or include its frozen anchors is blocked during
+preparation. Profiles with pinned definition files also require the oracle to
+resolve to the declared root and file. This checks released Ptah dependencies
+and the etcd workspace module against their respective source roots, and binds
+Prometheus and Tailscale definitions to the source file selected by the profile.
+The Tailscale profiles use the stock Go SDK and distinguish both the atomic
+rename implementation and the build-tag-selected `buildfeatures.HasSSH`
+declaration. Preparation, the independent oracle, and replay also record
+whether the selected `feature/condregister` package includes `maybe_ssh.go`
+and imports the SSH feature. Both are excluded on Windows and under
+`ts_omit_ssh`. The Windows profile uses the Windows atomic-file test anchor,
+and the Linux and macOS profiles use the Unix test anchor. The source fixture applies a pinned patch to the tsnet SSH
+example and test before read-only preparation. It excludes those two files
+with the same tag that excludes the feature they import, so the complete
+module can load under `ts_omit_ssh` with tests enabled.
+The Prometheus profiles use the committed five-module `go.work` and a pinned
+checksum file generated by the selected SDK. Source preparation installs that
+file before the read-only checkout checks begin. Profile preparation checks the
+whole workspace graph offline, including packages outside the query catalog.
+Modules with only inactive tool files remain in the workspace. The profiles pin
+both `labels.Labels` and `labels.ImplementationName` to the implementation
+selected by the tags and verify navigation into the generated PromQL parser.
+The test-excluded string-labels profile queries a verified mirror and requires
+an explicit indexed and hybrid refusal for the original test-file probe.
+The Kubernetes profiles use the committed 36-module `go.work` in vendor
+mode. The archive verifier checks the main-module count reported by both
+navigation frontends against the pinned workspace. Scheduler definitions
+resolve to staging API, apimachinery, and
+client-go files, including the generated `Pod.DeepCopy` declaration. One
+scheduler probe resolves to the vendored klog source. A query originating
+in that vendor file must return `unsupported_index_query` through the
+indexed frontend. The test-excluded profile keeps the full main-module
+scope, verifies the production graph in a test-free mirror, and requires
+both indexed and hybrid to refuse the original test-origin probe. The
+separate staging API profile selects `core/v1` in the `k8s.io/api` module
+with `GOWORK=off`. It keeps the local apimachinery replacement and checks
+that a generated method resolves `runtime.Object` in that sibling module.
+For an explicitly disabled workspace, the native keeper ignores gopls's
+literal subscription to an out-of-scope ancestor `go.work`. The watcher
+continues to enforce the resolved checkout and configuration scope.
+Hybrid refuses test-file origins in the test-excluded indexed profile before
+opening a native keeper.
+The Cilium profile uses the upstream `osusergo` tag with the Linux target and
+cgo disabled. Its probes pin generated Kubernetes and Swagger definitions and
+the vendored Kubernetes `runtime.Object` declaration. Both indexed operations
+must return `unsupported_index_query` from that same vendored declaration even
+though the selected Go graph includes it.
+Grafana's two workspace profiles load all 44 declared main modules and pin the
+workspace logger and generated server definition files. The filtered profile
+excludes `public/app/features` only. It blocks during preparation if the
+exclusion intersects a main module, selected package, or SDK-selected build
+input. Both workspace profiles declare a 768 MiB broker inventory budget. The
+replay checks the daemon's effective limit before attaching. The logger-module
+profile selects `pkg/infra/log` with `GOWORK=off` and the default budget.
+The Hugo profiles resolve the same command call to `commands/deploy_off.go`
+and `commands/deploy.go`. Each records the checkout-relative paths and bytes
+of the production WASM files selected by the SDK's literal embed patterns in
+`internal/warpc`. The oracle and replay must agree on those inputs before the
+navigation cell can pass.
+A selected Go file may be a symlink, as in the etcd examples. Navigation
+normalizes its location only when the package graph listed the same link to
+the same physical file within one declared root. For local replacements and
+test-excluded mirrors in module mode, preparation also verifies that the complete
+module metadata graph is available offline. A workspace checksum overlay keeps
+that check read-only.
+
+Use `--native-preflight` when you also intend to replay the native MCP catalog
+or the broker's LSP connection. Those frontends verify whole-module package
+metadata during attach. The profile report records their offline preflight
+separately so unavailable native inputs do not erase indexed probe coverage.
+
+For `x-tools-current/tools-without-tests`, preparation also constructs an
+owned mirror and verifies that removing the selected tests preserves its
+production graph. The proof records any removed packages made up entirely of
+test files. Direct gopls answers the positive probes from that mirror.
+The indexed broker reads the original checkout and must refuse the pinned
+test-file probe with `unsupported_index_query`. The hybrid route must return
+that same refusal for both definition and references. The report lists the
+refusals separately. Native-workspace LSP uses its test-inclusive graph, so
+its cell is explicitly inapplicable to this profile.
+
+The go-ethereum profiles select the root module. The nested `cmd/keeper`
+modules have separate Go declarations. The pure-Go and native cgo profiles
+pin the definition files for `Ecrecover`, `SigToPub`, and `VerifySignature`.
+The cgo profiles also verify navigation into `crypto/secp256k1/secp256.go`.
+The host-native `ckzg` profile selects `kzg4844_ckzg_cgo.go`, and the default
+profiles select `kzg4844_ckzg_nocgo.go`. All three verify the selected
+`trusted_setup.json` embedded bytes.
+
+The cgo profiles record the resolved C compiler's hash, version, and flags.
+On macOS they set the Xcode SDK sysroot explicitly after resolving the Clang
+shim. Before collecting navigation, they compile the crypto and KZG test
+packages offline in a separate Go build cache. A compiler or header error
+blocks preparation. Their strict indexed cells expect
+`unsupported_index_profile` at initialization.
+Hybrid navigation requires the native-workspace route and matches in-scope
+ranges with the direct oracle. The standard-library dependency probe expects
+`permission_denied` after the oracle confirms its target is outside the
+profile's read roots.
+
+Use `campaign-cell` to replay a packaged candidate for one cell in a frozen
+plan. It takes the replay inputs plus `--plan`, `--cell`, `--archive`, and
+`--raw`. It verifies the archive digest, source revision, target, and both
+executables, then writes the cell record to `--output`. Record the scope
+digest, frontend, host, analysis target, cache states, and seed in the plan.
+Keep the raw command and cell artifacts private until publication review.
+
+Reduce the recorded cell files against their preregistered plan with
+`shared_index_oracle.py campaign-report --plan "$plan" --cell "$raw" --output "$report"`.
+Only a complete `PASS` returns zero. The plan binds each applicable cell to
+its candidate and fixture digests, profile, target, cache states, and expected
+probes. Evidence with a different plan digest, an unexpected refusal or
+fallback, or a missing required observation cannot pass.
+
+Run the pinned semantic profile matrix against a native package. Give the
+Linux campaign 16,384 file descriptors per process with `ulimit -n 16384`
+in the campaign shell. The full Grafana dependency inventory can exceed
+4,096 descriptors during attach.
+
+```sh
+python3 scripts/shared_index_oracle.py campaign-host-run --archive "$archive" \
+  --sha256 "$archive_sha256" --revision "$revision" --go "$go" --output "$results"
+```
+
+The host run verifies the exact native archive and runs each corpus in a
+separate suite process. Each corpus leaves its `report.json`, plan, and
+per-profile evidence under the new results directory. Its owned source,
+cache, and runtime directories are removed before the next corpus starts.
+The host summary is `host-run.json`. Pass `--stop-file "$stop"` to allow a
+graceful stop between corpora. Creating the file marks the remaining
+corpora `BLOCKED` after the active corpus finishes.
+The report retains cells blocked in preparation or oracle collection. A
+closed oracle protocol stream yields `BLOCKED`, and a closed candidate
+protocol stream during replay yields `FAIL`.
+Use `campaign-suite --corpus x-tools-current` with the same archive, digest,
+Go, and output arguments for one complete corpus. Use `campaign-suite
+--profile x-tools-current/tools --frontend indexed` for a partial selection.
+These commands cover semantic agreement on the running host. Performance
+budgets and native multi-host qualification require separate evidence.
+The raw records include request durations and samples of the owned process
+tree. Use `--calibrate` to run only the independent private gopls oracle with
+five additional identical navigation rounds. Its report records baseline
+digests and timing and resource metrics. `--warm-repeats` sets the number of
+additional rounds. The suite also calibrates the pinned recovery controls
+with direct gopls. To retain its prepared profiles for later performance
+cells, give the calibration a new private workspace outside the evidence
+directory.
+
+```sh
+python3 scripts/shared_index_oracle.py campaign-suite --calibrate \
+  --archive "$archive" --sha256 "$archive_sha256" --go "$go" \
+  --max-reference-load1 "$reference_load_limit" \
+  --keep-prepared "$workspace" --output "$calibration"
+```
+
+On success, `report.json` names the workspace and each baseline's prepared
+source directory, scope, and oracle under `replayInputs`. Resolve `prepared`
+and `scope` from `preparedWorkspace` and `oracle` from the evidence directory.
+Keep the workspace at its original path, because the frozen scope names its
+checkout and module cache. A calibration that returns `BLOCKED` removes the
+workspace it created. Delete a successful workspace after completing replay.
+The calibration also writes `performance-plan.template.json` for the
+indexed profiles that accept navigation and the calibrated recovery
+controls. Select the applicable cells and controls. Fill each
+`budget.max` with limits for the recorded navigation metrics and each
+`recoveryControls` entry's `maxFirstCorrectAfterRestoreMs` with its recovery
+limit. Set `maxReferenceLoad1Before` in each navigation budget and recovery
+control to the admissible starting one-minute load average for the reference
+host. Add the plan's time-zone-qualified `frozenAt` after reviewing the
+calibration and before starting candidate replay. Use the same native
+package and reference host to replay that plan.
+
+```sh
+python3 scripts/shared_index_oracle.py campaign-suite --archive "$archive" \
+  --sha256 "$archive_sha256" --go "$go" --performance-plan "$frozen_plan" \
+  --calibration "$calibration/report.json" --output "$performance_results"
+```
+
+The report covers the selected navigation cells and recovery controls.
+It keeps the frozen plan, calibration, and candidate traces alongside
+their verdicts. A missing limit blocks the corresponding replay. Recovery
+evidence includes the individual control plan and the measured time to
+its first correct answer. To replay a recovery scenario independently of
+the suite, use the standalone command below.
+
+For standalone calibration, use `prepare-profile` and run `campaign-oracle
+--calibrate` with every positive query planned for the cell. Freeze the plan
+before timing the candidate. Use the same raw result as both
+`campaign-cell --oracle` and `--baseline`. The cell checks its digest,
+workload, toolchain, cache states, host configuration, and capture time. Both
+arms record host load around the observation and start with separate empty
+Go build caches after preflight. Calibration can use `--max-reference-load1`
+to wait for host load to settle after preparation. Candidate navigation waits
+at the same point using the frozen `maxReferenceLoad1Before` limit. Each wait
+is bounded by `--timeout` and occurs before the navigation timer starts. The
+frozen plan checks the starting load of both arms. The final load is diagnostic and
+includes the workload itself. A missing load limit blocks the performance
+measurement. Recovery controls wait for the same load ceiling before the
+scenario starts, apart from the recorded interval from repair to a correct
+answer. Both navigation traces must contain one timed response per positive probe
+operation in the first round and in every frozen warm round. Missing or
+repeated measurements block the result. Resource sampling continues after the
+raw series reaches its storage limit. The report retains the CPU and memory
+peak sample rows for the full trace. A clipped series cannot establish a
+steady-state memory median. The semantic sweep carries no default
+performance or recovery limits.
+
+[Acceptance campaign](../.github/workflows/acceptance-campaign.yml) runs
+the complete pinned semantic matrix on Linux amd64 and macOS arm64 on a
+schedule or by manual dispatch. Each native job uses `campaign-host-run`,
+the same sequential driver shown above. The aggregate requires
+every corpus on both hosts and checks that all reports on a host use the same
+archive, executables, SDK, and fixture manifests. Each corpus retains its
+prepared `source.json` with the checked Git blobs, file counts, fixture inputs,
+and resolved query anchors. For each passing cell, the reducer checks that
+record against the source pins and the cell's fixture digest. It checks the
+prepared workspace roots, main module directories, Go package patterns, and
+required offline native preflight against the pinned profile before recomputing
+the probe results from the saved replay and oracle.
+Test-excluded profiles must retain matching production-graph and removal
+proofs from preparation and oracle capture, plus an unchanged mirror checkout. Refusal evidence must include the expected error and
+fallback disposition for each pinned operation. Saved MCP navigation
+evidence must report the expected scope, engine, profile key, and generation.
+The host reducer also checks the captured MCP tool catalogs and schemas for
+native, indexed, and hybrid cells against the same rules as live replay.
+A passing release report requires the native matrix job to finish
+successfully, even when both host artifacts are present. When a suite stops
+before it writes a plan, its report retains the failure reason and marks the
+applicable cells as `BLOCKED`. Missing host and corpus reports also produce
+explicit `BLOCKED` cells. Pinned exclusions remain `NOT APPLICABLE`.
+Release candidate qualification reuses this workflow with the archives
+from the native package jobs. The release inventory records the semantic
+matrix report's digest after matching both archive hashes. The native
+qualification jobs also replay
+short Ptah, Tailscale, and x/tools probes from each of the five extracted
+packages and run the existing sustained workload. The release inventory
+records the per-target smoke digests, including Tailscale's Windows-analysis
+report. Collection and staging require the raw reports and check the archive
+and executable digests, source pins, selected target, indexed tool catalog,
+and oracle agreement.
+The report includes expected and observed probe counts by corpus and profile.
+
+The [mutation controls](../research/qualification/acceptance-controls.json)
+run alongside the relevant indexed profiles. The x/tools control adds a
+declared type error in an owned checkout and requires a direct gopls
+diagnostic and an indexed admission error. The Kubernetes control checks the
+pinned vendored definition on an open indexed session, then removes only the
+`explicit` marker for the frozen klog version in `vendor/modules.txt`. The Go
+SDK and private `gopls check` must report that exact vendor inconsistency.
+Both a latest query on the open session and a new indexed attach must return
+`workspace_load_failed`. The control restores the original file byte for byte
+and requires the same definition through a new connection. Both controls
+record the patch digest, restoration proof, and time to the repaired answer.
+Run them individually with `campaign-control --control
+x-tools-analysis-type-error` or `campaign-control --control
+kubernetes-vendor-manifest-error` and the same SDK, broker, backend manifest,
+and output arguments used by the smoke driver.
+
+The `kubernetes-staging-live-edits` control uses separate linked worktrees
+for the independent oracle and the indexed broker. It replaces a leaf
+implementation, renames a public API and its frozen callers, and atomically
+replaces a selected generated file. The native oracle is prepared before the
+broker starts. Each edited and restored state must publish a new generation
+of the same indexed context and return the oracle's exact ranges for the
+entire positive profile and the added public API probe. The client splits
+queries at the advertised batch limit and checks that every batch uses the
+same generation. The control records type-check count changes, retries,
+elapsed time, and owned process samples. Use `--warm-repeats 20` to record
+warm p50 and p95 before the first edit and after the cache-preserving
+restart. Each indexed warm sample is the sum of the batch wire times for the
+complete positive query set. Steady memory is the median of whole-process-tree
+samples in the warm interval. Peak memory and sampled CPU cover the lifetime.
+The report names the memory measure and records missing or clipped samples. A verified checkout hint may finish publication within the
+initialization budget while individual requests retain their request deadline.
+The control waits for the observed successor after a request timeout, within
+the scenario deadline. After the last restore it drains the artifact writer,
+restarts the broker with the same store, and requires cache hits and the
+original answers. The recovery budget for this control covers the slowest
+first correct answer across its three restores.
+
+For a recovery budget, first run the control with `--calibrate` and omit
+`--broker`. The baseline repairs the same fixture and records the first
+correct answer from an independent private gopls connection. Then freeze a JSON
+plan with `format` set to `1`, the SHA-256 of the raw calibration JSON under
+`baselineSHA256`, the broker's `candidateSHA256`, a time-zone-qualified
+`frozenAt`, `maxFirstCorrectAfterRestoreMs`, and `maxReferenceLoad1Before`.
+The runner checks the starting load of both arms and the recorded host
+configuration, profile, SDK, backend, and fixture before timing the candidate. A semantic control without a frozen budget reports a blocked recovery
+verdict alongside its semantic result.
+
+```sh
+python3 scripts/shared_index_oracle.py campaign-control \
+  --control x-tools-analysis-type-error --go "$go" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --calibrate --output "$baseline"
+python3 scripts/shared_index_oracle.py campaign-control \
+  --control x-tools-analysis-type-error --go "$go" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --broker "$broker" \
+  --baseline "$baseline" --recovery-plan "$recovery_plan" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
@@ -287,6 +677,35 @@ checksum state. Use `go test ./internal/service -run
 '^TestIndexedMCPRejectsIncompleteModuleCache$'` for the offline native IPC
 regression.
 
+Acceptance scenarios for the real-codebase campaign (#239) prove that they left
+each checkout unchanged apart from named harness mutations, using
+`scripts/acceptance_guard.py`. The manifest hashes every file below the
+checkout without recording its path and keeps symlinks as links. `go.mod`,
+`go.sum`, `go.work`, `go.work.sum` and files under `vendor/` need an exact
+`--allow` entry. A directory allowance never covers them. Exit status 0 means
+no unallowed change, 1 a violation, 2 invalid input.
+
+```sh
+python3 scripts/acceptance_guard.py checkout-snapshot "$checkout" --output "$before"
+python3 scripts/acceptance_guard.py checkout-snapshot "$checkout" --output "$after"
+python3 scripts/acceptance_guard.py checkout-compare "$before" "$after" \
+  --allow internal/churn/edit.go
+```
+
+`catalog-check` compares a recorded `tools/list` result with the catalog that a
+mode admits. Indexed mode lists exactly the three `goplsd_index_*` tools.
+Hybrid mode lists `goplsd_definition`, `goplsd_references`, the index batch
+when the profile admits the index, and the native tools selected by the
+profile's `mcpTools` settings over the defaults in `internal/service/hybrid.go`.
+Native tools in every mode must keep the names and schemas captured in
+`internal/service/hybrid_catalog.json`. In native mode the backend chooses the
+default set, so pass `--expect` for each tool when a fixture freezes it.
+
+```sh
+python3 scripts/acceptance_guard.py catalog-check "$tools_list" --mode hybrid \
+  --mcp-tools "$profile_mcp_tools" --index-available
+```
+
 Every latest indexed request validates the complete saved source scope of its
 own worktree. That scope includes selected checkout packages, `go.work` modules,
 local replacements, explicit files, and directory membership where Git does not
@@ -296,9 +715,28 @@ the fail-closed `SnapshotJournal` may retain the proof from a complete scan and
 establish that no selected change has occurred since it; unsupported or
 invalidated journals fall back to another complete traversal.
 
+On APFS, a filter that starts by excluding everything and then includes
+literal paths lets the scanner verify a fully included subtree with directory
+attributes in bulk. It still traverses the ancestors of the included paths and
+verifies each subtree's directory identity and membership. A mismatch or a
+file in the recent modification window takes the ordinary filtered traversal.
+Unfiltered checkouts with aliases can use the same bulk proof for ordinary
+subtrees. The scanner follows and verifies aliases through the usual rooted
+resolver. Large inventories can verify independent subtrees concurrently
+within a fixed worker limit. An unfiltered directory already covered by a
+deep read does not need a second traversal when named as an explicit input.
+
+The registration digest binds project directory filters to retained routing
+evidence. An explicitly configured vendored workspace can also reuse routing
+evidence when its declarations, module roots, and vendor directory belong to
+one checkout and their configured paths have no aliases. Each request still
+checks the selected source scope.
+
 Editor-attached MCP calls use the same coordinated checkout observation.
 Callers that enroll before an observation starts share its physical work, while
-later arrivals join a successor observation. The pre-request and post-result
+later arrivals join a successor observation. Editor calls use a five-millisecond
+enrollment window, and indexed callers with an enrolled cohort start as soon
+as a caller is ready. The pre-request and post-result
 coordinated observations run outside the editor semantic lane. If an observation
 detects a disk change, native synchronization and the final verification scan
 still run while the lane is held. Publication rejects the result unless its
@@ -833,6 +1271,20 @@ installation remains an M2 gate. Required branch checks are hosted repository se
 the workflow provides the stable check name `CI` for that configuration.
 See [hosted repository settings](repository-settings.md) for the merge policy,
 private reporting, and dependency-bot setup.
+
+[Acceptance smoke](../.github/workflows/acceptance-smoke.yml) is the pull-request
+tier of the real-codebase acceptance campaign. It runs only when a pull request
+changes the broker, the backend patch, module inputs, or the campaign driver and
+its frozen inputs. On Ubuntu with the preferred Go, it builds the qualified
+private backend and the candidate broker. It then runs the pinned Ptah and
+Tailscale controls through `scripts/shared_index_oracle.py campaign-smoke` for
+the linux/amd64 analysis target, and Tailscale again for windows/amd64. Source
+and module preparation happen before the offline oracle and candidate queries.
+A `FAIL` or `BLOCKED` cell fails the job. Raw results are kept as the
+`acceptance-smoke-evidence` artifact even when the job fails. The job has a
+45-minute deadline and is not part of the aggregate `CI` check. The
+deterministic driver, guard, and verdict tests run with the repository policy
+tests.
 
 ## Repository instructions and skills
 

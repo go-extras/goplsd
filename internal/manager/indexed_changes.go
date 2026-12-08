@@ -127,7 +127,12 @@ func (m *Manager) refreshChangedCheckout(wake checkoutWake, scan func(context.Co
 	if speculative, ok := e.session.(SnapshotSpeculativeReconciler); ok {
 		reconcile = speculative.ReconcileSnapshotSpeculative
 	}
-	if m.refreshObserved(ctx, e, next, reconcile, nil) == nil {
+	// Rebuilding a large successor may outlive one request. The scan had a
+	// preemptible request budget, while publication owns the lane and counts
+	// toward the same bounded initialization slots as a new snapshot.
+	publication, finish := context.WithTimeout(e.ctx, m.options.InitializationTimeout)
+	defer finish()
+	if m.refreshObserved(publication, e, next, reconcile, nil) == nil {
 		m.mu.Lock()
 		e.observedUpdates++
 		m.mu.Unlock()

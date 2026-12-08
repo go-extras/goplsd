@@ -1,0 +1,121 @@
+name: Acceptance campaign
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 3 * * 1'
+  workflow_call:
+    inputs:
+      release-artifacts:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  semantic:
+    name: Pinned semantic profiles (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-amd64
+          - os: macos-15
+            target: darwin-arm64
+    env:
+      TARGET: ${{ matrix.target }}
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            patches/gopls-v0.24.0-private-mcp.patch
+      - name: Fetch this release candidate's exact native archive
+        if: inputs.release-artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: portable-candidate-${{ matrix.target }}
+          path: ${{ runner.temp }}/campaign-package
+      - name: Build an unsigned archive for this campaign revision
+        if: ${{ !inputs.release-artifacts }}
+        run: |
+          package="$RUNNER_TEMP/campaign-package"
+          mkdir "$package"
+          make private-backend
+          python3 scripts/release.py build --version v0.0.0-campaign \
+            --backend .tools/private-gopls/gopls --output "$package" \
+            >"$package/package-$TARGET.json"
+      - name: Replay the frozen profiles
+        run: |
+          if [ "$TARGET" = linux-amd64 ]; then
+            # The full Grafana dependency scope can open more than 4096
+            # descriptors at once on Linux.
+            ulimit -n 16384
+          fi
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, sys
+          directory = pathlib.Path(os.environ["RUNNER_TEMP"]) / "campaign-package"
+          metadata = json.loads((directory / f"package-{os.environ['TARGET']}.json").read_text(encoding="utf-8"))
+          archive = directory / pathlib.Path(metadata["archive"]).name
+          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          output = pathlib.Path("campaign-evidence") / os.environ["TARGET"]
+          raise SystemExit(subprocess.call([sys.executable, "scripts/shared_index_oracle.py", "campaign-host-run",
+                                           "--archive", str(archive), "--sha256", metadata["sha256"],
+                                           "--revision", revision, "--output", str(output)]))
+          PY
+      - name: Preserve the host verdict and probe evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: acceptance-campaign-${{ matrix.target }}
+          path: campaign-evidence/
+          if-no-files-found: warn
+          retention-days: 90
+
+  aggregate:
+    name: Verify the native semantic matrix
+    needs: semantic
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        continue-on-error: true
+        with:
+          pattern: acceptance-campaign-*
+          path: host-evidence
+      - name: Require each host and reject mismatched or incomplete evidence
+        env:
+          MATRIX_RESULT: ${{ needs.semantic.result }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, subprocess, sys
+          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-host-report",
+                     "--revision", revision, "--matrix-result", os.environ["MATRIX_RESULT"],
+                     "--output", "campaign-report.json"]
+          for report in sorted(pathlib.Path("host-evidence").glob("acceptance-campaign-*/*/*/report.json")):
+              command.extend(("--report", str(report)))
+          subprocess.run(command, check=True)
+          PY
+      - name: Preserve the campaign verdict
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: acceptance-campaign-report
+          path: campaign-report.json
+          if-no-files-found: error
+          retention-days: 90

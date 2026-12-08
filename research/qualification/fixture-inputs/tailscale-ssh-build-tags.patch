@@ -1,0 +1,24 @@
+diff --git a/tsnet/example/ssh-game/ssh-game.go b/tsnet/example/ssh-game/ssh-game.go
+--- a/tsnet/example/ssh-game/ssh-game.go
++++ b/tsnet/example/ssh-game/ssh-game.go
+@@ -1,7 +1,7 @@
+ // Copyright (c) Tailscale Inc & contributors
+ // SPDX-License-Identifier: BSD-3-Clause
+
+-//go:build (linux && !android) || (darwin && !ios) || freebsd || openbsd || plan9
++//go:build ((linux && !android) || (darwin && !ios) || freebsd || openbsd || plan9) && !ts_omit_ssh
+
+ // The ssh-game server demonstrates how to use tsnet's ListenSSH to build
+ // a custom SSH application. It runs a simple "guess the number" game.
+diff --git a/tsnet/listenssh_test.go b/tsnet/listenssh_test.go
+--- a/tsnet/listenssh_test.go
++++ b/tsnet/listenssh_test.go
+@@ -1,7 +1,7 @@
+ // Copyright (c) Tailscale Inc & contributors
+ // SPDX-License-Identifier: BSD-3-Clause
+
+-//go:build (linux && !android) || (darwin && !ios) || freebsd || openbsd || plan9
++//go:build ((linux && !android) || (darwin && !ios) || freebsd || openbsd || plan9) && !ts_omit_ssh
+
+ package tsnet
+

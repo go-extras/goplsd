@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,24 +33,29 @@ type scanScope struct {
 }
 
 type scanner struct {
-	ctx      context.Context
-	options  Options
-	previous map[string]Fingerprint
+	ctx             context.Context
+	options         Options
+	previous        map[string]Fingerprint
+	previousAliases *observedFileAliases
 	// equivalent permits digest reuse from a separately attested checkout.
 	// The caller must prove that every selected regular file has the same
 	// content as previous. The scan still enumerates the complete target tree,
 	// checks its current metadata, and rereads files inside the young-file
 	// window.
-	equivalent bool
-	reusePath  contentReuseDomains
-	reuseFS    map[uint64]bool
-	filters    []directoryFilter
-	result     Snapshot
-	scopes     []scanScope
-	traversed  map[string]bool
-	journal    *platformSnapshotJournal
-	cutoff     time.Time
-	buffer     [32 << 10]byte
+	equivalent       bool
+	reusePath        contentReuseDomains
+	reuseFS          map[uint64]bool
+	filters          []directoryFilter
+	result           Snapshot
+	scopes           []scanScope
+	traversed        map[string]bool
+	journal          *platformSnapshotJournal
+	subtrees         *reuseManifest
+	deferredSubtrees map[string]int
+	deferredEntries  int
+	bulk             bulkDirectoryProof
+	cutoff           time.Time
+	buffer           [32 << 10]byte
 }
 
 // Scan reads through checked directory handles and their relative descendants.
@@ -162,9 +168,22 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 	if err != nil {
 		return Snapshot{}, err
 	}
-	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, equivalent: equivalent, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
+	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, previousAliases: previous.fileAliases,
+		equivalent: equivalent, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
 		cutoff: time.Now().Add(-sourceModTimeCutoff),
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
+	if !equivalent && journal == nil && bulkSubtreeLayout(options, previous) {
+		s.subtrees = previous.reuseTree
+		// The first unfiltered deep traversal proves disjoint subtrees.
+		// Later scopes can refer to an already proven entry.
+		if s.subtrees != nil && len(filters) == 0 && s.rootsShareDeepTraversal() {
+			s.deferredSubtrees = make(map[string]int)
+		}
+		if s.subtrees != nil && previous.HasAliases && len(previous.Entries) >= 16384 {
+			s.bulk.setDirectoryCursors(options.checkoutCursors)
+			s.bulk.enableSubtreeWorkers()
+		}
+	}
 	roots := make(map[string]scanRoot, len(options.bindings))
 	defer func() {
 		for _, root := range roots {
@@ -266,6 +285,15 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 			}
 		}
 	}
+	// With no provider contribution, a proof of the same entries and alias
+	// bindings can retain the already computed revision and manifest.
+	if s.subtrees != nil && previous.Revision != "" && len(options.GoCandidates) == 0 &&
+		s.result.HasAliases == previous.HasAliases && s.result.fileAliases.sameTargets(previous.fileAliases) &&
+		s.sameObservedEntries(previous.Entries) {
+		s.result.Entries, s.result.Revision, s.result.reuseTree = previous.Entries, previous.Revision, s.subtrees
+		return s.result, nil
+	}
+	s.materializeSubtrees()
 	paths := make([]string, 0, len(s.result.Entries))
 	for path := range s.result.Entries {
 		paths = append(paths, path)
@@ -283,6 +311,11 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		_, _ = hash.Write(append(record, '\n'))
 	}
 	for _, path := range paths {
+		if target := s.result.fileAliases.target(path); target != "" {
+			record = strconv.AppendQuote(append(record[:0], "alias:"...), path)
+			record = strconv.AppendQuote(append(record, ':'), target)
+			_, _ = hash.Write(append(record, '\n'))
+		}
 		record = appendFingerprint(record[:0], path, s.result.Entries[path])
 		if _, err := hash.Write(record); err != nil {
 			return Snapshot{}, failure(contract.CodeBackendFailure, err)
@@ -377,11 +410,161 @@ func appendFingerprint(record []byte, path string, entry Fingerprint) []byte {
 }
 
 func (s *scanner) add(path string, fingerprint Fingerprint) error {
-	if _, exists := s.result.Entries[path]; !exists && len(s.result.Entries) >= s.options.MaxFiles {
+	if s.inDeferredSubtree(path) {
+		// Preserve normal map replacement semantics if a second selection
+		// needs to record a path already covered by a deferred proof.
+		s.materializeSubtrees()
+	}
+	if _, exists := s.result.Entries[path]; !exists && s.observedEntryCount() >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
 	s.result.Entries[path] = fingerprint
 	return nil
+}
+
+// reuseBulkSubtree verifies a fully selected directory through the live
+// parent. Changed membership or metadata returns to the ordinary scan.
+func (s *scanner) reuseBulkSubtree(parent *os.Root, name, logical string, info fs.FileInfo, ancestors []fs.FileInfo) (bool, error) {
+	index, found := s.bulkSubtreeIndex(logical)
+	if !found || s.previous[logical].Mode != info.Mode() {
+		return false, nil
+	}
+	for _, ancestor := range ancestors {
+		if os.SameFile(ancestor, info) {
+			return false, nil
+		}
+	}
+	if !s.verifyBulkSubtree(parent, name, info, index, &s.bulk) {
+		return false, nil
+	}
+	return true, s.retainVerifiedSubtree(index)
+}
+
+func (s *scanner) bulkSubtreeIndex(logical string) (int, bool) {
+	index, found := slices.BinarySearchFunc(s.subtrees.nodes, logical, func(node reuseManifestNode, path string) int {
+		return strings.Compare(node.path, path)
+	})
+	return index, found && !s.subtrees.nodes[index].alias && s.previous[logical].Mode.IsDir()
+}
+
+func (s *scanner) verifyBulkSubtree(parent *os.Root, name string, info fs.FileInfo, index int, worker *bulkDirectoryProof) bool {
+	stream, opened := worker.openVerifiedDeepChild(s.ctx, parent, name, info.Mode(), s.subtrees, s.previous, index, s.cutoff)
+	if stream == nil {
+		return false
+	}
+	binding := reuseParentCache{}
+	valid := os.SameFile(info, opened) && binding.validateChildBinding(parent, name, opened)
+	return stream.Close() == nil && valid
+}
+
+func (s *scanner) retainVerifiedSubtree(index int) error {
+	node := s.subtrees.nodes[index]
+	if s.deferredSubtrees != nil {
+		if s.inDeferredSubtree(node.path) {
+			return nil
+		}
+		if int(node.subtreeSize) > s.options.MaxFiles-s.observedEntryCount() ||
+			node.subtreeBytes > s.options.MaxBytes-s.result.Bytes {
+			return failure(contract.CodeResourceExhausted, nil)
+		}
+		s.deferredSubtrees[node.path] = index
+		s.deferredEntries += int(node.subtreeSize)
+		s.result.Bytes += node.subtreeBytes
+		s.result.ReusedBytes += node.subtreeBytes
+		return nil
+	}
+	entry := s.previous[node.path]
+	_, seen := s.result.Entries[node.path]
+	if err := s.add(node.path, entry); err != nil {
+		return err
+	}
+	if entry.Mode.IsDir() {
+		s.traversed[node.path] = false
+		for child := node.firstChild; child >= 0; child = s.subtrees.nodes[child].nextSibling {
+			if err := s.retainVerifiedSubtree(int(child)); err != nil {
+				return err
+			}
+		}
+	} else if !seen {
+		if entry.Size > s.options.MaxBytes-s.result.Bytes {
+			return failure(contract.CodeResourceExhausted, nil)
+		}
+		s.result.Bytes += entry.Size
+		s.result.ReusedBytes += entry.Size
+	}
+	return nil
+}
+
+// rootsShareDeepTraversal allows the full checkout and its ordinary
+// nested module roots to share the same inventory entries. Their pinned
+// directory bindings still have to pass the normal before and after checks.
+func (s *scanner) rootsShareDeepTraversal() bool {
+	if len(s.options.Roots) == 0 || len(s.options.ShallowRoots) != 0 {
+		return false
+	}
+	root := filepath.Clean(s.options.Roots[0])
+	physical := s.options.bindings[root].physical
+	for _, path := range s.options.Roots[1:] {
+		path = filepath.Clean(path)
+		relative, err := filepath.Rel(root, path)
+		if err != nil || !filepath.IsLocal(relative) ||
+			filepath.Join(physical, relative) != s.options.bindings[path].physical {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *scanner) observedEntryCount() int { return len(s.result.Entries) + s.deferredEntries }
+
+func (s *scanner) inDeferredSubtree(path string) bool {
+	if len(s.deferredSubtrees) == 0 {
+		return false
+	}
+	if _, exists := s.previous[path]; !exists {
+		return false
+	}
+	for root := range s.deferredSubtrees {
+		if path == root || len(path) > len(root) && path[len(root)] == os.PathSeparator && strings.HasPrefix(path, root) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *scanner) sameObservedEntries(previous map[string]Fingerprint) bool {
+	if s.deferredEntries == 0 {
+		return maps.Equal(s.result.Entries, previous)
+	}
+	if s.observedEntryCount() != len(previous) {
+		return false
+	}
+	for path, entry := range s.result.Entries {
+		if prior, ok := previous[path]; !ok || prior != entry {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *scanner) materializeSubtrees() {
+	for _, index := range s.deferredSubtrees {
+		s.copyDeferredSubtree(index)
+	}
+	s.deferredSubtrees = nil
+	s.deferredEntries = 0
+}
+
+func (s *scanner) copyDeferredSubtree(index int) {
+	node := s.subtrees.nodes[index]
+	entry := s.previous[node.path]
+	s.result.Entries[node.path] = entry
+	if entry.Mode.IsDir() {
+		s.traversed[node.path] = false
+	}
+	for child := node.firstChild; child >= 0; child = s.subtrees.nodes[child].nextSibling {
+		s.copyDeferredSubtree(int(child))
+	}
 }
 
 func (s *scanner) walk(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int) error {
@@ -406,7 +589,12 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if !include && !descend {
 		return nil // A fully pruned link need not resolve or grant target authority.
 	}
-	if wasForced, visited := s.traversed[logical]; visited && (!forced || wasForced) {
+	// Without selection filters, an explicit scope sees exactly the entries
+	// that a previous deep walk already verified.
+	if wasForced, visited := s.traversed[logical]; visited && (!forced || wasForced || len(s.filters) == 0) {
+		return nil
+	}
+	if s.previous[logical].Mode.IsDir() && s.inDeferredSubtree(logical) {
 		return nil
 	}
 	if strings.ContainsRune(name, os.PathSeparator) {
@@ -428,6 +616,12 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if info.IsDir() {
 		if shallow {
 			return nil
+		}
+		if s.subtrees != nil && include && !forced && links == 0 && logical == physical {
+			reused, err := s.reuseBulkSubtree(parent, name, logical, info, ancestors)
+			if reused || err != nil {
+				return err
+			}
 		}
 		directory, opened, err := safefs.OpenDirectory(parent, name)
 		if err != nil {
@@ -456,12 +650,17 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 				return err
 			}
 		}
-		err = readDirectory(directory, func(child string) error {
-			if child == ".git" {
-				return nil
-			}
-			return s.walk(directory, child, filepath.Join(logical, child), filepath.Join(physical, child), append(ancestors, opened), forced, 0)
-		})
+		walked, walkErr := s.walkBulkRoot(directory, opened, logical, physical, ancestors, forced)
+		if walked {
+			err = walkErr
+		} else {
+			err = readDirectory(directory, func(child string) error {
+				if child == ".git" {
+					return nil
+				}
+				return s.walk(directory, child, filepath.Join(logical, child), filepath.Join(physical, child), append(ancestors, opened), forced, 0)
+			})
+		}
 		if err != nil {
 			return err
 		}
@@ -471,14 +670,19 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		s.traversed[logical] = forced
 		return nil
 	}
-	if _, exists := s.result.Entries[logical]; exists {
+	if _, exists := s.result.Entries[logical]; exists || s.inDeferredSubtree(logical) {
 		return nil
 	}
 	if !info.Mode().IsRegular() {
 		return failure(contract.CodePermissionDenied, nil)
 	}
-	if len(s.result.Entries) >= s.options.MaxFiles {
+	if s.observedEntryCount() >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
+	}
+	// Shallow roots enumerate files relative to their own pinned base.
+	// A link resolved below any root returns through the non-shallow walk.
+	if logical != physical && !shallow {
+		s.recordFileAlias(logical, physical)
 	}
 	if previous, ok := s.reuse(logical, physical, info, shallow); ok {
 		after, err := parent.Lstat(name)
@@ -573,7 +777,8 @@ func (s *scanner) recordHashedFile(logical, physical string, after fs.FileInfo, 
 
 func (s *scanner) reuse(path, physical string, current fs.FileInfo, shallow bool) (Fingerprint, bool) {
 	previous, ok := s.previous[path]
-	if !ok || previous.Size != current.Size() || previous.Mode != current.Mode() {
+	if !ok || previous.Size != current.Size() || previous.Mode != current.Mode() ||
+		s.previousAliases.target(path) != s.result.fileAliases.target(path) {
 		return Fingerprint{}, false
 	}
 	if !s.equivalent && !previous.Modified.Equal(current.ModTime()) {

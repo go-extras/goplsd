@@ -625,6 +625,86 @@ def validate_soak(soak):
     return soak
 
 
+def native_smoke_specs(host):
+    from acceptance_smoke import SMOKE
+
+    stem = "semantic-smoke-" + host.replace("/", "-")
+    specs = {stem + ".json": ("linux/amd64", tuple(SMOKE))}
+    if host == "windows/amd64":
+        specs[stem + "-windows-analysis.json"] = ("windows/amd64", ("tailscale",))
+    return specs
+
+
+def verify_smoke_cell(cell, corpus, target, manifest, fixture, catalog, queries):
+    from acceptance_navigation import verify_mcp_catalog
+    from acceptance_smoke import SMOKE, assert_scope
+
+    host = manifest["goos"] + "/" + manifest["goarch"]
+    suffix = ".exe" if manifest["goos"] == "windows" else ""
+    native, candidate = cell["oracle"], cell["candidate"]
+    tools = native["tools"]
+    _, query = SMOKE[corpus]
+    operations = queries[corpus][query]
+    answers = native["answers"]
+    checkout = native["checkouts"]["source"]
+    scope = candidate["context"]["scope"]
+    oracle_bytes = encoded(native)
+    if suffix:
+        # The oracle writes JSON with the host's native newline convention.
+        oracle_bytes = oracle_bytes.replace(b"\n", b"\r\n")
+    if (candidate["candidateSHA256"] != manifest["files"][f"bin/goplsd{suffix}"]["sha256"]
+            or tools["backendSHA256"] != manifest["backend"]["binarySHA256"]
+            or tools["backendManifestSHA256"] != manifest["files"][f"bin/gopls{suffix}.manifest.json"]["sha256"]
+            or tools["goVersion"] != f"go version {manifest['goVersion']} {host}" or not HEX.fullmatch(tools["sdkSHA256"])):
+        raise ValueError(f"{corpus} smoke tools differ from the qualified package")
+    if (native["analysisTarget"] != target or candidate["analysisTarget"] != target or native["indexTests"] is not True
+            or scope["goos"] + "/" + scope["goarch"] != target or scope["tests"] is not True or scope["cgoEnabled"] is not False
+            or scope["savedFiles"] is not True or scope["mainModules"] != 1 or candidate["context"]["engine"] != "shared-index"):
+        raise ValueError(f"{corpus} smoke used a different analysis profile")
+    if (cell["status"] != "PASS" or native["status"] != "PASS" or candidate["status"] != "PASS"
+            or native["corpus"] != corpus or candidate["corpus"] != corpus
+            or native["sourceRevision"] != fixture["revision"] or native["queryCatalogSHA256"] != catalog
+            or native["queries"] != [query] or set(answers) != {query} or set(answers[query]) != operations
+            or not answers[query]["definition"] or candidate["answers"] != answers or candidate["differences"] != {}
+            or candidate["check"] != "navigation" or candidate["frontend"] != "indexed" or candidate["refusals"] != {}
+            or not HEX.fullmatch(native["scopeSHA256"]) or candidate["scopeSHA256"] != native["scopeSHA256"]
+            or candidate["nativeOracleSHA256"] != hashlib.sha256(oracle_bytes).hexdigest()
+            or checkout != candidate["checkout"] or checkout["beforeSHA256"] != checkout["afterSHA256"]
+            or not HEX.fullmatch(checkout["beforeSHA256"])):
+        raise ValueError(f"{corpus} lacks matching pinned oracle and replay evidence")
+    verify_mcp_catalog({"tools": candidate.get("toolCatalog")}, {}, "indexed")
+    assert_scope(corpus, target, native)
+    return tools["sdkSHA256"]
+
+
+def native_smoke_evidence(directory, manifest, archive_sha):
+    from shared_index_oracle import ACCEPTANCE_QUERIES, ACCEPTANCE_SOURCES
+
+    host = manifest["goos"] + "/" + manifest["goarch"]
+    fixtures = {fixture["id"]: fixture for fixture in read_json(ACCEPTANCE_SOURCES)["corpora"]}
+    query_bytes = ACCEPTANCE_QUERIES.read_bytes()
+    catalog = hashlib.sha256(query_bytes).hexdigest()
+    queries = {corpus: {item["id"]: set(item["operations"]) for item in fixture["queries"]}
+               for corpus, fixture in strict_json(query_bytes)["corpora"].items()}
+    records, sdk = {}, set()
+    for name, (target, corpora) in native_smoke_specs(host).items():
+        try:
+            path = sibling(directory, name)
+            raw = path.read_bytes()
+            report = strict_json(raw)
+            if (report["status"] != "PASS" or report["analysisTarget"] != target
+                    or report["archiveSHA256"] != archive_sha or set(report["cells"]) != set(corpora)):
+                raise ValueError("the report does not cover the expected archive, target, and corpora")
+            for corpus in corpora:
+                sdk.add(verify_smoke_cell(report["cells"][corpus], corpus, target, manifest, fixtures[corpus], catalog, queries))
+            records[name] = hashlib.sha256(raw).hexdigest()
+        except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as error:
+            raise ValueError(f"Invalid native smoke evidence {name}: {error}") from error
+    if len(sdk) != 1:
+        raise ValueError("Native smoke evidence uses different SDK executables on one host")
+    return records
+
+
 def record_evidence(args):
     archive = Path(args.archive)
     manifest = verify_archive(archive, args.sha256)
@@ -667,11 +747,13 @@ def record_evidence(args):
         if soak.get("backendVersion") != manifest["backend"]["variant"]:
             raise ValueError("Soak backend differs from packaged backend")
         report["soak"] = {"file": Path(args.soak).name, "sha256": digest(args.soak), "durationSeconds": soak["durationSeconds"], "seed": soak["seed"]}
+        report["semanticSmoke"] = native_smoke_evidence(archive.parent, manifest, args.sha256)
     Path(args.output).write_bytes(encoded(report))
     print(args.output)
 
 
-def collect_evidence(directory, jobs, expected_revision, require_macos_signing=False, windows_publisher_subject=None):
+def collect_evidence(directory, jobs, expected_revision, require_macos_signing=False, windows_publisher_subject=None,
+                     campaign=None):
     if not isinstance(jobs, dict) or set(jobs) != {"native", "quality"} or any(value.get("result") != "success" for value in jobs.values()):
         raise ValueError("Every mandatory workflow job must succeed")
     reports = [read_json(path) for path in sorted(Path(directory).glob("qualification-*.json"))]
@@ -680,6 +762,7 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
     identities = set()
     signing = {}
     supporting = {}
+    semantic_smoke = {}
     upgrades = {}
     pinned = pinned_previous_releases(expected_revision)
     for report in reports:
@@ -748,10 +831,30 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
             raise ValueError("Soak platform differs from packaged target")
         if soak.get("backendVersion") != manifest["backend"]["variant"] or soak["durationSeconds"] != soak_ref.get("durationSeconds") or soak["seed"] != soak_ref.get("seed"):
             raise ValueError("Soak workload/backend evidence differs from candidate")
+        observed_smoke = native_smoke_evidence(directory, manifest, report["sha256"])
+        if report.get("semanticSmoke") != observed_smoke:
+            raise ValueError("Native smoke evidence digest mismatch")
+        semantic_smoke[report["target"]] = observed_smoke
         identities.add((manifest["version"], manifest["revision"], manifest["goVersion"], manifest["backend"]["variant"], manifest["backend"]["patchSHA256"]))
     if len(identities) != 1:
         raise ValueError("Platform evidence describes different release candidates")
-    return {"format": 1, "qualified": True, "revision": expected_revision, "version": reports[0]["version"], "targets": sorted(TARGETS), "artifacts": {report["archive"]: report["sha256"] for report in reports}, "signing": signing, "previousRelease": upgrades, "supportingArtifacts": supporting, "publication": "not-performed"}
+    accepted = {"format": 1, "qualified": True, "revision": expected_revision, "version": reports[0]["version"],
+                "targets": sorted(TARGETS), "artifacts": {report["archive"]: report["sha256"] for report in reports},
+                "signing": signing, "supportingArtifacts": supporting, "previousRelease": upgrades,
+                "semanticSmoke": semantic_smoke, "publication": "not-performed"}
+    if campaign is not None:
+        campaign_bytes = Path(campaign).read_bytes()
+        summary = json.loads(campaign_bytes)
+        hosts = {"linux/amd64", "darwin/arm64"}
+        observed = summary.get("hosts", {})
+        archives = {report["target"]: report["sha256"] for report in reports}
+        if (summary.get("scope") != "native host semantic matrix" or summary.get("status") != "PASS"
+                or summary.get("matrixJobResult") != "success" or summary.get("candidateRevision") != expected_revision or not isinstance(observed, dict) or observed.keys() != hosts
+                or any(row.get("status") != "PASS" or row.get("archiveSHA256") != archives[host] or not row.get("cells")
+                       for host, row in observed.items())):
+            raise ValueError("Semantic campaign evidence differs from the qualified release archives")
+        accepted["semanticCampaign"] = {"file": Path(campaign).name, "sha256": hashlib.sha256(campaign_bytes).hexdigest()}
+    return accepted
 
 
 def changelog_section(text, version):
@@ -790,8 +893,9 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
     accepted = read_json(acceptance_path)
     # Recompute the inventory from the retained evidence instead of trusting
     # the stored summary: logs, soak reports and archives are checked again.
+    campaign = sibling(directory, accepted["semanticCampaign"]["file"]) if "semanticCampaign" in accepted else None
     recomputed = collect_evidence(directory, {"native": {"result": "success"}, "quality": {"result": "success"}},
-                                  revision, require_macos_signing, windows_publisher_subject)
+                                  revision, require_macos_signing, windows_publisher_subject, campaign)
     if accepted != recomputed:
         raise ValueError("Stored acceptance inventory differs from the retained qualification evidence")
     if accepted["version"] != version:
@@ -888,6 +992,7 @@ def main():
     collect.add_argument("--output", required=True)
     collect.add_argument("--require-macos-signing", action="store_true")
     collect.add_argument("--windows-publisher-subject")
+    collect.add_argument("--campaign")
     stage = commands.add_parser("stage")
     stage.add_argument("--directory", required=True)
     stage.add_argument("--acceptance", required=True)
@@ -912,7 +1017,7 @@ def main():
                                        args.require_macos_signing, args.windows_publisher_subject)))
     else:
         result = collect_evidence(args.directory, json.loads(args.jobs_json), args.revision,
-                                  args.require_macos_signing, args.windows_publisher_subject)
+                                  args.require_macos_signing, args.windows_publisher_subject, args.campaign)
         Path(args.output).write_bytes(encoded(result))
         print(json.dumps(result))
 

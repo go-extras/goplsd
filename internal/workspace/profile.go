@@ -70,7 +70,8 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	if err := validateCacheEnvironment(environment); err != nil {
 		return profileResolution{}, err
 	}
-	if _, err := project.ModuleMode(configured.BuildFlags, environment["GOFLAGS"]); err != nil {
+	moduleMode, err := project.ModuleMode(configured.BuildFlags, environment["GOFLAGS"])
+	if err != nil {
 		return profileResolution{}, err
 	}
 	for key, value := range map[string]string{"GOOS": configured.GOOS, "GOARCH": configured.GOARCH, "CGO_ENABLED": configured.CGO, "GOWORK": configured.GOWORK} {
@@ -93,7 +94,9 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
 	var sdk *sdkEvidence
-	if configured.GOWORK == "off" && configured.GOOS == "linux" && configured.GOARCH == "amd64" && configured.CGO == "0" {
+	pinnedWorkspace := configured.GOWORK == "off" ||
+		retainEvidence && moduleMode == "vendor" && filepath.IsAbs(configured.GOWORK)
+	if pinnedWorkspace && configured.GOOS == "linux" && configured.GOARCH == "amd64" && configured.CGO == "0" {
 		sdk = captureSDK(ctx, selected, goName, environment["PATH"])
 	}
 	probeEnvironment := maps.Clone(environment)

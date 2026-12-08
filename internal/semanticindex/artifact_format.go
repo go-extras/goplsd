@@ -679,7 +679,12 @@ func (r *artifactReader) readMethods() methodIndex {
 		if count := r.readCount(1); count > 0 {
 			receiver.methods = make([]*methodDescriptor, count)
 			for j := range receiver.methods {
-				receiver.methods[j] = descriptor()
+				method := descriptor()
+				if method == nil || j > 0 && receiver.methods[j-1].id >= method.id {
+					r.fail()
+					return methodIndex{}
+				}
+				receiver.methods[j] = method
 			}
 		}
 		flags := r.readUint()

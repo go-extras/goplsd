@@ -172,6 +172,7 @@ type publishRequest struct {
 	inputs        map[string]watch.Fingerprint
 	inputRevision string
 	inputAliases  bool
+	checkoutInput watch.Snapshot
 	previous      watch.Snapshot
 	validate      func(context.Context) error
 	inspect       func(context.Context, SnapshotLookup)
@@ -277,7 +278,7 @@ func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags
 	workspace.SourceRoots = slices.Clone(workspace.SourceRoots)
 	workspace.ExcludedRoots = slices.Clone(workspace.ExcludedRoots)
 	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, selection: workspace, inputs: inputs.Entries,
-		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, goHeaders: goHeaders}, false)
+		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, checkoutInput: inputs, goHeaders: goHeaders}, false)
 }
 
 // HoldForReplacement retains the current package facts and input witness for a
@@ -322,7 +323,7 @@ func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint
 		return Publication{}, errors.New("replacement requires checkout validation")
 	}
 	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries,
-		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, previous: previous,
+		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, checkoutInput: inputs, previous: previous,
 		observed: observed, validate: validate, inspect: inspect}, true)
 }
 
@@ -446,7 +447,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	builder := keyBuilder{ctx: ctx, root: p.Root, workspaceFile: p.selection.File, workspaceDeclaration: p.selection.Declaration,
 		moduleRoots: p.selection.ModuleRoots, vendorRoot: p.selection.VendorRoot,
 		maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
-		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs}
+		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs, checkoutInput: p.checkoutInput}
 	if !e.reuse {
 		builder.namespace = p.Checkout
 	}

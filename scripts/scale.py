@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare public fixtures and run controlled gopls session measurements on Unix."""
+"""Prepare public fixtures and run controlled gopls sessions."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import queue
 import random
 import select
 import shutil
@@ -116,9 +117,44 @@ def prepare(args):
 
 
 class RPCError(ValueError):
-    def __init__(self, method, code):
+    def __init__(self, method, code, data=None):
         self.code = code
-        super().__init__(f"{method}: {code}")
+        value = data.get("code") if isinstance(data, dict) else None
+        self.failure = value if isinstance(value, str) and value.isascii() and value.replace("_", "").isalnum() else None
+        detail = f" ({self.failure})" if self.failure else ""
+        super().__init__(f"{method}: {code}{detail}")
+
+
+def windows_pipe_io(operation, descriptor, deadline, reason):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError(reason)
+    # Windows select only accepts sockets. The child process owns the other
+    # pipe end and its enclosing context shuts it down on a missed deadline.
+    # Hold a distinct descriptor until the blocking operation has returned.
+    replies = queue.Queue(maxsize=1)
+    owned = os.dup(descriptor)
+
+    def complete():
+        try:
+            replies.put((operation(owned), None))
+        except OSError as error:
+            replies.put((None, error))
+        finally:
+            os.close(owned)
+
+    try:
+        threading.Thread(target=complete, daemon=True).start()
+    except RuntimeError:
+        os.close(owned)
+        raise
+    try:
+        result, error = replies.get(timeout=max(0, deadline - time.monotonic()))
+    except queue.Empty as expired:
+        raise TimeoutError(reason) from expired
+    if error is not None:
+        raise error
+    return result
 
 
 class Peer:
@@ -136,10 +172,13 @@ class Peer:
         self.messages = []
 
     def fill(self, deadline):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([self.reader], [], [], remaining)[0]:
-            raise TimeoutError("protocol response deadline")
-        data = os.read(self.reader, 16384)
+        if os.name == "nt":
+            data = windows_pipe_io(lambda fd: os.read(fd, 16384), self.reader, deadline, "protocol response deadline")
+        else:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([self.reader], [], [], remaining)[0]:
+                raise TimeoutError("protocol response deadline")
+            data = os.read(self.reader, 16384)
         if not data:
             raise EOFError("protocol stream closed")
         self.buffer += data
@@ -175,10 +214,15 @@ class Peer:
         view = memoryview(data)
         deadline = time.monotonic() + self.timeout
         while view:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([], [self.writer], [], remaining)[1]:
-                raise TimeoutError("protocol send deadline")
-            view = view[os.write(self.writer, view[:4096]):]
+            if os.name == "nt":
+                chunk = view[:4096]
+                written = windows_pipe_io(lambda fd: os.write(fd, chunk), self.writer, deadline, "protocol send deadline")
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([], [self.writer], [], remaining)[1]:
+                    raise TimeoutError("protocol send deadline")
+                written = os.write(self.writer, view[:4096])
+            view = view[written:]
 
     def observe(self, message):
         method, params = message.get("method"), message.get("params") or {}
@@ -204,7 +248,8 @@ class Peer:
             message = self.receive(deadline)
             if message.get("id") == mid and "method" not in message:
                 if "error" in message:
-                    raise RPCError(method, message["error"].get("code"))
+                    error = message["error"]
+                    raise RPCError(method, error.get("code"), error.get("data"))
                 return message.get("result")
             self.observe(message)
 
@@ -229,7 +274,8 @@ class Peer:
             if mid in pending and "method" not in message:
                 method, started = pending.pop(mid)
                 if "error" in message:
-                    raise RPCError(method, message["error"].get("code"))
+                    error = message["error"]
+                    raise RPCError(method, error.get("code"), error.get("data"))
                 replies[mid] = (message.get("result"), (time.monotonic_ns() - started) / 1e6)
                 continue
             self.observe(message)
@@ -278,20 +324,24 @@ def process(argv, env, cwd, role, sampler, stderr_path=None):
             try:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
+                stop_process(proc)
                 try:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                    stop_process(proc, force=True)
                     proc.wait(timeout=5)
             if sampler:
                 sampler.exited(proc.pid, role)
+
+
+def stop_process(proc, force=False):
+    try:
+        if os.name == "nt":
+            (proc.kill if force else proc.terminate)()
+        else:
+            os.killpg(proc.pid, signal.SIGKILL if force else signal.SIGTERM)
+    except ProcessLookupError:
+        pass
 
 
 def trace_records(log, origin):
@@ -306,7 +356,8 @@ def trace_records(log, origin):
 
 def wait_for_socket(path, proc, timeout):
     deadline = time.monotonic() + timeout
-    while not path.is_socket():
+    ready = path.exists if os.name == "nt" else path.is_socket
+    while not ready():
         if proc.poll() is not None:
             raise RuntimeError("daemon exited before binding its socket")
         if time.monotonic() >= deadline:
@@ -320,8 +371,8 @@ def profile(root):
 
 
 @contextmanager
-def lsp(args, env, root, mode, runtime, sampler, stderr_path=None):
-    env = dict(env, **profile(root))
+def lsp(args, env, root, mode, runtime, sampler, stderr_path=None, profile_env=None):
+    env = dict(env, **(profile(root) if profile_env is None else profile_env))
     if mode in ("transient", "retained"):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(args.timeout)
@@ -662,7 +713,8 @@ def absolute_program(name):
 
 def resolve_go(go):
     sdk = Path(run(go, "env", "GOROOT"))
-    return (sdk / "bin" / "go").resolve(strict=True)
+    executable = "go.exe" if platform.system() == "Windows" else "go"
+    return (sdk / "bin" / executable).resolve(strict=True)
 
 
 def main():

@@ -741,6 +741,7 @@ type keyBuilder struct {
 	checked              map[string]struct{}
 	verifiedSources      map[string][]byte
 	workspace            map[string]watch.Fingerprint
+	checkoutInput        watch.Snapshot
 	external             map[string]watch.Fingerprint
 	toolchain            string
 	namespace            string
@@ -836,6 +837,18 @@ func (b *keyBuilder) readInput(path string, limit int64) ([]byte, error) {
 	defer b.stats.elapsed("verified-input-read", start)
 	if err := b.ctx.Err(); err != nil {
 		return nil, err
+	}
+	if data, found, err := b.checkoutInput.ReadAliasedFile(b.ctx, path, limit); found {
+		b.stats.LogicalBytesRead += int64(len(data))
+		switch {
+		case errors.Is(err, safefs.ErrTooLarge):
+			return nil, ErrInputBudget
+		case errors.Is(err, safefs.ErrChanged):
+			return nil, ErrInputsChanged
+		case err == nil:
+			err = b.verifyInput(path, data)
+		}
+		return data, err
 	}
 	var data []byte
 	var err error

@@ -84,31 +84,49 @@ func TestObservationSharesOnlyWithCallersRegisteredBeforeScan(t *testing.T) {
 	}
 }
 
-func TestDelayedObservationSharesInitialCohort(t *testing.T) {
+func TestObservationEnrollsCallersBeforeTheirCohortIsReady(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var scans atomic.Int32
-		batcher := newDelayedObservationWithCleanup(func(context.Context) (bool, error) {
+		batcher := NewObservation(func(context.Context) (bool, error) {
 			scans.Add(1)
 			return true, nil
-		}, nil, 20*time.Millisecond)
+		})
+		batcher.startDelay = time.Hour
 		defer batcher.Close()
-		results := []<-chan observationResult{
-			runObservation(batcher, t.Context()),
-			runObservation(batcher, t.Context()),
-			runObservation(batcher, t.Context()),
+		firstReady, otherReady := make(chan struct{}), make(chan struct{})
+		results := make([]<-chan observationResult, 0, 4)
+		results = append(results, runObservation(batcher, t.Context()))
+		for _, ready := range []chan struct{}{firstReady, otherReady, otherReady} {
+			out := make(chan observationResult, 1)
+			results = append(results, out)
+			go func() {
+				current, err := batcher.ObserveAfter(t.Context(), func(context.Context) error {
+					<-ready
+					return nil
+				})
+				out <- observationResult{current, err}
+			}()
 		}
 		synctest.Wait()
+		if scans.Load() != 0 {
+			t.Fatal("observation started before any caller was ready")
+		}
 		batcher.mu.Lock()
 		waiters := batcher.pending.waiters
 		batcher.mu.Unlock()
 		if waiters != len(results) {
-			t.Fatalf("delayed cohort registered %d waiters, want %d", waiters, len(results))
+			t.Fatalf("cohort registered %d waiters, want %d", waiters, len(results))
 		}
-		time.Sleep(20 * time.Millisecond)
+		close(firstReady)
+		synctest.Wait()
+		if scans.Load() != 1 {
+			t.Fatal("ready cohort waited for the ordinary enrollment timer")
+		}
+		close(otherReady)
 		synctest.Wait()
 		for _, result := range results {
 			if observed := <-result; !observed.current || observed.err != nil {
-				t.Fatalf("delayed cohort received %+v", observed)
+				t.Fatalf("cohort received %+v", observed)
 			}
 		}
 		if scans.Load() != 1 {
@@ -117,28 +135,41 @@ func TestDelayedObservationSharesInitialCohort(t *testing.T) {
 	})
 }
 
-func TestDelayedObservationIgnoresStaleTimerCallback(t *testing.T) {
-	t.Parallel()
-	batcher := newDelayedObservationWithCleanup(func(context.Context) (bool, error) {
-		return true, nil
-	}, nil, time.Hour)
-	stale := &observationBatch[bool]{done: make(chan struct{}), waiters: 1}
-	replacement := &observationBatch[bool]{done: make(chan struct{}), waiters: 1}
-	timer := time.NewTimer(time.Hour)
-	t.Cleanup(func() {
-		timer.Stop()
-		batcher.Close()
+func TestObservationFailedReadinessLeavesNoPendingBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var scans atomic.Int32
+		batcher := NewObservation(func(context.Context) (bool, error) {
+			scans.Add(1)
+			return true, nil
+		})
+		defer batcher.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			_, err := batcher.ObserveAfter(ctx, func(ctx context.Context) error {
+				<-ctx.Done()
+				return ctx.Err()
+			})
+			result <- err
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled readiness returned %v", err)
+		}
+		if scans.Load() != 0 {
+			t.Fatal("canceled readiness started a scan")
+		}
+		batcher.mu.Lock()
+		pending := batcher.pending
+		batcher.mu.Unlock()
+		if pending != nil {
+			t.Fatal("canceled readiness retained a pending batch")
+		}
+		if current, err := batcher.Observe(t.Context()); !current || err != nil || scans.Load() != 1 {
+			t.Fatalf("next observation: current=%v scans=%d error=%v", current, scans.Load(), err)
+		}
 	})
-	batcher.pending = replacement
-	batcher.startTimer = timer
-
-	batcher.startScheduled(stale)
-
-	batcher.mu.Lock()
-	defer batcher.mu.Unlock()
-	if batcher.pending != replacement || batcher.startTimer != timer || batcher.active != nil {
-		t.Fatal("stale timer callback mutated the replacement batch")
-	}
 }
 
 func TestObservationCancellationKeepsOtherWaitersAndStopsUnusedScan(t *testing.T) {

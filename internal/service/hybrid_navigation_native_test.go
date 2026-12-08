@@ -68,6 +68,34 @@ func TestNativeHybridCatalogMatchesBackend(t *testing.T) {
 	}
 }
 
+// A test-origin request must not open the native keeper of a test-free view.
+func TestNativeHybridRefusesExcludedTestOriginBeforeBorrow(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	f := newEditorFixtureWithProfiles(t, ctx, manager.DefaultOptions(), map[string]project.Profile{
+		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
+	})
+	const source = "package fixture\nfunc testOnly() { BeforeSignal() }\n"
+	path := filepath.Join(f.root, "source_test.go")
+	c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
+	hybrid, closeHybrid := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Hybrid: true})
+	defer closeHybrid()
+	for _, tool := range []string{hybridDefinition, hybridReferences} {
+		result, err := hybrid.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]any{
+			"uri": watch.PathURI(path), "byteOffset": strings.Index(source, "BeforeSignal"),
+		}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.IsError, qt.IsTrue)
+		payload, err := json.Marshal(result)
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(payload), qt.Contains, string(contract.CodeIndexQuery))
+		contexts := f.s.manager.Status().Contexts
+		c.Assert(contexts, qt.HasLen, 1)
+		c.Assert(contexts[0].Indexed, qt.IsTrue)
+	}
+}
+
 func TestNativeSavedNavigationMatchesPinnedLSP(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)

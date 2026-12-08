@@ -335,6 +335,11 @@ Ordinary saved-file changes can replace an indexed generation within the same
 session. Unchanged package artifacts stay available while the broker builds and
 validates the successor. The broker waits for prior result deliveries before
 replacing a generation and prunes unreferenced artifacts after publication.
+A verified checkout change can use the 120-second initialization budget for
+background publication. The rebuild holds that checkout's publication lane.
+A latest request waiting for the lane can reach its own 30-second deadline
+while the rebuild continues. Keep the session open and retry the request
+once the successor is ready.
 On macOS and Linux the broker also saves package artifacts to SQLite in
 `<runtime-dir>/artifacts` so a restarted daemon can restore them by key.
 The [artifact store guide](semantic-artifact-store.md#default-location-and-overrides)
@@ -344,6 +349,9 @@ own worktree, including selected `go.work` modules, local replacements, and
 directory membership outside Git. A stable file is unchanged when its
 modification time and size match. Files younger than two seconds are read again.
 An edit that restores both an old modification time and size is unsupported.
+When Go selects a source file through a symbolic link, the index reads its
+observed target through the pinned read roots. Retargeting the link invalidates
+the checkout observation.
 Dependencies and the Go SDK are checked when the context attaches and after a
 `go.mod`, `go.sum`, `go.work`, `go.work.sum`, selected vendor-tree, or local
 replacement configuration change, rather than on every request.
@@ -557,6 +565,9 @@ bytes, 1 MiB input frames and 4 MiB results. A slow socket writer has five secon
 to accept a result. Connection admission is bounded at 64. Notification queues
 are bounded independently. Inventory defaults are 100,000 files and 512 MiB of
 scanned data per context; the broker stores fingerprints, not all file contents.
+Use `goplsd serve --max-inventory-bytes N` to set the budget in bytes for a
+foreground service with larger inventory requirements. `goplsd status --json`
+reports the effective limit under `manager.limits.maxInventoryBytes`.
 Idle unleased keepers expire after five minutes. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
 

@@ -31,6 +31,7 @@ type Spec struct {
 	DeclarationFiles   []string       `json:"declarationFiles"`
 	Filters            []string       `json:"filters"`
 	ProfileKey         string         `json:"profileKey"`
+	WorkspaceDisabled  bool           `json:"-"`
 	Indexed            bool           `json:"indexed,omitempty"`
 	IndexGOOS          string         `json:"-"`
 	IndexGOARCH        string         `json:"-"`

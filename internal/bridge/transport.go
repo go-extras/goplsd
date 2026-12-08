@@ -76,6 +76,7 @@ type Transport struct {
 	cohortEpoch   uint64
 	cohortReady   *callCohort
 	cohortTimer   *time.Timer
+	serialCalls   bool
 	closed        bool
 }
 
@@ -203,6 +204,14 @@ func (t *Transport) joinCallCohortLocked() *callCohort {
 	if t.cohortWindow <= 0 {
 		return nil
 	}
+	// Once a call completed its enrollment alone, a connection with no
+	// outstanding or buffered calls can dispatch its next call directly.
+	// An observed burst resumes enrollment before sharing any binding check.
+	if len(t.pending) > 0 || t.reader.Buffered() > 0 {
+		t.serialCalls = false
+	} else if t.serialCalls {
+		return nil
+	}
 	if t.cohortReady == nil {
 		t.cohortReady = &callCohort{ready: make(chan struct{}), checkDone: make(chan struct{})}
 	}
@@ -225,6 +234,7 @@ func (t *Transport) joinCallCohortLocked() *callCohort {
 		if t.closed || t.cohortEpoch != epoch || t.cohortReady != ready {
 			return
 		}
+		t.serialCalls = ready.members == 1 && len(t.pending) == 1
 		close(ready.ready)
 		t.cohortReady = nil
 		t.cohortTimer = nil

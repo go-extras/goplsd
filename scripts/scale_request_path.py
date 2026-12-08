@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import random
 import re
-import signal
 import subprocess
 import tempfile
 import time
@@ -32,9 +31,11 @@ def control(args, runtime, env, *words):
 
 
 @contextmanager
-def serve(args, runtime, env, log):
+def serve(args, runtime, env, log, *, inventory_bytes=None):
     command = [args.broker, "serve", "--runtime-dir", runtime, "--config-dir", runtime / "config",
                "--backend", args.backend, "--backend-manifest", args.manifest, "--go", args.go]
+    if inventory_bytes is not None:
+        command.extend(("--max-inventory-bytes", str(inventory_bytes)))
     if timeout := getattr(args, "service_request_timeout", None):
         command.extend(("--request-timeout", f"{timeout}s"))
     if store := getattr(args, "artifact_store", None):
@@ -55,7 +56,7 @@ def serve(args, runtime, env, log):
                     control(args, runtime, env, "shutdown")
                 except scale.MEASUREMENT_ERRORS:
                     try:
-                        os.killpg(service.pid, signal.SIGTERM)
+                        scale.stop_process(service)
                     except (PermissionError, ProcessLookupError):
                         pass
         finally:

@@ -1,0 +1,1910 @@
+{
+  "format": 1,
+  "corpora": {
+    "ptah-current": {
+      "queries": [
+        {
+          "id": "atlas-sql-adapter",
+          "file": "atlascompat/atlascompat.go",
+          "anchor": "return sqlsyntax.Parse(sql, opts.Dialect, parserOpts...)",
+          "token": "Parse",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "atlas-parser-option",
+          "file": "atlascompat/atlascompat.go",
+          "anchor": "parser.WithCapabilities(opts.Capabilities)",
+          "token": "WithCapabilities",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "migration-parser-call",
+          "file": "migration/lint/changes.go",
+          "anchor": "list, err := sqlsyntax.Parse(sql, dialect, parser.WithSQL(file.owners))",
+          "token": "Parse",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "migration-dialect-reads",
+          "file": "migration/lint/analysis.go",
+          "anchor": "!scope.covers(file) || !sqlsyntax.Reads(dialect)",
+          "token": "Reads",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "cli-root-constructor",
+          "file": "internal/cli/root/root.go",
+          "anchor": "func NewRootCommand() *cobra.Command",
+          "token": "NewRootCommand",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "cli-cobra-type",
+          "file": "internal/cli/root/root.go",
+          "anchor": "func withBanner(cmd *cobra.Command, release string)",
+          "token": "Command",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "provider-protocol-sentinel",
+          "file": "internal/providerconfig/start.go",
+          "anchor": "errors.Is(err, provider.ErrProtocol)",
+          "token": "ErrProtocol",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "postgres-dependency-scan",
+          "file": "internal/devclean/postgresreplay/base.go",
+          "anchor": "scanned, err := pgsyntax.Scan(text, pgsyntax.Options{})",
+          "token": "Scan",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "postgres-dependency-value",
+          "file": "internal/devclean/postgresreplay/base.go",
+          "anchor": "name, next, ok := pgsyntax.Value(text, scanned, 0, pgsyntax.Options{})",
+          "token": "Value",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "sdk-runtime-sessions",
+          "file": "provider-sdk/runtime/server.go",
+          "anchor": "provider.Sessions",
+          "token": "Sessions",
+          "module": "provider-sdk",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "sdk-runtime-inspector",
+          "file": "provider-sdk/runtime/server.go",
+          "anchor": "provider.Inspector",
+          "token": "Inspector",
+          "module": "provider-sdk",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "parser-test-field",
+          "file": "internal/sqlsyntax/sqlsyntax_test.go",
+          "anchor": "table, ok := statements.Statements[0].(*ast.CreateTableNode)",
+          "token": "Statements",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        }
+      ]
+    },
+    "tailscale": {
+      "queries": [
+        {
+          "id": "ssh-feature-flag",
+          "file": "ipn/prefs.go",
+          "anchor": "if buildfeatures.HasSSH && p.RunSSH {",
+          "token": "HasSSH",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "atomic-platform-rename",
+          "file": "atomicfile/atomicfile.go",
+          "anchor": "return rename(srcFile, dstFile)",
+          "token": "rename",
+          "module": ".",
+          "scope": "platform",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "atomic-public-rename",
+          "file": "atomicfile/atomicfile.go",
+          "anchor": "return Rename(tmpName, filename)",
+          "token": "Rename",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "atomic-standard-stat",
+          "file": "atomicfile/atomicfile.go",
+          "anchor": "fi, err := os.Stat(filename)",
+          "token": "Stat",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "atomic-write-test",
+          "file": "atomicfile/atomicfile_test.go",
+          "anchor": "WriteFile(path, []byte(\"hello\"), 0644)",
+          "token": "WriteFile",
+          "module": ".",
+          "scope": "test",
+          "targets": ["linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"],
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "atomic-write-windows-test",
+          "file": "atomicfile/atomicfile_windows_test.go",
+          "anchor": "WriteFile(origFileName, []byte{}, 0)",
+          "token": "WriteFile",
+          "module": ".",
+          "scope": "test",
+          "targets": ["windows/amd64"],
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "prefs-atomic-write",
+          "file": "ipn/prefs.go",
+          "anchor": "atomicfile.WriteFile(filename, data, 0600)",
+          "token": "WriteFile",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "prefs-mask-method",
+          "file": "ipn/prefs.go",
+          "anchor": "func (p *Prefs) ApplyEdits(m *MaskedPrefs)",
+          "token": "ApplyEdits",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "local-generic-map",
+          "file": "ipn/ipnlocal/local.go",
+          "anchor": "mak.Set(&b.componentLogUntil, component, newSt)",
+          "token": "Set",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "local-callback-view",
+          "file": "ipn/ipnlocal/local.go",
+          "anchor": "func(tailcfg.NodeView, tailcfg.UserProfile)",
+          "token": "NodeView",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "tailcfg-stable-field",
+          "file": "tailcfg/tailcfg.go",
+          "anchor": "n.StableID == n2",
+          "token": "StableID",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "tailcfg-capability-json",
+          "file": "tailcfg/tailcfg.go",
+          "anchor": "func MarshalCapJSON[T any](capRule T)",
+          "token": "MarshalCapJSON",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "mak-generic-test",
+          "file": "util/mak/mak_test.go",
+          "anchor": "Set(&m, \"foo\", 42)",
+          "token": "Set",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "local-clock-interface",
+          "file": "ipn/ipnlocal/local.go",
+          "anchor": "tstime.Clock { return b.clock }",
+          "token": "Clock",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        }
+      ]
+    },
+    "kubernetes": {
+      "queries": [
+        {
+          "id": "api-pod-type",
+          "file": "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go",
+          "anchor": "func (in *Pod) DeepCopy() *Pod {",
+          "token": "Pod)",
+          "module": "staging/src/k8s.io/api",
+          "scope": "workspace",
+          "profiles": [
+            "staging-api"
+          ],
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "api-pod-deepcopy",
+          "file": "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go",
+          "anchor": "func (in *Pod) DeepCopy() *Pod {",
+          "token": "DeepCopy",
+          "module": "staging/src/k8s.io/api",
+          "scope": "workspace",
+          "profiles": [
+            "staging-api"
+          ],
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "api-runtime-object",
+          "file": "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go",
+          "anchor": "func (in *Pod) DeepCopyObject() runtime.Object {",
+          "token": "Object {",
+          "module": "staging/src/k8s.io/api",
+          "scope": "dependency",
+          "profiles": [
+            "staging-api"
+          ],
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "api-taint-string-test",
+          "file": "staging/src/k8s.io/api/core/v1/taint_test.go",
+          "anchor": "if tc.expectedString != tc.taint.ToString() {",
+          "token": "ToString",
+          "module": "staging/src/k8s.io/api",
+          "scope": "test",
+          "profiles": [
+            "staging-api"
+          ],
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "scheduler-pod-type",
+          "file": "pkg/scheduler/schedule_one.go",
+          "anchor": "func (sched *Scheduler) frameworkForPod(pod *v1.Pod) (framework.Framework, error)",
+          "token": "Pod)",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "scheduler-pod-deepcopy",
+          "file": "pkg/scheduler/schedule_one.go",
+          "anchor": "sched.SchedulingQueue.Update(ctx, assumedPod, cachedPod.DeepCopy())",
+          "token": "DeepCopy",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "scheduler-client-interface",
+          "file": "pkg/scheduler/schedule_one.go",
+          "anchor": "func updatePod(ctx context.Context, client clientset.Interface, apiCacher fwk.APICacher",
+          "token": "Interface",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "scheduler-object-metadata",
+          "file": "pkg/scheduler/schedule_one.go",
+          "anchor": "ObjectMeta: metav1.ObjectMeta{Namespace: pod.Namespace, Name: pod.Name, UID: pod.UID}",
+          "token": "ObjectMeta{",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "scheduler-vendor-klog",
+          "file": "pkg/scheduler/schedule_one.go",
+          "anchor": "logger := klog.FromContext(ctx)\n\tlogValues := []any{\"pod\", klog.KObj(pod)}",
+          "token": "FromContext",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "vendor-klog-origin",
+          "file": "vendor/k8s.io/klog/v2/contextual.go",
+          "anchor": "func FromContext(ctx context.Context) Logger {",
+          "token": "FromContext",
+          "module": ".",
+          "scope": "vendor-origin",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "deployment-api",
+          "file": "pkg/controller/deployment/deployment_controller.go",
+          "anchor": "enqueueDeployment func(deployment *apps.Deployment)",
+          "token": "Deployment)",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "deployment-cache-indexer",
+          "file": "pkg/controller/deployment/deployment_controller.go",
+          "anchor": "cache.Indexer\n",
+          "token": "Indexer",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "deployment-assertion",
+          "file": "pkg/controller/deployment/deployment_controller.go",
+          "anchor": "d := obj.(*apps.Deployment)",
+          "token": "Deployment",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "scheduler-state",
+          "file": "pkg/scheduler/framework/interface.go",
+          "anchor": "func NewDefaultNodeToStatus() *NodeToStatus",
+          "token": "NewDefaultNodeToStatus",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "scheduler-status-method",
+          "file": "pkg/scheduler/framework/interface.go",
+          "anchor": "func (m *NodeToStatus) Get(nodeName string) *fwk.Status",
+          "token": "Get",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "client-constructor",
+          "file": "staging/src/k8s.io/client-go/kubernetes/clientset.go",
+          "anchor": "func NewForConfig(c *rest.Config)",
+          "token": "NewForConfig",
+          "module": "staging/src/k8s.io/client-go",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "client-http-parameter",
+          "file": "staging/src/k8s.io/client-go/kubernetes/clientset.go",
+          "anchor": "func NewForConfigAndClient(c *rest.Config, httpClient *http.Client)",
+          "token": "Client)",
+          "module": "staging/src/k8s.io/client-go",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "client-discovery-field",
+          "file": "staging/src/k8s.io/client-go/kubernetes/clientset.go",
+          "anchor": "return c.DiscoveryClient",
+          "token": "DiscoveryClient",
+          "module": "staging/src/k8s.io/client-go",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "set-generic-constructor",
+          "file": "staging/src/k8s.io/apimachinery/pkg/util/sets/set.go",
+          "anchor": "func New[T comparable](items ...T) Set[T]",
+          "token": "New",
+          "module": "staging/src/k8s.io/apimachinery",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "set-generic-insert",
+          "file": "staging/src/k8s.io/apimachinery/pkg/util/sets/set.go",
+          "anchor": "func Insert[T comparable](set Set[T], items ...T)",
+          "token": "Insert",
+          "module": "staging/src/k8s.io/apimachinery",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "set-ordered-list",
+          "file": "staging/src/k8s.io/apimachinery/pkg/util/sets/set.go",
+          "anchor": "func List[T cmp.Ordered](s Set[T])",
+          "token": "Ordered",
+          "module": "staging/src/k8s.io/apimachinery",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "set-generic-test",
+          "file": "staging/src/k8s.io/apimachinery/pkg/util/sets/set_generic_test.go",
+          "anchor": "s := sets.New(\"a\", \"b\", \"c\")",
+          "token": "New",
+          "module": "staging/src/k8s.io/apimachinery",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        }
+      ]
+    },
+    "etcd": {
+      "queries": [
+        {
+          "id": "client-constructor",
+          "file": "client/v3/client.go",
+          "anchor": "func New(cfg Config) (*Client, error)",
+          "token": "New",
+          "module": "client/v3",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "client-grpc-dial-option",
+          "file": "client/v3/client.go",
+          "anchor": "var opts []grpc.DialOption",
+          "token": "DialOption",
+          "module": "client/v3",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "client-test-constructor",
+          "file": "client/v3/client_test.go",
+          "anchor": "return New(cfg)",
+          "token": "New",
+          "module": "client/v3",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "server-constructor",
+          "file": "server/etcdserver/server.go",
+          "anchor": "func NewServer(cfg config.ServerConfig)",
+          "token": "NewServer",
+          "module": "server",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "server-config",
+          "file": "server/etcdserver/server.go",
+          "anchor": "func NewServer(cfg config.ServerConfig)",
+          "token": "ServerConfig",
+          "module": "server",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "server-membership-backend",
+          "file": "server/etcdserver/server.go",
+          "anchor": "s.cluster.SetBackend(schema.NewMembershipBackend(lg, newbe))",
+          "token": "NewMembershipBackend",
+          "module": "server",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "transport-listener",
+          "file": "client/pkg/transport/listener.go",
+          "anchor": "func NewListener(addr, scheme string, tlsinfo *TLSInfo)",
+          "token": "NewListener",
+          "module": "client/pkg",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "transport-tls-option",
+          "file": "client/pkg/transport/listener.go",
+          "anchor": "return newListener(addr, scheme, WithTLSInfo(tlsinfo))",
+          "token": "WithTLSInfo",
+          "module": "client/pkg",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "transport-test-listener",
+          "file": "client/pkg/transport/transport_test.go",
+          "anchor": "ln, err := NewListener(\"127.0.0.1:0\", \"https\", &srvTLS)",
+          "token": "NewListener",
+          "module": "client/pkg",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "control-get-constructor",
+          "file": "etcdctl/ctlv3/command/get_command.go",
+          "anchor": "func NewGetCommand() *cobra.Command",
+          "token": "NewGetCommand",
+          "module": "etcdctl",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "control-get-parameters",
+          "file": "etcdctl/ctlv3/command/get_command.go",
+          "anchor": "func getGetOp(args []string) (string, []clientv3.OpOption)",
+          "token": "OpOption",
+          "module": "etcdctl",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "control-cobra-type",
+          "file": "etcdctl/ctlv3/command/get_command.go",
+          "anchor": "*cobra.Command {",
+          "token": "Command",
+          "module": "etcdctl",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        }
+      ]
+    },
+    "grafana": {
+      "queries": [
+        {
+          "id": "user-model",
+          "file": "pkg/services/user/model.go",
+          "anchor": "type User struct",
+          "token": "User",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "user-search-model",
+          "file": "pkg/services/user/model.go",
+          "anchor": "type UserSearchHitDTO struct",
+          "token": "UserSearchHitDTO",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "logger-constructor",
+          "file": "pkg/infra/log/log.go",
+          "anchor": "func New(ctx ...any) *ConcreteLogger",
+          "token": "New",
+          "module": "pkg/infra/log",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "logger-sdk-level",
+          "file": "pkg/infra/log/log.go",
+          "anchor": "initAppSDKLogger(logger, slog.LevelInfo)",
+          "token": "LevelInfo",
+          "module": "pkg/infra/log",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "logger-kit-adapter",
+          "file": "pkg/infra/log/log.go",
+          "anchor": "return newConcreteLogger(gokitlog.NewNopLogger())",
+          "token": "NewNopLogger",
+          "module": "pkg/infra/log",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "expression-node-interface",
+          "file": "pkg/expr/graph.go",
+          "anchor": "type Node interface",
+          "token": "Node",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "expression-graph-call",
+          "file": "pkg/expr/graph.go",
+          "anchor": "graph, err := s.buildGraph(ctx, req)",
+          "token": "buildGraph",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "expression-edges-method",
+          "file": "pkg/expr/graph.go",
+          "anchor": "s.buildGraphEdges(graph, registry, degraded)",
+          "token": "buildGraphEdges",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "settings-config-type",
+          "file": "pkg/setting/setting.go",
+          "anchor": "type Cfg struct",
+          "token": "Cfg",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "settings-constructor",
+          "file": "pkg/setting/setting.go",
+          "anchor": "func NewCfg() *Cfg",
+          "token": "NewCfg",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "settings-ini-import",
+          "file": "pkg/setting/setting.go",
+          "anchor": "userConfig, err := ini.Load(configFile)",
+          "token": "Load",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "settings-test-constructor",
+          "file": "pkg/setting/setting_folder_test.go",
+          "anchor": "cfg := NewCfg()",
+          "token": "NewCfg",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "settings-workspace-logger",
+          "file": "pkg/setting/setting.go",
+          "anchor": "Logger: log.New(\"settings\"),",
+          "token": "New",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "server-generated-routes-loader",
+          "file": "pkg/server/routes_loader.go",
+          "anchor": "if cloud, err := InitializeCloudRoutesLoader(",
+          "token": "InitializeCloudRoutesLoader",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition", "references"],
+          "includeDeclaration": true
+        }
+      ]
+    },
+    "x-tools-current": {
+      "queries": [
+        {
+          "id": "packages-loader",
+          "file": "go/packages/packages.go",
+          "anchor": "func Load(cfg *Config, patterns ...string)",
+          "token": "Load",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "packages-configuration",
+          "file": "go/packages/packages.go",
+          "anchor": "func Load(cfg *Config, patterns ...string)",
+          "token": "Config",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "packages-external-tests",
+          "file": "go/packages/packages_test.go",
+          "anchor": "initial, err := packages.Load(nil, \"hash\")",
+          "token": "Load",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "analysis-analyzer",
+          "file": "go/analysis/analysis.go",
+          "anchor": "type Analyzer struct",
+          "token": "Analyzer",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "analysis-pass",
+          "file": "go/analysis/analysis.go",
+          "anchor": "type Pass struct",
+          "token": "Pass",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "analysis-ast-dependency",
+          "file": "go/analysis/analysis.go",
+          "anchor": "*ast.File    // the abstract syntax tree",
+          "token": "File",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "ssa-program",
+          "file": "go/ssa/ssa.go",
+          "anchor": "type Program struct",
+          "token": "Program",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "ssa-function",
+          "file": "go/ssa/ssa.go",
+          "anchor": "type Function struct",
+          "token": "Function",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "ssa-types-dependency",
+          "file": "go/ssa/ssa.go",
+          "anchor": "map[*types.Package]",
+          "token": "Package",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "gopls-cache-constructor",
+          "file": "gopls/internal/cache/cache.go",
+          "anchor": "func New(store *memoize.Store)",
+          "token": "New",
+          "module": "gopls",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "gopls-definition",
+          "file": "gopls/internal/golang/definition.go",
+          "anchor": "func Definition(ctx context.Context, snapshot *cache.Snapshot",
+          "token": "Definition",
+          "module": "gopls",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "gopls-snapshot-use",
+          "file": "gopls/internal/golang/definition.go",
+          "anchor": "func Definition(ctx context.Context, snapshot *cache.Snapshot",
+          "token": "Snapshot",
+          "module": "gopls",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        }
+      ]
+    },
+    "prometheus": {
+      "queries": [
+        {
+          "id": "label-field-type",
+          "file": "model/labels/labels_common.go",
+          "anchor": "type Label struct",
+          "token": "Label",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "label-name-field",
+          "file": "model/labels/labels_common.go",
+          "anchor": "strconv.AppendQuote(b.AvailableBuffer(), l.Name)",
+          "token": "Name",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "label-quote-library",
+          "file": "model/labels/labels_common.go",
+          "anchor": "strconv.AppendQuote(b.AvailableBuffer(), l.Value)",
+          "token": "AppendQuote",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "engine-constructor",
+          "file": "promql/engine.go",
+          "anchor": "func NewEngine(opts EngineOpts)",
+          "token": "NewEngine",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "engine-queryable",
+          "file": "promql/engine.go",
+          "anchor": "func (ng *Engine) NewInstantQuery(ctx context.Context, q storage.Queryable",
+          "token": "Queryable",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "engine-test-constructor",
+          "file": "promql/engine_test.go",
+          "anchor": "engine := promql.NewEngine(promql.EngineOpts{\n\t\tMaxSamples:    1000000,",
+          "token": "NewEngine",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "tsdb-database",
+          "file": "tsdb/db.go",
+          "anchor": "type DB struct",
+          "token": "DB",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "tsdb-labels-type",
+          "file": "tsdb/db.go",
+          "anchor": "func (a dbAppender) GetRef(lset labels.Labels",
+          "token": "Labels",
+          "module": ".",
+          "scope": "platform",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "config-file-loader",
+          "file": "config/config.go",
+          "anchor": "func LoadFile(filename string, agentMode bool, logger *slog.Logger)",
+          "token": "LoadFile",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "config-yaml-dependency",
+          "file": "config/config.go",
+          "anchor": "err := yaml.UnmarshalStrict([]byte(s), cfg)",
+          "token": "UnmarshalStrict",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "storage-queryable-interface",
+          "file": "storage/interface.go",
+          "anchor": "type Queryable interface",
+          "token": "Queryable",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "storage-matcher-parameter",
+          "file": "storage/interface.go",
+          "anchor": "Select(ctx context.Context, sortSeries bool, hints *SelectHints, matchers ...*labels.Matcher) SeriesSet",
+          "token": "Matcher",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "prometheus-label-implementation",
+          "file": "cmd/prometheus/main.go",
+          "anchor": "features.Enable(features.Prometheus, labels.ImplementationName)",
+          "token": "ImplementationName",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "promql-generated-parser",
+          "file": "promql/parser/parse.go",
+          "anchor": "yyParser yyParserImpl",
+          "token": "yyParserImpl",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition", "references"],
+          "includeDeclaration": true
+        }
+      ]
+    },
+    "cilium": {
+      "queries": [
+        {
+          "id": "bpf-map-type",
+          "file": "pkg/bpf/bpfmap.go",
+          "anchor": "type MapOut[T any] struct",
+          "token": "MapOut",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "bpf-map-constructor",
+          "file": "pkg/bpf/bpfmap.go",
+          "anchor": "func NewMapOut[T any](m T)",
+          "token": "NewMapOut",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "bpf-generic-map-test",
+          "file": "pkg/bpf/bpfmap_test.go",
+          "anchor": "return NewMapOut(t1{})",
+          "token": "NewMapOut",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "option-config-type",
+          "file": "pkg/option/config.go",
+          "anchor": "type DaemonConfig struct",
+          "token": "DaemonConfig",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "option-routing-method",
+          "file": "pkg/option/config.go",
+          "anchor": "func (c *DaemonConfig) RequiresNativeRouting()",
+          "token": "RequiresNativeRouting",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "option-netip-dependency",
+          "file": "pkg/option/config.go",
+          "anchor": "func (c *DaemonConfig) IsExcludedLocalAddress(addr netip.Addr)",
+          "token": "Addr)",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "option-test-config",
+          "file": "pkg/option/config_test.go",
+          "anchor": "\tvalid1 := &DaemonConfig{",
+          "token": "DaemonConfig",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "k8s-endpoint-type",
+          "file": "pkg/k8s/endpoints.go",
+          "anchor": "type Endpoints struct",
+          "token": "Endpoints",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "k8s-endpoint-id",
+          "file": "pkg/k8s/endpoints.go",
+          "anchor": "func ParseEndpointSliceID(es endpointSlice)",
+          "token": "ParseEndpointSliceID",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "k8s-generated-protocol",
+          "file": "pkg/k8s/endpoints.go",
+          "anchor": "case slim_corev1.ProtocolTCP:",
+          "token": "ProtocolTCP",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "endpoint-object",
+          "file": "pkg/endpoint/endpoint.go",
+          "anchor": "type Endpoint struct",
+          "token": "Endpoint",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "endpoint-security-identity",
+          "file": "pkg/endpoint/endpoint.go",
+          "anchor": "func (e *Endpoint) GetSecurityIdentity() (*identity.Identity, error)",
+          "token": "GetSecurityIdentity",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "k8s-generated-backend-copy",
+          "file": "pkg/k8s/endpoints_test.go",
+          "anchor": "be = be.DeepCopy()",
+          "token": "DeepCopy",
+          "module": ".",
+          "scope": "test",
+          "operations": ["definition", "references"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "k8s-vendor-runtime-object",
+          "file": "pkg/k8s/zz_generated.deepcopy.go",
+          "anchor": "func (in *Endpoints) DeepCopyObject() runtime.Object {",
+          "token": "Object {",
+          "module": ".",
+          "scope": "dependency",
+          "operations": ["definition"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "endpoint-generated-model",
+          "file": "pkg/endpoint/api.go",
+          "anchor": "func (e *Endpoint) GetModelRLocked() *models.Endpoint {",
+          "token": "Endpoint {",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "vendor-runtime-object-origin",
+          "file": "vendor/k8s.io/apimachinery/pkg/runtime/interfaces.go",
+          "anchor": "type Object interface {",
+          "token": "Object",
+          "module": ".",
+          "scope": "vendor-origin",
+          "operations": ["definition", "references"],
+          "includeDeclaration": true
+        }
+      ]
+    },
+    "go-ethereum": {
+      "queries": [
+        {
+          "id": "crypto-ecrecover",
+          "file": "core/types/transaction_signing.go",
+          "anchor": "pub, err := crypto.Ecrecover(sighash[:], sig)",
+          "token": "Ecrecover",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "crypto-public-key-recovery",
+          "file": "crypto/crypto_test.go",
+          "anchor": "recoveredPub2, err := SigToPub(msg, sig)",
+          "token": "SigToPub",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "crypto-verify-signature",
+          "file": "crypto/signature_test.go",
+          "anchor": "if !VerifySignature(testpubkeyc, testmsg, sig) {",
+          "token": "VerifySignature",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "kzg-commitment-wrapper",
+          "file": "crypto/kzg4844/kzg4844.go",
+          "anchor": "return ckzgBlobToCommitment(blob)",
+          "token": "ckzgBlobToCommitment",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "secp256k1-cgo-wrapper",
+          "file": "crypto/recover_cgo.go",
+          "anchor": "return secp256k1.VerifySignature(pubkey, digestHash, signature)",
+          "token": "VerifySignature",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true,
+          "profiles": [
+            "native-cgo",
+            "native-cgo-ckzg"
+          ]
+        },
+        {
+          "id": "crypto-ecdsa-conversion",
+          "file": "crypto/crypto.go",
+          "anchor": "func ToECDSA(d []byte) (*ecdsa.PrivateKey, error)",
+          "token": "ToECDSA",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "crypto-ecdsa-dependency",
+          "file": "crypto/crypto.go",
+          "anchor": "func ToECDSA(d []byte) (*ecdsa.PrivateKey, error)",
+          "token": "PrivateKey",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "crypto-address-type",
+          "file": "crypto/crypto.go",
+          "anchor": "b common.Address, nonce uint64",
+          "token": "Address",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "block-header",
+          "file": "core/types/block.go",
+          "anchor": "type Header struct",
+          "token": "Header",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "block-constructor",
+          "file": "core/types/block.go",
+          "anchor": "func NewBlock(header *Header, body *Body, receipts []*Receipt, hasher ListHasher)",
+          "token": "NewBlock",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "transaction-crypto-platform",
+          "file": "core/types/transaction_signing.go",
+          "anchor": "sig, err := crypto.Sign(h[:], prv)",
+          "token": "Sign",
+          "module": ".",
+          "scope": "platform",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "hash-conversion",
+          "file": "common/types.go",
+          "anchor": "func BytesToHash(b []byte) Hash",
+          "token": "BytesToHash",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "hash-conversion-test",
+          "file": "common/types_test.go",
+          "anchor": "hash := BytesToHash(bytes)",
+          "token": "BytesToHash",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "eth-client-constructor",
+          "file": "ethclient/ethclient.go",
+          "anchor": "func NewClient(c *rpc.Client)",
+          "token": "NewClient",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "eth-client-rpc-type",
+          "file": "ethclient/ethclient.go",
+          "anchor": "func NewClient(c *rpc.Client)",
+          "token": "Client)",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "evm-runtime-type",
+          "file": "core/vm/evm.go",
+          "anchor": "type EVM struct",
+          "token": "EVM",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "evm-chain-config",
+          "file": "core/vm/evm.go",
+          "anchor": "chainConfig *params.ChainConfig, config",
+          "token": "ChainConfig",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        }
+      ]
+    },
+    "hugo": {
+      "queries": [
+        {
+          "id": "hugo-default-config",
+          "file": "hugolib/config.go",
+          "anchor": "func DefaultConfig() *allconfig.Config",
+          "token": "DefaultConfig",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "hugo-config-loader",
+          "file": "hugolib/config.go",
+          "anchor": "all, err := allconfig.LoadConfig(allconfig.ConfigSourceDescriptor",
+          "token": "LoadConfig",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "resource-spec",
+          "file": "resources/resource_spec.go",
+          "anchor": "type Spec struct",
+          "token": "Spec",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "resource-spec-constructor",
+          "file": "resources/resource_spec.go",
+          "anchor": "func NewSpec(",
+          "token": "NewSpec",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "resource-publish-interface",
+          "file": "resources/resource.go",
+          "anchor": "_ resource.Resource                  = (*genericResource)(nil)",
+          "token": "genericResource",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "reader-interface",
+          "file": "common/hugio/readers.go",
+          "anchor": "type ReadSeekCloser interface",
+          "token": "ReadSeekCloser",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "reader-seeker-constructor",
+          "file": "common/hugio/readers.go",
+          "anchor": "func NewReadSeekerNoOpCloser(r io.ReadSeeker) ReadSeekCloser",
+          "token": "NewReadSeekerNoOpCloser",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "reader-stdlib-interface",
+          "file": "common/hugio/readers.go",
+          "anchor": "func ToSizeReader(r io.Reader)",
+          "token": "Reader)",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "config-provider-interface",
+          "file": "config/configProvider.go",
+          "anchor": "type Provider interface",
+          "token": "Provider",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "config-provider-constructor",
+          "file": "config/defaultConfigProvider.go",
+          "anchor": "func New() Provider",
+          "token": "New",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "config-provider-test",
+          "file": "config/configProvider_test.go",
+          "anchor": "cfg := New()",
+          "token": "New",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "template-runtime-interface",
+          "file": "tpl/template.go",
+          "anchor": "type Template interface",
+          "token": "Template",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "hugo-deploy-command",
+          "file": "commands/commands.go",
+          "anchor": "newDeployCommand(),",
+          "token": "newDeployCommand",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition", "references"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "hugo-wasm-webp",
+          "file": "internal/warpc/warpc.go",
+          "anchor": "webpOpts.Main = Binary{Name: \"webp\", Data: webpWasm}",
+          "token": "webpWasm",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition"],
+          "includeDeclaration": true
+        }
+      ]
+    }
+  }
+}

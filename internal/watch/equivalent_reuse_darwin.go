@@ -154,8 +154,10 @@ func (proof *bulkDirectoryProof) cloneEquivalentTree(ctx context.Context, direct
 	}
 	if len(proof.seen) < (len(manifest.nodes)+63)/64 {
 		proof.seen = make([]uint64, (len(manifest.nodes)+63)/64)
-		proof.dirDev = make([]uint32, len(manifest.nodes))
-		proof.dirIno = make([]uint64, len(manifest.nodes))
+	}
+	if len(proof.dirDev) < manifest.directories {
+		proof.dirDev = make([]uint32, manifest.directories)
+		proof.dirIno = make([]uint64, manifest.directories)
 	}
 	stream, err := directory.Open(".")
 	if err != nil {
@@ -188,7 +190,7 @@ func (proof *bulkDirectoryProof) walkEquivalent(ctx context.Context, directory *
 		}
 		childNode := manifest.nodes[child]
 		nested, childInfo, openErr := openBulkDirectory(directory, childNode.path[childNode.nameOffset:])
-		if openErr != nil || childInfo.Mode() != entry.Mode || !proof.sameDeepDirectory(int(child), childInfo) ||
+		if openErr != nil || childInfo.Mode() != entry.Mode || !proof.sameDeepDirectory(childNode.directory, childInfo) ||
 			!proof.walkEquivalent(ctx, nested, childInfo, manifest, entries, int(child), cutoff) {
 			if nested != nil {
 				if nested.Close() != nil {
@@ -285,7 +287,8 @@ func (proof *bulkDirectoryProof) captureEquivalentRecord(record []byte, field in
 		if objectType != 2 {
 			return false
 		}
-		proof.dirDev[child], proof.dirIno[child] = device, inode
+		directory := manifest.nodes[child].directory
+		proof.dirDev[directory], proof.dirIno[directory] = device, inode
 		entry.DirectoryIdentity = fmt.Sprintf("%x:%x:%d:%d", device, inode, bornSeconds, bornNanos)
 		entry.ReuseIdentity = darwinReuseKey(device, inode, bornSeconds, bornNanos, generation)
 		entries[manifest.nodes[child].path] = entry

@@ -1,0 +1,90 @@
+name: Acceptance smoke
+
+# PR tier of the real-codebase acceptance campaign (#239, #240). It runs the
+# pinned Ptah and Tailscale controls through the campaign driver: sources and
+# public module inputs are prepared first, then the private gopls oracle and the
+# candidate indexed frontend answer the same frozen queries offline. The full
+# campaign runs from a separate scheduled and manual workflow.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/acceptance-smoke.yml
+      - cmd/**
+      - internal/**
+      - patches/**
+      - go.mod
+      - go.sum
+      - tools/versions.env
+      - Makefile
+      - scripts/acceptance_*.py
+      - scripts/build-backend.py
+      - scripts/check-go.sh
+      - scripts/oracle_test_scope.py
+      - scripts/scale*.py
+      - scripts/darwin_process_tree.py
+      - scripts/shared_index_oracle.py
+      - research/qualification/acceptance-*.json
+      - research/qualification/fixture-inputs/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Pinned Ptah and Tailscale smoke on Linux amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Read the preferred Go toolchain
+        id: toolchain
+        run: |
+          python3 - <<'PYTHON'
+          import os, pathlib, re
+          module = pathlib.Path("go.mod").read_text(encoding="utf-8")
+          preferred = re.search(r"^toolchain go([0-9.]+)$", module, re.MULTILINE).group(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"preferred={preferred}\n")
+          PYTHON
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: ${{ steps.toolchain.outputs.preferred }}
+          cache-dependency-path: |
+            go.sum
+            tools/versions.env
+            patches/gopls-v0.24.0-private-mcp.patch
+      - name: Build the qualified private backend and the candidate broker
+        run: make private-backend build
+      - name: Answer the frozen queries through the oracle and the candidate
+        run: |
+          mkdir -p .artifacts/acceptance-smoke
+          git rev-parse HEAD > .artifacts/acceptance-smoke/revision.txt
+          backend="$PWD/.tools/private-gopls/gopls"
+          common=(--go "$(go env GOROOT)/bin/go" --broker "$PWD/bin/goplsd" --backend "$backend"
+            --backend-manifest "$backend.manifest.json" --timeout 180)
+          # Analysis target and host are independent. The Windows lane keeps
+          # Tailscale's platform-selected source apart from the Linux one.
+          rc=0
+          python3 scripts/shared_index_oracle.py campaign-smoke "${common[@]}" \
+            --output .artifacts/acceptance-smoke/linux-amd64.json || rc=$?
+          python3 scripts/shared_index_oracle.py campaign-smoke "${common[@]}" \
+            --corpus tailscale --target windows/amd64 \
+            --output .artifacts/acceptance-smoke/windows-amd64.json || rc=$?
+          exit "$rc"
+      - name: Preserve smoke evidence including unsuccessful cells
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: acceptance-smoke-evidence
+          path: .artifacts/acceptance-smoke
+          if-no-files-found: ignore
+          retention-days: 90

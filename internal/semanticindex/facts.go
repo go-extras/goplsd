@@ -942,10 +942,6 @@ func (m methodIndex) corresponding(selected methodFact, accepts func(string) boo
 		if !candidate.receiver.searchCandidate {
 			continue
 		}
-		if reason := firstMethodRefusal(candidate.descriptor.refusal, selected.descriptor.refusal); reason != methodSupported {
-			refusal = firstMethodRefusal(refusal, reason)
-			continue
-		}
 		corresponding, reason := selectedMethodsCorrespond(selected, candidate)
 		refusal = firstMethodRefusal(refusal, reason)
 		if corresponding {
@@ -993,16 +989,18 @@ func methodSetImplementsWithSelection(concrete, contract *receiverMethodSet, con
 	if concrete == nil || contract == nil || !contract.isInterface {
 		return false, methodSupported
 	}
-	if reason := firstMethodRefusal(concrete.refusal, contract.refusal); reason != methodSupported {
-		return false, reason
-	}
+	// A definite mismatch rules out correspondence even when another
+	// part of the method set cannot be represented in a saved artifact.
+	refusal := firstMethodRefusal(concrete.refusal, contract.refusal)
 	var matcher methodfingerprint.Matcher
-	if concreteSelected != nil && contractSelected != nil &&
-		!methodDescriptorsMatchWith(&matcher, concreteSelected, contractSelected) {
-		return false, methodSupported
+	if concreteSelected != nil && contractSelected != nil {
+		reason := firstMethodRefusal(concreteSelected.refusal, contractSelected.refusal)
+		if reason == methodSupported && !methodDescriptorsMatchWith(&matcher, concreteSelected, contractSelected) {
+			return false, methodSupported
+		}
+		refusal = firstMethodRefusal(refusal, reason)
 	}
 	concreteAt := 0
-	refusal := methodSupported
 	for _, required := range contract.methods {
 		for concreteAt < len(concrete.methods) && concrete.methods[concreteAt].id < required.id {
 			concreteAt++

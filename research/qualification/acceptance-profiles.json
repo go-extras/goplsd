@@ -1,0 +1,367 @@
+{
+  "format": 1,
+  "defaults": {
+    "target": "linux/amd64",
+    "sdk": "go1.27.4",
+    "moduleMode": "readonly",
+    "indexTests": true,
+    "cgo": false,
+    "tags": []
+  },
+  "corpora": {
+    "ptah-current": {
+      "released": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {
+          "provider-protocol-sentinel": ["modcache", "ptah.run/provider-sdk@v0.49.0/provider/provider.go"],
+          "postgres-dependency-scan": ["modcache", "ptah.run/sqlsyntax@v0.2.0/pgsyntax/pgsyntax.go"]
+        }
+      },
+      "provider-sdk": {"root": "provider-sdk", "workspace": "off", "selection": "anchor-packages"}
+    },
+    "kubernetes": {
+      "staging-api": {
+        "root": "staging/src/k8s.io/api", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {
+          "api-pod-type": ["checkout", "core/v1/types.go"],
+          "api-pod-deepcopy": ["checkout", "core/v1/zz_generated.deepcopy.go"],
+          "api-runtime-object": ["repository", "staging/src/k8s.io/apimachinery/pkg/runtime/interfaces.go"],
+          "api-taint-string-test": ["checkout", "core/v1/taint.go"]
+        }
+      },
+      "staging-vendor": {
+        "root": ".", "workspace": "committed", "selection": "main-modules", "moduleMode": "vendor",
+        "definitionFiles": {
+          "deployment-api": ["checkout", "staging/src/k8s.io/api/apps/v1/types.go"],
+          "scheduler-pod-type": ["checkout", "staging/src/k8s.io/api/core/v1/types.go"],
+          "scheduler-pod-deepcopy": ["checkout", "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go"],
+          "scheduler-client-interface": ["checkout", "staging/src/k8s.io/client-go/kubernetes/clientset.go"],
+          "scheduler-object-metadata": ["checkout", "staging/src/k8s.io/apimachinery/pkg/apis/meta/v1/types.go"],
+          "scheduler-vendor-klog": ["checkout", "vendor/k8s.io/klog/v2/contextual.go"]
+        },
+        "indexedRefusals": {"vendor-klog-origin": "unsupported_index_query"}
+      },
+      "staging-vendor-without-tests": {
+        "root": ".", "workspace": "committed", "selection": "main-modules", "moduleMode": "vendor",
+        "indexTests": false,
+        "definitionFiles": {
+          "deployment-api": ["checkout", "staging/src/k8s.io/api/apps/v1/types.go"],
+          "scheduler-pod-type": ["checkout", "staging/src/k8s.io/api/core/v1/types.go"],
+          "scheduler-pod-deepcopy": ["checkout", "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go"],
+          "scheduler-client-interface": ["checkout", "staging/src/k8s.io/client-go/kubernetes/clientset.go"],
+          "scheduler-object-metadata": ["checkout", "staging/src/k8s.io/apimachinery/pkg/apis/meta/v1/types.go"],
+          "scheduler-vendor-klog": ["checkout", "vendor/k8s.io/klog/v2/contextual.go"]
+        },
+        "indexedRefusals": {"vendor-klog-origin": "unsupported_index_query", "set-generic-test": "unsupported_index_query"},
+        "hybridRefusals": {"set-generic-test": "unsupported_index_query"}
+      }
+    },
+    "etcd": {
+      "committed-workspace": {
+        "root": ".", "workspace": "committed", "selection": "anchor-packages",
+        "definitionFiles": {"control-get-parameters": ["checkout", "client/v3/op.go"]}
+      }
+    },
+    "grafana": {
+      "committed-workspace": {
+        "root": ".", "workspace": "committed", "selection": "main-modules",
+        "maxInventoryBytes": 805306368,
+        "definitionFiles": {
+          "settings-workspace-logger": ["checkout", "pkg/infra/log/log.go"],
+          "server-generated-routes-loader": ["checkout", "pkg/server/wire_gen.go"]
+        }
+      },
+      "filtered-workspace": {
+        "root": ".", "workspace": "committed", "selection": "main-modules",
+        "maxInventoryBytes": 805306368,
+        "directoryFilters": ["-public/app/features"],
+        "definitionFiles": {
+          "settings-workspace-logger": ["checkout", "pkg/infra/log/log.go"],
+          "server-generated-routes-loader": ["checkout", "pkg/server/wire_gen.go"]
+        }
+      },
+      "logger-module": {
+        "root": "pkg/infra/log", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {"logger-constructor": ["checkout", "log.go"]}
+      }
+    },
+    "x-tools-current": {
+      "tools": {"root": ".", "workspace": "off", "selection": "anchor-packages"},
+      "tools-without-tests": {
+        "root": ".",
+        "workspace": "off",
+        "selection": "anchor-packages",
+        "indexTests": false,
+        "indexedRefusals": {"packages-external-tests": "unsupported_index_query"},
+        "hybridRefusals": {"packages-external-tests": "unsupported_index_query"}
+      },
+      "gopls-source": {"root": "gopls", "workspace": "off", "selection": "anchor-packages"}
+    },
+    "prometheus": {
+      "string-labels": {
+        "root": ".", "workspace": "committed", "selection": "main-modules",
+        "definitionFiles": {
+          "tsdb-labels-type": ["checkout", "model/labels/labels_stringlabels.go"],
+          "prometheus-label-implementation": ["checkout", "model/labels/labels_stringlabels.go"],
+          "promql-generated-parser": ["checkout", "promql/parser/generated_parser.y.go"]
+        }
+      },
+      "string-labels-without-tests": {
+        "root": ".", "workspace": "committed", "selection": "main-modules", "indexTests": false,
+        "definitionFiles": {
+          "tsdb-labels-type": ["checkout", "model/labels/labels_stringlabels.go"],
+          "prometheus-label-implementation": ["checkout", "model/labels/labels_stringlabels.go"],
+          "promql-generated-parser": ["checkout", "promql/parser/generated_parser.y.go"]
+        },
+        "indexedRefusals": {"engine-test-constructor": "unsupported_index_query"},
+        "hybridRefusals": {"engine-test-constructor": "unsupported_index_query"}
+      },
+      "slice-labels": {
+        "root": ".", "workspace": "committed", "selection": "main-modules", "tags": ["slicelabels"],
+        "definitionFiles": {
+          "tsdb-labels-type": ["checkout", "model/labels/labels_slicelabels.go"],
+          "prometheus-label-implementation": ["checkout", "model/labels/labels_slicelabels.go"],
+          "promql-generated-parser": ["checkout", "promql/parser/generated_parser.y.go"]
+        }
+      },
+      "dedupe-labels": {
+        "root": ".", "workspace": "committed", "selection": "main-modules", "tags": ["dedupelabels"],
+        "definitionFiles": {
+          "tsdb-labels-type": ["checkout", "model/labels/labels_dedupelabels.go"],
+          "prometheus-label-implementation": ["checkout", "model/labels/labels_dedupelabels.go"],
+          "promql-generated-parser": ["checkout", "promql/parser/generated_parser.y.go"]
+        }
+      }
+    },
+    "cilium": {
+      "linux-vendor": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "moduleMode": "vendor", "tags": ["osusergo"],
+        "definitionFiles": {
+          "k8s-generated-backend-copy": ["checkout", "pkg/k8s/zz_generated.deepcopy.go"],
+          "k8s-vendor-runtime-object": ["checkout", "vendor/k8s.io/apimachinery/pkg/runtime/interfaces.go"],
+          "endpoint-generated-model": ["checkout", "api/v1/models/endpoint.go"]
+        },
+        "indexedRefusals": {"vendor-runtime-object-origin": "unsupported_index_query"}
+      }
+    },
+    "tailscale": {
+      "linux-amd64": {
+        "root": ".", "workspace": "off", "selection": "main-modules",
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": true},
+            "imports": {"tailscale.com/feature/ssh": true}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_enabled.go"]
+        }
+      },
+      "linux-arm64": {
+        "root": ".", "workspace": "off", "selection": "main-modules", "target": "linux/arm64",
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": true},
+            "imports": {"tailscale.com/feature/ssh": true}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_enabled.go"]
+        }
+      },
+      "darwin-amd64": {
+        "root": ".", "workspace": "off", "selection": "main-modules", "target": "darwin/amd64",
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": true},
+            "imports": {"tailscale.com/feature/ssh": true}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_enabled.go"]
+        }
+      },
+      "darwin-arm64": {
+        "root": ".", "workspace": "off", "selection": "main-modules", "target": "darwin/arm64",
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": true},
+            "imports": {"tailscale.com/feature/ssh": true}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_enabled.go"]
+        }
+      },
+      "windows-amd64": {
+        "root": ".", "workspace": "off", "selection": "main-modules", "target": "windows/amd64",
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": false},
+            "imports": {"tailscale.com/feature/ssh": false}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_windows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_enabled.go"]
+        }
+      },
+      "no-ssh": {
+        "root": ".", "workspace": "off", "selection": "main-modules", "tags": ["ts_omit_ssh"],
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": false},
+            "imports": {"tailscale.com/feature/ssh": false}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_disabled.go"]
+        }
+      }
+    },
+    "go-ethereum": {
+      "pure-go": {
+        "root": ".",
+        "workspace": "off",
+        "selection": "anchor-packages",
+        "embedFiles": {
+          "github.com/ethereum/go-ethereum/crypto/kzg4844": [
+            "trusted_setup.json"
+          ]
+        },
+        "definitionFiles": {
+          "crypto-ecrecover": [
+            "checkout",
+            "crypto/recover_nocgo.go"
+          ],
+          "crypto-public-key-recovery": [
+            "checkout",
+            "crypto/recover_nocgo.go"
+          ],
+          "crypto-verify-signature": [
+            "checkout",
+            "crypto/recover_nocgo.go"
+          ],
+          "kzg-commitment-wrapper": [
+            "checkout",
+            "crypto/kzg4844/kzg4844_ckzg_nocgo.go"
+          ]
+        }
+      },
+      "native-cgo": {
+        "root": ".",
+        "workspace": "off",
+        "selection": "anchor-packages",
+        "target": "host",
+        "cgo": true,
+        "cgoCompilePackages": ["crypto", "crypto/kzg4844"],
+        "embedFiles": {
+          "github.com/ethereum/go-ethereum/crypto/kzg4844": [
+            "trusted_setup.json"
+          ]
+        },
+        "definitionFiles": {
+          "crypto-ecrecover": [
+            "checkout",
+            "crypto/recover_cgo.go"
+          ],
+          "crypto-public-key-recovery": [
+            "checkout",
+            "crypto/recover_cgo.go"
+          ],
+          "crypto-verify-signature": [
+            "checkout",
+            "crypto/recover_cgo.go"
+          ],
+          "kzg-commitment-wrapper": [
+            "checkout",
+            "crypto/kzg4844/kzg4844_ckzg_nocgo.go"
+          ],
+          "secp256k1-cgo-wrapper": [
+            "checkout",
+            "crypto/secp256k1/secp256.go"
+          ]
+        },
+        "indexedAdmission": "unsupported_index_profile",
+        "hybridRefusals": {
+          "crypto-ecdsa-dependency": "permission_denied"
+        }
+      },
+      "native-cgo-ckzg": {
+        "root": ".",
+        "workspace": "off",
+        "selection": "anchor-packages",
+        "target": "host",
+        "cgo": true,
+        "cgoCompilePackages": ["crypto", "crypto/kzg4844"],
+        "tags": [
+          "ckzg"
+        ],
+        "embedFiles": {
+          "github.com/ethereum/go-ethereum/crypto/kzg4844": [
+            "trusted_setup.json"
+          ]
+        },
+        "definitionFiles": {
+          "crypto-ecrecover": [
+            "checkout",
+            "crypto/recover_cgo.go"
+          ],
+          "crypto-public-key-recovery": [
+            "checkout",
+            "crypto/recover_cgo.go"
+          ],
+          "crypto-verify-signature": [
+            "checkout",
+            "crypto/recover_cgo.go"
+          ],
+          "kzg-commitment-wrapper": [
+            "checkout",
+            "crypto/kzg4844/kzg4844_ckzg_cgo.go"
+          ],
+          "secp256k1-cgo-wrapper": [
+            "checkout",
+            "crypto/secp256k1/secp256.go"
+          ]
+        },
+        "indexedAdmission": "unsupported_index_profile",
+        "hybridRefusals": {
+          "crypto-ecdsa-dependency": "permission_denied"
+        }
+      }
+    },
+    "hugo": {
+      "default": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {
+          "hugo-deploy-command": ["checkout", "commands/deploy_off.go"],
+          "hugo-wasm-webp": ["checkout", "internal/warpc/warpc.go"]
+        },
+        "embedFiles": {
+          "github.com/gohugoio/hugo/internal/warpc": ["wasm/avif.wasm", "wasm/quickjs.wasm", "wasm/renderkatex.wasm", "wasm/webp.wasm"]
+        }
+      },
+      "deploy": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["withdeploy"],
+        "definitionFiles": {
+          "hugo-deploy-command": ["checkout", "commands/deploy.go"],
+          "hugo-wasm-webp": ["checkout", "internal/warpc/warpc.go"]
+        },
+        "embedFiles": {
+          "github.com/gohugoio/hugo/internal/warpc": ["wasm/avif.wasm", "wasm/quickjs.wasm", "wasm/renderkatex.wasm", "wasm/webp.wasm"]
+        }
+      }
+    }
+  }
+}

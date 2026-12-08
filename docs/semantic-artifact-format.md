@@ -63,7 +63,8 @@ The body holds, in order:
 
 The method index writes each method descriptor and each receiver method set
 once, in the order of first use, and the facts and memberships refer to them
-by position. A restored index therefore shares them as a built one does.
+by position. Each receiver stores its method descriptors in strictly increasing
+method ID order. A restored index shares these records as a built one does.
 
 Only the postings layout, which the product uses, is represented. Encoding
 the plain or the uncompressed dense layout of the tests fails.

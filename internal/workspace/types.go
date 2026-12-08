@@ -106,7 +106,7 @@ func (c Context) MatchesRegistration(p project.Project) bool {
 // HasDirectGoSDK reports whether indexed resolution verified the actual Go
 // executable and its SDK defaults. Wrappers use ordinary resolution.
 func (c Context) HasDirectGoSDK() bool {
-	return c.evidence != nil && c.evidence.sdk.version == c.Profile.GoVersion
+	return c.WorkspaceFile == "" && len(c.Profile.Settings) == 0 && c.evidence != nil && c.evidence.sdk.version == c.Profile.GoVersion
 }
 
 // Inspection returns a detached status view with arbitrary build inputs

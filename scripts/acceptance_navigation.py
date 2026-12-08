@@ -1,0 +1,326 @@
+"""Compare exact saved-file navigation through the oracle and broker."""
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import tempfile
+
+import acceptance_guard
+import scale
+import shared_index_oracle as oracle
+
+
+class CandidateFailure(ValueError):
+    """The selected candidate failed after source and oracle preflight."""
+
+
+def native_tools(go, backend, path):
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    digest = scale.digest(backend)
+    patch = oracle.BASE_MANIFEST.parents[2] / "patches/gopls-v0.24.0-private-mcp.patch"
+    if (manifest.get("format") != 1 or manifest.get("binarySHA256") != digest
+            or manifest.get("patchSHA256") != scale.digest(patch) or "-goplsd." not in manifest.get("variant", "")):
+        raise ValueError("private gopls does not match the pinned backend manifest")
+    return {"backendSHA256": digest, "backendManifestSHA256": scale.digest(path),
+            "sdkSHA256": scale.digest(go), "goVersion": scale.run(go, "version")}
+
+
+def normalized_locations(scope, selected, response):
+    if isinstance(response, dict):
+        response = [response]
+    if not isinstance(response, list) or not response:
+        raise ValueError("missing required native navigation answer")
+    locations = set()
+    for item in response:
+        path = oracle.location_path(item)
+        physical = path.resolve(strict=True)
+        identity = scope.root_relative(physical)
+        if identity not in selected or (path != physical and scope.selected_aliases.get(path) != physical):
+            raise ValueError("native location outside selected source files")
+        interval = item.get("targetSelectionRange") or item["range"]
+        lines = physical.read_text(encoding="utf-8").split("\n")
+        start = oracle.checked_position(interval["start"], lines)
+        end = oracle.checked_position(interval["end"], lines)
+        if start >= end:
+            raise ValueError("invalid native symbol span")
+        for line, column in (start, end):
+            try:
+                lines[line].encode("utf-16-le")[:2 * column].decode("utf-16-le")
+            except UnicodeDecodeError as error:
+                raise ValueError("native range splits a UTF-16 surrogate pair") from error
+        locations.add((*identity, *start, *end))
+    return sorted(locations)
+
+
+def query(peer, root, spec, scope, selected, trace=None):
+    filename = root / spec["file"]
+    if scope.identify(filename) not in selected:
+        raise ValueError(f"query is outside the selected source profile: {spec['id']}")
+    _, position = oracle.query_point(root, spec)
+    params = {"textDocument": {"uri": filename.as_uri()}, "position": position}
+    answers = {}
+    for operation in spec["operations"]:
+        arguments = params
+        if operation == "references":
+            arguments = dict(params, context={"includeDeclaration": spec["includeDeclaration"]})
+        method = "textDocument/" + operation
+        response = trace.call(operation, peer.call, method, arguments, probe=spec["id"]) if trace else peer.call(method, arguments)
+        answers[operation] = [list(span) for span in normalized_locations(scope, selected, response)]
+    return answers
+
+
+def verify_definition_files(expected, answers):
+    for query, location in expected.items():
+        paths = {tuple(span[:2]) for span in answers.get(query, {}).get("definition", ())}
+        if paths != {tuple(location)}:
+            raise ValueError(f"the oracle did not resolve {query} to its pinned definition file")
+
+
+def repeat_navigation(repeat_count, trace, initial, call):
+    for round_number in range(1, repeat_count + 1):
+        trace.round = round_number
+        if call() != initial:
+            raise ValueError(f"saved navigation changed in warm round {round_number}")
+    trace.round = 0
+
+
+def native_mcp_catalog(args, environment, root):
+    with scale.process([args.backend, "mcp"], environment, root, "campaign-native-catalog-oracle", None) as proc:
+        peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=False)
+        peer.initialize(root)
+        catalog = peer.call("tools/list", {})
+    if catalog.get("nextCursor") or not catalog.get("tools"):
+        raise ValueError("private gopls did not provide a complete native catalog")
+    return catalog["tools"]
+
+
+@contextmanager
+def product_peer(args, profile, environment, root, trace):
+    with product_session(args, profile, environment, root, trace) as (peer, _):
+        yield peer
+
+
+@contextmanager
+def product_session(args, profile, environment, root, trace):
+    import scale_request_path
+
+    # Keep the socket path short even when the fixture and its caches live far
+    # below the caller's working directory.
+    with tempfile.TemporaryDirectory(prefix="si-product-", dir=None if os.name == "nt" else "/tmp") as temporary:
+        runtime = Path(temporary).resolve()
+        config = runtime / "project.json"
+        candidate_profile = {"goos": environment["GOOS"], "goarch": environment["GOARCH"],
+                             "cgo": environment["CGO_ENABLED"], "gowork": environment["GOWORK"],
+                             "indexTests": profile["indexTests"], "tags": profile["tags"],
+                             "buildFlags": [environment["GOFLAGS"]], "env": profile.get("compilerEnvironment", {})}
+        if "mcpTools" in profile:
+            candidate_profile["settings"] = {"mcpTools": profile["mcpTools"]}
+        scale.dump(config, {"root": str(root), "discovery": "git", "directoryFilters": profile.get("directoryFilters", []),
+                            "profiles": {"default": candidate_profile}})
+        budget = profile.get("maxInventoryBytes")
+        with (tempfile.TemporaryFile() as log,
+              scale_request_path.serve(args, runtime, environment, log, inventory_bytes=budget) as daemon,
+              trace.own(daemon.pid, "broker")):
+            if budget is not None:
+                limits = scale_request_path.control(args, runtime, environment, "status")["manager"]["limits"]
+                trace.inventory_limit_bytes = limits["maxInventoryBytes"]
+                if trace.inventory_limit_bytes != budget:
+                    raise ValueError("broker inventory limit differs from the frozen profile")
+            scale_request_path.control(args, runtime, environment, "project", "add", "--config", config)
+            lsp = args.frontend == "lsp"
+            command = [args.broker, "lsp" if lsp else "mcp", "--root", root, "--runtime-dir", runtime]
+            if args.frontend in ("indexed", "hybrid"):
+                command.append("--" + args.frontend)
+            with scale.process(command, environment, root, "campaign-" + args.frontend, trace.tree) as proc:
+                peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=lsp)
+                trace.call("initialize", peer.initialize, root)
+                try:
+                    yield peer, runtime
+                finally:
+                    peer.close()
+
+
+def verify_mcp_catalog(catalog, profile, frontend, native_reference=None):
+    reference = ({tool["name"]: tool for tool in native_reference} if frontend == "native"
+                 else acceptance_guard.native_catalog())
+    checked = acceptance_guard.check_catalog(catalog, frontend, reference,
+                                             settings=profile.get("mcpTools"),
+                                             index_available=profile.get("hybridIndexAvailable", True),
+                                             expected_names=reference if frontend == "native" else None)
+    if catalog.get("nextCursor") or checked["status"] != "PASS":
+        raise ValueError(f"MCP tool catalog differs from the admitted profile: {checked['problems']}")
+    if frontend != "native":
+        prefix = "goplsd_index_" if frontend == "indexed" else "goplsd_"
+        required = {prefix + "definition": {"uri", "byteOffset"},
+                    prefix + "references": {"uri", "byteOffset", "includeDeclaration"}}
+        if "goplsd_index_batch" in checked["tools"]:
+            required["goplsd_index_batch"] = {"queries"}
+        tools = {tool["name"]: tool for tool in catalog["tools"]}
+        if any(not properties <= tools[name]["inputSchema"].get("properties", {}).keys()
+               for name, properties in required.items()):
+            raise ValueError("MCP tool catalog does not describe the required query inputs")
+    return catalog["tools"]
+
+
+def verify_navigation_context(profile, frontend, observed):
+    native_hybrid = frontend == "hybrid" and not profile.get("hybridIndexAvailable", True)
+    if not isinstance(observed, dict) or not isinstance(observed.get("scope"), dict):
+        raise ValueError("MCP navigation reports a different source profile")
+    info = observed["scope"]
+    tests = (info.get("tests") is profile["indexTests"] if frontend == "indexed" else
+             info.get("testScope") == ("native-workspace" if native_hybrid else "included" if profile["indexTests"] else "excluded"))
+    tags = info.get("buildTags")
+    if (info.get("savedFiles") is not True or not tests or info.get("cgoEnabled") is not profile["cgo"]
+            or (info.get("goos"), info.get("goarch")) != tuple(profile["target"].split("/"))
+            or tags is not None and (not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags))
+            or sorted(tags or []) != sorted(profile["tags"])):
+        raise ValueError("MCP navigation reports a different source profile")
+    engine = "native-gopls" if native_hybrid else "shared-index"
+    if observed.get("engine") != engine or native_hybrid and observed.get("coverage") != "native-workspace":
+        raise ValueError("MCP navigation reports a different engine or coverage")
+    identity = observed.get("identity")
+    if (not isinstance(observed.get("profileKey"), str) or not observed["profileKey"]
+            or not isinstance(identity, dict) or not isinstance(identity.get("contextId"), str) or not identity["contextId"]
+            or any(type(identity.get(key)) is not int or identity[key] <= 0 for key in ("backendEpoch", "generation"))):
+        raise ValueError("MCP navigation lacks profile or generation provenance")
+
+
+def navigation_context(profile, frontend, payload, response):
+    import scale_indexed_mcp
+
+    context = response["_meta"][scale_indexed_mcp.CONTEXT_META]
+    observed = {"engine": payload["engine"], "profileKey": context.get("profileKey"),
+                "identity": context.get("identity"), "scope": payload["scope"]}
+    if payload["engine"] == "native-gopls":
+        observed["coverage"] = payload.get("coverage")
+    verify_navigation_context(profile, frontend, observed)
+    return observed
+
+
+def mcp_answers(peer, profile, frontend, scope, selected, root, queries, trace):
+    import scale_indexed_mcp
+
+    client = scale_indexed_mcp.IndexedMCP(peer, root, scale_indexed_mcp.INDEXED, profile["target"])
+    tool_prefix = "goplsd_index_" if frontend == "indexed" else "goplsd_"
+    native_hybrid = frontend == "hybrid" and not profile.get("hybridIndexAvailable", True)
+    result = {}
+    provenance = None
+    for spec in queries:
+        file = root / spec["file"]
+        if scope.identify(file) not in selected:
+            raise ValueError(f"query is outside the selected source profile: {spec['id']}")
+        offset, _ = oracle.query_point(root, spec)
+        answers = {}
+        for operation in spec["operations"]:
+            arguments = {"uri": file.as_uri(), "byteOffset": offset}
+            if operation == "references":
+                arguments["includeDeclaration"] = spec["includeDeclaration"]
+            response = trace.call(operation, peer.call, "tools/call",
+                                  {"name": tool_prefix + operation, "arguments": arguments}, probe=spec["id"])
+            if native_hybrid:
+                payload = response.get("structuredContent", {})
+                if response.get("isError") or payload.get("engine") != "native-gopls" or payload.get("coverage") != "native-workspace":
+                    error = response.get("_meta", {}).get(scale_indexed_mcp.ERROR_META, {}).get("code", "unknown")
+                    raise ValueError(f"native-workspace hybrid query did not succeed: {error}")
+            else:
+                payload = client.decode_call(response)
+            observed = navigation_context(profile, frontend, payload, response)
+            if provenance is not None and provenance != observed:
+                raise ValueError("indexed profile or generation changed during the saved-file replay")
+            provenance = observed
+            answers[operation] = [list(span) for span in normalized_locations(scope, selected, payload["locations"])]
+        result[spec["id"]] = answers
+    return result, provenance
+
+
+def indexed_batches(peer, profile, scope, selected, root, queries, trace, maximum):
+    import scale_indexed_mcp
+
+    client = scale_indexed_mcp.IndexedMCP(peer, root, scale_indexed_mcp.INDEXED, profile["target"])
+    work = []
+    for spec in queries:
+        file = root / spec["file"]
+        if scope.identify(file) not in selected:
+            raise ValueError(f"query is outside the selected source profile: {spec['id']}")
+        offset, _ = oracle.query_point(root, spec)
+        for operation in spec["operations"]:
+            arguments = {"operation": operation, "uri": file.as_uri(), "byteOffset": offset}
+            if operation == "references":
+                arguments["includeDeclaration"] = spec["includeDeclaration"]
+            work.append((spec["id"], operation, arguments))
+    answers = {spec["id"]: {} for spec in queries}
+    provenance = None
+    for start in range(0, len(work), maximum):
+        batch = work[start:start + maximum]
+        response = trace.call("indexed-batch", peer.call, "tools/call",
+                              {"name": "goplsd_index_batch", "arguments": {"queries": [args for _, _, args in batch]}})
+        payload = client.decode_call(response)
+        observed = navigation_context(profile, "indexed", payload, response)
+        if provenance is not None and provenance != observed:
+            raise ValueError("indexed profile or generation changed between saved-file batches")
+        provenance = observed
+        for (key, operation, _), result in zip(batch, payload["results"], strict=True):
+            answers[key][operation] = [list(span) for span in normalized_locations(scope, selected, result["locations"])]
+    return answers, provenance
+
+
+def navigation_refusals(peer, scope, selected, root, queries, profile, frontend, trace):
+    import scale_indexed_mcp
+
+    observed = {}
+    for spec in queries:
+        source = root / spec["file"]
+        expected_code = profile[frontend + "Refusals"][spec["id"]]
+        vendor_origin = spec["scope"] == "vendor-origin"
+        if vendor_origin and (profile["moduleMode"] != "vendor" or not source.is_relative_to(root / "vendor")):
+            raise ValueError(f"vendor refusal probe is outside the selected vendor tree: {spec['id']}")
+        if (scope.identify(source) in selected) != (vendor_origin or expected_code == "permission_denied"):
+            raise ValueError(f"refusal probe has an unexpected origin scope: {spec['id']}")
+        offset, _ = oracle.query_point(root, spec)
+        prefix = "goplsd_index_" if frontend == "indexed" else "goplsd_"
+        responses = {}
+        for operation in spec["operations"]:
+            arguments = {"uri": source.as_uri(), "byteOffset": offset}
+            if operation == "references":
+                arguments["includeDeclaration"] = spec["includeDeclaration"]
+            response = trace.call(operation, peer.call, "tools/call", {"name": prefix + operation, "arguments": arguments},
+                                  probe=spec["id"])
+            payload = response.get("structuredContent") or {}
+            meta = response.get("_meta", {})
+            responses[operation] = {"outcome": "REFUSED" if response.get("isError") is True and not payload.get("locations") else "ACCEPTED",
+                                    "errorCode": meta.get(scale_indexed_mcp.ERROR_META, {}).get("code"),
+                                    "fallback": payload.get("engine") == "native-gopls"}
+        outcome = next(iter(responses.values()))
+        if any(response != outcome for response in responses.values()):
+            outcome = {"outcome": "MIXED", "errorCode": None, "fallback": any(row["fallback"] for row in responses.values())}
+        observed[spec["id"]] = dict(outcome, operations=responses)
+    return observed
+
+
+def product_answers(args, profile, environment, scope, selected, root, queries, trace, native_reference=None, refusals=()):
+    if args.frontend == "indexed" and profile.get("indexedAdmission"):
+        try:
+            with product_peer(args, profile, environment, root, trace):
+                admission = {"outcome": "ACCEPTED", "errorCode": None, "fallback": False}
+        except scale.RPCError as error:
+            admission = {"outcome": "REFUSED", "errorCode": error.failure, "fallback": False}
+        return {}, None, None, {"profile-admission": admission}
+    with product_peer(args, profile, environment, root, trace) as peer:
+        if args.frontend == "lsp":
+            def navigation():
+                return {spec["id"]: query(peer, root, spec, scope, selected, trace) for spec in queries}
+
+            answers = navigation()
+            repeat_navigation(profile.get("warmRepeats", 0), trace, answers, navigation)
+            return answers, None, {"engine": "native-gopls"}, {}
+        listed = trace.call("tools/list", peer.call, "tools/list", {})
+        catalog = verify_mcp_catalog(listed, profile, args.frontend, native_reference)
+        if args.frontend == "native":
+            return None, catalog, None, {}
+        def navigation():
+            return mcp_answers(peer, profile, args.frontend, scope, selected, root, queries, trace)
+
+        answers, provenance = navigation()
+        repeat_navigation(profile.get("warmRepeats", 0), trace, (answers, provenance), navigation)
+        return answers, catalog, provenance, navigation_refusals(peer, scope, selected, root, refusals, profile, args.frontend, trace)
