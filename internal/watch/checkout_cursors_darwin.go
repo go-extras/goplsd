@@ -63,12 +63,12 @@ func sameCheckoutCursorBinding(parent int, name string, opened fs.FileInfo) bool
 		return false
 	}
 	var current unix.Stat_t
-	if unix.Fstatat(parent, name, &current, unix.AT_SYMLINK_NOFOLLOW) != nil ||
-		current.Dev != stat.Dev || current.Ino != stat.Ino || current.Mode != stat.Mode ||
-		current.Size != stat.Size || current.Mtim.Sec != stat.Mtimespec.Sec || current.Mtim.Nsec != stat.Mtimespec.Nsec {
-		return false
-	}
-	return unix.Faccessat(parent, name, unix.R_OK|unix.X_OK, unix.AT_EACCESS|unix.AT_SYMLINK_NOFOLLOW) == nil
+	// This binds the open vnode to its live name. getattrlistbulk separately
+	// authorizes directory listing and search for the full attribute mask on
+	// every call, including through a previously opened descriptor.
+	return unix.Fstatat(parent, name, &current, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		current.Dev == stat.Dev && current.Ino == stat.Ino && current.Mode == stat.Mode &&
+		current.Size == stat.Size && current.Mtim.Sec == stat.Mtimespec.Sec && current.Mtim.Nsec == stat.Mtimespec.Nsec
 }
 
 func (c *checkoutDirectoryCursors) retain(path string, file *os.File, borrowed bool) bool {
