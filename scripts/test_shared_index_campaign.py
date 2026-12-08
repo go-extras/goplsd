@@ -719,6 +719,44 @@ class CampaignVerdictTests(unittest.TestCase):
         self.evidence["metrics"]["warmP50Ms"] = 110
         self.assertEqual(self.verdict(self.evidence)["status"], "PASS")
 
+    def test_performance_suite_blocks_an_unbudgeted_cell_before_replay(self):
+        manifest_path = shared_index_oracle.ACCEPTANCE_SOURCES
+        manifest = acceptance_profiles.load(manifest_path)
+        digest = scale.digest(manifest_path)
+        fixture = manifest["corpora"][0]
+        archive = {"host": "linux/amd64", **{key: self.digest for key in
+                   ("archiveSHA256", "candidateSHA256", "backendSHA256", "sdkSHA256")}}
+        identity = dict(self.case["identity"], **archive, corpus=fixture["id"], profile="root",
+                        fixtureRevision=fixture["revision"], sourceManifestSHA256=digest,
+                        patches=acceptance_verdict.fixture_input_digests(fixture))
+        case = dict(self.case, identity=identity, frontend="indexed", seed=42, id=f"{fixture['id']}/root/indexed")
+        calibration = {"status": "PASS", "scope": "independent oracle calibration", "candidateRevision": self.revision,
+                       "archiveSHA256": archive["archiveSHA256"], "host": archive["host"], "sourceManifestSHA256": digest,
+                       "profileManifestSHA256": scale.digest(acceptance_profiles.PROFILES)}
+        with tempfile.TemporaryDirectory(prefix="frozen-campaign-") as directory:
+            root = Path(directory)
+            output = root / "output"
+            output.mkdir()
+            args = SimpleNamespace(performance_plan=root / "input.json", calibration=root / "calibration/report.json",
+                                   output=output, sha256=archive["archiveSHA256"])
+            plan = dict(self.plan, cells=[case])
+            with (patch.object(acceptance_suite, "unpack_candidate", return_value=(self.revision, "go", {}, archive)),
+                  patch.object(acceptance_suite, "performance_cell") as replay):
+                for flags in ({}, {"performanceRequired": True, "budget": {"baselineSHA256": self.digest, "max": {}}}):
+                    with self.subTest(flags=flags):
+                        scale.dump(args.performance_plan, dict(plan, cells=[dict(case, **flags)]))
+                        result = acceptance_suite.run_performance(args, root, calibration, root)
+                        self.assertEqual(result["status"], "BLOCKED")
+                        self.assertIn("missing frozen performance", result["cells"][case["id"]]["reason"])
+                        replay.assert_not_called()
+                case.update(performanceRequired=True, budget={"baselineSHA256": self.digest, "max": {"warmP50Ms": 110}})
+                scale.dump(args.performance_plan, plan)
+                replay.side_effect = ValueError("the retained calibration inputs changed")
+                result = acceptance_suite.run_performance(args, root, calibration, root)
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["cells"][case["id"]]["reason"], "the retained calibration inputs changed")
+                replay.assert_called_once()
+
     def test_cli_writes_blocked_verdict_when_required_evidence_is_missing(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-report-") as temporary:
             root = Path(temporary)

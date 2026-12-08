@@ -118,7 +118,7 @@ def run_controls(args, go, work, profiles):
     return results
 
 
-def run(args, work, profiles, frontends, excluded):
+def unpack_candidate(args, work):
     manifest = release.verify_archive(args.archive, args.sha256)
     if manifest["dirty"]:
         raise ValueError("a campaign needs an archive from an exact clean revision")
@@ -135,8 +135,14 @@ def run(args, work, profiles, frontends, excluded):
     args.backend_manifest = args.backend.with_name(args.backend.name + ".manifest.json")
     archive = {"host": host, "archiveSHA256": args.sha256, "candidateSHA256": scale.digest(args.broker),
                "backendSHA256": scale.digest(args.backend), "sdkSHA256": scale.digest(go)}
+    return manifest["revision"], go, system, archive
+
+
+def run(args, work, profiles, frontends, excluded):
+    revision, go, system, archive = unpack_candidate(args, work)
+    host = archive["host"]
     plan_path = args.output / "plan.json"
-    plan = {"format": 1, "candidateRevision": manifest["revision"], "cells": []}
+    plan = {"format": 1, "candidateRevision": revision, "cells": []}
     expected_cells, commands, verdicts, calibrations = {}, {}, dict(excluded), {}
     source_failures = {}
     for seed, name in enumerate(profiles):
@@ -185,6 +191,12 @@ def run(args, work, profiles, frontends, excluded):
                                        "scope": scope.relative_to(work).as_posix(),
                                        "oracle": native.relative_to(args.output).as_posix(),
                                        "scopeSHA256": scale.digest(scope), "fixtureSHA256": scale.digest(prepared / "source.json")}
+                if not recipe.get("indexedAdmission"):
+                    frontend = "indexed"
+                    case = freeze_case(archive, prepared, scope, profile, frontend, f"{name}/{frontend}", seed,
+                                       expected_cells[f"{name}/{frontend}"]["probes"])
+                    case.update(performanceRequired=True, budget={"baselineSHA256": row["baselineSHA256"], "max": {}})
+                    plan["cells"].append(case)
             calibrations[name] = row
             continue
         for frontend, key in keys.items():
@@ -201,9 +213,11 @@ def run(args, work, profiles, frontends, excluded):
     if args.calibrate:
         recovery = run_controls(args, go, work, profiles)
         statuses = {row["status"] for row in (*calibrations.values(), *recovery.values())}
+        if statuses == {"PASS"} and plan["cells"]:
+            scale.dump(args.output / "performance-plan.template.json", plan)
         return {"status": "PASS" if statuses == {"PASS"} else "BLOCKED",
                 "scope": "independent oracle calibration", "host": host, "warmRepeats": args.warm_repeats,
-                "candidateRevision": manifest["revision"], "archiveSHA256": args.sha256,
+                "candidateRevision": revision, "archiveSHA256": args.sha256,
                 "profiles": profiles, "system": system, "baselines": calibrations, "recoveryBaselines": recovery}
     plan["frozenAt"] = datetime.now(timezone.utc).isoformat()
     scale.dump(plan_path, plan)
@@ -220,7 +234,7 @@ def run(args, work, profiles, frontends, excluded):
     controls = run_controls(args, go, work, profiles) if "indexed" in frontends else {}
     statuses = ({row["status"] for row in verdicts.values()} - {"NOT APPLICABLE"}) | {row["status"] for row in controls.values()}
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses or not statuses else "PASS"
-    return {"status": status, "scope": "pinned semantic profiles", "candidateRevision": manifest["revision"], "host": host,
+    return {"status": status, "scope": "pinned semantic profiles", "candidateRevision": revision, "host": host,
             "archiveSHA256": args.sha256, "candidateSHA256": archive["candidateSHA256"], "backendSHA256": archive["backendSHA256"],
             "profiles": profiles,
             "frontends": frontends, "cells": verdicts, "controls": controls,
@@ -253,6 +267,92 @@ def run_in_workspace(args, profiles, frontends, excluded):
             shutil.rmtree(retained)
 
 
+def contained_path(root, relative):
+    part = Path(relative)
+    if part.is_absolute():
+        raise ValueError("calibration inputs must be relative to their saved directory")
+    path = (root / part).resolve(strict=True)
+    if not path.is_relative_to(root):
+        raise ValueError("a calibration input escapes its saved directory")
+    return path
+
+
+def performance_cell(args, plan, cell, go, root, retained, calibration):
+    identity, frontend = cell["identity"], cell["frontend"]
+    profile = f"{identity['corpus']}/{identity['profile']}"
+    if frontend not in FRONTENDS or cell["id"] != f"{profile}/{frontend}":
+        raise ValueError("the performance cell id must name its pinned profile and frontend")
+    baseline = calibration["baselines"][profile]
+    paths = baseline["replayInputs"]
+    prepared = contained_path(retained, paths["prepared"])
+    scope = contained_path(retained, paths["scope"])
+    reference = contained_path(root, paths["oracle"])
+    digest = scale.digest(reference)
+    if (paths["scopeSHA256"] != identity["scopeSHA256"] or paths["fixtureSHA256"] != identity["fixtureSHA256"]
+            or baseline["baselineSHA256"] != digest or scale.digest(scope) != identity["scopeSHA256"]):
+        raise ValueError("the performance cell does not match the retained calibration inputs")
+    frozen_scope = contained_path(root, f"{profile}/scope.json")
+    scope_spec, native, main_modules = verify_frozen_scope(root, frozen_scope, reference, cell)
+    evidence = args.output / profile
+    evidence.mkdir(parents=True, exist_ok=True)
+    saved_scope = evidence / "scope.json"
+    saved_reference = evidence / "oracle.json"
+    shutil.copyfile(frozen_scope, saved_scope)
+    shutil.copyfile(reference, saved_reference)
+    if scope_spec.get("cgoCompilePackages"):
+        shutil.copyfile(contained_path(root, f"{profile}/preparation.json"), evidence / "preparation.json")
+    raw = evidence / (frontend + "-replay.json")
+    invocation = SimpleNamespace(archive=args.archive, broker=args.broker, backend=args.backend, go=go,
+                                 backend_manifest=args.backend_manifest, timeout=args.timeout, prepared=prepared,
+                                 scope=saved_scope, oracle=saved_reference, baseline=saved_reference,
+                                 frontend=frontend, raw=raw, plan=args.output / "plan.json")
+    record = acceptance_cell.record(invocation, plan, cell)
+    if record["status"] == "PASS":
+        verify_passing_replay(acceptance_profiles.load(raw), native, cell, record,
+                              inventory_bytes=scope_spec.get("maxInventoryBytes"), main_modules=main_modules)
+    scale.dump(evidence / (frontend + "-cell.json"), record)
+    return record
+
+
+def run_performance(args, work, calibration, retained):
+    plan_path = args.output / "plan.json"
+    shutil.copyfile(args.performance_plan, plan_path)
+    plan = acceptance_profiles.load(plan_path)
+    source_digest = scale.digest(oracle.ACCEPTANCE_SOURCES)
+    profile_digest = scale.digest(acceptance_profiles.PROFILES)
+    sources = acceptance_profiles.load(oracle.ACCEPTANCE_SOURCES)
+    plan_digest = scale.digest(plan_path)
+    # Validate the entire plan before any cell can start a measurement.
+    acceptance_verdict.reduce(plan, plan_digest, [], sources, source_digest)
+    revision, go, _, archive = unpack_candidate(args, work)
+    if (plan["candidateRevision"] != revision or calibration.get("candidateRevision") != revision
+            or calibration.get("archiveSHA256") != args.sha256 or calibration.get("host") != archive["host"]
+            or calibration.get("sourceManifestSHA256") != source_digest
+            or calibration.get("profileManifestSHA256") != profile_digest
+            or calibration.get("status") != "PASS" or calibration.get("scope") != "independent oracle calibration"):
+        raise ValueError("the calibration and plan must match the pinned candidate archive and native host")
+
+    records, blocked = [], {}
+    for cell in plan["cells"]:
+        if "notApplicable" in cell:
+            continue
+        try:
+            budget = cell.get("budget", {})
+            if (cell.get("performanceRequired") is not True or not isinstance(budget, dict)
+                    or not isinstance(budget.get("max"), dict) or not budget["max"]
+                    or not acceptance_verdict.DIGEST.fullmatch(budget.get("baselineSHA256", ""))):
+                raise ValueError("missing frozen performance baseline or budget")
+            if any(cell["identity"][key] != value for key, value in archive.items()):
+                raise ValueError("the performance cell names a different candidate archive or host")
+            records.append(performance_cell(args, plan, cell, go, args.calibration.parent, retained, calibration))
+        except ERRORS as error:
+            blocked[cell["id"]] = str(error)
+    result = acceptance_verdict.reduce(plan, plan_digest, records, sources, source_digest)
+    for key, reason in blocked.items():
+        result["cells"][key]["reason"] = reason
+    return dict(result, scope="frozen navigation performance cells", host=archive["host"], archiveSHA256=args.sha256)
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, type=Path)
@@ -263,6 +363,8 @@ def main(argv):
     parser.add_argument("--frontend", action="append", choices=FRONTENDS, help="limit the semantic sweep to one frontend")
     parser.add_argument("--calibrate", action="store_true", help="run only the independent private gopls oracle")
     parser.add_argument("--keep-prepared", type=Path, help="new private workspace to retain after successful calibration")
+    parser.add_argument("--performance-plan", type=Path, help="frozen plan for replaying retained calibration inputs")
+    parser.add_argument("--calibration", type=Path, help="campaign-suite calibration report for the performance plan")
     parser.add_argument("--warm-repeats", type=int, help="additional identical navigation rounds, from zero to twenty")
     parser.add_argument("--go", default="go")
     parser.add_argument("--timeout", type=int, default=120)
@@ -271,9 +373,30 @@ def main(argv):
         args.warm_repeats = 5 if args.calibrate else 0
     if args.timeout <= 0 or args.frontend and len(args.frontend) != len(set(args.frontend)):
         parser.error("--timeout must be positive and each frontend must be distinct")
+    if bool(args.performance_plan) != bool(args.calibration) or args.performance_plan and (
+        args.calibrate or args.keep_prepared or args.sources or args.profile or args.frontend or args.warm_repeats
+    ):
+        parser.error("performance replay needs a plan and calibration and takes its source, profiles, and rounds from them")
     if not 0 <= args.warm_repeats <= 20 or args.calibrate and args.frontend:
         parser.error("--warm-repeats must be between zero and twenty and --calibrate takes no frontend")
     args.output = args.output.resolve()
+    if args.performance_plan:
+        try:
+            args.calibration = args.calibration.resolve(strict=True)
+            calibration = acceptance_profiles.load(args.calibration)
+            retained = Path(calibration["preparedWorkspace"]).resolve(strict=True)
+        except ERRORS as error:
+            parser.error(f"the performance plan needs a retained calibration workspace: {error}")
+        if args.output.is_relative_to(retained) or args.output.is_relative_to(args.calibration.parent):
+            parser.error("performance output must be outside the retained workspace and calibration evidence")
+        args.output.mkdir()
+        try:
+            with tempfile.TemporaryDirectory(prefix="si-campaign-") as directory:
+                report = run_performance(args, Path(directory).resolve(), calibration, retained)
+        except ERRORS as error:
+            report = {"scope": "frozen navigation performance cells", "status": "BLOCKED", "reason": str(error)}
+        scale.dump(args.output / "report.json", report)
+        return 0 if report["status"] == "PASS" else 1
     if args.keep_prepared is not None:
         if not args.calibrate or args.keep_prepared.is_symlink():
             parser.error("--keep-prepared requires --calibrate and a new workspace directory")

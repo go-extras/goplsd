@@ -444,6 +444,23 @@ and `scope` from `preparedWorkspace` and `oracle` from the evidence directory.
 Keep the workspace at its original path, because the frozen scope names its
 checkout and module cache. A calibration that returns `BLOCKED` removes the
 workspace it created. Delete a successful workspace after completing replay.
+The calibration also writes `performance-plan.template.json` for the
+indexed profiles that accept navigation. Select the applicable cells, fill
+each `budget.max` with numerical limits for the recorded metrics, and add
+the plan's time-zone-qualified `frozenAt` after reviewing the calibration
+and before starting candidate replay. Use the same native package and
+reference host to replay that plan.
+
+```sh
+python3 scripts/shared_index_oracle.py campaign-suite --archive "$archive" \
+  --sha256 "$archive_sha256" --go "$go" --performance-plan "$frozen_plan" \
+  --calibration "$calibration/report.json" --output "$performance_results"
+```
+
+The performance report covers the selected navigation cells. It keeps
+their frozen plan, oracle, and candidate traces alongside each verdict.
+Cells without a frozen budget are blocked before candidate replay. The
+valid-state recovery controls use the separate recovery plans below.
 
 For standalone calibration, use `prepare-profile` and run `campaign-oracle
 --calibrate` with every positive query planned for the cell. Freeze the plan
