@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "repository": "go-extras/goplsd",
+  "version": "v0.1.0",
+  "revision": "6fc7079e433cc9ea0aca77928216caf91fe516ef",
+  "note": "The previous release for the native upgrade cell. Archive digests are not recorded in this repository. Copy each one from the v0.1.0 release notes or SHA256SUMS; until then each target with a null digest is blocked. v0.1.0 published no Linux arm64 archive.",
+  "targets": {
+    "darwin-amd64": {
+      "archive": "goplsd_v0.1.0_darwin_amd64.zip",
+      "sha256": null,
+      "reason": "the archive digest is not pinned"
+    },
+    "darwin-arm64": {
+      "archive": "goplsd_v0.1.0_darwin_arm64.zip",
+      "sha256": null,
+      "reason": "the archive digest is not pinned"
+    },
+    "linux-amd64": {
+      "archive": "goplsd_v0.1.0_linux_amd64.zip",
+      "sha256": null,
+      "reason": "the archive digest is not pinned"
+    },
+    "linux-arm64": {
+      "archive": null,
+      "sha256": null,
+      "reason": "v0.1.0 published no Linux arm64 archive, so this target has no previous package to upgrade from"
+    },
+    "windows-amd64": {
+      "archive": "goplsd_v0.1.0_windows_amd64.zip",
+      "sha256": null,
+      "reason": "the archive digest is not pinned"
+    }
+  }
+}
