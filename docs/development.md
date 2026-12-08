@@ -375,7 +375,8 @@ the complete pinned semantic matrix on Linux amd64 and macOS arm64 on a
 schedule or by manual dispatch. The final job verifies both hosts against the
 same candidate revision and fixture manifests. For each passing cell, it checks
 the pinned profile and recomputes the probe results from the saved replay and
-oracle.
+oracle. A passing release report requires the native matrix job to finish
+successfully, even when both host artifacts are present.
 Release candidate qualification reuses this workflow with the archives
 from the native package jobs. The release inventory records the semantic
 matrix report's digest after matching both archive hashes. The native

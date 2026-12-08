@@ -681,7 +681,7 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
         observed = summary.get("hosts", {})
         archives = {report["target"]: report["sha256"] for report in reports}
         if (summary.get("scope") != "native host semantic matrix" or summary.get("status") != "PASS"
-                or summary.get("candidateRevision") != expected_revision or not isinstance(observed, dict) or observed.keys() != hosts
+                or summary.get("matrixJobResult") != "success" or summary.get("candidateRevision") != expected_revision or not isinstance(observed, dict) or observed.keys() != hosts
                 or any(row.get("status") != "PASS" or row.get("archiveSHA256") != archives[host] or not row.get("cells")
                        for host, row in observed.items())):
             raise ValueError("Semantic campaign evidence differs from the qualified release archives")

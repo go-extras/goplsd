@@ -249,7 +249,7 @@ def main(argv):
     return 0 if result["status"] == "PASS" else 1
 
 
-def combine(revision, profiles, observations, source_digest, profile_digest, excluded=None):
+def combine(revision, profiles, observations, source_digest, profile_digest, excluded=None, *, matrix_result=None):
     if not acceptance_verdict.REVISION.fullmatch(revision):
         raise ValueError("the host verdict requires an exact candidate revision")
     expected_cells = {f"{profile}/{frontend}" for profile in profiles for frontend in FRONTENDS}
@@ -279,8 +279,13 @@ def combine(revision, profiles, observations, source_digest, profile_digest, exc
         status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
         hosts[host] = {"status": status, "cells": cells, "archiveSHA256": report["archiveSHA256"]}
     statuses = {report["status"] for report in hosts.values()}
-    return {"scope": "native host semantic matrix", "status": "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS",
-            "candidateRevision": revision, "hosts": hosts}
+    result = {"scope": "native host semantic matrix", "status": "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS",
+              "candidateRevision": revision, "hosts": hosts}
+    if matrix_result is not None:
+        result["matrixJobResult"] = matrix_result
+        if matrix_result != "success" and result["status"] == "PASS":
+            result.update(status="BLOCKED", reason="the native semantic matrix did not finish successfully")
+    return result
 
 
 def verify_host_evidence(path, report, profiles, sources, source_digest):
@@ -408,6 +413,7 @@ def host_report(argv):
     parser = argparse.ArgumentParser(description="Reduce the required native host semantic reports")
     parser.add_argument("--revision", required=True)
     parser.add_argument("--report", type=Path, action="append", default=[])
+    parser.add_argument("--matrix-result", help="CI result of the required native semantic matrix job")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
@@ -426,7 +432,7 @@ def host_report(argv):
                 report["verificationError"] = str(error)
             reports.append(report)
         verdict = combine(args.revision, profiles, reports, digest, scale.digest(acceptance_profiles.PROFILES),
-                          excluded_cells(catalog, profiles, FRONTENDS))
+                          excluded_cells(catalog, profiles, FRONTENDS), matrix_result=args.matrix_result)
     except ERRORS as error:
         verdict = {"status": "BLOCKED", "stage": "aggregation", "reason": str(error)}
     scale.dump(args.output, verdict)

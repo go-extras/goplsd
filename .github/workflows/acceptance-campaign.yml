@@ -97,12 +97,15 @@ jobs:
           pattern: acceptance-campaign-*
           path: host-evidence
       - name: Require each host and reject mismatched or incomplete evidence
+        env:
+          MATRIX_RESULT: ${{ needs.semantic.result }}
         run: |
           python3 - <<'PY'
-          import pathlib, subprocess, sys
+          import os, pathlib, subprocess, sys
           revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-host-report",
-                     "--revision", revision, "--output", "campaign-report.json"]
+                     "--revision", revision, "--matrix-result", os.environ["MATRIX_RESULT"],
+                     "--output", "campaign-report.json"]
           for report in sorted(pathlib.Path("host-evidence").glob("acceptance-campaign-*/*/report.json")):
               command.extend(("--report", str(report)))
           subprocess.run(command, check=True)

@@ -340,12 +340,21 @@ class ReleaseTests(unittest.TestCase):
         campaign = self.root / "campaign-report.json"
         revision = "a" * 40
         summary = {"scope": "native host semantic matrix", "status": "PASS", "candidateRevision": revision,
-                   "hosts": {host: {"status": "PASS", "archiveSHA256": natives[host]["sha256"], "cells": {"probe": {"status": "PASS"}}}
+                   "matrixJobResult": "success", "hosts": {host: {"status": "PASS", "archiveSHA256": natives[host]["sha256"], "cells": {"probe": {"status": "PASS"}}}
                              for host in ("linux/amd64", "darwin/arm64")}}
         campaign.write_bytes(release.encoded(summary))
         jobs = {"native": {"result": "success"}, "quality": {"result": "success"}}
         inventory = release.collect_evidence(self.root, jobs, revision, campaign=campaign)
         self.assertEqual(inventory["semanticCampaign"], {"file": campaign.name, "sha256": release.digest(campaign)})
+        for job_result in (None, "failure", "cancelled"):
+            with self.subTest(job_result=job_result), self.assertRaisesRegex(ValueError, "campaign evidence differs"):
+                incomplete = dict(summary)
+                if job_result is None:
+                    del incomplete["matrixJobResult"]
+                else:
+                    incomplete["matrixJobResult"] = job_result
+                campaign.write_bytes(release.encoded(incomplete))
+                release.collect_evidence(self.root, jobs, revision, campaign=campaign)
         summary["hosts"]["darwin/arm64"]["archiveSHA256"] = natives["linux/amd64"]["sha256"]
         campaign.write_bytes(release.encoded(summary))
         with self.assertRaisesRegex(ValueError, "campaign evidence differs"):

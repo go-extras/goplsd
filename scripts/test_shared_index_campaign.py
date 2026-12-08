@@ -679,6 +679,12 @@ class PackagedCellTests(unittest.TestCase):
             return acceptance_suite.combine(revision, pinned, observations, source, profiles)["status"]
 
         self.assertEqual(result(reports), "PASS")
+        for job_result in ("failure", "cancelled", "skipped", "abandoned"):
+            with self.subTest(job_result=job_result):
+                verdict = acceptance_suite.combine(revision, pinned, reports, source, profiles, matrix_result=job_result)
+                self.assertEqual(verdict["status"], "BLOCKED")
+                self.assertEqual(verdict["matrixJobResult"], job_result)
+                self.assertEqual({row["status"] for row in verdict["hosts"].values()}, {"PASS"})
         self.assertEqual(result(reports[:1]), "BLOCKED")
         self.assertEqual(result([*reports, reports[0]]), "BLOCKED")
         for field, wrong in (("candidateRevision", "e" * 40), ("profileManifestSHA256", "e" * 64),
@@ -687,6 +693,8 @@ class PackagedCellTests(unittest.TestCase):
                 self.assertEqual(result([reports[0], dict(reports[1], **{field: wrong})]), "BLOCKED")
         reports[1]["cells"][f"{pinned[0]}/indexed"] = {"status": "FAIL", "reason": "incorrect definition"}
         self.assertEqual(result(reports), "FAIL")
+        self.assertEqual(acceptance_suite.combine(revision, pinned, reports, source, profiles,
+                                                  matrix_result="failure")["status"], "FAIL")
 
     def test_windows_pipe_io_has_a_deadline_and_preserves_owned_descriptors(self):
         reader, writer = os.pipe()
