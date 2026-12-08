@@ -21,7 +21,9 @@ import (
 // package with its own CLI, registers the fixture and requires correct
 // answers. It then survives one injected activation failure, updates in place
 // to the candidate, restarts, rolls back and replays the same probes against
-// the previous release. Release qualification selects the previous package
+// the previous release. After each step the running broker must report the
+// expected release's backend identity, which matters most where no indexed
+// probe runs. Release qualification selects the previous package
 // from the pinned record; a target without one reports why the cell did not run.
 func TestNativePreviousReleaseUpgrade(t *testing.T) {
 	binary, backend, goPath := nativeLifecycleInputs(t)
@@ -56,12 +58,14 @@ func TestNativePreviousReleaseUpgrade(t *testing.T) {
 		c.Assert(strings.HasPrefix(old.Version, "goplsd "+expected+" "), qt.IsTrue, qt.Commentf("installed previous release reports %q", old.Version))
 	}
 	n.answers(previous, indexed)
+	previousIdentity := n.running(previous, previousBackend)
 	registry := n.registry()
 	n.registered(previous)
 
 	// A failed activation of the candidate leaves the previous release running.
 	n.failActivation(binary, backend, backend+".manifest.json")
 	n.unchanged(previous, old)
+	n.running(previous, previousBackend)
 	n.answers(previous, indexed)
 
 	n.run(binary, "daemon", "update", "--install-dir", n.installDir, "--executable", binary, "--backend", backend, "--backend-manifest", backend+".manifest.json", "--go", goPath, "--json")
@@ -72,6 +76,7 @@ func TestNativePreviousReleaseUpgrade(t *testing.T) {
 	c.Assert(upgraded.Previous, qt.Equals, old.Version)
 	c.Assert(upgraded.Go, qt.Equals, goPath)
 	verifyNativeInstalledAuthentication(t, ctx, upgraded.Executable)
+	c.Assert(n.running(binary, backend), qt.Not(qt.Equals), previousIdentity)
 	nativeSemantic(t, ctx, binary, n.runtimeDir, n.root)
 	if indexed {
 		nativeIndexedArtifact(t, ctx, binary, n.runtimeDir, n.root, false)
@@ -84,6 +89,7 @@ func TestNativePreviousReleaseUpgrade(t *testing.T) {
 	n.run(binary, "daemon", "stop", "--install-dir", n.installDir, "--json")
 	c.Assert(stoppedLocks(n.runtimeDir), qt.IsNil)
 	n.run(binary, "daemon", "start", "--install-dir", n.installDir, "--json")
+	n.running(binary, backend)
 	nativeSemantic(t, ctx, binary, n.runtimeDir, n.root)
 	if indexed {
 		nativeIndexedArtifact(t, ctx, binary, n.runtimeDir, n.root, true)
@@ -98,6 +104,7 @@ func TestNativePreviousReleaseUpgrade(t *testing.T) {
 	c.Assert(restored.Version, qt.Equals, old.Version)
 	c.Assert(restored.Previous, qt.Equals, upgraded.Version)
 	c.Assert(restored.Go, qt.Equals, goPath)
+	c.Assert(n.running(previous, previousBackend), qt.Equals, previousIdentity)
 	n.answers(previous, indexed)
 	n.registered(previous)
 	c.Assert(n.registry(), qt.DeepEquals, registry)

@@ -60,6 +60,7 @@ func TestNativeLifecycleRefusalAndRecovery(t *testing.T) {
 
 	n.failActivation(binary, backend, nativeManifestVariant(t, backend, n.base, "backend-injected.json"))
 	n.unchanged(binary, initial)
+	n.running(binary, backend)
 	n.answers(binary, indexed)
 
 	// The update records the copied launcher, not a PATH lookup. PATH names a
@@ -130,6 +131,7 @@ type nativeInstallation struct {
 	root       string
 	config     string
 	profiles   map[string]project.Profile
+	label      string
 	installed  bool
 }
 
@@ -206,8 +208,36 @@ func (n *nativeInstallation) install(binary, backend string) Status {
 	installed := n.status(binary)
 	n.c.Assert(installed.Ready, qt.IsTrue)
 	n.c.Assert(installed.Go, qt.Equals, n.goPath)
+	n.label = installed.Label
 	n.run(binary, "project", "add", "--config", n.config, "--runtime-dir", n.runtimeDir, "--json")
 	return installed
+}
+
+// running requires the broker answering on the runtime directory to be this
+// installation's and to report the given backend: its manifest variant and
+// executable digest. Installation state and correct answers alone do not show
+// which release's generation is the one running.
+func (n *nativeInstallation) running(binary, backend string) string {
+	n.t.Helper()
+	var status struct {
+		Result struct {
+			InstanceID string `json:"instanceId"`
+			Backend    string `json:"backend"`
+		} `json:"result"`
+	}
+	n.c.Assert(json.Unmarshal(n.run(binary, "status", "--runtime-dir", n.runtimeDir, "--json"), &status), qt.IsNil)
+	n.c.Assert(status.Result.InstanceID, qt.Equals, n.label)
+	// #nosec G304 G703 -- Reads the sidecar of the explicitly selected backend.
+	data, err := os.ReadFile(backend + ".manifest.json")
+	n.c.Assert(err, qt.IsNil)
+	var manifest struct {
+		Variant string `json:"variant"`
+	}
+	n.c.Assert(json.Unmarshal(data, &manifest), qt.IsNil)
+	digest, err := digestFile(n.ctx, backend)
+	n.c.Assert(err, qt.IsNil)
+	n.c.Assert(status.Result.Backend, qt.Equals, manifest.Variant+":"+digest)
+	return status.Result.Backend
 }
 
 func (n *nativeInstallation) status(binary string) Status {
