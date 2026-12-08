@@ -619,9 +619,10 @@ the broker in owned runtime directories:
   dependency reports this scenario as not applicable.
 
 - On macOS and Linux, the daemon is killed with SIGKILL at a point observed
-  through `goplsd status`: while a request is pending, while the store has
-  queued saves, or after shutdown begins while queued saves drain. The
-  interrupted client must not return a wrong answer. The daemon's own child
+  through `goplsd status`: while a request is pending, while a successor
+  generation publishes after an edit in a disposable clone, while the store
+  has queued saves, or after shutdown begins while queued saves drain. The
+  interrupted client may give up but must not return a wrong answer. The daemon's own child
   processes must exit within 30 seconds. A new daemon over the same runtime
   directory and store must open the store, restore no damaged payload,
   return the oracle's answers, and report a new backend epoch. A point that

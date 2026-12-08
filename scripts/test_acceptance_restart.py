@@ -152,6 +152,17 @@ class CrashTests(unittest.TestCase):
                 self.assertTrue(restart.crash_point(name, saving))
                 self.assertFalse(restart.crash_point(name, busy))
         self.assertFalse(restart.crash_point("crash-queued-save", {"manager": {}, "index": None}))
+        publishing = {"manager": {"contexts": [{"fresh": True}, {"fresh": False}]}}
+        self.assertTrue(restart.crash_point("crash-successor-publication", publishing))
+        self.assertFalse(restart.crash_point("crash-successor-publication", busy | {"manager": {"contexts": [{"fresh": True}]}}))
+        self.assertFalse(restart.crash_point("crash-successor-publication", {"manager": {}}))
+
+    def test_only_readiness_failures_count_as_interrupted(self):
+        failure = restart.navigation.CandidateFailure
+        self.assertTrue(restart.interrupted(failure("saved navigation did not become ready: ['not_ready']")))
+        self.assertTrue(restart.interrupted(failure("saved navigation exceeded the scenario deadline")))
+        self.assertFalse(restart.interrupted(failure("saved navigation differs from the frozen oracle or failed to publish a generation")))
+        self.assertFalse(restart.interrupted(failure("indexed navigation changed the frozen checkout")))
 
     def test_epochs_skip_contexts_without_an_identity(self):
         status = {"manager": {"contexts": [{"identity": {"backendEpoch": 7}}, {"state": "initializing"},

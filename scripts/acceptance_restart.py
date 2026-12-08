@@ -37,7 +37,9 @@ import shared_index_oracle as oracle
 
 
 FULL, EVICTED, CORRUPT, UNRELATED, STALE_GRAPH = stores.STORE_STATES
-CRASHES = ("crash-active-read", "crash-queued-save", "crash-shutdown")
+CRASHES = ("crash-active-read", "crash-successor-publication", "crash-queued-save", "crash-shutdown")
+# Appended after every declaration, so no frozen answer moves.
+SUCCESSOR_EDIT = b"\n// goplsd restart probe\n"
 KEY_CHANGES = ("key-change-tags", "key-change-embedded")
 SCENARIOS = ("store-full", "store-evicted", "store-corrupt", "store-unrelated", "store-stale-graph",
              "default-store-unavailable", "explicit-store-invalid", "explicit-store-owned",
@@ -143,7 +145,19 @@ def crash_point(name, status):
     """Whether a daemon status shows the state a crash scenario kills in."""
     if name == "crash-active-read":
         return status.get("manager", {}).get("pending", 0) > 0
+    if name == "crash-successor-publication":
+        return any(not entry.get("fresh", True) for entry in status.get("manager", {}).get("contexts") or [])
     return ((status.get("index") or {}).get("artifactStore") or {}).get("pending", 0) > 0
+
+
+def interrupted(error):
+    """Whether a candidate failure only shows that the kill cut the client short.
+
+    A different answer or a changed checkout stays a failure; giving up on
+    readiness or the deadline is what a killed daemon causes.
+    """
+    message = str(error)
+    return "did not become ready" in message or "exceeded the scenario deadline" in message
 
 
 def epochs(status):
@@ -534,15 +548,27 @@ class Scenarios:
             return {"status": "NOT APPLICABLE", "reason": "crash points use POSIX process signals"}
         store = self.work / name
         store.mkdir(mode=0o700)
+        tree, expected = self.tree, self.expected
+        successor = name == "crash-successor-publication"
+        if successor:
+            # The edit stays for the restart; it must not reach the prepared fixture.
+            tree = self.disposable_tree(name + "-checkout")
+            expected = dict(expected, checkoutSHA256=guard.snapshot_checkout(tree[0])["sha256"])
         background = {}
         with owned_runtime() as directory:
             with runtime.Trace() as trace, \
-                    service(self.args, self.spec, self.env, self.tree[0], trace, directory, store) as (peer, daemon, project):
+                    service(self.args, self.spec, tree[1], tree[0], trace, directory, store) as (peer, daemon, project):
+                if successor:
+                    self.answers(peer, trace, directory, tree=tree, expected=expected)
+                    edited = tree[0] / self.queries[0]["file"]
+                    edited.write_bytes(edited.read_bytes() + SUCCESSOR_EDIT)
+                    expected = dict(expected, checkoutSHA256=guard.snapshot_checkout(tree[0])["sha256"])
+
                 def read():
                     try:
-                        background["answers"] = self.answers(peer, trace, directory)["answers"]
+                        background["answers"] = self.answers(peer, trace, directory, tree=tree, expected=expected)["answers"]
                     except navigation.CandidateFailure as error:
-                        background["wrong"] = str(error)
+                        background["error" if interrupted(error) else "wrong"] = str(error)
                     except Exception as error:  # The killed daemon may break the client in any way.
                         background["error"] = f"{type(error).__name__}: {error}"
                 worker = threading.Thread(target=read, daemon=True)
@@ -552,7 +578,7 @@ class Scenarios:
                 while time.monotonic() < deadline:
                     # Check once more after the client finishes: saves may still be queued.
                     finished = not worker.is_alive()
-                    current = scale_request_path.control(self.args, directory, self.env, "status")
+                    current = scale_request_path.control(self.args, directory, tree[1], "status")
                     if crash_point(name, current):
                         status = current
                         break
@@ -572,7 +598,7 @@ class Scenarios:
                 orphans = survivors(owned, ORPHAN_SECONDS)
                 for pid in orphans:
                     os.kill(pid, signal.SIGKILL)
-            restarted = self.life(directory, store, saves=True)
+            restarted = self.life(directory, store, saves=True, tree=tree, expected=expected)
         verdict, reason = crash_verdict(name, background, orphans, restarted, epochs(status), project)
         return {"status": verdict, "reason": reason, "ownedChildren": len(owned), "orphans": len(orphans),
                 "interruptedClient": {key: background[key] for key in ("error", "wrong") if key in background}
