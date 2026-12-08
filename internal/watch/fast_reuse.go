@@ -80,7 +80,8 @@ func PrepareReuse(options Options, snapshot Snapshot) Snapshot {
 // fingerprints remain canonical in Snapshot.Entries, so an unchanged
 // generation does not duplicate content identities or semantic input hashes.
 func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reuseManifest {
-	if !parallelReuseLayout(options, snapshot) || len(paths) < minimumParallelReuseEntries || len(paths) > math.MaxInt32 {
+	if (!parallelReuseLayout(options, snapshot) && !filteredBulkLayout(options, snapshot)) ||
+		len(paths) < minimumParallelReuseEntries || len(paths) > math.MaxInt32 {
 		return nil
 	}
 	manifest := &reuseManifest{scope: options, nodes: make([]reuseManifestNode, len(paths))}
@@ -165,6 +166,22 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 
 func parallelReuseLayout(options Options, snapshot Snapshot) bool {
 	return parallelReuseSupported() && !snapshot.HasAliases && len(options.ExcludedRoots) == 0 && len(options.Filters) == 0
+}
+
+// A literal allowlist never excludes part of a selected subtree. The scanner
+// still walks the prefixes between allowlisted subtrees and the bound root.
+func filteredBulkLayout(options Options, snapshot Snapshot) bool {
+	if !supportsShallowBulk || snapshot.HasAliases || len(options.ExcludedRoots) != 0 ||
+		len(options.Filters) < 2 || options.Filters[0] != "-" {
+		return false
+	}
+	for _, filter := range options.Filters[1:] {
+		if !strings.HasPrefix(filter, "+") || len(filter) < 2 || strings.ContainsAny(filter[1:], "*?[]{}\\") ||
+			!filepath.IsLocal(filter[1:]) || filepath.Clean(filter[1:]) != filter[1:] || filter[1:] == "." {
+			return false
+		}
+	}
+	return true
 }
 
 func reuseBase(options Options, path string) string {

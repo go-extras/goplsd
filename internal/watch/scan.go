@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,6 +50,8 @@ type scanner struct {
 	scopes     []scanScope
 	traversed  map[string]bool
 	journal    *platformSnapshotJournal
+	filtered   *reuseManifest
+	bulk       bulkDirectoryProof
 	cutoff     time.Time
 	buffer     [32 << 10]byte
 }
@@ -167,6 +170,9 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		equivalent: equivalent, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
 		cutoff: time.Now().Add(-sourceModTimeCutoff),
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
+	if !equivalent && journal == nil && filteredBulkLayout(options, previous) {
+		s.filtered = previous.reuseTree
+	}
 	roots := make(map[string]scanRoot, len(options.bindings))
 	defer func() {
 		for _, root := range roots {
@@ -267,6 +273,14 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 				return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
 			}
 		}
+	}
+	// A filtered proof has walked the current scope and verified its selected
+	// files. With no alias or provider contributions, equal fingerprints give
+	// the same revision and allow the previous validation plan to be shared.
+	if s.filtered != nil && previous.Revision != "" && len(options.GoCandidates) == 0 &&
+		!s.result.HasAliases && maps.Equal(s.result.Entries, previous.Entries) {
+		s.result.Entries, s.result.Revision, s.result.reuseTree = previous.Entries, previous.Revision, s.filtered
+		return s.result, nil
 	}
 	paths := make([]string, 0, len(s.result.Entries))
 	for path := range s.result.Entries {
@@ -391,6 +405,58 @@ func (s *scanner) add(path string, fingerprint Fingerprint) error {
 	return nil
 }
 
+// reuseFilteredSubtree verifies a fully selected directory through the live
+// parent. A changed file or topology leaves the ordinary filtered walk in
+// charge. Reusing an excluded ancestor here would hide new selected children.
+func (s *scanner) reuseFilteredSubtree(parent *os.Root, name, logical string, info fs.FileInfo, ancestors []fs.FileInfo) (bool, error) {
+	index, found := slices.BinarySearchFunc(s.filtered.nodes, logical, func(node reuseManifestNode, path string) int {
+		return strings.Compare(node.path, path)
+	})
+	entry := s.previous[logical]
+	if !found || !entry.Mode.IsDir() || entry.Mode != info.Mode() {
+		return false, nil
+	}
+	for _, ancestor := range ancestors {
+		if os.SameFile(ancestor, info) {
+			return false, nil
+		}
+	}
+	stream, opened := s.bulk.openVerifiedDeepChild(s.ctx, parent, name, info.Mode(), s.filtered, s.previous, index, s.cutoff)
+	if stream == nil {
+		return false, nil
+	}
+	binding := reuseParentCache{}
+	valid := os.SameFile(info, opened) && binding.validateChildBinding(parent, name, opened)
+	if err := stream.Close(); err != nil || !valid {
+		return false, nil
+	}
+	return true, s.retainVerifiedSubtree(index)
+}
+
+func (s *scanner) retainVerifiedSubtree(index int) error {
+	node := s.filtered.nodes[index]
+	entry := s.previous[node.path]
+	_, seen := s.result.Entries[node.path]
+	if err := s.add(node.path, entry); err != nil {
+		return err
+	}
+	if entry.Mode.IsDir() {
+		s.traversed[node.path] = false
+		for child := node.firstChild; child >= 0; child = s.filtered.nodes[child].nextSibling {
+			if err := s.retainVerifiedSubtree(int(child)); err != nil {
+				return err
+			}
+		}
+	} else if !seen {
+		if entry.Size > s.options.MaxBytes-s.result.Bytes {
+			return failure(contract.CodeResourceExhausted, nil)
+		}
+		s.result.Bytes += entry.Size
+		s.result.ReusedBytes += entry.Size
+	}
+	return nil
+}
+
 func (s *scanner) walk(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int) error {
 	return s.walkPath(parent, name, logical, physical, ancestors, forced, links, false, false)
 }
@@ -435,6 +501,12 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if info.IsDir() {
 		if shallow {
 			return nil
+		}
+		if s.filtered != nil && include && !forced && links == 0 && !s.result.HasAliases && logical == physical {
+			reused, err := s.reuseFilteredSubtree(parent, name, logical, info, ancestors)
+			if reused || err != nil {
+				return err
+			}
 		}
 		directory, opened, err := safefs.OpenDirectory(parent, name)
 		if err != nil {

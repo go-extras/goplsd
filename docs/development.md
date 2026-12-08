@@ -712,6 +712,15 @@ the fail-closed `SnapshotJournal` may retain the proof from a complete scan and
 establish that no selected change has occurred since it; unsupported or
 invalidated journals fall back to another complete traversal.
 
+On APFS, a filter that starts by excluding everything and then includes
+literal paths lets the scanner verify a fully included subtree with directory
+attributes in bulk. It still traverses the ancestors of the included paths and
+verifies each subtree's directory identity and membership. A mismatch or a
+file in the recent modification window takes the ordinary filtered traversal.
+The registration digest binds project directory filters to retained routing
+evidence, so those filters alone do not force the broker to resolve the Go
+profile again.
+
 Editor-attached MCP calls use the same coordinated checkout observation.
 Callers that enroll before an observation starts share its physical work, while
 later arrivals join a successor observation. The pre-request and post-result

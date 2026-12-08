@@ -392,9 +392,11 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	resolved.Profile.Fingerprint = hashStrings(profile.Fingerprint, string(settings), strings.Join(resolved.Profile.BuildFlags, "\x00"))
 	resolved.ID = "c-" + hashStrings(p.ID, selected.ID, root, profileName, resolved.WorkspaceMode, resolved.Profile.Fingerprint, resolved.Revision)[:40]
 	simpleFlags := effective["GOFLAGS"] == "" || effective["GOFLAGS"] == "-mod=readonly"
+	// Registration directory filters become resolved settings, but the
+	// registration digest already binds their values to the warm context.
 	if sdk != nil && simpleFlags && resolved.WorkspaceMode == "off" && resolved.WorkspaceFile == "" && moduleMode == "readonly" &&
 		!hasLocalReplacements && len(resolved.Modules) == 1 && effective["GOMOD"] == filepath.Join(root, "go.mod") &&
-		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && len(resolved.Profile.Settings) == 0 {
+		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && len(configured.Settings) == 0 {
 		resolved.evidence = &resolutionEvidence{owner: r, sdk: *sdk, backend: backendIdentity,
 			projectRoot: p.ResolvedRoot, config: configDigest(config)}
 		resolved.evidence.git = r.captureGitEvidence(ctx, p, root, checkouts)

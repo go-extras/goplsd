@@ -132,6 +132,36 @@ func TestBoundIndexedResolutionDefersBuildInputsButObservesTopology(t *testing.T
 	})
 }
 
+func TestConfiguredDirectoryFiltersKeepIndexedBindingEvidence(t *testing.T) {
+	c := qt.New(t)
+	r := testResolver(t)
+	_, program := testDirectSDK(t, r)
+	root := repository(t)
+	p := registration(t, root)
+	p.DirectoryFilters = []string{"-", "+selected"}
+	p.Profiles["default"] = project.Profile{Go: program, GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}
+	bound, err := r.ResolveIndexed(t.Context(), p, root, "", "backend")
+	c.Assert(err, qt.IsNil)
+	c.Assert(bound.evidence, qt.IsNotNil)
+	c.Assert(string(bound.Profile.Settings["directoryFilters"]), qt.Equals, `["-","+selected"]`)
+	c.Assert(bound.HasDirectGoSDK(), qt.IsFalse)
+
+	var goCalls int
+	run := r.Run
+	r.Run = func(ctx context.Context, exe, dir string, env, args []string) ([]byte, error) {
+		if args[0] == "env" {
+			goCalls++
+		}
+		return run(ctx, exe, dir, env, args)
+	}
+	c.Assert(r.Revalidate(t.Context(), p, bound, "backend"), qt.IsNil)
+	c.Assert(goCalls, qt.Equals, 0)
+
+	p.DirectoryFilters = []string{"-", "+other"}
+	err = r.Revalidate(t.Context(), p, bound, "backend")
+	c.Assert(code(t, err), qt.Equals, contract.CodeStaleGeneration)
+}
+
 func BenchmarkRevalidateIndexedResolution(b *testing.B) {
 	root := repository(b)
 	p, r := registration(b, root), testResolver(b)

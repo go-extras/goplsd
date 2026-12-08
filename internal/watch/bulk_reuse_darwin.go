@@ -286,6 +286,12 @@ func (proof *bulkDirectoryProof) matchDeepStream(ctx context.Context, stream *os
 func (proof *bulkDirectoryProof) walkDeep(ctx context.Context, directory *os.File, opened fs.FileInfo,
 	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
 ) bool {
+	if len(manifest.scope.Filters) != 0 {
+		identity, err := directoryIdentity(nil, opened)
+		if err != nil || identity != entries[manifest.nodes[index].path].DirectoryIdentity {
+			return false
+		}
+	}
 	if !proof.readDeep(ctx, directory, manifest, entries, index, cutoff) {
 		return false
 	}

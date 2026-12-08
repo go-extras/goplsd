@@ -3,12 +3,12 @@ package watch
 import (
 	"context"
 	"sync"
-	"time"
 )
 
 type observationBatch[T any] struct {
 	done    chan struct{}
 	waiters int
+	ready   bool
 	cancel  context.CancelFunc
 	value   T
 	err     error
@@ -19,15 +19,13 @@ type observationBatch[T any] struct {
 // scan hasn't reached their files. A queued or completed scan is never cached
 // as evidence for a later call.
 type Observation[T any] struct {
-	mu         sync.Mutex
-	scan       func(context.Context) (T, error)
-	cleanup    func()
-	active     *observationBatch[T]
-	pending    *observationBatch[T]
-	startDelay time.Duration
-	startTimer *time.Timer
-	closed     bool
-	once       sync.Once
+	mu      sync.Mutex
+	scan    func(context.Context) (T, error)
+	cleanup func()
+	active  *observationBatch[T]
+	pending *observationBatch[T]
+	closed  bool
+	once    sync.Once
 }
 
 func NewObservation[T any](scan func(context.Context) (T, error)) *Observation[T] {
@@ -38,11 +36,14 @@ func newObservationWithCleanup[T any](scan func(context.Context) (T, error), cle
 	return &Observation[T]{scan: scan, cleanup: cleanup}
 }
 
-func newDelayedObservationWithCleanup[T any](scan func(context.Context) (T, error), cleanup func(), delay time.Duration) *Observation[T] {
-	return &Observation[T]{scan: scan, cleanup: cleanup, startDelay: delay}
+func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
+	return b.ObserveAfter(ctx, nil)
 }
 
-func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
+// ObserveAfter enrolls a caller before it waits for its cohort. A caller that
+// has already completed its lookup can share a scan started by a ready peer.
+// The callback runs synchronously and never holds the observation lock.
+func (b *Observation[T]) ObserveAfter(ctx context.Context, ready func(context.Context) error) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
 		return zero, err
@@ -57,9 +58,23 @@ func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
 	}
 	batch := b.pending
 	batch.waiters++
-	b.scheduleStart()
+	if ready == nil {
+		batch.ready = true
+		b.start()
+	}
 	b.mu.Unlock()
 	defer b.leave(batch)
+	if ready != nil {
+		if err := ready(ctx); err != nil {
+			return zero, err
+		}
+		b.mu.Lock()
+		if b.pending == batch {
+			batch.ready = true
+			b.start()
+		}
+		b.mu.Unlock()
+	}
 	select {
 	case <-ctx.Done():
 		return zero, ctx.Err()
@@ -75,10 +90,6 @@ func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
 func (b *Observation[T]) Close() {
 	b.mu.Lock()
 	b.closed = true
-	if b.startTimer != nil {
-		b.startTimer.Stop()
-		b.startTimer = nil
-	}
 	if b.pending != nil {
 		b.pending.err = context.Canceled
 		close(b.pending.done)
@@ -108,49 +119,16 @@ func (b *Observation[T]) leave(batch *observationBatch[T]) {
 	}
 	if b.pending == batch {
 		b.pending = nil
-		if b.startTimer != nil {
-			b.startTimer.Stop()
-			b.startTimer = nil
-		}
 	}
 	if b.active == batch {
 		batch.cancel()
 	}
 }
 
-// scheduleStart gives the first batch a bounded cohort window. Callers that
-// arrive while an active scan is running already share the pending batch and
-// therefore start immediately when that scan completes.
-func (b *Observation[T]) scheduleStart() {
-	if b.closed || b.active != nil || b.pending == nil || b.startTimer != nil {
-		return
-	}
-	if b.startDelay <= 0 {
-		b.start()
-		return
-	}
-	batch := b.pending
-	b.startTimer = time.AfterFunc(b.startDelay, func() {
-		b.startScheduled(batch)
-	})
-}
-
-func (b *Observation[T]) startScheduled(batch *observationBatch[T]) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	// A stopped timer may already have queued its callback. Do not let that
-	// stale callback clear or start the replacement batch's timer.
-	if b.closed || b.pending != batch {
-		return
-	}
-	b.startTimer = nil
-	b.start()
-}
-
 // start runs under mu. The batch owns the worker context until the last
-// waiter leaves. No individual waiter can cancel a peer's observation.
+// waiter leaves. A pending batch starts only after a waiter is ready.
 func (b *Observation[T]) start() {
-	if b.closed || b.active != nil || b.pending == nil {
+	if b.closed || b.active != nil || b.pending == nil || !b.pending.ready {
 		return
 	}
 	batch := b.pending

@@ -435,20 +435,28 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 	if err != nil {
 		return err
 	}
-	if joinCohort != nil {
-		if err := joinCohort(ctx); err != nil {
-			return err
-		}
-	}
 	var snapshot watch.Snapshot
 	var reconcile SnapshotReconcile
 	current := false
 	if retry != nil {
-		m.mu.Lock()
-		m.indexedProofAttempts++
-		e.indexedProofs++
-		m.mu.Unlock()
-		snapshot, current, reconcile, err = observeIndexedInputs(ctx, e.indexedInventory, session, metadata.Revision)
+		var cohortErr error
+		ready := func(ctx context.Context) error {
+			if joinCohort != nil {
+				cohortErr = joinCohort(ctx)
+				if cohortErr != nil {
+					return cohortErr
+				}
+			}
+			m.mu.Lock()
+			m.indexedProofAttempts++
+			e.indexedProofs++
+			m.mu.Unlock()
+			return nil
+		}
+		snapshot, current, reconcile, err = observeIndexedInputs(ctx, e.indexedInventory, session, metadata.Revision, ready)
+		if cohortErr != nil {
+			return cohortErr
+		}
 	} else {
 		snapshot, err = m.scan(ctx, e)
 		if err == nil {
@@ -502,12 +510,12 @@ func (l *Lease) resultTooLarge(ctx context.Context, metadata Metadata, result an
 // Unchanged search results need both observations before delivery. A checkout
 // change may cancel an unfinished external observation only when the session
 // can build privately and require a new complete proof before publication.
-func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session, expectedRevision string) (watch.Snapshot, bool, SnapshotReconcile, error) {
+func observeIndexedInputs(ctx context.Context, checkout *watch.Observation[watch.Snapshot], session Session, expectedRevision string, ready func(context.Context) error) (watch.Snapshot, bool, SnapshotReconcile, error) {
 	// Agent requests always verify their checkout. Dependency and SDK inputs are
 	// pinned when the context is attached and are deliberately not polled on the
 	// warm path. A changed build declaration makes declarationsMatch reject the
 	// generation; the replacement context then resolves those external inputs.
-	snapshot, err := checkout.Observe(ctx)
+	snapshot, err := checkout.ObserveAfter(ctx, ready)
 	if err != nil {
 		return snapshot, false, nil, err
 	}
