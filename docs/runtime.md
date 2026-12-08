@@ -289,22 +289,27 @@ gains a `lineDirective` object with a `status`. Only `mapped` adds the target
 `uri` and `range`; `columns` is `utf-16`, or `unknown` when the directive
 names no column, in which case the range starts at character zero. Targets
 resolve like `go/token` adjusted positions: a relative name is joined to the
-directory of the file that contains the directive, then canonicalized. A
-target is named only when it is a regular file in the selected checkout or in
-a selected source directory outside it. Other statuses give the reason without
-the path: `no_filename`, `outside_scope`, `missing`, `not_regular_file`,
-`unreadable`, `outside_target` (the line or column is not in the target, or
-the column falls inside a multi-byte rune) and `source_changed`. The scope
-check runs before the target's existence is examined, so an outside path is
+directory of the file that contains the directive. Every source and target
+file is read through the generation's observed read root and must be an entry
+of the inventory that the checkout proof verifies, with bytes that match it.
+Other statuses give the reason without the path: `no_filename`,
+`outside_scope` (outside the selected read roots, or inside an excluded root
+such as a nested registered checkout), `missing`, `not_regular_file`,
+`unobserved` (the file exists but the generation did not observe it, for
+example under a directory filter), `unreadable`, `outside_target` (the line or
+column is not in the target, or the column falls inside a multi-byte rune),
+`target_changed`, `source_changed` and `unsupported_source`. The scope check is
+lexical and runs before the filesystem is queried, so an outside path is
 always `outside_scope`, and a target in a sibling worktree stays outside the
-selected checkout. Target bytes are read when the query runs, before the
-checkout proof that every indexed result already passes, so an edited or
-deleted target cannot produce a stale location. Targets of dependency
-declarations in the module cache or the SDK are outside this scope. Historical
-`snapshot` reads cannot request targets, because the files on disk may no
-longer match the snapshot. The `goplsd_definition` and `goplsd_references`
-tools do not offer the option, because their native fallback cannot report
-targets.
+selected checkout. An edited or deleted file cannot produce a stale location:
+it no longer matches the inventory. Dependency declarations in the module
+cache or the SDK report `unsupported_source`; their directives are not read.
+One request reads and retains at most 16 MiB of directive sources and targets,
+including a whole batch, and fails with `resource_exhausted` beyond that.
+Historical `snapshot` reads cannot request targets, because the files on disk
+may no longer match the snapshot. The `goplsd_definition` and
+`goplsd_references` tools do not offer the option, because their native
+fallback cannot report targets.
 Packages with cgo files, whose generated sources map back to the original
 files, remain outside the index. The
 [cgo feasibility study](indexed-cgo-feasibility.md) records the tested Go

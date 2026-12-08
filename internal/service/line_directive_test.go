@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -24,6 +25,7 @@ import (
 
 type directiveFixture struct {
 	root, sibling, gen string
+	excluded, filters  []string
 }
 
 // newDirectiveFixture writes the native line directive sources into a
@@ -35,10 +37,37 @@ func newDirectiveFixture(t *testing.T) directiveFixture {
 	c.Assert(err, qt.IsNil)
 	f := directiveFixture{root: filepath.Join(parent, "main"), sibling: filepath.Join(parent, "sibling")}
 	f.gen = filepath.Join(f.root, "mapped", "gen.go")
-	writeLineDirectiveSources(t, f.root, lineDirectiveSource("", filepath.Join(f.sibling, "mapped", "plain.go")))
+	// The shared fixture's /nonexistent path is relative on Windows. Use a
+	// missing path that is absolute on every platform and outside the checkout.
+	missing := filepath.Join(parent, "nonexistent", "elsewhere.go")
+	gen := strings.Replace(lineDirectiveSource("", filepath.Join(f.sibling, "mapped", "plain.go")), "/nonexistent/elsewhere.go", missing, 1)
+	writeLineDirectiveSources(t, f.root, gen)
 	writeLineDirectiveSources(t, f.sibling, lineDirectiveSource("", filepath.Join(f.root, "mapped", "plain.go")))
 	writeDirectiveTargets(t, f.root)
 	return f
+}
+
+// inputs scans the checkout as the manager does and returns the read
+// authority of a generation built from that inventory.
+func (f directiveFixture) inputs(t *testing.T) *lineDirectiveInputs {
+	t.Helper()
+	inventory, err := watch.Scan(t.Context(), watch.Options{Roots: []string{f.root}, ExcludedRoots: f.excluded,
+		Filters: f.filters, FilterRoot: f.root, MaxFiles: 1000, MaxBytes: 64 << 20, MaxRegistrations: 1000})
+	qt.New(t).Assert(err, qt.IsNil)
+	return newLineDirectiveInputs([]string{f.root}, f.excluded, inventory)
+}
+
+// mapper returns a request mapper for a generation observed now.
+func (f directiveFixture) mapper(t *testing.T) *lineDirectiveMapper {
+	t.Helper()
+	return newLineDirectiveMapper(t.Context(), f.inputs(t))
+}
+
+func mapTarget(t *testing.T, m *lineDirectiveMapper, path string, location indexRange) *indexLineDirective {
+	t.Helper()
+	got, err := m.target(path, location)
+	qt.New(t).Assert(err, qt.IsNil)
+	return got
 }
 
 // writeDirectiveTargets gives the line directive sources existing targets
@@ -107,8 +136,7 @@ func expectedDirective(t *testing.T, root, physical string, offset, length int) 
 	if from.Filename == "" {
 		return &indexLineDirective{Status: lineDirectiveNoFilename}
 	}
-	target, err := project.CanonicalPath(from.Filename)
-	c.Assert(err, qt.IsNil)
+	target := filepath.Clean(from.Filename)
 	if !watch.Within(root, target) {
 		return &indexLineDirective{Status: lineDirectiveOutsideScope}
 	}
@@ -167,7 +195,7 @@ func TestLineDirectiveTargetsMatchTheGoTokenOracle(t *testing.T) {
 		{"var Target", "Target"},
 	} {
 		location, offset := physicalRange(t, f.gen, probe.anchor, probe.identifier)
-		got := newLineDirectiveMapper(f.root, semanticindex.Workspace{}).target(f.gen, location)
+		got := mapTarget(t, f.mapper(t), f.gen, location)
 		want := expectedDirective(t, f.root, f.gen, offset, len(probe.identifier))
 		c.Assert(got, qt.DeepEquals, want, qt.Commentf("%s", probe.anchor))
 		if got != nil {
@@ -181,7 +209,7 @@ func TestLineDirectiveTargetsMatchTheGoTokenOracle(t *testing.T) {
 	// A file without directives reports no target.
 	plain := filepath.Join(f.root, "mapped", "plain.go")
 	location, _ := physicalRange(t, plain, "func Plain()", "Plain")
-	c.Assert(newLineDirectiveMapper(f.root, semanticindex.Workspace{}).target(plain, location), qt.IsNil)
+	c.Assert(mapTarget(t, f.mapper(t), plain, location), qt.IsNil)
 }
 
 func TestLineDirectiveTargetStatuses(t *testing.T) {
@@ -190,7 +218,7 @@ func TestLineDirectiveTargetStatuses(t *testing.T) {
 	f := newDirectiveFixture(t)
 	target := func(anchor, identifier string) *indexLineDirective {
 		location, _ := physicalRange(t, f.gen, anchor, identifier)
-		return newLineDirectiveMapper(f.root, semanticindex.Workspace{}).target(f.gen, location)
+		return mapTarget(t, f.mapper(t), f.gen, location)
 	}
 	c.Assert(target("func Inline()", "Inline").Status, qt.Equals, lineDirectiveMissing)
 	c.Assert(target("var Value", "Value").Status, qt.Equals, lineDirectiveOutsideScope)
@@ -214,16 +242,101 @@ func TestLineDirectiveTargetStatuses(t *testing.T) {
 	// A stale physical span is not mapped.
 	location, _ := physicalRange(t, f.gen, "func Mapped()", "Mapped")
 	location.Start.Character++
-	c.Assert(newLineDirectiveMapper(f.root, semanticindex.Workspace{}).target(f.gen, location).Status, qt.Equals, lineDirectiveSourceChanged)
+	c.Assert(mapTarget(t, f.mapper(t), f.gen, location).Status, qt.Equals, lineDirectiveSourceChanged)
 
-	// A symlink inside the checkout cannot reach a file outside it.
+	// A symlink that replaces an observed target is never followed.
 	if runtime.GOOS != "windows" {
+		stale := f.inputs(t)
 		outside := filepath.Join(filepath.Dir(f.root), "outside.tmpl")
 		c.Assert(os.WriteFile(outside, []byte(strings.Repeat("x\n", 50)), 0o600), qt.IsNil)
 		c.Assert(os.Remove(filepath.Join(f.root, "mapped", "template.tmpl")), qt.IsNil)
 		c.Assert(os.Symlink(outside, filepath.Join(f.root, "mapped", "template.tmpl")), qt.IsNil)
-		c.Assert(target("func Mapped()", "Mapped").Status, qt.Equals, lineDirectiveOutsideScope)
+		location, _ := physicalRange(t, f.gen, "func Mapped()", "Mapped")
+		c.Assert(mapTarget(t, newLineDirectiveMapper(t.Context(), stale), f.gen, location).Status, qt.Equals, lineDirectiveNotRegular)
 	}
+}
+
+// Reads stay inside the generation's inventory. A file is read only when it
+// is an observed entry whose bytes still match that observation.
+func TestLineDirectiveReadsFollowTheGenerationInventory(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	f := newDirectiveFixture(t)
+	mapped, _ := physicalRange(t, f.gen, "func Mapped()", "Mapped")
+	inline, _ := physicalRange(t, f.gen, "func Inline()", "Inline")
+
+	// An edit after the inventory is not mapped from the new bytes.
+	stale := f.inputs(t)
+	f.write(t, "mapped/template.tmpl", strings.Repeat("edited\n", 45))
+	c.Assert(mapTarget(t, newLineDirectiveMapper(t.Context(), stale), f.gen, mapped).Status, qt.Equals, lineDirectiveTargetChanged)
+	gen, err := os.ReadFile(f.gen) // #nosec G304 -- The test edits its own fixture.
+	c.Assert(err, qt.IsNil)
+	f.write(t, "mapped/gen.go", string(gen)+"\n")
+	c.Assert(mapTarget(t, newLineDirectiveMapper(t.Context(), stale), f.gen, mapped).Status, qt.Equals, lineDirectiveSourceChanged)
+
+	// A file created after the inventory exists but is not observed.
+	stale = f.inputs(t)
+	f.write(t, "mapped/other.go", "package mapped\n\n\n\n\n\n// a line long enough for the inline directive column\n")
+	c.Assert(mapTarget(t, newLineDirectiveMapper(t.Context(), stale), f.gen, inline).Status, qt.Equals, lineDirectiveUnobserved)
+	c.Assert(mapTarget(t, f.mapper(t), f.gen, inline).Status, qt.Equals, lineDirectiveMapped)
+
+	// A filtered directory is not observed.
+	f.write(t, "skipped/gen.go", strings.Replace(string(gen), "//line template.tmpl:40:1\n", "//line ../mapped/template.tmpl:40:1\n", 1))
+	f.write(t, "mapped/redirect.go", "package mapped\n\n//line ../skipped/other.tmpl:1\nvar Redirected = 1\n")
+	f.write(t, "skipped/other.tmpl", "x\n")
+	filtered := f
+	filtered.filters = []string{"-skipped"}
+	redirect := filepath.Join(f.root, "mapped", "redirect.go")
+	redirected, _ := physicalRange(t, redirect, "var Redirected", "Redirected")
+	c.Assert(mapTarget(t, filtered.mapper(t), redirect, redirected).Status, qt.Equals, lineDirectiveUnobserved)
+	skipped := filepath.Join(f.root, "skipped", "gen.go")
+	location, _ := physicalRange(t, skipped, "func Mapped()", "Mapped")
+	c.Assert(mapTarget(t, filtered.mapper(t), skipped, location).Status, qt.Equals, lineDirectiveSourceChanged)
+
+	// A nested registered checkout is excluded even below the root.
+	nested := f
+	nested.excluded = []string{filepath.Join(f.root, "skipped")}
+	c.Assert(mapTarget(t, nested.mapper(t), redirect, redirected).Status, qt.Equals, lineDirectiveOutsideScope)
+	c.Assert(mapTarget(t, nested.mapper(t), skipped, location).Status, qt.Equals, lineDirectiveUnsupportedSource)
+	if runtime.GOOS != "windows" {
+		// A later link to the excluded checkout does not reveal its files.
+		// The scan itself refuses such a link, so only a stale inventory
+		// can meet it.
+		f.write(t, "mapped/redirect.go", "package mapped\n\n//line link/other.tmpl:1\nvar Redirected = 1\n")
+		stale := nested.inputs(t)
+		c.Assert(os.Symlink(filepath.Join(f.root, "skipped"), filepath.Join(f.root, "mapped", "link")), qt.IsNil)
+		c.Assert(mapTarget(t, newLineDirectiveMapper(t.Context(), stale), redirect, redirected).Status, qt.Equals, lineDirectiveOutsideScope)
+	}
+
+	// A dependency declaration outside the read roots stays physical.
+	dependency := filepath.Join(f.sibling, "mapped", "gen.go")
+	location, _ = physicalRange(t, dependency, "func Mapped()", "Mapped")
+	c.Assert(mapTarget(t, f.mapper(t), dependency, location).Status, qt.Equals, lineDirectiveUnsupportedSource)
+}
+
+func TestLineDirectiveReadsAreBounded(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	f := newDirectiveFixture(t)
+	location, _ := physicalRange(t, f.gen, "func Mapped()", "Mapped")
+	inputs := f.inputs(t)
+
+	// The budget covers the source and target of the whole request.
+	source, err := os.Stat(f.gen)
+	c.Assert(err, qt.IsNil)
+	m := newLineDirectiveMapper(t.Context(), inputs)
+	m.remaining = source.Size() + 64
+	_, err = m.target(f.gen, location)
+	c.Assert(err, qt.ErrorIs, errLineDirectiveBudget)
+	failure, ok := errors.AsType[*contract.Error](directiveError(contract.Identity{}, err))
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(failure.Data().Code, qt.Equals, contract.CodeResourceExhausted)
+
+	// Cancellation stops the request instead of reporting a status.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = newLineDirectiveMapper(ctx, inputs).target(f.gen, location)
+	c.Assert(err, qt.ErrorIs, context.Canceled)
 }
 
 func TestLineDirectiveTargetsFollowEdits(t *testing.T) {
@@ -232,7 +345,7 @@ func TestLineDirectiveTargetsFollowEdits(t *testing.T) {
 	f := newDirectiveFixture(t)
 	target := func(anchor, identifier string) *indexLineDirective {
 		location, offset := physicalRange(t, f.gen, anchor, identifier)
-		got := newLineDirectiveMapper(f.root, semanticindex.Workspace{}).target(f.gen, location)
+		got := mapTarget(t, f.mapper(t), f.gen, location)
 		c.Assert(got, qt.DeepEquals, expectedDirective(t, f.root, f.gen, offset, len(identifier)))
 		return got
 	}
@@ -290,7 +403,7 @@ func TestLineDirectivesRequireLatestInputs(t *testing.T) {
 		false, true, func(context.Context, semanticindex.Query, bool) (semanticindex.Result, error) {
 			t.Fatal("a snapshot read with line directives reached the index")
 			return semanticindex.Result{}, nil
-		}, newLineDirectiveMapper(f.root, semanticindex.Workspace{}))
+		}, f.mapper(t))
 	var failure *contract.Error
 	c.Assert(err, qt.ErrorAs, &failure)
 	c.Assert(failure.Data().Code, qt.Equals, contract.CodeInvalidConfiguration)

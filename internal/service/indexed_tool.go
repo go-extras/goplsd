@@ -159,13 +159,13 @@ func (c *indexedClient) CallTool(ctx context.Context, params *mcp.CallToolParams
 		return nil, err
 	}
 	s := c.session
-	return s.lookupIndexedTool(ctx, c.snapshot.identity, params, func(ctx context.Context, query semanticindex.Query, references bool) (semanticindex.Result, error) {
+	return s.lookupIndexedTool(ctx, c.snapshot.identity, c.snapshot.directives, params, func(ctx context.Context, query semanticindex.Query, references bool) (semanticindex.Result, error) {
 		query.Checkout, query.Generation = s.checkout, c.snapshot.generation
 		return s.group.engine.Lookup(ctx, query, references)
 	})
 }
 
-func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contract.Identity, params *mcp.CallToolParams, lookup semanticindex.SnapshotLookup) (*mcp.CallToolResult, error) {
+func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contract.Identity, inputs *lineDirectiveInputs, params *mcp.CallToolParams, lookup semanticindex.SnapshotLookup) (*mcp.CallToolResult, error) {
 	if params.Name != indexDefinition && params.Name != indexReferences && params.Name != indexBatch {
 		return nil, contract.NewError(contract.CodeIndexQuery, identity, nil)
 	}
@@ -174,13 +174,13 @@ func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contrac
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
 	if params.Name == indexBatch {
-		return s.lookupIndexedBatch(ctx, identity, payload, lookup)
+		return s.lookupIndexedBatch(ctx, identity, inputs, payload, lookup)
 	}
 	var args indexArguments
 	if err := decodeIndexArguments(payload, &args); err != nil {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
-	locations, err := s.indexedLocations(ctx, identity, args, params.Name == indexReferences, false, lookup, newLineDirectiveMapper(s.root, s.selection))
+	locations, err := s.indexedLocations(ctx, identity, args, params.Name == indexReferences, false, lookup, newLineDirectiveMapper(ctx, inputs))
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +218,7 @@ func indexedSnapshotArgument(arguments any) (string, error) {
 	return token, nil
 }
 
-func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contract.Identity, payload []byte, lookup semanticindex.SnapshotLookup) (*mcp.CallToolResult, error) {
+func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contract.Identity, inputs *lineDirectiveInputs, payload []byte, lookup semanticindex.SnapshotLookup) (*mcp.CallToolResult, error) {
 	var args struct {
 		Queries  []indexBatchQuery `json:"queries"`
 		Snapshot string            `json:"snapshot,omitempty"`
@@ -230,7 +230,8 @@ func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contra
 	// Bound retained answers as they are prepared. The manager applies the
 	// existing exact result-size check to the complete envelope.
 	remaining := s.pool.maxResultBytes
-	directives := newLineDirectiveMapper(s.root, s.selection)
+	// One mapper bounds directive reads across the whole batch.
+	directives := newLineDirectiveMapper(ctx, inputs)
 	for _, query := range args.Queries {
 		references := query.Operation == "references"
 		if !references && query.Operation != "definition" {
@@ -312,9 +313,21 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 			Range: indexRange{Start: indexPoint{Line: span.StartLine, Character: span.StartColumn},
 				End: indexPoint{Line: span.EndLine, Character: span.EndColumn}}}
 		if args.LineDirectives {
-			location.LineDirective = directives.target(path, location.Range)
+			location.LineDirective, err = directives.target(path, location.Range)
+			if err != nil {
+				return nil, directiveError(identity, err)
+			}
 		}
 		locations = append(locations, location)
 	}
 	return locations, nil
+}
+
+// directiveError keeps the request identity on a budget or cancellation
+// failure from the line directive mapper.
+func directiveError(identity contract.Identity, err error) error {
+	if errors.Is(err, errLineDirectiveBudget) {
+		return contract.NewError(contract.CodeResourceExhausted, identity, err)
+	}
+	return err
 }

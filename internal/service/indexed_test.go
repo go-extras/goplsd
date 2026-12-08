@@ -342,7 +342,7 @@ func TestIndexedBatchBoundsWorkAndRetainedResults(t *testing.T) {
 	}
 	expectFailure := func(queries []map[string]any, code contract.Code) {
 		t.Helper()
-		result, err := session.lookupIndexedTool(t.Context(), contract.Identity{}, &mcp.CallToolParams{
+		result, err := session.lookupIndexedTool(t.Context(), contract.Identity{}, nil, &mcp.CallToolParams{
 			Name: indexBatch, Arguments: map[string]any{"queries": queries},
 		}, lookup)
 		c.Assert(result, qt.IsNil)
