@@ -635,9 +635,17 @@ the broker in owned runtime directories:
   original artifacts. A profile without an embedded input reports the
   second case as not applicable.
 
-The small-file-system scenario stays blocked until the harness owns such a
-file system. Source, API, workspace, and SDK changes between lifetimes need
-an oracle for the changed tree and are not covered yet.
+- An explicit store on a full, dedicated small file system must leave
+  memory-only analysis with an `artifactStoreUnavailable` reason. When the
+  file system fills after the store opened, saves must fail and roll back
+  while answers stay correct. After space is freed, a restart must save
+  again and read no damaged payload. On macOS the driver creates and
+  detaches its own 48 MiB disk image. Elsewhere, pass an empty mount of at
+  most 256 MiB with `--small-filesystem`, such as a container tmpfs;
+  without one the scenario is blocked.
+
+Source, API, workspace, and SDK changes between lifetimes need an oracle
+for the changed tree and are not covered yet.
 
 ```sh
 python3 scripts/acceptance_restart.py --prepared "$prepared" --scope "$scope" \

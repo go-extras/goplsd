@@ -1,5 +1,6 @@
 """Regressions for the restart and artifact-store fault scenarios."""
 
+import errno
 import os
 from pathlib import Path
 import stat
@@ -9,6 +10,7 @@ import tempfile
 import textwrap
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import acceptance_restart as restart
 
@@ -213,6 +215,82 @@ class KeyChangeTests(unittest.TestCase):
         self.assertEqual(restart.embedded_asset(record), Path("a/y.tmpl"))
         self.assertIsNone(restart.embedded_asset({"embeddedInputs": {}}))
         self.assertIsNone(restart.embedded_asset({}))
+
+
+class FullFileSystemTests(unittest.TestCase):
+    @staticmethod
+    def life(unavailable=None, store=None, errors=0, saved=None):
+        index = {"artifactStore": store} if store else {}
+        if unavailable:
+            index["artifactStoreUnavailable"] = unavailable
+        return {"index": index, "saved": saved, "answers": {"counters": counters(hits=2, errors=errors)}}
+
+    def test_the_capacity_policy_needs_each_phase(self):
+        full = self.life(unavailable="no space left")
+        filling = self.life(store={"saved": 3, "failed": 2})
+        recovered = self.life(saved={"saved": 5})
+        self.assertEqual(restart.full_filesystem_verdict(full, filling, recovered)[0], "PASS")
+        self.assertEqual(restart.full_filesystem_verdict(self.life(), filling, recovered)[0], "FAIL")
+        self.assertEqual(restart.full_filesystem_verdict(full, self.life(store={"saved": 5}), recovered)[0], "BLOCKED")
+        self.assertEqual(restart.full_filesystem_verdict(full, self.life(unavailable="full"), recovered)[0], "PASS")
+        for broken in (self.life(unavailable="full", saved={"saved": 5}), self.life(errors=1, saved={"saved": 5}),
+                       self.life(saved={"saved": 0})):
+            with self.subTest(recovered=broken):
+                self.assertEqual(restart.full_filesystem_verdict(full, filling, broken)[0], "FAIL")
+
+    def test_fill_writes_until_the_file_system_refuses(self):
+        class Volume:
+            def __init__(self, free):
+                self.free, self.data = free, 0
+            def write(self, block):
+                if len(block) > self.free:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                self.free -= len(block)
+                self.data += len(block)
+                return len(block)
+            def fileno(self):
+                return -1
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+        volume = Volume((3 << 20) + (5 << 10) + 700)
+        with mock.patch("acceptance_restart.open", lambda *_, **__: volume, create=True), \
+                mock.patch("os.fsync", side_effect=OSError(errno.ENOSPC, "full")):
+            self.assertEqual(restart.fill(Path("filler")), volume.data)
+        self.assertLess(volume.free, 512)
+
+    def test_fill_raises_other_errors(self):
+        class Broken:
+            def write(self, block):
+                raise OSError(errno.EIO, "I/O error")
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+        with mock.patch("acceptance_restart.open", lambda *_, **__: Broken(), create=True):
+            with self.assertRaises(OSError):
+                restart.fill(Path("filler"))
+
+    def test_only_an_empty_small_mount_is_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(restart.Blocked, "mount point"):
+                restart.dedicated_filesystem(Path(directory))
+            usage = SimpleNamespace(f_blocks=1024, f_frsize=4096)
+            with mock.patch("os.path.ismount", return_value=True), mock.patch("os.statvfs", return_value=usage):
+                self.assertEqual(restart.dedicated_filesystem(Path(directory)), Path(directory).resolve())
+                (Path(directory) / "x").touch()
+                with self.assertRaisesRegex(restart.Blocked, "not empty"):
+                    restart.dedicated_filesystem(Path(directory))
+            large = SimpleNamespace(f_blocks=1 << 20, f_frsize=4096)
+            with mock.patch("os.path.ismount", return_value=True), mock.patch("os.statvfs", return_value=large):
+                with self.assertRaisesRegex(restart.Blocked, "too large"):
+                    restart.dedicated_filesystem(Path(directory))
+
+    def test_without_a_mount_only_macos_can_make_one(self):
+        with mock.patch.object(restart.sys, "platform", "linux"), self.assertRaisesRegex(restart.Blocked, "small-filesystem"):
+            with restart.small_filesystem(Path("/nonexistent"), None):
+                pass
 
 
 class ReduceTests(unittest.TestCase):

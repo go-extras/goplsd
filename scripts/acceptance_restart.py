@@ -11,12 +11,14 @@ docs/semantic-artifact-store.md for the startup policy under test.
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import errno
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -42,6 +44,9 @@ SCENARIOS = ("store-full", "store-evicted", "store-corrupt", "store-unrelated", 
              "offline-missing-module", *CRASHES, *KEY_CHANGES, "store-full-filesystem")
 # No source selects this tag, so adding it changes every package key and no answer.
 PROBE_TAG = "goplsdrestartprobe"
+# A file system the scenario fills must be dedicated and small enough to fill quickly.
+SMALL_FILESYSTEM_BYTES = 256 << 20
+SMALL_IMAGE = "48m"
 # Owned children of a killed daemon must exit on their own within this bound.
 ORPHAN_SECONDS = 30
 LOAD_FAILURE = "workspace_load_failed"
@@ -242,6 +247,79 @@ def embedded_asset(record):
         for name in sorted(files):
             return Path(files[name]["path"])
     return None
+
+
+def full_filesystem_verdict(full, filling, recovered):
+    """Judge the documented capacity policy: memory-only at a full start, rolled-back saves, then recovery."""
+    if not full["index"].get("artifactStoreUnavailable"):
+        return "FAIL", "a full file system did not leave memory-only analysis with an artifactStoreUnavailable reason"
+    store = filling["index"].get("artifactStore") or {}
+    if not (filling["index"].get("artifactStoreUnavailable") or store.get("failed") or store.get("graphsFailed")):
+        return "BLOCKED", "every save fit in the space left on the file system"
+    if recovered["index"].get("artifactStoreUnavailable"):
+        return "FAIL", "the store stayed unavailable after space was freed"
+    if recovered["answers"]["counters"].get("storeErrors", 0):
+        return "FAIL", "a restart after the full file system read a damaged payload"
+    if not (recovered["saved"] or {}).get("saved"):
+        return "FAIL", "the store saved nothing after space was freed"
+    return "PASS", None
+
+
+def fill(path):
+    """Write path until the file system refuses more bytes; return the size written."""
+    written = 0
+    with open(path, "wb", buffering=0) as filler:
+        for chunk in (1 << 20, 4 << 10, 512):
+            block = bytes(chunk)
+            while True:
+                try:
+                    written += filler.write(block)
+                except OSError as error:
+                    if error.errno not in (errno.ENOSPC, errno.EDQUOT):
+                        raise
+                    break
+        try:
+            os.fsync(filler.fileno())
+        except OSError as error:
+            if error.errno not in (errno.ENOSPC, errno.EDQUOT):
+                raise
+    return written
+
+
+def dedicated_filesystem(path):
+    """Accept only an empty mount point that is small enough to fill."""
+    path = path.resolve(strict=True)
+    usage = os.statvfs(path)
+    if not os.path.ismount(path):
+        raise Blocked("the small file system is not a mount point")
+    if usage.f_blocks * usage.f_frsize > SMALL_FILESYSTEM_BYTES:
+        raise Blocked("the small file system is too large to fill safely")
+    if any(path.iterdir()):
+        raise Blocked("the small file system is not empty")
+    return path
+
+
+@contextmanager
+def small_filesystem(work, given):
+    """Yield a dedicated small file system: one the caller mounted, or an owned macOS disk image."""
+    if given is not None:
+        yield dedicated_filesystem(given)
+        return
+    if sys.platform != "darwin" or not shutil.which("hdiutil"):
+        raise Blocked("no dedicated small file system on this host; pass --small-filesystem")
+    image, mount = work / "small.dmg", work / "small"
+    mount.mkdir()
+    subprocess.run(["hdiutil", "create", "-quiet", "-size", SMALL_IMAGE, "-fs", "APFS", "-volname", "goplsd-small",
+                    "-type", "UDIF", str(image)], capture_output=True, timeout=120, check=True)
+    subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-noautoopen", "-noverify", "-owners", "on",
+                    "-mountpoint", str(mount), str(image)], capture_output=True, timeout=120, check=True)
+    try:
+        # A fresh APFS volume holds its own metadata entries.
+        for name in (".fseventsd", ".Spotlight-V100", ".Trashes"):
+            shutil.rmtree(mount / name, ignore_errors=True)
+        yield mount
+    finally:
+        subprocess.run(["hdiutil", "detach", "-quiet", "-force", str(mount)], capture_output=True, timeout=120)
 
 
 def reduce(scenarios):
@@ -543,6 +621,40 @@ class Scenarios:
             raise Blocked("the cloned checkout selects different sources")
         return roots["checkout"], env, scope, self.tree[3]
 
+    def store_full_filesystem(self):
+        """An explicit store on a full file system follows the documented capacity policy."""
+        with small_filesystem(self.work, self.args.small_filesystem) as mount:
+            store, filler = mount / "store", mount / "filler"
+            store.mkdir(mode=0o700)
+            try:
+                filled = fill(filler)
+                with owned_runtime() as directory:
+                    full = self.life(directory, store)
+                filler.unlink()
+                with owned_runtime() as directory:
+                    filling = self.filling_life(directory, store, filler)
+                filler.unlink()
+                with owned_runtime() as directory:
+                    recovered = self.life(directory, store, saves=True)
+            finally:
+                filler.unlink(missing_ok=True)
+                shutil.rmtree(store, ignore_errors=True)
+        status, reason = full_filesystem_verdict(full, filling, recovered)
+        return {"status": status, "reason": reason, "fillerBytes": filled,
+                "fullStart": full["index"].get("artifactStoreUnavailable"),
+                "fillingStore": filling["index"].get("artifactStore"),
+                "recoveredCounters": {key: recovered["answers"]["counters"].get(key, 0) for key in COUNTERS}}
+
+    def filling_life(self, directory, store, filler):
+        """Open the store with space, fill the file system, then analyze and save."""
+        with runtime.Trace() as trace, \
+                service(self.args, self.spec, self.env, self.tree[0], trace, directory, store) as (peer, _, project):
+            fill(filler)
+            observed = self.answers(peer, trace, directory)
+            saved = indexed_scale.wait_for_saves(self.args, directory, self.env)
+            state = scale_request_path.control(self.args, directory, self.env, "status")
+        return {"answers": observed, "saved": saved, "index": state.get("index") or {}, "project": project}
+
     def key_change_embedded(self):
         """Changing only an embedded file re-keys its packages; reverting it restores them."""
         asset = embedded_asset(self.layout.oracle)
@@ -635,7 +747,8 @@ def run(args, work, result):
             except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                 result["scenarios"][name] = {"status": "BLOCKED", "reason": str(error)}
         methods = {name: (lambda name=name: scenarios.crash(name)) for name in CRASHES}
-        methods.update({"key-change-tags": scenarios.key_change_tags, "key-change-embedded": scenarios.key_change_embedded})
+        methods.update({"key-change-tags": scenarios.key_change_tags, "key-change-embedded": scenarios.key_change_embedded,
+                        "store-full-filesystem": scenarios.store_full_filesystem})
         for name, method in methods.items():
             if name not in selected:
                 continue
@@ -646,9 +759,6 @@ def run(args, work, result):
                 result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
             except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                 result["scenarios"][name] = {"status": "BLOCKED", "reason": str(error)}
-        if "store-full-filesystem" in selected:
-            result["scenarios"]["store-full-filesystem"] = {
-                "status": "BLOCKED", "reason": "this harness slice has no owned small file system for the store"}
     result.update(checkout=observed, corpus=source["corpus"], sourceRevision=source["revision"],
                   scopeSHA256=scale.digest(args.scope), oracleSHA256=scale.digest(args.oracle),
                   candidateSHA256=scale.digest(args.broker), system=runtime.observed_system(args.go, repository))
@@ -663,6 +773,8 @@ def main(argv):
     parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
     parser.add_argument("--main-modules", type=int, required=True, help="main modules the prepared profile selects")
     parser.add_argument("--scenario", choices=SCENARIOS, action="append")
+    parser.add_argument("--small-filesystem", type=Path,
+                        help="an empty, dedicated mount of at most 256 MiB that store-full-filesystem may fill")
     parser.add_argument("--go", default="go")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
