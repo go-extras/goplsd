@@ -944,6 +944,20 @@ the workflow provides the stable check name `CI` for that configuration.
 See [hosted repository settings](repository-settings.md) for the merge policy,
 private reporting, and dependency-bot setup.
 
+[Acceptance smoke](../.github/workflows/acceptance-smoke.yml) is the pull-request
+tier of the real-codebase acceptance campaign. It runs only when a pull request
+changes the broker, the backend patch, module inputs, or the campaign driver and
+its frozen inputs. On Ubuntu with the preferred Go, it builds the qualified
+private backend and the candidate broker. It then runs the pinned Ptah and
+Tailscale controls through `scripts/shared_index_oracle.py campaign-smoke` for
+the linux/amd64 analysis target, and Tailscale again for windows/amd64. Source
+and module preparation happen before the offline oracle and candidate queries.
+A `FAIL` or `BLOCKED` cell fails the job. Raw results are kept as the
+`acceptance-smoke-evidence` artifact even when the job fails. The job has a
+45-minute deadline and is not part of the aggregate `CI` check. The
+deterministic driver, guard, and verdict tests run with the repository policy
+tests.
+
 ## Repository instructions and skills
 
 [AGENTS.md](../AGENTS.md) is the short entry point and routing table.
