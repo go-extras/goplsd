@@ -413,7 +413,8 @@ def verify_frozen_scope(root, scope_file, reference, cell):
         raise ValueError(f"the passing cell lacks its recorded scope: {cell['id']}")
     scope = acceptance_profiles.load(scope_file)
     recipe, _, queries = acceptance_profiles.load_recipe({"corpus": identity["corpus"]}, identity["profile"])
-    fields = ("moduleMode", "indexTests", "cgo", "tags", "indexedAdmission", "indexedRefusals", "hybridRefusals", "definitionFiles")
+    fields = ("moduleMode", "indexTests", "cgo", "tags", "indexedAdmission", "indexedRefusals", "hybridRefusals", "definitionFiles",
+              "embedFiles")
     target = identity["host"] if recipe["target"] == "host" else recipe["target"]
     query_ids = [query["id"] for query in queries]
     if (scope["profileID"] != identity["profile"] or scope["profileManifestSHA256"] != scale.digest(acceptance_profiles.PROFILES)
@@ -430,6 +431,14 @@ def verify_frozen_scope(root, scope_file, reference, cell):
         raise ValueError(f"the independent oracle differs from the passing profile: {cell['id']}")
     if targets := recipe.get("definitionFiles"):
         acceptance_navigation.verify_definition_files(targets, native["answers"])
+    expected_embeds = recipe.get("embedFiles", {})
+    embedded = native.get("embeddedInputs", {})
+    if not isinstance(embedded, dict) or embedded.keys() != expected_embeds.keys() or any(
+        not isinstance(embedded[package], dict) or embedded[package].keys() != set(names)
+        or any(not acceptance_verdict.DIGEST.fullmatch(file["sha256"]) for file in embedded[package].values())
+        for package, names in expected_embeds.items()
+    ):
+        raise ValueError(f"the independent oracle lacks the pinned embedded inputs: {cell['id']}")
     return native
 
 
@@ -447,6 +456,8 @@ def verify_passing_replay(replay, native, cell, record):
     if (checkout != replay["checkout"] or checkout["beforeSHA256"] != checkout["afterSHA256"]
             or not acceptance_verdict.DIGEST.fullmatch(checkout["beforeSHA256"])):
         raise ValueError(f"the raw replay checkout differs from the oracle for the passing cell: {cell['id']}")
+    if replay.get("embeddedInputs", {}) != native.get("embeddedInputs", {}):
+        raise ValueError(f"the raw replay embedded inputs differ from the oracle for the passing cell: {cell['id']}")
     if check == "tool-catalog":
         expected = {tool["name"]: tool for tool in native["nativeToolCatalog"]}
         catalog = acceptance_guard.check_catalog({"tools": replay["toolCatalog"]}, "native", expected, expected_names=expected)

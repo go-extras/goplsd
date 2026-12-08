@@ -304,6 +304,11 @@ cgo disabled. Its probes pin generated Kubernetes and Swagger definitions and
 the vendored Kubernetes `runtime.Object` declaration. Both indexed operations
 must return `unsupported_index_query` from that same vendored declaration even
 though the selected Go graph includes it.
+The Hugo profiles resolve the same command call to `commands/deploy_off.go`
+and `commands/deploy.go`. Each records the checkout-relative paths and bytes
+of the production WASM files selected by the SDK's literal embed patterns in
+`internal/warpc`. The oracle and replay must agree on those inputs before the
+navigation cell can pass.
 A selected Go file may be a symlink, as in the etcd examples. Navigation
 normalizes its location only when the package graph listed the same link to
 the same physical file within one declared root. For local replacements and

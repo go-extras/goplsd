@@ -578,6 +578,7 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
         packages = oracle_test_scope.graph(go, roots["checkout"], oracle_env, patterns, spec["tags"], args.timeout,
                                            tests=spec["indexTests"])
         files = scope.selected_sources(packages, spec["indexTests"])
+        embeds = oracle_test_scope.embedded_inputs(scope, packages, spec.get("embedFiles", {}))
         measured_env = dict(oracle_env, GOCACHE=str(work / "measured-build"))
         calibration = {}
         if getattr(args, "calibrate", False):
@@ -599,7 +600,7 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
     runtime = trace.record()
     return {"status": "PASS", "tools": tools, "analysisTarget": spec["target"], "indexTests": spec["indexTests"],
             "testExcludedProof": proof, "checkouts": observed, "packages": len(packages),
-            "selectedGoFiles": len(files), "answers": answers, "nativeToolCatalog": native_catalog,
+            "selectedGoFiles": len(files), "answers": answers, "nativeToolCatalog": native_catalog, "embeddedInputs": embeds,
             "runtime": runtime, "metrics": acceptance_runtime.metrics(runtime, answers), "calibration": calibration or None}
 
 
@@ -729,6 +730,9 @@ def campaign_replay(argv):
                     packages = oracle_test_scope.graph(args.go, root, preflight_env, patterns, spec["tags"], args.timeout,
                                                        tests=spec["indexTests"])
                     files = scope.selected_sources(packages, spec["indexTests"])
+                    embeds = oracle_test_scope.embedded_inputs(scope, packages, spec.get("embedFiles", {}))
+                    if embeds != expected.get("embeddedInputs", {}):
+                        raise ValueError("selected embedded inputs differ from the independent oracle")
                     try:
                         with acceptance_runtime.Trace() as trace:
                             answers, catalog, provenance, refusals = acceptance_navigation.product_answers(
@@ -749,7 +753,7 @@ def campaign_replay(argv):
         check = "tool-catalog" if args.frontend == "native" else "profile-admission" if admission else "navigation"
         result = {"status": "FAIL" if differences else "PASS", "corpus": source["corpus"], "scopeSHA256": scope_digest,
                   "analysisTarget": spec["target"], "candidateSHA256": scale.digest(args.broker),
-                  "check": check, "checkout": observed,
+                  "check": check, "checkout": observed, "embeddedInputs": embeds,
                   "answers": answers, "refusals": refusals, "differences": differences, "toolCatalog": catalog, "context": provenance}
     except acceptance_navigation.CandidateFailure as error:
         result = {"status": "FAIL", "reason": str(error)}

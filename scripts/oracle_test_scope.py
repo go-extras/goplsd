@@ -54,6 +54,28 @@ def graph(go, root, env, patterns, tags, timeout, tests=False):
     return packages
 
 
+def embedded_inputs(scope, packages, expected):
+    """Record exact literal production patterns and their selected bytes."""
+    result = {}
+    for package, names in expected.items():
+        row = packages.get(package)
+        names = sorted(names)
+        if (row is None or sorted(row.get("EmbedPatterns", ())) != names
+                or sorted(row.get("EmbedFiles", ())) != names):
+            raise TestScopeBlocked(f"selected embedded inputs differ from the frozen package: {package}")
+        directory = Path(row["Dir"])
+        files = {}
+        for name in names:
+            source = directory / name
+            physical = source.resolve(strict=True)
+            identity, relative = scope.root_relative(physical)
+            if identity != "checkout" or physical != source or not physical.is_file():
+                raise TestScopeBlocked(f"embedded file is outside the physical checkout: {package}")
+            files[name] = {"path": relative, "sha256": scope.digest(source)}
+        result[package] = files
+    return result
+
+
 class Scope:
     def __init__(self, roots, fixed_roots):
         self.owned = {name: Path(root).resolve(strict=True) for name, root in roots.items()}

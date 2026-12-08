@@ -107,8 +107,26 @@
       }
     },
     "hugo": {
-      "default": {"root": ".", "workspace": "off", "selection": "anchor-packages"},
-      "deploy": {"root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["withdeploy"]}
+      "default": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {
+          "hugo-deploy-command": ["checkout", "commands/deploy_off.go"],
+          "hugo-wasm-webp": ["checkout", "internal/warpc/warpc.go"]
+        },
+        "embedFiles": {
+          "github.com/gohugoio/hugo/internal/warpc": ["wasm/avif.wasm", "wasm/quickjs.wasm", "wasm/renderkatex.wasm", "wasm/webp.wasm"]
+        }
+      },
+      "deploy": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["withdeploy"],
+        "definitionFiles": {
+          "hugo-deploy-command": ["checkout", "commands/deploy.go"],
+          "hugo-wasm-webp": ["checkout", "internal/warpc/warpc.go"]
+        },
+        "embedFiles": {
+          "github.com/gohugoio/hugo/internal/warpc": ["wasm/avif.wasm", "wasm/quickjs.wasm", "wasm/renderkatex.wasm", "wasm/webp.wasm"]
+        }
+      }
     }
   }
 }

@@ -1616,6 +1616,26 @@
             "references"
           ],
           "includeDeclaration": true
+        },
+        {
+          "id": "hugo-deploy-command",
+          "file": "commands/commands.go",
+          "anchor": "newDeployCommand(),",
+          "token": "newDeployCommand",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition", "references"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "hugo-wasm-webp",
+          "file": "internal/warpc/warpc.go",
+          "anchor": "webpOpts.Main = Binary{Name: \"webp\", Data: webpWasm}",
+          "token": "webpWasm",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition"],
+          "includeDeclaration": true
         }
       ]
     }

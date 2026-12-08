@@ -83,6 +83,11 @@ def load_recipe(source, name):
         path = Path(location[1])
         if path.is_absolute() or ".." in path.parts or path.suffix != ".go" or path.as_posix() != location[1]:
             raise ValueError(f"invalid pinned definition file for {query}")
+    for package, names in recipe.get("embedFiles", {}).items():
+        if (not package or not isinstance(names, list) or not names or len(names) != len(set(names))
+                or any(not name or Path(name).is_absolute() or ".." in Path(name).parts or Path(name).as_posix() != name
+                       for name in names)):
+            raise ValueError(f"invalid pinned embedded files for {package}")
     excluded_tests = {q["id"] for q in queries if not recipe["indexTests"] and
                       q["module"] in modules and q["scope"] == "test"}
     if refusals := recipe.get("indexedRefusals"):
@@ -229,6 +234,7 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
         scope = oracle_test_scope.Scope(targets, {"sdk": toolchain["GOROOT"], "modcache": str(cache)})
         files = scope.selected_sources(graph, tests)
         inventory = profile_inventory(graph, scope, files)
+        embeds = oracle_test_scope.embedded_inputs(scope, graph, recipe.get("embedFiles", {}))
         inactive = [q["id"] for q in queries if scope.identify(repository / q["file"]) not in files]
         if inactive:
             raise ValueError(f"profile does not include frozen query sources: {', '.join(inactive)}")
@@ -249,6 +255,8 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
                 original={"roots": targets, "workspace": workspace, "patterns": patterns})
     if definitions := recipe.get("definitionFiles"):
         spec["definitionFiles"] = definitions
+    if embeds:
+        spec["embedFiles"] = recipe["embedFiles"]
     if compiler:
         spec["compilerEnvironment"] = compiler_environment
     if admission := recipe.get("indexedAdmission"):
@@ -264,6 +272,7 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
             "sourceRevision": source["revision"], "queries": query_ids, "mainModules": observed_modules,
             "scopeSHA256": scale.digest(directory / "scope.json"), "sdkSHA256": scale.digest(go),
             "inventory": inventory, "moduleMetadataCount": metadata_modules, "checkout": observed, "testExcludedProof": mirror_proof,
+            "embeddedInputs": embeds,
             "nativePreflight": native_preflight, "compiler": compiler, "offlineGoEnvironment": oracle_test_scope.OFFLINE}
 
 

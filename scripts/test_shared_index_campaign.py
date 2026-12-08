@@ -57,6 +57,26 @@ class TestScopeTests(unittest.TestCase):
     def copy_mirror(self):
         shutil.copytree(self.original, self.mirror, ignore=shutil.ignore_patterns("*_test.go"))
 
+    def test_pinned_literal_embed_inputs_require_sdk_selection_and_identify_bytes(self):
+        self.file(self.original, "app/app.go", 'package app\nimport _ "embed"\n//go:embed asset.txt\nvar text string\n')
+        self.file(self.original, "app/asset.txt", "first")
+        root = self.original / "app"
+        graph = oracle_test_scope.graph(self.go, root, self.env, ("./...",), (), 30)
+        package = "example.test/app"
+
+        def proof(expected, packages=graph):
+            scope = oracle_test_scope.Scope({"checkout": root}, {"sdk": self.sdk, "modcache": self.cache})
+            return oracle_test_scope.embedded_inputs(scope, packages, {package: expected})
+
+        old = proof(["asset.txt"])
+        self.assertEqual(old, {package: {"asset.txt": {"path": "asset.txt", "sha256": scale.digest(root / "asset.txt")}}})
+        self.file(self.original, "app/asset.txt", "other")
+        self.assertNotEqual(proof(["asset.txt"]), old)
+        for graph_without_pin in ({}, {package: dict(graph[package], EmbedFiles=[])},
+                                  {package: dict(graph[package], EmbedPatterns=["*.txt"])}):
+            with self.assertRaisesRegex(oracle_test_scope.TestScopeBlocked, "differ from the frozen package"):
+                proof(["asset.txt"], graph_without_pin)
+
     def test_exact_package_scope_and_relative_replacement(self):
         self.file(self.original, "app/go.mod", "module example.test/app\n\ngo 1.26.11\n\n"
                   "require example.test/dep v0.0.0\nreplace example.test/dep => ../dep\n")
@@ -704,6 +724,16 @@ class PackagedCellTests(unittest.TestCase):
         probes = acceptance_suite.expected_probes([query["id"] for query in queries], "indexed", recipe)
         self.assertNotIn("vendor-runtime-object-origin", {query["id"] for query in queries})
         self.assertEqual(probes["vendor-runtime-object-origin"], {"outcome": "REFUSE", "errorCode": "unsupported_index_query"})
+
+    def test_hugo_profiles_pin_the_two_deploy_definitions_and_the_same_wasm_assets(self):
+        assets = ["wasm/avif.wasm", "wasm/quickjs.wasm", "wasm/renderkatex.wasm", "wasm/webp.wasm"]
+        for profile, tags, filename in (("default", [], "deploy_off.go"), ("deploy", ["withdeploy"], "deploy.go")):
+            with self.subTest(profile=profile):
+                recipe, _, queries = acceptance_profiles.load_recipe({"corpus": "hugo"}, profile)
+                self.assertEqual((recipe["cgo"], recipe["workspace"], recipe["tags"]), (False, "off", tags))
+                self.assertEqual(recipe["definitionFiles"]["hugo-deploy-command"], ["checkout", f"commands/{filename}"])
+                self.assertEqual(recipe["embedFiles"], {"github.com/gohugoio/hugo/internal/warpc": assets})
+                self.assertTrue({"hugo-deploy-command", "hugo-wasm-webp"} <= {query["id"] for query in queries})
 
     def test_suite_selection_cannot_drop_cells_from_the_default_matrix(self):
         catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
