@@ -1,0 +1,171 @@
+{
+  "format": 1,
+  "corpus": "etcd",
+  "revision": "93bdce2f78cfa2925ea55d46f1b3de11ec123b24",
+  "note": "Anchors are frozen before any oracle or candidate run. Expected locations come from the native LSP oracle of the qualified gopls executable. The committed go.work selects the nested modules, and their go.mod files replace each other with relative paths, so cross-module definitions must resolve to the local module directories named in each boundary, never to the module cache. Scenario-specific refusal probes belong to the etcd scenario issue.",
+  "queries": [
+    {
+      "id": "client-constructor-across-modules",
+      "category": "cross-module",
+      "file": "etcdctl/ctlv3/command/ep_command.go",
+      "anchor": "c, err := clientv3.New(*cfg)",
+      "token": "New",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "localModule": "go.etcd.io/etcd/client/v3",
+        "under": "client/v3/"
+      }
+    },
+    {
+      "id": "embedded-interface-method",
+      "category": "method",
+      "file": "etcdctl/ctlv3/command/put_command.go",
+      "anchor": "resp, err := mustClientFromCmd(cmd).Put(ctx, key, value, opts...)",
+      "token": "Put",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "localModule": "go.etcd.io/etcd/client/v3",
+        "under": "client/v3/"
+      }
+    },
+    {
+      "id": "interface-references-across-modules",
+      "category": "interface",
+      "file": "client/v3/kv.go",
+      "anchor": "type KV interface",
+      "token": "KV",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "generated-api-type",
+      "category": "generated",
+      "file": "server/etcdserver/v3_server.go",
+      "anchor": "func (s *EtcdServer) Put(ctx context.Context, r *pb.PutRequest)",
+      "token": "PutRequest",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "localModule": "go.etcd.io/etcd/api/v3",
+        "under": "api/"
+      }
+    },
+    {
+      "id": "server-method-references",
+      "category": "method",
+      "file": "server/etcdserver/v3_server.go",
+      "anchor": "func (s *EtcdServer) Put(ctx",
+      "token": "Put",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "generated-api-literal",
+      "category": "generated",
+      "file": "server/storage/mvcc/kvstore_txn.go",
+      "anchor": "kvs[i] = &mvccpb.KeyValue{",
+      "token": "KeyValue",
+      "operations": [
+        "definition",
+        "references"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "localModule": "go.etcd.io/etcd/api/v3",
+        "under": "api/"
+      }
+    },
+    {
+      "id": "replaced-utility-module",
+      "category": "cross-module",
+      "file": "server/storage/wal/wal.go",
+      "anchor": "if fileutil.Exist(tmpdirpath)",
+      "token": "Exist",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "localModule": "go.etcd.io/etcd/client/pkg/v3",
+        "under": "client/pkg/"
+      }
+    },
+    {
+      "id": "replaced-verify-module",
+      "category": "cross-module",
+      "file": "server/etcdserver/server.go",
+      "anchor": "verify.Verify(\"consistent_index is older than snapshot_index\"",
+      "token": "Verify",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "localModule": "go.etcd.io/etcd/client/pkg/v3",
+        "under": "client/pkg/"
+      }
+    },
+    {
+      "id": "dependency-logger",
+      "category": "dependency",
+      "file": "server/etcdserver/server.go",
+      "anchor": "\"started as single-node; fast-forwarding election ticks\",\n\t\t\tzap.String(\"local-member-id\"",
+      "token": "String",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "dependencyModule": "go.uber.org/zap"
+      }
+    },
+    {
+      "id": "config-field-use",
+      "category": "field",
+      "file": "client/v3/client.go",
+      "anchor": "if c.cfg.AutoSyncInterval == time.Duration(0)",
+      "token": "AutoSyncInterval",
+      "operations": [
+        "definition",
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "config-field-declaration",
+      "category": "field",
+      "file": "client/v3/config.go",
+      "anchor": "AutoSyncInterval time.Duration `json:\"auto-sync-interval\"`",
+      "token": "AutoSyncInterval",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "test-call",
+      "category": "test",
+      "file": "client/v3/client_test.go",
+      "anchor": "c := NewCtxClient(ctx, WithZapLogger(lg))",
+      "token": "NewCtxClient",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "testScope": "included"
+    }
+  ],
+  "boundaryProbes": []
+}
