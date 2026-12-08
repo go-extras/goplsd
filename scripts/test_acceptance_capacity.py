@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from types import SimpleNamespace
@@ -116,11 +117,14 @@ class VerdictTests(unittest.TestCase):
         self.assertIn("after the cancellations", capacity.cancel_held_verdict(held, {}, False, True, {}, False)[1])
 
     def test_disconnect_initializing(self):
-        holding, idle = {"clients": 1}, {"pending": 0, "active": 0, "deliveries": 0}
+        idle = {"pending": 0, "active": 0, "deliveries": 0}
+        # A held first attach waits on an admission; the context has no client yet.
+        holding = {"context": {"state": "initializing", "clients": 0}, "load": dict(idle, pending=1, active=1)}
         self.assertEqual(capacity.disconnect_verdict(holding, True, idle, None, True, 1)[0], "PASS")
         self.assertEqual(capacity.disconnect_verdict(None, False, idle, None, True, 0)[0], "BLOCKED")
-        self.assertEqual(capacity.disconnect_verdict({"clients": 0}, True, idle, None, True, 0)[0], "BLOCKED")
-        self.assertIn("stayed attached", capacity.disconnect_verdict(holding, False, idle, None, True, 0)[1])
+        self.assertEqual(capacity.disconnect_verdict(dict(holding, context=None), True, idle, None, True, 0)[0], "BLOCKED")
+        self.assertEqual(capacity.disconnect_verdict(dict(holding, load=idle), True, idle, None, True, 0)[0], "BLOCKED")
+        self.assertIn("stayed pending or attached", capacity.disconnect_verdict(holding, False, idle, None, True, 0)[1])
         busy = dict(idle, deliveries=1)
         self.assertIn("left work", capacity.disconnect_verdict(holding, True, busy, None, True, 0)[1])
         self.assertIn("overloaded", capacity.disconnect_verdict(holding, True, idle, "overloaded", False, 0)[1])
@@ -488,6 +492,24 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(result["status"], "FAIL")
         self.assertIn("after its keeper's load was released", result["reason"])
         self.assertEqual(result["lateCancelled"], [("ok", None)])
+
+    def test_disconnect_initializing_finds_the_held_attach_in_the_manager(self):
+        killed = threading.Event()
+
+        def open_until_killed():
+            killed.wait(10)
+            return "refused"
+        leaver = SimpleNamespace(open=open_until_killed, proc=killed, close=lambda: None)
+        answer = result([location(self.root / "a.go", *capacity.DEFINITION)])
+        fresh = SimpleNamespace(open=lambda: None, peer=SimpleNamespace(call=lambda *_: answer))
+        self.use(leaver, fresh)
+        self.scenarios.context_row = lambda *_: {"state": "initializing", "clients": 0, "active": 0, "recoveryAttempts": 0}
+        load = lambda *_: {"pending": 0 if killed.is_set() else 1, "active": 0 if killed.is_set() else 1, "deliveries": 0}
+        with mock.patch.object(capacity, "manager_load", load), \
+                mock.patch.object(capacity.scale, "stop_process", lambda proc, force=False: proc.set()):
+            outcome = self.scenarios.disconnect_initializing()
+        self.assertEqual(outcome["status"], "PASS", outcome["reason"])
+        self.assertEqual(outcome["loadWhileHeld"]["pending"], 1)
 
 
 if __name__ == "__main__":

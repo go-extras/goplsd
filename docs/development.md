@@ -694,9 +694,12 @@ pin.
   later read must be correct. If the manager never admitted the held
   reads, the scenario is blocked.
 - `disconnect-initializing` kills a client's frontend while the wrapper
-  holds its first build. The context must drop that client before the
-  build is released, nothing may stay pending or pinned, and a new client
-  must then get a correct answer with at most one new package graph load.
+  holds its first build. Until the build is ready the attach is a pending
+  admission, not a client of the context, so the manager must report it
+  pending while the build is held. After the kill, and before the build is
+  released, that admission must be released with no client on the
+  context. Nothing may stay pending or pinned, and a new client must then
+  get a correct answer with at most one new package graph load.
 - `hybrid-keeper` attaches `goplsd mcp --hybrid` with the wrapper holding
   only `go list -deps=true`, the package loader a native gopls keeper
   uses. With `--request-timeout 10s`, a held `go_search` must fail with

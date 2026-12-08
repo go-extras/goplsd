@@ -201,13 +201,18 @@ def cancel_held_verdict(load, early, closed, released, late, follow_correct):
 def disconnect_verdict(holding, left, load, code, correct, graph_loads):
     """Judge a client that disconnects while its first build is held.
 
-    holding is the context's status row while the build was held, left
-    whether its clients dropped to zero before the release.
+    An attach that waits for its first build holds a pending admission, not
+    a lease: the manager adds the client to the context once the build is
+    ready. holding has the context's status row and the manager load while
+    the build was held; left says whether, before the release, that
+    admission was released and no client held the context.
     """
-    if not holding or holding.get("clients", 0) < 1:
-        return "BLOCKED", "the held attach never registered a client to release"
+    if not holding or holding.get("context") is None:
+        return "BLOCKED", "the held attach never created its context"
+    if holding["load"]["pending"] < 1:
+        return "BLOCKED", "the held attach was never admitted to the manager"
     if not left:
-        return "FAIL", "the disconnected client stayed attached while its build was held"
+        return "FAIL", "the disconnected client's attach stayed pending or attached while its build was held"
     if load["pending"] or load["deliveries"]:
         return "FAIL", f"the disconnect left work behind: {load}"
     if code is not None:
@@ -833,16 +838,21 @@ class Scenarios:
                     deadline = time.monotonic() + 60
                     while not barrier.held() and not attach.done() and time.monotonic() < deadline:
                         time.sleep(.05)
-                    holding = self.context_row(run.directory, project) if barrier.held() else None
+                    # The waiting attach shows as a pending admission; its lease comes with a ready build.
+                    holding = ({"context": self.context_row(run.directory, project),
+                                "load": manager_load(self.args, run.directory, self.env)}
+                               if barrier.held() else None)
                     # An abrupt disconnect: the frontend's whole process group dies.
                     scale.stop_process(leaver.proc, force=True)
                     attach.result()
                 leaver.close()
                 left, deadline = False, time.monotonic() + 2 * SLOW_WRITER_SECONDS
                 while holding and not left and time.monotonic() < deadline:
-                    row = self.context_row(run.directory, project)
-                    left = row is None or row.get("clients", 0) == 0
-                    time.sleep(.1)
+                    row, current = self.context_row(run.directory, project), manager_load(self.args, run.directory, self.env)
+                    left = (current["pending"] == 0 and current["deliveries"] == 0
+                            and (row is None or row.get("clients", 0) == 0))
+                    if not left:
+                        time.sleep(.1)
                 load = manager_load(self.args, run.directory, self.env)
             finally:
                 barrier.release()
@@ -853,8 +863,10 @@ class Scenarios:
             graph_loads = barrier.graph_loads_after_release()
             afterMs = self.probe(run.responsive, run.trace, run.directory, "after the phase")
             status, reason = disconnect_verdict(holding, left, load, code, correct, graph_loads)
-            return {"status": status, "reason": reason, "contextWhileHeld": holding and
-                    {key: holding.get(key) for key in ("state", "clients", "active", "recoveryAttempts")},
+            context = (holding or {}).get("context")
+            return {"status": status, "reason": reason, "contextWhileHeld": context and
+                    {key: context.get(key) for key in ("state", "clients", "active", "recoveryAttempts")},
+                    "loadWhileHeld": holding and holding["load"],
                     "loadAfterDisconnect": load, "graphLoadsAfterRelease": graph_loads,
                     "responsiveMs": {"baseline": run.baselineMs, "recovered": afterMs}, "runtime": run.trace.record()}
 
