@@ -822,15 +822,20 @@ answer that differs fails at once. Transient errors are tolerated for the
   stay in the checkout. Requesting a proposal must not change any file. The
   harness applies each proposal, checks that the source builds and that the
   editor follows it, then restores the fixture. The stale control asks for
-  the extract command and changes the buffer at once. A callback with the old
-  version must never reach the editor. The scenario is BLOCKED if no attempt
-  shows the broker's refusal.
+  the extract command and at once inserts a line above the declaration.
+  gopls computes the proposal from the earlier version. The callback must
+  carry that earlier version, which lets the editor reject it, or the broker
+  must refuse it. A callback labeled with the current version whose edit
+  still targets the old position fails the scenario. The scenario is BLOCKED
+  if no attempt produces a stale proposal.
 - `edit-scope` renames a symbol of a replaced dependency outside the
-  checkout through the editor and through its attached agent. Both must be
-  refused as a whole, and nothing may be written.
-- `reconnect` closes editor A. Its attached agent must fail with a typed
-  error, and its expired handle must not attach, while B's agent is
-  unaffected. A reconnected A gets a new handle. After `goplsd backend
+  checkout through the editor and through its attached agent. The editor's
+  rename must fail as a whole with the guard's -32603 workspace/version
+  validation error, the agent's with `permission_denied`, and nothing may be
+  written.
+- `reconnect` closes editor A. Its attached agent must fail with
+  `stale_generation`, and its expired handle must not attach, while B's agent
+  is unaffected. A reconnected A gets a new handle. After `goplsd backend
   restart`, the old agent and handle fail, the editor is disconnected, and a
   new connection gets a new backend epoch.
 - `hybrid-fallback` compares a supported definition, which must stay
@@ -841,10 +846,12 @@ answer that differs fails at once. Transient errors are tolerated for the
   `unsupported_index_query` must remain.
 - `hybrid-interruptions` holds the fallback keeper's package load with the
   go barrier. The scenario then cancels the request, lets an eight-second
-  service deadline expire, or kills the owned service's backend process.
-  None may return a result. The deadline must report `timeout`, and a backend
-  failure must report a typed error. The request must be released, and a
-  later fallback must recover.
+  service deadline expire, or kills the owned service's backend process
+  under the same deadline. The service restarts a killed backend, and the
+  barrier holds its load again. None may return a result, including a late
+  one after the barrier opens. The deadline must report `timeout`, and the
+  backend kill must report `backend_failure` or `timeout`. The request must
+  be released, and a later fallback must recover.
 - `strict-batch` sends a strict batch that mixes a supported and an
   unsupported query through hybrid and through `--indexed`. Each batch must
   fail as a whole with a typed error. A hybrid client that only uses the

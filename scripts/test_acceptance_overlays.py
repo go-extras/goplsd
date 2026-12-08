@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 import acceptance_overlays as overlays
@@ -96,13 +97,23 @@ class EditTests(unittest.TestCase):
 
     def test_stale_outcomes(self):
         uri = (self.root / "a.go").as_uri()
-        current = {"edit": self.rename(3)}
-        old = {"edit": self.rename(2)}
-        self.assertEqual(overlays.stale_outcome(None, [current], 3, uri), "fresh")
-        self.assertEqual(overlays.stale_outcome(None, [old], 3, uri), "stale")
-        refused = {"error": {"code": -32603, "message": "failed to apply edits: edit failed workspace/version validation"}}
-        self.assertEqual(overlays.stale_outcome(refused, [], 3, uri), "refused")
-        self.assertEqual(overlays.stale_outcome({"result": None}, [], 3, uri), "other")
+        old, new = SimpleNamespace(version=2, line=2), SimpleNamespace(version=3, line=3)
+
+        def callback(version, line):
+            span = {"start": {"line": line, "character": 0}, "end": {"line": line + 1, "character": 0}}
+            return {"edit": {"documentChanges": [{"textDocument": {"uri": uri, "version": version},
+                                                  "edits": [{"range": span, "newText": ""}]}]}}
+        self.assertEqual(overlays.stale_outcome(None, [callback(2, 2)], uri, old, new), "labeled-old")
+        self.assertEqual(overlays.stale_outcome(None, [callback(3, 3)], uri, old, new), "fresh")
+        self.assertEqual(overlays.stale_outcome(None, [callback(3, 2)], uri, old, new), "mislabeled")
+        self.assertEqual(overlays.stale_outcome(None, [callback(7, 2)], uri, old, new), "unknown-version")
+        refused = {"error": {"code": -32603, "message": "edits not applied because of edit failed workspace/version validation"}}
+        self.assertEqual(overlays.stale_outcome(refused, [], uri, old, new), "refused")
+        self.assertEqual(overlays.stale_outcome({"result": None}, [], uri, old, new), "other")
+        self.assertEqual(overlays.stale_verdict(["fresh", "labeled-old"])[0], "PASS")
+        self.assertEqual(overlays.stale_verdict(["refused"])[0], "PASS")
+        self.assertEqual(overlays.stale_verdict(["fresh", "mislabeled"])[0], "FAIL")
+        self.assertEqual(overlays.stale_verdict(["fresh", "other"])[0], "BLOCKED")
 
 
 class AnswerTests(unittest.TestCase):

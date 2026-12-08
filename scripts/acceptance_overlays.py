@@ -24,6 +24,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+from types import SimpleNamespace
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
@@ -200,23 +201,41 @@ def proposal_verdict(edit, root, documents, before, after):
     return None
 
 
-def stale_outcome(message, callbacks, current_version, path_uri):
+def stale_outcome(message, callbacks, path_uri, old, new):
     """Classify one stale-proposal attempt.
 
-    The editor changed its buffer right after asking for the command. A
-    callback that still reaches the editor must carry the current version;
-    a broker refusal shows as the command's failure.
+    The editor changed its buffer right after asking for the command, moving
+    the declaration from line old.line to new.line. gopls computes the edit
+    from the earlier version, so a callback must carry that earlier version,
+    which lets the editor reject it (docs/editors.md). A callback labeled
+    with the current version whose edit still targets the old position is
+    mislabeled. A broker refusal shows as the command's failure.
     """
+    target = uri_path(path_uri)
     for callback in callbacks:
-        for kind, uri, version, _ in edit_entries(callback.get("edit") or {}):
-            if kind == "text" and uri == path_uri and version != current_version:
-                return "stale"
+        for kind, uri, version, edits in edit_entries(callback.get("edit") or {}):
+            if kind != "text" or uri_path(uri) != target:
+                continue
+            lines = {edit["range"]["start"]["line"] for edit in edits}
+            if version == old.version:
+                return "labeled-old"
+            if version == new.version:
+                return "mislabeled" if old.line in lines and new.line not in lines else "fresh"
+            return "unknown-version"
     if callbacks:
-        return "fresh"
+        return "no-source-edit"
     error = (message or {}).get("error") or {}
     if "workspace/version validation" in str(error.get("message", "")):
         return "refused"
     return "other"
+
+
+def stale_verdict(outcomes):
+    if any(outcome in ("mislabeled", "unknown-version") for outcome in outcomes):
+        return "FAIL", "a stale proposal reached the editor without its earlier document version"
+    if any(outcome in ("labeled-old", "refused") for outcome in outcomes):
+        return "PASS", None
+    return "BLOCKED", "no attempt produced a stale proposal"
 
 
 class EditorPeer(scale.Peer):
@@ -424,8 +443,14 @@ class Scenarios(freshness.Scenarios):
             try:
                 yield directory, owned, trace
             finally:
+                failures = []
                 for item in reversed(owned):
-                    item.close()
+                    try:
+                        item.close()
+                    except (OSError, ValueError, subprocess.SubprocessError) as error:
+                        failures.append(error)
+                if failures:
+                    raise RuntimeError(f"closing owned clients failed: {failures[0]}")
 
     def register(self, directory, root, tests=False, go=None):
         self.count += 1
@@ -464,7 +489,10 @@ class Scenarios(freshness.Scenarios):
         """Ask until the answer equals want; a successful different answer fails at once."""
         started, errors = time.monotonic(), []
         while True:
-            kind, code, answer = ask()
+            try:
+                kind, code, answer = ask()
+            except scale.RPCError as error:
+                kind, code, answer = "error", error.failure or f"rpc {error.code}", None
             if kind == "ok":
                 if answer != want:
                     raise navigation.CandidateFailure(f"{phase}: answered {answer}, expected {want}")
@@ -595,11 +623,12 @@ class Scenarios(freshness.Scenarios):
                               created.parent.name)
                 self.apply_and_revert(tree, editor, proposal, checks, "extract", ("extract.go", "useMoved = Moved()", "Moved"),
                                       (created.relative_to(tree.root).as_posix(), None, None))
-            stale = self.stale_control(editor, tree)
-            checks.expect("a stale proposal never reaches the editor", "stale" not in stale, stale)
+            stale = self.stale_control(editor)
+            stale_status, stale_reason = stale_verdict(stale)
+            checks.expect("a stale proposal keeps its earlier document version", stale_status != "FAIL", stale)
             status, reason = checks.verdict()
-            if status == "PASS" and "refused" not in stale:
-                status, reason = "BLOCKED", "the stale-document refusal was not reached in any attempt"
+            if status == "PASS" and stale_status == "BLOCKED":
+                status, reason = stale_status, stale_reason
             return {"status": status, "reason": reason, "checks": checks.items, "staleAttempts": stale,
                     "runtime": trace.record()}
 
@@ -671,8 +700,8 @@ class Scenarios(freshness.Scenarios):
                                    capture_output=True, text=True, timeout=60).stdout.strip()
         checks.expect(f"{label}: the fixture was restored", not porcelain, porcelain)
 
-    def stale_control(self, editor, tree):
-        """Change the buffer right after asking for a command; a stale callback must be refused."""
+    def stale_control(self, editor):
+        """Insert a line right after asking for a command; the callback must keep the version it was computed on."""
         outcomes = []
         original = editor.text("extract.go")
         for attempt in range(STALE_ATTEMPTS):
@@ -680,11 +709,13 @@ class Scenarios(freshness.Scenarios):
             if action is None or not isinstance(action.get("command"), dict):
                 outcomes.append("no-command")
                 break
-            edited = original + f"\n// attempt {attempt}\n"
+            edited = original.replace("package overlay\n", f"package overlay\n// attempt {attempt}\n", 1)
+            old = SimpleNamespace(version=editor.versions["extract.go"], line=position(original, "func Moved", "func")["line"])
+            new = SimpleNamespace(version=old.version + 1, line=position(edited, "func Moved", "func")["line"])
             message, callbacks = self.realize(editor, action, change=lambda: editor.change("extract.go", edited))
-            outcomes.append(stale_outcome(message, callbacks, editor.versions["extract.go"], editor.uri("extract.go")))
+            outcomes.append(stale_outcome(message, callbacks, editor.uri("extract.go"), old, new))
             editor.change("extract.go", original)
-            if outcomes[-1] in ("stale", "refused"):
+            if outcomes[-1] in ("labeled-old", "refused", "mislabeled", "unknown-version"):
                 break
         return outcomes
 
@@ -709,11 +740,14 @@ class Scenarios(freshness.Scenarios):
                                            dict(editor.at("usedep.go", "dep.Thing", "Thing"), newName="Other"))
             replies, _ = capacity.await_replies(editor.peer, [number], self.args.timeout)
             reply = replies.get(number) or {}
-            checks.expect("an out-of-scope LSP rename is refused as a whole",
-                          "error" in reply and "result" not in reply, reply.get("result") and edit_entries(reply["result"]))
+            error = reply.get("error") or {}
+            checks.expect("an out-of-scope LSP rename is refused as a whole by the edit guard",
+                          error.get("code") == -32603 and "workspace/version validation" in str(error.get("message")),
+                          error or (reply.get("result") and edit_entries(reply["result"])))
             (kind, code, _), _ = agent.tool("go_rename_symbol", {"file": str(tree.root / "usedep.go"),
                                                                  "symbol": "dep.Thing", "new_name": "Other"})
-            checks.expect("an out-of-scope attached MCP rename is refused", kind != "ok", "returned a proposal")
+            checks.expect("an out-of-scope attached MCP rename is refused with permission_denied",
+                          kind == "error" and code == "permission_denied", code if kind != "ok" else "returned a proposal")
             checks.expect("nothing was written", (tree_digest(tree.root), tree_digest(dependency)) == before)
             status, reason = checks.verdict()
             return {"status": status, "reason": reason, "checks": checks.items, "mcpRefusal": code,
@@ -734,8 +768,8 @@ class Scenarios(freshness.Scenarios):
             editor_a.close()
             self.await_editor_gone(directory, first["handle"])
             kind, code, seen = agent_a.search("Only")
-            checks.expect("the disconnected editor's agent gets a typed failure", kind != "ok" and isinstance(code, str),
-                          seen if kind == "ok" else code)
+            checks.expect("the disconnected editor's agent gets stale_generation", kind == "error" and code == "stale_generation",
+                          seen if kind == "ok" else [kind, code])
             late, refusal = self.agent(directory, owned, tree.root, ["--editor-session", first["handle"]], refused_ok=True)
             if refusal is None:
                 kind, _, seen = late.search("Only")
@@ -753,8 +787,8 @@ class Scenarios(freshness.Scenarios):
             epoch = (second.get("identity") or {}).get("backendEpoch")
             scale_request_path.control(self.args, directory, self.env, "backend", "restart", "--id", second["shardKey"])
             kind, code, seen = agent_a2.search("Only")
-            checks.expect("an agent of a retired backend gets a typed failure", kind != "ok" and isinstance(code, str),
-                          seen if kind == "ok" else code)
+            checks.expect("an agent of a retired backend gets stale_generation", kind == "error" and code == "stale_generation",
+                          seen if kind == "ok" else [kind, code])
             late, refusal = self.agent(directory, owned, tree.root, ["--editor-session", second["handle"]], refused_ok=True)
             checks.expect("a handle of a retired backend is refused", refusal is not None,
                           late.search("Only") if refusal is None else None)
@@ -835,8 +869,10 @@ class Scenarios(freshness.Scenarios):
         for case in ("cancel", "deadline", "backend-failure"):
             barrier = capacity.Barrier(self.work / f"barrier-{case}", self.args.go, self.env, hold="-deps=true")
             tree = self.tree(BASE)
-            held, closed, outcome, killed = False, True, ("none", None, None), None
-            with self.service(request_timeout=DEADLINE_SECONDS if case == "deadline" else None) as (directory, owned, trace):
+            held, closed, outcome, killed, late = False, True, ("none", None, None), None, None
+            # A killed backend is restarted and its load held again, so that case also needs a short deadline.
+            timeout = DEADLINE_SECONDS if case in ("deadline", "backend-failure") else None
+            with self.service(request_timeout=timeout) as (directory, owned, trace):
                 try:
                     self.register(directory, tree.root, tests=True, go=barrier.go)
                     hybrid, _ = self.agent(directory, owned, tree.root,
@@ -861,17 +897,25 @@ class Scenarios(freshness.Scenarios):
                 released = not closed and capacity.await_released(self.args, directory, self.env, RECOVERY_SECONDS)
                 follow = None
                 if not closed:
-                    follow = hybrid_answer(hybrid.tool(name, arguments)[0], tree.root)
-                rows[case] = {"heldLoads": held, "outcome": outcome[:2], "released": released, "killedBackends": killed,
+                    # Keep watching the interrupted request: a late success must not go unseen.
+                    again = capacity.send_request(hybrid.peer, "tools/call", {"name": name, "arguments": arguments})
+                    replies, closed = capacity.await_replies(hybrid.peer, [again], self.args.timeout, watched=[number])
+                    if number in replies and outcome[0] == "none":
+                        late = capacity.classify(replies[number])
+                    follow = hybrid_answer(capacity.classify(replies[again]) if again in replies else ("none", None, None),
+                                           tree.root)
+                rows[case] = {"heldLoads": held, "outcome": outcome[:2], "late": late and late[:2], "released": released,
+                              "killedBackends": killed,
                               "followUp": {key: follow.get(key) for key in ("kind", "engine", "code")} if follow else None,
                               "listCalls": loads, "runtime": trace.record()}
             checks.expect(f"{case}: the keeper load was held", held)
-            checks.expect(f"{case}: no result was returned", outcome[0] != "ok", outcome[:2])
+            checks.expect(f"{case}: no result was returned", outcome[0] != "ok" and (late or ("none",))[0] != "ok",
+                          {"outcome": outcome[:2], "late": late and late[:2]})
             if case == "deadline":
                 checks.expect("deadline: the request failed with a typed timeout", outcome[1] == "timeout", outcome[:2])
             if case == "backend-failure":
-                checks.expect("backend-failure: a typed failure", outcome[0] == "error" and isinstance(outcome[1], str),
-                              outcome[:2])
+                checks.expect("backend-failure: a typed backend failure or timeout",
+                              outcome[0] == "error" and outcome[1] in ("backend_failure", "timeout"), outcome[:2])
             checks.expect(f"{case}: the stream stayed open", not closed)
             checks.expect(f"{case}: the request was released", released)
             checks.expect(f"{case}: a later fallback recovers", (follow or {}).get("engine") == "native-gopls", follow)
@@ -890,7 +934,7 @@ class Scenarios(freshness.Scenarios):
             raise Blocked(f"expected one owned service process, found {len(services)}")
         killed = 0
         for pid, ppid, command in rows:
-            if int(ppid) in services and Path(command.split()[0]).name == self.args.backend.name:
+            if int(ppid) in services and os.path.realpath(command.split()[0]) == os.path.realpath(self.args.backend):
                 os.kill(int(pid), 9)
                 killed += 1
         return killed
