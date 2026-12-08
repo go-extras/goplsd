@@ -58,6 +58,10 @@ def load_recipe(source, name):
         raise ValueError("unsupported campaign profile catalog")
     key = source["corpus"]
     recipe = dict(profiles["defaults"], **profiles["corpora"][key][name])
+    if "maxInventoryBytes" in recipe:
+        limit = recipe["maxInventoryBytes"]
+        if type(limit) is not int or not 1 <= limit < (1 << 63) - 1:
+            raise ValueError("a pinned inventory budget must be a positive byte count")
     fixtures = {item["id"]: item for item in load(oracle.ACCEPTANCE_SOURCES)["corpora"]}
     checkout = Path(recipe["root"])
     if checkout.is_absolute() or ".." in checkout.parts:
@@ -293,6 +297,8 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
         spec["definitionFiles"] = definitions
     if embeds:
         spec["embedFiles"] = recipe["embedFiles"]
+    if "maxInventoryBytes" in recipe:
+        spec["maxInventoryBytes"] = recipe["maxInventoryBytes"]
     if compiler:
         spec["compilerEnvironment"] = compiler_environment
     if admission := recipe.get("indexedAdmission"):

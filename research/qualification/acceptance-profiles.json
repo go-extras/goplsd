@@ -31,6 +31,7 @@
     "grafana": {
       "committed-workspace": {
         "root": ".", "workspace": "committed", "selection": "main-modules",
+        "maxInventoryBytes": 805306368,
         "definitionFiles": {
           "settings-workspace-logger": ["checkout", "pkg/infra/log/log.go"],
           "server-generated-routes-loader": ["checkout", "pkg/server/wire_gen.go"]
@@ -38,6 +39,7 @@
       },
       "filtered-workspace": {
         "root": ".", "workspace": "committed", "selection": "main-modules",
+        "maxInventoryBytes": 805306368,
         "directoryFilters": ["-public/app/features"],
         "definitionFiles": {
           "settings-workspace-logger": ["checkout", "pkg/infra/log/log.go"],

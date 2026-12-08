@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -57,6 +58,7 @@ MCP flags: --root PATH | --context ID | --editor-session HANDLE; --profile NAME;
 LSP flags: --root PATH | --context ID; --profile NAME; --client-name NAME
 serve requires --backend PATH --backend-manifest PATH; accepts --go PATH
 and --config-dir PATH. --no-artifact-store disables persistent artifacts.
+--max-inventory-bytes sets the per-context inventory budget in bytes.
 daemon --help describes optional login services.
 Documentation: https://github.com/go-extras/goplsd/tree/master/docs
 `
@@ -73,6 +75,7 @@ type options struct {
 	noArtifactStore                                                                                             bool
 	json, multi, indexed, hybrid, includePaths                                                                  bool
 	revision                                                                                                    uint64
+	maxInventoryBytes                                                                                           int64
 	offset, limit, maxBackends, maxContexts, maxInitializing, maxPending, maxConcurrent, maxFiles               int
 	idleTTL, requestTimeout, pollInterval                                                                       time.Duration
 }
@@ -131,6 +134,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		limits.MaxPending = opt.maxPending
 		limits.MaxConcurrent = opt.maxConcurrent
 		limits.MaxFiles = opt.maxFiles
+		limits.MaxInventoryBytes = opt.maxInventoryBytes
 		limits.IdleTTL = opt.idleTTL
 		limits.RequestTimeout = opt.requestTimeout
 		limits.PollInterval = opt.pollInterval
@@ -260,6 +264,9 @@ func parse(operation string, args []string) (options, error) {
 	fs.IntVar(&opt.maxPending, "max-pending", 128, "maximum pending requests")
 	fs.IntVar(&opt.maxConcurrent, "max-concurrent", 8, "maximum dispatched requests")
 	fs.IntVar(&opt.maxFiles, "max-files", 100000, "maximum inventory files per context")
+	if operation == "serve" {
+		fs.Int64Var(&opt.maxInventoryBytes, "max-inventory-bytes", manager.DefaultOptions().MaxInventoryBytes, "maximum inventory bytes per context")
+	}
 	fs.DurationVar(&opt.idleTTL, "idle-ttl", 5*time.Minute, "unleased keeper TTL")
 	fs.DurationVar(&opt.requestTimeout, "request-timeout", 30*time.Second, "end-to-end request budget")
 	fs.DurationVar(&opt.pollInterval, "poll-interval", time.Second, "inventory reconciliation period")
@@ -270,6 +277,9 @@ func parse(operation string, args []string) (options, error) {
 	}
 	if fs.NArg() != 0 {
 		return opt, errors.New("unexpected positional arguments; use --root or --id")
+	}
+	if operation == "serve" && (opt.maxInventoryBytes <= 0 || opt.maxInventoryBytes == math.MaxInt64) {
+		return opt, errors.New("--max-inventory-bytes must be positive and below the maximum signed 64-bit integer")
 	}
 	if opt.contextID != "" && (opt.root != "" || opt.profile != "") {
 		return opt, errors.New("--context cannot be combined with --root or --profile")

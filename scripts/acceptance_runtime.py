@@ -45,6 +45,7 @@ class Trace:
         self.operations = []
         self.round = 0
         self.resources = []
+        self.inventory_limit_bytes = None
         self.memory_kind = {"Linux": "pssBytes", "Darwin": "physicalFootprintBytes"}.get(platform.system())
 
     def __enter__(self):
@@ -110,7 +111,7 @@ class Trace:
     def record(self):
         return {"operations": self.operations, "ownedProcessSamples": self.resources, "memoryKind": self.memory_kind,
                 "sampleIntervalSeconds": SAMPLE_INTERVAL, "resourceSampleLimitReached": len(self.resources) == MAX_RESOURCE_SAMPLES,
-                "logicalCPUs": os.cpu_count()}
+                "logicalCPUs": os.cpu_count(), "inventoryLimitBytes": self.inventory_limit_bytes}
 
 
 def metrics(runtime, probes):

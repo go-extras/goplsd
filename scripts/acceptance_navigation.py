@@ -112,8 +112,15 @@ def product_peer(args, profile, environment, root, trace):
             candidate_profile["settings"] = {"mcpTools": profile["mcpTools"]}
         scale.dump(config, {"root": str(root), "discovery": "git", "directoryFilters": profile.get("directoryFilters", []),
                             "profiles": {"default": candidate_profile}})
-        with (tempfile.TemporaryFile() as log, scale_request_path.serve(args, runtime, environment, log) as daemon,
+        budget = profile.get("maxInventoryBytes")
+        with (tempfile.TemporaryFile() as log,
+              scale_request_path.serve(args, runtime, environment, log, inventory_bytes=budget) as daemon,
               trace.own(daemon.pid, "broker")):
+            if budget is not None:
+                limits = scale_request_path.control(args, runtime, environment, "status")["manager"]["limits"]
+                trace.inventory_limit_bytes = limits["maxInventoryBytes"]
+                if trace.inventory_limit_bytes != budget:
+                    raise ValueError("broker inventory limit differs from the frozen profile")
             scale_request_path.control(args, runtime, environment, "project", "add", "--config", config)
             lsp = args.frontend == "lsp"
             command = [args.broker, "lsp" if lsp else "mcp", "--root", root, "--runtime-dir", runtime]

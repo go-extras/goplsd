@@ -308,7 +308,9 @@ Grafana's two workspace profiles load all 44 declared main modules and pin the
 workspace logger and generated server definition files. The filtered profile
 excludes `public/app/features` only. It blocks during preparation if the
 exclusion intersects a main module, selected package, or SDK-selected build
-input. The logger-module profile selects `pkg/infra/log` with `GOWORK=off`.
+input. Both workspace profiles declare a 768 MiB broker inventory budget. The
+replay checks the daemon's effective limit before attaching. The logger-module
+profile selects `pkg/infra/log` with `GOWORK=off` and the default budget.
 The Hugo profiles resolve the same command call to `commands/deploy_off.go`
 and `commands/deploy.go`. Each records the checkout-relative paths and bytes
 of the production WASM files selected by the SDK's literal embed patterns in

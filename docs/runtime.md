@@ -529,6 +529,9 @@ bytes, 1 MiB input frames and 4 MiB results. A slow socket writer has five secon
 to accept a result. Connection admission is bounded at 64. Notification queues
 are bounded independently. Inventory defaults are 100,000 files and 512 MiB of
 scanned data per context; the broker stores fingerprints, not all file contents.
+Use `goplsd serve --max-inventory-bytes N` to set the budget in bytes for a
+foreground service with larger inventory requirements. `goplsd status --json`
+reports the effective limit under `manager.limits.maxInventoryBytes`.
 Idle unleased keepers expire after five minutes. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
 

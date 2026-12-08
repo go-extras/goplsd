@@ -372,8 +372,8 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
                         or not reference.is_relative_to(root) or replay["nativeOracleSHA256"] != scale.digest(reference)):
                     raise ValueError(f"the replay or oracle does not match the passing cell: {key}")
                 scope = (root / directory / "scope.json").resolve(strict=True)
-                native = verify_frozen_scope(root, scope, reference, cell)
-                verify_passing_replay(replay, native, cell, record)
+                frozen_scope, native = verify_frozen_scope(root, scope, reference, cell)
+                verify_passing_replay(replay, native, cell, record, inventory_bytes=frozen_scope.get("maxInventoryBytes"))
         records.append(record)
     actual = (acceptance_verdict.reduce(plan, scale.digest(plan_path), records, sources, source_digest)["cells"]
               if plan["cells"] else {})
@@ -414,7 +414,7 @@ def verify_frozen_scope(root, scope_file, reference, cell):
     scope = acceptance_profiles.load(scope_file)
     recipe, _, queries = acceptance_profiles.load_recipe({"corpus": identity["corpus"]}, identity["profile"])
     fields = ("moduleMode", "indexTests", "cgo", "tags", "indexedAdmission", "indexedRefusals", "hybridRefusals", "definitionFiles",
-              "embedFiles")
+              "embedFiles", "maxInventoryBytes")
     target = identity["host"] if recipe["target"] == "host" else recipe["target"]
     query_ids = [query["id"] for query in queries]
     if (scope["profileID"] != identity["profile"] or scope["profileManifestSHA256"] != scale.digest(acceptance_profiles.PROFILES)
@@ -440,10 +440,10 @@ def verify_frozen_scope(root, scope_file, reference, cell):
         for package, names in expected_embeds.items()
     ):
         raise ValueError(f"the independent oracle lacks the pinned embedded inputs: {cell['id']}")
-    return native
+    return scope, native
 
 
-def verify_passing_replay(replay, native, cell, record):
+def verify_passing_replay(replay, native, cell, record, *, inventory_bytes=None):
     identity = cell["identity"]
     check = "navigation"
     if cell["frontend"] == "native":
@@ -459,6 +459,8 @@ def verify_passing_replay(replay, native, cell, record):
         raise ValueError(f"the raw replay checkout differs from the oracle for the passing cell: {cell['id']}")
     if replay.get("embeddedInputs", {}) != native.get("embeddedInputs", {}):
         raise ValueError(f"the raw replay embedded inputs differ from the oracle for the passing cell: {cell['id']}")
+    if inventory_bytes is not None and replay["runtime"]["inventoryLimitBytes"] != inventory_bytes:
+        raise ValueError(f"the raw replay broker inventory limit differs from the frozen cell: {cell['id']}")
     if check == "tool-catalog":
         expected = {tool["name"]: tool for tool in native["nativeToolCatalog"]}
         catalog = acceptance_guard.check_catalog({"tools": replay["toolCatalog"]}, "native", expected, expected_names=expected)

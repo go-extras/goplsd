@@ -579,6 +579,9 @@ class CampaignVerdictTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "raw replay .*cell"):
                             verify()
                 pack(replay)
+                with self.assertRaisesRegex(ValueError, "broker inventory limit differs"):
+                    limited = dict(replay, runtime={"inventoryLimitBytes": 512 << 20})
+                    acceptance_suite.verify_passing_replay(limited, native, cell, record, inventory_bytes=768 << 20)
                 runtime = {"memoryKind": None, "operations": [{"operation": "definition", "probe": "definition", "status": "returned",
                                                                 "round": 0, "startMs": 25, "elapsedMs": 75}]}
                 performance = dict(cell, performanceRequired=True, budget={"baselineSHA256": scale.digest(oracle_path)})
@@ -787,12 +790,14 @@ class PackagedCellTests(unittest.TestCase):
         self.assertEqual((complete["selection"], filtered["selection"]), ("main-modules", "main-modules"))
         self.assertEqual((filtered_modules, filtered_queries), (modules, queries))
         self.assertEqual(filtered["directoryFilters"], ["-public/app/features"])
+        self.assertEqual((complete["maxInventoryBytes"], filtered["maxInventoryBytes"]), (768 << 20, 768 << 20))
         self.assertEqual(complete["definitionFiles"], filtered["definitionFiles"])
         self.assertEqual(complete["definitionFiles"], {
             "settings-workspace-logger": ["checkout", "pkg/infra/log/log.go"],
             "server-generated-routes-loader": ["checkout", "pkg/server/wire_gen.go"],
         })
         self.assertEqual((logger["workspace"], logger_modules), ("off", ["pkg/infra/log"]))
+        self.assertNotIn("maxInventoryBytes", logger)
         self.assertEqual({query["module"] for query in logger_queries}, {"pkg/infra/log"})
 
     def test_suite_selection_cannot_drop_cells_from_the_default_matrix(self):
