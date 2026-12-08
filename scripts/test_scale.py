@@ -23,6 +23,18 @@ import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    def test_resolve_go_uses_the_native_sdk_executable(self):
+        for system, executable in (("Windows", "go.exe"), ("Linux", "go")):
+            with self.subTest(system=system), TemporaryDirectory() as directory:
+                sdk = Path(directory).resolve()
+                native = sdk / "bin" / executable
+                native.parent.mkdir()
+                native.touch()
+                launcher = sdk / "launcher"
+                with patch.object(scale.platform, "system", return_value=system), patch.object(scale, "run", return_value=str(sdk)) as run:
+                    self.assertEqual(scale.resolve_go(launcher), native)
+                run.assert_called_once_with(launcher, "env", "GOROOT")
+
     def test_save_measurements_restore_fixture_without_same_stat_control(self):
         calls = []
         recorded = []

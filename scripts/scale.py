@@ -713,7 +713,8 @@ def absolute_program(name):
 
 def resolve_go(go):
     sdk = Path(run(go, "env", "GOROOT"))
-    return (sdk / "bin" / "go").resolve(strict=True)
+    executable = "go.exe" if platform.system() == "Windows" else "go"
+    return (sdk / "bin" / executable).resolve(strict=True)
 
 
 def main():

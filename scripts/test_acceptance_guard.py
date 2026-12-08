@@ -65,11 +65,20 @@ class CheckoutGuardTests(unittest.TestCase):
         self.assertTrue(all(change["protected"] and not change["allowed"] for change in result["changes"]))
         self.assertEqual(self.compare(before, "go.mod", "vendor/dep/dep.go")["status"], "PASS")
 
-    def test_mode_and_type_changes_are_changes(self):
+    @unittest.skipIf(sys.platform == "win32", "Windows does not expose a POSIX executable permission bit")
+    def test_executable_bit_changes_are_changes(self):
         before = guard.snapshot_checkout(self.root)
         os.chmod(self.root / "main.go", 0o755)
         self.assertEqual(self.compare(before)["changes"], [
             {"path": "main.go", "change": "changed", "protected": False, "allowed": False}])
+
+    def test_replacing_a_file_with_a_directory_is_a_change(self):
+        before = guard.snapshot_checkout(self.root)
+        path = self.root / "main.go"
+        path.unlink()
+        path.mkdir()
+        self.assertEqual(self.compare(before)["changes"], [
+            {"path": "main.go", "change": "removed", "protected": False, "allowed": False}])
 
     @unittest.skipIf(sys.platform == "win32", "symlinks need privileges on Windows")
     def test_symlinks_are_recorded_by_target_and_not_followed(self):
