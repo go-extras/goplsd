@@ -114,10 +114,16 @@ class TestScopeTests(unittest.TestCase):
 class AcceptanceSourcesTests(unittest.TestCase):
     def test_seed_pins_do_not_replace_the_frozen_fixtures(self):
         fixtures = json.loads(shared_index_oracle.ACCEPTANCE_SOURCES.read_text(encoding="utf-8"))["corpora"]
+        catalog = json.loads(shared_index_oracle.ACCEPTANCE_QUERIES.read_text(encoding="utf-8"))["corpora"]
         self.assertEqual([fixture["issue"] for fixture in fixtures], list(range(241, 251)))
-        self.assertEqual(len({fixture["id"] for fixture in fixtures}), 10)
+        self.assertEqual(set(catalog), {fixture["id"] for fixture in fixtures})
         for fixture in fixtures:
             self.assertRegex(fixture["revision"], r"^[0-9a-f]{40}$")
+            queries = catalog[fixture["id"]]["queries"]
+            self.assertGreaterEqual(len(queries), 12)
+            self.assertGreaterEqual(len({Path(query["file"]).parent for query in queries}), 4)
+            self.assertIn("test", {query["scope"] for query in queries})
+            self.assertIn("dependency", {query["scope"] for query in queries})
         self.assertNotEqual(fixtures[0]["revision"], "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980")
         self.assertNotEqual(fixtures[4]["revision"], "1f9922d1dcc5836d5c5bcb552c8fed230f885372")
 
@@ -130,39 +136,76 @@ class AcceptanceSourcesTests(unittest.TestCase):
             env = scale.environment(root, go, offline=True)
             Path(env["HOME"]).mkdir()
             (repo / "go.mod").write_text("module example.test/source\n\ngo 1.26.11\n", encoding="utf-8")
-            (repo / "source.go").write_text("package source\n", encoding="utf-8")
             (repo / "LICENSE").write_text("MIT License\n", encoding="utf-8")
+            queries = []
+            for package in "abcd":
+                (repo / package).mkdir()
+                filename = f"{package}/source.go"
+                (repo / filename).write_text(f"package {package}\nvar X = 1\nvar Y = 2\nvar Z = 3\n", encoding="utf-8")
+                queries.extend({"id": package + token, "file": filename, "module": ".", "scope": "workspace",
+                                "anchor": f"var {token}", "token": token, "operations": ["definition"],
+                                "includeDeclaration": True} for token in "XYZ")
             scale.git(repo, "init", "-q", "--object-format=sha1", env=env)
             scale.git(repo, "add", ".", env=env)
             scale.git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm",
                       "Test acceptance source", env=env)
             revision = scale.git(repo, "rev-parse", "HEAD", env=env)
             fixture = {"id": "fixture", "repository": "https://example.invalid/repository.git", "revision": revision,
-                       "sourceCounts": {"trackedFiles": 3, "trackedGoFiles": 1},
+                       "sourceCounts": {"trackedFiles": 6, "trackedGoFiles": 4},
                        "rootModule": {"gitBlob": scale.git(repo, "rev-parse", "HEAD:go.mod", env=env)},
                        "licenseFiles": [{"path": "LICENSE", "gitBlob": scale.git(repo, "rev-parse", "HEAD:LICENSE", env=env)}]}
             manifest = root / "sources.json"
+            catalog = root / "queries.json"
             output = root / "prepared"
             args = ["prepare-source", "fixture", "--prepared", str(output), "--source", str(repo), "--go", str(go)]
-            with patch.object(shared_index_oracle, "ACCEPTANCE_SOURCES", manifest):
+            with (patch.object(shared_index_oracle, "ACCEPTANCE_SOURCES", manifest),
+                  patch.object(shared_index_oracle, "ACCEPTANCE_QUERIES", catalog)):
                 scale.dump(manifest, {"format": 1, "corpora": [fixture]})
+                scale.dump(catalog, {"format": 1, "corpora": {"fixture": {"queries": queries}}})
                 self.assertEqual(shared_index_oracle.main(args), 0)
                 prepared = json.loads((output / "source.json").read_text(encoding="utf-8"))
                 self.assertEqual(prepared["revision"], revision)
-                self.assertEqual(prepared["trackedGoFiles"], 1)
-                self.assertEqual(prepared["trackedFiles"], 3)
+                self.assertEqual(prepared["trackedGoFiles"], 4)
+                self.assertEqual(prepared["trackedFiles"], 6)
+                self.assertEqual(len(prepared["queryPoints"]), 12)
 
                 fixture["sourceCounts"]["trackedGoFiles"] = 0
                 scale.dump(manifest, {"format": 1, "corpora": [fixture]})
                 with self.assertRaisesRegex(ValueError, "does not match the pinned file counts"):
                     shared_index_oracle.main(args + ["--prepared", str(root / "rejected")])
-                fixture["sourceCounts"]["trackedGoFiles"] = 1
+                fixture["sourceCounts"]["trackedGoFiles"] = 4
                 fixture["rootModule"]["gitBlob"] = "0" * 40
                 scale.dump(manifest, {"format": 1, "corpora": [fixture]})
                 with self.assertRaisesRegex(ValueError, "does not match the pinned go.mod"):
                     shared_index_oracle.main(args + ["--prepared", str(root / "rejected")])
                 self.assertFalse((root / "rejected").exists())
                 self.assertTrue((output / "source.json").is_file())
+
+    def test_pinned_queries_resolve_to_unique_physical_module_files(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-anchors-") as temporary:
+            root = Path(temporary).resolve()
+            (root / "go.mod").write_text("module example.test/anchors\n", encoding="utf-8")
+            queries = []
+            for package in "abcd":
+                for symbol in "XYZ":
+                    file = root / package / f"{symbol.lower()}.go"
+                    file.parent.mkdir(exist_ok=True)
+                    source = f"package {package}\nvar _ = \"🦫\"; var {symbol} = 1\n"
+                    file.write_text(source, encoding="utf-8")
+                    queries.append({"id": package + symbol, "file": file.relative_to(root).as_posix(), "module": ".",
+                                    "anchor": f"var {symbol} = 1", "token": symbol, "scope": "workspace",
+                                    "operations": ["definition"], "includeDeclaration": True})
+            tracked = {query["file"] for query in queries}
+            points = shared_index_oracle.acceptance_query_points(root, queries, tracked)
+            self.assertEqual(len(points), 12)
+            self.assertEqual(points["aX"]["position"], {"line": 1, "character": 18})
+            with self.assertRaisesRegex(ValueError, "12 query points"):
+                shared_index_oracle.acceptance_query_points(root, queries[:-1], tracked)
+            with self.assertRaisesRegex(ValueError, "invalid acceptance anchor: aX"):
+                shared_index_oracle.acceptance_query_points(root, [dict(queries[0], anchor="absent"), *queries[1:]], tracked)
+            (root / "a" / "go.mod").write_text("module example.test/nested\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "crosses a nested module: aX"):
+                shared_index_oracle.acceptance_query_points(root, queries, tracked)
 
 
 class CampaignVerdictTests(unittest.TestCase):

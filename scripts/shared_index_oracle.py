@@ -19,6 +19,7 @@ import scale_worktrees
 BASE_MANIFEST = Path(__file__).resolve().parents[1] / "research/shared-index/experiment.json"
 MANIFEST = Path(os.environ.get("GOPLSD_QUALIFICATION_MANIFEST", BASE_MANIFEST)).resolve()
 ACCEPTANCE_SOURCES = BASE_MANIFEST.parents[1] / "qualification/acceptance-sources.json"
+ACCEPTANCE_QUERIES = BASE_MANIFEST.parents[1] / "qualification/acceptance-queries.json"
 OPERATIONS = ("definition", "references")
 ANALYSIS_TARGETS = ("linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64")
 LAYOUT_PROBE = BASE_MANIFEST.with_name("layout-probe.json")
@@ -523,6 +524,42 @@ def verify_mirror(argv):
     return 0
 
 
+def acceptance_query_points(repository, queries, tracked):
+    points = {}
+    packages = set()
+    for query in queries:
+        path = PurePosixPath(query["file"])
+        module = PurePosixPath(query["module"])
+        if (path.is_absolute() or module.is_absolute() or ".." in path.parts or ".." in module.parts
+                or path.suffix != ".go" or path.as_posix() not in tracked or not path.is_relative_to(module)):
+            raise ValueError(f"acceptance anchor does not name tracked source: {query['id']}")
+        absolute = repository / path
+        if (not absolute.is_relative_to(repository) or absolute.resolve(strict=True) != absolute
+                or not (repository / module / "go.mod").is_file()):
+            raise ValueError(f"acceptance anchor does not name a physical module file: {query['id']}")
+        module_root = repository / module
+        for parent in absolute.parents:
+            if parent == module_root:
+                break
+            if (parent / "go.mod").is_file():
+                raise ValueError(f"acceptance anchor crosses a nested module: {query['id']}")
+        if (not query["id"] or query["id"] in points or not query["operations"]
+                or len(set(query["operations"])) != len(query["operations"]) or not set(query["operations"]) <= set(OPERATIONS)
+                or type(query["includeDeclaration"]) is not bool
+                or query["scope"] not in ("workspace", "dependency", "platform", "test")
+                or (query["scope"] == "test") != path.name.endswith("_test.go")):
+            raise ValueError(f"invalid acceptance query: {query['id']}")
+        try:
+            offset, position = query_point(repository, query)
+        except ValueError as error:
+            raise ValueError(f"invalid acceptance anchor: {query['id']}: {error}") from error
+        packages.add(path.parent)
+        points[query["id"]] = {"file": path.as_posix(), "byteOffset": offset, "position": position}
+    if len(points) < 12 or len(packages) < 4:
+        raise ValueError("acceptance source requires 12 query points across four packages")
+    return points
+
+
 def prepare_acceptance_source(argv):
     sources = json.loads(ACCEPTANCE_SOURCES.read_text(encoding="utf-8"))
     corpora = {fixture["id"]: fixture for fixture in sources["corpora"]}
@@ -555,8 +592,15 @@ def prepare_acceptance_source(argv):
         counts = {"trackedFiles": len(files), "trackedGoFiles": sum(path.endswith(".go") for path in files)}
         if counts != fixture["sourceCounts"]:
             raise ValueError("source manifest does not match the pinned file counts")
-        scale.dump(prepared / "source.json", {"corpus": args.corpus, "revision": fixture["revision"],
-                   "sourceManifestSHA256": scale.digest(ACCEPTANCE_SOURCES), "gitBlobs": wanted, **counts})
+        result = {"corpus": args.corpus, "revision": fixture["revision"],
+                  "sourceManifestSHA256": scale.digest(ACCEPTANCE_SOURCES), "gitBlobs": wanted, **counts}
+        query_catalog = json.loads(ACCEPTANCE_QUERIES.read_text(encoding="utf-8"))
+        if query_catalog["format"] != 1 or args.corpus not in query_catalog["corpora"]:
+            raise ValueError("missing or unsupported acceptance query catalog")
+        queries = query_catalog["corpora"][args.corpus]["queries"]
+        result["queryCatalogSHA256"] = scale.digest(ACCEPTANCE_QUERIES)
+        result["queryPoints"] = acceptance_query_points(repository, queries, set(files))
+        scale.dump(prepared / "source.json", result)
     except BaseException:
         shutil.rmtree(prepared)
         raise

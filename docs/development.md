@@ -215,8 +215,11 @@ python3 scripts/shared_index_oracle.py prepare-source ptah-current \
 ```
 
 `--source` can point at a local Git repository containing the pinned commit.
-`source.json` is source-preparation evidence. Profile setup, dependency caches,
-and the native oracle are separate stages.
+`source.json` records the [campaign query catalog](../research/qualification/acceptance-queries.json)
+digest and resolved positions. Preparation requires at least twelve unique
+queries across four package directories at each pin. It verifies tracked files,
+module roots, and unique token anchors before computing byte and UTF-16 offsets.
+Profile setup, dependency caches, and the native oracle are separate stages.
 
 Before a new test-excluded probe uses a native oracle mirror, verify that
 removing the selected `_test.go` files preserves the production package and
