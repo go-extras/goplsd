@@ -336,6 +336,22 @@ def small_filesystem(work, given):
         subprocess.run(["hdiutil", "detach", "-quiet", "-force", str(mount)], capture_output=True, timeout=120)
 
 
+def store_bytes(store):
+    """Total bytes of the store directory: the database, its WAL, and its shared index."""
+    if store is None or not store.is_dir():
+        return None
+    return sum(entry.stat().st_size for entry in store.rglob("*") if entry.is_file())
+
+
+def life_evidence(life, store=None):
+    """Keep one lifetime's restore counters, timing, store size, and raw process samples."""
+    answers = life["answers"]
+    return {"counters": {key: answers["counters"].get(key, 0) for key in (*COUNTERS, "typeChecks")},
+            "firstCorrectAtMs": answers["firstCorrectAtMs"], "elapsedMs": answers["elapsedMs"],
+            "retries": answers["retries"], "saved": life.get("saved"), "storeBytes": store_bytes(store),
+            "runtime": life.get("runtime")}
+
+
 def reduce(scenarios):
     statuses = {row["status"] for row in scenarios.values()} - {"NOT APPLICABLE"}
     return "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses or not statuses else "PASS"
@@ -472,7 +488,7 @@ class Scenarios:
                 counters = life["answers"]["counters"]
                 status, reason = store_state_verdict(state, report, counters)
                 results[name] = {"status": status, "reason": reason, "storeState": report,
-                                 "counters": {key: counters.get(key, 0) for key in COUNTERS}}
+                                 "filled": life_evidence(filled, full), "restart": life_evidence(life, store)}
             except navigation.CandidateFailure as error:
                 results[name] = {"status": "FAIL", "reason": str(error)}
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
@@ -497,7 +513,8 @@ class Scenarios:
             return {"status": "FAIL", "reason": "the next start did not retry and use the repaired default store"}
         if recovered["project"] != degraded["project"]:
             return {"status": "FAIL", "reason": "the project registration did not survive the restart"}
-        return {"status": "PASS", "reason": None, "unavailable": reason, "recoveredStore": recovered["saved"]}
+        return {"status": "PASS", "reason": None, "unavailable": reason,
+                "lives": {"degraded": life_evidence(degraded), "recovered": life_evidence(recovered)}}
 
     def explicit_store_invalid(self):
         store = self.work / "explicit-shared"
@@ -631,16 +648,18 @@ class Scenarios:
         return {"status": verdict, "reason": reason, "ownedChildren": len(owned), "orphans": len(orphans),
                 "interruptedClient": {key: background[key] for key in ("error", "wrong") if key in background}
                                      | {"completed": "answers" in background},
-                "restartCounters": {key: restarted["answers"]["counters"].get(key, 0) for key in COUNTERS}}
+                "crashStatus": {"manager": {key: status["manager"].get(key) for key in ("pending", "active", "queued")},
+                                "artifactStore": (status.get("index") or {}).get("artifactStore")},
+                "restart": life_evidence(restarted, store)}
 
     @staticmethod
-    def key_change(lives, *, every_key):
+    def key_change(lives, store, *, every_key):
         counters = {life: observed["answers"]["counters"] for life, observed in lives.items()}
         status, reason = key_change_verdict(counters.get("baseline"), counters["changed"], counters["reverted"],
                                             every_key=every_key)
-        return {"status": status, "reason": reason,
-                "counters": {life: {key: values.get(key, 0) for key in (*COUNTERS, "typeChecks")}
-                             for life, values in counters.items()}}
+        # Lifetimes share one store, so its size is recorded only at the end.
+        return {"status": status, "reason": reason, "storeBytes": store_bytes(store),
+                "lives": {life: life_evidence(observed) for life, observed in lives.items()}}
 
     def key_change_tags(self):
         """An added build tag re-keys every package; reverting it restores the stored artifacts."""
@@ -651,7 +670,7 @@ class Scenarios:
         for life, spec, saves in (("filled", None, True), ("changed", tagged, True), ("reverted", None, False)):
             with owned_runtime() as directory:
                 lives[life] = self.life(directory, store, saves=saves, spec=spec)
-        return self.key_change(lives, every_key=True)
+        return self.key_change(lives, store, every_key=True)
 
     def disposable_tree(self, name):
         """Clone the prepared checkout into the work tree, so a scenario may edit it."""
@@ -702,7 +721,7 @@ class Scenarios:
         return {"status": status, "reason": reason, "fillerBytes": filled,
                 "fullStart": full["index"].get("artifactStoreUnavailable"),
                 "fillingStore": filling["index"].get("artifactStore"),
-                "recoveredCounters": {key: recovered["answers"]["counters"].get(key, 0) for key in COUNTERS}}
+                "lives": {"full": life_evidence(full), "filling": life_evidence(filling), "recovered": life_evidence(recovered)}}
 
     def filling_life(self, directory, store, filler):
         """Open the store with space, fill the file system, then analyze and save."""
@@ -712,7 +731,8 @@ class Scenarios:
             observed = self.answers(peer, trace, directory)
             saved = indexed_scale.wait_for_saves(self.args, directory, self.env)
             state = scale_request_path.control(self.args, directory, self.env, "status")
-        return {"answers": observed, "saved": saved, "index": state.get("index") or {}, "project": project}
+        return {"answers": observed, "saved": saved, "index": state.get("index") or {}, "project": project,
+                "runtime": trace.record()}
 
     def key_change_embedded(self):
         """Changing only an embedded file re-keys its packages; reverting it restores them."""
@@ -738,7 +758,7 @@ class Scenarios:
             path.write_bytes(original)
         with owned_runtime() as directory:
             lives["reverted"] = self.life(directory, store, tree=tree, expected=unchanged)
-        return dict(self.key_change(lives, every_key=False), asset=asset.as_posix())
+        return dict(self.key_change(lives, store, every_key=False), asset=asset.as_posix())
 
 
 def verify_inputs(args, expected, prepared, spec_path):

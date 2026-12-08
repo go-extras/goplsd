@@ -602,7 +602,9 @@ python3 scripts/shared_index_oracle.py campaign-control \
 `scripts/acceptance_restart.py` (#254) checks artifact-store restarts and
 startup policy on one prepared profile with its independent oracle, the
 inputs `campaign-replay` takes. Each scenario has its own verdict and runs
-the broker in owned runtime directories:
+the broker in owned runtime directories. For every daemon lifetime it
+records the store and type-check counters, the first correct answer, the
+store's database and WAL bytes, and owned process samples:
 - One lifetime fills an explicit store and drains its writer. Each restart
   then uses a copy of that store: full, half evicted, half corrupted, filed
   under unrelated keys, or with a stale package graph. Every restart must

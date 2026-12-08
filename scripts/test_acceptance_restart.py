@@ -335,6 +335,23 @@ class FullFileSystemTests(unittest.TestCase):
                 pass
 
 
+class EvidenceTests(unittest.TestCase):
+    def test_a_lifetime_keeps_counters_timing_and_store_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory)
+            (store / "namespace").mkdir()
+            (store / "namespace" / "db").write_bytes(b"x" * 10)
+            (store / "namespace" / "db-wal").write_bytes(b"y" * 5)
+            life = {"answers": {"counters": counters(hits=2) | {"typeChecks": 4}, "firstCorrectAtMs": 12.5,
+                                "elapsedMs": 30.0, "retries": []}, "saved": {"saved": 3}, "runtime": {"operations": []}}
+            evidence = restart.life_evidence(life, store)
+        self.assertEqual(evidence["storeBytes"], 15)
+        self.assertEqual(evidence["counters"]["typeChecks"], 4)
+        self.assertEqual(evidence["counters"]["storeHits"], 2)
+        self.assertEqual((evidence["firstCorrectAtMs"], evidence["saved"]), (12.5, {"saved": 3}))
+        self.assertIsNone(restart.store_bytes(None))
+
+
 class ReduceTests(unittest.TestCase):
     def test_reduction_keeps_failures_and_gaps_visible(self):
         def rows(*statuses):
