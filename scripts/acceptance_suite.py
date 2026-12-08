@@ -74,6 +74,8 @@ def prepare_oracle(args, go, prepared, profile, work, evidence, *, native_prefli
                "--timeout", str(args.timeout), "--output", str(native)]
     if args.calibrate:
         command.append("--calibrate")
+        if (limit := getattr(args, "max_reference_load1", None)) is not None:
+            command.extend(("--max-reference-load1", str(limit)))
     for query in preparation["queries"]:
         command.extend(("--query", query))
     if oracle.main(command):
@@ -461,6 +463,7 @@ def main(argv):
     parser.add_argument("--profile", action="append", help="limit the semantic sweep to a pinned corpus/profile")
     parser.add_argument("--frontend", action="append", choices=FRONTENDS, help="limit the semantic sweep to one frontend")
     parser.add_argument("--calibrate", action="store_true", help="run only the independent private gopls oracle")
+    parser.add_argument("--max-reference-load1", type=float, help="starting load limit after preparation for calibration")
     parser.add_argument("--keep-prepared", type=Path, help="new private workspace to retain after successful calibration")
     parser.add_argument("--performance-plan", type=Path, help="frozen plan for replaying retained calibration inputs")
     parser.add_argument("--calibration", type=Path, help="campaign-suite calibration report for the performance plan")
@@ -472,6 +475,8 @@ def main(argv):
         args.warm_repeats = 5 if args.calibrate else 0
     if args.timeout <= 0 or args.frontend and len(args.frontend) != len(set(args.frontend)):
         parser.error("--timeout must be positive and each frontend must be distinct")
+    if args.max_reference_load1 is not None and (not args.calibrate or not acceptance_verdict.metric(args.max_reference_load1)):
+        parser.error("--max-reference-load1 requires calibration and a nonnegative, finite load limit")
     if args.corpus is not None and (args.profile or args.frontend or args.calibrate or args.performance_plan or args.warm_repeats):
         parser.error("--corpus runs every pinned semantic profile and frontend without calibration or timing rounds")
     if bool(args.performance_plan) != bool(args.calibration) or args.performance_plan and (
@@ -860,7 +865,8 @@ def verify_passing_replay(replay, native, cell, record, *, profile, main_modules
         raise ValueError(f"the raw replay probes differ from the passing cell: {cell['id']}")
     if cell.get("performanceRequired"):
         measured = acceptance_runtime.navigation_metrics(replay["runtime"], native["answers"], profile.get("warmRepeats", 0))
-        if replay["nativeOracleSHA256"] != cell["budget"]["baselineSHA256"] or measured != record["metrics"]:
+        if (replay["nativeOracleSHA256"] != cell["budget"]["baselineSHA256"] or measured != record["metrics"]
+                or any(replay[key] != record[key] for key in ("referenceLoadBefore", "referenceLoadAfter"))):
             raise ValueError(f"the raw replay timing differs from the frozen baseline or passing cell: {cell['id']}")
 
 

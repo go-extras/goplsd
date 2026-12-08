@@ -834,9 +834,13 @@ class CampaignVerdictTests(unittest.TestCase):
                 runtime = {"memoryKind": None, "operations": [{"operation": "definition", "probe": "definition", "status": "returned",
                                                                 "round": 0, "startMs": 25, "elapsedMs": 75}]}
                 performance = dict(cell, performanceRequired=True, budget={"baselineSHA256": scale.digest(oracle_path)})
-                timed = dict(replay, runtime=runtime)
-                timed_record = dict(record, metrics={"firstCorrectAnswerMs": 100})
+                reference = {"referenceLoadBefore": [2.4, 2.5, 2.0], "referenceLoadAfter": [3.1, 2.6, 2.1]}
+                timed = dict(replay, runtime=runtime, **reference)
+                timed_record = dict(record, metrics={"firstCorrectAnswerMs": 100}, **reference)
                 acceptance_suite.verify_passing_replay(timed, native, performance, timed_record, profile=recipe)
+                with self.assertRaisesRegex(ValueError, "raw replay timing differs"):
+                    acceptance_suite.verify_passing_replay(timed, native, performance,
+                                                           dict(timed_record, referenceLoadBefore=[1.0, 2.5, 2.0]), profile=recipe)
                 with self.assertRaisesRegex(ValueError, "does not cover every navigation round"):
                     acceptance_suite.verify_passing_replay(timed, native, performance, timed_record,
                                                            profile=dict(recipe, warmRepeats=1))
@@ -958,6 +962,20 @@ class CampaignVerdictTests(unittest.TestCase):
 
 
 class PackagedCellTests(unittest.TestCase):
+    def test_reference_load_settles_within_a_bounded_wait(self):
+        high, idle = (3.15, 2.5, 2.0), (2.9, 2.5, 2.0)
+        with (patch.object(acceptance_runtime.os, "getloadavg", side_effect=[high, idle], create=True),
+              patch.object(acceptance_runtime.time, "monotonic", side_effect=[10, 10, 10]),
+              patch.object(acceptance_runtime.time, "sleep") as sleep):
+            self.assertEqual(acceptance_runtime.reference_start(3, 5, "calibration"), idle)
+            sleep.assert_called_once_with(5)
+        with (patch.object(acceptance_runtime.os, "getloadavg", return_value=high, create=True),
+              patch.object(acceptance_runtime.time, "monotonic", side_effect=[10, 10, 10, 15]),
+              patch.object(acceptance_runtime.time, "sleep") as sleep):
+            with self.assertRaisesRegex(ValueError, "candidate starting load1.*exceeds the frozen limit"):
+                acceptance_runtime.reference_start(3, 5, "candidate")
+            sleep.assert_called_once_with(5)
+
     def test_native_compiler_preserves_the_macos_sdk_when_resolving_clang(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-cgo-compiler-") as temporary:
             work = Path(temporary).resolve()

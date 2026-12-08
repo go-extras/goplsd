@@ -43,6 +43,21 @@ def observed_system(go, repository, *, reference=False):
     return system
 
 
+def reference_start(limit, timeout, arm):
+    """Let preflight load settle without spending the timed operation budget."""
+    before = os.getloadavg()
+    if limit is None:
+        return before
+    if not acceptance_verdict.metric(limit):
+        raise ValueError("missing or invalid reference host load1 limit")
+    deadline = time.monotonic() + timeout
+    while before[0] > limit and time.monotonic() < deadline:
+        time.sleep(max(0, min(5, deadline - time.monotonic())))
+        before = os.getloadavg()
+    acceptance_verdict.require_reference_start(before, limit, arm)
+    return before
+
+
 class Trace:
     def __init__(self):
         self.started = None

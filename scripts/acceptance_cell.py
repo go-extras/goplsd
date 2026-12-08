@@ -3,7 +3,6 @@
 import argparse
 from datetime import datetime, timezone
 import json
-import os
 from pathlib import Path
 import subprocess
 
@@ -118,19 +117,19 @@ def record(args, plan, cell):
             raise ValueError(f"observed cell differs from the frozen plan: {mismatched}")
         if performance:
             baseline = verify_baseline(getattr(args, "baseline", None), plan, cell, system, args.oracle, spec.get("warmRepeats", 0))
-            record.update(baselineSHA256=baseline, referenceLoadBefore=os.getloadavg())
-            acceptance_verdict.require_reference_start(record["referenceLoadBefore"], cell["budget"]["maxReferenceLoad1Before"],
-                                                       "candidate")
+            record["baselineSHA256"] = baseline
         invocation = ["campaign-replay", "--frontend", args.frontend, "--prepared", str(args.prepared), "--scope", str(args.scope),
                       "--oracle", str(args.oracle), "--broker", str(args.broker), "--backend", str(args.backend),
                       "--backend-manifest", str(args.backend_manifest), "--go", str(go), "--timeout", str(args.timeout),
                       "--output", str(args.raw)]
-        oracle.main(invocation)
         if performance:
-            record["referenceLoadAfter"] = os.getloadavg()
+            invocation.extend(("--max-reference-load1", str(cell["budget"]["maxReferenceLoad1Before"])))
+        oracle.main(invocation)
         result = load(args.raw)
         record.update(system=system, seed=cell["seed"], command=["python3", "scripts/shared_index_oracle.py", *invocation],
                       rawSHA256=scale.digest(args.raw), status=result["status"])
+        if performance:
+            record.update({key: result[key] for key in ("referenceLoadBefore", "referenceLoadAfter") if key in result})
         if result.get("check"):
             record["probes"] = observed_probes(result, expected)
         if result["status"] == "PASS":

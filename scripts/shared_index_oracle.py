@@ -595,7 +595,8 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
         calibration = {}
         if getattr(args, "calibrate", False):
             system = acceptance_runtime.observed_system(go, repository, reference=True)
-            calibration = {"system": system, "cacheStates": acceptance_runtime.CACHE_STATES, "loadBefore": os.getloadavg()}
+            before = acceptance_runtime.reference_start(getattr(args, "max_reference_load1", None), args.timeout, "calibration")
+            calibration = {"system": system, "cacheStates": acceptance_runtime.CACHE_STATES, "loadBefore": before}
         with (acceptance_runtime.Trace() as trace,
               scale.lsp(args, measured_env, roots["checkout"], "independent", work, trace.tree, profile_env={}) as peer):
             trace.call("initialize", peer.initialize, roots["checkout"], options=build_options)
@@ -684,6 +685,8 @@ def read_campaign_queries(prepared, names):
 
 
 def campaign_oracle(argv):
+    import acceptance_verdict
+
     parser = argparse.ArgumentParser(description="Capture direct private-gopls navigation for a campaign profile")
     parser.add_argument("--prepared", type=Path, required=True)
     parser.add_argument("--scope", type=Path, required=True)
@@ -694,9 +697,12 @@ def campaign_oracle(argv):
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--calibrate", action="store_true", help="record reference host and cache observations for a frozen budget")
+    parser.add_argument("--max-reference-load1", type=float, help="starting load limit after preparation for calibration")
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
+    if args.max_reference_load1 is not None and (not args.calibrate or not acceptance_verdict.metric(args.max_reference_load1)):
+        parser.error("--max-reference-load1 requires calibration and a nonnegative, finite load limit")
     go = scale.resolve_go(scale.absolute_program(args.go))
     prepared = args.prepared.resolve(strict=True)
     source, queries = read_campaign_queries(prepared, args.query)
@@ -716,6 +722,7 @@ def campaign_replay(argv):
     import acceptance_guard
     import acceptance_navigation
     import acceptance_runtime
+    import acceptance_verdict
     import oracle_test_scope
 
     parser = argparse.ArgumentParser(description="Check a broker frontend against a campaign oracle and tool catalog")
@@ -729,9 +736,12 @@ def campaign_replay(argv):
     parser.add_argument("--go", default="go")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--max-reference-load1", type=float, help="frozen starting load limit after preparation for a measured replay")
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
+    if args.max_reference_load1 is not None and not acceptance_verdict.metric(args.max_reference_load1):
+        parser.error("--max-reference-load1 must be nonnegative and finite")
     args.go = scale.resolve_go(scale.absolute_program(args.go))
     args.manifest = args.manifest.resolve(strict=True)
     args.extended, args.mode = False, "wall"
@@ -739,6 +749,7 @@ def campaign_replay(argv):
     repository = (prepared / "repository").resolve(strict=True)
     expected = json.loads(args.oracle.read_text(encoding="utf-8"))
     trace = None
+    reference = {}
     try:
         if expected["status"] != "PASS":
             raise ValueError("the independent oracle is not qualified for this cell")
@@ -799,12 +810,18 @@ def campaign_replay(argv):
                     membership = oracle_test_scope.package_membership(scope, packages, spec.get("packageMembership", {}))
                     if membership != expected.get("packageMembership", {}):
                         raise ValueError("selected package membership differs from the independent oracle")
+                    if args.max_reference_load1 is not None:
+                        reference["referenceLoadBefore"] = acceptance_runtime.reference_start(
+                            args.max_reference_load1, args.timeout, "candidate")
                     try:
                         with acceptance_runtime.Trace() as trace:
                             answers, catalog, provenance, refusals = acceptance_navigation.product_answers(
                                 args, spec, env, scope, files, root, queries, trace, expected.get("nativeToolCatalog"), refusal_queries)
                     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                         raise acceptance_navigation.CandidateFailure(str(error)) from error
+                    finally:
+                        if reference:
+                            reference["referenceLoadAfter"] = os.getloadavg()
             except acceptance_guard.EvidenceError as error:
                 raise acceptance_navigation.CandidateFailure(str(error)) from error
         differences = {name: {"expected": expected["answers"][name], "actual": answer}
@@ -826,7 +843,7 @@ def campaign_replay(argv):
     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result = {"status": "BLOCKED", "reason": str(error)}
     scale.dump(args.output, dict(result, frontend=args.frontend, nativeOracleSHA256=scale.digest(args.oracle),
-                                 runtime=trace.record() if trace else None))
+                                 runtime=trace.record() if trace else None, **reference))
     return 0 if result["status"] == "PASS" else 1
 
 

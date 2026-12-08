@@ -447,6 +447,7 @@ directory.
 ```sh
 python3 scripts/shared_index_oracle.py campaign-suite --calibrate \
   --archive "$archive" --sha256 "$archive_sha256" --go "$go" \
+  --max-reference-load1 "$reference_load_limit" \
   --keep-prepared "$workspace" --output "$calibration"
 ```
 
@@ -486,8 +487,11 @@ before timing the candidate. Use the same raw result as both
 `campaign-cell --oracle` and `--baseline`. The cell checks its digest,
 workload, toolchain, cache states, host configuration, and capture time. Both
 arms record host load around the observation and start with separate empty
-Go build caches after preflight. The frozen plan checks the starting load of
-both arms against `maxReferenceLoad1Before`. The final load is diagnostic and
+Go build caches after preflight. Calibration can use `--max-reference-load1`
+to wait for host load to settle after preparation. Candidate navigation waits
+at the same point using the frozen `maxReferenceLoad1Before` limit. Each wait
+is bounded by `--timeout` and occurs before the navigation timer starts. The
+frozen plan checks the starting load of both arms. The final load is diagnostic and
 includes the workload itself. A missing load limit blocks the performance
 measurement. Both traces must contain one timed response per positive probe
 operation in the first round and in every frozen warm round. Missing or
