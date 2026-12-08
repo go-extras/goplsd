@@ -599,6 +599,69 @@ python3 scripts/shared_index_oracle.py campaign-control \
   --baseline "$baseline" --recovery-plan "$recovery_plan" --output "$result"
 ```
 
+`scripts/acceptance_restart.py` (#254) checks artifact-store restarts and
+startup policy on one prepared profile with its independent oracle, the
+inputs `campaign-replay` takes. Each scenario has its own verdict and runs
+the broker in owned runtime directories. For every daemon lifetime it
+records the store and type-check counters, the first correct answer, the
+store's database and WAL bytes, and owned process samples:
+- One lifetime fills an explicit store and drains its writer. Each restart
+  then uses a copy of that store: full, half evicted, half corrupted, filed
+  under unrelated keys, or with a stale package graph. Every restart must
+  return the oracle's answers, and its `storeHits`, `storeMisses`,
+  `storeErrors`, and stored-graph counters must show that it saw that state.
+  The service keeps a package graph only for a profile without settings, so
+  a profile with `directoryFilters` reports the stale graph as not
+  applicable.
+- A non-private default store gives memory-only analysis with
+  `artifactStoreUnavailable`. The next start uses the repaired store.
+- An explicit store that is not private, or that another service owns,
+  stops startup before the socket exists. The owning service keeps
+  answering.
+- A dependency hidden in a copy of the module cache fails offline with
+  `workspace_load_failed` and leaves the cache unchanged. After the external
+  repair, the same profile answers again. A profile without a module-cache
+  dependency reports this scenario as not applicable.
+
+- On macOS and Linux, the daemon is killed with SIGKILL at a point observed
+  through `goplsd status`: while the driver's read is outstanding and a
+  request is active, while a successor generation publishes after an edit
+  in a disposable clone, while the store has queued saves, or after
+  shutdown has withdrawn the listener of the still running daemon while
+  queued saves drain. The interrupted client may give up but must not
+  return a wrong answer. The daemon's own child processes must exit within
+  30 seconds; cleanup kills only a process whose start time still matches
+  the one recorded before the kill. A new daemon over the same runtime
+  directory and store must open the store, restore no damaged payload,
+  return the oracle's answers, and report a new backend epoch. A point that
+  the run never reaches is blocked. The restart must also keep the project
+  registration.
+- Between lifetimes, an added build tag that no source selects re-keys
+  every package, so the restart must restore nothing. A one-byte change to
+  an embedded file, made in a disposable clone of the checkout, must make
+  its packages miss where the unchanged restart hit. In both cases the
+  answers stay the oracle's, and a restart after the revert restores the
+  original artifacts. A profile without an embedded input reports the
+  second case as not applicable.
+
+- An explicit store on a full, dedicated small file system must leave
+  memory-only analysis with an `artifactStoreUnavailable` reason. When the
+  file system fills after the store opened, saves must fail and roll back
+  while answers stay correct. After space is freed, a restart must save
+  again and read no damaged payload. On macOS the driver creates and
+  detaches its own 48 MiB disk image. Elsewhere, pass an empty mount of at
+  most 256 MiB with `--small-filesystem`, such as a container tmpfs;
+  without one the scenario is blocked.
+
+Source, API, workspace, and SDK changes between lifetimes need an oracle
+for the changed tree and are not covered yet.
+
+```sh
+python3 scripts/acceptance_restart.py --prepared "$prepared" --scope "$scope" \
+  --oracle "$oracle" --main-modules 1 --broker "$broker" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --go "$go" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies

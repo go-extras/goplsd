@@ -1,0 +1,539 @@
+"""Regressions for the restart and artifact-store fault scenarios."""
+
+from contextlib import contextmanager, nullcontext
+import errno
+import os
+from pathlib import Path
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import acceptance_restart as restart
+
+
+def counters(hits=0, misses=0, errors=0, graphs=0, graph_misses=0):
+    return {"storeHits": hits, "storeMisses": misses, "storeErrors": errors,
+            "storedGraphs": graphs, "storedGraphMisses": graph_misses}
+
+
+class StoreStateVerdictTests(unittest.TestCase):
+    def verdict(self, state, observed, changed=3):
+        return restart.store_state_verdict(state, {"changed": changed}, observed)[0]
+
+    def test_each_state_requires_its_own_evidence(self):
+        cases = {
+            restart.FULL: (counters(hits=4, graphs=1), counters(hits=4, errors=1)),
+            restart.EVICTED: (counters(hits=2, misses=2), counters(hits=4)),
+            restart.CORRUPT: (counters(hits=2, errors=2), counters(hits=4, misses=2)),
+            restart.UNRELATED: (counters(misses=4), counters(hits=1, misses=3)),
+            restart.STALE_GRAPH: (counters(hits=4, graph_misses=1), counters(hits=4, graphs=1)),
+        }
+        for state, (passing, failing) in cases.items():
+            with self.subTest(state=state):
+                self.assertEqual(self.verdict(state, passing), "PASS")
+                self.assertEqual(self.verdict(state, failing), "FAIL")
+
+    def test_a_removed_graph_counts_as_an_observed_eviction(self):
+        self.assertEqual(self.verdict(restart.EVICTED, counters(hits=4, graph_misses=1)), "PASS")
+
+    def test_an_unrelated_store_must_not_restore_a_graph(self):
+        self.assertEqual(self.verdict(restart.UNRELATED, counters(misses=4, graphs=1)), "FAIL")
+
+    def test_damage_without_a_selected_payload_is_blocked(self):
+        for state in (restart.EVICTED, restart.CORRUPT):
+            with self.subTest(state=state):
+                self.assertEqual(self.verdict(state, counters(hits=4), changed=0), "BLOCKED")
+
+
+class StaleGraphPreconditionTests(unittest.TestCase):
+    def test_only_a_saved_graph_can_be_made_stale(self):
+        filtered = {"directoryFilters": ["-", "+pkg"]}
+        self.assertIsNone(restart.stale_graph_precondition({"graphsSaved": 1}, filtered))
+        self.assertEqual(restart.stale_graph_precondition({"graphsSaved": 0, "graphsFailed": 0}, filtered)[0],
+                         "NOT APPLICABLE")
+        self.assertEqual(restart.stale_graph_precondition({"graphsSaved": 0, "graphsFailed": 1}, filtered)[0], "BLOCKED")
+        self.assertEqual(restart.stale_graph_precondition({"graphsSaved": 0}, {"directoryFilters": []})[0], "BLOCKED")
+
+    def test_store_states_report_a_profile_that_keeps_no_graph(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        scenarios = restart.Scenarios.__new__(restart.Scenarios)
+        scenarios.work, scenarios.spec = Path(temporary.name), {"directoryFilters": ["-", "+pkg"]}
+
+        def life(directory, store=None, **_):
+            return {"answers": {"counters": counters(hits=3), "firstCorrectAtMs": 1, "elapsedMs": 1, "retries": []},
+                    "saved": {"saved": 3, "graphsSaved": 0, "graphsFailed": 0}, "index": {}, "project": "p-1"}
+
+        def prepare(store, state):
+            if state == restart.STALE_GRAPH:
+                raise RuntimeError("the previous life left no package graph to make stale")
+            return {"state": state, "changed": 1}
+
+        scenarios.life = life
+        with mock.patch.object(restart.stores, "prepare_store", side_effect=prepare):
+            results = scenarios.store_states()
+        self.assertEqual(results["store-stale-graph"]["status"], "NOT APPLICABLE")
+        self.assertIn("directoryFilters", results["store-stale-graph"]["reason"])
+        self.assertEqual(results["store-full"]["status"], "PASS")
+
+
+class StartupRefusalTests(unittest.TestCase):
+    def test_only_an_early_named_refusal_passes(self):
+        self.assertEqual(restart.startup_refusal(1, False, "open the artifact store: owned")[0], "PASS")
+        self.assertEqual(restart.startup_refusal(None, True, "")[0], "FAIL")
+        self.assertEqual(restart.startup_refusal(None, False, "")[0], "FAIL")
+        self.assertEqual(restart.startup_refusal(0, False, "artifact store")[0], "FAIL")
+        self.assertEqual(restart.startup_refusal(2, False, "backend failed")[0], "FAIL")
+
+
+class RefusedStartTests(unittest.TestCase):
+    """Drive refused_start with a stand-in broker; the product is not needed."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def broker(self, body):
+        program = self.root / "broker"
+        program.write_text(textwrap.dedent(f"""\
+            #!{sys.executable}
+            import pathlib, sys, time
+            runtime = pathlib.Path(sys.argv[sys.argv.index("--runtime-dir") + 1])
+            {body}
+            """))
+        program.chmod(0o755)
+        args = SimpleNamespace(broker=program, backend=program, manifest=program, go=program, timeout=2)
+        directory = self.root / "runtime"
+        directory.mkdir(mode=0o700)
+        return restart.refused_start(args, directory, dict(os.environ), self.root / "store")
+
+    def test_a_named_refusal_passes(self):
+        result = self.broker('sys.stderr.write("open the artifact store: the artifact store is owned by another process\\n"); sys.exit(1)')
+        self.assertEqual((result["status"], result["exitCode"]), ("PASS", 1))
+        self.assertIn("owned by another process", result["stderrTail"])
+
+    def test_a_bound_socket_fails(self):
+        result = self.broker('(runtime / "broker.sock").touch(); time.sleep(30)')
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("started", result["reason"])
+
+    def test_a_hanging_start_fails_at_the_deadline(self):
+        result = self.broker("time.sleep(30)")
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("deadline", result["reason"])
+
+
+class ModuleCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.cache = Path(self.temporary.name).resolve() / "modcache"
+        self.module = Path("k8s.io/klog/v2@v2.1.0")
+        extracted = self.cache / self.module
+        extracted.mkdir(parents=True)
+        (extracted / "klog.go").write_text("package klog\n")
+        download = self.cache / "cache/download/k8s.io/klog/v2/@v"
+        download.mkdir(parents=True)
+        for suffix in (".zip", ".ziphash", ".mod", ".info"):
+            (download / ("v2.1.0" + suffix)).write_text(suffix)
+        # The go command leaves extracted modules read-only.
+        (extracted / "klog.go").chmod(0o444)
+        extracted.chmod(0o555)
+
+    def tearDown(self):
+        for directory, _, _ in os.walk(self.cache):
+            os.chmod(directory, stat.S_IRWXU)
+        self.temporary.cleanup()
+
+    def test_module_root_takes_the_first_module_cache_dependency(self):
+        answers = {"q1": {"definition": [["sdk", "src/go/ast/ast.go", 1, 1, 1, 1]]},
+                   "q2": {"definition": [["modcache", "cache/download/x/@v/list", 1, 1, 1, 1],
+                                         ["modcache", "k8s.io/klog/v2@v2.1.0/klog.go", 3, 1, 3, 5]]}}
+        self.assertEqual(restart.module_root(answers), self.module)
+        self.assertIsNone(restart.module_root({"q": {"references": [["checkout", "a.go", 1, 1, 1, 2]]}}))
+
+    def test_hiding_removes_the_tree_and_zip_until_restored(self):
+        before = restart.cache_manifest(self.cache)
+        renamed = restart.hide_module(self.cache, self.module)
+        self.assertFalse((self.cache / self.module).exists())
+        self.assertFalse((self.cache / "cache/download/k8s.io/klog/v2/@v/v2.1.0.zip").exists())
+        self.assertTrue((self.cache / "cache/download/k8s.io/klog/v2/@v/v2.1.0.mod").exists())
+        self.assertEqual(len(renamed), 3)
+        restart.restore_module(renamed)
+        self.assertEqual(restart.cache_manifest(self.cache), before)
+
+    def test_a_module_that_is_not_extracted_is_blocked(self):
+        with self.assertRaises(restart.Blocked):
+            restart.hide_module(self.cache, Path("example.test/missing@v1.0.0"))
+
+
+class CrashTests(unittest.TestCase):
+    def test_each_crash_point_reads_its_own_status(self):
+        busy = {"manager": {"pending": 1, "active": 1}, "index": {"artifactStore": {"pending": 0}}}
+        saving = {"manager": {"pending": 0}, "index": {"artifactStore": {"pending": 2}}}
+        self.assertTrue(restart.crash_point("crash-active-read", busy, reading=True))
+        self.assertFalse(restart.crash_point("crash-active-read", saving, reading=True))
+        for name in ("crash-queued-save", "crash-shutdown"):
+            with self.subTest(name=name):
+                self.assertTrue(restart.crash_point(name, saving))
+                self.assertFalse(restart.crash_point(name, busy))
+        self.assertFalse(restart.crash_point("crash-queued-save", {"manager": {}, "index": None}))
+        publishing = {"manager": {"contexts": [{"fresh": True}, {"fresh": False}]}}
+        self.assertTrue(restart.crash_point("crash-successor-publication", publishing))
+        self.assertFalse(restart.crash_point("crash-successor-publication", busy | {"manager": {"contexts": [{"fresh": True}]}}))
+        self.assertFalse(restart.crash_point("crash-successor-publication", {"manager": {}}))
+
+    def test_an_active_read_needs_an_active_request_and_the_outstanding_read(self):
+        queued = {"manager": {"pending": 1, "active": 0, "queued": 1}}
+        active = {"manager": {"pending": 1, "active": 1, "queued": 0}}
+        self.assertFalse(restart.crash_point("crash-active-read", queued, reading=True))
+        self.assertFalse(restart.crash_point("crash-active-read", active, reading=False))
+        self.assertTrue(restart.crash_point("crash-active-read", active, reading=True))
+
+    def test_only_readiness_failures_count_as_interrupted(self):
+        failure = restart.navigation.CandidateFailure
+        self.assertTrue(restart.interrupted(failure("saved navigation did not become ready: ['not_ready']")))
+        self.assertTrue(restart.interrupted(failure("saved navigation exceeded the scenario deadline")))
+        self.assertFalse(restart.interrupted(failure("saved navigation differs from the frozen oracle or failed to publish a generation")))
+        self.assertFalse(restart.interrupted(failure("indexed navigation changed the frozen checkout")))
+
+    def test_epochs_skip_contexts_without_an_identity(self):
+        status = {"manager": {"contexts": [{"identity": {"backendEpoch": 7}}, {"state": "initializing"},
+                                           {"identity": {"generation": 1}}]}}
+        self.assertEqual(restart.epochs(status), {7})
+
+    def test_descendants_follow_the_whole_tree(self):
+        children = restart.process_tree(" 10  1\n 11 10\n 12 11\n 13 10\n 20  1\nPID PPID\n")
+        self.assertEqual(sorted(restart.descendants(children, 10)), [11, 12, 13])
+        self.assertEqual(restart.descendants(children, 20), [])
+
+    def sleeper(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+
+        def stop():
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+        self.addCleanup(stop)
+        return child
+
+    def test_survivors_match_both_pid_and_start_time(self):
+        child = self.sleeper()
+        finished = subprocess.Popen([sys.executable, "-c", "pass"])
+        finished.wait()
+        owned = restart.process_starts([child.pid, finished.pid])
+        self.assertEqual(list(owned), [child.pid])
+        self.assertEqual(restart.survivors({**owned, finished.pid: "Thu Jan  1 00:00:00 1970"}, 0.2), owned)
+        # The same pid with another start time is another process.
+        self.assertEqual(restart.survivors({child.pid: "Thu Jan  1 00:00:00 1970"}, 0.2), {})
+
+    def test_cleanup_kills_only_a_process_with_its_owned_start_time(self):
+        child = self.sleeper()
+        restart.kill_owned({child.pid: "Thu Jan  1 00:00:00 1970"})
+        time.sleep(.2)
+        self.assertIsNone(child.poll())
+        restart.kill_owned(restart.process_starts([child.pid]))
+        self.assertEqual(child.wait(timeout=10), -signal.SIGKILL)
+
+    def test_crash_verdict_rejects_each_unsafe_outcome(self):
+        def life(errors=0, unavailable=None, epoch=9, project="p-1"):
+            return {"index": {"artifactStoreUnavailable": unavailable} if unavailable else {}, "project": project,
+                    "answers": {"counters": counters(hits=3, errors=errors), "identity": {"backendEpoch": epoch}}}
+        def verdict(background, orphans, restarted):
+            return restart.crash_verdict("c", background, orphans, restarted, {7}, "p-1")[0]
+        self.assertEqual(verdict({"error": "EOFError"}, [], life()), "PASS")
+        self.assertEqual(verdict({"wrong": "differs"}, [], life()), "FAIL")
+        self.assertEqual(verdict({}, [123], life()), "FAIL")
+        self.assertEqual(verdict({}, [], life(unavailable="locked")), "FAIL")
+        self.assertEqual(verdict({}, [], life(errors=1)), "FAIL")
+        self.assertEqual(verdict({}, [], life(epoch=7)), "FAIL")
+        self.assertEqual(verdict({}, [], life(project="p-2")), "FAIL")
+
+
+class BeginShutdownTests(unittest.TestCase):
+    """Drive begin_shutdown with a stand-in shutdown command and a real listener."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(str(self.directory / "broker.sock"))
+        self.addCleanup(listener.close)
+        self.daemon = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+
+        def stop():
+            if self.daemon.poll() is None:
+                self.daemon.kill()
+            self.daemon.wait()
+        self.addCleanup(stop)
+
+    def begin(self, body, seconds=10):
+        program = self.directory / "goplsd"
+        program.write_text(textwrap.dedent(f"""\
+            #!{sys.executable}
+            import pathlib, sys
+            runtime = pathlib.Path(sys.argv[sys.argv.index("--runtime-dir") + 1])
+            {body}
+            """))
+        program.chmod(0o755)
+        scenarios = restart.Scenarios.__new__(restart.Scenarios)
+        scenarios.args, scenarios.env = SimpleNamespace(broker=program), dict(os.environ)
+        return scenarios.begin_shutdown(self.directory, self.daemon, seconds=seconds)
+
+    def test_a_failed_request_that_leaves_the_listener_has_not_begun(self):
+        # The listener never goes, so this waits for the whole bound; the stub has exited by then.
+        self.assertEqual(self.begin("sys.exit(1)", seconds=3), {"began": False, "exitCode": 1})
+
+    def test_a_listener_withdrawn_by_a_live_daemon_has_begun(self):
+        self.assertTrue(self.begin('(runtime / "broker.sock").unlink()')["began"])
+
+    def test_an_exited_daemon_has_not_begun(self):
+        self.daemon.kill()
+        self.daemon.wait()
+        self.assertFalse(self.begin('(runtime / "broker.sock").unlink()')["began"])
+
+
+class OfflineMissingModuleTests(unittest.TestCase):
+    """The copied module cache is the module-cache root of both lifetimes."""
+
+    module = Path("example.test/dep@v1.0.0")
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name).resolve()
+        checkout, sdk, cache, work = (base / name for name in ("checkout", "sdk", "modcache", "work"))
+        for directory in (checkout, sdk, cache / self.module, cache / "cache/download/example.test/dep/@v", work):
+            directory.mkdir(parents=True)
+        (checkout / "main.go").write_text("package main\n")
+        (cache / self.module / "dep.go").write_text("package dep\n")
+        (cache / "cache/download/example.test/dep/@v/v1.0.0.zip").write_text("zip")
+        roots, fixed = {"checkout": checkout}, {"sdk": sdk, "modcache": cache}
+        files = {("checkout", "main.go"), ("modcache", (self.module / "dep.go").as_posix())}
+        env = {"GOMODCACHE": str(cache)}
+        spec = {"moduleCache": str(cache), "tags": [], "indexTests": False}
+        expected = {"queries": [], "answers": {"q": {"definition": [["modcache", (self.module / "dep.go").as_posix(), 0, 0, 0, 3]]}}}
+        layout = SimpleNamespace(roots=roots, fixed=fixed, patterns=["./..."])
+        tree = (checkout, env, restart.oracle_test_scope.Scope(roots, fixed), files)
+        self.scenarios = restart.Scenarios(SimpleNamespace(go="go", timeout=5), spec, env, tree, expected, 1, work, layout)
+        self.copy = work / "modcache"
+
+    def graph(self, go, root, env, patterns, tags, timeout, tests=False):
+        cache = Path(env["GOMODCACHE"])
+        return {"main": {"Dir": str(root), "GoFiles": ["main.go"]},
+                "dep": {"Dir": str(cache / self.module), "GoFiles": ["dep.go"]}}
+
+    def test_both_lifetimes_map_answers_in_the_copied_cache(self):
+        trees = []
+
+        def answers(peer, trace, directory, env=None, *, tree=None, **_):
+            trees.append(tree)
+            raise restart.scale.RPCError("tools/call", -32000, {"code": restart.LOAD_FAILURE})
+
+        def life(directory, store=None, env=None, saves=False, *, tree=None, **_):
+            trees.append(tree)
+
+        @contextmanager
+        def service(*_):
+            yield None, None, "p-1"
+
+        self.scenarios.answers, self.scenarios.life = answers, life
+        with mock.patch.object(restart.oracle_test_scope, "graph", self.graph), \
+                mock.patch.object(restart, "service", service), mock.patch.object(restart.runtime, "Trace", nullcontext):
+            result = self.scenarios.offline_missing_module()
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(len(trees), 2)
+        for tree in trees:
+            self.assertIsNotNone(tree)
+            self.assertEqual(tree[1]["GOMODCACHE"], str(self.copy))
+            self.assertEqual(tree[2].identify(self.copy / self.module / "dep.go"),
+                             ("modcache", (self.module / "dep.go").as_posix()))
+
+    def test_a_copy_that_selects_other_sources_is_blocked(self):
+        def graph(*arguments, **keywords):
+            packages = self.graph(*arguments, **keywords)
+            packages["dep"]["GoFiles"] = []
+            return packages
+        restart.shutil.copytree(self.scenarios.spec["moduleCache"], self.copy)
+        with mock.patch.object(restart.oracle_test_scope, "graph", graph):
+            with self.assertRaises(restart.Blocked):
+                self.scenarios.cache_tree(self.copy, {"GOMODCACHE": str(self.copy)})
+
+
+class StaleSocketTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(dir="/tmp")
+        self.path = Path(self.temporary.name) / "broker.sock"
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def bind(self):
+        import socket
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(str(self.path))
+        self.addCleanup(listener.close)
+
+    def test_a_replaced_socket_ends_the_wait(self):
+        self.assertIsNone(restart.socket_identity(self.path))
+        self.bind()
+        stale = restart.socket_identity(self.path)
+        self.path.unlink()
+        self.bind()
+        restart.await_rebind(self.path, stale, SimpleNamespace(poll=lambda: None), 1)
+
+    def test_the_stale_socket_alone_times_out_or_reports_the_exit(self):
+        self.bind()
+        stale = restart.socket_identity(self.path)
+        with self.assertRaises(TimeoutError):
+            restart.await_rebind(self.path, stale, SimpleNamespace(poll=lambda: None), 0.1)
+        with self.assertRaisesRegex(RuntimeError, "exited"):
+            restart.await_rebind(self.path, stale, SimpleNamespace(poll=lambda: 1), 1)
+
+
+class KeyChangeTests(unittest.TestCase):
+    def test_a_change_to_every_key_must_restore_nothing(self):
+        def verdict(changed, reverted=counters(hits=5)):
+            return restart.key_change_verdict(None, changed, reverted, every_key=True)[0]
+        self.assertEqual(verdict(counters(misses=5)), "PASS")
+        self.assertEqual(verdict(counters(hits=1, misses=4)), "FAIL")
+        self.assertEqual(verdict(counters()), "BLOCKED")
+        self.assertEqual(verdict(counters(misses=5), counters(misses=5)), "FAIL")
+        self.assertEqual(verdict(counters(misses=4, errors=1)), "FAIL")
+
+    def test_a_partial_change_must_miss_where_the_baseline_hit(self):
+        baseline = counters(hits=5, misses=1)
+        def verdict(changed, reverted=counters(hits=5, misses=1), base=baseline):
+            return restart.key_change_verdict(base, changed, reverted, every_key=False)[0]
+        self.assertEqual(verdict(counters(hits=3, misses=3)), "PASS")
+        self.assertEqual(verdict(counters(hits=5, misses=1)), "FAIL")
+        self.assertEqual(verdict(counters(hits=3, misses=3), counters(hits=4, misses=2)), "FAIL")
+        self.assertEqual(verdict(counters(hits=3, misses=3), counters(hits=5, errors=1)), "FAIL")
+        self.assertEqual(verdict(counters(misses=6), base=counters(misses=6)), "BLOCKED")
+
+    def test_the_embedded_asset_is_chosen_deterministically(self):
+        record = {"embeddedInputs": {"b/pkg": {"x.txt": {"path": "b/x.txt", "sha256": "1"}},
+                                     "a/pkg": {"z.tmpl": {"path": "a/z.tmpl", "sha256": "2"},
+                                               "y.tmpl": {"path": "a/y.tmpl", "sha256": "3"}}}}
+        self.assertEqual(restart.embedded_asset(record), Path("a/y.tmpl"))
+        self.assertIsNone(restart.embedded_asset({"embeddedInputs": {}}))
+        self.assertIsNone(restart.embedded_asset({}))
+
+
+class FullFileSystemTests(unittest.TestCase):
+    @staticmethod
+    def life(unavailable=None, store=None, errors=0, saved=None):
+        index = {"artifactStore": store} if store else {}
+        if unavailable:
+            index["artifactStoreUnavailable"] = unavailable
+        return {"index": index, "saved": saved, "answers": {"counters": counters(hits=2, errors=errors)}}
+
+    def test_the_capacity_policy_needs_each_phase(self):
+        full = self.life(unavailable="no space left")
+        filling = self.life(store={"saved": 3, "failed": 2})
+        recovered = self.life(saved={"saved": 5})
+        self.assertEqual(restart.full_filesystem_verdict(full, filling, recovered)[0], "PASS")
+        self.assertEqual(restart.full_filesystem_verdict(self.life(), filling, recovered)[0], "FAIL")
+        self.assertEqual(restart.full_filesystem_verdict(full, self.life(store={"saved": 5}), recovered)[0], "BLOCKED")
+        self.assertEqual(restart.full_filesystem_verdict(full, self.life(unavailable="full"), recovered)[0], "PASS")
+        for broken in (self.life(unavailable="full", saved={"saved": 5}), self.life(errors=1, saved={"saved": 5}),
+                       self.life(saved={"saved": 0})):
+            with self.subTest(recovered=broken):
+                self.assertEqual(restart.full_filesystem_verdict(full, filling, broken)[0], "FAIL")
+
+    def test_fill_writes_until_the_file_system_refuses(self):
+        class Volume:
+            def __init__(self, free):
+                self.free, self.data = free, 0
+            def write(self, block):
+                if len(block) > self.free:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                self.free -= len(block)
+                self.data += len(block)
+                return len(block)
+            def fileno(self):
+                return -1
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+        volume = Volume((3 << 20) + (5 << 10) + 700)
+        with mock.patch("acceptance_restart.open", lambda *_, **__: volume, create=True), \
+                mock.patch("os.fsync", side_effect=OSError(errno.ENOSPC, "full")):
+            self.assertEqual(restart.fill(Path("filler")), volume.data)
+        self.assertLess(volume.free, 512)
+
+    def test_fill_raises_other_errors(self):
+        class Broken:
+            def write(self, block):
+                raise OSError(errno.EIO, "I/O error")
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+        with mock.patch("acceptance_restart.open", lambda *_, **__: Broken(), create=True):
+            with self.assertRaises(OSError):
+                restart.fill(Path("filler"))
+
+    def test_only_an_empty_small_mount_is_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(restart.Blocked, "mount point"):
+                restart.dedicated_filesystem(Path(directory))
+            usage = SimpleNamespace(f_blocks=1024, f_frsize=4096)
+            with mock.patch("os.path.ismount", return_value=True), mock.patch("os.statvfs", return_value=usage):
+                self.assertEqual(restart.dedicated_filesystem(Path(directory)), Path(directory).resolve())
+                (Path(directory) / "x").touch()
+                with self.assertRaisesRegex(restart.Blocked, "not empty"):
+                    restart.dedicated_filesystem(Path(directory))
+            large = SimpleNamespace(f_blocks=1 << 20, f_frsize=4096)
+            with mock.patch("os.path.ismount", return_value=True), mock.patch("os.statvfs", return_value=large):
+                with self.assertRaisesRegex(restart.Blocked, "too large"):
+                    restart.dedicated_filesystem(Path(directory))
+
+    def test_without_a_mount_only_macos_can_make_one(self):
+        with mock.patch.object(restart.sys, "platform", "linux"), self.assertRaisesRegex(restart.Blocked, "small-filesystem"):
+            with restart.small_filesystem(Path("/nonexistent"), None):
+                pass
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_a_lifetime_keeps_counters_timing_and_store_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory)
+            (store / "namespace").mkdir()
+            (store / "namespace" / "db").write_bytes(b"x" * 10)
+            (store / "namespace" / "db-wal").write_bytes(b"y" * 5)
+            life = {"answers": {"counters": counters(hits=2) | {"typeChecks": 4}, "firstCorrectAtMs": 12.5,
+                                "elapsedMs": 30.0, "retries": []}, "saved": {"saved": 3}, "runtime": {"operations": []}}
+            evidence = restart.life_evidence(life, store)
+        self.assertEqual(evidence["storeBytes"], 15)
+        self.assertEqual(evidence["counters"]["typeChecks"], 4)
+        self.assertEqual(evidence["counters"]["storeHits"], 2)
+        self.assertEqual((evidence["firstCorrectAtMs"], evidence["saved"]), (12.5, {"saved": 3}))
+        self.assertIsNone(restart.store_bytes(None))
+
+
+class ReduceTests(unittest.TestCase):
+    def test_reduction_keeps_failures_and_gaps_visible(self):
+        def rows(*statuses):
+            return {str(index): {"status": status} for index, status in enumerate(statuses)}
+        self.assertEqual(restart.reduce(rows("PASS", "NOT APPLICABLE")), "PASS")
+        self.assertEqual(restart.reduce(rows("PASS", "BLOCKED")), "BLOCKED")
+        self.assertEqual(restart.reduce(rows("BLOCKED", "FAIL")), "FAIL")
+        self.assertEqual(restart.reduce(rows("NOT APPLICABLE")), "BLOCKED")
+        self.assertEqual(restart.reduce({}), "BLOCKED")
+
+
+if __name__ == "__main__":
+    unittest.main()
