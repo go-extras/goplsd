@@ -118,12 +118,15 @@ def cell_verdict(cell, evidence, candidate, plan_digest, frozen):
         return dict(result, status="FAIL", reason="unexpected refusal, fallback, or semantic result")
     if cell.get("performanceRequired"):
         budget = cell.get("budget", {})
+        require(isinstance(budget, dict), "invalid frozen performance budget")
         maxima = budget.get("max", {})
+        require(isinstance(maxima, dict), "invalid frozen performance budget")
         if not maxima or not DIGEST.fullmatch(budget.get("baselineSHA256", "")):
             return dict(result, status="BLOCKED", reason="no frozen baseline or performance budget")
         require(all(metric(limit) for limit in maxima.values()), "invalid frozen performance budget")
         measured = evidence.get("metrics", {})
-        require(all(metric(measured.get(key)) for key in maxima), "missing or invalid performance measurement")
+        require(isinstance(measured, dict) and all(metric(measured.get(key)) for key in maxima),
+                "missing or invalid performance measurement")
         exceeded = sorted(key for key, limit in maxima.items() if measured[key] > limit)
         if exceeded:
             return dict(result, status="FAIL", reason="performance limit exceeded", exceeded=exceeded)

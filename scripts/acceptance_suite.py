@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import acceptance_cell
 import acceptance_control
+import acceptance_guard
 import acceptance_navigation
 import acceptance_profiles
 import acceptance_verdict
@@ -293,6 +294,8 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
         if key not in valid_ids:
             raise ValueError(f"unrecognized packed cell in host evidence: {key}")
         identity = cell["identity"]
+        if key != f"{identity['corpus']}/{identity['profile']}/{cell['frontend']}":
+            raise ValueError(f"the packed cell id differs from its profile and frontend: {key}")
         if (identity["host"] != report["host"] or identity["archiveSHA256"] != report["archiveSHA256"]
                 or identity["candidateSHA256"] != report["candidateSHA256"] or identity["backendSHA256"] != report["backendSHA256"]):
             raise ValueError(f"the packed cell uses a different native archive: {key}")
@@ -315,7 +318,8 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
                         or not reference.is_relative_to(root) or replay["nativeOracleSHA256"] != scale.digest(reference)):
                     raise ValueError(f"the replay or oracle does not match the passing cell: {key}")
                 scope = (root / directory / "scope.json").resolve(strict=True)
-                verify_frozen_scope(root, scope, reference, cell)
+                native = verify_frozen_scope(root, scope, reference, cell)
+                verify_passing_replay(replay, native, cell, record)
         records.append(record)
     actual = (acceptance_verdict.reduce(plan, scale.digest(plan_path), records, sources, source_digest)["cells"]
               if plan["cells"] else {})
@@ -367,10 +371,37 @@ def verify_frozen_scope(root, scope_file, reference, cell):
             or native["sourceRevision"] != identity["fixtureRevision"] or native["corpus"] != identity["corpus"]
             or native["queryCatalogSHA256"] != scale.digest(oracle.ACCEPTANCE_QUERIES) or native["queries"] != query_ids
             or native["analysisTarget"] != target or native["indexTests"] != scope["indexTests"]
+            or not isinstance(native.get("answers"), dict) or set(native["answers"]) != set(query_ids)
             or any(native["tools"][key] != identity[key] for key in ("backendSHA256", "sdkSHA256"))):
         raise ValueError(f"the independent oracle differs from the passing profile: {cell['id']}")
     if targets := recipe.get("definitionFiles"):
         acceptance_navigation.verify_definition_files(targets, native["answers"])
+    return native
+
+
+def verify_passing_replay(replay, native, cell, record):
+    identity = cell["identity"]
+    check = "navigation"
+    if cell["frontend"] == "native":
+        check = "tool-catalog"
+    elif cell["probes"].keys() == {"profile-admission"}:
+        check = "profile-admission"
+    if (replay["check"] != check or replay["corpus"] != identity["corpus"]
+            or replay["analysisTarget"] != identity["target"] or replay["differences"] != {}):
+        raise ValueError(f"the raw replay differs from the passing cell: {cell['id']}")
+    checkout = native["checkouts"]["source"]
+    if (checkout != replay["checkout"] or checkout["beforeSHA256"] != checkout["afterSHA256"]
+            or not acceptance_verdict.DIGEST.fullmatch(checkout["beforeSHA256"])):
+        raise ValueError(f"the raw replay checkout differs from the oracle for the passing cell: {cell['id']}")
+    if check == "tool-catalog":
+        expected = {tool["name"]: tool for tool in native["nativeToolCatalog"]}
+        catalog = acceptance_guard.check_catalog({"tools": replay["toolCatalog"]}, "native", expected, expected_names=expected)
+        if catalog["status"] != "PASS":
+            raise ValueError(f"the raw replay tool schemas differ from the oracle for the passing cell: {cell['id']}")
+    elif not isinstance(replay.get("answers"), dict) or not isinstance(replay.get("refusals"), dict):
+        raise ValueError(f"the raw replay has invalid probe data for the passing cell: {cell['id']}")
+    if acceptance_cell.observed_probes(replay, native) != record["probes"]:
+        raise ValueError(f"the raw replay probes differ from the passing cell: {cell['id']}")
 
 
 def host_report(argv):
@@ -387,6 +418,8 @@ def host_report(argv):
         reports = []
         for path in args.report:
             report = acceptance_profiles.load(path)
+            if not isinstance(report, dict) or not isinstance(report.get("cells"), dict) or not isinstance(report.get("controls"), dict):
+                raise ValueError("a native host report needs cell and mutation control verdicts keyed by id")
             try:
                 verify_host_evidence(path, report, profiles, sources, digest)
             except ERRORS as error:

@@ -483,22 +483,52 @@ class CampaignVerdictTests(unittest.TestCase):
                       "queries": ["definition"], "indexTests": False,
                       "tools": {name: identity[name] for name in ("backendSHA256", "sdkSHA256")}}
             native["answers"] = {"definition": {"definition": [[*expected_definition, 0, 0, 0, 3]]}}
+            checkout = {"beforeSHA256": self.digest, "afterSHA256": self.digest}
+            native["checkouts"] = {"source": checkout}
             scale.dump(oracle_path, native)
-            scale.dump(replay_path, {"status": "PASS", "frontend": "indexed", "candidateSHA256": identity["candidateSHA256"],
-                                     "scopeSHA256": identity["scopeSHA256"], "nativeOracleSHA256": scale.digest(oracle_path)})
+            replay = {"status": "PASS", "frontend": "indexed", "corpus": "fixture", "analysisTarget": identity["target"],
+                      "candidateSHA256": identity["candidateSHA256"], "scopeSHA256": identity["scopeSHA256"],
+                      "nativeOracleSHA256": scale.digest(oracle_path), "check": "navigation", "differences": {},
+                      "answers": deepcopy(native["answers"]), "refusals": {"refusal": self.evidence["probes"]["refusal"]},
+                      "context": {"engine": "shared-index"}, "checkout": checkout}
             record = dict(self.evidence, cell=key, frontend="indexed", identity=identity, planSHA256=scale.digest(plan_path),
-                          rawSHA256=scale.digest(replay_path))
-            record["probes"]["definition"]["engine"] = "shared-index"
-            scale.dump(scope / "indexed-cell.json", record)
-            report["cells"] = acceptance_verdict.reduce(plan, scale.digest(plan_path), [record],
-                                                       self.source, self.digest)["cells"]
+                          probes=acceptance_cell.observed_probes(replay, native))
             report_path = root / "report.json"
-            scale.dump(report_path, report)
+
+            def pack(row):
+                scale.dump(replay_path, row)
+                record["rawSHA256"] = scale.digest(replay_path)
+                scale.dump(scope / "indexed-cell.json", record)
+                report["cells"] = acceptance_verdict.reduce(plan, scale.digest(plan_path), [record],
+                                                            self.source, self.digest)["cells"]
+                scale.dump(report_path, report)
+
+            def verify(profiles=("fixture/single",)):
+                acceptance_suite.verify_host_evidence(report_path, report, profiles, self.source, self.digest)
+
+            pack(replay)
             with patch.object(acceptance_profiles, "load_recipe", return_value=(recipe, ["."], [{"id": "definition"}])):
-                acceptance_suite.verify_host_evidence(report_path, report, ["fixture/single"], self.source, self.digest)
+                verify()
                 replay_path.write_text("{}", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "missing or changed raw replay evidence"):
-                    acceptance_suite.verify_host_evidence(report_path, report, ["fixture/single"], self.source, self.digest)
+                    verify()
+                different = deepcopy(replay)
+                different["answers"]["definition"]["definition"][0][-1] += 1
+                for malformed in (different, dict(replay, answers={}), dict(replay, answers=[]),
+                                  dict(replay, checkout={**checkout, "afterSHA256": "d" * 64})):
+                    with self.subTest(replay=malformed):
+                        pack(malformed)
+                        with self.assertRaisesRegex(ValueError, "raw replay .*cell"):
+                            verify()
+                pack(replay)
+                substitute = "fixture/other/indexed"
+                cell["id"] = record["cell"] = substitute
+                scale.dump(plan_path, plan)
+                record["planSHA256"] = scale.digest(plan_path)
+                pack(replay)
+                shutil.copytree(scope, root / "fixture/other")
+                with self.assertRaisesRegex(ValueError, "cell id differs from its profile and frontend"):
+                    verify(("fixture/other",))
                 for paths in ([], [["checkout", expected_definition[1]]], [["modcache", "example.test/dep@v1.1.0/dep.go"]]):
                     native["answers"]["definition"]["definition"] = [[*path, 0, 0, 0, 3] for path in paths]
                     scale.dump(oracle_path, native)
@@ -509,6 +539,8 @@ class CampaignVerdictTests(unittest.TestCase):
         self.case["performanceRequired"] = True
         self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
         self.case["budget"] = {"baselineSHA256": self.digest, "max": {"warmP50Ms": 110}}
+        self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
+        self.evidence["metrics"] = []
         self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
         self.evidence["metrics"] = {"warmP50Ms": 111}
         self.assertEqual(self.verdict(self.evidence)["status"], "FAIL")
